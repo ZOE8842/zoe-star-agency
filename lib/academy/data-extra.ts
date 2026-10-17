@@ -587,6 +587,15 @@ export const EXTRA_LESSONS: Record<string, Lesson[]> = {
           "Wochenende ab 18 Uhr: deutlich staerker",
         ] },
         { type: "p", text: "Nach Mitternacht bringt es aktuell wenig, ausser du hast bereits eine feste Nacht-Community." },
+        { type: "h2", text: "Wann deine Follower online sind" },
+        { type: "p", text: "TikTok zeigt dir das direkt in der App. Diese Zahlen sind genauer als jede allgemeine Liste, weil sie von deinen eigenen Followern kommen." },
+        { type: "ol", items: [
+          "Profil, Menue oben rechts, TikTok Studio",
+          "Reiter LIVE, dann LIVE-Analyse",
+          "Nach unten scrollen bis Zuschauer*innen",
+          "Dort stehen die Stunden, in denen deine Follower am aktivsten sind",
+        ] },
+        { type: "p", text: "In derselben Analyse siehst du deine frueheren LIVEs. Vergleich Wochentage mit dem Wochenende. Laeuft ein Tag deutlich besser, plan ihn fest ein." },
         { type: "h2", text: "Warum feste Zeiten wichtig sind" },
         { type: "p", text: "TikTok lernt deine LIVE-Zeiten und schickt dir dann genau die Zuschauer, die zu dieser Zeit aktiv sind. Wer jeden Tag zu einer anderen Uhrzeit streamt, faengt jedes Mal von vorn an." },
         { type: "callout", text: "Wenig Konkurrenz heisst mehr Sichtbarkeit. Frueh am Tag und am Wochenendvormittag sind oft weniger Creator online." },
@@ -979,6 +988,34 @@ export const EXTRA_LESSONS: Record<string, Lesson[]> = {
   // ausgewertet im Oktober 2026. Nur die Teile, die Creator selbst betreffen.
   // Auswertung: Drive "TikTok Akademie/19_Backstage-Akademie.md", Abschnitt 3.
   backstage: [
+    {
+      slug: "live-journey",
+      title: "LIVE Journey: Missionen mit Belohnungen",
+      summary:
+        "Das Stufenprogramm von TikTok im LIVE Center: wo du es findest, was es bringt und wie du die Belohnungen nutzt.",
+      reading_minutes: 3,
+      source_label: "TikTok LIVE-Akademie in der App",
+      blocks: [
+        { type: "lead", text: "Die LIVE Journey ist ein Programm von TikTok mit Aufgaben in Stufen. Wer die Aufgaben schafft, bekommt Belohnungen, die dem naechsten LIVE mehr Reichweite geben." },
+        { type: "h2", text: "Wo du sie findest" },
+        { type: "ol", items: [
+          "Vor dem LIVE: LIVE Center oeffnen, dann LIVE Journey",
+          "Dort siehst du deine aktuelle Stufe und die Aufgaben der Woche",
+          "Waehrend des LIVEs: oben auf die Journey-Aufgaben tippen, dann Echtzeit-Performance",
+        ] },
+        { type: "h2", text: "Wie die Aufgaben aussehen" },
+        { type: "p", text: "Die Aufgaben laufen in Stufen, Stage 1, 2, 3 und weiter. Ein Beispiel fuer eine Wochenaufgabe ist: an 2 verschiedenen Tagen LIVE gehen. Wer regelmaessig streamt, schafft die meisten Aufgaben ohne Mehraufwand." },
+        { type: "h2", text: "Die Belohnungen" },
+        { type: "ul", items: [
+          "Promote-Gutscheine, um dein LIVE oder Video bewerben zu lassen",
+          "Flares in mehreren Stufen fuer zusaetzliche Sichtbarkeit",
+          "Quickpass",
+          "Sticker",
+        ] },
+        { type: "p", text: "Deine Belohnungen findest du in der Journey, getrennt nach offen, genutzt und abgelaufen. Sie verfallen, also loes sie ein, solange sie gelten." },
+        { type: "callout", text: "Setz Flares und Promote-Gutscheine zu deiner staerksten LIVE-Zeit ein, nicht in einem ruhigen Stream. Dann bleiben die zusaetzlichen Zuschauer auch." },
+      ],
+    },
     {
       slug: "tools-im-live",
       title: "Die Tools im LIVE: Ziel, Wuensche, Tuete und Truhe",

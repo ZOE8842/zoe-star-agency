@@ -96,6 +96,7 @@ export const GROUPS: LessonGroup[] = [
       "profilbild-strategie",
       "events-nutzen",
       "platinum-push",
+      "live-journey",
       "wochenende-und-monatswechsel",
     ],
   },
