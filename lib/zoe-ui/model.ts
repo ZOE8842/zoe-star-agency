@@ -52,6 +52,8 @@ export interface ZoeProfile {
   version: number; // Version der Entscheidung in live_decisions, 0 = keine
   handle: string;
   avatar?: string;
+  videoKey?: string;
+  detail?: import("./creator-detail").CreatorDetail;
   market: ZoeMarket;
   own: boolean;
   // true = laeuft (frisch gemeldet), false = beendet, null = unklar/Fehler/alt
@@ -94,7 +96,7 @@ export interface ZoeCounts {
   hidden: number;
   mine: number;
   own: number | null; // eigene Creator gerade LIVE; null = unbekannt
-  live: number;
+  live: number | null; // unbekannte Abdeckung ist keine bestätigte Null
   watch: number;
 }
 
@@ -229,11 +231,16 @@ export function funnelFor(input: CandInput, list: ZoeProfile[], market: ZoeMarke
   // Codex P2: "frisch frei" direkt aus den Pruefungen (raumbezogen, positiv,
   // frisch, nach Sitzungsbeginn), NICHT aus freeIds: select() filtert dort
   // Reservierte und global Ausgeschlossene schon heraus.
+  // 1.5: Pruefungen einmal je Markt indizieren (bei Zeitgleichheit zaehlt der erste)
+  const checkById = new Map<string, CandCheck>();
+  for (const x of input.checks) {
+    if (x.market !== market) continue;
+    const prev = checkById.get(x.id);
+    if (!prev || x.at > prev.at) checkById.set(x.id, x);
+  }
   const freshFree = (id: string) => {
     const r = latest.get(id)!;
-    const c = input.checks
-      .filter((x) => x.market === market && x.id === id)
-      .sort((a, b) => b.at - a.at)[0];
+    const c = checkById.get(id);
     return (
       byId.get(id)?.live === true &&
       !!c &&
@@ -483,10 +490,22 @@ export function buildCandidates(input: CandInput): ZoeProfile[] {
   // ZOE 1.4: Raeume vom Vortag ohne neue Meldung nicht anzeigen (Teamerkennung oben nutzt alle Zeilen)
   const dayStart = berlinDayStart(now);
   for (const market of ZOE_MARKETS) {
+    // Ein Durchlauf je Markt. Bei gleicher Zeit zählt wie bisher der erste Treffer.
+    const checkById = new Map<string, CandCheck>();
+    for (const check of input.checks) {
+      if (check.market !== market) continue;
+      const prev = checkById.get(check.id);
+      if (!prev || check.at > prev.at) checkById.set(check.id, check);
+    }
+    const teamLive = new Map<string, CandRoom>();
     // neueste Raumzeile je sec_uid in diesem Markt
     const latest = new Map<string, CandRoom>();
     for (const r of input.rooms) {
-      if (r.market !== market || !hasStableId(r.id) || r.at < dayStart) continue;
+      if (r.market !== market) continue;
+      if (r.isTeam && !teamLive.has(r.handle) && liveState(r, now, input.roomTTL) === true)
+        teamLive.set(r.handle, r);
+      // ZOE 1.4 (03): Raeume vom Vortag ohne neue Meldung nicht als Kandidat
+      if (!hasStableId(r.id) || r.at < dayStart) continue;
       const prev = latest.get(r.id);
       if (!prev || prev.at < r.at || (prev.at === r.at && prev.room < r.room)) latest.set(r.id, r);
     }
@@ -501,9 +520,7 @@ export function buildCandidates(input: CandInput): ZoeProfile[] {
       let eligible: ZoeEligible = "unknown";
       if (live === true && input.freeIds[market].has(id)) eligible = "free";
       else {
-        const c = input.checks
-          .filter((x) => x.market === market && x.id === id)
-          .sort((a, b) => b.at - a.at)[0];
+        const c = checkById.get(id);
         if (
           c &&
           c.eligible === false &&
@@ -595,9 +612,7 @@ export function buildCandidates(input: CandInput): ZoeProfile[] {
     for (const o of input.own) {
       if (o.market !== market || !o.handle || ownSeen.has(o.handle)) continue;
       ownSeen.add(o.handle);
-      const room = input.rooms.find(
-        (r) => r.market === market && r.isTeam && r.handle === o.handle && liveState(r, now, input.roomTTL) === true,
-      );
+      const room = teamLive.get(o.handle);
       const live = o.listed ? (input.ownStale[market] ? null : true) : false;
       out.push({
         id: `bs:${market}:${o.handle}`,

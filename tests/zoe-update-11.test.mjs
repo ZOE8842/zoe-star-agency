@@ -114,8 +114,8 @@ test('Bundles entsprechen den Quellen', () => {
   const css = (u) => u + '\n' + z('design-1.1.css') + '\n' + z('theme.css')
   // ZOE 1.4: zoe.js enthaelt zusaetzlich dashboard-1.4.css (nach design-1.1.css, vor theme.css)
   // Integration 1.4: supporter.css direkt nach ui.css, supporter.js nach ui.js (Supporter 1.4)
-  const zoeCss = z('ui.css') + '\n' + z('supporter.css') + '\n' + z('design-1.1.css') + '\n' + z('dashboard-1.4.css') + '\n' + z('theme.css')
-  const zoe = '(()=>{\n"use strict";\n' + z('icons.js') + z('brand.js') + 'const styles=' + JSON.stringify(zoeCss) + ';\n' + z('ui.js') + '\n' + z('supporter.js') + '\n})();\n'
+  const zoeCss = z('ui.css') + '\n' + z('supporter.css') + '\n' + z('design-1.1.css') + '\n' + z('dashboard-1.4.css') + '\n' + z('creator-detail.css') + '\n' + z('theme.css')
+  const zoe = '(()=>{\n"use strict";\n' + z('icons.js') + z('brand.js') + 'const styles=' + JSON.stringify(zoeCss) + ';\n' + z('creator-detail.js') + '\n' + z('ui.js') + '\n' + z('supporter.js') + '\n})();\n'
   const scout = '(()=>{\n"use strict";\n' + s('icons.js') + z('brand.js') + 'const styles=' + JSON.stringify(css(s('ui.css'))) + ';\n' + s('ui.js') + '\n})();\n'
   assert.equal(read('public/zoe-ui/zoe.js'), zoe)
   assert.equal(read('public/zoe-ui/scout-1.1.js'), scout)

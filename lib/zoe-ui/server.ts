@@ -11,6 +11,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { buildBoard, isMissingRelation, loadLiveData, selectInput, type BoardView, type LiveData } from "@/lib/live/data";
 import { BOARD_ROOM_TTL_MS, CHECK_TTL_MS, MARKETS, select } from "@/lib/live/selection";
 import { normalizeLiveHandle, sourceLabel } from "@/lib/live/view";
+import { prepareCreatorDetails } from "./creator-detail";
 import { attributeEvents, markingsFor, supportFor, tileHint, type ZoeSupport } from "@/lib/supporter/events";
 import { supporterAlerts } from "@/lib/zoe-ui/supporter";
 import {
@@ -468,6 +469,10 @@ export async function zoeQueryData(
   const all = buildCandidates(candInput);
 
   const page = queryProfiles(all, req);
+  // ZOE 1.5 (03/09): Profilindex eigener Creator, ein Index je Anfrage, nur die
+  // ausgelieferte Seite. Mehrdeutige Handles werden nie zusammengefuehrt.
+  const getCreatorDetail = prepareCreatorDetails(data, now);
+  for (const p of page.items) if (p.own) p.detail = getCreatorDetail(p);
   const feed = feedText(board, req.market, now);
   // ZOE 1.4 (ABNAHME_SCOUT_0003): Zaehlerfolge je Markt und Grund fuer ein leeres Scouting
   const diag = recruiting ? funnelFor(candInput, all, req.market) : null;

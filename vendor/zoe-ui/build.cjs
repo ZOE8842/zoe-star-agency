@@ -20,10 +20,10 @@ const out = path.join(__dirname, "..", "..", "public", "zoe-ui", "zoe.js");
 // Die drei neuen Dateien teilt sich scout-1.1 (vendor/scout-1.1/build.cjs).
 // ZOE 1.4: dashboard-1.4.css (Kacheln, Kennzeichnung Ist/Prognose, Bonusarten) vor theme.css.
 // Integration 1.4: supporter.css direkt nach ui.css, damit 1.1-Design und theme.css die Farben setzen.
-const css = read("ui.css") + "\n" + read("supporter.css") + "\n" + read("design-1.1.css") + "\n" + read("dashboard-1.4.css") + "\n" + read("theme.css");
+const css = read("ui.css") + "\n" + read("supporter.css") + "\n" + read("design-1.1.css") + "\n" + read("dashboard-1.4.css") + "\n" + read("creator-detail.css") + "\n" + read("theme.css");
 fs.writeFileSync(
   out,
   // Supporter 1.4: supporter.js nach ui.js (gleicher Gueltigkeitsbereich)
-  '(()=>{\n"use strict";\n' + read("icons.js") + read("brand.js") + "const styles=" + JSON.stringify(css) + ";\n" + read("ui.js") + "\n" + read("supporter.js") + "\n})();\n",
+  '(()=>{\n"use strict";\n' + read("icons.js") + read("brand.js") + "const styles=" + JSON.stringify(css) + ";\n" + read("creator-detail.js") + "\n" + read("ui.js") + "\n" + read("supporter.js") + "\n})();\n",
 );
 console.log("geschrieben:", path.relative(process.cwd(), out));
