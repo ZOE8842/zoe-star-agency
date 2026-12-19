@@ -6,7 +6,6 @@
 // an den Admin zurückgegeben, nie gespeichert (nur ihr SHA-256) und nie protokolliert.
 
 import { randomBytes } from "node:crypto";
-import { headers } from "next/headers";
 import { requireAdmin } from "@/lib/supabase/auth-helpers";
 import { hasLiveAccess, isMissingRelation } from "@/lib/live/data";
 import { readSnapshotFile } from "@/lib/planung/snapshot";
@@ -60,17 +59,23 @@ export async function createLinksAction(reissue: unknown = []): Promise<Fail | {
   const week = testWeek(new Date());
   const { data, error } = await sb.rpc("push_admin_week", { p_market: "DE", p_week_start: week });
   if (error) return isMissingRelation(error) ? NOT_CONNECTED : { ok: false, message: "Übersicht nicht lesbar." };
-  const d = data as { ok?: boolean; campaign_id?: string; campaign?: { roster_complete?: boolean }; rows?: { creator_id: string; handle: string; language: string; eligible: boolean; link: string }[] };
+  const d = data as { ok?: boolean; campaign_id?: string; campaign?: { roster_complete?: boolean }; rows?: { creator_id: string; handle: string; language: string; eligible: boolean; link: string; link_revision: number; status: string }[] };
   if (!d?.ok || !d.campaign_id) return { ok: false, message: "Erst die Wochenliste übernehmen." };
   if (!d.campaign?.roster_complete) return { ok: false, message: "Wochenliste unvollständig, keine Links." };
-  const h = await headers();
-  const origin = `${h.get("x-forwarded-proto") ?? "https"}://${h.get("host")}`;
+  // 1.5: fester Ursprung statt Host-Header (kein Einschleusen fremder Domains in persönliche Links)
+  const origin = process.env.ZOE_PUSH_ORIGIN ?? "";
+  let okOrigin = false;
+  try { okOrigin = origin.startsWith("https://") && new URL(origin).origin === origin; } catch {}
+  if (!okOrigin && !(process.env.ZOE_PUSH_TESTMODE === "1" && origin.startsWith("http://127.0.0.1"))) {
+    return { ok: false, message: "Linkadresse nicht eingerichtet (fester HTTPS-Ursprung fehlt)." };
+  }
   const again = new Set(Array.isArray(reissue) ? reissue.filter((x): x is string => typeof x === "string") : []);
   const links: { creatorId: string; handle: string; language: string; message: string }[] = [];
   for (const r of d.rows ?? []) {
-    if (!r.eligible || (r.link === "aktiv" && !again.has(r.creator_id))) continue;
+    if (!r.eligible || r.status !== "offen" || (r.link === "aktiv" && !again.has(r.creator_id))) continue;
     const token = randomBytes(32).toString("base64url");
-    const res = await sb.rpc("push_admin_link", { p_campaign_id: d.campaign_id, p_creator_id: r.creator_id, p_token_hash: hashToken(token) });
+    const res = await sb.rpc("push_admin_link", { p_campaign_id: d.campaign_id, p_creator_id: r.creator_id, p_token_hash: hashToken(token),
+      p_expected_revision: r.link === "keiner" ? null : r.link_revision });
     if (res.error || !(res.data as { ok?: boolean })?.ok) continue;
     const lang = r.language === "FR" || r.language === "TR" ? r.language : "DE";
     links.push({ creatorId: r.creator_id, handle: r.handle, language: lang, message: personalMessage(week, lang, `${origin}/push#${token}`) });

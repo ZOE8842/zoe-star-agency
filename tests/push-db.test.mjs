@@ -146,13 +146,13 @@ test('1.5: zweite Abgabe nach Verzicht, neuem Link oder Neuladen ist ausgeschlos
   // neuer Link für dieselbe Person und Woche erlaubt keine zweite Antwort
   await d.admin(true)
   const neu = randomBytes(32).toString('base64url')
-  assert.equal((await d.one(`select public.push_admin_link($1, $2, $3)`, [d.camp.campaign_id, CID, hash(neu)])).ok, true)
+  // 1.5: nach der Abgabe wird kein Link mehr ersetzt (auch nicht mit passender Revision)
+  assert.equal((await d.one(`select public.push_admin_link($1, $2, $3, 1)`, [d.camp.campaign_id, CID, hash(neu)])).reason, 'already_submitted')
   // Admin darf eine abgegebene Antwort ebenfalls nicht überschreiben
   assert.equal((await d.one(`select public.push_admin_save($1, $2, 'times', '{20:00,"","","",""}', 0)`, [d.camp.campaign_id, CID])).reason, 'already_submitted')
   await d.admin(false)
-  const viaNeu = await d.save('times', ['21:00', '', '', '', ''], 0, neu)
-  assert.equal(viaNeu.reason, 'already_submitted')
-  assert.equal((await d.get(neu)).decision, 'no_push')
+  assert.equal((await d.save('times', ['21:00', '', '', '', ''], 0, neu)).reason, 'invalid')
+  assert.equal((await d.get()).decision, 'no_push')
 })
 
 test('FR gesperrt: keine Runde, keine Einladung', async () => {
@@ -273,8 +273,26 @@ test('Codex P2: NULL-Abgleich, Zukunft/unendlich, Widerruf nach Neuausstellung',
   const ov = await d.one(`select public.push_admin_overview($1)`, [d.camp.campaign_id])
   assert.deepEqual(ov.rows.map((r) => r.eligible), [true, true])
   // Neuausstellung: alter Link speichert nicht mehr
-  await d.one(`select public.push_admin_link($1, $2, $3)`, [d.camp.campaign_id, CID, hash('neu-' + d.token)])
+  // ohne Revision abgelehnt, mit gelesener Revision 1 erlaubt
+  assert.equal((await d.one(`select public.push_admin_link($1, $2, $3)`, [d.camp.campaign_id, CID, hash('neu-' + d.token)])).reason, 'stale_revision')
+  assert.equal((await d.one(`select public.push_admin_link($1, $2, $3, 1)`, [d.camp.campaign_id, CID, hash('neu-' + d.token)])).revision, 2)
   await d.admin(false)
   assert.equal((await d.save('times', ['20:00', '', '', '', ''], 0)).reason, 'invalid')
   assert.equal((await d.save('times', ['20:00', '', '', '', ''], 0, 'neu-' + d.token)).ok, true)
+})
+
+test('1.5: zwei Links parallel anfordern - nur einer gilt, veraltete Revision abgelehnt', async () => {
+  const d = await setup()
+  await d.admin(true)
+  const [a, b] = await Promise.all([
+    d.pg.transaction(async (tx) => Object.values((await tx.query(`select public.push_admin_link($1, $2, $3, 1)`, [d.camp.campaign_id, CID, hash('A' + d.token)])).rows[0])[0]),
+    d.pg.transaction(async (tx) => Object.values((await tx.query(`select public.push_admin_link($1, $2, $3, 1)`, [d.camp.campaign_id, CID, hash('B' + d.token)])).rows[0])[0]),
+  ])
+  assert.equal([a, b].filter((x) => x.ok).length, 1)
+  assert.equal([a, b].find((x) => !x.ok).reason, 'stale_revision')
+  await d.admin(false)
+  const winner = a.ok ? 'A' : 'B', loser = a.ok ? 'B' : 'A'
+  assert.equal((await d.get(winner + d.token)).ok, true)
+  assert.equal((await d.get(loser + d.token)).reason, 'invalid')
+  assert.equal((await d.get()).reason, 'invalid') // erster Link ersetzt
 })
