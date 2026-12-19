@@ -22,7 +22,7 @@ export const MARKETS: readonly Market[] = ["DE", "FR"];
 // weil der Scout-Feed nur etwa alle 5 Minuten einen Stapel liefert.
 export const REF_ROOM_TTL_MS = 90_000;
 export const REF_CHECK_TTL_MS = 300_000;
-export const BOARD_ROOM_TTL_MS = 7 * 60_000;
+export const BOARD_ROOM_TTL_MS = 360_000 - 1;
 export const TAKE_ROOM_TTL_MS = 3 * 60_000;
 export const CHECK_TTL_MS = 5 * 60_000;
 

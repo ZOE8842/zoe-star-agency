@@ -172,7 +172,7 @@ function emptyData(problem: string | null, connected = false): LiveData {
 export async function loadLiveData(sb: SupabaseClient, now: number): Promise<LiveData> {
   const since = iso(now - 6 * 3600_000);
   const [rooms, checks, decisions, health, settings, alerts, events, teamBs] = await Promise.all([
-    sb.from("live_rooms").select(ROOM_COLUMNS).gte("status_at", since).order("status_at", { ascending: false }).limit(1000),
+    sb.from("live_rooms").select(ROOM_COLUMNS).in("source", ["scout_feed","room_ws"]).gte("status_at", since).order("status_at", { ascending: false }).limit(1000),
     sb
       .from("live_eligibility_checks")
       .select("market,creator_id,room_id,result,checked_at")
@@ -204,6 +204,7 @@ export async function loadLiveData(sb: SupabaseClient, now: number): Promise<Liv
 
   const data = emptyData(null, true);
   for (const row of (rooms.data ?? []) as unknown as RoomRow[]) {
+    if (row.source !== "scout_feed" && row.source !== "room_ws") continue;
     const r = toRoom(row);
     if (!r) continue;
     data.rooms.push(r);
@@ -270,7 +271,7 @@ export async function loadLiveData(sb: SupabaseClient, now: number): Promise<Liv
   return data;
 }
 
-// Eingabe fuer select() in einem Markt. Anzeige-Fristen: Raum 7 min
+// Eingabe fuer select() in einem Markt. Anzeige-Fristen: Raum unter 6 min
 // (Feed-Takt 5 min), Pruefung 5 min.
 export function selectInput(data: LiveData, market: Market, now: number): SelectInput<LiveRoom> {
   return {
@@ -569,7 +570,7 @@ export function buildBoard(data: LiveData, now: number): BoardView {
     const feedRows = data.health.filter((h) => h.service === "scout_feed" && (h.market === m || h.market === "ALL"));
     const last = Math.max(...feedRows.map((h) => h.lastSuccessAt ?? -Infinity));
     markets[m] = {
-      feed: sourceState(data.health, "scout_feed", m, now),
+      feed: sourceState(data.health, "scout_feed", m, now, BOARD_ROOM_TTL_MS),
       roomWs: sourceState(data.health, "room_ws", m, now),
       lastSuccessAt: Number.isFinite(last) ? last : null,
       roomsSeen: notes.find((n) => n.market === m)?.roomsSeen ?? notes[0]?.roomsSeen ?? null,

@@ -20,6 +20,8 @@ import { buildEventsByRoom, loadLiveData, selectInput, toLiveEvents, isMissingRe
 import { CHECK_TTL_MS, MARKETS, select, signals } from "@/lib/live/selection";
 import { normalizeLiveHandle } from "@/lib/live/view";
 
+import { collectStarts, type StartReply } from "@/lib/scout/start-sync";
+
 export interface LivePayload {
   rooms: Record<string, unknown>[];
   metrics: Record<string, unknown>[];
@@ -61,6 +63,7 @@ export interface LiveSyncResult {
   alerts_armed: boolean;
   alerts_created: number;
   checks_requested: number;
+  live_start_de?: StartReply;
   pending_checks: { market: string; room_id: string; handle: string; requested_at: string }[];
 }
 
@@ -177,6 +180,13 @@ export async function syncLiveRooms(payload: LivePayload): Promise<LiveSyncResul
       (p) => ({ market: p.market, room_id: p.room_id, handle: p.handle, requested_at: p.check_requested_at }),
     ),
   };
+
+  // Separate from manual requests. Never send IDs via the older fallback key.
+  if (process.env.ZOE_START_DE === "1" && process.env.LIVE_SYNC_BEARER &&
+      process.env.LIVE_SYNC_BEARER !== process.env.BACKSTAGE_SYNC_BEARER) {
+    try { result.live_start_de = await collectStarts(sb); }
+    catch { result.live_start_de = {state:"unavailable",jobs:[]}; }
+  }
 
   await writeAudit({
     actorId: null,
