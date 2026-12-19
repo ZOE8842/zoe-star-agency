@@ -4,8 +4,19 @@
 // Linkkennung aus dem #-Teil. Ohne Kennung oder mit #vorschau: reine Formularvorschau ohne Empfänger,
 // Senden deaktiviert. Bestätigung erst nach echter Speicherung (Antwort des Servers).
 
-import { useCallback, useEffect, useMemo, useState } from "react";
-import { getLinkAction, saveLinkAction } from "./actions";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+
+// Einziger Weg zum Server: /api/push-link (Portalpause lässt nur diesen Pfad zu)
+async function api(body: Record<string, unknown>) {
+  try {
+    const r = await fetch("/api/push-link", { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body), cache: "no-store", referrerPolicy: "no-referrer" });
+    return await r.json();
+  } catch {
+    return { ok: false, reason: "failed" };
+  }
+}
+const KEY = "zoe.push.k";
 import { PUSH_TEXT, type PushLang } from "@/lib/push/texts";
 import { pushDates } from "@/lib/push/dates";
 import { liveWindow, slotsOk, type Decision, type Slots } from "@/lib/push/rules";
@@ -30,6 +41,7 @@ export function PushLink() {
   const [step, setStep] = useState<"edit" | "check" | "saved">("edit");
   const [warn, setWarn] = useState("");
   const [busy, setBusy] = useState(false);
+  const current = useRef<string | null>(null); // Codex P2: Antworten zu einem alten Link verwerfen
 
   const load = useCallback(async (t: string | null) => {
     if (!t || t === "vorschau") {
@@ -39,7 +51,8 @@ export function PushLink() {
       return;
     }
     setState({ kind: "loading" });
-    const r = await getLinkAction(t);
+    const r = await api({ op: "get", token: t });
+    if (current.current !== t) return;
     if (!r.ok) return setState({ kind: "error", reason: r.reason });
     setState({ kind: "ready", preview: false, test: r.test, weekStart: r.weekStart, open: r.open, lateNow: r.lateNow,
       handle: r.handle, language: toLang(r.language), decision: r.decision, slots: r.slots, version: r.version });
@@ -52,7 +65,16 @@ export function PushLink() {
   useEffect(() => {
     try { if (localStorage.getItem("zoe.color.v1") === "white") setTheme("white"); } catch {}
     const read = () => {
-      const t = decodeURIComponent(location.hash.replace(/^#/, "")) || null;
+      // Kennung aus dem #-Teil übernehmen und sofort aus der Adresse entfernen (kein Verlauf, keine Telemetrie).
+      // Für Neuladen bleibt sie nur in diesem Tab (sessionStorage).
+      let t = decodeURIComponent(location.hash.replace(/^#/, "")) || null;
+      if (t && t !== "vorschau") {
+        try { sessionStorage.setItem(KEY, t); } catch {}
+        history.replaceState(null, "", location.pathname);
+      } else if (!t) {
+        try { t = sessionStorage.getItem(KEY); } catch {}
+      }
+      current.current = t;
       setToken(t); setStep("edit"); setWarn(""); setTimes(EMPTY); setSkip(false);
       void load(t);
     };
@@ -79,8 +101,10 @@ export function PushLink() {
     const decision: Decision = skip ? "no_push" : "times";
     const slots: Slots = skip ? EMPTY : times;
     setBusy(true);
-    const r = await saveLinkAction(token, decision, slots, state.version);
+    const sent = token;
+    const r = await api({ op: "save", token, decision, slots, version: state.version });
     setBusy(false);
+    if (current.current !== sent) return;
     if (r.ok) {
       setState({ ...state, decision: r.decision, slots: r.slots, version: r.version });
       setStep("saved");

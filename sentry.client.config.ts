@@ -26,5 +26,24 @@ Sentry.init({
     /Network request failed/,
   ],
 
-  integrations: [Sentry.replayIntegration()],
+  // Push 1.2: auf dem Wochenlink keine Sitzungsaufzeichnung (Adresse enthält die Linkkennung)
+  integrations: typeof window !== "undefined" && window.location.pathname === "/push" ? [] : [Sentry.replayIntegration()],
+
+  // Push 1.2: die Linkkennung des Wochenlinks steht im #-Teil von /push -> nie an Sentry senden
+  beforeSend(event) {
+    if (event.request?.url) event.request.url = scrubPush(event.request.url);
+    return event;
+  },
+  beforeSendTransaction(event) {
+    if (event.request?.url) event.request.url = scrubPush(event.request.url);
+    return event;
+  },
+  beforeBreadcrumb(b) {
+    if (b.data) for (const k of ["url", "from", "to"]) if (typeof b.data[k] === "string") b.data[k] = scrubPush(b.data[k]);
+    return b;
+  },
 });
+
+function scrubPush(u: string): string {
+  return u.replace(/(\/push)#[^\s"']*/g, "$1");
+}

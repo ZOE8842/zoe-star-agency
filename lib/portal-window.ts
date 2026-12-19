@@ -50,6 +50,9 @@ const OPEN_API_PREFIXES = [
   "/api/i18n/set-lang",
   "/api/cron/",
   "/api/sync/",
+  // Push 1.2: persoenlicher Wochenlink. Nur dieser exakte Pfad, Berechtigung = Linkkennung (Migration 0070).
+  // Die Seite /push selbst ist eine oeffentliche Seite ohne Server Actions.
+  "/api/push-link",
 ];
 
 // Registrierung: waehrend der Pause fuer alle geschlossen, auch unangemeldet.
@@ -69,13 +72,7 @@ export type PauseClass =
 // hasActionHeader: Anfrage traegt den Header "next-action" (Server Action).
 // Server Actions lassen sich an JEDE Adresse schicken, auch an oeffentliche
 // Seiten. Deshalb zaehlt hier der Header und nicht der Pfad.
-// Push 1.2: der persoenliche Wochenlink (/push) bleibt auch waehrend der Pause erreichbar,
-// einschliesslich seiner Server Actions. Er oeffnet ausschliesslich den einen Wochenvorgang;
-// Berechtigung = gueltige Linkkennung, geprueft in der Datenbank (Migration 0070).
-export const PUSH_LINK_PATH = "/push";
-
 export function classifyPaused(path: string, hasActionHeader: boolean): PauseClass {
-  if (path === PUSH_LINK_PATH) return "open";
   if (hasActionHeader) return "admin";
   if (path === PAUSE_PATH) return "open";
   if (CLOSED_PREFIXES.some((p) => matchesPrefix(path, p))) return "closed";

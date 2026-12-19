@@ -132,7 +132,7 @@ revoke all on public.push_campaigns, public.push_recipients, public.push_plan_sl
 -- ---------------------------------------------------------------------
 create or replace function public.push__apply(
   p_campaign_id uuid, p_creator_id text, p_decision text, p_slots text[], p_expected_version integer,
-  p_source text, p_actor uuid
+  p_source text, p_actor uuid, p_token_hash text default null
 ) returns jsonb language plpgsql volatile security definer set search_path = public as $$
 declare
   c public.push_campaigns%rowtype;
@@ -149,12 +149,17 @@ begin
   select * into c from public.push_campaigns where id = p_campaign_id for share;
   if not found then return jsonb_build_object('ok', false, 'reason', 'invalid'); end if;
   if c.market <> 'DE' then return jsonb_build_object('ok', false, 'reason', 'market_locked'); end if;
-  if c.roster_complete is not true or c.roster_synced_at is null
-     or v_now - c.roster_synced_at > public.push_roster_max_age() then
+  -- Abgleich muss vollständig, endlich, nicht in der Zukunft und nicht zu alt sein (Codex P2)
+  if c.roster_complete is not true or c.roster_synced_at is null or not isfinite(c.roster_synced_at)
+     or c.roster_synced_at > v_now or v_now - c.roster_synced_at > public.push_roster_max_age() then
     return jsonb_build_object('ok', false, 'reason', 'roster_stale');
   end if;
-  select * into r from public.push_recipients where campaign_id = p_campaign_id and creator_id = p_creator_id;
+  -- Empfängerzeile sperren: Widerruf/Neuausstellung und Speichern laufen nacheinander (Codex P2)
+  select * into r from public.push_recipients where campaign_id = p_campaign_id and creator_id = p_creator_id for update;
   if not found or r.eligible is not true then return jsonb_build_object('ok', false, 'reason', 'not_eligible'); end if;
+  if p_token_hash is not null and (r.token_hash is distinct from p_token_hash or r.link_revoked_at is not null) then
+    return jsonb_build_object('ok', false, 'reason', 'invalid');
+  end if;
   if v_now >= greatest(c.deadline, coalesce(c.grace_until, c.deadline)) then
     return jsonb_build_object('ok', false, 'reason', 'closed');
   end if;
@@ -200,7 +205,7 @@ begin
   return jsonb_build_object('ok', true, 'version', v_version, 'late', v_late, 'status', v_status,
                             'decision', p_decision, 'slots', to_jsonb(p_slots), 'week_start', c.week_start);
 end $$;
-revoke all on function public.push__apply(uuid, text, text, text[], integer, text, uuid) from public, anon, authenticated;
+revoke all on function public.push__apply(uuid, text, text, text[], integer, text, uuid, text) from public, anon, authenticated;
 
 -- Empfänger zur Linkkennung (nur gültig, nicht widerrufen, berechtigt)
 create or replace function public.push__recipient(p_token_hash text)
@@ -245,7 +250,7 @@ declare r public.push_recipients%rowtype;
 begin
   select * into r from public.push__recipient(p_token_hash);
   if r.creator_id is null then return jsonb_build_object('ok', false, 'reason', 'invalid'); end if;
-  return public.push__apply(r.campaign_id, r.creator_id, p_decision, p_slots, p_expected_version, 'creator_link', null);
+  return public.push__apply(r.campaign_id, r.creator_id, p_decision, p_slots, p_expected_version, 'creator_link', null, p_token_hash);
 end $$;
 
 -- ---------------------------------------------------------------------
@@ -279,7 +284,8 @@ begin
   select * into c from public.push_campaigns where id = p_campaign_id for update;
   if not found then return jsonb_build_object('ok', false, 'reason', 'invalid'); end if;
   if c.market <> 'DE' then return jsonb_build_object('ok', false, 'reason', 'market_locked'); end if;
-  if p_synced_at is null or p_complete is null or jsonb_typeof(p_rows) <> 'array' then
+  if p_rows is null or p_synced_at is null or p_complete is null or jsonb_typeof(p_rows) is distinct from 'array'
+     or not isfinite(p_synced_at) or p_synced_at > public.push_clock() + interval '5 minutes' then
     return jsonb_build_object('ok', false, 'reason', 'bad_request');
   end if;
   if exists (select 1 from jsonb_array_elements(p_rows) e

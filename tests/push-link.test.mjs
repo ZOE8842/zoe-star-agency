@@ -51,11 +51,12 @@ test('Frist als Berliner Kalendergrenze ohne feste Offsets (Winter, Sommer, Umst
   assert.equal(t.berlinDate(new Date('2026-12-20T23:00:00Z')), '2026-12-21')
 })
 
-test('Portalpause: nur /push und seine Server Actions sind ausgenommen', async () => {
+test('Portalpause: nur /api/push-link ist offen, keine Server Actions auf /push (Codex P1)', async () => {
   const w = await load('lib/portal-window.ts')
-  assert.equal(w.classifyPaused('/push', true), 'open')
+  assert.equal(w.classifyPaused('/api/push-link', false), 'open')
+  assert.equal(w.classifyPaused('/api/push-linkx', false), 'admin')
   assert.equal(w.classifyPaused('/push', false), 'open')
-  assert.equal(w.classifyPaused('/push/x', true), 'admin')
+  assert.equal(w.classifyPaused('/push', true), 'admin')
   assert.equal(w.classifyPaused('/portal/admin/planung', true), 'admin')
   assert.equal(w.classifyPaused('/', true), 'admin')
 })
@@ -65,13 +66,21 @@ test('Wochenlink: Kennung nur im #-Teil, kein Index, kein Referrer, Speichern nu
   assert.match(page, /referrer: "no-referrer"/)
   assert.match(page, /index: false/)
   assert.match(comp, /location\.hash/)
-  assert.doesNotMatch(comp, /searchParams|location\.search/)
+  assert.doesNotMatch(comp, /searchParams|location\.search|"use server"/)
+  // Kennung sofort aus der Adresse entfernen, Antworten zu alten Links verwerfen, nur /api/push-link
+  assert.match(comp, /history\.replaceState\(null, "", location\.pathname\)/)
+  assert.match(comp, /if \(current\.current !== t\) return/)
+  assert.match(comp, /fetch\("\/api\/push-link"/)
+  // Sentry: Kennung aus URLs entfernen, keine Aufzeichnung auf /push
+  const sentry = read('sentry.client.config.ts')
+  assert.match(sentry, /scrubPush/)
+  assert.match(sentry, /pathname === "\/push" \? \[\]/)
   // Bestätigung erst nach Serverantwort
   assert.match(comp, /if \(r\.ok\) \{[\s\S]*setStep\("saved"\)/)
   // Geheimnis wird gehasht, nie geloggt; Testprofile nie in Produktion
   assert.match(store, /hashToken\(token\)/)
   assert.doesNotMatch(store, /console\./)
-  assert.match(store, /VERCEL_ENV !== "production"/)
+  assert.match(store, /VERCEL_ENV !== "production" &&\s*\(process\.env\.VERCEL_ENV === "preview" \|\| process\.env\.ZOE_PUSH_TESTMODE === "1"\)/)
   // FR-Agentur gesperrt
   assert.match(store, /market_locked/)
 })

@@ -38,7 +38,10 @@ const TOKEN_RE = /^[A-Za-z0-9_-]{20,100}$/;
 export const hashToken = (t: string) => createHash("sha256").update(t).digest("hex");
 
 // ---------- Testmodus (Vorschau) ----------
-export const TEST_ALLOWED = () => process.env.VERCEL_ENV !== "production";
+// Codex P2: nur ausdrücklich erlaubt (Vercel-Vorschau oder ZOE_PUSH_TESTMODE=1), nie in Produktion
+export const TEST_ALLOWED = () =>
+  process.env.VERCEL_ENV !== "production" &&
+  (process.env.VERCEL_ENV === "preview" || process.env.ZOE_PUSH_TESTMODE === "1");
 const TEST_PROFILES: Record<string, { handle: string; language: LinkState["language"]; market: "DE" | "FR" }> = {
   test_de_creator_ohne_portal_0001: { handle: "test.creator", language: "DE", market: "DE" },
   test_tr_creator_ohne_portal_0002: { handle: "test.tuerkce", language: "TR", market: "DE" },

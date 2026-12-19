@@ -240,3 +240,19 @@ test('Zwei Sitzungen: parallele Erstabgabe ergibt Konflikt, nichts doppelt', asy
   assert.equal(await d.one(`select count(*)::int from public.push_plan_slots`), 1)
   assert.equal(await d.one(`select count(*)::int from public.push_plan_log`), 1)
 })
+
+test('Codex P2: NULL-Abgleich, Zukunft/unendlich, Widerruf nach Neuausstellung', async () => {
+  const d = await setup()
+  await d.admin(true)
+  assert.equal((await d.one(`select public.push_admin_roster($1, null, '2026-12-19T21:00:00+01:00', true, 'test')`, [d.camp.campaign_id])).reason, 'bad_request')
+  assert.equal((await d.one(`select public.push_admin_roster($1, '[]'::jsonb, 'infinity', true, 'test')`, [d.camp.campaign_id])).reason, 'bad_request')
+  assert.equal((await d.one(`select public.push_admin_roster($1, '[]'::jsonb, '2027-01-01T00:00:00+01:00', true, 'test')`, [d.camp.campaign_id])).reason, 'bad_request')
+  // niemand wurde durch die abgelehnten Aufrufe entfernt
+  const ov = await d.one(`select public.push_admin_overview($1)`, [d.camp.campaign_id])
+  assert.deepEqual(ov.rows.map((r) => r.eligible), [true, true])
+  // Neuausstellung: alter Link speichert nicht mehr
+  await d.one(`select public.push_admin_link($1, $2, $3)`, [d.camp.campaign_id, CID, hash('neu-' + d.token)])
+  await d.admin(false)
+  assert.equal((await d.save('times', ['20:00', '', '', '', ''], 0)).reason, 'invalid')
+  assert.equal((await d.save('times', ['20:00', '', '', '', ''], 0, 'neu-' + d.token)).ok, true)
+})
