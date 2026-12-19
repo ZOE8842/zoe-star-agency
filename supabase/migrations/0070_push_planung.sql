@@ -18,8 +18,10 @@
 --     ((Mittwoch - 2 Tage)::timestamp AT TIME ZONE 'Europe/Berlin'), keine festen Offsets.
 --     Mo 00:00:00 ist die erste geschlossene Sekunde. Nachfrist nur gezielt (grace_until).
 --   * Eingabe = Push-Zeit (HH:MM, Berliner Zeit), höchstens eine pro Tag. Yang bekommt die Push-Zeit.
---   * Jede Speicherung ersetzt den Wochenstand vollständig. Erwartete Version ist Pflicht (NULL = abgelehnt),
---     parallele Erstabgaben ergeben einen Versionskonflikt. Speichern, Version und Protokoll atomar.
+--   * Push 1.5 (Nesip 20.12.2026, Vorrang vor 1.2/1.4): Die ERSTE Einreichung je Markt, Person und Mittwoch
+--     ist endgültig, auch ein Verzicht. Kein UPDATE, kein Löschen/Neuanlegen (Trigger), neue Links, Neuladen,
+--     zwei Geräte und Nachfrist ergeben keine zweite Antwort (reason 'already_submitted').
+--     Erwartete Version ist Pflicht und muss 0 sein (NULL = abgelehnt). Speichern und Protokoll atomar.
 --   * "offen" = Empfänger ohne Antwort; "gemeldet" / "verzichtet" / "verspätet" aus der Antwort.
 --   * Schreiben nur bei vollständigem, frischem Empfängerabgleich und aktueller Berechtigung.
 --   * Austritt beim Abgleich = Berechtigung weg und Link widerrufen.
@@ -100,7 +102,7 @@ create table if not exists public.push_plan_slots (
   sent_to_yang_at timestamptz,                    -- nur per push_admin_mark_sent, bei Änderung wieder null
   sent_version    integer,
   primary key (campaign_id, creator_id),
-  foreign key (campaign_id, creator_id) references public.push_recipients(campaign_id, creator_id) on delete cascade,
+  foreign key (campaign_id, creator_id) references public.push_recipients(campaign_id, creator_id) on delete restrict,
   constraint push_plan_slots_valid check (public.push_slots_ok(decision, slots))
 );
 
@@ -119,6 +121,26 @@ create table if not exists public.push_plan_log (
   changed_at   timestamptz not null,
   changed_by   uuid
 );
+
+-- Push 1.5: abgesendete Antworten unveränderlich (kein UPDATE der Antwort, kein DELETE).
+-- Erlaubt ist nur der separate Versandvermerk sent_to_yang_at / sent_version.
+create or replace function public.push__immutable()
+returns trigger language plpgsql as $$
+begin
+  if tg_op = 'DELETE' then
+    raise exception 'push_plan_slots: abgesendete Antworten dürfen nicht gelöscht werden';
+  end if;
+  if new.campaign_id is distinct from old.campaign_id or new.creator_id is distinct from old.creator_id
+     or new.decision is distinct from old.decision or new.slots is distinct from old.slots
+     or new.version is distinct from old.version or new.late is distinct from old.late
+     or new.source is distinct from old.source or new.updated_at is distinct from old.updated_at then
+    raise exception 'push_plan_slots: abgesendete Antworten sind unveränderlich';
+  end if;
+  return new;
+end $$;
+drop trigger if exists push_plan_slots_immutable on public.push_plan_slots;
+create trigger push_plan_slots_immutable before update or delete on public.push_plan_slots
+  for each row execute function public.push__immutable();
 
 alter table public.push_campaigns  enable row level security;
 alter table public.push_recipients enable row level security;
@@ -169,33 +191,23 @@ begin
   end if;
   v_status := case when v_late then 'verspaetet' when p_decision = 'no_push' then 'verzichtet' else 'gemeldet' end;
 
+  -- Push 1.5: Es gibt nur die erste Einreichung. Liegt schon eine Antwort vor, wird nichts geändert.
   select * into s from public.push_plan_slots
-   where campaign_id = p_campaign_id and creator_id = p_creator_id for update;
+   where campaign_id = p_campaign_id and creator_id = p_creator_id;
   if found then
-    if s.version <> p_expected_version then
-      return jsonb_build_object('ok', false, 'reason', 'conflict', 'version', s.version);
-    end if;
-    v_version := s.version + 1;
-    update public.push_plan_slots
-       set decision = p_decision, slots = p_slots, version = v_version, late = v_late, source = p_source,
-           updated_at = v_now,
-           -- geänderter Inhalt erscheint wieder als ungesendet (alte Bestätigung bleibt im Protokoll)
-           sent_to_yang_at = case when s.decision = p_decision and s.slots = p_slots then s.sent_to_yang_at end,
-           sent_version    = case when s.decision = p_decision and s.slots = p_slots then s.sent_version end
-     where campaign_id = p_campaign_id and creator_id = p_creator_id;
-  else
-    if p_expected_version <> 0 then
-      return jsonb_build_object('ok', false, 'reason', 'conflict', 'version', 0);
-    end if;
-    v_version := 1;
-    begin
-      insert into public.push_plan_slots (campaign_id, creator_id, decision, slots, version, late, source, updated_at)
-      values (p_campaign_id, p_creator_id, p_decision, p_slots, 1, v_late, p_source, v_now);
-    exception when unique_violation then
-      -- parallele Erstabgabe: als Versionskonflikt melden
-      return jsonb_build_object('ok', false, 'reason', 'conflict', 'version', 1);
-    end;
+    return jsonb_build_object('ok', false, 'reason', 'already_submitted', 'version', s.version);
   end if;
+  if p_expected_version <> 0 then
+    return jsonb_build_object('ok', false, 'reason', 'conflict', 'version', 0);
+  end if;
+  v_version := 1;
+  begin
+    insert into public.push_plan_slots (campaign_id, creator_id, decision, slots, version, late, source, updated_at)
+    values (p_campaign_id, p_creator_id, p_decision, p_slots, 1, v_late, p_source, v_now);
+  exception when unique_violation then
+    -- parallele Erstabgabe (zwei Geräte/Anfragen): die zweite gilt als bereits eingereicht
+    return jsonb_build_object('ok', false, 'reason', 'already_submitted', 'version', 1);
+  end;
 
   insert into public.push_plan_log (campaign_id, creator_id, action, status, source, old_decision, old_slots,
                                     new_decision, new_slots, version, changed_at, changed_by)

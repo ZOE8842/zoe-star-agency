@@ -31,7 +31,7 @@ export interface LinkState {
   test: boolean;
 }
 export type LinkFail = { ok: false; reason: "invalid" | "market_locked" | "not_connected" | "failed" };
-export type SaveFail = { ok: false; reason: "invalid" | "market_locked" | "closed" | "bad_slots" | "conflict" | "not_connected" | "failed"; version?: number };
+export type SaveFail = { ok: false; reason: "invalid" | "market_locked" | "closed" | "bad_slots" | "conflict" | "already_submitted" | "not_connected" | "failed"; version?: number };
 export type SaveOk = { ok: true; version: number; late: boolean; decision: Decision; slots: Slots; weekStart: string; test: boolean };
 
 const TOKEN_RE = /^[A-Za-z0-9_-]{20,100}$/;
@@ -115,6 +115,7 @@ export async function saveLink(token: unknown, decision: unknown, slots: unknown
     const store = await readTest(), now = new Date();
     const st = testState(token, store, now);
     if (!st.ok) return { ok: false, reason: st.reason === "market_locked" ? "market_locked" : "invalid" };
+    if (st.decision) return { ok: false, reason: "already_submitted", version: st.version }; // Push 1.5
     if (!st.open) return { ok: false, reason: "closed" };
     if (st.version !== v) return { ok: false, reason: "conflict", version: st.version };
     store[token] = { decision: dec, slots: sl, version: st.version + 1, late: false, updatedAt: now.toISOString() };
@@ -132,7 +133,7 @@ export async function saveLink(token: unknown, decision: unknown, slots: unknown
   const d = data as Record<string, unknown>;
   if (!d?.ok) {
     const r = String(d?.reason ?? "failed");
-    const known = ["invalid", "market_locked", "closed", "bad_slots", "conflict"] as const;
+    const known = ["invalid", "market_locked", "closed", "bad_slots", "conflict", "already_submitted"] as const;
     return { ok: false, reason: (known as readonly string[]).includes(r) ? (r as SaveFail["reason"]) : "failed", version: d?.version as number | undefined };
   }
   return { ok: true, version: Number(d.version), late: d.late === true, decision: dec, slots: sl, weekStart: String(d.week_start), test: false };

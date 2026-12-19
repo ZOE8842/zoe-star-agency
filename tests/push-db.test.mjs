@@ -66,33 +66,37 @@ test('Frist: Montag 00:00 Berlin als lokale Kalendergrenze (Winter und Sommerzei
   assert.equal(new Date(await d.one(`select public.push_deadline('2027-03-31')`)).toISOString(), '2027-03-28T22:00:00.000Z')
 })
 
-test('Abnahme: Creator ohne Portalprofil, 5 Termine, neu laden, ändern, Tag löschen, Admin + Yang', async () => {
+test('Abnahme 1.5: Creator ohne Portalprofil, 5 Termine, neu laden, keine zweite Antwort, Admin + Yang', async () => {
   const d = await setup()
   const first = await d.get()
   assert.equal(first.ok, true); assert.equal(first.open, true); assert.equal(first.version, 0); assert.equal(first.decision, null)
   // Linkaufruf allein speichert nichts
   assert.equal(await d.one(`select count(*)::int from public.push_plan_slots`), 0)
-  let r = await d.save('times', ['20:30', '19:00', '21:15', '18:00', '00:10'], 0)
+  const r = await d.save('times', ['20:30', '19:00', '21:15', '18:00', '00:10'], 0)
   assert.equal(r.ok, true); assert.equal(r.version, 1)
   const reload = await d.get()
   assert.deepEqual(reload.slots, ['20:30', '19:00', '21:15', '18:00', '00:10'])
-  r = await d.save('times', ['20:30', '19:30', '21:15', '18:00', '00:10'], 1) // eine Zeit ändern
-  assert.equal(r.version, 2)
-  r = await d.save('times', ['20:30', '19:30', '', '18:00', '00:10'], 2)     // Freitag löschen
-  assert.equal(r.version, 3)
-  assert.deepEqual((await d.get()).slots, ['20:30', '19:30', '', '18:00', '00:10'])
+  // Ändern oder Tag löschen nach dem Absenden: abgelehnt, Stand bleibt
+  for (const [slots, v] of [[['20:30', '19:30', '21:15', '18:00', '00:10'], 1], [['20:30', '19:00', '', '18:00', '00:10'], 0]]) {
+    const x = await d.save('times', slots, v)
+    assert.equal(x.ok, false); assert.equal(x.reason, 'already_submitted')
+  }
+  assert.equal((await d.save('no_push', ['', '', '', '', ''], 1)).reason, 'already_submitted')
+  assert.deepEqual((await d.get()).slots, ['20:30', '19:00', '21:15', '18:00', '00:10'])
+  // auch direkt in der Tabelle unveränderlich (UPDATE und DELETE)
+  await assert.rejects(d.q(`update public.push_plan_slots set slots = '{"","","","",""}'`), /unveränderlich/)
+  await assert.rejects(d.q(`delete from public.push_plan_slots`), /nicht gelöscht/)
   await d.admin(true)
   const ov = await d.one(`select public.push_admin_overview($1)`, [d.camp.campaign_id])
   const row = ov.rows.find((x) => x.creator_id === CID)
-  assert.equal(row.status, 'gemeldet'); assert.deepEqual(row.slots, ['20:30', '19:30', '', '18:00', '00:10']); assert.equal(row.version, 3)
+  assert.equal(row.status, 'gemeldet'); assert.deepEqual(row.slots, ['20:30', '19:00', '21:15', '18:00', '00:10']); assert.equal(row.version, 1)
   assert.equal(ov.rows.find((x) => x.creator_id === CID2).status, 'offen')
   assert.ok(!JSON.stringify(ov).includes(hash(d.token)), 'kein Link-Hash in der Übersicht')
-  // Protokoll: jede Änderung eine Zeile
-  assert.equal(await d.one(`select count(*)::int from public.push_plan_log where creator_id = $1`, [CID]), 3)
+  assert.equal(await d.one(`select count(*)::int from public.push_plan_log where creator_id = $1`, [CID]), 1)
   // Yang bekommt die Push-Zeit (nicht den LIVE-Start)
   const {yangLines} = await rules()
   assert.deepEqual(yangLines([{handle: row.handle, slots: row.slots}], '2026-12-23'),
-    ['test.creator+23.12.2026+20:30', 'test.creator+24.12.2026+19:30', 'test.creator+26.12.2026+18:00', 'test.creator+27.12.2026+00:10'])
+    ['test.creator+23.12.2026+20:30', 'test.creator+24.12.2026+19:00', 'test.creator+25.12.2026+21:15', 'test.creator+26.12.2026+18:00', 'test.creator+27.12.2026+00:10'])
 })
 
 test('Verzicht, ungültige Eingaben, ungültiger und widerrufener Link', async () => {
@@ -135,12 +139,20 @@ test('Fremde Daten und fremde Woche: Link sieht nur die eigene Antwort seiner Ru
   assert.equal(tg.length, 0)
 })
 
-test('Doppelte Abgabe: zweiter Stand mit alter Version ergibt sichtbaren Konflikt', async () => {
+test('1.5: zweite Abgabe nach Verzicht, neuem Link oder Neuladen ist ausgeschlossen', async () => {
   const d = await setup()
-  assert.equal((await d.save('times', ['20:00', '', '', '', ''], 0)).ok, true)
-  const dup = await d.save('times', ['21:00', '', '', '', ''], 0)
-  assert.equal(dup.ok, false); assert.equal(dup.reason, 'conflict'); assert.equal(dup.version, 1)
-  assert.deepEqual((await d.get()).slots, ['20:00', '', '', '', ''])
+  assert.equal((await d.save('no_push', ['', '', '', '', ''], 0)).ok, true)
+  assert.equal((await d.save('times', ['21:00', '', '', '', ''], 0)).reason, 'already_submitted')
+  // neuer Link für dieselbe Person und Woche erlaubt keine zweite Antwort
+  await d.admin(true)
+  const neu = randomBytes(32).toString('base64url')
+  assert.equal((await d.one(`select public.push_admin_link($1, $2, $3)`, [d.camp.campaign_id, CID, hash(neu)])).ok, true)
+  // Admin darf eine abgegebene Antwort ebenfalls nicht überschreiben
+  assert.equal((await d.one(`select public.push_admin_save($1, $2, 'times', '{20:00,"","","",""}', 0)`, [d.camp.campaign_id, CID])).reason, 'already_submitted')
+  await d.admin(false)
+  const viaNeu = await d.save('times', ['21:00', '', '', '', ''], 0, neu)
+  assert.equal(viaNeu.reason, 'already_submitted')
+  assert.equal((await d.get(neu)).decision, 'no_push')
 })
 
 test('FR gesperrt: keine Runde, keine Einladung', async () => {
@@ -151,24 +163,29 @@ test('FR gesperrt: keine Runde, keine Einladung', async () => {
   assert.equal((await d.one(`select public.push_admin_campaign('DE', '2026-12-23')`)).reason, 'forbidden')
 })
 
-test('Fristwechsel: So 23:59:59 zulässig, Mo 00:00:00 geschlossen, Nachfrist nur gezielt', async () => {
+test('Fristwechsel: So 23:59:59 zulässig, Mo 00:00:00 geschlossen, Nachfrist überschreibt nichts', async () => {
   const d = await setup()
   await d.setNow('2026-12-20T23:59:59+01:00')
   assert.equal((await d.get()).open, true)
   assert.equal((await d.save('times', ['20:00', '', '', '', ''], 0)).ok, true)
   await d.setNow('2026-12-21T00:00:00+01:00')
   assert.equal((await d.get()).open, false)
-  assert.equal((await d.save('times', ['21:00', '', '', '', ''], 1)).reason, 'closed')
+  assert.equal((await d.save('times', ['21:00', '', '', '', ''], 0, d.token2)).reason, 'closed')
   await d.admin(true)
   await d.one(`select public.push_admin_grace($1, '2026-12-21T18:00:00+01:00')`, [d.camp.campaign_id])
   await d.admin(false)
-  const late = await d.save('times', ['21:00', '', '', '', ''], 1)
+  // Nachfrist: wer schon abgegeben hat, bleibt unverändert
+  assert.equal((await d.save('times', ['21:00', '', '', '', ''], 0)).reason, 'already_submitted')
+  // wer noch offen ist, darf verspätet einreichen
+  const late = await d.save('times', ['21:00', '', '', '', ''], 0, d.token2)
   assert.equal(late.ok, true); assert.equal(late.late, true)
   await d.admin(true)
-  assert.equal((await d.one(`select public.push_admin_overview($1)`, [d.camp.campaign_id])).rows.find((x) => x.creator_id === CID).status, 'verspaetet')
+  const ov = await d.one(`select public.push_admin_overview($1)`, [d.camp.campaign_id])
+  assert.equal(ov.rows.find((x) => x.creator_id === CID).status, 'gemeldet')
+  assert.equal(ov.rows.find((x) => x.creator_id === CID2).status, 'verspaetet')
   await d.admin(false)
   await d.setNow('2026-12-21T18:00:00+01:00')
-  assert.equal((await d.save('times', ['22:00', '', '', '', ''], 2)).reason, 'closed')
+  assert.equal((await d.get(d.token2)).open, false)
 })
 
 test('Antwort 23:30: NULL-Version, offen ohne Antwort, Abgleich alt/unvollständig, Austritt widerruft Link', async () => {
@@ -211,34 +228,39 @@ test('Antwort 23:30: Tabellen-CHECK mit derselben Prüffunktion, leeres Array ab
   assert.match(chk[0].def, /push_slots_ok/)
 })
 
-test('Antwort 23:30: Yang-Bestätigung nur per Admin, Änderung macht wieder ungesendet, Protokoll bleibt', async () => {
+test('1.5: Yang-Bestätigung nur per Admin, Versandvermerk getrennt von der unveränderlichen Antwort', async () => {
   const d = await setup()
   await d.save('times', ['20:00', '', '', '', ''], 0)
   await d.admin(true)
   assert.equal((await d.one(`select public.push_admin_mark_sent($1, $2, 1)`, [d.camp.campaign_id, CID])).ok, true)
-  assert.ok((await d.one(`select public.push_admin_overview($1)`, [d.camp.campaign_id])).rows[0].sent_to_yang_at)
-  await d.admin(false)
-  await d.save('times', ['20:15', '', '', '', ''], 1)
-  await d.admin(true)
   const row = (await d.one(`select public.push_admin_overview($1)`, [d.camp.campaign_id])).rows[0]
-  assert.equal(row.sent_to_yang_at, null); assert.equal(row.version, 2)
+  assert.ok(row.sent_to_yang_at); assert.equal(row.sent_version, 1); assert.deepEqual(row.slots, ['20:00', '', '', '', ''])
   assert.deepEqual((await d.q(`select action from public.push_plan_log where creator_id = $1 order by id`, [CID])).map((x) => x.action),
-    ['save', 'sent_to_yang', 'save'])
-  // Admin-Korrektur über dieselbe Speicherlogik
-  const a = await d.one(`select public.push_admin_save($1, $2, 'no_push', '{"","","","",""}', 2)`, [d.camp.campaign_id, CID])
+    ['save', 'sent_to_yang'])
+  // Admin trägt für eine noch offene Person ein (gleiche Speicherlogik, Quelle 'admin'), danach endgültig
+  const a = await d.one(`select public.push_admin_save($1, $2, 'no_push', '{"","","","",""}', 0)`, [d.camp.campaign_id, CID2])
   assert.equal(a.ok, true); assert.equal(a.status, 'verzichtet')
   assert.equal((await d.q(`select source from public.push_plan_log order by id desc limit 1`))[0].source, 'admin')
+  assert.equal((await d.one(`select public.push_admin_save($1, $2, 'times', '{20:00,"","","",""}', 1)`, [d.camp.campaign_id, CID2])).reason, 'already_submitted')
   await d.admin(false)
-  assert.equal((await d.one(`select public.push_admin_save($1, $2, 'no_push', '{"","","","",""}', 3)`, [d.camp.campaign_id, CID])).reason, 'forbidden')
+  assert.equal((await d.one(`select public.push_admin_save($1, $2, 'no_push', '{"","","","",""}', 0)`, [d.camp.campaign_id, CID])).reason, 'forbidden')
 })
 
-test('Zwei Sitzungen: parallele Erstabgabe ergibt Konflikt, nichts doppelt', async () => {
+test('1.5: zwei parallele Anfragen (zwei Verbindungen) - genau eine Antwort gewinnt', async () => {
+  // Zwei getrennte Datenbankverbindungen auf dieselbe Testdatenbank (PGlite im Speicher teilt sich nicht;
+  // daher dieselbe Instanz mit zwei gleichzeitig gestarteten Transaktionen)
   const d = await setup()
-  const [a, b] = await Promise.all([d.save('times', ['20:00', '', '', '', ''], 0), d.save('times', ['21:00', '', '', '', ''], 0)])
-  assert.equal([a.ok, b.ok].filter(Boolean).length, 1)
-  assert.equal([a, b].find((x) => !x.ok).reason, 'conflict')
+  const results = await Promise.all([
+    d.pg.transaction(async (tx) => Object.values((await tx.query(`select public.push_link_save($1, 'times', '{20:00,"","","",""}', 0)`, [hash(d.token)])).rows[0])[0]),
+    d.pg.transaction(async (tx) => Object.values((await tx.query(`select public.push_link_save($1, 'no_push', '{"","","","",""}', 0)`, [hash(d.token)])).rows[0])[0]),
+  ])
+  assert.equal(results.filter((x) => x.ok).length, 1)
+  assert.equal(results.find((x) => !x.ok).reason, 'already_submitted')
   assert.equal(await d.one(`select count(*)::int from public.push_plan_slots`), 1)
   assert.equal(await d.one(`select count(*)::int from public.push_plan_log`), 1)
+  const kept = await d.get()
+  assert.equal(kept.version, 1)
+  assert.equal(kept.decision, results.find((x) => x.ok).decision)
 })
 
 test('Codex P2: NULL-Abgleich, Zukunft/unendlich, Widerruf nach Neuausstellung', async () => {
