@@ -5,7 +5,7 @@
 import type { Metadata } from "next";
 import { PushLink } from "./PushLink";
 
-export const dynamic = "force-static";
+export const dynamic = "force-dynamic"; // Root-Layout liest die Sitzung; Seite selbst enthält keine Daten
 export const metadata: Metadata = {
   title: "Push-Zeiten",
   robots: { index: false, follow: false, nocache: true },
