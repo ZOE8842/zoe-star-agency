@@ -11,7 +11,8 @@ import {stripTypeScriptTypes} from 'node:module'
 const js = stripTypeScriptTypes(readFileSync(new URL('../lib/zoe-ui/model.ts', import.meta.url), 'utf8'))
 const M = await import('data:text/javascript;base64,' + Buffer.from(js).toString('base64'))
 
-const NOW = Date.parse('2026-12-19T23:00:00Z')
+// 23:30 Berlin am 19.12. (vor dem Tageswechsel)
+const NOW = Date.parse('2026-12-19T22:30:00Z')
 const room = (i, over = {}) => ({
   id: `sec${i}`, market: 'DE', room: String(1000 + i), handle: `h${i}`, status: 'live',
   at: Date.parse('2026-12-19T21:00:20Z'), start: Date.parse('2026-12-19T20:00:00Z'), startKnown: true,
@@ -45,6 +46,11 @@ test('Stand 22:00: 59 Zeilen -> 52 Master-Kandidaten, 0 sichtbar', () => {
   // gleicher Wert wie der Zaehler der Ansicht "master" (frueher "Masterliste")
   assert.equal(M.countsFor(all, 'DE').master, 52)
   assert.equal(M.countsFor(all, 'DE').live, 0)
+  // nach Mitternacht (00:10 Berlin) zaehlen dieselben Zeilen als Vortag: 0 Kandidaten
+  const late = input(rooms, {now: Date.parse('2026-12-19T23:10:00Z')})
+  const f2 = M.funnelFor(late, M.buildCandidates(late), 'DE')
+  assert.equal(f2.previousDay, 59)
+  assert.equal(f2.master, 0)
 })
 
 test('frisch, frei, reserviert, global aus, persoenlich ausgeblendet', () => {
@@ -73,4 +79,50 @@ test('frisch, frei, reserviert, global aus, persoenlich ausgeblendet', () => {
   // sichtbar nur sec1: frei, nicht reserviert, nicht aus, nicht ausgeblendet
   assert.equal(f.visible, 1)
   assert.equal(M.funnelFor(inp, all, 'FR').master, 0)
+})
+
+// ── ABNAHME_SCOUT_0003: Tageswechsel je Land, vor und nach Mitternacht ──────
+for (const market of ['DE', 'FR']) {
+  test(`Tageswechsel ${market}: Vortag ausblenden, frische Meldung desselben Raums einmal zeigen`, () => {
+    const before = Date.parse('2026-12-19T22:58:00Z') // 23:58 Berlin
+    const after = Date.parse('2026-12-19T23:03:00Z') // 00:03 Berlin (20.12.)
+    const r = (at, over = {}) => room(1, {market, at, start: Date.parse('2026-12-19T22:00:00Z'), ...over})
+    const fresh = {[market]: new Set(['sec1']), [market === 'DE' ? 'FR' : 'DE']: new Set()}
+    const checks = (at) => [{id: 'sec1', market, room: '1001', eligible: true, at}]
+    // vor Mitternacht: sichtbar
+    let inp = input([r(before - 30_000)], {now: before, freeIds: fresh, checks: checks(before - 20_000)})
+    let all = M.buildCandidates(inp)
+    let f = M.funnelFor(inp, all, market)
+    assert.equal(f.visible, 1)
+    assert.equal(f.previousDay, 0)
+    // nach Mitternacht ohne neue Meldung: ausgeblendet, als Vortag gezaehlt
+    inp = input([r(before - 30_000)], {now: after, freeIds: fresh, checks: checks(before - 20_000)})
+    all = M.buildCandidates(inp)
+    f = M.funnelFor(inp, all, market)
+    assert.equal(all.filter((p) => p.market === market && !p.own).length, 0)
+    assert.equal(f.previousDay, 1)
+    assert.equal(f.visible, 0)
+    // frische Meldung DESSELBEN Raums nach Mitternacht (gleiche room_id): genau ein Profil
+    inp = input([r(after - 20_000)], {now: after, freeIds: fresh, checks: checks(after - 10_000)})
+    all = M.buildCandidates(inp)
+    f = M.funnelFor(inp, all, market)
+    assert.equal(all.filter((p) => p.market === market && !p.own).length, 1)
+    assert.equal(f.visible, 1)
+  })
+}
+
+test('Tagesbeginn Berlin auch bei Sommerzeit', () => {
+  assert.equal(new Date(M.berlinDayStart(Date.parse('2026-12-20T10:00:00Z'))).toISOString(), '2026-12-19T23:00:00.000Z')
+  assert.equal(new Date(M.berlinDayStart(Date.parse('2026-07-01T10:00:00Z'))).toISOString(), '2026-06-30T22:00:00.000Z')
+  // Tag der Umstellung (29.03.2026): Mitternacht noch Winterzeit
+  assert.equal(new Date(M.berlinDayStart(Date.parse('2026-03-29T12:00:00Z'))).toISOString(), '2026-03-28T23:00:00.000Z')
+})
+
+test('Leeres Scouting: nie stille Null', () => {
+  const base = {market: 'FR', rows: 0, previousDay: 0, rooms: 0, noId: 0, ids: 0, team: 0, notMaster: 0, master: 0,
+    liveFresh: 0, freeFresh: 0, reserved: 0, globalOff: 0, hiddenMine: 0, visible: 0}
+  assert.match(M.scoutEmptyText(base, {ok: false, label: 'Außerhalb Scout-Fenster · nächstes ab 02:00'}, 0), /^Außerhalb Scout-Fenster.*kein Nullwert/)
+  assert.match(M.scoutEmptyText({...base, liveFresh: 3}, {ok: true, label: 'ok'}, 3), /^3 LIVE .*ohne frische Einladbarkeitsprüfung/)
+  assert.match(M.scoutEmptyText({...base, master: 4}, {ok: true, label: 'ok'}, 0), /^Keine geprüften freien Lives\. Quelle aktuell, 4/)
+  assert.match(M.funnelText({...base, rows: 3, previousDay: 1}), /^Zählerfolge FR: 3 Raumzeilen \(davon 1 vom Vortag/)
 })

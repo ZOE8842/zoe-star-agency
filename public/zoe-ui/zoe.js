@@ -178,7 +178,7 @@ function mount(el,api,opts={}){
  }
  function listing(){
  const {total,items}=result;
- if(!total)return `<div class="empty">${ic('Inbox',32)}<strong>${search||only?'Keine Treffer':view==='off'?'Keine deaktivierten Profile':view==='hidden'?'Nichts für dich ausgeblendet':view==='mine'?'Deine Auswahl ist leer':view==='live'?'Gerade keine bestätigten Lives':'Keine Profile'}</strong>${btn(search||only?'clear':'go-'+(view==='live'?'master':'live'),search||only?'Filter löschen':view==='live'?'Masterliste öffnen':'Zum Scouting','primary')}</div>`;
+ if(!total)return `<div class="empty">${ic('Inbox',32)}<strong>${search||only?'Keine Treffer':view==='off'?'Keine deaktivierten Profile':view==='hidden'?'Nichts für dich ausgeblendet':view==='mine'?'Deine Auswahl ist leer':view==='live'?'Gerade keine bestätigten Lives':'Keine Profile'}</strong>${/* ZOE 1.4: Grund vom Server (ABNAHME_SCOUT_0003), escaped */view==='live'&&!search&&!only&&result.emptyText?'<p>'+esc(result.emptyText)+'</p>':''}${btn(search||only?'clear':'go-'+(view==='live'?'master':'live'),search||only?'Filter löschen':view==='live'?'Masterliste öffnen':'Zum Scouting','primary')}</div>`;
  let grid=layout==='grid'&&(view==='live'||view==='own');
  let data=grid?items.filter(p=>p.live):items;
  return `<div class="${grid?'grid':'rows'}">${data.map(p=>grid?tile(p):row(p)).join('')}</div>`+(grid&&view==='own'?`<h2>Weitere Creator</h2><div class="rows">${items.filter(p=>!p.live).map(p=>row(p)).join('')}</div>`:'')+(total>limit?`<div class="pages">${offset?icon('prev','ChevronLeft','Zurück','square'):''}${fmt(offset+1)}–${fmt(offset+items.length)} von ${fmt(total)}${offset+limit<total?icon('next','ChevronRight','Weiter','square'):''}</div>`:'');
