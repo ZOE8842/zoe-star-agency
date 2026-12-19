@@ -38,6 +38,8 @@ const QueryInput = z.object({
   view: z.enum(ZOE_VIEWS as unknown as ["live", "master", "mine", "off", "today", "own", "push"]),
   search: z.string().max(200).default(""),
   only: z.boolean().default(false),
+  // Supporter 1.4: Filter aus dem Supporter-Dialog (all | gift | visit)
+  support: z.enum(["all", "gift", "visit"]).default("all"),
   order: z.enum(ZOE_ORDERS as unknown as ["diamonds", "minutes", "eyes", "name"]).default("diamonds"),
   offset: z.number().int().min(0).max(1_000_000).default(0),
   limit: z.number().int().min(1).max(48).default(PAGE_SIZE),

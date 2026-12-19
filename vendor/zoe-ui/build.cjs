@@ -17,6 +17,7 @@ const out = path.join(__dirname, "..", "..", "public", "zoe-ui", "zoe.js");
 
 fs.writeFileSync(
   out,
-  '(()=>{\n"use strict";\n' + read("icons.js") + "const styles=" + JSON.stringify(read("ui.css")) + ";\n" + read("ui.js") + "\n})();\n",
+  // Supporter 1.4: supporter.css an die Styles, supporter.js nach ui.js (gleicher Gueltigkeitsbereich)
+  '(()=>{\n"use strict";\n' + read("icons.js") + "const styles=" + JSON.stringify(read("ui.css") + read("supporter.css")) + ";\n" + read("ui.js") + "\n" + read("supporter.js") + "\n})();\n",
 );
 console.log("geschrieben:", path.relative(process.cwd(), out));
