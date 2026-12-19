@@ -108,7 +108,9 @@ test('Bundles entsprechen den Quellen', () => {
   const z = (f) => read('vendor/zoe-ui/src/' + f)
   const s = (f) => read('vendor/scout-1.1/src/' + f)
   const css = (u) => u + '\n' + z('design-1.1.css') + '\n' + z('theme.css')
-  const zoe = '(()=>{\n"use strict";\n' + z('icons.js') + z('brand.js') + 'const styles=' + JSON.stringify(css(z('ui.css'))) + ';\n' + z('ui.js') + '\n})();\n'
+  // ZOE 1.4: zoe.js enthaelt zusaetzlich dashboard-1.4.css (nach design-1.1.css, vor theme.css)
+  const zoeCss = z('ui.css') + '\n' + z('design-1.1.css') + '\n' + z('dashboard-1.4.css') + '\n' + z('theme.css')
+  const zoe = '(()=>{\n"use strict";\n' + z('icons.js') + z('brand.js') + 'const styles=' + JSON.stringify(zoeCss) + ';\n' + z('ui.js') + '\n})();\n'
   const scout = '(()=>{\n"use strict";\n' + s('icons.js') + z('brand.js') + 'const styles=' + JSON.stringify(css(s('ui.css'))) + ';\n' + s('ui.js') + '\n})();\n'
   assert.equal(read('public/zoe-ui/zoe.js'), zoe)
   assert.equal(read('public/zoe-ui/scout-1.1.js'), scout)

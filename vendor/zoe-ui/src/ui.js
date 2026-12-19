@@ -136,18 +136,62 @@ function mount(el,api,opts={}){
  if(p.live&&api.attachPreview)cleanVideo=api.attachPreview($('#preview'),p);
  }
  const line=(a,k,title,sub)=>btn(a,`${ic(k,21)}<div><strong>${title}</strong><small>${sub}</small></div>${ic('ChevronRight',18)}`,'line');
+ /* ZOE-1.4 D1: Dashboard aus summary.board (lib/zoe-ui/dashboard.ts). Jede Zahl mit Art (Ist/Prognose/Vergleich),
+    Zustand (gerundet, bestätigte 0, "–" mit Grund), Quelle und Messzeit. Ohne board alte Ansicht (Fallback). */
+ const KIND={ist:'Ist',schaetzung:'Schätzung',prognose:'Prognose',bezug:'Vergleich'};
+ const berlin=iso=>{const t=Date.parse(iso);return Number.isFinite(t)?new Date(t).toLocaleString('de-DE',{timeZone:'Europe/Berlin',day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'})+' Uhr':'unbekannt'};
+ function mval(m){
+ if(!m||m.state==='missing'||m.value==null)return '–';
+ const v=Number(m.value);
+ if(m.unit==='diamonds'&&m.state==='rounded'&&m.raw)return esc(m.raw);
+ const sign=m.key==='hour'&&v>0?'+':'';
+ const pre=m.state==='rounded'?'≈ ':'';
+ if(m.unit==='usd')return pre+v.toLocaleString('de-DE',{minimumFractionDigits:2,maximumFractionDigits:2})+' $';
+ if(m.unit==='percent')return pre+v.toLocaleString('de-DE',{maximumFractionDigits:2})+' %';
+ return pre+sign+v.toLocaleString('de-DE');
+ }
+ const mtag=m=>`<em class="kind k-${esc(m.kind)}">${KIND[m.kind]||''}</em>`+(m.state==='rounded'?'<em class="kind k-round">gerundet</em>':m.state==='zero'?'<em class="kind k-zero">bestätigt 0</em>':'');
+ const mtile=m=>m?`<div class="tile${m.state==='missing'?' miss':''}" title="${esc(m.source+' · '+m.period)}"><small>${esc(m.label)}</small><strong>${mval(m)}</strong><span class="tags">${mtag(m)}</span><small class="why">${esc(m.note||m.period)}</small></div>`:'';
+ const pick=(list,k)=>(list||[]).find(m=>m.key===k);
+ function srcLine(sec,what){
+ if(!sec)return '';
+ const at=sec.measuredAt?berlin(sec.measuredAt):'Messzeit unbekannt';
+ return `<div class="srcline${sec.stale||!sec.valid?' old':''}">${esc(what)} · Stand ${esc(at)}${sec.stale?' · <b>veraltet, letzter verlässlicher Stand</b>':''}${sec.valid?'':' · '+esc(sec.reason||'')}</div>`;
+ }
+ function dayBoard(b){
+ const d=b.day,M=d.metrics,dia=pick(M,'diamonds'),hr=pick(M,'hour');
+ return `<div class="hero"><span>${stone()} Diamanten heute <em class="kind k-ist">Ist</em>${dia&&dia.state==='rounded'?'<em class="kind k-round">gerundet</em>':''}</span><strong>${mval(dia)}</strong><span>Letzte Stunde · ${mval(hr)}${hr&&hr.note?' · '+esc(hr.note):''}</span></div>
+ ${srcLine(d,'Backstage Tageskarte '+b.market)}
+ <div class="tiles">${['diamondsYesterday','active','activeYesterday','newCreators','goLive','validGoLive','validActive','liveNow','total'].map(k=>mtile(pick(M,k))).join('')}</div>`
+ }
+ function monthBoard(b){
+ const m=b.month,M=m.metrics,cur=pick(M,'monthDiamonds'),vs=pick(M,'monthVsPrev');
+ if(!m.valid)return `<div class="hero"><span>${stone()} Diamanten im Monat</span><strong>–</strong><span>${esc(m.reason||'Monatsquelle fehlt')}</span></div>`;
+ const pots=['stufen','aktivitaet','inkrementell','regional'];
+ const B=m.bonus,F=m.forecast,ist=pick(B,'bonusIst'),pro=pick(F,'bonusPrognose');
+ return `<div class="hero"><span>${stone()} Diamanten ${esc(m.monthLabel||'im Monat')} <em class="kind k-ist">Ist</em></span><strong>${mval(cur)}</strong><span>Stand zum Vormonat · ${mval(vs)}${vs&&vs.note?' · '+esc(vs.note):''}</span></div>
+ ${srcLine(m,'Backstage Monatsabruf '+b.market)}
+ <div class="tiles">${['monthPrev','monthActive','monthRate'].map(k=>mtile(pick(M,k))).concat(mtile(pick(F,'diamondsPrognose'))).join('')}</div>
+ <div class="section"><h2>Bonusarten</h2></div>
+ <div class="pots" role="table" aria-label="Bonusarten Ist und Prognose"><div class="pothead" role="row"><span role="columnheader">Anreiz</span><span role="columnheader">Ist</span><span role="columnheader">Prognose</span></div>
+ ${pots.map(k=>{const a=pick(B,'pot_'+k),f=pick(F,'fpot_'+k);return `<div role="row"><span role="cell">${esc(a?.label||k)}</span><span role="cell">${mval(a)}</span><span role="cell" class="prog">${mval(f)}</span></div>`}).join('')}
+ <div role="row" class="potsum"><span role="cell">Bonus gesamt</span><span role="cell">${mval(ist)}</span><span role="cell" class="prog">${mval(pro)}</span></div></div>
+ <small class="why">Ist und Prognose kommen beide aus Backstage. Die Prognose ist die Hochrechnung von Backstage bis Monatsende, kein erreichter Wert. Vormonat = gleicher Zeitraum im Vormonat.</small>`
+ }
+ /* ZOE-1.4 D2: unvollständige oder unklare LIVE-Liste ehrlich anzeigen */
+ function liveHint(b){const l=b&&pick(b.day.metrics,'liveNow');return l&&l.note&&/geladen|unklar|nicht lesbar/.test(l.note)?`<div class="srcline old">${esc(l.note)}</div>`:''}
  function today(){
- const s=result.summary;
+ const s=result.summary,b=s.board;
+ const left=b?(month?monthBoard(b):dayBoard(b)):`<div class="hero"><span>${stone()} Diamanten ${month?'im Monat':'heute'}</span><strong>${fmt(month?s.month:s.today)}</strong><span>${month?'Bonus bisher · '+(s.bonus==null?'–':fmt(s.bonus)+' $'):'Letzte Stunde · '+(s.growth==null?'–':'+'+fmt(s.growth))}</span></div>
+ <div class="kpis"><div><small>${month?'Prognose':'Gestern'}</small><strong>${month?(s.forecast==null?'–':fmt(s.forecast)+' $'):fmt(s.yesterday)}</strong></div><div><small>Aktiv</small><strong>${fmt(s.active)}</strong></div><div><small>Gültig live</small><strong>${s.rate==null?'–':fmt(s.rate)+' %'}</strong></div><div><small>Jetzt live</small><strong>${fmt(stale?null:result.counts.own)}</strong></div></div>`;
  return head('<div class="switch">'+btn('day','Tag',month?'':'on')+btn('month','Monat',month?'on':'')+'</div>')+`<div class="sub">${market} · ${esc(s.asOf)}</div>
  <div class="day">
- <div class="daycol">
- <div class="hero"><span>${stone()} Diamanten ${month?'im Monat':'heute'}</span><strong>${fmt(month?s.month:s.today)}</strong><span>${month?'Bonus bisher · '+(s.bonus==null?'–':fmt(s.bonus)+' $'):'Letzte Stunde · '+(s.growth==null?'–':'+'+fmt(s.growth))}</span></div>
- <div class="kpis"><div><small>${month?'Prognose':'Gestern'}</small><strong>${month?(s.forecast==null?'–':fmt(s.forecast)+' $'):fmt(s.yesterday)}</strong></div><div><small>Aktiv</small><strong>${fmt(s.active)}</strong></div><div><small>Gültig live</small><strong>${s.rate==null?'–':fmt(s.rate)+' %'}</strong></div><div><small>Jetzt live</small><strong>${fmt(stale?null:result.counts.own)}</strong></div></div>
+ <div class="daycol">${left}
  <div class="section"><h2>Heute im Fokus</h2></div><div class="rows">${line('go-push','CalendarClock','Push-Zeiten anfragen','Mi – So · Entwurf')}${line('go-live','Radar','Scouting öffnen',fmt(result.counts.live)+' freie LIVE-Profile')}${line('showwatch','Gift','Markierte Supporter',fmt(result.counts.watch)+' Hinweise im Scouting')}${line('go-mine','Bookmark','Meine Auswahl',fmt(result.counts.mine)+' zugeordnet')}</div>
  </div>
- <div class="daycol"><div class="section"><h2>Jetzt live</h2>${btn('go-own','Alle ansehen','link')}</div><div class="rows">${result.items.slice(0,8).map(p=>row(p,true)).join('')||'<p>'+(stale||result.counts.own==null?'Stand fehlt':'Niemand live')+'</p>'}</div></div>
+ <div class="daycol"><div class="section"><h2>Jetzt live</h2>${btn('go-own','Alle ansehen','link')}</div>${liveHint(b)}<div class="rows">${result.items.slice(0,8).map(p=>row(p,true)).join('')||'<p>'+(stale||result.counts.own==null?'Stand fehlt':'Niemand live')+'</p>'}</div></div>
  </div>`
- }/* ZOE-1.1 U3: Tageszahlen + Fokus links, Jetzt live rechts; fehlende Werte "–", "Stand fehlt" ≠ "Niemand live" */
+ }/* ZOE-1.1 U3 + ZOE-1.4 D1: Tageszahlen + Fokus links, Jetzt live rechts; "Stand fehlt" ≠ "Niemand live" */
  function push(){
  if(!api.readSlots||!api.saveSlots)return head()+'<p>Die Push-Planung ist noch nicht angebunden.</p>';
  return head()+`<div class="sub">Mittwoch bis Sonntag · lokale Zeit · Entwurf</div><div class="rows">${line('request','MessageSquareText','Zeiten anfragen','Erinnerung für Samstag kopieren')}${line('plan','CalendarClock','Plan für Yang','Aus eingetragenen Zeiten erstellen')}</div><h2>Rückmeldungen</h2><div class="rows">${result.items.map(p=>`<div data-id="${esc(p.id)}">${line('edit','Clock3','@'+esc(p.handle),esc(slotMap[p.id]?.join(' · ')||'Zeiten eintragen'))}</div>`).join('')}</div>`

@@ -34,6 +34,7 @@ import {
   type ZoeResponse,
   type ZoeSummary,
 } from "./model";
+import { buildDashboard, type DashBoard } from "./dashboard";
 
 const TZ = "Europe/Berlin";
 const OWN_HISTORY_DAYS = 7;
@@ -49,17 +50,25 @@ interface SnapRow {
   live_list_complete: boolean | null;
   live_count: number | null;
   live_now: unknown;
+  live_total: number | null;
   diamonds_current_raw: string | null;
   diamonds_yesterday_raw: string | null;
   active_creators_current_raw: string | null;
+  active_creators_yesterday_raw: string | null;
+  valid_active_creators_current_raw: string | null;
+  new_creators_current_raw: string | null;
   go_live_rate_current_raw: string | null;
   valid_go_live_rate_current_raw: string | null;
+  // ZOE 1.4: Monatsabruf (chart.backstage = Ist-Bonus, Toepfe, Backstage-Prognose)
+  chart: unknown;
+  chart_month: string | null;
 }
 
 const SNAP_COLUMNS =
-  "scraped_at,logical_today_start,live_status,live_list_complete,live_count,live_now," +
-  "diamonds_current_raw,diamonds_yesterday_raw,active_creators_current_raw," +
-  "go_live_rate_current_raw,valid_go_live_rate_current_raw";
+  "scraped_at,logical_today_start,live_status,live_list_complete,live_count,live_total,live_now," +
+  "diamonds_current_raw,diamonds_yesterday_raw,active_creators_current_raw,active_creators_yesterday_raw," +
+  "valid_active_creators_current_raw,new_creators_current_raw," +
+  "go_live_rate_current_raw,valid_go_live_rate_current_raw,chart,chart_month";
 
 type SnapState = { kind: "ok"; rows: SnapRow[] } | { kind: "empty" } | { kind: "missing" } | { kind: "failed" };
 
@@ -145,6 +154,24 @@ function ownInfo(state: SnapState, market: ZoeMarket, now: number): OwnInfo {
   const delta = computeDelta(cur, prev);
   const rounded = cur.diamonds.status === "ok" && cur.diamonds.step > 1;
   const num = (p: { status: string; value: number | null }) => (p.status === "ok" ? p.value : null);
+  // ZOE 1.4: Dashboard Tag/Monat mit Kennzeichnung je Zahl
+  const board: DashBoard = buildDashboard(
+    market,
+    { ...latest, live_listed: listed.length },
+    {
+      diamonds: cur.diamonds,
+      diamondsYesterday: parseCardNumber(latest.diamonds_yesterday_raw),
+      active: parseCount(latest.active_creators_current_raw),
+      activeYesterday: parseCount(latest.active_creators_yesterday_raw),
+      validActive: parseCount(latest.valid_active_creators_current_raw),
+      newCreators: parseCount(latest.new_creators_current_raw),
+      goLive: parsePercent(latest.go_live_rate_current_raw),
+      validGoLive: parsePercent(latest.valid_go_live_rate_current_raw),
+    },
+    delta,
+    now,
+  );
+  const metric = (list: { key: string; value: number | null }[], key: string) => list.find((m) => m.key === key)?.value ?? null;
 
   const parts = [
     `Backstage ${market}: Stand ${formatLocal(latest.scraped_at, TZ)} (${fresh.text})`,
@@ -154,7 +181,8 @@ function ownInfo(state: SnapState, market: ZoeMarket, now: number): OwnInfo {
       : null,
     latest.live_status === "unknown" ? "LIVE-Liste nicht lesbar" : null,
     rounded ? "Tagesdiamanten laut Karte gerundet" : null,
-    "Monat, Bonus und Prognose: keine freigegebene Quelle",
+    board.month.valid ? null : `Monat: ${board.month.reason}`,
+    board.day.valid ? null : `Tag: ${board.day.reason}`,
   ].filter(Boolean);
 
   return {
@@ -164,14 +192,16 @@ function ownInfo(state: SnapState, market: ZoeMarket, now: number): OwnInfo {
     liveCount: fresh.stale ? null : latest.live_status === "confirmed_empty" ? 0 : latest.live_count,
     summary: {
       asOf: `${formatLocal(latest.scraped_at, TZ)}${fresh.stale ? " · veraltet" : ""}`,
-      today: num(cur.diamonds),
-      yesterday: num(parseCardNumber(latest.diamonds_yesterday_raw)),
-      active: num(parseCount(latest.active_creators_current_raw)),
-      month: null,
-      growth: delta.ok ? delta.diamonds : null,
-      rate: num(parsePercent(latest.valid_go_live_rate_current_raw)),
-      bonus: null,
-      forecast: null,
+      // Tageswerte nur, wenn der Stand zum laufenden Backstage-Tag gehoert
+      today: board.day.valid ? num(cur.diamonds) : null,
+      yesterday: board.day.valid ? num(parseCardNumber(latest.diamonds_yesterday_raw)) : null,
+      active: board.day.valid ? num(parseCount(latest.active_creators_current_raw)) : null,
+      month: metric(board.month.metrics, "monthDiamonds"),
+      growth: board.day.valid && delta.ok ? delta.diamonds : null,
+      rate: board.day.valid ? num(parsePercent(latest.valid_go_live_rate_current_raw)) : null,
+      bonus: metric(board.month.bonus, "bonusIst"),
+      forecast: metric(board.month.forecast, "bonusPrognose"),
+      board,
     },
     text: parts.join(" · ") + ".",
   };

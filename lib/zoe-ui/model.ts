@@ -92,7 +92,11 @@ export interface ZoeSummary {
   growth: number | null;
   rate: number | null;
   bonus: number | null; // nie hochgerechnet: ohne Quelle null
-  forecast: number | null; // Prognose = Hochrechnung, im Echtbetrieb immer null
+  // ZOE 1.4: nur die eigene Backstage-Prognose (ForecastContributionBonusUSD), sonst null
+  forecast: number | null;
+  // ZOE 1.4 · Dashboard Tag/Monat mit Art (Ist/Schaetzung/Prognose/Bezug), Zustand,
+  // Rohanzeige, Quelle und Messzeit je Zahl (lib/zoe-ui/dashboard.ts). Fehlt bei Fehlern.
+  board?: import("./dashboard").DashBoard | null;
 }
 
 export interface ZoeResponse {
