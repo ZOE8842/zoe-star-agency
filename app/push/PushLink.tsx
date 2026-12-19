@@ -113,7 +113,7 @@ export function PushLink() {
       setStep("saved");
       return;
     }
-    if (r.reason === "conflict") { await load(token); if (current.current !== sent) return; setStep("edit"); setWarn(T.conflict); return; }
+    if (r.reason === "already_submitted" || r.reason === "conflict") { await load(token); if (current.current !== sent) return; setWarn(T.already); return; }
     setWarn(r.reason === "closed" ? T.closed : r.reason === "invalid" ? T.invalid : r.reason === "bad_slots" ? t[13]
       : r.reason === "not_connected" ? T.notConnected : T.failed);
     if (r.reason === "closed") await load(token);
@@ -178,13 +178,14 @@ export function PushLink() {
               <section className="card" aria-live="polite">
                 <h2>{T.savedTitle}</h2>
                 <p className="summary">{summary(state.decision, state.slots)}</p>
-                <p>{state.open ? T.savedNote : T.closed}</p>
-                {state.open && <button type="button" className="submit" onClick={() => { setStep("edit"); setWarn(""); }}>{T.edit}</button>}
+                <p>{T.savedNote}</p>
+                {warn && <p className="warn" role="alert">{warn}</p>}
               </section>
             ) : step === "check" ? (
               <section className="card" aria-live="polite">
                 <h2>{T.checkTitle}</h2>
                 <p className="summary">{summary(skip ? "no_push" : "times", skip ? EMPTY : times)}</p>
+                <p className="warn">{T.final}</p>
                 {state.lateNow && state.open && <p className="warn">{T.late}</p>}
                 <p className="warn" role="alert">{warn}</p>
                 <button type="button" className="submit" disabled={busy || state.preview || !state.open} onClick={send}>

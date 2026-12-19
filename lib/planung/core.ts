@@ -130,7 +130,7 @@ export function textsDE(start: string) {
     personal:
       "Hey, wann möchtest du nächste Woche einen Platinum Push? Wir melden deine festen Zeiten an TikTok, damit mehr Menschen dein LIVE auf der „Für dich“-Seite entdecken können.\n\n" +
       "Wähle von Mittwoch bis Sonntag bis zu fünf verbindliche Push-Zeiten, maximal eine pro Tag. Geh jeweils 10–15 Minuten vorher LIVE. Für einen Push um 20:30 Uhr startest du also zwischen 20:15 und 20:20 Uhr.\n\n" +
-      `Trag deine Zeiten bitte bis Sonntag, ${sonntag}, um Mitternacht ein (Montag, ${montag}, 00:00 Uhr Berliner Zeit). Du kannst sie bis dahin ändern oder „Diese Woche kein Push“ wählen. Hier ist dein persönlicher Link mit allen Tipps zur Vorbereitung.\n\n{{link}}`,
+      `Trag deine Zeiten bitte bis Sonntag, ${sonntag}, um Mitternacht ein (Montag, ${montag}, 00:00 Uhr Berliner Zeit). Prüf sie vor dem Absenden genau: Danach ist deine Antwort endgültig. Du kannst auch „Diese Woche kein Push“ wählen. Hier ist dein persönlicher Link mit allen Tipps zur Vorbereitung.\n\n{{link}}`,
     followUp:
       `Hey, für Mittwoch ${von} bis Sonntag ${bis} fehlen uns noch deine Push-Zeiten. Die Frist ist abgelaufen. Wenn eine Nachfrist geöffnet ist, kannst du sie noch über deinen persönlichen Link eintragen oder „Diese Woche kein Push“ wählen.\n\n{{link}}`,
     group:
