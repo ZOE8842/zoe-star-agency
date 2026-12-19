@@ -69,7 +69,7 @@ test('Wochenlink: Kennung nur im #-Teil, kein Index, kein Referrer, Speichern nu
   assert.doesNotMatch(comp, /searchParams|location\.search|"use server"/)
   // Kennung sofort aus der Adresse entfernen, Antworten zu alten Links verwerfen, nur /api/push-link
   assert.match(comp, /history\.replaceState\(null, "", location\.pathname\)/)
-  assert.match(comp, /if \(current\.current !== t\) return/)
+  assert.match(comp, /if \(my !== seq\.current \|\| current\.current !== t\) return/)
   assert.match(comp, /fetch\("\/api\/push-link"/)
   // Sentry: Kennung aus URLs entfernen, keine Aufzeichnung auf /push
   const sentry = read('sentry.client.config.ts')
