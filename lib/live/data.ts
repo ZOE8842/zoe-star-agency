@@ -481,7 +481,7 @@ function card(
 // Nesip 19.12.2026). Gibt es fuer denselben Handle zusaetzlich Raumdaten
 // (Ausnahme: eigener Creator im Scout-Feed), bekommt die Karte deren Messwerte;
 // die Diamanten kommen aus Backstage. Ist der Backstage-Stand aelter als
-// 45 Minuten, gilt die Karte als "Stand veraltet".
+// 75 Minuten (TEAM_STALE_MS), gilt die Karte als "Stand veraltet".
 function teamCards(market: Market, roomCards: CardView[], data: LiveData, now: number): CardView[] {
   const snap = data.teamBackstage.find((t) => t.market === market);
   const fresh = teamFreshness(snap?.scrapedAt ?? null, now);

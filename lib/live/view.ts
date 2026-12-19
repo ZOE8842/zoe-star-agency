@@ -37,9 +37,10 @@ export function tiktokLiveUrl(handle: string | null | undefined): string | null 
 }
 
 // ── Team laut Backstage-Uebersicht ─────────────────────────────────────────
-// Entscheidung Nesip 19.12.2026: Stand aelter als 45 Minuten = "Stand
-// veraltet", nie "jetzt LIVE". Kein Stand = nicht verbunden.
-export const TEAM_STALE_MS = 45 * 60_000;
+// Entscheidung Nesip 19.12.2026: Stand aelter als 75 Minuten = "Stand
+// veraltet", nie "jetzt LIVE" (stuendlicher Lauf plus Laufzeit; vorher 45).
+// Kein Stand = nicht verbunden.
+export const TEAM_STALE_MS = 75 * 60_000;
 
 export function teamFreshness(scrapedAt: number | null, now: number): "live" | "stale" | "none" {
   if (scrapedAt === null || !Number.isFinite(scrapedAt)) return "none";

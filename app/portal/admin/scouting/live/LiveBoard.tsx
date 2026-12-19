@@ -298,7 +298,13 @@ function Card({
 }) {
   const dur = (c.startKnown || c.durationMs < 0 ? "" : "≥") + formatDuration(c.durationMs);
   const stale = c.backstageFresh === "stale";
-  const badge = stale ? "Stand veraltet" : c.origin === "backstage" ? "LIVE laut Backstage" : "LIVE";
+  // Entscheidung Nesip 19.12.2026: "LIVE laut Backstage, Stand vor xx min"
+  const backstageMin = c.backstageAt !== null ? Math.max(0, Math.round((now - c.backstageAt) / 60_000)) : null;
+  const badge = stale
+    ? "Stand veraltet"
+    : c.origin === "backstage"
+      ? backstageMin !== null ? `LIVE laut Backstage, Stand vor ${backstageMin} min` : "LIVE laut Backstage"
+      : "LIVE";
   const dia = (c.diamondsPartial ? "≥" : "") + formatCount(c.diamonds);
   const icon = "h-3.5 w-3.5 shrink-0";
   return (
@@ -372,7 +378,7 @@ function Card({
           {c.backstageAt !== null && (
             <p className={`text-[11px] ${stale ? "text-amber-300" : "text-cream/50"}`}>
               Backstage-Übersicht, Stand {hhmm(c.backstageAt)} Uhr ({ago(c.backstageAt, now)}).{" "}
-              {stale ? "Älter als 45 Minuten: kein Beleg, dass jetzt LIVE." : "Diamanten laut Backstage."}
+              {stale ? "Älter als 75 Minuten: kein Beleg, dass jetzt LIVE." : "Diamanten laut Backstage."}
             </p>
           )}
           {c.diamondsPartial && (

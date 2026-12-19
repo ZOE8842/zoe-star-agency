@@ -163,13 +163,13 @@ test("Anzeige-Frist: Feed-Takt von 5 Minuten haelt den Raum im Raster", () => {
   assert.equal(result({ rooms }).scout.length, 0, "Referenzfrist 90 s bleibt fuer Tests/Uebernahme");
 });
 
-test("Team laut Backstage: ueber 45 Minuten = Stand veraltet, Ausfall nicht = niemand LIVE", () => {
-  assert.equal(L.teamFreshness(now - 44 * 60000, now), "live");
-  assert.equal(L.teamFreshness(now - 46 * 60000, now), "stale");
+test("Team laut Backstage: ueber 75 Minuten = Stand veraltet, Ausfall nicht = niemand LIVE", () => {
+  assert.equal(L.teamFreshness(now - 74 * 60000, now), "live");
+  assert.equal(L.teamFreshness(now - 76 * 60000, now), "stale");
   assert.equal(L.teamFreshness(null, now), "none");
   assert.equal(L.teamFreshness(now + 10 * 60000, now), "stale");
   // Scrape um 15:03 ausgefallen: Fehler nach letztem Erfolg → nicht erreichbar
-  const h = [{ service: "backstage_overview", market: "DE", state: "error", lastSuccessAt: now - 50 * 60000, lastErrorAt: now - 5 * 60000, lastErrorKind: "chrome_timeout" }];
+  const h = [{ service: "backstage_overview", market: "DE", state: "error", lastSuccessAt: now - 80 * 60000, lastErrorAt: now - 5 * 60000, lastErrorKind: "chrome_timeout" }];
   const st = L.sourceState(h, "backstage_overview", "DE", now, L.TEAM_STALE_MS);
   assert.equal(st, "unreachable");
   assert.doesNotMatch(L.emptyText(st, "team"), /Niemand/);
