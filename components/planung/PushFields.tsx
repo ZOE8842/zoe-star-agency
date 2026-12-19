@@ -46,7 +46,8 @@ export function PushFields({ language, dates, value, change, disabled = false }:
     </fieldset>
     <label className={styles.skip}>
       <input type="checkbox" checked={value.skip} disabled={disabled}
-        onChange={e => change({ skip: e.target.checked, times: emptyWeek() })} />
+        onChange={e => change({ skip: e.target.checked, times: value.times })} />
+      {/* Codex P2: Zeiten bleiben beim Umschalten erhalten; bei Verzicht sendet der Aufrufer fünf leere Felder */}
       {g.skip}
     </label>
   </section>;
