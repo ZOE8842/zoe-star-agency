@@ -1,0 +1,81 @@
+// ZOE Scout 1.1 · gemeinsamer Vertrag Server/Browser.
+// Typen 1:1 aus der Uebergabe ZOE-Scout-1.1/ZoeOverlay.tsx herausgeloest, damit
+// scout.d.mts und client.d.mts (Server) nicht von einer Client-Komponente
+// abhaengen. Inhalt unveraendert, nur Exporte ergaenzt.
+
+export type ScoutMarket = "DE" | "FR";
+export type ScoutView = "live" | "master" | "mine" | "off" | "today" | "own" | "push";
+export type ScoutDecision = "active" | "off" | "mine";
+
+export type ScoutProfile = {
+  session: string | null;
+  id: string;
+  version: number;
+  handle: string;
+  avatar?: string;
+  market: ScoutMarket;
+  own: boolean;
+  live: boolean;
+  status: ScoutDecision;
+  eligible: "own" | "bound" | "unknown" | "free";
+  diamonds: number | null;
+  eyes: number | null;
+  minutes: number | null;
+  days: number | null;
+  sessions: number | null;
+  likes: number | null;
+  views: number | null;
+  league?: string;
+  watch?: string | null;
+  gift?: { name: string; amount: number; unit: string };
+  history: { date: string; minutes: number | null; diamonds: number | null }[];
+};
+
+export type Request = {
+  market: ScoutMarket;
+  view: ScoutView;
+  search: string;
+  only: boolean;
+  order: "diamonds" | "minutes" | "eyes" | "name";
+  offset: number;
+  limit: number;
+};
+
+export type Response = {
+  sourceOK: boolean;
+  feedOK: boolean;
+  teamOK: boolean;
+  readOnly: boolean;
+  total: number;
+  items: ScoutProfile[];
+  counts: Record<"master" | "off" | "mine" | "own" | "live" | "pending" | "watch", number>;
+  summary: {
+    asOf: string;
+    today: number | null;
+    yesterday: number | null;
+    active: number | null;
+    month: number | null;
+    growth: number | null;
+    rate: number | null;
+    bonus: number | null;
+    forecast: number | null;
+  };
+};
+
+type Player = (host: HTMLElement, profile: ScoutProfile) => () => void;
+
+export type ZoeAdapter = {
+  query(input: Request): Promise<Response>;
+  decide(input: {
+    id: string;
+    state: ScoutDecision;
+    version: number;
+    market: ScoutMarket;
+    session: string | null;
+  }): Promise<{ revision: number; previous: ScoutDecision }>;
+  subscribe?(invalidate: () => void): () => void;
+  attachPreview?: Player;
+  attachTile?: Player;
+  readSlots?(id: string): Promise<string[]>;
+  saveSlots?(id: string, slots: string[]): Promise<void>;
+};

@@ -1,0 +1,65 @@
+"use client";
+
+// ZOE Scout 1.1 · Next-Client-Wrapper (aus der Uebergabe ZOE-Scout-1.1/ZoeOverlay.tsx).
+// Laedt /zoe-ui/scout-1.1.js (gebaut aus vendor/scout-1.1, siehe vendor/scout-1.1/build.cjs)
+// und haengt die Oberflaeche per Shadow DOM in einen Container.
+// Einbau-Anpassungen gegenueber dem Original:
+//   * Typen aus lib/scout/types.ts (ein Vertrag fuer Server und Browser)
+//   * doppelter React-Import zusammengefasst, Fehlertext mit Abstand
+// Kein Demo-Rueckgriff, kein Browser-Speicher, keine Player-Hooks gesetzt.
+//
+// Videofrage (Stand 19.12.2026, nur dokumentiert): Es gibt keinen offiziellen,
+// freigegebenen LIVE-Player. Der dokumentierte TikTok-Embed-Player
+// (developers.tiktok.com/docs/en/embed-player) zeigt Beitraege und Playlists, keine
+// LIVE-Raeume. Deshalb: Kachel "Vorschau fehlt", Profilbild nur aus freigegebener
+// HTTPS-Quelle (derzeit keine → Initialen), im Profil "In TikTok öffnen"
+// (https://www.tiktok.com/@<handle>/live). Keine Stream-URLs uebernehmen, kein
+// Weiterleiten ueber die Browser-Sitzung des Haupt-PCs. attachTile/attachPreview erst
+// mit ausdruecklich freigegebener Quelle setzen (max. 4 sichtbare Kacheln).
+
+import { useEffect, useRef, useState } from "react";
+import Script from "next/script";
+import type { ScoutMarket, ScoutView, ZoeAdapter } from "@/lib/scout/types";
+
+export type { Request, Response, ZoeAdapter } from "@/lib/scout/types";
+
+type UI = {
+  mount: (node: HTMLElement, adapter: ZoeAdapter, opts: { start: ScoutView; market: ScoutMarket }) => { destroy: () => void };
+};
+
+export function ZoeOverlay({
+  adapter,
+  start = "live",
+  market = "DE",
+}: {
+  adapter: ZoeAdapter;
+  start?: ScoutView;
+  market?: ScoutMarket;
+}) {
+  const element = useRef<HTMLDivElement>(null);
+  const [status, setStatus] = useState<"loading" | "ready" | "error">("loading");
+
+  useEffect(() => {
+    const ui = (window as Window & { ZoeUI?: UI }).ZoeUI;
+    if (status !== "ready" || !element.current || !ui) return;
+    const instance = ui.mount(element.current, adapter, { start, market });
+    return () => instance.destroy();
+  }, [status, adapter, start, market]);
+
+  return (
+    <>
+      <Script
+        src="/zoe-ui/scout-1.1.js"
+        strategy="afterInteractive"
+        onReady={() => setStatus("ready")}
+        onError={() => setStatus("error")}
+      />
+      {status === "error" && (
+        <p role="alert" style={{ padding: 16 }}>
+          Die ZOE-Oberfläche konnte nicht geladen werden.
+        </p>
+      )}
+      <div ref={element} />
+    </>
+  );
+}

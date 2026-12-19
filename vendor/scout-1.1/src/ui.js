@@ -1,0 +1,216 @@
+/* ZOE Scout 1.1 · lokale Patches (Aura, 19.12.2026), markiert mit "ZOE-Patch":
+   S1 kein Browser-Speicher: kein Lauschen auf "storage"-Ereignisse (Original reagierte auf localStorage anderer Tabs)
+   S2 kein Demo-Modus: alle DEMO-Zweige fest aus (keine Portraet-Sprites, kein "Import testen", keine Beispieltexte)
+   S3 Zahlen aus der Serverantwort nur ueber fmt()/time() ins HTML (keine rohe Verkettung) */
+const fmt=n=>n==null||!Number.isFinite(Number(n))?'–':Number(n).toLocaleString('de-DE');/* ZOE-Patch S3 */
+const esc=x=>String(x??'').replace(/[<>"'&]/g,k=>({'<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;','&':'&amp;'}[k]));
+const ic=(k,s=19)=>`<svg width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${svgIcons[k]||''}</svg>`;
+const icon=(a,k,title,cls='',size=19)=>`<button data-a="${a}" class="${cls}" title="${esc(title)}" aria-label="${esc(title)}">${ic(k,size)}</button>`;
+const btn=(a,html,cls='')=>`<button data-a="${a}" class="${cls}">${html}</button>`;
+const tag=(name,n)=>`<span>${name}</span><b class="num">${fmt(n)}</b>`;
+const time=n=>n==null||!Number.isSafeInteger(n)||n<0?'–'/* ZOE-Patch S3 */:n<60?n+' min':Math.floor(n/60)+'h '+String(n%60).padStart(2,'0')+'m';
+const stone=()=>'<svg aria-hidden="true" width="17" height="17" viewBox="0 0 24 24"><path fill="#50D8FF" d="M1 9 6 3H18L23 9 12 22Z"/><path fill="#A4F5FF" d="M1 9H23L18 3H6Z"/><path fill="#459BF6" d="M1 9H7L12 22ZM23 9H17L12 22Z"/><path fill="#FBFFFF" d="M7 9 12 3 17 9Z"/></svg>';
+const modes={live:'LIVE-Scouting',master:'Masterliste',mine:'Meine Auswahl',off:'Deaktiviert',own:'Meine Creator',today:'Heute',push:'Push-Planung'};
+function mount(el,api,opts={}){
+ if(!api?.query||!api.decide)throw Error('ZOE adapter required');
+ const DEMO=false;/* ZOE-Patch S2: Demo-Modus fest aus, unabhaengig vom Adapter */
+ const root=el.shadowRoot||el.attachShadow({mode:'open'});
+ root.innerHTML=`<style>${styles}</style><div class="shell"><aside></aside><div class="main"><header></header><section id="body"></section></div><nav></nav><dialog></dialog><div class="toast" role="status" hidden></div></div>`;
+ const $=s=>root.querySelector(s), on=(x,v)=>x===v?'on':'';
+ const shell=$('.shell'),dialog=$('dialog');
+ if(DEMO&&opts.portraits)shell.style.setProperty('--sheet','url("'+new URL(opts.portraits,document.baseURI).href+'")');
+ let removeTiles=()=>{},disposed=false;
+ let view=Object.hasOwn(modes,opts.start)?opts.start:'live',market=opts.market==='FR'?'FR':'DE',order='diamonds',only=false,offset=0,search='',layout='grid',result,token=0,undo,notice,throttle,month=false,pending=false,slotMap={},cleanVideo;
+ const limit=24;
+ const photo=p=>p.photo!=null&&DEMO?`<span class="portrait" style="--x:${p.photo%4*100/3}%;--y:${Math.floor(p.photo/4)*50}%"></span>`:p.avatar&&/^https:\/\//.test(p.avatar)?`<img class="portrait" src="${esc(p.avatar)}" alt="" referrerpolicy="no-referrer">`:`<span class="portrait placeholder">${esc(p.handle.slice(0,2).toUpperCase())}</span>`;
+ const avatar=p=>`<span class="avatar">${photo(p)}</span>`;
+ const label=p=>p.status==='off'?'Deaktiviert':p.status==='mine'?'Mir zugeordnet':({own:'Agentur',bound:'Gebunden',free:'Frei',unknown:'Prüfung offen'})[p.eligible]||'Prüfung offen';
+ const cls=p=>p.eligible==='free'&&p.status==='active'?'green':'';
+ const brand=`<div class="brand"><strong>ZOE<svg viewBox="0 0 26 26" width="21" height="21" fill="#e1ae4a" aria-hidden="true"><path d="M13 0 16.8 8.6 26 10 19 16.4 20.8 26 13 21 5.2 26 7 16.4 0 10 9.2 8.6Z"/></svg></strong><small>STAR AGENCY</small></div>`;
+ function toast(msg,allow=false){if(disposed)return;clearTimeout(notice);let t=$('.toast');t.hidden=false;t.innerHTML=esc(msg)+(allow?btn('undo','Rückgängig'):'');notice=setTimeout(()=>t.hidden=true,5200)}
+ function close(){if(dialog.open)dialog.close();cleanVideo?.();cleanVideo=null;dialog.innerHTML=''}
+ function show(html,cl=''){
+ close();dialog.className=cl;dialog.innerHTML=html;dialog.showModal();dialog.scrollTop=0;
+ }
+ const bar=t=>`<div class="modalbar"><h2>${t}</h2>${icon('close','X','Schließen','square')}</div>`;
+ function header(){
+ const c=result.counts;
+ const nav=(v,k,t,n)=>btn('go-'+v,ic(k,20)+t+(n?'<b class="num">'+fmt(n)+'</b>':''),'navitem '+on(view,v));
+ $('aside').innerHTML=brand+`<div class="navset">${nav('today','LayoutDashboard','Heute')}${nav('own','UsersRound','Meine Creator')}${nav('push','CalendarClock','Push-Planung')}</div><small>RECRUITING</small><div class="navset">${nav('live','Radar','LIVE-Scouting',c.live)}${nav('mine','Bookmark','Meine Auswahl',c.mine)}${nav('master','ListChecks','Masterliste')}${nav('off','UserRoundMinus','Deaktiviert',c.off)}</div><div class="account"><b>N</b><div><strong>Nesip</strong><small>Administrator</small></div></div>`;
+ $('header').innerHTML=`${brand}<div class="crumb">${['today','own','push'].includes(view)?'Agentur':'Recruiting'} ${ic('ChevronRight',15)} <strong>${modes[view]}</strong></div><div class="right">${DEMO?btn('help','Demo','demo'):''}<div class="market">${['DE','FR'].map(m=>btn('market-'+m,'<i class="flag '+m+'"></i>'+m,on(market,m))).join('')}</div>${icon('alerts','Bell','Supporter-Hinweise','bell '+(c.watch?'dot':''),21)}</div>`;
+ $('nav').innerHTML=[['today','LayoutDashboard','Heute'],['live','Radar','Scouting'],['mine','Bookmark','Auswahl'],['master','ListChecks','Liste'],['more','Menu','Mehr']].map(([v,k,t])=>btn(v==='more'?'more':'go-'+v,ic(k,22)+t,on(view,v)||v==='more'&&['push','own','off'].includes(view)?'on':'')).join('');
+ }
+ function decisions(p,wide=false){
+ if(p.own||!p.id)return '';
+ if(result.readOnly)return wide?'<small>Nur Ansicht · Änderungen sind gesperrt</small>':'';
+ const off=p.status==='off',mine=p.status==='mine',id=esc(p.id);
+ if(off)return btn('active',ic('RotateCcw',16)+'Aktivieren','restore');
+ return `<div class="decisions ${wide?'wide':''}" data-id="${id}"><button data-a="off" class="no" aria-label="@${esc(p.handle)} deaktivieren" title="Aus Masterliste deaktivieren">${ic('X',21)}<span>Raus</span></button>${wide?'':icon('profile','Info','Profil von @'+p.handle,'info',19)}${mine||(p.live&&p.eligible==='free')?`<button data-a="${mine?'active':'mine'}" class="yes" title="${mine?'Freigeben':'Mir zuordnen'}" aria-label="@${esc(p.handle)} ${mine?'freigeben':'mir zuordnen'}">${ic(mine?'RotateCcw':'Check',21)}<span>${mine?'Zurück':'Zu mir'}</span></button>`:'<div class="blocked">Prüfung offen</div>'}</div>`;
+ }
+ const watch=p=>p.watch?`<span class="watch">${ic('Star',14)} ${esc(p.watch)}</span>`:'';
+ function tile(p){
+ return `<article data-id="${esc(p.id)}"><button class="cover" data-a="profile" aria-label="Details @${esc(p.handle)}">${photo(p)}<span class="preview"></span><div class="shade"></div>${DEMO?'':'<span class="missing">Vorschau fehlt</span>'}<div class="badges"><span class="live"><i></i>LIVE</span><span class="viewer">${ic('Eye',15)}${fmt(p.eyes)}</span></div><div class="cardtext">${watch(p)}<strong>@${esc(p.handle)}</strong><div class="facts">${stone()}${fmt(p.diamonds)}<em></em>${ic('Clock3',15)}${time(p.minutes)}</div></div></button>${decisions(p)}</article>`;
+ }
+ function row(p,compact=false){
+ return `<div class="row" data-id="${esc(p.id)}"><button class="person" data-a="profile">${avatar(p)}<div><strong>@${esc(p.handle)}</strong><small class="${cls(p)}">${p.live?'<i class="red"></i>LIVE · ':''}${label(p)}${p.live?' · '+time(p.minutes):''}</small></div></button>${p.live?`<span class="stat">${stone()}${fmt(p.diamonds)}</span>`:''}${!compact&&!p.own?decisions(p):icon('profile','ChevronRight','Profil')}</div>`
+ }
+ function head(extra=''){
+ return `<div class="heading"><h1>${modes[view]}</h1>${extra}</div>`;
+ }
+ function tools(){
+ const c=result.counts;
+ return `<div class="tools"><label class="search">${ic('Search')}<input id="find" type="search" autocomplete="off" placeholder="Creator suchen" aria-label="Creator suchen" value="${esc(search)}"></label>${view==='live'?btn('watch',ic('Star',17)+'Supporter'+(c.watch?'<b>'+fmt(c.watch)+'</b>'/* ZOE-Patch S3 */:''),'filter '+(only?'chosen':'')):''}<div class="grow"></div><label class="sort">${ic('ArrowDownWideNarrow',18)}<select aria-label="Sortieren">${Object.entries({diamonds:'Diamanten',eyes:'Zuschauer',minutes:'Dauer',name:'Name A–Z'}).map(([v,k])=>`<option value="${v}" ${order===v?'selected':''}>${k}</option>`).join('')}</select>${ic('ChevronDown',15)}</label>${['live','own'].includes(view)?'<div class="switch">'+icon('grid','LayoutGrid','Kacheln',on(layout,'grid'))+icon('list','List','Listenansicht',on(layout,'list'))+'</div>':''}</div>`;
+ }
+ function page(){
+ const c=result.counts,live=view==='live',master=view==='master';
+ let extras=live&&result.feedOK===false?'<span class="pill">Stand fehlt</span>':live?`<span class="pill"><i class="red"></i>${fmt(c.live)} live</span>`/* ZOE-Patch S3 */:master&&DEMO?btn('reimport',ic('RefreshCw',15)+'Import testen','filter'):'';
+ return head(extras)+(result.readOnly?'<small>Nur Ansicht</small>':'')+(live&&c.pending?'<small> · '+fmt(c.pending)+' mit offener Prüfung</small>':'')+`<div class="sub">${live?'Nur freie Lives · '+fmt(c.master)+' gelistet':master?'Aktiv in der Masterliste · '+fmt(c.master):view==='mine'?'Dir zugeordnete Profile':view==='off'?'Vom Scouting ausgeschlossen, auch nach einem Import.':result.teamOK===false?'Stand veraltet':fmt(c.own)+' gerade live'/* ZOE-Patch S3 */}${live||view==='own'?' · '+esc(result.summary.asOf):''}</div>`+
+ (master||view==='off'?`<div class="tabs">${btn('go-master',tag('Aktiv',c.master),on(view,'master'))}${btn('go-off',tag('Deaktiviert',c.off),on(view,'off'))}</div>`:'')+tools()+`<div id="results"></div>`;
+ }
+ function bindTiles(){
+ if(!api.attachTile||!window.IntersectionObserver)return;
+ const players=new Map(), visible=new Set();
+ const update=()=>{
+ for(const [target,stop] of players)if(!visible.has(target)||document.hidden){stop?.();players.delete(target)}
+ if(document.hidden)return;
+ for(const target of visible){
+ if(players.size>=4)break;
+ if(players.has(target))continue;
+ const profile=result.items.find(p=>p.id===target.closest('[data-id]').dataset.id);
+ if(profile)players.set(target,api.attachTile(target,profile));
+ }
+ };
+ const observer=new IntersectionObserver(entries=>{
+ for(const entry of entries)if(entry.isIntersecting&&entry.intersectionRatio>=0.35)visible.add(entry.target);else visible.delete(entry.target);
+ update()
+ },{threshold:[0,.35]});
+ root.querySelectorAll('.preview').forEach(t=>observer.observe(t));
+ document.addEventListener('visibilitychange',update);
+ removeTiles=()=>{observer.disconnect();document.removeEventListener('visibilitychange',update);visible.clear();update();removeTiles=()=>{}};
+ }
+ function listing(){
+ const {total,items}=result;
+ if(result.sourceOK===false&&view==='live')return '<p>LIVE-Quelle fehlt oder ist veraltet. Die Liste wird automatisch neu geprüft.</p>';
+ if(!total)return `<div class="empty">${ic('Inbox',32)}<strong>${search||only?'Keine Treffer':view==='off'?'Keine deaktivierten Profile':view==='mine'?'Deine Auswahl ist leer':view==='live'?'Gerade keine bestätigten Lives':'Keine Profile'}</strong>${btn(search||only?'clear':'go-'+(view==='live'?'master':'live'),search||only?'Filter löschen':view==='live'?'Masterliste öffnen':'Zum Scouting','primary')}</div>`;
+ let grid=layout==='grid'&&(view==='live'||view==='own');
+ let data=grid?items.filter(p=>p.live):items;
+ return `<div class="${grid?'grid':'rows'}">${data.map(p=>grid?tile(p):row(p)).join('')}</div>`+(grid&&view==='own'?`<h2>Weitere Creator</h2><div class="rows">${items.filter(p=>!p.live).map(p=>row(p)).join('')}</div>`:'')+(total>limit?`<div class="pages">${offset?icon('prev','ChevronLeft','Zurück','square'):''}${fmt(offset+1)}–${fmt(offset+items.length)} von ${fmt(total)}${offset+limit<total?icon('next','ChevronRight','Weiter','square'):''}</div>`:'');
+ }
+ function profile(p){
+ let stats=[['Diamanten',fmt(p.live?p.diamonds:null)],['Dauer',p.live?time(p.minutes):'–'],['Zuschauer',fmt(p.live?p.eyes:null)],['Aufrufe',fmt(p.live?p.views:null)],['Likes',fmt(p.live?p.likes:null)],['Liga',esc(p.league||'–')]];
+ show(`<div data-id="${esc(p.id)}">${bar('Creator-Profil')}<div class="bigperson">${avatar(p)}<div><h2>@${esc(p.handle)}</h2><small>${p.market==='FR'?'Frankreich':'Deutschland'} · ${label(p)} ${p.live?'· LIVE':''}</small></div></div>
+ ${p.live?`<div id="preview"></div>${DEMO?'<small>Beispielprofil · simulierte LIVE-Daten</small>':`<a href="https://www.tiktok.com/@${encodeURIComponent(p.handle)}/live" target="_blank" rel="noopener noreferrer">In TikTok öffnen ${ic('ExternalLink',16)}</a>`}`:''}
+ <div class="stats">${stats.map(([txt,val])=>`<div><small>${txt}</small><strong>${val}</strong></div>`).join('')}</div>
+ ${p.watch?`<div class="highlight">${ic('Star')}<div><strong>${esc(p.watch)}</strong><small>${p.gift?esc(p.gift.name)+' · '+fmt(p.gift.amount)+' '+esc(p.gift.unit):'Markierter Supporter · Geschenk unbestätigt'}</small></div></div>`:''}
+ <h3>Letzte Lives</h3><small>${fmt(p.sessions)} Streams an ${fmt(p.days)} Tagen · letzte 30 Tage</small>
+ ${(p.history||[]).map(h=>`<div class="history"><span>${esc(h.date)}</span><span>${time(h.minutes)}</span><b>${stone()}${fmt(h.diamonds)}</b></div>`).join('')}
+ ${!p.own?`<div class="foot">${decisions(p,true)}<small>${result.readOnly?'':p.status==='off'?'Nur manuelles Aktivieren hebt den Ausschluss auf.':'„Raus“ deaktiviert das Profil auch für künftige Importe.'}</small></div>`:''}</div>`);
+ if(p.live&&api.attachPreview)cleanVideo=api.attachPreview($('#preview'),p);
+ }
+ const line=(a,k,title,sub)=>btn(a,`${ic(k,21)}<div><strong>${title}</strong><small>${sub}</small></div>${ic('ChevronRight',18)}`,'line');
+ function today(){
+ const s=result.summary;
+ if(result.teamOK===false)return head()+'<p>Backstage fehlt oder ist veraltet. Letzter Stand · '+esc(s.asOf)+'</p>';
+ return head('<div class="switch">'+btn('day','Tag',month?'':'on')+btn('month','Monat',month?'on':'')+'</div>')+`<div class="sub">${market} · ${esc(s.asOf)}</div>
+ <div class="today">
+ <div class="hero"><span>${stone()} Diamanten ${month?'im Monat':'heute'}</span><strong>${fmt(month?s.month:s.today)}</strong><span>${month?'Bonus bisher · '+(s.bonus==null?'–':fmt(s.bonus)+' $'):'Letzte Stunde · '+(s.growth>0?'+':'')+fmt(s.growth)}</span></div>
+ <div class="kpis"><div><small>${month?'Bonusprognose':'Gestern'}</small><strong>${month?(s.forecast==null?'–':fmt(s.forecast)+' $'):fmt(s.yesterday)}</strong></div><div><small>Aktiv heute</small><strong>${fmt(s.active)}</strong></div><div><small>Gültig heute</small><strong>${fmt(s.rate)} %</strong></div><div><small>Jetzt live</small><strong>${fmt(result.counts.own)}</strong></div></div></div>
+ <div class="columns"><div><div class="section"><h2>Jetzt live</h2>${btn('go-own','Alle ansehen','link')}</div><div class="rows">${result.items.slice(0,6).map(p=>row(p,true)).join('')||'<p>Keine Lives gemeldet</p>'}</div></div>
+ <div><div class="section"><h2>Heute im Fokus</h2></div><div class="rows">${line('go-push','CalendarClock','Push-Zeiten sammeln','Mittwoch bis Sonntag')}${line('go-live','Radar','Scouting öffnen',result.feedOK===false?'Feed veraltet':fmt(result.counts.live)+' freie LIVE-Profile')}${line('go-mine','Bookmark','Meine Auswahl',fmt(result.counts.mine)+' zugeordnet')}</div></div></div>`
+ }
+ function push(){
+ if(!api.readSlots||!api.saveSlots)return head()+'<p>Die Push-Planung ist noch nicht angebunden.</p>';
+ return head()+`<div class="sub">Mittwoch bis Sonntag · lokale Zeit · Entwurf</div><div class="rows">${line('request','MessageSquareText','Zeiten anfragen','Erinnerung für Samstag kopieren')}${line('plan','CalendarClock','Plan für Yang','Aus eingetragenen Zeiten erstellen')}</div><h2>Rückmeldungen</h2><div class="rows">${result.items.map(p=>`<div data-id="${esc(p.id)}">${line('edit','Clock3','@'+esc(p.handle),esc(slotMap[p.id]?.join(' · ')||'Zeiten eintragen'))}</div>`).join('')}</div>`
+ }
+ const weekdays=['Mi','Do','Fr','Sa','So'];
+ function edit(p){
+ show(bar('@'+esc(p.handle))+'<p>Pro Tag eine Startzeit für die kommende Push-Woche.</p><form data-id="'+esc(p.id)+'">'+weekdays.map(d=>`<label class="slot">${d}<input aria-label="${d}" type="time" value="${esc(slotMap[p.id]?.find(s=>s.startsWith(d))?.slice(3)||'')}"></label>`).join('')+'<button class="primary" type="submit">Entwurf speichern</button></form>');
+ }
+ function textSheet(title,str){show(bar(title)+'<textarea readonly>'+esc(str)+'</textarea>'+btn('copy',ic('Copy',17)+'Text kopieren','primary'))}
+ async function refresh(quiet=false){
+ if(disposed)return;
+ const now=++token;
+ const focused=quiet&&root.activeElement?.id==='find';
+ const oldField=focused?$('#find'):null;
+ try{
+ const res=await api.query({view,market,search,order,only,offset,limit});
+ if(token!==now)return;
+ if(res.total<=offset&&offset){offset=0;return refresh()}
+ if(view==='push'&&api.readSlots){
+ const slots=await Promise.all(res.items.map(async p=>[p.id,await api.readSlots(p.id)]));
+ if(token!==now)return;slotMap=Object.fromEntries(slots)
+ }
+ removeTiles();
+ const detail=dialog.open&&dialog.querySelector('.bigperson')?dialog.querySelector('[data-id]')?.dataset.id:null;
+ const prior=detail&&result?.items.find(i=>i.id===detail);
+ result=res;header();
+ if(prior){
+ const next=res.items.find(i=>i.id===detail);
+ if(!next||next.session!==prior.session||next.live!==prior.live||next.version!==prior.version||next.eligible!==prior.eligible){
+ close();toast('LIVE oder Verfügbarkeit geändert. Liste aktualisiert.')
+ }else if(!DEMO){const y=dialog.scrollTop;profile(next);dialog.scrollTop=y}
+ }
+ const body=$('#body');
+ if(view==='today')body.innerHTML=today();
+ else if(view==='push')body.innerHTML=push();
+ else{const pos=oldField?.selectionStart;
+ body.innerHTML=page();
+ if(oldField){const f=$('#find');f.focus({preventScroll:true});if(pos!=null)f.setSelectionRange(pos,pos)}
+ $('#results').innerHTML=listing();bindTiles()}
+ }catch(e){if(token!==now)return;removeTiles();close();result=null;$('aside').innerHTML='';$('header').innerHTML='';$('nav').innerHTML='';$('#body').innerHTML='<p>Daten konnten nicht geladen werden.</p>'+btn('retry','Erneut versuchen','primary')}
+ }
+ function go(v){clearTimeout(throttle);view=v;offset=0;only=false;search='';month=false;order='diamonds';close();window.scrollTo(0,0);refresh()}
+ async function decide(p,state,reverse=false){
+ if(pending||!p||result?.readOnly)return;
+ pending=true;
+ try{
+ const rc=await api.decide({id:p.id,state,version:p.version,market:p.market||market,session:p.session??null});
+ undo={id:p.id,market:p.market||market,session:p.session??null,version:rc.revision,previous:rc.previous};
+ close();await refresh();toast(reverse?'Änderung rückgängig gemacht':({off:'Profil deaktiviert',mine:'Dir zugeordnet',active:'Wieder aktiv'})[state],!reverse);
+ }catch(e){close();await refresh();toast('Änderung nicht bestätigt. Bitte Status prüfen.')}
+ finally{pending=false}
+ }
+ function click(e){
+ const b=e.target.closest('[data-a]');if(!b||pending)return;
+ const a=b.dataset.a,id=b.closest('[data-id]')?.dataset.id,p=result?.items.find(i=>i.id===id);
+ if(a.startsWith('go-'))return go(a.slice(3));
+ if(a.startsWith('market-')){market=a.slice(-2);return go(view)}
+ if(a==='profile'&&p)return profile(p);
+ if(['off','mine','active'].includes(a))return decide(p,a);
+ if(a==='undo'&&undo)return decide(undo,undo.previous,true);
+ if(a==='close')return close();
+ if(a==='grid'||a==='list')layout=a;
+ if(a==='watch'){only=!only;offset=0}
+ if(a==='day'||a==='month')month=a==='month';
+ if(a==='clear')return go(view);
+ if(a==='prev'||a==='next'){offset+=a==='next'?limit:-limit;window.scrollTo(0,0)}
+ if(a==='help')return show(bar('Design-Test')+`<p>Alle Profile, Bilder und LIVE-Werte sind Beispiele. Entscheidungen bleiben in diesem Browser.</p><p>Rot deaktiviert, Grün ordnet dir ein Profil zu. Prüfe den Ausschluss unter Masterliste mit „Import testen“.</p><p>50.000 simulierte Profile einschließlich der eigenen Creator, auf DE und FR verteilt. Kein Versand und keine Verbindung zu TikTok.</p>`);
+ if(a==='more')return show(bar('Mehr')+line('go-own','UsersRound','Meine Creator','Lives und Profile')+line('go-push','CalendarClock','Push-Planung','Zeiten und Entwurf')+line('go-off','UserRoundMinus','Deaktiviert','Profile verwalten')+(DEMO?line('help','Info','Design-Test','Beispieldaten'):''));
+ if(a==='alerts'&&result?.feedOK===false)return toast('Scout-Feed fehlt oder ist veraltet.');
+ if(a==='alerts')return show(bar('Supporter-Hinweise')+'<p>'+fmt(result.counts.watch)+' freie LIVE-Profile mit markierten Supportern in '+market+'.</p>'+btn('showwatch','Treffer ansehen','primary'));
+ if(a==='showwatch'){go('live');only=true;return refresh()}
+ if(a==='reimport'&&DEMO){api.importAgain().then(async r=>{await refresh();toast(fmt(r.total)+' Testprofile · '+fmt(r.off)+' deaktiviert')});return}
+ if(a==='edit'&&p)return edit(p);
+ if(a==='request')return textSheet('Erinnerung',market==='DE'?'Bitte schick mir bis Sonntagabend deine gewünschten Push-Zeiten für Mittwoch bis Sonntag mit Tag und Uhrzeit. Vielen Dank!':'Envoie-moi tes créneaux de promotion du mercredi au dimanche avant dimanche soir, avec le jour et l’heure. Merci !');
+ if(a==='plan'){
+ const rows=weekdays.flatMap(day=>result.items.flatMap(p=>(slotMap[p.id]||[]).filter(s=>s.startsWith(day)).map(s=>s+' · @'+p.handle)).sort());
+ return rows.length?textSheet('Plan für Yang','Hi Yang, hier sind die gewünschten Push-Zeiten für '+market+' für die kommende Woche.\n\n'+rows.join('\n')):toast('Bitte zuerst Zeiten eintragen.')
+ }
+ if(a==='copy'){const box=$('textarea');box.select();navigator.clipboard?.writeText(box.value).then(()=>b.textContent='Kopiert').catch(()=>b.textContent='Bitte Auswahl kopieren');return}
+ refresh()
+ }
+ const bindings=new AbortController();
+ const listen=(name,fn)=>root.addEventListener(name,fn,{signal:bindings.signal});
+ listen('click',click);
+ listen('input',e=>{if(e.target.id==='find'){search=e.target.value;offset=0;clearTimeout(throttle);throttle=setTimeout(()=>refresh(true),160)}});
+ listen('change',e=>{if(e.target.tagName==='SELECT'){order=e.target.value;offset=0;refresh()}});
+ listen('submit',async e=>{e.preventDefault();const inputs=[...e.target.querySelectorAll('input')];try{await api.saveSlots(e.target.dataset.id,inputs.flatMap((f,i)=>f.value?[weekdays[i]+' '+f.value]:[]));close();await refresh();toast('Zeiten gespeichert')}catch{close();toast('Nicht gespeichert')}});
+ dialog.addEventListener('cancel',e=>{e.preventDefault();close()});
+ dialog.addEventListener('click',e=>{if(e.target===dialog&&e.clientX<dialog.getBoundingClientRect().left)close()});
+ const reload=()=>{if(!pending&&(!dialog.open||dialog.querySelector('.bigperson')))refresh(true)};
+ /* ZOE-Patch S1: kein window 'storage'-Listener */
+ const unsubscribe=api.subscribe?.(reload);
+ refresh();
+ return {refresh:reload,destroy(){disposed=true;bindings.abort();removeTiles();++token;close();clearTimeout(notice);clearTimeout(throttle);unsubscribe?.();/* ZOE-Patch S1 */root.innerHTML='';}};
+}
+window.ZoeUI={mount};
