@@ -35,7 +35,7 @@ const NO_ACCESS = "Kein Zugriff: Konto ist nicht als Admin freigegeben.";
 
 const QueryInput = z.object({
   market: z.enum(ZOE_MARKETS as unknown as ["DE", "FR"]),
-  view: z.enum(ZOE_VIEWS as unknown as ["live", "master", "mine", "off", "today", "own", "push"]),
+  view: z.enum(ZOE_VIEWS as unknown as ["live", "master", "mine", "off", "hidden", "today", "own", "push"]),
   search: z.string().max(200).default(""),
   only: z.boolean().default(false),
   order: z.enum(ZOE_ORDERS as unknown as ["diamonds", "minutes", "eyes", "name"]).default("diamonds"),
@@ -100,7 +100,19 @@ export async function zoeDecide(raw: unknown): Promise<DecideOutcome> {
   if (plan.action === "hide" || plan.action === "unhide") {
     if (!hides.ready) return { ok: false, message: DECIDE_MESSAGES.hide_missing };
     const fn = plan.action === "hide" ? "live_hide_for_me" : "live_unhide_for_me";
-    const args = plan.action === "hide" ? { p_creator_id: id, p_market: market } : { p_creator_id: id };
+    let args: Record<string, string> = { p_creator_id: id };
+    if (plan.action === "hide") {
+      // Handle nur zur Anzeige in "Fuer mich ausgeblendet" (neuester Raum)
+      const r = await supabase
+        .from("live_rooms")
+        .select("handle")
+        .eq("creator_id", id)
+        .order("status_at", { ascending: false })
+        .limit(1)
+        .maybeSingle();
+      const handle = (r.data as { handle?: string } | null)?.handle ?? "";
+      args = { p_creator_id: id, p_market: market, p_handle: handle.slice(0, 64) };
+    }
     const { data: out, error } = await supabase.rpc(fn, args);
     if (error) {
       return { ok: false, message: isMissingRelation(error) ? DECIDE_MESSAGES.hide_missing : "Speichern fehlgeschlagen." };

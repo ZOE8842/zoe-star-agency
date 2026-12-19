@@ -18,7 +18,8 @@ const out = path.join(__dirname, "..", "..", "public", "zoe-ui", "zoe.js");
 // ZOE 1.1: brand.js (Marke/Modus, aus brand.mjs) vor ui.js; CSS-Reihenfolge
 // ui.css -> design-1.1.css -> theme.css (theme.css laut Uebergabe nach dem bisherigen CSS).
 // Die drei neuen Dateien teilt sich scout-1.1 (vendor/scout-1.1/build.cjs).
-const css = read("ui.css") + "\n" + read("design-1.1.css") + "\n" + read("theme.css");
+// ZOE 1.4: dashboard-1.4.css (Kacheln, Kennzeichnung Ist/Prognose, Bonusarten) vor theme.css.
+const css = read("ui.css") + "\n" + read("design-1.1.css") + "\n" + read("dashboard-1.4.css") + "\n" + read("theme.css");
 fs.writeFileSync(
   out,
   '(()=>{\n"use strict";\n' + read("icons.js") + read("brand.js") + "const styles=" + JSON.stringify(css) + ";\n" + read("ui.js") + "\n})();\n",

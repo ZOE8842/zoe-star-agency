@@ -16,7 +16,7 @@
 //     ueber ALLE Treffer; bei Gleichstand entscheidet die ID (stabile Reihenfolge).
 
 export type ZoeMarket = "DE" | "FR";
-export type ZoeView = "live" | "master" | "mine" | "off" | "today" | "own" | "push";
+export type ZoeView = "live" | "master" | "mine" | "off" | "hidden" | "today" | "own" | "push";
 // ZOE 1.1: "taken" = von jemand anderem reserviert (Gruen eines anderen Admins).
 // "off" bleibt der vorhandene GLOBALE Ausschluss (alter roter Knopf, nur Anzeige
 // und bestaetigtes Aktivieren). Rot in der Oberflaeche ist jetzt persoenlich (hidden).
@@ -25,7 +25,7 @@ export type ZoeEligible = "own" | "bound" | "unknown" | "free";
 export type ZoeOrder = "diamonds" | "minutes" | "eyes" | "name";
 
 export const ZOE_MARKETS: readonly ZoeMarket[] = ["DE", "FR"];
-export const ZOE_VIEWS: readonly ZoeView[] = ["live", "master", "mine", "off", "today", "own", "push"];
+export const ZOE_VIEWS: readonly ZoeView[] = ["live", "master", "mine", "off", "hidden", "today", "own", "push"];
 export const ZOE_ORDERS: readonly ZoeOrder[] = ["diamonds", "minutes", "eyes", "name"];
 export const PAGE_SIZE = 24;
 export const MAX_PAGE_SIZE = 48;
@@ -75,6 +75,8 @@ export interface ZoeRequest {
 export interface ZoeCounts {
   master: number;
   off: number;
+  // ZOE 1.1: fuer mich ausgeblendet (persoenlich)
+  hidden: number;
   mine: number;
   own: number | null; // eigene Creator gerade LIVE; null = unbekannt
   live: number;
@@ -90,7 +92,11 @@ export interface ZoeSummary {
   growth: number | null;
   rate: number | null;
   bonus: number | null; // nie hochgerechnet: ohne Quelle null
-  forecast: number | null; // Prognose = Hochrechnung, im Echtbetrieb immer null
+  // ZOE 1.4: nur die eigene Backstage-Prognose (ForecastContributionBonusUSD), sonst null
+  forecast: number | null;
+  // ZOE 1.4 · Dashboard Tag/Monat mit Art (Ist/Schaetzung/Prognose/Bezug), Zustand,
+  // Rohanzeige, Quelle und Messzeit je Zahl (lib/zoe-ui/dashboard.ts). Fehlt bei Fehlern.
+  board?: import("./dashboard").DashBoard | null;
 }
 
 export interface ZoeResponse {
@@ -127,6 +133,8 @@ export function inView(p: ZoeProfile, view: ZoeView): boolean {
       return !p.own && p.status !== "off" && p.hidden !== true && hasStableId(p.id);
     case "mine":
       return !p.own && p.status === "mine" && hasStableId(p.id);
+    case "hidden":
+      return !p.own && p.hidden === true && hasStableId(p.id);
     case "off":
       return !p.own && p.status === "off" && hasStableId(p.id);
     case "today":
@@ -143,6 +151,7 @@ export function countsFor(list: ZoeProfile[], market: ZoeMarket, ownLive?: numbe
   return {
     master: m.filter((p) => inView(p, "master")).length,
     off: m.filter((p) => inView(p, "off")).length,
+    hidden: m.filter((p) => inView(p, "hidden")).length,
     mine: m.filter((p) => inView(p, "mine")).length,
     // Backstage-Zaehler hat Vorrang (die Liste kann gekuerzt sein, DE zeigt oft nur 8)
     own: ownLive !== undefined ? ownLive : m.filter((p) => inView(p, "today")).length,
@@ -258,6 +267,8 @@ export interface CandInput {
   // ZOE 1.1: angemeldeter Nutzer (auth.uid) und seine persoenlich ausgeblendeten IDs
   viewer?: string | null;
   hidden?: Set<string>;
+  // Anzeige fuer ausgeblendete Profile ohne aktuellen Raum (Handle/Markt aus live_personal_hides)
+  hiddenInfo?: Map<string, { handle: string; market: ZoeMarket }>;
 }
 
 // ZOE 1.1: Gruen gehoert dem, der es gesetzt hat. Ist ein Betrachter bekannt,
@@ -349,6 +360,7 @@ export function buildCandidates(input: CandInput): ZoeProfile[] {
     for (const d of input.decisions) {
       if (d.market !== market || seen.has(d.id) || !hasStableId(d.id) || teamIds.has(d.id)) continue;
       if (d.state === "withdrawn") continue;
+      seen.add(d.id);
       out.push({
         id: d.id,
         version: d.version,
@@ -358,6 +370,33 @@ export function buildCandidates(input: CandInput): ZoeProfile[] {
         live: null,
         status: statusFromDb(d.state, d.by ?? null, viewer),
         hidden: hidden.has(d.id),
+        eligible: "unknown",
+        diamonds: null,
+        eyes: null,
+        minutes: null,
+        days: null,
+        sessions: null,
+        likes: null,
+        views: null,
+        watch: null,
+        gift: null,
+        history: [],
+      });
+    }
+    // ZOE 1.1: persoenlich ausgeblendete Profile ohne aktuellen Raum, damit
+    // "Fuer mich ausgeblendet" einen dauerhaften Rueckweg hat (Codex-Gate P2)
+    for (const [id, info] of input.hiddenInfo ?? new Map<string, { handle: string; market: ZoeMarket }>()) {
+      if (info.market !== market || seen.has(id) || !hasStableId(id) || teamIds.has(id) || !hidden.has(id)) continue;
+      seen.add(id);
+      out.push({
+        id,
+        version: 0,
+        handle: info.handle,
+        market,
+        own: false,
+        live: null,
+        status: "active",
+        hidden: true,
         eligible: "unknown",
         diamonds: null,
         eyes: null,
@@ -445,20 +484,23 @@ export function planDecision(
     return { ok: false, reason: "bad_request" };
   }
   const curVersion = current ? current.version : 0;
-  if (curVersion !== version) return { ok: false, reason: "version_conflict" };
   const viewer = ctx.viewer === undefined ? undefined : ctx.viewer;
   const shown = statusFromDb(current?.state, current?.by ?? null, viewer);
   const hidden = ctx.hidden === true;
 
+  // Persoenliche Aktionen haengen NICHT an der globalen Entscheidungsversion
+  // (Codex-Gate P2): eine fremde Reservierung dazwischen blockiert sie nicht.
   if (target === "off") {
-    // Rot: nur persoenlich, unabhaengig von der globalen Version
     if (hidden) return { ok: false, reason: "nothing_to_do" };
     if (shown === "mine") return { ok: false, reason: "undo_first" };
-    return { ok: true, action: "hide", expectedVersion: version, previous: "active" };
+    return { ok: true, action: "hide", expectedVersion: curVersion, previous: "active" };
   }
+  if (target === "active" && hidden) {
+    // Rueckgaengig nach "Ausblenden" bzw. "Wieder einblenden"
+    return { ok: true, action: "unhide", expectedVersion: curVersion, previous: "off" };
+  }
+  if (curVersion !== version) return { ok: false, reason: "version_conflict" };
   if (target === "active") {
-    // Rueckgaengig nach "Ausblenden" hat Vorrang (die Ablehnung ist persoenlich)
-    if (hidden) return { ok: true, action: "unhide", expectedVersion: version, previous: "off" };
     if (shown === "active") return { ok: false, reason: "nothing_to_do" };
     // fremde Reservierung gibt nur der Besitzer zurueck
     if (shown === "taken") return { ok: false, reason: "not_owner" };
