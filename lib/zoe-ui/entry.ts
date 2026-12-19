@@ -8,12 +8,14 @@
 export const ZOE_START = "/portal/admin/zoe/heute";
 export const ZOE_CLASSIC_ADMIN = "/portal/admin?ansicht=klassisch";
 
-export type ZoeArea = "admin" | "today" | "live" | "scout";
+export type ZoeArea = "admin" | "today" | "live" | "scout" | "planung";
 
 export const ZOE_AREAS: readonly { id: Exclude<ZoeArea, "admin">; href: string; label: string }[] = [
   { id: "today", href: ZOE_START, label: "Heute" },
   { id: "live", href: "/portal/admin/zoe", label: "LIVE" },
   { id: "scout", href: "/portal/admin/scout", label: "Scout" },
+  // Planung 1.0 (lokaler Einbau 19.12.2026): Push-Zeiten, Creator, Akademie
+  { id: "planung", href: "/portal/admin/planung", label: "Planung" },
 ];
 
 // Bereich zum Pfad (ohne Query). Unbekannte Adminpfade zaehlen als "admin".
@@ -22,6 +24,7 @@ export function zoeAreaOf(pathname: string): ZoeArea {
   if (p === "/portal/admin/zoe/heute") return "today";
   if (p === "/portal/admin/zoe") return "live";
   if (p === "/portal/admin/scout") return "scout";
+  if (p === "/portal/admin/planung") return "planung";
   return "admin";
 }
 

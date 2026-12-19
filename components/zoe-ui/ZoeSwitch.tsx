@@ -18,7 +18,8 @@ import { ZOE_AREAS, ZOE_CLASSIC_ADMIN, zoeAreaOf } from "@/lib/zoe-ui/entry";
 
 export function ZoeSwitch() {
   const active = zoeAreaOf(usePathname() ?? "");
-  const onZoe = active !== "admin";
+  // Planung hat keine feste ZOE-Seitenleiste -> kein Innenabstand links
+  const onZoe = active !== "admin" && active !== "planung";
   return (
     <nav
       aria-label="ZOE Bereiche"

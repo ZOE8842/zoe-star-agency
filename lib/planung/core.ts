@@ -1,0 +1,120 @@
+// ZOE Planung 1.0 · reine Logik für Server und Tests (lokaler Einbau 19.12.2026).
+//
+// Gleiche Regeln wie public/zoe-plan/zoe-plan.js (vendor/zoe-planung-1.0/src/logic.js):
+//   * Planungswoche beginnt am Samstag, die fünf Zeitfelder laufen Mi–So
+//   * Schlüssel JSON.stringify([Markt, Mittwoch ISO, stabile ID]), nie der Name
+//   * Zeit leer oder HH:mm
+// Nesip 19.12.2026: FR bekommt keine Pushes (Agentur France nicht Elite) -> FR_ENABLED = false.
+
+export type Market = "DE" | "FR";
+export type SlotRow = [string, string, string, string, string];
+
+export interface PlanPerson {
+  market: Market;
+  id: string;
+  handle: string;
+  active: boolean;
+  extra?: boolean;
+  blocked?: boolean;
+  tier: string;
+  days: number | null;
+  minutes: number | null;
+  diamonds: number | null;
+  agency: number | null;
+  sent: string[] | null;
+}
+
+export interface PlanInput {
+  today: string;
+  asOf: string;
+  market: Market;
+  groups: { market: Market; label: string; current: boolean; ids: string[] }[];
+  people: PlanPerson[];
+  lessons: { id: string; title: string }[];
+  plans: Record<string, SlotRow>;
+}
+
+export const FR_ENABLED = false;
+export const HANDLE_RE = /^[a-zA-Z0-9._]{1,24}$/;
+const TIME_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
+const ISO_RE = /^\d{4}-\d{2}-\d{2}$/;
+
+export function addDays(date: string, n: number): string {
+  return new Date(Date.parse(date + "T12:00Z") + 86400000 * n).toISOString().slice(0, 10);
+}
+
+// Mittwoch der Push-Woche zu einem Kalendertag (Sa..Fr -> folgender bzw. laufender Mi)
+export function pushWeek(day: string): string {
+  const dow = new Date(day + "T12:00Z").getUTCDay();
+  return addDays(day, 3 - dow + (dow === 0 || dow >= 6 ? (dow === 0 ? 0 : 7) : 0));
+}
+
+export function planKey(market: Market, start: string, id: string): string {
+  return JSON.stringify([market, start, id]);
+}
+
+export function isSlotRow(v: unknown): v is SlotRow {
+  return Array.isArray(v) && v.length === 5 && v.every((t) => typeof t === "string" && (t === "" || TIME_RE.test(t)));
+}
+
+// Wer steht in der Liste des Markts: aktuelle Gruppe oder bestätigte Direktliste, aktiv, nicht gesperrt.
+export function roster(data: Pick<PlanInput, "groups" | "people">, market: Market): PlanPerson[] {
+  const groups = data.groups.filter((g) => g.market === market && g.current === true);
+  return data.people.filter(
+    (p) =>
+      p.market === market &&
+      p.active === true &&
+      p.blocked !== true &&
+      (p.extra === true || groups.some((g) => g.ids.includes(p.id))),
+  );
+}
+
+export type SaveCheck =
+  | { ok: true; market: Market; start: string; id: string; times: SlotRow }
+  | { ok: false; reason: string };
+
+// Serverseitige Prüfung vor jedem Speichern: Markt, Zugehörigkeit, Woche und Zeitwerte.
+// Erlaubt ist nur die aktuelle Planungswoche (keine veralteten oder fremden Wochen).
+export function checkSave(data: PlanInput, key: unknown, times: unknown): SaveCheck {
+  if (typeof key !== "string" || key.length > 200) return { ok: false, reason: "Schlüssel ungültig." };
+  let parts: unknown;
+  try {
+    parts = JSON.parse(key);
+  } catch {
+    return { ok: false, reason: "Schlüssel ungültig." };
+  }
+  if (!Array.isArray(parts) || parts.length !== 3 || !parts.every((x) => typeof x === "string")) {
+    return { ok: false, reason: "Schlüssel ungültig." };
+  }
+  const [market, start, id] = parts as [string, string, string];
+  if (market !== "DE" && market !== "FR") return { ok: false, reason: "Markt ungültig." };
+  if (market === "FR" && !FR_ENABLED) return { ok: false, reason: "FR ist für Pushes gesperrt (nicht Elite)." };
+  if (!ISO_RE.test(start) || start !== pushWeek(data.today)) return { ok: false, reason: "Woche nicht freigegeben." };
+  if (!roster(data, market).some((p) => p.id === id)) return { ok: false, reason: "Person nicht in der aktuellen Liste." };
+  if (!isSlotRow(times)) return { ok: false, reason: "Zeit prüfen (leer oder HH:mm, fünf Tage)." };
+  return { ok: true, market, start, id, times };
+}
+
+const short = (d: string) => d.slice(8) + "." + d.slice(5, 7) + ".";
+const full = (d: string) => short(d) + d.slice(0, 4);
+
+// Textvorlagen DE für die Woche. Grundlage: von ZOE freigegebener Text vom 18.10.2026.
+export function textsDE(start: string) {
+  const von = short(start);
+  const bis = full(addDays(start, 4));
+  const frist = short(addDays(start, -3));
+  const montag = short(addDays(start, -2));
+  return {
+    personal:
+      `Hey 😊 Kurze Erinnerung zum Platinum Push für die kommende Woche (Mittwoch ${von} bis Sonntag ${bis}).\n\n` +
+      `Schick mir deine Push-Zeiten bitte bis Sonntag, ${frist}, 24 Uhr. Bitte nur hier privat auf TikTok, nicht über WhatsApp oder andere Wege.\n\n` +
+      `Schreib bitte genau Tag und Uhrzeit, in diesem Format:\nAnmeldename+Datum+Uhrzeit\nBeispiel: Zoelandoo+${full(start)}+19Uhr\n\n` +
+      `Du kannst 1 bis 5 Pushes wählen, höchstens 1 pro Tag und nur von Mittwoch bis Sonntag. Was nach Mitternacht kommt, kann ich nicht mehr eintragen, dann gibt es für dich diese Woche keinen Push.\n\n` +
+      `Die Zeiten sind verbindlich. Wenn du sie nicht einhältst, verliert TikTok die Push-Funktion für deinen Account.`,
+    followUp:
+      `Hey 😊 Ich habe von dir noch keine Push-Zeiten für Mittwoch ${von} bis Sonntag ${bis}. ` +
+      `Wenn du noch Pushes möchtest, schick sie mir bitte heute (Montag, ${montag}) bis 18 Uhr, Format Anmeldename+Datum+Uhrzeit.`,
+    group:
+      `Push-Zeiten für ${von} bis ${bis} bitte bis Sonntag, ${frist}, 24 Uhr privat an mich schicken, nicht hier in die Gruppe. Format: Anmeldename+Datum+Uhrzeit`,
+  };
+}
