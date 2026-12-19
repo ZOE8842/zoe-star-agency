@@ -172,3 +172,14 @@ test('Codex P2: Fehlergrenze der Stundendifferenz zählt beide Rundungsschritte'
   const b = buildDashboard('DE', snap(), parsed(), {...delta, diamonds: 530, previousStep: 1000}, at('2026-12-19T21:10:00Z'))
   assert.match(m(b.day.metrics, 'hour').note, /±505/)
 })
+
+test('CODE_01: Vorstunde je Kennzahl als Hinweis, Messzeit in der Zukunft gilt nicht', async () => {
+  const {buildDashboard} = await load()
+  const b = buildDashboard('DE', snap(), parsed(), {...delta, activeDelta: 3, goLivePp: 3.71, validGoLivePp: -0.5}, at('2026-12-19T21:10:00Z'))
+  assert.equal(m(b.day.metrics, 'active').note, 'Vorstunde +3')
+  assert.equal(m(b.day.metrics, 'goLive').note, 'Vorstunde +3,71 Pp.')
+  assert.equal(m(b.day.metrics, 'validGoLive').note, 'Vorstunde -0,5 Pp.')
+  const fut = buildDashboard('DE', snap(), parsed(), delta, at('2026-12-19T20:00:00Z'))
+  assert.equal(fut.day.valid, false)
+  assert.match(fut.day.reason, /Zukunft/)
+})

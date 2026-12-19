@@ -100,6 +100,10 @@ export interface HourDelta {
   previousAt: string | null;
   /** Rundungsschritt des Vergleichsstands (1 = exakt) */
   previousStep?: number;
+  /** Veraenderung zur Vorstunde, nur bei ok (Prozentpunkte bzw. Anzahl) */
+  goLivePp?: number | null;
+  validGoLivePp?: number | null;
+  activeDelta?: number | null;
 }
 
 const DAY_MS = 86_400_000;
@@ -188,13 +192,18 @@ function monthLabel(m: string | null): string | null {
 function daySection(snap: DashSnapshot, p: DashParsed, delta: HourDelta, now: number): DashSection {
   const t = Date.parse(snap.scraped_at);
   const age = Number.isFinite(t) ? Math.max(0, Math.floor((now - t) / 60_000)) : null;
-  const stale = age === null || age > DASH_STALE_MIN;
+  // Messzeit in der Zukunft (Uhr/Import fehlerhaft) gilt als nicht verlaesslich
+  const future = Number.isFinite(t) && t > now + 5 * 60_000;
+  const stale = age === null || age > DASH_STALE_MIN || future;
   const start = snap.logical_today_start ? Date.parse(snap.logical_today_start) : NaN;
 
   // Gilt der Stand noch fuer den aktuellen Backstage-Tag?
   let valid = true;
   let reason: string | null = null;
-  if (!Number.isFinite(start)) {
+  if (future) {
+    valid = false;
+    reason = "Messzeit liegt in der Zukunft, Stand nicht verlässlich";
+  } else if (!Number.isFinite(start)) {
     valid = false;
     reason = "Tagesgrenze der Quelle fehlt, Tageswerte nicht zuordenbar";
   } else if (now >= start + DAY_MS) {
@@ -242,10 +251,16 @@ function daySection(snap: DashSnapshot, p: DashParsed, delta: HourDelta, now: nu
     } else {
       metrics.push(missing("hour", "Letzte Stunde", "diamonds", "ist", "seit dem Stand davor", SRC_DAY, delta.reason ?? "kein Vergleichsstand"));
     }
-    metrics.push(card("active", "Aktive Creator", p.active, "count", today));
+    // Vorstunde je Kennzahl nur als Hinweis, gleicher Tag und gleiche Quelle
+    const hourNote = (m: DashMetric, d: number | null | undefined, pp: boolean) => {
+      if (!delta.ok || d === null || d === undefined || m.state === "missing") return m;
+      const t = (d > 0 ? "+" : "") + d.toLocaleString("de-DE", { maximumFractionDigits: 2 }) + (pp ? " Pp." : "");
+      return { ...m, note: `Vorstunde ${t}` };
+    };
+    metrics.push(hourNote(card("active", "Aktive Creator", p.active, "count", today), delta.activeDelta, false));
     metrics.push(card("newCreators", "Neue Creator", p.newCreators, "count", today));
-    metrics.push(card("goLive", "Go-LIVE-Rate", p.goLive, "percent", today));
-    metrics.push(card("validGoLive", "Gültige LIVE-Rate", p.validGoLive, "percent", today));
+    metrics.push(hourNote(card("goLive", "Go-LIVE-Rate", p.goLive, "percent", today), delta.goLivePp, true));
+    metrics.push(hourNote(card("validGoLive", "Gültige LIVE-Rate", p.validGoLive, "percent", today), delta.validGoLivePp, true));
     metrics.push(card("validActive", "Gültig aktive Creator", p.validActive, "count", today));
   }
   // Vergleich gestern: anderer Bezugszeitraum (ganzer Vortag), deshalb eigene Zeile

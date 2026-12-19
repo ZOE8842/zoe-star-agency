@@ -150,7 +150,18 @@ function ownInfo(state: SnapState, market: ZoeMarket, now: number): OwnInfo {
     for (const e of liveList(r.live_now)) own.push({ handle: e.handle, market, listed: false, diamonds: null });
   }
   const cur = lite(latest);
-  const prev = pickPreviousHour(cur, older.slice(0, 6).map(lite));
+  // ZOE 1.4 (aus CODE_01 uebernommen): Vergleichsstand nach Zeit statt nach Anzahl waehlen.
+  // Bei haeufigen Importen liegen mehr als sechs Zeilen in einer Stunde. Nur derselbe
+  // Backstage-Tag, hoechstens 100 Minuten zurueck.
+  const curAt = Date.parse(latest.scraped_at);
+  const candidates = older.filter((r) => {
+    const t = Date.parse(r.scraped_at);
+    return r.logical_today_start === latest.logical_today_start && Number.isFinite(t) && t < curAt && t >= curAt - 100 * 60_000;
+  });
+  const prev = pickPreviousHour(cur, candidates.map(lite));
+  const prevRow = prev ? candidates.find((r) => r.scraped_at === prev.scraped_at) ?? null : null;
+  const prevActive = prevRow ? parseCount(prevRow.active_creators_current_raw) : null;
+  const curActive = parseCount(latest.active_creators_current_raw);
   const delta = computeDelta(cur, prev);
   const rounded = cur.diamonds.status === "ok" && cur.diamonds.step > 1;
   const num = (p: { status: string; value: number | null }) => (p.status === "ok" ? p.value : null);
@@ -168,7 +179,14 @@ function ownInfo(state: SnapState, market: ZoeMarket, now: number): OwnInfo {
       goLive: parsePercent(latest.go_live_rate_current_raw),
       validGoLive: parsePercent(latest.valid_go_live_rate_current_raw),
     },
-    { ...delta, previousStep: prev ? prev.diamonds.step : undefined },
+    {
+      ...delta,
+      previousStep: prev ? prev.diamonds.step : undefined,
+      activeDelta:
+        delta.ok && prevActive?.status === "ok" && curActive.status === "ok" && prevActive.value !== null && curActive.value !== null
+          ? curActive.value - prevActive.value
+          : null,
+    },
     now,
   );
   const metric = (list: { key: string; value: number | null }[], key: string) => list.find((m) => m.key === key)?.value ?? null;
