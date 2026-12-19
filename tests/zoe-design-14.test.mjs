@@ -48,3 +48,9 @@ test('Icons und Favicon vorhanden (aus dem Original abgeleitet, Plattformgrenzen
   assert.ok(existsSync(new URL('../public/favicon.ico', import.meta.url)))
   assert.match(read('public/app-icons/README.md'), /Plattformgrenzen/)
 })
+
+test('ZOE 1.5: kein schwarzer Hintergrund hinter dem Logo, Motiv statt Original in der Anzeige', () => {
+  const theme = read('vendor/zoe-ui/src/theme.css')
+  assert.doesNotMatch(theme, /\.zoe-brand\{[^}]*background:#000/)
+  for (const f of ['zoe-de-motiv.webp', 'zoe-fr-motiv.webp']) assert.ok(existsSync(new URL('../public/brand/' + f, import.meta.url)), f)
+})
