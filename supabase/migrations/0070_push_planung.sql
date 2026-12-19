@@ -172,16 +172,19 @@ begin
   select * into c from public.push_campaigns where id = p_campaign_id for share;
   if not found then return jsonb_build_object('ok', false, 'reason', 'invalid'); end if;
   if c.market <> 'DE' then return jsonb_build_object('ok', false, 'reason', 'market_locked'); end if;
-  -- Abgleich muss vollständig, endlich, nicht in der Zukunft und nicht zu alt sein (Codex P2)
-  if c.roster_complete is not true or c.roster_synced_at is null or not isfinite(c.roster_synced_at)
-     or c.roster_synced_at > v_now or v_now - c.roster_synced_at > public.push_roster_max_age() then
-    return jsonb_build_object('ok', false, 'reason', 'roster_stale');
-  end if;
   -- Empfängerzeile sperren: Widerruf/Neuausstellung und Speichern laufen nacheinander (Codex P2)
   select * into r from public.push_recipients where campaign_id = p_campaign_id and creator_id = p_creator_id for update;
   if not found or r.eligible is not true then return jsonb_build_object('ok', false, 'reason', 'not_eligible'); end if;
   if p_token_hash is not null and (r.token_hash is distinct from p_token_hash or r.link_revoked_at is not null) then
     return jsonb_build_object('ok', false, 'reason', 'invalid');
+  end if;
+  -- Codex P2 (1.5): Zeit erst NACH dem Warten auf beide Sperren bestimmen, Runde frisch lesen
+  v_now := public.push_clock();
+  select * into c from public.push_campaigns where id = p_campaign_id;
+  -- Abgleich muss vollständig, endlich, nicht in der Zukunft und nicht zu alt sein (Codex P2)
+  if c.roster_complete is not true or c.roster_synced_at is null or not isfinite(c.roster_synced_at)
+     or c.roster_synced_at > v_now or v_now - c.roster_synced_at > public.push_roster_max_age() then
+    return jsonb_build_object('ok', false, 'reason', 'roster_stale');
   end if;
   if v_now >= greatest(c.deadline, coalesce(c.grace_until, c.deadline)) then
     return jsonb_build_object('ok', false, 'reason', 'closed');
