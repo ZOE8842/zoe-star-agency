@@ -305,3 +305,12 @@ test("Slots: nur Mi-So mit gueltiger Uhrzeit, je Tag einer", () => {
   assert.deepEqual(M.cleanSlots(["Mi 18:30", "Mo 10:00", "Mi 19:00", "So 20:00", "Do 25:00", 7, "<b>x</b>"]), ["Mi 18:30", "So 20:00"]);
   assert.deepEqual(M.cleanSlots("nope"), []);
 });
+test("Prüfungen werden pro Land einmal gelesen, bei Zeitgleichheit bleibt der erste Eintrag maßgeblich",()=>{
+ let reads=0;
+ const rooms=Array.from({length:500},(_,i)=>room("id"+i));
+ const checks=rooms.flatMap(r=>[false,true].map(eligible=>({id:r.id,room:r.room,at:now,eligible,get market(){reads++;return 'DE'}})));
+ const list=M.buildCandidates(input(rooms,{checks}));
+ assert.equal(list.length,500);
+ assert.ok(list.every(p=>p.eligible==="bound"));
+ assert.equal(reads,checks.length*2);
+});

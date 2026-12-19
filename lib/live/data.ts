@@ -172,8 +172,12 @@ function emptyData(problem: string | null, connected = false): LiveData {
   };
 }
 
-export async function loadLiveData(sb: SupabaseClient, now: number): Promise<LiveData> {
+// Das Raster benötigt die Alarmzahl und beide Teamlisten. ZOE zeigt eigene
+// Supporterhinweise und braucht nur auf Heute/Creator eine aktuelle Teamliste.
+// Leere Abfragen behalten die Prüfung auf fehlende Tabellen und Lesefehler.
+export async function loadLiveData(sb: SupabaseClient, now: number, zoe?: { teamMarket: Market | null }): Promise<LiveData> {
   const since = iso(now - 6 * 3600_000);
+  const teamQuery = sb.from("live_team_backstage").select("market,scraped_at,live_count,live_total,live_now");
   const [rooms, checks, decisions, health, settings, alerts, events, teamBs, teamRows] = await Promise.all([
     sb.from("live_rooms").select(ROOM_COLUMNS).in("source", ["scout_feed","room_ws"]).gte("status_at", since).order("status_at", { ascending: false }).limit(1000),
     sb
@@ -185,7 +189,7 @@ export async function loadLiveData(sb: SupabaseClient, now: number): Promise<Liv
     sb.from("live_decisions").select("creator_id,handle,market,room_id,state,version,decided_at,decided_by").limit(5000),
     sb.from("live_source_health").select("service,market,state,last_success_at,last_error_at,last_error_kind,rooms_seen,coverage_note,reported_at"),
     sb.from("live_alert_settings").select("armed_at").maybeSingle(),
-    sb
+    zoe ? sb.from("live_alerts").select("id", { head: true }).limit(0) : sb
       .from("live_alerts")
       .select("id", { count: "exact", head: true })
       .is("seen_at", null)
@@ -197,7 +201,7 @@ export async function loadLiveData(sb: SupabaseClient, now: number): Promise<Liv
       .gte("occurred_at", since)
       .order("occurred_at", { ascending: false })
       .limit(2000),
-    sb.from("live_team_backstage").select("market,scraped_at,live_count,live_total,live_now"),
+    !zoe ? teamQuery : zoe.teamMarket ? teamQuery.eq("market", zoe.teamMarket) : teamQuery.limit(0),
     // GELB 1 (Codex P2): Team-Identitaeten getrennt und ohne Quellenfilter laden, damit
     // eigene Creator (z. B. Backstage-Zeile im anderen Markt) nie als Scout-Treffer erscheinen.
     // Gleiches 6-h-Fenster wie bisher, nur Testzeilen bleiben aussen vor.
@@ -565,6 +569,25 @@ function mergeByRoom(cards: CardView[]): CardView[] {
   return [...byRoom.values()].sort((a, b) => (b.diamonds ?? -1) - (a.diamonds ?? -1));
 }
 
+// Für Hinweise im ZOE-Portal reicht der Status eines Markts. Dort keine
+// Rasterkarten, Geschenklisten und sortierten Entscheidungen beider Märkte bauen.
+export function feedStatus(
+  data: LiveData, m: Market, now: number,
+  result: { pending: readonly unknown[]; unclear: readonly unknown[] } = select(selectInput(data, m, now)),
+) {
+  const notes = data.healthNotes.filter((h) => h.service === "scout_feed" && (h.market === m || h.market === "ALL"));
+  const feedRows = data.health.filter((h) => h.service === "scout_feed" && (h.market === m || h.market === "ALL"));
+  const last = Math.max(...feedRows.map((h) => h.lastSuccessAt ?? -Infinity));
+  return {
+    feed: sourceState(data.health, "scout_feed", m, now, BOARD_ROOM_TTL_MS),
+    lastSuccessAt: Number.isFinite(last) ? last : null,
+    roomsSeen: notes.find((n) => n.market === m)?.roomsSeen ?? notes[0]?.roomsSeen ?? null,
+    note: notes.find((n) => n.market === m)?.note ?? notes[0]?.note ?? null,
+    pending: result.pending.length,
+    unclear: result.unclear.length,
+  };
+}
+
 export function buildBoard(data: LiveData, now: number): BoardView {
   const markets = {} as Record<Market, MarketStatus>;
   const scout: CardView[] = [];
@@ -584,21 +607,13 @@ export function buildBoard(data: LiveData, now: number): BoardView {
       : { scout: [], team: [], pending: [], unclear: [] };
     for (const s of res.scout) scout.push(card(s, now, s.checked, data, eventsByRoom, watch));
     team.push(...teamCards(m, res.team.map((t) => card(t, now, null, data, eventsByRoom, watch)), data, now));
-    const notes = data.healthNotes.filter((h) => h.service === "scout_feed" && (h.market === m || h.market === "ALL"));
-    const feedRows = data.health.filter((h) => h.service === "scout_feed" && (h.market === m || h.market === "ALL"));
-    const last = Math.max(...feedRows.map((h) => h.lastSuccessAt ?? -Infinity));
     markets[m] = {
-      feed: sourceState(data.health, "scout_feed", m, now, BOARD_ROOM_TTL_MS),
+      ...feedStatus(data, m, now, res),
       roomWs: sourceState(data.health, "room_ws", m, now),
-      lastSuccessAt: Number.isFinite(last) ? last : null,
-      roomsSeen: notes.find((n) => n.market === m)?.roomsSeen ?? notes[0]?.roomsSeen ?? null,
-      note: notes.find((n) => n.market === m)?.note ?? notes[0]?.note ?? null,
-      pending: res.pending.length,
       team: sourceState(data.health, "backstage_overview", m, now, TEAM_STALE_MS),
       teamScrapedAt: data.teamBackstage.find((t) => t.market === m)?.scrapedAt ?? null,
       teamLiveCount: data.teamBackstage.find((t) => t.market === m)?.liveCount ?? null,
       teamLiveTotal: data.teamBackstage.find((t) => t.market === m)?.liveTotal ?? null,
-      unclear: res.unclear.length,
     };
   }
 
