@@ -15,6 +15,7 @@ import { requireAdmin } from "@/lib/supabase/auth-helpers";
 import { PortalNav } from "@/components/PortalNav";
 import { MobileBackWrapper } from "@/components/mobile/MobileBackWrapper";
 import { hasLiveAccess } from "@/lib/live/data";
+import { feedWindowText } from "@/lib/live/view";
 import { loadCentral, type CentralView, type OpenCheck, type Section } from "@/lib/recruiting/data";
 import { CHECK_LABEL } from "@/lib/recruiting/hints";
 import { shortId } from "@/lib/recruiting/handle";
@@ -130,9 +131,9 @@ function Central({ view, status }: { view: CentralView; status: RecruitStatus | 
       </div>
 
       <div className="mt-3 flex flex-wrap gap-2 text-xs text-cream/60">
-        <span>DE: {feedText(view.live.feed.DE)}</span>
+        <span>DE: {feedText(view.live.feed.DE, view.generatedAt)}</span>
         <span>·</span>
-        <span>FR: {feedText(view.live.feed.FR)}</span>
+        <span>FR: {feedText(view.live.feed.FR, view.generatedAt)}</span>
       </div>
 
       <Link
@@ -280,13 +281,16 @@ function toWatchItem(w: { id: number; supporterId: string; label: string | null;
   };
 }
 
-function feedText(s: string): string {
+function feedText(s: string, now: number): string {
+  // feat/feed-fenster: naechster Fensterbeginn in Berliner Zeit
+  if (s === "outside_window") return feedWindowText(now);
   return (
     {
       not_connected: "noch nicht verbunden",
       blocked: "Quelle gesperrt",
       unreachable: "Quelle nicht erreichbar",
       stale: "Datenstand veraltet",
+      outside_window: "außerhalb Scout-Fenster",
       ok: "Feed aktiv",
     } as Record<string, string>
   )[s] ?? s;

@@ -186,7 +186,7 @@ function feedText(full: BoardView | null, market: ZoeMarket, now: number): { tex
   const at = board.lastSuccessAt;
   const asOf = at ? `Feed ${formatLocal(new Date(at).toISOString(), TZ, false)}` : "Feed: kein Stand";
   const parts = [
-    `Scout-Feed ${market}: ${sourceLabel(board.feed)}`,
+    `Scout-Feed ${market}: ${sourceLabel(board.feed, now)}`,
     at ? `letzter Abgleich ${formatLocal(new Date(at).toISOString(), TZ)} (${formatAge(Math.max(0, Math.floor((now - at) / 60_000)))})` : "noch kein erfolgreicher Abgleich",
     board.roomsSeen !== null ? `${board.roomsSeen} Räume gesichtet` : null,
     board.note,
