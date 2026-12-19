@@ -96,3 +96,9 @@ test('Planungsseite: kein Abbruch, Zustände und gesperrte Aktionen', () => {
   assert.match(view, /ZOE-Patch P7/)
   assert.match(read('public/zoe-plan/zoe-plan.js'), /data\.locked&&\(a==='yang'\|\|a==='save'/)
 })
+
+test('Codex P2 (1.3): "kein Push" umschalten behält die Zeiten, gesendet werden bei Verzicht fünf leere Felder', () => {
+  const f = read('components/planung/PushFields.tsx')
+  assert.match(f, /change\(\{ skip: e\.target\.checked, times: value\.times \}\)/)
+  assert.match(read('app/push/PushLink.tsx'), /const slots: Slots = skip \? EMPTY : times/)
+})
