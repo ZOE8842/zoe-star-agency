@@ -28,6 +28,8 @@ import {
   buildCandidates,
   countsFor,
   funnelFor,
+  funnelText,
+  scoutEmptyText,
   planWeek,
   queryProfiles,
   type CandOwn,
@@ -236,7 +238,7 @@ function feedText(full: BoardView | null, market: ZoeMarket, now: number): { tex
   const at = board.lastSuccessAt;
   const asOf = at ? `Feed ${formatLocal(new Date(at).toISOString(), TZ, false)}` : "Feed: kein Stand";
   const parts = [
-    `Scout-Feed ${market}: ${sourceLabel(board.feed)}`,
+    `Scout-Feed ${market}: ${sourceLabel(board.feed, now)}`,
     at ? `letzter Abgleich ${formatLocal(new Date(at).toISOString(), TZ)} (${formatAge(Math.max(0, Math.floor((now - at) / 60_000)))})` : "noch kein erfolgreicher Abgleich",
     board.roomsSeen !== null ? `${board.roomsSeen} Räume gesichtet` : null,
     board.note,
@@ -463,12 +465,19 @@ export async function zoeQueryData(
 
   const page = queryProfiles(all, req);
   const feed = feedText(board, req.market, now);
+  // ZOE 1.4 (ABNAHME_SCOUT_0003): Zaehlerfolge je Markt und Grund fuer ein leeres Scouting
+  const diag = recruiting ? funnelFor(candInput, all, req.market) : null;
+  const feedState = board ? board.markets[req.market].feed : "not_connected";
+  const unchecked = all.filter(
+    (p) => p.market === req.market && !p.own && p.live === true && p.eligible === "unknown" && p.status === "active" && p.hidden !== true,
+  ).length;
   let notice: string;
   let summary: ZoeSummary;
   if (recruiting) {
     summary = { ...own.summary, asOf: feed.asOf };
     notice =
       feed.text +
+      (diag ? " " + funnelText(diag) : "") +
       (req.view === "master"
         ? " Masterliste hier = Kandidaten, die in diesem Fenster in Räumen gesichtet wurden, nicht die vollständige Liste vom Haupt-PC."
         : "") +
@@ -502,7 +511,12 @@ export async function zoeQueryData(
       alerts: board ? supporterAlerts(data, select(selectInput(data, req.market, now)).scout, req.market, now) : null,
       supportState: supportOk ? "ok" : "missing",
       // ZOE 1.4: Zaehlerfolge nur fuer die Scouting-Ansichten (Admin-Diagnose)
-      ...(recruiting ? { diagnose: funnelFor(candInput, all, req.market) } : {}),
+      ...(diag
+        ? {
+            diagnose: diag,
+            emptyText: scoutEmptyText(diag, { ok: feedState === "ok", label: sourceLabel(feedState, now) }, unchecked),
+          }
+        : {}),
     },
   };
 }

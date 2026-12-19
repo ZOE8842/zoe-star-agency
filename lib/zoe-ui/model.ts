@@ -124,8 +124,36 @@ export interface ZoeResponse {
   // Glocke (CODE_04, lib/zoe-ui/supporter.ts): null = aus/keine Verbindung, [] = keine
   alerts?: { creatorId: string; handle: string; supporter: string; giftName: string | null; count: number; at: number }[] | null;
   supportState?: "ok" | "missing"; // missing = Ereignisquelle nicht lesbar
+  // ZOE 1.4 (ABNAHME_SCOUT_0003): Text fuer ein leeres Scouting, nie eine stille Null
+  emptyText?: string;
   // ZOE 1.4: Zaehlerfolge des Marktes fuer die Admin-Diagnose (Ursache "52")
   diagnose?: ZoeFunnel;
+}
+
+// ── Tageswechsel (ZOE 1.4, ABNAHME_SCOUT_0003) ──────────────────────────────
+// Beginn des laufenden Kalendertags in Europe/Berlin als UTC-ms. Raeume, deren
+// letzte Meldung vor diesem Zeitpunkt liegt, gelten ohne erneute Bestaetigung
+// als "vom Vortag" und werden ausgeblendet. Ein ueber Mitternacht laufender
+// Raum erscheint wieder, sobald eine frische Meldung desselben Raums (gleiche
+// room_id, also dieselbe Zeile, keine Dublette) nach Mitternacht kommt.
+function berlinOffsetMs(t: number): number {
+  const p = new Intl.DateTimeFormat("en-US", {
+    timeZone: "Europe/Berlin", hourCycle: "h23",
+    year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit",
+  }).formatToParts(new Date(t));
+  const g = (k: string) => Number(p.find((x) => x.type === k)?.value ?? 0);
+  const asUtc = Date.UTC(g("year"), g("month") - 1, g("day"), g("hour"), g("minute"), g("second"));
+  return asUtc - Math.floor(t / 1000) * 1000;
+}
+
+export function berlinDayStart(now: number): number {
+  const local = now + berlinOffsetMs(now);
+  const d = new Date(local);
+  const midnightLocal = Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate());
+  // Offset zur Mitternacht selbst (Sommer-/Winterzeit), zweimal angenaehert
+  let t = midnightLocal - berlinOffsetMs(now);
+  t = midnightLocal - berlinOffsetMs(t);
+  return t;
 }
 
 // ── Admin-Diagnose: Zaehlerfolge je Markt (ZOE 1.4, Ursache der "52") ─────────
@@ -135,6 +163,7 @@ export interface ZoeResponse {
 export interface ZoeFunnel {
   market: ZoeMarket;
   rows: number; // Raumzeilen des Marktes im Datenstand
+  previousDay: number; // davon vom Vortag ohne neue Meldung (ausgeblendet)
   rooms: number; // eindeutige Raeume
   noId: number; // Raumzeilen ohne stabile ID (Identitaet offen)
   ids: number; // eindeutige sec_uid
@@ -149,8 +178,38 @@ export interface ZoeFunnel {
   visible: number; // sichtbar in "LIVE / Scouting"
 }
 
+// Zaehlerfolge als eine Zeile fuer den Hinweis (ABNAHME_SCOUT_0003, Fall FR ohne Treffer)
+export function funnelText(f: ZoeFunnel): string {
+  return (
+    `Zählerfolge ${f.market}: ${f.rows} Raumzeilen` +
+    (f.previousDay ? ` (davon ${f.previousDay} vom Vortag ausgeblendet)` : "") +
+    ` → ${f.ids} Creator → −${f.team} eigene → −${f.notMaster} nicht Masterliste → ${f.master} Master-Kandidaten` +
+    ` → ${f.liveFresh} frisch LIVE → ${f.freeFresh} frisch als frei geprüft` +
+    ` → −${f.reserved} reserviert, −${f.globalOff} global aus, −${f.hiddenMine} für mich ausgeblendet → ${f.visible} sichtbar.`
+  );
+}
+
+// Leeres Scouting: "Keine geprüften freien Lives" nur bei aktueller Quelle und
+// wenn kein frisch LIVE-Profil mehr auf eine Pruefung wartet. Sonst der Grund.
+export function scoutEmptyText(
+  f: ZoeFunnel,
+  feed: { ok: boolean; label: string },
+  unchecked: number,
+): string {
+  if (!feed.ok) return `${feed.label}. Ohne aktuelle Quelle wird nichts als frei gemeldet, das ist kein Nullwert.`;
+  if (unchecked > 0) {
+    return `${unchecked} LIVE aus der Masterliste ohne frische Einladbarkeitsprüfung. Sie erscheinen erst nach einer positiven Prüfung.`;
+  }
+  if (f.liveFresh === 0) {
+    return `Keine geprüften freien Lives. Quelle aktuell, ${f.master} Master-Kandidaten heute, keiner gerade LIVE. Der Feed ist eine Stichprobe, keine vollständige Abdeckung.`;
+  }
+  return `Keine geprüften freien Lives. Alle ${f.liveFresh} LIVE-Profile sind geprüft und reserviert, ausgeblendet, global aus oder nicht frei.`;
+}
+
 export function funnelFor(input: CandInput, list: ZoeProfile[], market: ZoeMarket): ZoeFunnel {
-  const rows = input.rooms.filter((r) => r.market === market);
+  const all = input.rooms.filter((r) => r.market === market);
+  const dayStart = berlinDayStart(input.now);
+  const rows = all.filter((r) => r.at >= dayStart);
   const teamIds = new Set(input.rooms.filter((r) => r.isTeam && r.id).map((r) => r.id as string));
   const latest = new Map<string, CandRoom>();
   for (const r of rows) {
@@ -187,7 +246,8 @@ export function funnelFor(input: CandInput, list: ZoeProfile[], market: ZoeMarke
   };
   return {
     market,
-    rows: rows.length,
+    rows: all.length,
+    previousDay: all.length - rows.length,
     rooms: new Set(rows.map((r) => r.room)).size,
     noId: rows.filter((r) => !hasStableId(r.id)).length,
     ids: ids.length,
@@ -420,11 +480,13 @@ export function buildCandidates(input: CandInput): ZoeProfile[] {
   const decisionById = new Map(input.decisions.map((d) => [d.id, d]));
   const teamIds = new Set(input.rooms.filter((r) => r.isTeam && r.id).map((r) => r.id as string));
 
+  // ZOE 1.4: Raeume vom Vortag ohne neue Meldung nicht anzeigen (Teamerkennung oben nutzt alle Zeilen)
+  const dayStart = berlinDayStart(now);
   for (const market of ZOE_MARKETS) {
     // neueste Raumzeile je sec_uid in diesem Markt
     const latest = new Map<string, CandRoom>();
     for (const r of input.rooms) {
-      if (r.market !== market || !hasStableId(r.id)) continue;
+      if (r.market !== market || !hasStableId(r.id) || r.at < dayStart) continue;
       const prev = latest.get(r.id);
       if (!prev || prev.at < r.at || (prev.at === r.at && prev.room < r.room)) latest.set(r.id, r);
     }

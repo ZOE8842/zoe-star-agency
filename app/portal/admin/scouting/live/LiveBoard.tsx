@@ -28,7 +28,8 @@ const ago = (t: number | null, now: number) => {
 };
 
 // Schlechtester Zustand gewinnt, wenn "Alle" beide Maerkte zeigt.
-const RANK: SourceState[] = ["blocked", "unreachable", "not_connected", "stale", "ok"];
+// "Außerhalb Scout-Fenster" ist planmaessig, kein Ausfall: zwischen veraltet und ok
+const RANK: SourceState[] = ["blocked", "unreachable", "not_connected", "stale", "outside_window", "ok"];
 function worst(states: SourceState[]): SourceState {
   return RANK.find((s) => states.includes(s)) ?? "not_connected";
 }
@@ -189,7 +190,7 @@ function StatusBar({
   const markets = market === "ALL" ? (["DE", "FR"] as const) : ([market] as const);
   const pending = statuses.reduce((s, m) => s + m.pending, 0);
   const unclear = statuses.reduce((s, m) => s + m.unclear, 0);
-  const bad = feedState !== "ok";
+  const bad = feedState !== "ok" && feedState !== "outside_window";
   return (
     <div className={`rounded-2xl border p-3.5 text-xs leading-relaxed ${bad ? "border-red-400/40 bg-red-500/[0.06]" : "border-white/10 bg-white/[0.03]"}`}>
       {markets.map((m) => {
@@ -197,7 +198,9 @@ function StatusBar({
         return (
           <div key={m} className="flex flex-wrap gap-x-3 gap-y-0.5">
             <span className="font-semibold text-cream">{m}</span>
-            <span className={s.feed === "ok" ? "text-emerald-300" : "text-red-300"}>Feed: {sourceLabel(s.feed)}</span>
+            <span className={s.feed === "ok" ? "text-emerald-300" : s.feed === "outside_window" ? "text-amber-300" : "text-red-300"}>
+              Feed: {sourceLabel(s.feed, board.generatedAt)}
+            </span>
             <span className="text-cream/60">letzter Abgleich {hhmm(s.lastSuccessAt)} Uhr</span>
             <span className="text-cream/60">Raumdaten: {sourceLabel(s.roomWs)}</span>
             {s.roomsSeen !== null && <span className="text-cream/60">{s.roomsSeen} Räume im letzten Stapel</span>}
