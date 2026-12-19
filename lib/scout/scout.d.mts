@@ -25,7 +25,7 @@ export type Snapshot={
  rooms:Room[]; checks:Check[]
  decisions:Array<Key & {version:number;state:Status}>
 }
-export type TTL={liveMs:number;checkMs:number;feedMs:number;teamMs:number}
+export type TTL={liveMs:number;checkMs:number;feedMs:number;teamMs:number;freeMs:number}
 export const defaults:Readonly<TTL>
 export function createScout(hooks:{
  requireAdmin:()=>Promise<{id:string;isAllowedAdmin:boolean}|null>

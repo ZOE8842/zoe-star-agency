@@ -36,7 +36,10 @@
 //     checked_at}}, checked_at = Pruefdatum, Ortszeit Berlin ohne Zone). Zuerst der Status,
 //     erst dann die Einladungsart (Parser-Fehler: Ablehnung mit gesetzter Art ist nie frei).
 //     frei nur bei "berechtigt" + gueltigem Datum + Masterliste True; abgelehnt + Datum ohne
-//     Master-True = nicht frei; abgelehnt + Master-True = Widerspruch = offen; sonst offen.
+//     Master-True = nicht frei; abgelehnt + Master-True = nicht frei, wenn die Ablehnung
+//     juenger ist als First_Seen (Import, Export-Spalte 7), sonst bzw. ohne First_Seen
+//     Widerspruch = offen; sonst offen. Freigabe aelter als 14 Tage = eigene Stufe
+//     free_old (scout.mjs, defaults.freeMs), kein Scout-Treffer. Zeitstempel <= 0 = ungueltig.
 //     Ohne gueltiges Datum entsteht KEINE Pruefung (Anzeige "ohne Prüfung"). Zuordnung
 //     Handle → sec_uid nur ueber die eindeutige Feed-Identitaet (wie die Profile).
 //     Referenz: C:\Projects\_zoe_bsmaster12\raster_einladbarkeit.py (klasse, main).
@@ -61,7 +64,7 @@
 import { readFile, stat } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { createScout } from "../lib/scout/scout.mjs";
+import { createScout, defaults as SCOUT_DEFAULTS } from "../lib/scout/scout.mjs";
 
 export const PATHS = Object.freeze({
   feedDir: "G:\\Meine Ablage\\TikTok Agency\\04_Assets\\feed_live_seen",
@@ -259,6 +262,16 @@ export function feedFiles(now, dir = PATHS.feedDir) {
 
 // ── Masterliste und eigene Creator ──────────────────────────────────────────
 
+function importTime(v) {
+  if (typeof v !== "string" || !v.trim()) return null;
+  try {
+    const ms = berlinToUtcMs(v.trim()).ms;
+    return Number.isSafeInteger(ms) && ms > 0 ? ms : null;
+  } catch {
+    return null;
+  }
+}
+
 export function indexMaster(exp) {
   if (!exp || !Array.isArray(exp.rows)) throw new Error("Masterliste: Export ungültig");
   const map = new Map();
@@ -278,6 +291,8 @@ export function indexMaster(exp) {
       // Spalten 5/6 erst ab Export mit Backstage_Status/Creator_Type; fehlt = nicht True
       backstage: r[4] === true,
       creatorType: typeof r[5] === "string" ? r[5].trim() : "",
+      // Spalte 7 First_Seen = Import in die Masterliste (Ortszeit Berlin); fehlt/ungueltig = null
+      firstSeen: importTime(r[6]),
     });
   }
   for (const h of dup) map.delete(h); // doppeltes Handle = unklare Identitaet
@@ -332,8 +347,25 @@ export function inviteClass(status, art) {
   return "unklar";
 }
 
-// Statusdatei → Map(handle → {cls, at}). Doppelte Handles (nach Normalisierung) mit
-// unterschiedlichem Inhalt gelten als unklar und ohne Datum.
+// Gleicher Zeitstempelvertrag wie im Paket (scout.mjs validTime): ganze Millisekunden > 0.
+// Sonst (z. B. 1970-01-01T00:00:00Z = 0) keine Pruefung, damit die Abfrage nie abbricht
+// (Codex-Gate P1 19.12.).
+export const validCheckTime = (n) => Number.isSafeInteger(n) && n > 0;
+
+// Pruefdatum aus der Statusdatei → ms oder null
+function checkTime(v) {
+  try {
+    const ms = berlinToUtcMs(typeof v === "string" ? v.trim() : v).ms;
+    return validCheckTime(ms) ? ms : null;
+  } catch {
+    return null;
+  }
+}
+
+// Statusdatei → Map(handle → {cls, at}). Doppelte Handles (nach Normalisierung): die
+// neueste gueltige Pruefung gewinnt mit ihrem Datum; ein datierter Eintrag schlaegt einen
+// undatierten. Nur bei gleichem Zeitpunkt und anderem Ergebnis gilt "unklar" (mit diesem
+// Zeitpunkt). (Codex-Gate P2 19.12.)
 export function parseBackstageState(json) {
   if (!json || typeof json !== "object" || Array.isArray(json)) throw new Error("Statusdatei ungültig");
   const map = new Map();
@@ -346,29 +378,37 @@ export function parseBackstageState(json) {
       invalid++;
       continue;
     }
-    let at = null;
-    try {
-      at = berlinToUtcMs(typeof v.checked_at === "string" ? v.checked_at.trim() : v.checked_at).ms;
-    } catch {
-      at = null;
-    }
+    const at = checkTime(v.checked_at);
     if (at === null) undated++;
     const entry = { cls: inviteClass(v.status, v.einladungsart), at };
     const prev = map.get(h);
-    if (prev && (prev.cls !== entry.cls || prev.at !== entry.at)) dup.add(h);
-    map.set(h, entry);
+    if (!prev) {
+      map.set(h, entry);
+      continue;
+    }
+    dup.add(h);
+    if (prev.at === entry.at) {
+      if (prev.cls !== entry.cls) map.set(h, { cls: "unklar", at: entry.at });
+    } else if (prev.at === null || (entry.at !== null && entry.at > prev.at)) {
+      map.set(h, entry);
+    }
   }
-  for (const h of dup) map.set(h, { cls: "unklar", at: null });
   return { map, rows: Object.keys(json).length, invalid, undated, dup: dup.size };
 }
 
-// Regel Nesip 19.12. (Fallunterscheidung wie raster_einladbarkeit.py main):
+// Regel Nesip 19.12. (Fallunterscheidung wie raster_einladbarkeit.py main), ergaenzt um die
+// Entscheidung 19.12.: eine datierte Ablehnung bei Masterliste True ist "nicht frei", wenn sie
+// JUENGER ist als der Import in die Masterliste (First_Seen). Aelter als der Import oder ohne
+// First_Seen = Widerspruch = offen. (Die Statusdatei fuehrt je Handle nur den letzten Status,
+// eine fruehere positive Pruefung ist dort nicht erhalten; Bezug ist deshalb der Import.)
+// Das Alter einer Freigabe (14 Tage) bewertet scout.mjs (freeMs), hier nur das Datum.
 // liefert { free: true|false|null, at: ms|null, reason }
-export function creatorInvite(entry, masterTrue) {
+export function creatorInvite(entry, masterTrue, firstSeen = null) {
   if (!entry) return { free: null, at: null, reason: "keine Pruefung" };
   const { cls, at } = entry;
   if (cls === "berechtigt" && at !== null && masterTrue) return { free: true, at, reason: "frei" };
-  if (cls === "abgelehnt" && masterTrue) return { free: null, at, reason: "Widerspruch Masterliste/Pruefung" };
+  if (cls === "abgelehnt" && masterTrue && at !== null && firstSeen !== null && at > firstSeen) return { free: false, at, reason: "abgelehnt nach Import" };
+  if (cls === "abgelehnt" && masterTrue) return { free: null, at, reason: firstSeen === null ? "Widerspruch ohne Importdatum" : "Widerspruch Masterliste/Pruefung" };
   if (cls === "abgelehnt" && at !== null) return { free: false, at, reason: "abgelehnt" };
   if (at === null) return { free: null, at: null, reason: "ohne Pruefdatum" };
   if (cls === "unklar") return { free: null, at, reason: "Status unklar" };
@@ -382,20 +422,23 @@ export function talentsucheChecks() {
 }
 
 // Zaehlung ueber die ganze Masterliste je Markt (unabhaengig vom Feed), wie das Referenzskript
-export function inviteSummary(master, state, now) {
+export function inviteSummary(master, state, now, freeMs = SCOUT_DEFAULTS.freeMs) {
   const out = {};
   for (const [h, row] of master.map) {
     const m = MARKET_BY_LANG[row.lang];
     if (!m) continue;
-    const s = (out[m] ??= { gesamt: 0, frei: 0, offen: 0, nichtFrei: 0, alterFrei: { "<=14 T": 0, "15-60 T": 0, ">60 T": 0 }, offenGruende: {} });
+    const s = (out[m] ??= { gesamt: 0, frei: 0, freiAlt: 0, offen: 0, nichtFrei: 0, alterFreigabe: { "<=14 T": 0, "15-60 T": 0, ">60 T": 0 }, offenGruende: {} });
     s.gesamt++;
-    const r = creatorInvite(state?.map.get(h), row.backstage);
+    const r = creatorInvite(state?.map.get(h), row.backstage, row.firstSeen);
     // Zukunftsdatum nimmt scout.mjs nicht an → hier ebenfalls offen
     const usable = r.at !== null && r.at <= now;
     if (r.free === true && usable) {
-      s.frei++;
-      const days = Math.floor((now - r.at) / 86_400_000);
-      s.alterFrei[days <= 14 ? "<=14 T" : days <= 60 ? "15-60 T" : ">60 T"]++;
+      // gleiche Grenze wie scout.mjs: hoechstens freeMs alt = frei, sonst "frei, Pruefung alt"
+      if (now - r.at > freeMs) s.freiAlt++;
+      else s.frei++;
+      // Stufen in ganzen Millisekunden, damit "<=14 T" genau der Zahl "frei" entspricht
+      const age = now - r.at;
+      s.alterFreigabe[age <= 14 * 86_400_000 ? "<=14 T" : age <= 60 * 86_400_000 ? "15-60 T" : ">60 T"]++;
     } else if (r.free === false && usable) s.nichtFrei++;
     else {
       s.offen++;
@@ -478,8 +521,9 @@ export function buildSnapshots({ feedRows, master, own, feedHealth = null, feedS
     if (!active) s.masterInactive++;
     snap[market].profiles.push({ sec_uid: sid, market, handle: h, active, own: false });
     // Pruefung je Creator nur mit gueltigem Datum (ohne Datum: keine Pruefung = "ohne Prüfung")
-    const inv = creatorInvite(inviteState?.map.get(h), row.backstage);
-    if (inv.at !== null) {
+    const inv = creatorInvite(inviteState?.map.get(h), row.backstage, row.firstSeen);
+    // nur gueltige Zeitstempel (validTime wie in scout.mjs), sonst "ohne Prüfung" statt Abbruch
+    if (validCheckTime(inv.at)) {
       snap[market].checks.push({ sec_uid: sid, market, at: inv.at, free: inv.free, scope: "creator", source: "master" });
       s.checks++;
     }
@@ -769,6 +813,7 @@ export async function countMarket(snapshots, market, { now, liveMs }) {
     master: live.counts.master,
     pending: live.counts.pending,
     free: live.counts.live,
+    freeOld: live.counts.freeOld,
     ownLive: live.counts.own,
     off: live.counts.off,
     mine: live.counts.mine,
@@ -783,7 +828,7 @@ export async function countMarket(snapshots, market, { now, liveMs }) {
 // Abfrage (scout.mjs), getrennt nach gesamt und aktuell LIVE. Nur Zahlen.
 export async function inviteCounts(snapshots, market, { now, liveMs }) {
   const svc = localService(snapshots, { now, liveMs });
-  const zero = () => ({ frei: 0, offen: 0, nichtFrei: 0, ohnePruefung: 0 });
+  const zero = () => ({ frei: 0, freiAlt: 0, offen: 0, nichtFrei: 0, ohnePruefung: 0 });
   const out = { gesamt: zero(), live: zero() };
   for (let offset = 0; ; offset += 24) {
     const page = await svc.query({ market, view: "master", search: "", only: false, order: "name", offset, limit: 24 });
@@ -791,6 +836,7 @@ export async function inviteCounts(snapshots, market, { now, liveMs }) {
       for (const k of p.live ? ["gesamt", "live"] : ["gesamt"]) {
         const c = out[k];
         if (p.eligible === "free") c.frei++;
+        else if (p.eligible === "free_old") c.freiAlt++;
         else if (p.eligible === "bound") c.nichtFrei++;
         else c.offen++;
         if (p.checkedAt === null) c.ohnePruefung++;

@@ -25,8 +25,10 @@ import openpyxl
 MASTER = r"G:\Meine Ablage\TikTok Agency\Master Scout.xlsx"
 SHEET = "Feed_WS_Daten"
 # Backstage_Status/Creator_Type fuer die Einladbarkeit je Creator (Regel Nesip 19.12.),
-# angehaengt als Spalte 5/6, damit aeltere Leser unveraendert funktionieren
-NEEDED = ["Username", "Sprache", "Scoring_Active", "Outreach_Status", "Backstage_Status", "Creator_Type"]
+# angehaengt als Spalte 5/6, damit aeltere Leser unveraendert funktionieren.
+# First_Seen (Spalte 7) = Import in die Masterliste; eine datierte Ablehnung zaehlt nur
+# als "nicht frei", wenn sie juenger ist (Entscheidung Nesip 19.12.)
+NEEDED = ["Username", "Sprache", "Scoring_Active", "Outreach_Status", "Backstage_Status", "Creator_Type", "First_Seen"]
 # einziger erlaubter Ausgabeordner (lokal, ausserhalb von Drive und Repo)
 ALLOWED_DIR = r"C:\Projects\_zoe_scout_local"
 
@@ -52,6 +54,13 @@ def as_text(v):
     if v is None:
         return ""
     return str(v).strip()
+
+
+def as_time(v):
+    # Excel-Zeit (Ortszeit Berlin, ohne Zone) als ISO-Text ohne Zone; sonst leer
+    if isinstance(v, datetime):
+        return v.replace(tzinfo=None).isoformat()
+    return ""
 
 
 def main():
@@ -86,7 +95,7 @@ def main():
                 continue
             get = lambda i: row[i] if i < len(row) else None
             data.append([as_text(get(ix[0])), as_text(get(ix[1])).lower(), as_bool(get(ix[2])), as_text(get(ix[3])),
-                         as_bool(get(ix[4])), as_text(get(ix[5]))])
+                         as_bool(get(ix[4])), as_text(get(ix[5])), as_time(get(ix[6]))])
     finally:
         wb.close()  # nur schliessen, nie speichern
 
@@ -95,7 +104,7 @@ def main():
         "sheet": SHEET,
         "exported_at": datetime.now(timezone.utc).isoformat(),
         "master_mtime": datetime.fromtimestamp(os.path.getmtime(master), timezone.utc).isoformat(),
-        "columns": ["username", "sprache", "scoring_active", "outreach_status", "backstage_status", "creator_type"],
+        "columns": ["username", "sprache", "scoring_active", "outreach_status", "backstage_status", "creator_type", "first_seen"],
         "rows": data,
     }
     tmp = out + ".tmp"

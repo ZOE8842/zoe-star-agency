@@ -17,7 +17,8 @@ export type ScoutProfile = {
   own: boolean;
   live: boolean;
   status: ScoutDecision;
-  eligible: "own" | "bound" | "unknown" | "free";
+  // free_old (ZOE-Patch S6): Freigabe je Creator aelter als 14 Tage, eigene Stufe, kein Scout-Treffer
+  eligible: "own" | "bound" | "unknown" | "free" | "free_old";
   // ZOE-Patch S6: Zeitpunkt (ms) und Quelle der juengsten Pruefung; null = ohne Pruefung
   checkedAt: number | null;
   checkSource: "master" | "talentsuche" | "pruefdienst" | null;
@@ -55,7 +56,8 @@ export type Response = {
   scope?: string | null;
   total: number;
   items: ScoutProfile[];
-  counts: Record<"master" | "off" | "mine" | "own" | "live" | "pending" | "watch", number>;
+  // freeOld (ZOE-Patch S6): aktive LIVE-Profile mit Freigabe aelter als 14 Tage
+  counts: Record<"master" | "off" | "mine" | "own" | "live" | "pending" | "watch" | "freeOld", number>;
   summary: {
     asOf: string;
     today: number | null;

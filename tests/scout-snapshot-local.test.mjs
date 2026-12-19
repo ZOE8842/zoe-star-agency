@@ -358,63 +358,93 @@ test("Einladbarkeit: Fallunterscheidung frei / nicht frei / Widerspruch / ohne D
   assert.deepEqual(creatorInvite({ cls: "berechtigt", at }, true), { free: true, at, reason: "frei" });
   assert.equal(creatorInvite({ cls: "berechtigt", at }, false).free, null); // ohne Master-True offen
   assert.deepEqual([creatorInvite({ cls: "abgelehnt", at }, false).free, creatorInvite({ cls: "abgelehnt", at }, false).at], [false, at]);
-  assert.equal(creatorInvite({ cls: "abgelehnt", at }, true).free, null); // Widerspruch
+  // Master True: Ablehnung juenger als Import = nicht frei, aelter oder ohne Import = Widerspruch
+  assert.equal(creatorInvite({ cls: "abgelehnt", at }, true, at - DAY).free, false);
+  assert.equal(creatorInvite({ cls: "abgelehnt", at }, true, at + DAY).free, null);
+  assert.equal(creatorInvite({ cls: "abgelehnt", at }, true, at).free, null); // gleicher Zeitpunkt = nicht juenger
+  assert.deepEqual(creatorInvite({ cls: "abgelehnt", at }, true), { free: null, at, reason: "Widerspruch ohne Importdatum" });
   assert.deepEqual(creatorInvite({ cls: "berechtigt", at: null }, true), { free: null, at: null, reason: "ohne Pruefdatum" });
+  assert.equal(creatorInvite({ cls: "abgelehnt", at: null }, true, at - DAY).at, null);
   assert.equal(creatorInvite({ cls: "abgelehnt", at: null }, false).at, null);
   assert.equal(creatorInvite({ cls: "unklar", at }, true).free, null);
   assert.equal(creatorInvite(undefined, true).at, null);
   assert.deepEqual(talentsucheChecks(), []); // Talentsuche ohne Freistatus
 });
 
-test("Statusdatei: Handle normalisiert, Datum Ortszeit Berlin, doppelte Handles unklar", () => {
+test("Statusdatei: Handle normalisiert, Datum Ortszeit Berlin, Duplikate: neueste Pruefung gewinnt", () => {
   const st = parseBackstageState({
-    "@Frei.Eins": { status: "Verf\uFFFDgbar", einladungsart: "Regular", checked_at: "2026-11-12T20:47:23.221983" },
+    "@Frei.Eins": { status: "Verf�gbar", einladungsart: "Regular", checked_at: "2026-11-12T20:47:23.221983" },
     "ohne.datum": { status: "Verfügbar", einladungsart: "Regular", checked_at: "kaputt" },
+    // gleicher Zeitpunkt, anderes Ergebnis → unklar mit diesem Zeitpunkt
     "dop.pelt": { status: "Verfügbar", einladungsart: "Regular", checked_at: "2026-12-01T10:00:00" },
     "DOP.PELT": { status: "Unzulässig", einladungsart: null, checked_at: "2026-12-01T10:00:00" },
+    // neueste gueltige Pruefung gewinnt, unabhaengig von der Reihenfolge (Codex-Gate P2)
+    "neu.alt": { status: "Verfügbar", einladungsart: "Regular", checked_at: "2026-12-01T10:00:00" },
+    "NEU.ALT": { status: "Unzulässig", einladungsart: null, checked_at: "2026-12-05T10:00:00" },
+    "@Alt.Neu": { status: "Unzulässig", einladungsart: null, checked_at: "2026-12-05T10:00:00" },
+    "alt.neu": { status: "Verfügbar", einladungsart: "Regular", checked_at: "2026-12-01T10:00:00" },
+    // datiert schlaegt undatiert
+    "mit.datum": { status: "Verfügbar", einladungsart: "Regular", checked_at: "2026-12-02T10:00:00" },
+    "MIT.DATUM": { status: "Unzulässig", einladungsart: null, checked_at: null },
+    // Zeitstempel 0 (1970) ist ungueltig wie in scout.mjs → ohne Datum (Codex-Gate P1)
+    "epoch.eins": { status: "Verfügbar", einladungsart: "Regular", checked_at: "1970-01-01T00:00:00Z" },
     "bad name!": { status: "Verfügbar" },
     "kein.objekt": "Verfügbar",
   });
+  const t = (s) => berlinToUtcMs(s).ms;
   assert.deepEqual(st.map.get("frei.eins"), { cls: "berechtigt", at: Date.parse("2026-11-12T19:47:23.221Z") });
   assert.equal(st.map.get("ohne.datum").at, null);
-  assert.deepEqual(st.map.get("dop.pelt"), { cls: "unklar", at: null });
-  assert.deepEqual([st.rows, st.invalid, st.undated, st.dup], [6, 2, 1, 1]);
+  assert.deepEqual(st.map.get("dop.pelt"), { cls: "unklar", at: t("2026-12-01T10:00:00") });
+  assert.deepEqual(st.map.get("neu.alt"), { cls: "abgelehnt", at: t("2026-12-05T10:00:00") });
+  assert.deepEqual(st.map.get("alt.neu"), { cls: "abgelehnt", at: t("2026-12-05T10:00:00") });
+  assert.deepEqual(st.map.get("mit.datum"), { cls: "berechtigt", at: t("2026-12-02T10:00:00") });
+  assert.deepEqual(st.map.get("epoch.eins"), { cls: "berechtigt", at: null });
+  assert.deepEqual([st.rows, st.invalid, st.undated, st.dup], [13, 2, 3, 4]);
 });
 
-test("Einladbarkeit bis zur Antwort: frei mit Alter, abgelehnt, Widerspruch, ohne Datum, Zeichensalat", async () => {
+test("Einladbarkeit bis zur Antwort: frei, frei alt, nicht frei nach Import, Widerspruch, ohne Datum, Zeichensalat", async () => {
   const seen = "2026-12-19T19:58:00"; // 2 min vor NOW, Ortszeit Berlin
-  const names = ["frei.eins", "frei.salat", "nein.alt", "nein.art", "wider.spruch", "ohne.datum", "ohne.eintrag", "unklar.eins"];
+  const names = ["frei.eins", "frei.salat", "frei.grenze", "nein.alt", "nein.art", "nein.nach", "nein.vor", "wider.spruch", "ohne.datum", "ohne.eintrag", "unklar.eins", "epoch.null"];
   const rows = parseFeedText(names.map((u, i) => line(sighting({ username: u, sec_uid: "sid_" + i, room_id: String(100 + i), seen_at: seen }))).join("")).rows;
+  // Spalten: Username, Sprache, Scoring_Active, Outreach_Status, Backstage_Status, Creator_Type, First_Seen
   // nein.alt: alter Export (4 Spalten, Backstage_Status fehlt = nicht True)
   const m = master([
-    ["frei.eins", "de", true, "", true, "Regular"],
-    ["frei.salat", "de", true, "", true, "Regular"],
+    ["frei.eins", "de", true, "", true, "Regular", "2026-10-01T10:00:00"],
+    ["frei.salat", "de", true, "", true, "Regular", "2026-10-01T10:00:00"],
+    ["frei.grenze", "de", true, "", true, "Regular", "2026-10-01T10:00:00"],
     ["nein.alt", "de", true, ""],
-    ["nein.art", "de", true, "", false, "Regular"],
-    ["wider.spruch", "de", true, "", true, "Regular"],
-    ["ohne.datum", "de", true, "", true, "Regular"],
-    ["ohne.eintrag", "de", true, "", true, "Regular"],
-    ["unklar.eins", "de", true, "", true, "Regular"],
+    ["nein.art", "de", true, "", false, "Regular", ""],
+    ["nein.nach", "de", true, "", true, "Regular", "2026-11-01T10:00:00"],
+    ["nein.vor", "de", true, "", true, "Regular", "2026-12-15T10:00:00"],
+    ["wider.spruch", "de", true, "", true, "Regular", ""],
+    ["ohne.datum", "de", true, "", true, "Regular", "2026-10-01T10:00:00"],
+    ["ohne.eintrag", "de", true, "", true, "Regular", "2026-10-01T10:00:00"],
+    ["unklar.eins", "de", true, "", true, "Regular", "2026-10-01T10:00:00"],
+    ["epoch.null", "de", true, "", true, "Regular", "2026-10-01T10:00:00"],
   ]);
   const st = parseBackstageState({
-    "frei.eins": { status: "Verfügbar", einladungsart: "Regular", checked_at: "2026-11-12T20:00:00.000001" },
-    "frei.salat": { status: "Verf\uFFFDgbar", einladungsart: "Regul\uFFFDr", checked_at: "2026-12-18T20:00:00" },
-    "nein.alt": { status: "Unzul\uFFFDssig", einladungsart: null, checked_at: "2026-10-01T12:00:00" },
-    "nein.art": { status: "Region nicht unterst\uFFFDtzt", einladungsart: "Elite", checked_at: "2026-12-10T12:00:00" },
-    "wider.spruch": { status: "ineligible", einladungsart: null, checked_at: "2026-12-10T12:00:00" },
+    "frei.eins": { status: "Verfügbar", einladungsart: "Regular", checked_at: "2026-11-12T20:00:00.000001" }, // 37 T
+    "frei.salat": { status: "Verf�gbar", einladungsart: "Regul�r", checked_at: "2026-12-18T20:00:00" }, // 1 T
+    "frei.grenze": { status: "Verfügbar", einladungsart: "Premium", checked_at: "2026-12-05T20:00:00" }, // genau 14 T
+    "nein.alt": { status: "Unzul�ssig", einladungsart: null, checked_at: "2026-10-01T12:00:00" },
+    "nein.art": { status: "Region nicht unterst�tzt", einladungsart: "Elite", checked_at: "2026-12-10T12:00:00" },
+    "nein.nach": { status: "ineligible", einladungsart: null, checked_at: "2026-12-10T12:00:00" }, // nach Import
+    "nein.vor": { status: "ineligible", einladungsart: null, checked_at: "2026-12-10T12:00:00" }, // vor Import
+    "wider.spruch": { status: "ineligible", einladungsart: null, checked_at: "2026-12-10T12:00:00" }, // ohne Import
     "ohne.datum": { status: "Verfügbar", einladungsart: "Regular", checked_at: null },
     "unklar.eins": { status: "not-found-in-modal", einladungsart: null, checked_at: "2026-12-10T12:00:00" },
+    "epoch.null": { status: "Verfügbar", einladungsart: "Regular", checked_at: "1970-01-01T00:00:00Z" },
   });
   const s = buildSnapshots({ feedRows: rows, master: m, own: noOwn, inviteState: st, feedHealth: { ok: true, at: NOW - 120_000, state: "ok" } });
-  // ohne Datum und ohne Eintrag: keine Pruefung
-  assert.equal(s.DE.checks.length, 6);
-  assert(s.DE.checks.every((c) => c.scope === "creator" && c.source === "master" && c.room_id === undefined));
-  assert.equal(s.stats.markets.DE.checks, 6);
+  // ohne Datum, ohne Eintrag, Zeitstempel 0: keine Pruefung (kein Abbruch)
+  assert.equal(s.DE.checks.length, 9);
+  assert(s.DE.checks.every((c) => c.scope === "creator" && c.source === "master" && c.room_id === undefined && c.at > 0));
+  assert.equal(s.stats.markets.DE.checks, 9);
 
   const svc = await countMarket(s, "DE", { now: NOW, liveMs: 360_000 });
-  assert.deepEqual([svc.free, svc.pending], [2, 4]); // offen: Widerspruch, unklar, ohne Datum, ohne Eintrag
+  assert.deepEqual([svc.free, svc.freeOld, svc.pending], [2, 1, 6]); // free_old ist kein Scout-Treffer und nicht offen
   const c = await inviteCounts(s, "DE", { now: NOW, liveMs: 360_000 });
-  assert.deepEqual(c.live, { frei: 2, offen: 4, nichtFrei: 2, ohnePruefung: 2 });
+  assert.deepEqual(c.live, { frei: 2, freiAlt: 1, offen: 6, nichtFrei: 3, ohnePruefung: 3 });
   assert.deepEqual(c.gesamt, c.live);
 
   // Datum und Alter je Eintrag
@@ -422,24 +452,28 @@ test("Einladbarkeit bis zur Antwort: frei mit Alter, abgelehnt, Widerspruch, ohn
   const api = createScout({ requireAdmin: async () => ({ id: "t", isAllowedAdmin: true }), load: async () => s.DE, clock: () => NOW, ttl: { liveMs: 360_000 } });
   const all = await api.query({ market: "DE", view: "master", search: "", only: false, order: "name", offset: 0, limit: 24 });
   const by = Object.fromEntries(all.items.map((p) => [p.handle, p]));
-  assert.deepEqual([by["frei.eins"].eligible, by["frei.eins"].checkedAt, by["frei.eins"].checkSource], ["free", Date.parse("2026-11-12T19:00:00Z"), "master"]);
+  assert.deepEqual([by["frei.eins"].eligible, by["frei.eins"].checkedAt, by["frei.eins"].checkSource], ["free_old", Date.parse("2026-11-12T19:00:00Z"), "master"]);
   assert.equal(Math.floor((NOW - by["frei.eins"].checkedAt) / DAY), 37);
   assert.equal(by["frei.salat"].eligible, "free");
+  assert.equal(by["frei.grenze"].eligible, "free"); // 14 Tage = noch frei
   assert.equal(by["nein.alt"].eligible, "bound");
   assert.equal(by["nein.art"].eligible, "bound"); // Ablehnung mit Einladungsart nie frei
+  assert.equal(by["nein.nach"].eligible, "bound"); // Ablehnung juenger als Import
+  assert.deepEqual([by["nein.vor"].eligible, by["nein.vor"].checkedAt !== null], ["unknown", true]); // aelter als Import
   assert.deepEqual([by["wider.spruch"].eligible, by["wider.spruch"].checkedAt !== null], ["unknown", true]);
   assert.deepEqual([by["ohne.datum"].eligible, by["ohne.datum"].checkedAt], ["unknown", null]);
   assert.deepEqual([by["ohne.eintrag"].eligible, by["ohne.eintrag"].checkSource], ["unknown", null]);
   assert.equal(by["unklar.eins"].eligible, "unknown");
-  // LIVE-Raster nur frei
+  assert.deepEqual([by["epoch.null"].eligible, by["epoch.null"].checkedAt], ["unknown", null]);
+  // LIVE-Raster nur frei (free_old nicht)
   const liveView = await api.query({ market: "DE", view: "live", search: "", only: false, order: "name", offset: 0, limit: 24 });
-  assert.deepEqual(liveView.items.map((p) => p.handle).sort(), ["frei.eins", "frei.salat"]);
+  assert.deepEqual(liveView.items.map((p) => p.handle).sort(), ["frei.grenze", "frei.salat"]);
 
-  // Gesamt ueber die Masterliste (unabhaengig vom Feed)
+  // Gesamt ueber die Masterliste (unabhaengig vom Feed), gleiche 14-Tage-Grenze
   const sum = inviteSummary(m, st, NOW).DE;
-  assert.deepEqual([sum.gesamt, sum.frei, sum.nichtFrei, sum.offen], [8, 2, 2, 4]);
-  assert.deepEqual(sum.alterFrei, { "<=14 T": 1, "15-60 T": 1, ">60 T": 0 });
-  assert.equal(sum.offenGruende["Widerspruch Masterliste/Pruefung"], 1);
+  assert.deepEqual([sum.gesamt, sum.frei, sum.freiAlt, sum.nichtFrei, sum.offen], [12, 2, 1, 3, 6]);
+  assert.deepEqual(sum.alterFreigabe, { "<=14 T": 2, "15-60 T": 1, ">60 T": 0 });
+  assert.deepEqual(sum.offenGruende, { "Widerspruch Masterliste/Pruefung": 1, "Widerspruch ohne Importdatum": 1, "ohne Pruefdatum": 2, "keine Pruefung": 1, "Status unklar": 1 });
 });
 
 test("Einladbarkeit: uneindeutige Identitaet bekommt keine Pruefung, ohne Statusdatei keine", () => {

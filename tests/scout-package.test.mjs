@@ -110,14 +110,14 @@ test('Zeitablauf beim nächsten Abruf ohne neue Zeile',async()=>{
 })
 // ── ZOE-Patch S6: Einladbarkeit je Creator (Regel Nesip 19.12.), fiktive Handles ──
 const DAY=86_400_000
-const byCreator=(patch={})=>({...base,scope:'creator',source:'master',free:true,at:now-37*DAY,...patch})
+const byCreator=(patch={})=>({...base,scope:'creator',source:'master',free:true,at:now-5*DAY,...patch})
 test('Creator-Prüfung frei mit Alter, ohne Raum und ohne 5-min-Grenze',async()=>{
  const x=await live(state({checks:[byCreator()]}))
  assert.equal(x.total,1);assert.equal(x.counts.live,1);assert.equal(x.counts.pending,0)
- assert.deepEqual([x.items[0].eligible,x.items[0].checkedAt,x.items[0].checkSource],['free',now-37*DAY,'master'])
+ assert.deepEqual([x.items[0].eligible,x.items[0].checkedAt,x.items[0].checkSource],['free',now-5*DAY,'master'])
  // gilt auch ohne LIVE (Masterliste zeigt frei mit Datum), LIVE bleibt unveraendert
  const off=await live(state({rooms:[],checks:[byCreator()]}),{view:'master'})
- assert.deepEqual([off.items[0].live,off.items[0].eligible,off.items[0].checkedAt],[false,'free',now-37*DAY])
+ assert.deepEqual([off.items[0].live,off.items[0].eligible,off.items[0].checkedAt],[false,'free',now-5*DAY])
 })
 test('Creator-Prüfung abgelehnt → gebunden, Widerspruch → offen, ohne Datum → ohne Prüfung',async()=>{
  const bound=await live(state({checks:[byCreator({free:false})]}),{view:'master'})
@@ -126,7 +126,7 @@ test('Creator-Prüfung abgelehnt → gebunden, Widerspruch → offen, ohne Datum
  const open=await live(state({checks:[byCreator({free:null})]}))
  assert.deepEqual([open.total,open.counts.pending],[0,1])
  const o=(await live(state({checks:[byCreator({free:null})]}),{view:'master'})).items[0]
- assert.deepEqual([o.eligible,o.checkedAt,o.checkSource],['unknown',now-37*DAY,'master'])
+ assert.deepEqual([o.eligible,o.checkedAt,o.checkSource],['unknown',now-5*DAY,'master'])
  const none=(await live(state({checks:[]}),{view:'master'})).items[0]
  assert.deepEqual([none.eligible,none.checkedAt,none.checkSource],['unknown',null,null])
  // Zeitstempel fehlt bleibt ein Fehler (der Builder erzeugt ohne Datum keine Pruefung)
@@ -154,4 +154,20 @@ test('Jüngste Prüfung je Creator gewinnt',async()=>{
  // gleiche Zeit, anderer Inhalt = Widerspruch → offen, ohne Quelle
  const z=(await live(state({checks:[byCreator({at:now-DAY}),byCreator({at:now-DAY,free:false})]}),{view:'master'})).items[0]
  assert.deepEqual([z.eligible,z.checkSource],['unknown',null])
+})
+test('Altersgrenze 14 Tage: frei, danach eigene Stufe free_old ohne Scout-Treffer',async()=>{
+ // genau 14 Tage alt = frei
+ const a=await live(state({checks:[byCreator({at:now-14*DAY})]}))
+ assert.deepEqual([a.total,a.counts.live,a.counts.freeOld,a.items[0].eligible],[1,1,0,'free'])
+ // 15 Tage alt = free_old: kein Scout-Treffer, nicht offen, getrennt gezaehlt
+ const b=await live(state({checks:[byCreator({at:now-15*DAY})]}))
+ assert.deepEqual([b.total,b.counts.live,b.counts.pending,b.counts.freeOld,b.counts.watch],[0,0,0,1,0])
+ const o=(await live(state({checks:[byCreator({at:now-15*DAY})]}),{view:'master'})).items[0]
+ assert.deepEqual([o.eligible,o.checkedAt,o.checkSource],['free_old',now-15*DAY,'master'])
+ // ohne LIVE nicht gezaehlt; raumbezogene Freigabe kennt keine Altersstufe
+ assert.equal((await live(state({rooms:[],checks:[byCreator({at:now-15*DAY})]}))).counts.freeOld,0)
+ assert.equal((await live(state())).items[0].eligible,'free')
+ // eigene Grenze ueber ttl
+ const c=await api(state({checks:[byCreator({at:now-3*DAY})]}),{ttl:{freeMs:2*DAY}}).query(q)
+ assert.deepEqual([c.total,c.counts.freeOld],[0,1])
 })

@@ -5,7 +5,8 @@
    S4 Quellenzustand (ausserhalb Scout-Fenster / pausiert / Ausfall), "n Zeilen uebersprungen",
       Umfang der Profilliste (scope, escaped) – Entscheidungen Nesip 19.12.2026
    S6 Einladbarkeit: Pruefdatum und Alter der juengsten Pruefung (checkedAt, checkSource) bei
-      frei / gebunden / offen, ohne Datum "ohne Prüfung" – Regel Nesip 19.12.2026 */
+      frei / gebunden / offen, ohne Datum "ohne Prüfung"; eigene Stufe free_old "Frei, Prüfung alt"
+      (Freigabe aelter als 14 Tage, kein Scout-Treffer, Zaehler counts.freeOld) – Regel Nesip 19.12.2026 */
 const fmt=n=>n==null||!Number.isFinite(Number(n))?'–':Number(n).toLocaleString('de-DE');/* ZOE-Patch S3 */
 const esc=x=>String(x??'').replace(/[<>"'&]/g,k=>({'<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;','&':'&amp;'}[k]));
 const ic=(k,s=19)=>`<svg width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${svgIcons[k]||''}</svg>`;
@@ -15,7 +16,7 @@ const tag=(name,n)=>`<span>${name}</span><b class="num">${fmt(n)}</b>`;
 const time=n=>n==null||!Number.isSafeInteger(n)||n<0?'–'/* ZOE-Patch S3 */:n<60?n+' min':Math.floor(n/60)+'h '+String(n%60).padStart(2,'0')+'m';
 const stone=()=>'<svg aria-hidden="true" width="17" height="17" viewBox="0 0 24 24"><path fill="#50D8FF" d="M1 9 6 3H18L23 9 12 22Z"/><path fill="#A4F5FF" d="M1 9H23L18 3H6Z"/><path fill="#459BF6" d="M1 9H7L12 22ZM23 9H17L12 22Z"/><path fill="#FBFFFF" d="M7 9 12 3 17 9Z"/></svg>';
 /* ZOE-Patch S6: nur feste Texte und Zahlen, Datum Europe/Berlin, Alter gegen die Browser-Uhr */
-const checkNote=p=>{if(p.own||!['free','bound','unknown'].includes(p.eligible))return '';const t=p.checkedAt;if(!Number.isSafeInteger(t)||t<=0)return 'ohne Prüfung';const m=Math.floor(Math.max(0,Date.now()-t)/60000);return 'geprüft '+new Date(t).toLocaleDateString('de-DE',{timeZone:'Europe/Berlin',day:'2-digit',month:'2-digit'})+' · vor '+(m<60?m+' min':m<1440?Math.floor(m/60)+' h':Math.floor(m/1440)+' T')};
+const checkNote=p=>{if(p.own||!['free','free_old','bound','unknown'].includes(p.eligible))return '';const t=p.checkedAt;if(!Number.isSafeInteger(t)||t<=0)return 'ohne Prüfung';const m=Math.floor(Math.max(0,Date.now()-t)/60000);return 'geprüft '+new Date(t).toLocaleDateString('de-DE',{timeZone:'Europe/Berlin',day:'2-digit',month:'2-digit'})+' · vor '+(m<60?m+' min':m<1440?Math.floor(m/60)+' h':Math.floor(m/1440)+' T')};
 const checkFrom=p=>({master:'Masterliste',talentsuche:'Talentsuche',pruefdienst:'Prüfdienst'})[p.checkSource]||'';
 const modes={live:'LIVE-Scouting',master:'Masterliste',mine:'Meine Auswahl',off:'Deaktiviert',own:'Meine Creator',today:'Heute',push:'Push-Planung'};
 function mount(el,api,opts={}){
@@ -31,7 +32,7 @@ function mount(el,api,opts={}){
  const limit=24;
  const photo=p=>p.photo!=null&&DEMO?`<span class="portrait" style="--x:${p.photo%4*100/3}%;--y:${Math.floor(p.photo/4)*50}%"></span>`:p.avatar&&/^https:\/\//.test(p.avatar)?`<img class="portrait" src="${esc(p.avatar)}" alt="" referrerpolicy="no-referrer">`:`<span class="portrait placeholder">${esc(p.handle.slice(0,2).toUpperCase())}</span>`;
  const avatar=p=>`<span class="avatar">${photo(p)}</span>`;
- const label=p=>p.status==='off'?'Deaktiviert':p.status==='mine'?'Mir zugeordnet':({own:'Agentur',bound:'Gebunden',free:'Frei',unknown:'Prüfung offen'})[p.eligible]||'Prüfung offen';
+ const label=p=>p.status==='off'?'Deaktiviert':p.status==='mine'?'Mir zugeordnet':({own:'Agentur',bound:'Gebunden',free:'Frei',free_old:'Frei, Prüfung alt'/* ZOE-Patch S6 */,unknown:'Prüfung offen'})[p.eligible]||'Prüfung offen';
  const cls=p=>p.eligible==='free'&&p.status==='active'?'green':'';
  const brand=`<div class="brand"><strong>ZOE<svg viewBox="0 0 26 26" width="21" height="21" fill="#e1ae4a" aria-hidden="true"><path d="M13 0 16.8 8.6 26 10 19 16.4 20.8 26 13 21 5.2 26 7 16.4 0 10 9.2 8.6Z"/></svg></strong><small>STAR AGENCY</small></div>`;
  function toast(msg,allow=false){if(disposed)return;clearTimeout(notice);let t=$('.toast');t.hidden=false;t.innerHTML=esc(msg)+(allow?btn('undo','Rückgängig'):'');notice=setTimeout(()=>t.hidden=true,5200)}
@@ -52,7 +53,7 @@ function mount(el,api,opts={}){
  if(result.readOnly)return wide?'<small>Nur Ansicht · Änderungen sind gesperrt</small>':'';
  const off=p.status==='off',mine=p.status==='mine',id=esc(p.id);
  if(off)return btn('active',ic('RotateCcw',16)+'Aktivieren','restore');
- return `<div class="decisions ${wide?'wide':''}" data-id="${id}"><button data-a="off" class="no" aria-label="@${esc(p.handle)} deaktivieren" title="Aus Masterliste deaktivieren">${ic('X',21)}<span>Raus</span></button>${wide?'':icon('profile','Info','Profil von @'+p.handle,'info',19)}${mine||(p.live&&p.eligible==='free')?`<button data-a="${mine?'active':'mine'}" class="yes" title="${mine?'Freigeben':'Mir zuordnen'}" aria-label="@${esc(p.handle)} ${mine?'freigeben':'mir zuordnen'}">${ic(mine?'RotateCcw':'Check',21)}<span>${mine?'Zurück':'Zu mir'}</span></button>`:'<div class="blocked">Prüfung offen</div>'}</div>`;
+ return `<div class="decisions ${wide?'wide':''}" data-id="${id}"><button data-a="off" class="no" aria-label="@${esc(p.handle)} deaktivieren" title="Aus Masterliste deaktivieren">${ic('X',21)}<span>Raus</span></button>${wide?'':icon('profile','Info','Profil von @'+p.handle,'info',19)}${mine||(p.live&&p.eligible==='free')?`<button data-a="${mine?'active':'mine'}" class="yes" title="${mine?'Freigeben':'Mir zuordnen'}" aria-label="@${esc(p.handle)} ${mine?'freigeben':'mir zuordnen'}">${ic(mine?'RotateCcw':'Check',21)}<span>${mine?'Zurück':'Zu mir'}</span></button>`:'<div class="blocked">'+(p.eligible==='free_old'?'Prüfung alt':'Prüfung offen')/* ZOE-Patch S6 */+'</div>'}</div>`;
  }
  const watch=p=>p.watch?`<span class="watch">${ic('Star',14)} ${esc(p.watch)}</span>`:'';
  function tile(p){
@@ -75,7 +76,7 @@ function mount(el,api,opts={}){
  function page(){
  const c=result.counts,live=view==='live',master=view==='master';
  let extras=live&&result.feedOK===false?'<span class="pill">'+feedLabel()+'</span>'/* ZOE-Patch S4 */:live?`<span class="pill"><i class="red"></i>${fmt(c.live)} live</span>`/* ZOE-Patch S3 */:master&&DEMO?btn('reimport',ic('RefreshCw',15)+'Import testen','filter'):'';
- return head(extras)+(result.readOnly?'<small>Nur Ansicht</small>':'')+(live&&c.pending?'<small> · '+fmt(c.pending)+' mit offener Prüfung</small>':'')+(live?skippedNote():'')/* ZOE-Patch S4 */+`<div class="sub">${live?'Nur freie Lives · '+fmt(c.master)+' '+scopeText():master?'Aktiv in der Masterliste · '+fmt(c.master)+(result.scope?' · '+scopeText():''):view==='mine'?'Dir zugeordnete Profile':view==='off'?'Vom Scouting ausgeschlossen, auch nach einem Import.':result.teamOK===false?'Stand veraltet':fmt(c.own)+' gerade live'/* ZOE-Patch S3 */}${live||view==='own'?' · '+esc(result.summary.asOf):''}</div>`+
+ return head(extras)+(result.readOnly?'<small>Nur Ansicht</small>':'')+(live&&c.pending?'<small> · '+fmt(c.pending)+' mit offener Prüfung</small>':'')+(live&&c.freeOld?'<small> · '+fmt(c.freeOld)+' frei, Prüfung alt</small>':'')/* ZOE-Patch S6 */+(live?skippedNote():'')/* ZOE-Patch S4 */+`<div class="sub">${live?'Nur freie Lives · '+fmt(c.master)+' '+scopeText():master?'Aktiv in der Masterliste · '+fmt(c.master)+(result.scope?' · '+scopeText():''):view==='mine'?'Dir zugeordnete Profile':view==='off'?'Vom Scouting ausgeschlossen, auch nach einem Import.':result.teamOK===false?'Stand veraltet':fmt(c.own)+' gerade live'/* ZOE-Patch S3 */}${live||view==='own'?' · '+esc(result.summary.asOf):''}</div>`+
  (master||view==='off'?`<div class="tabs">${btn('go-master',tag('Aktiv',c.master),on(view,'master'))}${btn('go-off',tag('Deaktiviert',c.off),on(view,'off'))}</div>`:'')+tools()+`<div id="results"></div>`;
  }
  function bindTiles(){
