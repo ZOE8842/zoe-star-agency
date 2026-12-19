@@ -376,7 +376,7 @@ function mount(el,api,opts={}){
  `<h3>Darstellung</h3><div class="modes" role="group" aria-label="Darstellung"><button type="button" data-zoe-mode="white" aria-pressed="${mode==='white'}">Weiß</button><button type="button" data-zoe-mode="black" aria-pressed="${mode==='black'}">Schwarz</button></div>`);
  return}
  if(a==='alerts')return show(bar('Supporter-Hinweise')+(api.demo?'<p>'+fmt(result.counts.watch)+' freie LIVE-Profile mit markierten Supportern in '+market+'.</p>'+btn('showwatch','Treffer ansehen','primary'):supporterPanel(result.alerts,market,stale)));/* ZOE-Patch S3 */
- if(a==='showwatch'){go('live');support='gift';return refresh()}
+ if(a==='showwatch'){go('live');if(api.demo)only=true;else support='gift';return refresh()}/* ZOE-Patch S1: Demo behaelt only */
  if(a==='reimport'&&api.demo){api.importAgain().then(async r=>{await refresh();toast(fmt(r.total)+' Testprofile · '+fmt(r.off)+' deaktiviert')});return}
  if(a==='edit'&&p)return edit(p);
  if(a==='request')return textSheet('Erinnerung',market==='DE'?'Bitte schick mir bis Sonntagabend deine gewünschten Push-Zeiten für Mittwoch bis Sonntag mit Tag und Uhrzeit. Vielen Dank!':'Envoie-moi tes créneaux de promotion du mercredi au dimanche avant dimanche soir, avec le jour et l’heure. Merci !');

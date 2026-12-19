@@ -569,7 +569,11 @@ export function buildBoard(data: LiveData, now: number): BoardView {
   const markets = {} as Record<Market, MarketStatus>;
   const scout: CardView[] = [];
   const team: CardView[] = [];
-  const hostKeyByRoom = new Map(data.rooms.map((r) => [`${r.market}:${r.room}`, r.id]));
+  // Codex P2 (Supporter 1.4): nur Raeume mit sec_uid liefern einen Host-Empfaenger.
+  // "open:..." ist eine Anzeige-ID; Geschenke dort bleiben "unbekannt", nie Host.
+  const hostKeyByRoom = new Map(
+    data.rooms.filter((r) => !!r.row.creator_id).map((r) => [`${r.market}:${r.room}`, r.id]),
+  );
   const events = toLiveEvents(data.events, hostKeyByRoom);
   const watch = new Set(events.map((e) => e.sender));
   const eventsByRoom = buildEventsByRoom(events);
