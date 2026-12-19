@@ -25,6 +25,9 @@ export const REF_CHECK_TTL_MS = 300_000;
 export const BOARD_ROOM_TTL_MS = 360_000 - 1;
 export const TAKE_ROOM_TTL_MS = 3 * 60_000;
 export const CHECK_TTL_MS = 5 * 60_000;
+// ZOE 1.4 (Update 1.1 Abschnitt 3): bei der Zuordnung (Gruen) hoechstens 3 min
+// alte Bestaetigung; dieselbe Frist erzwingt live_decide ab Entwurf 0071 v1.1.
+export const TAKE_CHECK_TTL_MS = 3 * 60_000;
 
 export interface RoomRecord {
   id: string; // interne, unveraenderliche Creator-ID (live_creators.id)

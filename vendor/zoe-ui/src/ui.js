@@ -272,11 +272,12 @@ function mount(el,api,opts={}){
  }
  if(v==='own'&&view!=='own')liveOnly=!api.demo;
  clearTimeout(throttle);view=v;offset=0;only=false;support='all';search='';month=false;order='diamonds';close();window.scrollTo(0,0);refresh()}
- async function decide(p,state,reverse=false){
+ async function decide(p,state,reverse=false,confirm){
  if(pending||!p)return;
  pending=true;
  try{
- const rc=await api.decide({id:p.id,state,version:p.version});
+ /* ZOE 1.4: confirm nur aus dem Dialog "Ja, global aktivieren" (Server verlangt ihn) */
+ const rc=await api.decide(confirm?{id:p.id,state,version:p.version,confirm}:{id:p.id,state,version:p.version});
  undo={id:p.id,version:rc.revision,previous:rc.previous};
  /* ZOE-1.1 U4: globales Aktivieren ohne Rückgängig-Knopf (Rückgängig wäre sonst nur persönliches Ausblenden) */
  const global=state==='active'&&p.status==='off'&&!p.hidden;
@@ -296,7 +297,8 @@ function mount(el,api,opts={}){
  }/* ZOE-1.1 U6 + 1.3: veraltete Anfragen verwirft token in refresh() */
  if(a==='profile'&&p)return profile(p);
  /* ZOE-1.1 U4 (Codex P1): eigene Bestätigung für das globale Aktivieren */
- if(a==='confirm-active'&&p)return show(bar('Global aktivieren')+`<div data-id="${esc(p.id)}"><p>@${esc(p.handle)} ist global ausgeschlossen. Aktivieren hebt den Ausschluss für alle Nutzer auf.</p>${btn('active',ic('RotateCcw',16)+'Ja, global aktivieren','primary')}</div>`);
+ if(a==='confirm-active'&&p)return show(bar('Global aktivieren')+`<div data-id="${esc(p.id)}"><p>@${esc(p.handle)} ist global ausgeschlossen. Aktivieren hebt den Ausschluss für alle Nutzer auf.</p>${btn('global-active',ic('RotateCcw',16)+'Ja, global aktivieren','primary')}</div>`);
+ if(a==='global-active'&&p)return decide(p,'active',false,'GLOBAL:reactivate:'+p.id);
  if(['off','mine','active'].includes(a))return decide(p,a);
  if(a==='undo'&&undo)return decide(undo,undo.previous,true);
  if(a==='close')return close();

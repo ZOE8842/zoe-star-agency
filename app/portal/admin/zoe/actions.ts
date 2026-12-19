@@ -17,7 +17,7 @@ import { z } from "zod";
 import { revalidatePath } from "next/cache";
 import { requireAdmin } from "@/lib/supabase/auth-helpers";
 import { hasLiveAccess, isMissingRelation, loadLiveData, selectInput } from "@/lib/live/data";
-import { CHECK_TTL_MS, TAKE_ROOM_TTL_MS, TakeError, validateTake } from "@/lib/live/selection";
+import { CHECK_TTL_MS, TAKE_CHECK_TTL_MS, TAKE_ROOM_TTL_MS, TakeError, validateTake } from "@/lib/live/selection";
 import { loadHides, zoeQueryData, type QueryOutcome } from "@/lib/zoe-ui/server";
 import {
   DECIDE_MESSAGES,
@@ -63,6 +63,8 @@ const DecideInput = z.object({
   state: z.enum(["active", "off", "mine"]),
   version: z.number().int().min(0).max(1_000_000),
   market: z.enum(["DE", "FR"]),
+  // ZOE 1.4: Bestaetigungstext aus dem Dialog "Ja, global aktivieren"
+  confirm: z.string().max(200).optional(),
 });
 
 const hhmm = (t: number) =>
@@ -73,7 +75,7 @@ export async function zoeDecide(raw: unknown): Promise<DecideOutcome> {
   if (!(await hasLiveAccess(supabase))) return { ok: false, message: NO_ACCESS };
   const parsed = DecideInput.safeParse(raw);
   if (!parsed.success) return { ok: false, message: DECIDE_MESSAGES.bad_request };
-  const { id, state, version, market } = parsed.data;
+  const { id, state, version, market, confirm } = parsed.data;
 
   // Ohne stabile ID (sec_uid) weder zuordnen noch ausschliessen
   if (!hasStableId(id)) return { ok: false, message: DECIDE_MESSAGES.no_stable_id };
@@ -127,6 +129,27 @@ export async function zoeDecide(raw: unknown): Promise<DecideOutcome> {
   let roomId = "";
   let rpcMarket: "DE" | "FR" = market;
 
+  if (plan.action === "undo" && current?.state === "red") {
+    // ZOE 1.4 / Entwurf 0071 v1.1: ein globaler Ausschluss wird nur ueber die
+    // eigene Admin-Aktion live_admin_global aufgehoben. Die Oberflaeche erreicht
+    // diesen Weg nur ueber den Dialog "Ja, global aktivieren", der den
+    // Bestaetigungstext mitschickt. Ohne ihn wird nichts geaendert (Codex P1).
+    if (confirm !== `GLOBAL:reactivate:${id}`) return { ok: false, message: DECIDE_MESSAGES.confirm_required };
+    const { data: res, error } = await supabase.rpc("live_admin_global", {
+      p_creator_id: id,
+      p_market: current.market,
+      p_action: "reactivate",
+      p_expected_version: plan.expectedVersion,
+      p_confirm: confirm,
+    });
+    if (error) {
+      // vor 0071 v1.1 fehlt die Funktion: dann NICHTS aendern (kein Rueckfall auf live_decide)
+      return { ok: false, message: "Globales Aktivieren ist noch nicht eingerichtet (Migration 0071 offen). Nichts geändert." };
+    }
+    revalidatePath("/portal/admin/scouting/live");
+    return mapDecideResult(res as { ok?: unknown; reason?: unknown; version?: unknown } | null, plan.previous);
+  }
+
   if (plan.action === "undo") {
     // live_decide nutzt Raum und Markt beim Zuruecknehmen nicht
     rpcMarket = current?.market ?? market;
@@ -165,7 +188,7 @@ export async function zoeDecide(raw: unknown): Promise<DecideOutcome> {
     }
     try {
       validateTake(
-        { ...selectInput(data, market, now), roomTTL: TAKE_ROOM_TTL_MS, checkTTL: CHECK_TTL_MS },
+        { ...selectInput(data, market, now), roomTTL: TAKE_ROOM_TTL_MS, checkTTL: TAKE_CHECK_TTL_MS },
         { id, market, room: roomId, start: room.start },
         requestedAt,
       );

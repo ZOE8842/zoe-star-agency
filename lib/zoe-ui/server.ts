@@ -27,6 +27,7 @@ import {
 import {
   buildCandidates,
   countsFor,
+  funnelFor,
   planWeek,
   queryProfiles,
   type CandOwn,
@@ -431,7 +432,7 @@ export async function zoeQueryData(
     }
   }
 
-  const all = buildCandidates({
+  const candInput: Parameters<typeof buildCandidates>[0] = {
     now,
     rooms: candRooms(data),
     checks: data.checks.map((c) => ({ id: c.id, market: c.market, room: c.room, eligible: c.eligible, at: c.at })),
@@ -453,7 +454,8 @@ export async function zoeQueryData(
     ownStale: { DE: req.market === "DE" ? own.stale : true, FR: req.market === "FR" ? own.stale : true },
     roomTTL: BOARD_ROOM_TTL_MS,
     checkTTL: CHECK_TTL_MS,
-  });
+  };
+  const all = buildCandidates(candInput);
 
   const page = queryProfiles(all, req);
   const feed = feedText(board, req.market, now);
@@ -495,6 +497,8 @@ export async function zoeQueryData(
       // Glocke: nur bestaetigte, live empfangene Host-Geschenke in geprueft freien Raeumen ab Scharfschaltung
       alerts: board ? supporterAlerts(data, select(selectInput(data, req.market, now)).scout, req.market, now) : null,
       supportState: supportOk ? "ok" : "missing",
+      // ZOE 1.4: Zaehlerfolge nur fuer die Scouting-Ansichten (Admin-Diagnose)
+      ...(recruiting ? { diagnose: funnelFor(candInput, all, req.market) } : {}),
     },
   };
 }
