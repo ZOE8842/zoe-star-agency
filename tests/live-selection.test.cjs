@@ -186,4 +186,24 @@ test("Trigger-Ereignis exakt wie signals: realtime:false verdraengt keinen guelt
   // Geschenk an Gast oder unbekannt ist nie Trigger
   assert.equal(sig([{ ...g, recipient: "guest" }]).triggerEventId, null);
   assert.equal(sig([{ ...g, recipient: null }]).triggerEventId, null);
+});test("GELB 2: spaeterer ok-Bericht nach Ausfall gilt als erholt (last_ok_at > last_error_at)", () => {
+  // Nachgestellt wie im Test 19.12.: Daten 20:55, Fehlerbericht 20:56:58, ok-Bericht 21:00:57
+  const t = (hhmmss) => Date.parse(`2026-12-19T${hhmmss}Z`);
+  const nowT = t("21:01:30");
+  const base = { service: "backstage_overview", market: "FR", lastSuccessAt: t("20:55:30"), lastErrorAt: t("20:56:58"), lastErrorKind: "file_missing" };
+  // Fehlerbericht selbst: nicht erreichbar
+  assert.equal(L.sourceState([{ ...base, state: "error", reportedAt: t("20:56:58") }], "backstage_overview", "FR", nowT, L.TEAM_STALE_MS), "unreachable");
+  // Spaeterer ok-Bericht, Datenzeit liegt aber vor dem Fehler: trotzdem erholt
+  assert.equal(L.sourceState([{ ...base, state: "ok", reportedAt: t("21:00:57") }], "backstage_overview", "FR", nowT, L.TEAM_STALE_MS), "ok");
+  // degraded ohne eigenen Fehler (Stand > 45 min) zaehlt ebenfalls als fehlerfreier Bericht
+  assert.equal(L.sourceState([{ ...base, state: "degraded", reportedAt: t("21:00:57") }], "backstage_overview", "FR", nowT, L.TEAM_STALE_MS), "ok");
+  // ok-Bericht ohne reported_at (alte Zeilen): wie bisher nicht erreichbar
+  assert.equal(L.sourceState([{ ...base, state: "ok" }], "backstage_overview", "FR", nowT, L.TEAM_STALE_MS), "unreachable");
+  // Bericht traegt selbst den Fehler (last_error_at == reported_at): kein Erholungsfall
+  assert.equal(L.sourceState([{ ...base, state: "degraded", lastErrorAt: t("21:00:57"), reportedAt: t("21:00:57") }], "backstage_overview", "FR", nowT, L.TEAM_STALE_MS), "unreachable");
+  // erholt, aber Datenstand zu alt: veraltet statt ok
+  assert.equal(L.sourceState([{ ...base, state: "ok", reportedAt: t("21:00:57") }], "backstage_overview", "FR", t("22:20:00"), L.TEAM_STALE_MS), "stale");
+  // Feed: Erholung mit Datenzeit nach dem Fehler bleibt ok
+  const feed = { service: "scout_feed", market: "DE", state: "ok", lastSuccessAt: t("21:00:20"), lastErrorAt: t("20:56:58"), lastErrorKind: "feed_file_missing", reportedAt: t("21:00:57") };
+  assert.equal(L.sourceState([feed], "scout_feed", "DE", nowT), "ok");
 });

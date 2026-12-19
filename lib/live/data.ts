@@ -180,7 +180,7 @@ export async function loadLiveData(sb: SupabaseClient, now: number): Promise<Liv
       .order("checked_at", { ascending: false })
       .limit(3000),
     sb.from("live_decisions").select("creator_id,handle,market,room_id,state,version,decided_at").limit(5000),
-    sb.from("live_source_health").select("service,market,state,last_success_at,last_error_at,last_error_kind,rooms_seen,coverage_note"),
+    sb.from("live_source_health").select("service,market,state,last_success_at,last_error_at,last_error_kind,rooms_seen,coverage_note,reported_at"),
     sb.from("live_alert_settings").select("armed_at").maybeSingle(),
     sb
       .from("live_alerts")
@@ -249,6 +249,7 @@ export async function loadLiveData(sb: SupabaseClient, now: number): Promise<Liv
     last_error_kind: string | null;
     rooms_seen: number | null;
     coverage_note: string | null;
+    reported_at: string | null;
   }[]) {
     data.health.push({
       service: h.service,
@@ -257,6 +258,7 @@ export async function loadLiveData(sb: SupabaseClient, now: number): Promise<Liv
       lastSuccessAt: ms(h.last_success_at),
       lastErrorAt: ms(h.last_error_at),
       lastErrorKind: h.last_error_kind,
+      reportedAt: ms(h.reported_at),
     });
     data.healthNotes.push({ service: h.service, market: h.market, roomsSeen: h.rooms_seen, note: h.coverage_note });
   }

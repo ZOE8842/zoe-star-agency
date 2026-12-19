@@ -58,9 +58,32 @@ export interface HealthRow {
   lastSuccessAt: number | null;
   lastErrorAt: number | null;
   lastErrorKind: string | null;
+  /** Zeit des letzten Berichts (reported_at). state gehoert immer zu diesem Bericht. */
+  reportedAt?: number | null;
 }
 
 export type SourceState = "not_connected" | "blocked" | "unreachable" | "stale" | "ok";
+
+// Zeitpunkt des letzten fehlerfreien Berichts. Die Tabelle speichert keinen
+// eigenen last_ok_at; state gehoert aber immer zum neuesten Bericht
+// (reported_at). Ist dieser ok oder degraded, gilt reported_at als last_ok_at.
+// Ein Bericht, der selbst einen Fehler traegt, setzt last_error_at auf seine
+// eigene Zeit und zaehlt damit nicht als Erholung (last_ok_at > last_error_at
+// ist dann falsch).
+export function lastOkAt(r: HealthRow): number | null {
+  if (r.state !== "ok" && r.state !== "degraded") return null;
+  return typeof r.reportedAt === "number" && Number.isFinite(r.reportedAt) ? r.reportedAt : null;
+}
+
+// Fehler, der nach der letzten fehlerfreien Meldung liegt. Ein spaeterer
+// ok-Bericht (last_ok_at > last_error_at) hebt einen alten Fehler auf
+// (GELB 2, 19.12.2026: Anzeige blieb nach Erholung "nicht erreichbar",
+// weil last_success_at die Datenzeit ist und vor dem Fehlerbericht liegen kann).
+function activeErrorAt(r: HealthRow): number {
+  if (r.lastErrorAt === null || !Number.isFinite(r.lastErrorAt)) return -Infinity;
+  const ok = lastOkAt(r);
+  return ok !== null && ok > r.lastErrorAt ? -Infinity : r.lastErrorAt;
+}
 
 // staleMs: ab wann ein alter Erfolg nicht mehr als aktuell gilt
 // (Scout-Feed liefert etwa alle 5 Minuten).
@@ -75,7 +98,7 @@ export function sourceState(
   if (own.length === 0) return "not_connected";
   if (own.some((r) => r.state === "blocked")) return "blocked";
   const success = Math.max(...own.map((r) => r.lastSuccessAt ?? -Infinity));
-  const error = Math.max(...own.map((r) => r.lastErrorAt ?? -Infinity));
+  const error = Math.max(...own.map(activeErrorAt));
   if (!Number.isFinite(success)) return "unreachable";
   if (error > success) return "unreachable";
   if (own.some((r) => r.state === "error")) return "unreachable";
