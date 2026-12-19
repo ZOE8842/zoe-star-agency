@@ -37,3 +37,11 @@ test('Vorschau erst hinter beiden Zugriffsprüfungen, keine Schreibwege',()=>{
   const components=read('components/planung/PlanungStart.tsx')+read('components/planung/PushFields.tsx')
   assert.doesNotMatch(components,/fetch\(|\.rpc\(|\.insert\(|\.update\(|type="submit"|ZOE_PLANUNG_SNAPSHOT/)
 })
+
+// Integration 1.4 (Codex-P2 aus 1.3): "kein Push" loescht die eingegebenen Zeiten nicht
+test('Kein Push behält die Zeiten, gespeichert wird bei Verzicht nichts', () => {
+  const fields = readFileSync(new URL('../components/planung/PushFields.tsx', import.meta.url), 'utf8')
+  assert.match(fields, /change\(\{ skip: e\.target\.checked, times: value\.times \}\)/)
+  const link = readFileSync(new URL('../app/push/PushLink.tsx', import.meta.url), 'utf8')
+  assert.match(link, /const slots: Slots = skip \? EMPTY : times;/)
+})

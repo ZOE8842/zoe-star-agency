@@ -26,7 +26,11 @@ test('Vollständige Teamliste ersetzt gekürzte Übersicht, ohne alte oder fremd
 test('Falscher Markt, unvollständige, doppelte, ältere und zukünftige Stände ersetzen keine Daten',()=>{
  for(const patch of [{market:'FR'},{liveCount:82},{scrapedAt:now-4000},{scrapedAt:now+1},{liveCount:2,liveNow:[list.liveNow[0],list.liveNow[0]]}])
    assert.equal(teamNow(base,snapshot,[{...list,...patch}],'DE',now),base)
- assert.equal(teamNow(base,{kind:'empty'},[{...list,scrapedAt:now-360000}],'DE',now),base)
+ // Integration 1.4: abgelaufener, aber neuerer Team-Stand holt keine beendeten Lives zurueck
+ const expired=teamNow(base,{kind:'empty'},[{...list,scrapedAt:now-360000}],'DE',now)
+ assert.equal(expired.liveCount,null)
+ assert.equal(expired.stale,true)
+ assert.ok(expired.own.every(p=>!p.listed))
 })
 test('Eine neue bestätigte leere Liste beendet die bisher laufenden Streams',()=>{
  const out=teamNow(base,snapshot,[{...list,liveCount:0,liveNow:[]}],'DE',now)

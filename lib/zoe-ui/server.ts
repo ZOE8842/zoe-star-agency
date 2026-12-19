@@ -271,7 +271,16 @@ function teamNow(info: OwnInfo, snapshots: SnapState, team: LiveData["teamBackst
   const latest = team.filter(x => x.market === market && x.scrapedAt !== null)
     .sort((a,b) => (b.scrapedAt ?? 0) - (a.scrapedAt ?? 0))[0];
   const at = latest?.scrapedAt;
-  if (!latest || !at || at > now || at < stamp || now - at >= BOARD_ROOM_TTL_MS) return info;
+  if (!latest || !at || at > now || at < stamp) return info;
+  // Integration 1.4 (Codex-P2 aus 1.3): Ein abgelaufener Team-Stand ist neuer als die
+  // Uebersicht. Ein Rueckfall auf die aeltere Uebersicht wuerde dort noch gelistete,
+  // inzwischen beendete Lives zurueckholen. Deshalb: niemand gilt als LIVE, Zahl unklar
+  // (keine bestaetigte Null).
+  if (now - at >= BOARD_ROOM_TTL_MS) {
+    return { ...info, own: info.own.map(p => ({ ...p, listed: false, diamonds: null })), liveCount: null, stale: true,
+      text: "Jetzt LIVE · Team " + market + " · Stand " + formatLocal(new Date(at).toISOString(), TZ) + " abgelaufen, LIVE unklar. Tageswerte · " + info.summary.asOf + ".",
+    };
+  }
   if (at === stamp && overview && overview.live_status !== "unknown" &&
       (overview.live_status === "confirmed_empty" || overview.live_list_complete === true ||
        (overview.live_count != null && overview.live_count !== latest.liveCount))) return info;

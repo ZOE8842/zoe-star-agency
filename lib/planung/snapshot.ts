@@ -36,6 +36,7 @@ const Snapshot = z.object({
     diamonds: z.number().nullable(),
     agency: z.number().nullable(),
     sent: z.array(z.string().max(20)).nullable(),
+    language: z.enum(["DE", "FR", "TR", "EN"]).optional(), // Sprache der Nachricht, unabhängig vom Land
   })).max(500),
   lessons: z.array(z.object({ id: z.string().max(20), title: z.string().max(120) })).max(50),
   plans: z.record(z.string(), z.unknown()),
