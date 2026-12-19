@@ -53,6 +53,12 @@ const SECURITY_HEADERS = [
 /** @type {import('next').NextConfig} */
 const nextConfig = {
   reactStrictMode: true,
+  // Portalpause: derselbe Schalter ZOE_ADMIN_ONLY wird beim Build auch in den
+  // Browser-Code eingesetzt, damit Client-Components die Portal-Links
+  // ausblenden koennen (lib/portal-window.ts → portalPaused()).
+  env: {
+    NEXT_PUBLIC_ZOE_ADMIN_ONLY: process.env.ZOE_ADMIN_ONLY ?? "",
+  },
   images: {
     remotePatterns: [
       { protocol: "https", hostname: supabaseHost },

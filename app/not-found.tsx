@@ -1,6 +1,7 @@
 import Link from "next/link";
 import type { Metadata } from "next";
 import { Logo } from "@/components/Logo";
+import { portalPaused } from "@/lib/portal-window";
 
 export const metadata: Metadata = {
   title: "404 · Page not found",
@@ -26,7 +27,10 @@ export default function NotFound() {
 
         <div className="flex flex-col sm:flex-row gap-4 justify-center">
           <Link href="/" className="btn-primary">Back to home</Link>
-          <Link href="/portal/login" className="btn-outline">Creator login</Link>
+          {/* Waehrend der Portalpause (ZOE_ADMIN_ONLY) kein Login-Verweis. */}
+          {!portalPaused() && (
+            <Link href="/portal/login" className="btn-outline">Creator login</Link>
+          )}
         </div>
 
         <div className="hairline mx-auto mt-16" />

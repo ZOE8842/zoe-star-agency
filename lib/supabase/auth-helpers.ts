@@ -6,6 +6,7 @@
 //   - Creator mit completed=true aber status='pending' → /portal/pending
 //   - Admin/Manager NIE blockieren (Operative-Rollen)
 
+import { adminWindow, PAUSE_PATH } from "../portal-window";
 import { redirect } from "next/navigation";
 import { headers } from "next/headers";
 import { createClient } from "./server";
@@ -42,6 +43,16 @@ export async function getAuthedProfile() {
   const supabase = await createClient();
   const { data: { user } } = await supabase.auth.getUser();
   if (!user) redirect("/portal/login");
+
+  // Portalpause (zweite Sperre hinter der Middleware, greift auch in Server
+  // Actions): nur der in der Datenbank freigegebene Admin kommt weiter.
+  // Muss VOR dem Profil-Select stehen. Waehrend der Pause liefert die
+  // Datenbank Creatorn kein Profil mehr, und der Zweig darunter wuerde sie
+  // sonst als "Profil fehlt" abmelden.
+  if (adminWindow(process.env.ZOE_ADMIN_ONLY)) {
+    const { data: allowed, error: gateError } = await supabase.rpc("portal_is_allowed_admin");
+    if (gateError || allowed !== true) redirect(PAUSE_PATH);
+  }
 
   const { data: profile, error } = await supabase
     .from("profiles")

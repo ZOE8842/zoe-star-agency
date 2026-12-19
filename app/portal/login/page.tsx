@@ -6,6 +6,7 @@ import Link from "next/link";
 import { createClient } from "@/lib/supabase/client";
 import { Logo } from "@/components/Logo";
 import { authErrorText } from "@/lib/auth/error-messages";
+import { portalPaused } from "@/lib/portal-window";
 
 // Whitelist: nur relative Portal-Pfade akzeptieren. URL-Normalisierung
 // fängt zusätzlich Path-Traversal (/portal/../external) und Null-Bytes ab.
@@ -140,6 +141,9 @@ const FEATURES = [
 ];
 
 export default function LoginPage() {
+  // Portalpause (ZOE_ADMIN_ONLY): keine Verweise auf Registrierung und
+  // Creator-Funktionen. Der Login selbst bleibt fuer den Admin erreichbar.
+  const paused = portalPaused();
   return (
     <>
       <div className="atelier-atmosphere" />
@@ -159,7 +163,7 @@ export default function LoginPage() {
           </h1>
 
           <p className="text-cream/60 text-center text-sm md:text-base mb-10 stagger-2">
-            Zugang zum TikTok LIVE Creator Portal.
+            {paused ? "Interner Zugang." : "Zugang zum TikTok LIVE Creator Portal."}
           </p>
 
           <Suspense fallback={<div className="text-cream/40 text-sm text-center">Lade…</div>}>
@@ -174,16 +178,18 @@ export default function LoginPage() {
             >
               Passwort vergessen?
             </Link>
-            <Link
-              href="/portal/signup"
-              className="text-champagne hover:text-champagne-300 transition-colors uppercase tracking-[0.2em] text-[10px]"
-            >
-              Creator-Zugang aktivieren →
-            </Link>
+            {!paused && (
+              <Link
+                href="/portal/signup"
+                className="text-champagne hover:text-champagne-300 transition-colors uppercase tracking-[0.2em] text-[10px]"
+              >
+                Creator-Zugang aktivieren →
+              </Link>
+            )}
           </div>
 
           {/* Feature-Leiste — was kann das Portal */}
-          <div className="mt-14 pt-8 border-t border-champagne/10">
+          <div className={paused ? "hidden" : "mt-14 pt-8 border-t border-champagne/10"}>
             <p className="eyebrow text-center mb-5">Im Portal</p>
             <ul className="flex flex-wrap justify-center gap-x-3 gap-y-2 text-cream/55 text-[11px]">
               {FEATURES.map((f, i) => (
