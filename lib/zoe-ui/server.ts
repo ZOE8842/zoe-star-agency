@@ -113,6 +113,8 @@ function lite(r: SnapRow): SnapshotLite {
 }
 
 interface OwnInfo {
+  // ZOE 1.4: Messzeit der vollstaendigen Team-Liste (ms), wenn teamNow sie verwendet
+  teamAt?: number;
   own: CandOwn[];
   stale: boolean;
   liveCount: number | null;
@@ -296,7 +298,7 @@ function teamNow(info: OwnInfo, snapshots: SnapState, team: LiveData["teamBackst
   }
   const history = info.own.filter(p => !seen.has(p.handle)).map(p => ({...p, listed: false, diamonds: null}));
   const time = formatLocal(new Date(at).toISOString(), TZ);
-  return { ...info, own: [...live, ...history], liveCount: n, stale: false,
+  return { ...info, own: [...live, ...history], liveCount: n, stale: false, teamAt: at,
     text: "Jetzt LIVE · Team " + market + " · " + time + " · " + n + " Profile. Tageswerte · " + info.summary.asOf + ".",
   };
 }
@@ -371,7 +373,9 @@ export async function zoeQueryData(
           metrics: teamed.summary.board.day.metrics.map((m) =>
             m.key === "liveNow" && teamed.liveCount !== null
               ? { ...m, value: teamed.liveCount, raw: null, state: teamed.liveCount === 0 ? "zero" as const : "exact" as const,
-                  note: "vollständige Team-Liste", source: "Backstage Jetzt LIVE (Team, alle Seiten)" }
+                  // Codex R2 P2: eigene Messzeit der Team-Liste, nicht die des Tagesstands
+                  note: `vollständige Team-Liste, Stand ${teamed.teamAt ? formatLocal(new Date(teamed.teamAt).toISOString(), TZ) : "unbekannt"}`,
+                  source: "Backstage Jetzt LIVE (Team, alle Seiten)" }
               : m),
         },
       },
