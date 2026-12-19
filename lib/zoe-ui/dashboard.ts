@@ -174,6 +174,11 @@ function obj(v: unknown): Record<string, unknown> | null {
   return v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : null;
 }
 
+/** Codex R2 P2: auf 2 Nachkommastellen gerundete Prozentwerte als "gerundet" kennzeichnen */
+function pctState(v: number): { state: MetricState; step?: number } {
+  return Math.abs(Math.round(v * 100) / 100 - v) > 1e-9 ? { state: "rounded", step: 0.01 } : { state: "exact" };
+}
+
 /** Backstage-Monat laeuft in UTC (Monatsende 23:59:59 UTC) */
 export function utcMonth(ms: number): string {
   return new Date(ms).toISOString().slice(0, 7);
@@ -316,6 +321,10 @@ function monthSection(snap: DashSnapshot, now: number): DashBoard["month"] {
   const empty = { valid: false, measuredAt, stale: true, monthLabel: label, metrics: [], bonus: [], forecast: [] };
 
   if (!chart || !bs) return { ...empty, reason: "Monatsabruf fehlt in diesem Stand" };
+  // Codex R2 P2: Backstage-Zeit in der Zukunft = Stand nicht verlaesslich (wie beim Tag)
+  if (Number.isFinite(updMs) && updMs > now + 5 * 60_000) {
+    return { ...empty, reason: "Zeit des Monatsabrufs liegt in der Zukunft, Stand nicht verlässlich" };
+  }
   if (cm !== utcMonth(now)) {
     return { ...empty, reason: `Monatsabruf gehört zu ${label ?? "einem anderen Monat"}, nicht zum laufenden Backstage-Monat` };
   }
@@ -332,14 +341,15 @@ function monthSection(snap: DashSnapshot, now: number): DashBoard["month"] {
   const cur = num(jetzt?.diamonds);
   const prev = num(vm?.diamonds);
   if (cur !== null && prev !== null && prev > 0) {
+    const pct = (cur / prev) * 100;
     metrics.push({
       key: "monthVsPrev",
       label: "Stand zum Vormonat",
-      value: Math.round((cur / prev) * 10_000) / 100,
+      value: Math.round(pct * 100) / 100,
       raw: null,
       unit: "percent",
       kind: "bezug",
-      state: "exact",
+      ...pctState(pct),
       note: cur >= prev ? `${(cur - prev).toLocaleString("de-DE")} Diamanten über dem Vormonat` : `noch ${(prev - cur).toLocaleString("de-DE")} Diamanten bis zum Vormonat`,
       period: pv,
       source: SRC_MONTH,
@@ -352,7 +362,7 @@ function monthSection(snap: DashSnapshot, now: number): DashBoard["month"] {
   metrics.push(
     rate === null
       ? missing("monthRate", "Gültige LIVE-Rate im Monat", "percent", "ist", period, SRC_MONTH, "Rate fehlte")
-      : { key: "monthRate", label: "Gültige LIVE-Rate im Monat", value: Math.round(rate * 10_000) / 100, raw: null, unit: "percent", kind: "ist", state: rate === 0 ? "zero" : "exact", period, source: SRC_MONTH },
+      : { key: "monthRate", label: "Gültige LIVE-Rate im Monat", value: Math.round(rate * 10_000) / 100, raw: null, unit: "percent", kind: "ist", ...(rate === 0 ? { state: "zero" as const } : pctState(rate * 100)), period, source: SRC_MONTH },
   );
 
   // Bonusarten: Ist laut Backstage, je Topf

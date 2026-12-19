@@ -4,13 +4,16 @@
 // DE = /brand/zoe-de.webp (Gold), FR = /brand/zoe-fr.webp (Blau-Weiss-Rot).
 // Beide Dateien liegen bytegleich zum ZIP unter public/brand/.
 // Keine Imports, damit Tests die Datei ohne Build laden koennen.
+// Originale (bytegleich, z. B. fuer App-Icons): ORIGINAL_SRC.
 
 export type BrandMarket = "DE" | "FR";
 export type BrandMode = "white" | "black";
 
 const MAP: Readonly<Record<BrandMarket, { src: string; alt: string }>> = Object.freeze({
-  DE: { src: "/brand/zoe-de.webp", alt: "ZOE Star Agency" },
-  FR: { src: "/brand/zoe-fr.webp", alt: "ZOE Star France" },
+  // ZOE 1.5: Motiv ohne schwarzen Aussenrahmen, Name mit Stern direkt hinter ZOE.
+  // Abgeleitet aus den bytegleichen Originalen zoe-de.webp / zoe-fr.webp (Motiv pixelgleich).
+  DE: { src: "/brand/zoe-de-motiv.webp", alt: "ZOE★ Star Agency" },
+  FR: { src: "/brand/zoe-fr-motiv.webp", alt: "ZOE★ Star France" },
 });
 
 // Wirft bei unbekanntem Markt: nie eine fremde oder Ersatzmarke anzeigen.
@@ -30,3 +33,34 @@ export function parseMode(v: unknown): BrandMode {
 export function regionCookie(market: BrandMarket, secure: boolean): string {
   return `zoe_admin_region=${market}; path=/portal/admin; max-age=31536000; samesite=lax${secure ? "; secure" : ""}`;
 }
+
+// ZOE 1.4 (Design 20): zuletzt gewaehltes Land auch VOR der Anmeldung kennen.
+// Das Cookie gilt nur unter /portal/admin; die Login-Seite liegt unter /portal/login.
+// Deshalb zusaetzlich im localStorage (nur "DE"/"FR", keine geschuetzten Daten).
+export const REGION_KEY = "zoe.region.v1";
+
+export function parseRegion(v: unknown): BrandMarket {
+  return v === "FR" ? "FR" : "DE";
+}
+
+export function rememberRegion(market: BrandMarket, storage: Pick<Storage, "setItem"> | null): void {
+  try {
+    storage?.setItem(REGION_KEY, market);
+  } catch {
+    // privater Modus o. Ae.: Land bleibt beim Vorschlag DE
+  }
+}
+
+export function readRegion(storage: Pick<Storage, "getItem"> | null): BrandMarket {
+  try {
+    return parseRegion(storage?.getItem(REGION_KEY));
+  } catch {
+    return "DE";
+  }
+}
+
+// Originalbilder aus Update 1.1 (bytegleich). Die Anzeige nutzt die Motive ohne Rahmen.
+export const ORIGINAL_SRC: Readonly<Record<BrandMarket, string>> = Object.freeze({
+  DE: "/brand/zoe-de.webp",
+  FR: "/brand/zoe-fr.webp",
+});

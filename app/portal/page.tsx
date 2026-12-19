@@ -184,13 +184,7 @@ export default async function DashboardPage() {
         {/* HERO — kompakter, klar, mit Trust */}
         <section className="relative mb-12 md:mb-16">
           {/* Z-Watermark dezent rechts */}
-          {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img
-            src="/brand/zoe_monogram_v3.svg"
-            alt=""
-            className="absolute pointer-events-none select-none opacity-[0.045] hidden md:block"
-            style={{ top: "-30px", right: "-60px", width: "360px" }}
-          />
+      {/* ZOE 1.4: altes Monogramm-Wasserzeichen entfernt (nur Originalmarke, ohne Transparenz-Filter) */}
 
           <p className="eyebrow mb-4 stagger-1">Dashboard · {greeting()}</p>
 

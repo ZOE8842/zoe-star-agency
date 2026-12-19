@@ -38,9 +38,9 @@ test('Heute und Menü führen zur gemeinsamen Planung, ohne lokale Termindaten',
 })
 test('Land und Originalmarke wechseln, Push bleibt in FR aus',async()=>{
   const ui=await mount()
-  assert.match(ui.html('header'),/zoe-de.webp/)
+  assert.match(ui.html('header'),/zoe-de-motiv.webp/)
   await ui.click('market-FR')
-  assert.match(ui.html('header'),/zoe-fr.webp/)
+  assert.match(ui.html('header'),/zoe-fr-motiv.webp/)
   assert.doesNotMatch(ui.body()+ui.html('aside'),/go-push/)
   await ui.click('go-push')
   assert.deepEqual(ui.routes,[])

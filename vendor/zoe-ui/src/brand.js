@@ -5,9 +5,20 @@
    * Keine Schrift-/SVG-Marke, kein Filter, kein Beschnitt.
    * Modus "white"/"black" in localStorage zoe.color.v1, Land getrennt davon. */
 const zoeBrandMap=Object.freeze({
- DE:{src:'/brand/zoe-de.webp',alt:'ZOE Star Agency'},
- FR:{src:'/brand/zoe-fr.webp',alt:'ZOE Star France'}
+ /* ZOE 1.5: Motiv ohne schwarzen Außenrahmen (aus dem Original abgeleitet, Motiv pixelgleich),
+    Name mit Stern direkt hinter ZOE. Originale bleiben unter zoe-de.webp / zoe-fr.webp. */
+ DE:{src:'/brand/zoe-de-motiv.webp',alt:'ZOE★ Star Agency'},
+ FR:{src:'/brand/zoe-fr-motiv.webp',alt:'ZOE★ Star France'}
 });
+/* ZOE 1.5: Länderumschalter mit Flaggen (oben rechts), zugänglicher Name je Land */
+const zoeFlags=Object.freeze({
+ DE:{name:'Deutschland',svg:'<svg viewBox="0 0 5 3" width="30" height="18" aria-hidden="true"><rect width="5" height="1" fill="#000"/><rect y="1" width="5" height="1" fill="#D00"/><rect y="2" width="5" height="1" fill="#FFCE00"/></svg>'},
+ FR:{name:'Frankreich',svg:'<svg viewBox="0 0 3 2" width="27" height="18" aria-hidden="true"><rect width="1" height="2" fill="#0055A4"/><rect x="1" width="1" height="2" fill="#fff"/><rect x="2" width="1" height="2" fill="#EF4135"/></svg>'}
+});
+function marketSwitch(current){
+ return '<div class="market flags" role="group" aria-label="Land wählen">'+['DE','FR'].map(m=>
+  '<button type="button" data-a="market-'+m+'" class="flag'+(current===m?' on':'')+'" aria-pressed="'+(current===m)+'" aria-label="'+zoeFlags[m].name+'" title="'+zoeFlags[m].name+'">'+zoeFlags[m].svg+'</button>').join('')+'</div>';
+}
 function brandFor(market){
  if(!Object.hasOwn(zoeBrandMap,market))throw new Error('ZOE market required');
  return {...zoeBrandMap[market]};

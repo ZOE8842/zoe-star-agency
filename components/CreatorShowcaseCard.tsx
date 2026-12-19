@@ -90,10 +90,10 @@ export function CreatorShowcaseCard({
             <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
               {/* eslint-disable-next-line @next/next/no-img-element */}
               <img
-                src="/brand/zoe_monogram_v3.svg"
+                src="/brand/zoe-de-motiv.webp"
                 alt=""
                 aria-hidden
-                className="w-1/2 opacity-25 breathe"
+                className="w-1/2 aspect-square object-contain"
               />
             </div>
           </>

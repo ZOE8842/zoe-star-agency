@@ -1,3 +1,4 @@
+/* ZOE 1.5 (Nesip 20.12.): Logo ohne schwarzen Aussenrahmen, deshalb kein schwarzer Hintergrund mehr hinter .zoe-brand */
 /* Pro Wrapper, im Shadow DOM am inneren Wurzelelement einbinden. */
 [data-zoe-theme]{--bg:#f6f7fa;--surface:#fff;--ink:#151619;--sub:#565b68;--line:#d8dce4;--hot:#b9233e;--positive:#087257;color:var(--ink);background:var(--bg);color-scheme:light}
 [data-zoe-market="DE"]{--accent:#875608;--fill:#f1c35b;--onfill:#231909;--tint:#fff6df;--detail:#a96906}
@@ -5,5 +6,5 @@
 [data-zoe-theme="black"]{--bg:#090a0d;--surface:#15161b;--ink:#f7f8fb;--sub:#babfcb;--line:#363943;--hot:#ff8195;--positive:#58dbb8;color-scheme:dark}
 [data-zoe-theme="black"][data-zoe-market="DE"]{--accent:#ffd479;--tint:#302718;--detail:#eeb851}
 [data-zoe-theme="black"][data-zoe-market="FR"]{--accent:#91b9ff;--fill:#8fb7ff;--onfill:#0a1a39;--tint:#152743;--detail:#ff7788}
-[data-zoe-theme] .zoe-brand{object-fit:contain;display:block;width:60px;height:60px;background:#000;flex:none;filter:none;opacity:1;mix-blend-mode:normal}
+[data-zoe-theme] .zoe-brand{object-fit:contain;display:block;width:60px;height:60px;background:transparent;flex:none;filter:none;opacity:1;mix-blend-mode:normal}
 [data-zoe-theme] :focus-visible{outline:3px solid var(--accent);outline-offset:3px}
