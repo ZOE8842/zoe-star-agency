@@ -17,9 +17,10 @@ import { requireAdmin } from "@/lib/supabase/auth-helpers";
 import { hasLiveAccess } from "@/lib/live/data";
 import { campaign, FR_ENABLED, pushWeek, textsDE, type PlanInput } from "@/lib/planung/core";
 import { PlanungStart } from "@/components/planung/PlanungStart";
-import { loadSnapshot } from "@/lib/planung/snapshot";
+import { loadSnapshot, readSnapshotFile } from "@/lib/planung/snapshot";
 import { testProfilesEnabled, testSnapshot } from "@/lib/planung/testprofiles";
-import { loadWeekOverview, rosterState, type RosterState } from "@/lib/push/admin";
+import { loadWeekOverview, pushStoreConnected, rosterState, type RosterState } from "@/lib/push/admin";
+import { PushRunde } from "./PushRunde";
 import { berlinDate, pushDeadline, testWeek } from "@/lib/push/time";
 import { pushDates, personalMessage } from "@/lib/push/dates";
 import { PlanungClient } from "./PlanungClient";
@@ -99,9 +100,12 @@ export default async function PlanungPage() {
   };
   // 1.3: gemeinsame Formularvorschau (PushFields, DE/FR/TR, Berliner Frist, LIVE-Startfenster)
   const issue = state === "vollstaendig" ? "ready" : state === "leer" ? "empty" : state === "veraltet" ? "stale" : "not_connected";
+  const storeConnected = db ? true : await pushStoreConnected(supabase, week);
+  const canSync = storeConnected && (await readSnapshotFile()).kind === "ok";
   return (
     <>
       <PlanungClient snapshot={data} options={options} status={status} />
+      <PushRunde connected={storeConnected && state === "vollstaendig"} canSync={canSync} />
       <details open={locked}>
         <summary style={{ padding: 14, cursor: "pointer", fontWeight: 700 }}>Platinum Push · Creator-Vorschau DE / FR / TR</summary>
         {otherWeek ? <PlanungStart week={campaign(now)} issue="outdated" /> : <PlanungStart week={campaign(now)} issue={issue} />}
