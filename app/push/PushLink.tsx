@@ -21,6 +21,7 @@ import { PUSH_TEXT, type PushLang } from "@/lib/push/texts";
 import { pushDates } from "@/lib/push/dates";
 import { liveWindow, slotsOk, type Decision, type Slots } from "@/lib/push/rules";
 import { pushDeadline, testWeek } from "@/lib/push/time";
+import { PushFields } from "@/components/planung/PushFields";
 
 type State =
   | { kind: "loading" }
@@ -192,30 +193,12 @@ export function PushLink() {
               </section>
             ) : (
               <form id="slots" className="card" onSubmit={check}>
-                <h2>{t[7]}</h2>
-                <small>{t[8]}</small>
-                <p className="intro">{g[5]} {g[11]}</p>
                 {!state.open && !state.preview && <p className="warn">{T.closed}</p>}
-                <div>
-                  {dayNames.map((d, i) => (
-                    <div className="time" key={i}>
-                      <div>
-                        <label htmlFor={"d" + i}><b>{d}</b> {dates.dayDate(i)}</label>
-                        <div className="action">
-                          <input id={"d" + i} type="time" value={times[i]} disabled={skip || (!state.open && !state.preview)}
-                            aria-describedby={"win" + i}
-                            onChange={(e) => { const n = [...times] as Slots; n[i] = e.target.value; setTimes(n); setWarn(""); }} />
-                          <button type="button" aria-label={d + " · " + t[18]} disabled={skip}
-                            onClick={() => { const n = [...times] as Slots; n[i] = ""; setTimes(n); }}>×</button>
-                        </div>
-                      </div>
-                      <div className="window" id={"win" + i} aria-live="polite">{times[i] && !skip ? win(times[i], i) : ""}</div>
-                    </div>
-                  ))}
-                </div>
-                <button type="button" className="all" disabled={skip || !times.some(Boolean)}
-                  onClick={() => { const v = times.find(Boolean); if (v) setTimes(times.map((s) => s || v) as Slots); }}>{t[9]}</button>
-                <label className="skip"><input type="checkbox" checked={skip} onChange={(e) => setSkip(e.target.checked)} />{t[10]}</label>
+                {/* 1.3: gemeinsame Eingabe (components/planung/PushFields). Kontrollierter Wert = eigene Antwort aus 0070;
+                    gespeichert wird nur über /api/push-link, keine zweite Speicherung. */}
+                <PushFields language={lang} dates={dates.days} value={{ times, skip }}
+                  disabled={!state.open && !state.preview}
+                  change={(n) => { setTimes(n.times as Slots); setSkip(n.skip); setWarn(""); }} />
                 <p className="warn" role="alert">{warn}</p>
                 <button className="submit" disabled={!state.open && !state.preview}>{t[11]}</button>
                 {state.preview && <p className="note">{t[15]}</p>}

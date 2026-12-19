@@ -15,7 +15,7 @@
 import type { Metadata } from "next";
 import { requireAdmin } from "@/lib/supabase/auth-helpers";
 import { hasLiveAccess } from "@/lib/live/data";
-import { campaign, FR_ENABLED, textsDE, type PlanInput } from "@/lib/planung/core";
+import { campaign, FR_ENABLED, pushWeek, textsDE, type PlanInput } from "@/lib/planung/core";
 import { PlanungStart } from "@/components/planung/PlanungStart";
 import { loadSnapshot } from "@/lib/planung/snapshot";
 import { testProfilesEnabled, testSnapshot } from "@/lib/planung/testprofiles";
@@ -51,6 +51,7 @@ export default async function PlanungPage() {
   let state: RosterState = "fehlt";
   let source = "keine Quelle";
   let detail = "";
+  let otherWeek = false; // Datenstand gehört zu einer anderen Push-Woche
 
   const db = await loadWeekOverview(supabase, week);
   if (db) {
@@ -62,6 +63,8 @@ export default async function PlanungPage() {
       data = snap.data;
       const n = data.people.filter((p) => p.market === "DE").length;
       state = rosterState(snap.rosterAt, true, n, now.getTime());
+      otherWeek = pushWeek(data.today) !== week;
+      if (otherWeek) state = "veraltet";
       source = "Datenstand-Datei (lokal)";
     } else if (testProfilesEnabled()) {
       data = testSnapshot(today);
@@ -101,7 +104,7 @@ export default async function PlanungPage() {
       <PlanungClient snapshot={data} options={options} status={status} />
       <details open={locked}>
         <summary style={{ padding: 14, cursor: "pointer", fontWeight: 700 }}>Platinum Push · Creator-Vorschau DE / FR / TR</summary>
-        <PlanungStart week={campaign(now)} issue={issue} />
+        {otherWeek ? <PlanungStart week={campaign(now)} issue="outdated" /> : <PlanungStart week={campaign(now)} issue={issue} />}
       </details>
     </>
   );
