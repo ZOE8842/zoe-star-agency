@@ -50,6 +50,10 @@ def finish(db,j,answer,reply,now,allowed,verified):
     if any(answer.get(k)!=j[k] for k in ('key','market','room_id','sec_uid','handle')):return None
     at=answer.get('at')
     if type(at) is not int or not j['observedAt']<=at<=now or now-at>=300000:return None
+    # GELB 1 (Codex P2): Antwort muss nach dem aktuell bekannten Sitzungsstart liegen.
+    # Ein neuerer Auftrag derselben Identitaet kann einen spaeteren since tragen.
+    starts=[k['since'] for k in candidates(reply,now) if k['key']==j['key']]
+    if not starts or at<max(starts+[j['since']]):return None
     if answer.get('verified') is not True:return None
     if answer.get('status')=='Verfügbar' and answer.get('kind') in ('Regular','Premium'):result='eligible'
     elif answer.get('status') in ('Unzulässig','Region nicht unterstützt','Nicht verfügbar') and not answer.get('kind'):result='not_eligible'

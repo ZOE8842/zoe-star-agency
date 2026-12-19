@@ -31,3 +31,9 @@ class Test(unittest.TestCase):
         self.assertFalse(reserve(self.db,r,now,b,p,v))
  def test_expired(self):
     self.claim();self.assertIsNone(self.result(at=now-400000));self.assertIsNone(self.result(at=now+5000))
+ def test_later_session_start(self):
+    # Neuerer Stand meldet spaeteren Start: Antwort davor verbraucht den Claim nicht
+    self.claim();early={**a,'at':now+100}
+    later=reply(since=now+200,observedAt=now+300)
+    self.assertIsNone(finish(self.db,j,early,later,now+1000,True,verified))
+    self.assertEqual(finish(self.db,j,early,reply(),now+1000,True,verified)['result'],'eligible')

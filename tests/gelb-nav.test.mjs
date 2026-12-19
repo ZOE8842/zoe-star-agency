@@ -30,3 +30,38 @@ test('beide Wrapper mounten nur das eigene Bundle', () => {
     assert.match(src, /const ui = ownUI;/, p)
   }
 })
+
+// Codex P2: Team-Zuordnung darf durch den Quellenfilter nicht verloren gehen
+test('Teamzeile aus Backstage (anderer Markt) bleibt im Roster', async () => {
+  const {stripTypeScriptTypes} = await import('node:module')
+  const src = new URL('../lib/live/data.ts', import.meta.url)
+  const js = stripTypeScriptTypes(readFileSync(src, 'utf8'))
+    .replace('"./selection"', JSON.stringify(new URL('./selection.ts', src).href))
+    .replace('"./view"', JSON.stringify(new URL('./view.ts', src).href))
+  const {loadLiveData} = await import('data:text/javascript;base64,' + Buffer.from(js).toString('base64'))
+  const now = Date.now(), ts = (age) => new Date(now - age).toISOString()
+  const feed = {market: 'DE', room_id: '3000', creator_id: 'uid1', handle: 'demo', source: 'scout_feed', in_master: true, is_team: false,
+    status: 'live', status_at: ts(30000), started_at: ts(60000)}
+  const team = {market: 'FR', creator_id: 'uid1'}
+  const sb = {
+    rpc: async () => ({data: true, error: null}),
+    from(table) {
+      const q = {filters: []}
+      const chain = new Proxy({}, {
+        get(_, k) {
+          if (k === 'then') {
+            let data = []
+            if (table === 'live_rooms') data = q.filters.some(([f, c]) => f === 'eq' && c === 'is_team') ? [team] : [feed]
+            if (table === 'live_alert_settings') data = null
+            return (ok) => ok({data, error: null, count: 0})
+          }
+          return (...args) => { q.filters.push([k, ...args]); return chain }
+        },
+      })
+      return chain
+    },
+  }
+  const data = await loadLiveData(sb, now)
+  assert.equal(data.problem ?? null, null)
+  assert.equal(data.roster.get('uid1'), 'FR')
+})

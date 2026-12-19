@@ -171,7 +171,7 @@ function emptyData(problem: string | null, connected = false): LiveData {
 
 export async function loadLiveData(sb: SupabaseClient, now: number): Promise<LiveData> {
   const since = iso(now - 6 * 3600_000);
-  const [rooms, checks, decisions, health, settings, alerts, events, teamBs] = await Promise.all([
+  const [rooms, checks, decisions, health, settings, alerts, events, teamBs, teamRows] = await Promise.all([
     sb.from("live_rooms").select(ROOM_COLUMNS).in("source", ["scout_feed","room_ws"]).gte("status_at", since).order("status_at", { ascending: false }).limit(1000),
     sb
       .from("live_eligibility_checks")
@@ -195,9 +195,13 @@ export async function loadLiveData(sb: SupabaseClient, now: number): Promise<Liv
       .order("occurred_at", { ascending: false })
       .limit(2000),
     sb.from("live_team_backstage").select("market,scraped_at,live_count,live_total,live_now"),
+    // GELB 1 (Codex P2): Team-Identitaeten getrennt und ohne Quellenfilter laden, damit
+    // eigene Creator (z. B. Backstage-Zeile im anderen Markt) nie als Scout-Treffer erscheinen.
+    // Gleiches 6-h-Fenster wie bisher, nur Testzeilen bleiben aussen vor.
+    sb.from("live_rooms").select("market,creator_id").eq("is_team", true).neq("source", "test").gte("status_at", since).order("status_at", { ascending: false }).limit(1000),
   ]);
 
-  const errs = [rooms.error, checks.error, decisions.error, health.error, settings.error, alerts.error, events.error, teamBs.error];
+  const errs = [rooms.error, checks.error, decisions.error, health.error, settings.error, alerts.error, events.error, teamBs.error, teamRows.error];
   if (errs.some(isMissingRelation)) return emptyData("migration_missing");
   const firstErr = errs.find(Boolean);
   if (firstErr) return emptyData("read_failed", true);
@@ -210,6 +214,9 @@ export async function loadLiveData(sb: SupabaseClient, now: number): Promise<Liv
     data.rooms.push(r);
     if (row.in_master && row.creator_id) data.master.add(r.id);
     if (row.is_team && !data.roster.has(r.id)) data.roster.set(r.id, row.market);
+  }
+  for (const t of (teamRows.data ?? []) as { market: Market; creator_id: string | null }[]) {
+    if (t.creator_id && !data.roster.has(t.creator_id)) data.roster.set(t.creator_id, t.market);
   }
   for (const c of (checks.data ?? []) as {
     market: Market;
