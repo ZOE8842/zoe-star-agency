@@ -12,7 +12,8 @@ const styles=":host{display:block;color:#171824;font:16px/1.4 DM,system-ui,sans-
       api.staleAfterMs (sonst 3 min): "Stand veraltet · zuletzt hh:mm", LIVE als "unklar".
    S1 Supporter 1.4: Schaltflaeche neben der Suche oeffnet Filter + Markierungen (supporter.js),
       Filterwert support (all|gift|visit) geht an api.query, auch in Masterliste und Meine Creator.
-   S2 Supporter 1.4: Profil zeigt den Supporter-Block (wer -> wem, Geschenk, Menge, Zeit, Wert, Quelle). */
+   S2 Supporter 1.4: Profil zeigt den Supporter-Block (wer -> wem, Geschenk, Menge, Zeit, Wert, Quelle).
+   S3 Supporter 1.4: Glocke zeigt supporterPanel (CODE_04) aus response.alerts, Demo unveraendert. */
 const fmt=n=>n==null?'–':Number(n).toLocaleString('de-DE');
 const esc=x=>String(x??'').replace(/[<>"'&]/g,k=>({'<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;','&':'&amp;'}[k]));
 const ic=(k,s=19)=>`<svg width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${svgIcons[k]||''}</svg>`;
@@ -250,7 +251,7 @@ function mount(el,api,opts={}){
  if(a==='prev'||a==='next'){offset+=a==='next'?limit:-limit;window.scrollTo(0,0)}
  if(a==='help')return show(bar('Design-Test')+`<p>Alle Profile, Bilder und LIVE-Werte sind Beispiele. Entscheidungen bleiben in diesem Browser.</p><p>Rot deaktiviert, Grün ordnet dir ein Profil zu. Prüfe den Ausschluss unter Masterliste mit „Import testen“.</p><p>50.000 simulierte Profile einschließlich der eigenen Creator, auf DE und FR verteilt. Kein Versand und keine Verbindung zu TikTok.</p>`);
  if(a==='more')return show(bar('Mehr')+line('go-own','UsersRound','Meine Creator','Lives und Profile')+(pushVisible()?line('go-push','CalendarClock','Push-Planung','Deutschland · Mittwoch bis Sonntag'):'')+line('go-off','UserRoundMinus','Deaktiviert','Profile verwalten')+(api.demo?line('help','Info','Design-Test','Beispieldaten'):''));
- if(a==='alerts')return show(bar('Supporter-Hinweise')+'<p>'+fmt(result.counts.watch)+' freie LIVE-Profile mit markierten Supportern in '+market+'.</p>'+btn('showwatch','Treffer ansehen','primary'));
+ if(a==='alerts')return show(bar('Supporter-Hinweise')+(api.demo?'<p>'+fmt(result.counts.watch)+' freie LIVE-Profile mit markierten Supportern in '+market+'.</p>'+btn('showwatch','Treffer ansehen','primary'):supporterPanel(result.alerts,market,stale)));/* ZOE-Patch S3 */
  if(a==='showwatch'){go('live');support='gift';return refresh()}
  if(a==='reimport'&&api.demo){api.importAgain().then(async r=>{await refresh();toast(fmt(r.total)+' Testprofile · '+fmt(r.off)+' deaktiviert')});return}
  if(a==='edit'&&p)return edit(p);
@@ -309,6 +310,25 @@ function supportSheet(res,current){
  const opts=Object.entries(supFilters).map(([k,t])=>`<button data-a="sup-${k}" class="supopt ${current===k?'on':''}" aria-pressed="${current===k}">${esc(t)}</button>`).join('');
  const list=res.supportState==='missing'?'<p>Daten fehlen · Ereignisquelle nicht lesbar.</p>':marks.length?marks.map(m=>`<div class="supline"><strong>${esc(m.supporter)}</strong><small>Geschenke an ${fmt(m.creatorsWithGift)} Creator · ${fmt(m.gifts)} Ereignisse · ${fmt(m.visits)}× anwesend${m.lastAt?' · zuletzt '+supWhen(m.lastAt):''}</small></div>`).join(''):'<p>Keine markierten Ereignisse im Datenfenster. Watchlist leer oder keine Raumverbindung.</p>';
  return `<h3>Filter</h3><div class="supopts">${opts}</div><h3>Markierte Supporter</h3><small>Nur verbundene Räume, keine Vollständigkeit für fremde Räume. Gäste ohne ID werden nie dem Host zugerechnet.</small><div class="support">${list}</div>`;
+}
+
+// ── Glocke "Supporter-Hinweise" aus CODE_04 (Codex 1.4, 20.12.2026), unverändert übernommen ──
+// esc, fmt und btn aus ui.js. Kein Netzwerkzugriff beim Öffnen.
+function supporterPanel(alerts, market, stale) {
+  if (stale) return '<p>Stand veraltet. Die Hinweise erscheinen wieder, sobald aktuelle Daten vorliegen.</p>';
+  if (!Array.isArray(alerts)) return '<p>Supporter-Hinweise sind deaktiviert oder die Verbindung fehlt.</p>';
+  if (!alerts.length) return '<p>Aktuell keine bestätigten Geschenke an geprüfte, freie LIVE-Profile in '+esc(market)+'.</p>';
+  const when = new Intl.DateTimeFormat('de-DE',{timeZone:'Europe/Berlin',day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'});
+  const creators = new Set(alerts.map(a=>a.creatorId)).size;
+  const rows = alerts.map(a=>{
+    const recipient = esc('@'+a.handle);
+    const path = /^([a-z0-9_][a-z0-9._]{0,22}[a-z0-9_])$/i.test(a.handle)
+      ? '<a href="https://www.tiktok.com/@'+encodeURIComponent(a.handle)+'/live" target="_blank" rel="noopener noreferrer">'+recipient+'</a>' : recipient;
+    return '<div class="history"><div style="overflow-wrap:anywhere"><strong>'+esc(a.supporter)+'</strong>'+path+
+      '<small>'+fmt(a.count)+' × '+esc(a.giftName||'Geschenk')+'</small></div><time>'+esc(when.format(a.at))+'</time></div>';
+  }).join('');
+  return '<p>'+fmt(creators)+(creators===1?' freies LIVE-Profil':' freie LIVE-Profile')+' · '+esc(market)+' · Berliner Zeit</p>'+
+    btn('showwatch','Treffer ansehen','primary')+'<p>Bestätigte Geschenke an die Hosts</p>'+rows;
 }
 
 })();

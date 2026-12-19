@@ -30,3 +30,22 @@ function supportSheet(res,current){
  const list=res.supportState==='missing'?'<p>Daten fehlen · Ereignisquelle nicht lesbar.</p>':marks.length?marks.map(m=>`<div class="supline"><strong>${esc(m.supporter)}</strong><small>Geschenke an ${fmt(m.creatorsWithGift)} Creator · ${fmt(m.gifts)} Ereignisse · ${fmt(m.visits)}× anwesend${m.lastAt?' · zuletzt '+supWhen(m.lastAt):''}</small></div>`).join(''):'<p>Keine markierten Ereignisse im Datenfenster. Watchlist leer oder keine Raumverbindung.</p>';
  return `<h3>Filter</h3><div class="supopts">${opts}</div><h3>Markierte Supporter</h3><small>Nur verbundene Räume, keine Vollständigkeit für fremde Räume. Gäste ohne ID werden nie dem Host zugerechnet.</small><div class="support">${list}</div>`;
 }
+
+// ── Glocke "Supporter-Hinweise" aus CODE_04 (Codex 1.4, 20.12.2026), unverändert übernommen ──
+// esc, fmt und btn aus ui.js. Kein Netzwerkzugriff beim Öffnen.
+function supporterPanel(alerts, market, stale) {
+  if (stale) return '<p>Stand veraltet. Die Hinweise erscheinen wieder, sobald aktuelle Daten vorliegen.</p>';
+  if (!Array.isArray(alerts)) return '<p>Supporter-Hinweise sind deaktiviert oder die Verbindung fehlt.</p>';
+  if (!alerts.length) return '<p>Aktuell keine bestätigten Geschenke an geprüfte, freie LIVE-Profile in '+esc(market)+'.</p>';
+  const when = new Intl.DateTimeFormat('de-DE',{timeZone:'Europe/Berlin',day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'});
+  const creators = new Set(alerts.map(a=>a.creatorId)).size;
+  const rows = alerts.map(a=>{
+    const recipient = esc('@'+a.handle);
+    const path = /^([a-z0-9_][a-z0-9._]{0,22}[a-z0-9_])$/i.test(a.handle)
+      ? '<a href="https://www.tiktok.com/@'+encodeURIComponent(a.handle)+'/live" target="_blank" rel="noopener noreferrer">'+recipient+'</a>' : recipient;
+    return '<div class="history"><div style="overflow-wrap:anywhere"><strong>'+esc(a.supporter)+'</strong>'+path+
+      '<small>'+fmt(a.count)+' × '+esc(a.giftName||'Geschenk')+'</small></div><time>'+esc(when.format(a.at))+'</time></div>';
+  }).join('');
+  return '<p>'+fmt(creators)+(creators===1?' freies LIVE-Profil':' freie LIVE-Profile')+' · '+esc(market)+' · Berliner Zeit</p>'+
+    btn('showwatch','Treffer ansehen','primary')+'<p>Bestätigte Geschenke an die Hosts</p>'+rows;
+}

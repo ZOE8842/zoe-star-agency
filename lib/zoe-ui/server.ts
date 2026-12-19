@@ -12,6 +12,7 @@ import { buildBoard, isMissingRelation, loadLiveData, selectInput, type BoardVie
 import { BOARD_ROOM_TTL_MS, CHECK_TTL_MS, MARKETS, select } from "@/lib/live/selection";
 import { normalizeLiveHandle, sourceLabel } from "@/lib/live/view";
 import { attributeEvents, markingsFor, supportFor, tileHint, type ZoeSupport } from "@/lib/supporter/events";
+import { supporterAlerts } from "@/lib/zoe-ui/supporter";
 import {
   computeDelta,
   formatAge,
@@ -366,6 +367,8 @@ export async function zoeQueryData(sb: SupabaseClient, req: ZoeRequest, now: num
       summary,
       notice,
       markings: att ? markingsFor(att, req.market) : [],
+      // Glocke: nur bestaetigte, live empfangene Host-Geschenke in geprueft freien Raeumen ab Scharfschaltung
+      alerts: board ? supporterAlerts(data, select(selectInput(data, req.market, now)).scout, req.market, now) : null,
       supportState: supportOk ? "ok" : "missing",
     },
   };

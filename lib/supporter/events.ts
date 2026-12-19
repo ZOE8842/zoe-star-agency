@@ -89,6 +89,7 @@ export type SkipReason =
   | "not_marked"
   | "invalid" // fehlende/kaputte Pflichtfelder
   | "duplicate"
+  | "conflict" // gleiche Ereignis-ID mit abweichendem Inhalt (Regel aus CODE_04)
   | "before_start"
   | "future"
   | "room_unknown";
@@ -139,7 +140,7 @@ function asMarket(m: string): SupportMarket | null {
 function emptySkipped(): Record<SkipReason, number> {
   return {
     guest: 0, unknown: 0, host_without_id: 0, open_series: 0, not_marked: 0,
-    invalid: 0, duplicate: 0, before_start: 0, future: 0, room_unknown: 0,
+    invalid: 0, duplicate: 0, conflict: 0, before_start: 0, future: 0, room_unknown: 0,
   };
 }
 
@@ -154,6 +155,21 @@ export function attributeEvents(rows: SupportEventRow[], rooms: SupportRoom[], n
 
   // Abgeschlossene Serien zuerst, damit bei doppelter Ereignis-ID die finale Meldung gewinnt
   const sorted = [...rows].sort((a, b) => Number(b.final === true) - Number(a.final === true));
+
+  // Widerspruch: dieselbe Ereignis-ID kommt abgeschlossen mit unterschiedlichem Inhalt.
+  // Dann ist keine Meldung belegt, das Ereignis faellt ganz weg (wie CODE_04 signature()).
+  const sig = (e: SupportEventRow) =>
+    JSON.stringify([e.room_id, e.supporter_ref, e.recipient_role, e.kind, e.gift_name, e.gift_count,
+      e.diamonds, e.occurred_at, e.realtime, e.supporter_marked !== false]);
+  const finalSig = new Map<string, string>();
+  const conflicted = new Set<string>();
+  for (const e of sorted) {
+    if (e.final !== true || typeof e.event_id !== "string") continue;
+    const k = e.market + ":" + e.event_id;
+    const prev = finalSig.get(k);
+    if (prev === undefined) finalSig.set(k, sig(e));
+    else if (prev !== sig(e)) conflicted.add(k);
+  }
 
   for (const e of sorted) {
     const market = asMarket(e.market);
@@ -173,6 +189,11 @@ export function attributeEvents(rows: SupportEventRow[], rooms: SupportRoom[], n
       continue;
     }
     const dedupe = market + ":" + e.event_id;
+    if (conflicted.has(dedupe)) {
+      if (!seen.has(dedupe)) skipped.conflict++;
+      seen.add(dedupe);
+      continue;
+    }
     if (seen.has(dedupe)) {
       skipped.duplicate++;
       continue;

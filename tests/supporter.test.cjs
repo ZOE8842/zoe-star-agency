@@ -79,6 +79,12 @@ test("nur Geschenke an den Host mit stabiler ID werden zugeordnet", () => {
   assert.equal(att.skipped.invalid, 3); // kaputte Ref, agency_hint, Menge 0
 });
 
+test("gleiche Ereignis-ID mit abweichendem Inhalt: Ereignis faellt ganz weg", () => {
+  const att = S.attributeEvents([ev("50"), ev("50", { gift_count: 99 }), ev("51"), ev("51", { final: false, gift_count: 2 })], rooms, now);
+  assert.deepEqual(att.gifts.map((g) => g.eventId), ["g:7001:51:m_s1"]);
+  assert.equal(att.skipped.conflict, 1);
+});
+
 test("Anwesenheit getrennt vom Geschenk", () => {
   const att = S.attributeEvents(rows, rooms, now);
   assert.equal(att.visits.length, 1);
