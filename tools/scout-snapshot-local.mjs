@@ -409,6 +409,8 @@ export function creatorInvite(entry, masterTrue, firstSeen = null) {
   if (cls === "berechtigt" && at !== null && masterTrue) return { free: true, at, reason: "frei" };
   if (cls === "abgelehnt" && masterTrue && at !== null && firstSeen !== null && at > firstSeen) return { free: false, at, reason: "abgelehnt nach Import" };
   if (cls === "abgelehnt" && masterTrue) return { free: null, at, reason: firstSeen === null ? "Widerspruch ohne Importdatum" : "Widerspruch Masterliste/Pruefung" };
+  // Gewollt (Entscheidung 19.12., wie Referenzskript): ohne positive Masterzeile (Backstage_Status
+  // nicht True) ist eine datierte Ablehnung "nicht frei"; die First_Seen-Regel gilt nur bei Master True.
   if (cls === "abgelehnt" && at !== null) return { free: false, at, reason: "abgelehnt" };
   if (at === null) return { free: null, at: null, reason: "ohne Pruefdatum" };
   if (cls === "unklar") return { free: null, at, reason: "Status unklar" };

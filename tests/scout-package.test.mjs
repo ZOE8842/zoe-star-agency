@@ -129,8 +129,17 @@ test('Creator-Prüfung abgelehnt → gebunden, Widerspruch → offen, ohne Datum
  assert.deepEqual([o.eligible,o.checkedAt,o.checkSource],['unknown',now-5*DAY,'master'])
  const none=(await live(state({checks:[]}),{view:'master'})).items[0]
  assert.deepEqual([none.eligible,none.checkedAt,none.checkSource],['unknown',null,null])
- // Zeitstempel fehlt bleibt ein Fehler (der Builder erzeugt ohne Datum keine Pruefung)
- await assert.rejects(live(state({checks:[byCreator({at:undefined})]})))
+ // Creator-Pruefung mit ungueltiger Zeit: verworfen = ohne Pruefung, kein Abbruch (Codex-Gate P1)
+ for(const at of [undefined,0,-1,NaN,1.5,'2026-12-01']){
+  const r=await live(state({checks:[byCreator({at})]}),{view:'master'})
+  assert.deepEqual([r.items[0].eligible,r.items[0].checkedAt,r.items[0].checkSource],['unknown',null,null])
+  // eine gueltige aeltere Creator-Pruefung bleibt wirksam
+  assert.equal((await live(state({checks:[byCreator({at:now-DAY}),byCreator({at,free:false})]}))).total,1)
+ }
+ // raumbezogene Pruefung und Raum ohne Zeitstempel brechen weiter ab (Vertrag unveraendert)
+ await assert.rejects(live(state({checks:[{...check,at:undefined}]})))
+ await assert.rejects(live(state({checks:[{...check,scope:'room',at:0}]})))
+ await assert.rejects(live(state({rooms:[{...room,at:0}]})))
  // Pruefdatum in der Zukunft gilt nicht
  const future=(await live(state({checks:[byCreator({at:now+60_000})]}),{view:'master'})).items[0]
  assert.deepEqual([future.eligible,future.checkedAt],['unknown',null])
