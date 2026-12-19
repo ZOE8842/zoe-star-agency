@@ -15,6 +15,7 @@
 // ZOE-Navigation. Deshalb erscheint die Leiste auf den klassischen Adminseiten
 // UND auf der Planung. Dort folgt sie dem Dunkelmodus der Planung
 // (localStorage zoe.color.v1, Ereignis "zoe-color").
+// Mobil (unter sm) kompakt wie in 1.3, damit fuenf Eintraege auf 320 px passen.
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
@@ -41,7 +42,7 @@ export function ZoeSwitch() {
     <nav
       aria-label="ZOE Bereiche"
       className={
-        "flex items-center gap-1.5 border-b px-3 py-2 text-sm font-semibold " +
+        "flex items-center gap-0.5 border-b px-1 py-1 text-[12px] font-semibold sm:gap-1.5 sm:px-3 sm:py-2 sm:text-sm " +
         (dark ? "border-neutral-700 bg-neutral-950 text-white" : "border-[#e4e6ed] bg-white text-[#555969]")
       }
     >
@@ -51,7 +52,7 @@ export function ZoeSwitch() {
         href={ZOE_CLASSIC_ADMIN}
         aria-current={active === "admin" ? "page" : undefined}
         className={
-          "mr-auto flex h-10 items-center gap-1 rounded-[10px] px-2.5 focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#8681ff] " +
+          "sm:mr-auto flex h-11 items-center gap-1 rounded-[10px] px-1 sm:h-10 sm:px-2.5 focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#8681ff] " +
           (active === "admin" ? selected : idle)
         }
       >
@@ -64,7 +65,7 @@ export function ZoeSwitch() {
           prefetch={false}
           aria-current={a.id === active ? "page" : undefined}
           className={
-            "flex h-10 min-w-[64px] items-center justify-center rounded-[10px] px-3 focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#8681ff] " +
+            "flex h-11 items-center justify-center rounded-[10px] px-1 sm:h-10 sm:min-w-[64px] sm:px-3 focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#8681ff] " +
             (a.id === active ? selected : idle)
           }
         >
