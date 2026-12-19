@@ -190,9 +190,9 @@ export function supportMatches(p: ZoeProfile, req: ZoeRequest): boolean {
   const mode: ZoeSupportFilter = req.only ? "gift" : req.support ?? "all";
   if (mode === "all") return true;
   const s = p.supporter;
-  // watch entsteht serverseitig nur aus zugeordneten Geschenken; ein vorhandener
-  // Block darf dem nicht widersprechen (Quelle fehlt oder 0 Geschenke = kein Treffer)
-  if (mode === "gift") return !!p.watch && (!s || (s.state === "ok" && s.giftTotal > 0));
+  // Mit Block entscheidet der Block (auch nach Ende des Lives, watch ist dann leer).
+  // Ohne Block nur der Kachel-Hinweis, der serverseitig nur aus zugeordneten Geschenken entsteht.
+  if (mode === "gift") return s ? s.state === "ok" && s.giftTotal > 0 : !!p.watch;
   return !!s && s.state === "ok" && s.visitTotal > 0;
 }
 

@@ -165,6 +165,8 @@ test("Filter gift/visit/all und only", () => {
   // Quelle fehlt: kein Treffer im Geschenkfilter
   assert.deepEqual(ids({ ...req({ support: "gift" }) }).length, 1);
   assert.equal(M.supportMatches(prof("D", { watch: "x", supporter: S.missingSupport(now) }), req({ support: "gift" })), false);
+  // Codex P2: beendetes Live (watch leer) mit zugeordnetem Geschenk bleibt im Geschenkfilter
+  assert.equal(M.supportMatches(prof("E", { live: false, watch: null, supporter: sA }), req({ view: "master", support: "gift" })), true);
 });
 
 test("buildCandidates haengt Supporter-Block und Kurzform an", () => {
