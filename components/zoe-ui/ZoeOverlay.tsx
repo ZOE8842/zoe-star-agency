@@ -19,6 +19,8 @@ export type ZoeAdapter = {
   query(input: ZoeRequest): Promise<ZoeResponse>;
   decide(input: { id: string; state: ZoeStatus; version: number }): Promise<{ revision: number; previous: ZoeStatus }>;
   subscribe?(invalidate: () => void): () => void;
+  // ZOE-Patch P6: ab diesem Alter des letzten erfolgreichen Abrufs "Stand veraltet", LIVE "unklar"
+  staleAfterMs?: number;
   attachPreview?: Player;
   attachTile?: Player;
   readSlots?(id: string): Promise<string[]>;

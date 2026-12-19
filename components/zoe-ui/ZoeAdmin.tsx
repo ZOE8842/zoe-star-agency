@@ -10,7 +10,9 @@
 // * attachTile / attachPreview werden bewusst NICHT gesetzt: es gibt keinen
 //   freigegebenen Videoweg. Die Oberflaeche zeigt Profilbild-Platzhalter und
 //   im Profil "In TikTok öffnen".
-// * subscribe: alle 60 s neu laden, nur solange der Tab sichtbar ist.
+// * subscribe: alle 60 s neu laden, nur solange der Tab sichtbar ist. Die
+//   Oberflaeche laedt auch bei offenem Dialog / Suchfeld (ZOE-Patch P6) und
+//   zeigt nach staleAfterMs ohne Erfolg "Stand veraltet · zuletzt hh:mm".
 // * Bei Ausfall kein Rueckgriff auf Demo-Daten: Fehlertext + "Erneut versuchen".
 
 import { useMemo } from "react";
@@ -20,6 +22,9 @@ import { ZoeOverlay, type ZoeAdapter } from "./ZoeOverlay";
 
 const LOGO = "/app-icons/icon-192.png"; // Original-Agenturlogo (components/Logo.tsx, "avatar-mini")
 const REFRESH_MS = 60_000;
+// Drei verpasste Aktualisierungen: Stand gilt als veraltet, LIVE-Kennzeichen "unklar"
+// (gleiche Frist wie TAKE_ROOM_TTL_MS fuer Gruen, lib/live/selection.ts)
+const STALE_AFTER_MS = 3 * 60_000;
 
 // Fehler mit Text fuer die Oberflaeche (ZOE-Patch P4 liest error.zoe)
 function fail(message: string): Error {
@@ -30,6 +35,7 @@ export function ZoeAdmin({ start, market }: { start: ZoeView; market: ZoeMarket 
   const adapter = useMemo<ZoeAdapter>(() => {
     let currentMarket: ZoeMarket = market;
     return {
+      staleAfterMs: STALE_AFTER_MS,
       async query(input) {
         currentMarket = input.market;
         const res = await zoeQuery(input);

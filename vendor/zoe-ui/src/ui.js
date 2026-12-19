@@ -2,7 +2,10 @@
    P1 Zaehlwerte aus dem Adapter (counts.live/own/watch) nur noch ueber fmt() ins HTML.
    P2 opts.logo: Original-Agenturlogo (nur gleiche Herkunft, Pfad mit "/") statt Platzhalter-Schriftmarke.
    P3 response.notice: Hinweis zu Datenstand/Abdeckung/Entwurf, escaped, ueber dem Inhalt.
-   P4 Fehlertexte aus dem Adapter (error.zoe) escaped anzeigen statt nur Standardtext. */
+   P4 Fehlertexte aus dem Adapter (error.zoe) escaped anzeigen statt nur Standardtext.
+   P5 Stiller Refresh erneuert auch Kopf, Zaehler und Datenstand (Suchfeld bleibt erhalten).
+   P6 Hintergrund-Refresh auch bei offenem Dialog/fokussiertem Suchfeld; Stand aelter als
+      api.staleAfterMs (sonst 3 min): "Stand veraltet · zuletzt hh:mm", LIVE als "unklar". */
 const fmt=n=>n==null?'–':Number(n).toLocaleString('de-DE');
 const esc=x=>String(x??'').replace(/[<>"'&]/g,k=>({'<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;','&':'&amp;'}[k]));
 const ic=(k,s=19)=>`<svg width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${svgIcons[k]||''}</svg>`;
@@ -15,12 +18,14 @@ const modes={live:'LIVE-Scouting',master:'Masterliste',mine:'Meine Auswahl',off:
 function mount(el,api,opts={}){
  if(!api?.query||!api.decide)throw Error('ZOE adapter required');
  const root=el.shadowRoot||el.attachShadow({mode:'open'});
- root.innerHTML=`<style>${styles}</style><div class="shell"><aside></aside><div class="main"><header></header><div id="notice" role="note"></div><section id="body"></section></div><nav></nav><dialog></dialog><div class="toast" role="status" hidden></div></div>`;
+ root.innerHTML=`<style>${styles}</style><div class="shell"><aside></aside><div class="main"><header></header><div id="notice" role="note"></div><div id="stale" role="status"></div><section id="body"></section></div><nav></nav><dialog></dialog><div class="toast" role="status" hidden></div></div>`;
  const $=s=>root.querySelector(s), on=(x,v)=>x===v?'on':'';
  const shell=$('.shell'),dialog=$('dialog');
  if(api.demo&&opts.portraits)shell.style.setProperty('--sheet','url("'+new URL(opts.portraits,document.baseURI).href+'")');
  let removeTiles=()=>{},disposed=false;
- let view=Object.hasOwn(modes,opts.start)?opts.start:'live',market=opts.market==='FR'?'FR':'DE',order='diamonds',only=false,offset=0,search='',layout='grid',result,token=0,undo,notice,throttle,month=false,pending=false,slotMap={},cleanVideo;
+ let view=Object.hasOwn(modes,opts.start)?opts.start:'live',market=opts.market==='FR'?'FR':'DE',order='diamonds',only=false,offset=0,search='',layout='grid',result,token=0,undo,notice,throttle,month=false,pending=false,slotMap={},cleanVideo,lastOk=0,stale=false,bgFailed=false;/* ZOE-Patch P6 */
+ const staleAfter=Number.isFinite(api.staleAfterMs)&&api.staleAfterMs>0?api.staleAfterMs:180000;
+ const hhmm=t=>new Date(t).toLocaleTimeString('de-DE',{hour:'2-digit',minute:'2-digit'});
  const limit=24;
  const photo=p=>p.photo!=null&&api.demo?`<span class="portrait" style="--x:${p.photo%4*100/3}%;--y:${Math.floor(p.photo/4)*50}%"></span>`:p.avatar&&/^https:\/\//.test(p.avatar)?`<img class="portrait" src="${esc(p.avatar)}" alt="" referrerpolicy="no-referrer">`:`<span class="portrait placeholder">${esc(p.handle.slice(0,2).toUpperCase())}</span>`;
  const avatar=p=>`<span class="avatar">${photo(p)}</span>`;
@@ -50,23 +55,26 @@ function mount(el,api,opts={}){
  }
  const watch=p=>p.watch?`<span class="watch">${ic('Star',14)} ${esc(p.watch)}</span>`:'';
  function tile(p){
- return `<article data-id="${esc(p.id)}"><button class="cover" data-a="profile" aria-label="Details @${esc(p.handle)}">${photo(p)}<span class="preview"></span><div class="shade"></div>${api.demo?'':'<span class="missing">Profilbild</span>'}<div class="badges"><span class="live"><i></i>LIVE</span><span class="viewer">${ic('Eye',15)}${fmt(p.eyes)}</span></div><div class="cardtext">${watch(p)}<strong>@${esc(p.handle)}</strong><div class="facts">${stone()}${fmt(p.diamonds)}<em></em>${ic('Clock3',15)}${time(p.minutes)}</div></div></button>${decisions(p)}</article>`;
+ return `<article data-id="${esc(p.id)}"><button class="cover" data-a="profile" aria-label="Details @${esc(p.handle)}">${photo(p)}<span class="preview"></span><div class="shade"></div>${api.demo?'':'<span class="missing">Profilbild</span>'}<div class="badges"><span class="live">${stale?'unklar':'<i></i>LIVE'}</span><span class="viewer">${ic('Eye',15)}${fmt(p.eyes)}</span></div><div class="cardtext">${watch(p)}<strong>@${esc(p.handle)}</strong><div class="facts">${stone()}${fmt(p.diamonds)}<em></em>${ic('Clock3',15)}${time(p.minutes)}</div></div></button>${decisions(p)}</article>`;
  }
  function row(p,compact=false){
- return `<div class="row" data-id="${esc(p.id)}"><button class="person" data-a="profile">${avatar(p)}<div><strong>@${esc(p.handle)}</strong><small class="${cls(p)}">${p.live?'<i class="red"></i>LIVE · ':''}${label(p)}${p.live?' · '+time(p.minutes):''}</small></div></button>${p.live?`<span class="stat">${stone()}${fmt(p.diamonds)}</span>`:''}${!compact&&!p.own?decisions(p):icon('profile','ChevronRight','Profil')}</div>`
+ return `<div class="row" data-id="${esc(p.id)}"><button class="person" data-a="profile">${avatar(p)}<div><strong>@${esc(p.handle)}</strong><small class="${cls(p)}">${p.live?(stale?'LIVE unklar · ':'<i class="red"></i>LIVE · '):''}${label(p)}${p.live?' · '+time(p.minutes):''}</small></div></button>${p.live?`<span class="stat">${stone()}${fmt(p.diamonds)}</span>`:''}${!compact&&!p.own?decisions(p):icon('profile','ChevronRight','Profil')}</div>`
  }
  function head(extra=''){
  return `<div class="heading"><h1>${modes[view]}</h1>${extra}</div>`;
  }
  function tools(){
  const c=result.counts;
- return `<div class="tools"><label class="search">${ic('Search')}<input id="find" type="search" autocomplete="off" placeholder="Creator suchen" aria-label="Creator suchen" value="${esc(search)}"></label>${view==='live'?btn('watch',ic('Star',17)+'Supporter'+(c.watch?'<b>'+fmt(c.watch)+'</b>':''),'filter '+(only?'chosen':'')):''}<div class="grow"></div><label class="sort">${ic('ArrowDownWideNarrow',18)}<select aria-label="Sortieren">${Object.entries({diamonds:'Diamanten',eyes:'Zuschauer',minutes:'Dauer',name:'Name A–Z'}).map(([v,k])=>`<option value="${v}" ${order===v?'selected':''}>${k}</option>`).join('')}</select>${ic('ChevronDown',15)}</label>${['live','own'].includes(view)?'<div class="switch">'+icon('grid','LayoutGrid','Kacheln',on(layout,'grid'))+icon('list','List','Listenansicht',on(layout,'list'))+'</div>':''}</div>`;
+ return `<div class="tools"><label class="search">${ic('Search')}<input id="find" type="search" autocomplete="off" placeholder="Creator suchen" aria-label="Creator suchen" value="${esc(search)}"></label>${view==='live'?btn('watch',watchInner(),'filter '+(only?'chosen':'')):''}<div class="grow"></div><label class="sort">${ic('ArrowDownWideNarrow',18)}<select aria-label="Sortieren">${Object.entries({diamonds:'Diamanten',eyes:'Zuschauer',minutes:'Dauer',name:'Name A–Z'}).map(([v,k])=>`<option value="${v}" ${order===v?'selected':''}>${k}</option>`).join('')}</select>${ic('ChevronDown',15)}</label>${['live','own'].includes(view)?'<div class="switch">'+icon('grid','LayoutGrid','Kacheln',on(layout,'grid'))+icon('list','List','Listenansicht',on(layout,'list'))+'</div>':''}</div>`;
  }
- function page(){
+ const watchInner=()=>ic('Star',17)+'Supporter'+(result.counts.watch?'<b>'+fmt(result.counts.watch)+'</b>':'');
+ /* ZOE-Patch P5: Kopfbereich getrennt von Suchfeld/Werkzeugen, damit der stille Refresh ihn erneuern kann */
+ function page(){return `<div id="top">${top()}</div>`+tools()+`<div id="results"></div>`}
+ function top(){
  const c=result.counts,live=view==='live',master=view==='master';
- let extras=live?`<span class="pill"><i class="red"></i>${fmt(c.live)} live</span>`/* ZOE-Patch P1 */:master&&api.demo?btn('reimport',ic('RefreshCw',15)+'Import testen','filter'):'';
+ let extras=live?(stale?'<span class="pill">Stand veraltet</span>':`<span class="pill"><i class="red"></i>${fmt(c.live)} live</span>`)/* ZOE-Patch P1/P6 */:master&&api.demo?btn('reimport',ic('RefreshCw',15)+'Import testen','filter'):'';
  return head(extras)+`<div class="sub">${live?'Nur freie Lives · '+fmt(c.master)+' gelistet':master?'Aktiv in der Masterliste · '+fmt(c.master):view==='mine'?'Dir zugeordnete Profile':view==='off'?'Vom Scouting ausgeschlossen, auch nach einem Import.':fmt(c.own)+' gerade live'}${live||view==='own'?' · '+esc(result.summary.asOf):''}</div>`+
- (master||view==='off'?`<div class="tabs">${btn('go-master',tag('Aktiv',c.master),on(view,'master'))}${btn('go-off',tag('Deaktiviert',c.off),on(view,'off'))}</div>`:'')+tools()+`<div id="results"></div>`;
+ (master||view==='off'?`<div class="tabs">${btn('go-master',tag('Aktiv',c.master),on(view,'master'))}${btn('go-off',tag('Deaktiviert',c.off),on(view,'off'))}</div>`:'');
  }
  function bindTiles(){
  if(!api.attachTile||!window.IntersectionObserver)return;
@@ -113,7 +121,7 @@ function mount(el,api,opts={}){
  return head('<div class="switch">'+btn('day','Tag',month?'':'on')+btn('month','Monat',month?'on':'')+'</div>')+`<div class="sub">${market} · ${esc(s.asOf)}</div>
  <div class="today">
  <div class="hero"><span>${stone()} Diamanten ${month?'im Monat':'heute'}</span><strong>${fmt(month?s.month:s.today)}</strong><span>${month?'Bonus bisher · '+(s.bonus==null?'–':fmt(s.bonus)+' $'):'Letzte Stunde · +'+fmt(s.growth)}</span></div>
- <div class="kpis"><div><small>${month?'Bonusprognose':'Gestern'}</small><strong>${month?(s.forecast==null?'–':fmt(s.forecast)+' $'):fmt(s.yesterday)}</strong></div><div><small>Aktiv heute</small><strong>${fmt(s.active)}</strong></div><div><small>Gültig heute</small><strong>${fmt(s.rate)} %</strong></div><div><small>Jetzt live</small><strong>${fmt(result.counts.own)}</strong></div></div></div>
+ <div class="kpis"><div><small>${month?'Bonusprognose':'Gestern'}</small><strong>${month?(s.forecast==null?'–':fmt(s.forecast)+' $'):fmt(s.yesterday)}</strong></div><div><small>Aktiv heute</small><strong>${fmt(s.active)}</strong></div><div><small>Gültig heute</small><strong>${fmt(s.rate)} %</strong></div><div><small>Jetzt live</small><strong>${fmt(stale?null:result.counts.own)}</strong></div></div></div>
  <div class="columns"><div><div class="section"><h2>Jetzt live</h2>${btn('go-own','Alle ansehen','link')}</div><div class="rows">${result.items.slice(0,6).map(p=>row(p,true)).join('')||'<p>Keine Lives gemeldet</p>'}</div></div>
  <div><div class="section"><h2>Heute im Fokus</h2></div><div class="rows">${line('go-push','CalendarClock','Push-Zeiten sammeln','Mittwoch bis Sonntag')}${line('go-live','Radar','Scouting öffnen',fmt(result.counts.live)+' freie LIVE-Profile')}${line('go-mine','Bookmark','Meine Auswahl',fmt(result.counts.mine)+' zugeordnet')}</div></div></div>`
  }
@@ -137,14 +145,35 @@ function mount(el,api,opts={}){
  const slots=await Promise.all(res.items.map(async p=>[p.id,await api.readSlots(p.id)]));
  if(token!==now)return;slotMap=Object.fromEntries(slots)
  }
- removeTiles();result=res;header();
- $('#notice').innerHTML=typeof res.notice==='string'?esc(res.notice):'';/* ZOE-Patch P3 */
+ result=res;lastOk=Date.now();stale=false;bgFailed=false;paint(quiet);
+ }catch(e){if(token!==now)return;
+ /* ZOE-Patch P6: misslungener Hintergrund-Refresh laesst den letzten Stand stehen und meldet es */
+ if(quiet&&result){bgFailed=true;checkStale(true);return}
+ $('#notice').innerHTML='';$('#stale').innerHTML='';$('#body').innerHTML='<p>'+(typeof e?.zoe==='string'?esc(e.zoe):'Daten konnten nicht geladen werden.')+'</p>'+btn('retry','Erneut versuchen','primary')}/* ZOE-Patch P4 */
+ }
+ function paint(quiet){
+ if(disposed||!result)return;
+ removeTiles();header();
+ $('#notice').innerHTML=typeof result.notice==='string'?esc(result.notice):'';/* ZOE-Patch P3 */
+ /* ZOE-Patch P6: Alter des Stands sichtbar */
+ $('#stale').innerHTML=stale||bgFailed?esc((stale?'Stand veraltet · zuletzt ':'Aktualisierung fehlgeschlagen · Stand ')+hhmm(lastOk)+(stale?' · LIVE-Angaben unklar':'')):'';
+ shell.classList.toggle('stale',stale);
  const body=$('#body');
  if(view==='today')body.innerHTML=today();
  else if(view==='push')body.innerHTML=push();
- else{if(!quiet||!$('#results'))body.innerHTML=page();$('#results').innerHTML=listing();bindTiles()}
- }catch(e){if(token===now){$('#notice').innerHTML='';$('#body').innerHTML='<p>'+(typeof e?.zoe==='string'?esc(e.zoe):'Daten konnten nicht geladen werden.')+'</p>'+btn('retry','Erneut versuchen','primary')}}/* ZOE-Patch P4 */
+ else{
+ /* ZOE-Patch P5: still = Kopf, Supporter-Zaehler und Liste neu, Suchfeld unangetastet */
+ if(!quiet||!$('#results')||!$('#top'))body.innerHTML=page();
+ else{$('#top').innerHTML=top();const w=$('[data-a="watch"]');if(w)w.innerHTML=watchInner()}
+ $('#results').innerHTML=listing();bindTiles()}
  }
+ /* ZOE-Patch P6: Alter des letzten erfolgreichen Abrufs regelmaessig pruefen */
+ function checkStale(force=false){
+ if(disposed||!result)return;
+ const s=Date.now()-lastOk>staleAfter;
+ if(s!==stale||force){stale=s;paint(true)}
+ }
+ const staleTimer=setInterval(()=>checkStale(),15000);
  function go(v){clearTimeout(throttle);view=v;offset=0;only=false;search='';month=false;order='diamonds';close();window.scrollTo(0,0);refresh()}
  async function decide(p,state,reverse=false){
  if(pending||!p)return;
@@ -192,10 +221,10 @@ function mount(el,api,opts={}){
  listen('submit',async e=>{e.preventDefault();const inputs=[...e.target.querySelectorAll('input')];try{await api.saveSlots(e.target.dataset.id,inputs.flatMap((f,i)=>f.value?[weekdays[i]+' '+f.value]:[]));close();await refresh();toast('Zeiten gespeichert')}catch{close();toast('Nicht gespeichert')}});
  dialog.addEventListener('cancel',e=>{e.preventDefault();close()});
  dialog.addEventListener('click',e=>{if(e.target===dialog&&e.clientX<dialog.getBoundingClientRect().left)close()});
- const reload=()=>{if(!pending&&!dialog.open&&root.activeElement?.id!=='find')refresh(true)};
+ const reload=()=>{if(!pending)refresh(true)};/* ZOE-Patch P6: auch bei offenem Dialog/Suchfeld; Dialog bleibt offen */
  window.addEventListener('storage',reload);
  const unsubscribe=api.subscribe?.(reload);
  refresh();
- return {refresh:reload,destroy(){disposed=true;bindings.abort();removeTiles();++token;close();clearTimeout(notice);clearTimeout(throttle);unsubscribe?.();window.removeEventListener('storage',reload);root.innerHTML='';}};
+ return {refresh:reload,destroy(){disposed=true;bindings.abort();removeTiles();++token;close();clearTimeout(notice);clearTimeout(throttle);clearInterval(staleTimer);unsubscribe?.();window.removeEventListener('storage',reload);root.innerHTML='';}};
 }
 window.ZoeUI={mount};
