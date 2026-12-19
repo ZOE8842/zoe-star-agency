@@ -23,22 +23,25 @@ sie beschnitten. Hintergrund sollte den ganzen Frame fuellen
 
 Tool zum Testen: https://maskable.app
 
-## Aktueller Stand
+## Aktueller Stand (ZOE 1.4, 20.12.2026)
 
-Die Dateien hier sind Provisorium (kopiert aus public/icon-192.png
-+ icon-512.png + brand/avatar-512.png). Bitte durch finale Icons
-von Nesip ersetzen sobald geliefert.
+Alle Icons und `public/favicon.ico` sind aus dem Original `public/brand/zoe-de.webp`
+(Update 1.1, bytegleich) nur verkleinert (Lanczos), ohne Umfaerbung, Filter oder Beschnitt.
+Maskable-Icons: Original unveraendert auf 80 % (Safe Zone), Rand in der Eckfarbe des
+Originals (#000000). Erzeugt mit `_zoe_dash14/icons.py` (nicht im Repo). Die alten Icons
+(kursives Z mit Ring) liegen in der Git-Historie.
 
-## Update-Workflow
+## Plattformgrenzen (dokumentiert, nicht loesbar ueber die Web-App)
 
-1. Finale PNGs ersetzen (gleicher Dateiname)
-2. git add public/app-icons/
-3. git commit -m "feat(pwa): final brand icons"
-4. git push origin main
-5. Vercel deployed automatisch
-6. Verify: https://www.zoe-star.de/app-icons/icon-512.png liefert das neue Bild
-
-## Manifest-Referenz
-
-Diese Pfade sind in public/manifest.webmanifest verlinkt. Wenn die
-Dateinamen geaendert werden, muss das Manifest mit angepasst werden.
+- **Ein Icon fuer beide Maerkte.** Ein installiertes App-Icon (Homescreen) und das Manifest
+  sind pro Domain fest. Der Landwechsel DE/FR in der App aendert das installierte Icon nicht.
+  Installiert wird immer das DE-Original. Ein FR-Icon braeuchte eine eigene Domain oder ein
+  eigenes Manifest mit eigener start_url und eigener id.
+- **iOS** rundet `apple-touch-icon.png` selbst ab und ignoriert das Manifest-Icon. Die
+  Ecken des Originals werden dabei abgeschnitten (Systemverhalten, kein Beschnitt durch uns).
+- **Android** schneidet Maskable-Icons je nach Launcher (Kreis, Squircle). Deshalb liegt das
+  Original dort mit 10 % Rand je Seite.
+- **Cache:** Browser und Homescreen halten alte Icons oft Tage. Nach der Veroeffentlichung
+  zeigt ein bereits installiertes Icon erst nach Neuinstallation das neue Bild.
+- **Favicon im Tab** ist 16-32 px gross. Das detailreiche Original ist dort nur grob
+  erkennbar. Eine vereinfachte Fassung waere eine neue Grafik und ist nach Update 1.1 nicht erlaubt.

@@ -183,3 +183,21 @@ test('CODE_01: Vorstunde je Kennzahl als Hinweis, Messzeit in der Zukunft gilt n
   assert.equal(fut.day.valid, false)
   assert.match(fut.day.reason, /Zukunft/)
 })
+
+test('Codex R2: Monat mit Zukunftszeit ungültig, gerundete Prozente gekennzeichnet', async () => {
+  const {buildDashboard} = await load()
+  const now = at('2026-12-19T21:10:00Z')
+  const c = chart()
+  c.backstage.update_utc = '2026-12-20T20:58:08+00:00'
+  const fut = buildDashboard('DE', snap({chart: c}), parsed(), delta, now)
+  assert.equal(fut.month.valid, false)
+  assert.match(fut.month.reason, /Zukunft/)
+  const b = buildDashboard('DE', snap(), parsed(), delta, now)
+  assert.equal(m(b.month.metrics, 'monthRate').state, 'rounded')
+  assert.equal(m(b.month.metrics, 'monthVsPrev').state, 'rounded')
+})
+
+test('Codex R2 P3: Kachel Jetzt LIVE öffnet Meine Creator', () => {
+  const ui = readFileSync(new URL('../vendor/zoe-ui/src/ui.js', import.meta.url), 'utf8')
+  assert.ok(ui.includes(`m.key==='liveNow'?\`<button type="button" data-a="go-own"`))
+})

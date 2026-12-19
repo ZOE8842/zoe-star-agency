@@ -8,7 +8,7 @@
 
 import { useMemo } from "react";
 import { makeClient } from "@/lib/scout/client.mjs";
-import { regionCookie } from "@/lib/zoe-ui/brand";
+import { regionCookie, rememberRegion } from "@/lib/zoe-ui/brand";
 import { ZOE_CLASSIC_ADMIN, ZOE_START } from "@/lib/zoe-ui/entry";
 import { ZoeOverlay, type ScoutLink, type ZoeAdapter } from "./ZoeOverlay";
 
@@ -19,6 +19,8 @@ const LINKS: ScoutLink[] = [
 ];
 function rememberMarket(m: "DE" | "FR") {
   document.cookie = regionCookie(m, window.location.protocol === "https:");
+  // ZOE 1.4: auch fuer die Login-Seite merken (Land vor der Anmeldung)
+  rememberRegion(m, window.localStorage);
 }
 
 export function ScoutPanel({

@@ -18,7 +18,7 @@
 import { useMemo } from "react";
 import { zoeDecide, zoeQuery } from "@/app/portal/admin/zoe/actions";
 import { cleanSlots, planWeek, slotKey, type ZoeMarket, type ZoeView } from "@/lib/zoe-ui/model";
-import { regionCookie } from "@/lib/zoe-ui/brand";
+import { regionCookie, rememberRegion } from "@/lib/zoe-ui/brand";
 import { ZOE_CLASSIC_ADMIN } from "@/lib/zoe-ui/entry";
 import { ZoeOverlay, type ZoeAdapter, type ZoeLink } from "./ZoeOverlay";
 
@@ -31,6 +31,8 @@ const LINKS: ZoeLink[] = [
 // Land merken (gleiches Cookie wie RegionMemory); der Modus liegt getrennt in zoe.color.v1
 function rememberMarket(m: ZoeMarket) {
   document.cookie = regionCookie(m, window.location.protocol === "https:");
+  // ZOE 1.4: auch fuer die Login-Seite merken (Land vor der Anmeldung)
+  rememberRegion(m, window.localStorage);
 }
 const REFRESH_MS = 60_000;
 // Drei verpasste Aktualisierungen: Stand gilt als veraltet, LIVE-Kennzeichen "unklar"

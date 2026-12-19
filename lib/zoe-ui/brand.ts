@@ -30,3 +30,28 @@ export function parseMode(v: unknown): BrandMode {
 export function regionCookie(market: BrandMarket, secure: boolean): string {
   return `zoe_admin_region=${market}; path=/portal/admin; max-age=31536000; samesite=lax${secure ? "; secure" : ""}`;
 }
+
+// ZOE 1.4 (Design 20): zuletzt gewaehltes Land auch VOR der Anmeldung kennen.
+// Das Cookie gilt nur unter /portal/admin; die Login-Seite liegt unter /portal/login.
+// Deshalb zusaetzlich im localStorage (nur "DE"/"FR", keine geschuetzten Daten).
+export const REGION_KEY = "zoe.region.v1";
+
+export function parseRegion(v: unknown): BrandMarket {
+  return v === "FR" ? "FR" : "DE";
+}
+
+export function rememberRegion(market: BrandMarket, storage: Pick<Storage, "setItem"> | null): void {
+  try {
+    storage?.setItem(REGION_KEY, market);
+  } catch {
+    // privater Modus o. Ae.: Land bleibt beim Vorschlag DE
+  }
+}
+
+export function readRegion(storage: Pick<Storage, "getItem"> | null): BrandMarket {
+  try {
+    return parseRegion(storage?.getItem(REGION_KEY));
+  } catch {
+    return "DE";
+  }
+}
