@@ -5,20 +5,49 @@ import {readFileSync} from 'node:fs'
 
 const read = (p) => readFileSync(new URL('../' + p, import.meta.url), 'utf8')
 
-test('Leiste: Rueckweg zur Adminuebersicht und die drei Bereiche', () => {
+// Einstieg (lib/zoe-ui/entry.ts) ohne Next laden
+async function entry() {
+  const {stripTypeScriptTypes} = await import('node:module')
+  const js = stripTypeScriptTypes(read('lib/zoe-ui/entry.ts'))
+  return import('data:text/javascript;base64,' + Buffer.from(js).toString('base64'))
+}
+
+test('Leiste: Rueckweg zur klassischen Adminuebersicht und die drei Bereiche', async () => {
+  const e = await entry()
+  assert.equal(e.ZOE_CLASSIC_ADMIN, '/portal/admin?ansicht=klassisch')
+  assert.deepEqual(e.ZOE_AREAS.map((a) => a.href), ['/portal/admin/zoe/heute', '/portal/admin/zoe', '/portal/admin/scout'])
+  assert.equal(e.zoeAreaOf('/portal/admin/zoe/heute'), 'today')
+  assert.equal(e.zoeAreaOf('/portal/admin/zoe/'), 'live')
+  assert.equal(e.zoeAreaOf('/portal/admin/scout'), 'scout')
+  assert.equal(e.zoeAreaOf('/portal/admin/heute'), 'admin')
   const src = read('components/zoe-ui/ZoeSwitch.tsx')
-  for (const href of ['"/portal/admin"', '"/portal/admin/zoe/heute"', '"/portal/admin/zoe"', '"/portal/admin/scout"'])
-    assert.ok(src.includes(href), href)
-  assert.ok(src.includes('aria-current'))
+  assert.ok(src.includes('href={ZOE_CLASSIC_ADMIN}') && src.includes('aria-current'))
 })
 
-test('Leiste erst nach der Zugriffspruefung', () => {
-  for (const p of ['app/portal/admin/zoe/ZoeAdminPage.tsx', 'app/portal/admin/scout/page.tsx']) {
-    const src = read(p)
-    const guard = src.indexOf('hasLiveAccess(supabase)')
-    const bar = src.indexOf('<ZoeSwitch')
-    assert.ok(guard > 0 && bar > guard, p)
-  }
+test('Standardseite: nur freigegebener Admin landet in Heute, klassisch bleibt erreichbar', async () => {
+  const e = await entry()
+  assert.equal(e.adminLanding(true), '/portal/admin/zoe/heute')
+  assert.equal(e.adminLanding(true, true), null)
+  assert.equal(e.adminLanding(false), null)
+  assert.equal(e.adminLanding(false, true), null)
+  const portal = read('app/portal/page.tsx')
+  assert.match(portal, /adminLanding\(await hasLiveAccess\(supabase\)\) \?\? "\/portal\/admin"/)
+  const admin = read('app/portal/admin/page.tsx')
+  // Weiterleitung erst nach Rollen- und Freigabepruefung
+  const role = admin.indexOf('redirect("/portal");')
+  const allowed = admin.indexOf('const showZoe = isAdmin && await hasLiveAccess(supabase)')
+  const jump = admin.indexOf('if (landing) redirect(landing)')
+  assert.ok(role > 0 && allowed > role && jump > allowed)
+})
+
+test('Leiste nur im Admin-Layout und erst nach der Freigabepruefung', () => {
+  const src = read('app/portal/admin/layout.tsx')
+  const guard = src.indexOf('hasLiveAccess(supabase)')
+  const bar = src.indexOf('{show && <ZoeSwitch />}')
+  assert.ok(guard > 0 && bar > guard)
+  assert.match(src, /catch \{[\s\S]*show = false/)
+  for (const p of ['app/portal/admin/zoe/ZoeAdminPage.tsx', 'app/portal/admin/scout/page.tsx'])
+    assert.ok(!read(p).includes('<ZoeSwitch'), p)
 })
 
 test('beide Wrapper mounten nur das eigene Bundle', () => {

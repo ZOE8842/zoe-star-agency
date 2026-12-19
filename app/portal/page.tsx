@@ -1,6 +1,8 @@
 import { redirect } from "next/navigation";
 import Link from "next/link";
 import { getAuthedProfile } from "@/lib/supabase/auth-helpers";
+import { hasLiveAccess } from "@/lib/live/data";
+import { adminLanding } from "@/lib/zoe-ui/entry";
 import { PortalNav } from "@/components/PortalNav";
 import { AvatarStack } from "@/components/AvatarStack";
 import { MonthlyMetricsBlock } from "@/components/dashboard/MonthlyMetricsBlock";
@@ -24,7 +26,11 @@ export default async function DashboardPage() {
   const { t } = await loadLocale();
   const greeting = () => t(greetingKey(new Date().getHours()));
 
-  if (profile.role === "admin") redirect("/portal/admin");
+  // GELB 1: freigegebener Admin startet in "Heute" der ZOE-Oberflaeche,
+  // alle anderen Admins wie bisher in der Adminuebersicht
+  if (profile.role === "admin") {
+    redirect(adminLanding(await hasLiveAccess(supabase)) ?? "/portal/admin");
+  }
 
   const now = new Date();
 

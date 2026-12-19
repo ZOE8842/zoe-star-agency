@@ -1,0 +1,32 @@
+// GELB 1 · Einstieg in den Adminbereich (19.12.2026).
+//
+// Standardseite fuer den freigegebenen Admin (portal_is_allowed_admin) ist
+// "Heute" der ZOE-Oberflaeche. Alle anderen Admins und Manager landen wie
+// bisher auf /portal/admin. Die klassische Adminuebersicht bleibt fuer den
+// freigegebenen Admin ueber ?ansicht=klassisch erreichbar.
+
+export const ZOE_START = "/portal/admin/zoe/heute";
+export const ZOE_CLASSIC_ADMIN = "/portal/admin?ansicht=klassisch";
+
+export type ZoeArea = "admin" | "today" | "live" | "scout";
+
+export const ZOE_AREAS: readonly { id: Exclude<ZoeArea, "admin">; href: string; label: string }[] = [
+  { id: "today", href: ZOE_START, label: "Heute" },
+  { id: "live", href: "/portal/admin/zoe", label: "LIVE" },
+  { id: "scout", href: "/portal/admin/scout", label: "Scout" },
+];
+
+// Bereich zum Pfad (ohne Query). Unbekannte Adminpfade zaehlen als "admin".
+export function zoeAreaOf(pathname: string): ZoeArea {
+  const p = pathname.replace(/\/+$/, "");
+  if (p === "/portal/admin/zoe/heute") return "today";
+  if (p === "/portal/admin/zoe") return "live";
+  if (p === "/portal/admin/scout") return "scout";
+  return "admin";
+}
+
+// Ziel fuer einen Admin nach Login bzw. beim Aufruf von /portal oder /portal/admin.
+// allowed = Ergebnis von portal_is_allowed_admin(); klassisch = ?ansicht=klassisch
+export function adminLanding(allowed: boolean, klassisch = false): string | null {
+  return allowed && !klassisch ? ZOE_START : null;
+}

@@ -1,4 +1,5 @@
 import { hasLiveAccess } from "@/lib/live/data";
+import { adminLanding } from "@/lib/zoe-ui/entry";
 import { redirect } from "next/navigation";
 import Link from "next/link";
 import { createClient } from "@/lib/supabase/server";
@@ -62,7 +63,11 @@ function threadKey(a: string | null, b: string | null, subject: string | null): 
   return `${pair}::${subj}`;
 }
 
-export default async function AdminPage() {
+export default async function AdminPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ ansicht?: string | string[] }>;
+}) {
   const supabase = await createClient();
   const { data: { user } } = await supabase.auth.getUser();
   if (!user) redirect("/portal/login");
@@ -73,6 +78,11 @@ export default async function AdminPage() {
   if (!profile || !["manager", "admin"].includes(profile.role)) redirect("/portal");
   const isAdmin = profile.role === "admin";
   const showZoe = isAdmin && await hasLiveAccess(supabase);
+  // GELB 1: Standardseite des freigegebenen Admins ist "Heute" der ZOE-Oberflaeche.
+  // Die klassische Uebersicht bleibt ueber ?ansicht=klassisch (Leiste "Admin").
+  const klassisch = (await searchParams).ansicht === "klassisch";
+  const landing = adminLanding(showZoe, klassisch);
+  if (landing) redirect(landing);
 
   // i18n: Greeting locale-aware via profile.language
   const { t } = await loadLocale();
