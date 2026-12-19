@@ -45,5 +45,6 @@ Sentry.init({
 });
 
 function scrubPush(u: string): string {
-  return u.replace(/(\/push)#[^\s"']*/g, "$1");
+  // auch mit Query-Teil: /push?utm=…#KENNUNG -> /push?utm=…
+  return u.replace(/(\/push(?:\?[^#\s"']*)?)#[^\s"']*/g, "$1");
 }

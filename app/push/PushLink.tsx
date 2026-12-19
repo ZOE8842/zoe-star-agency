@@ -42,7 +42,8 @@ export function PushLink() {
   const [step, setStep] = useState<"edit" | "check" | "saved">("edit");
   const [warn, setWarn] = useState("");
   const [busy, setBusy] = useState(false);
-  const current = useRef<string | null>(null); // Codex P2: Antworten zu einem alten Link verwerfen
+  const current = useRef<string | null>(null);
+  const seq = useRef(0); // Codex P2: jede Anfrage hat eine Nummer, nur die neueste darf den Zustand setzen
 
   const load = useCallback(async (t: string | null) => {
     if (!t || t === "vorschau") {
@@ -51,9 +52,10 @@ export function PushLink() {
         lateNow: false, handle: null, language: "DE", decision: null, slots: null, version: 0 });
       return;
     }
+    const my = ++seq.current;
     setState({ kind: "loading" });
     const r = await api({ op: "get", token: t });
-    if (current.current !== t) return;
+    if (my !== seq.current || current.current !== t) return;
     if (!r.ok) return setState({ kind: "error", reason: r.reason });
     setState({ kind: "ready", preview: false, test: r.test, weekStart: r.weekStart, open: r.open, lateNow: r.lateNow,
       handle: r.handle, language: toLang(r.language), decision: r.decision, slots: r.slots, version: r.version });
@@ -102,16 +104,16 @@ export function PushLink() {
     const decision: Decision = skip ? "no_push" : "times";
     const slots: Slots = skip ? EMPTY : times;
     setBusy(true);
-    const sent = token;
+    const sent = token, my = ++seq.current;
     const r = await api({ op: "save", token, decision, slots, version: state.version });
     setBusy(false);
-    if (current.current !== sent) return;
+    if (my !== seq.current || current.current !== sent) return;
     if (r.ok) {
       setState({ ...state, decision: r.decision, slots: r.slots, version: r.version });
       setStep("saved");
       return;
     }
-    if (r.reason === "conflict") { await load(token); setStep("edit"); setWarn(T.conflict); return; }
+    if (r.reason === "conflict") { await load(token); if (current.current !== sent) return; setStep("edit"); setWarn(T.conflict); return; }
     setWarn(r.reason === "closed" ? T.closed : r.reason === "invalid" ? T.invalid : r.reason === "bad_slots" ? t[13]
       : r.reason === "not_connected" ? T.notConnected : T.failed);
     if (r.reason === "closed") await load(token);
