@@ -278,21 +278,26 @@ function teamNow(info: OwnInfo, snapshots: SnapState, team: LiveData["teamBackst
   // Uebersicht. Ein Rueckfall auf die aeltere Uebersicht wuerde dort noch gelistete,
   // inzwischen beendete Lives zurueckholen. Deshalb: niemand gilt als LIVE, Zahl unklar
   // (keine bestaetigte Null).
-  if (now - at >= BOARD_ROOM_TTL_MS) {
-    return { ...info, own: info.own.map(p => ({ ...p, listed: false, diamonds: null })), liveCount: null, stale: true,
-      text: "Jetzt LIVE · Team " + market + " · Stand " + formatLocal(new Date(at).toISOString(), TZ) + " abgelaufen, LIVE unklar. Tageswerte · " + info.summary.asOf + ".",
-    };
-  }
+  // Bisherige Profile nur als Historie, niemand LIVE, Zahl unklar (keine bestaetigte Null)
+  const unclear = (why: string): OwnInfo => ({
+    ...info, own: info.own.map(p => ({ ...p, listed: false, diamonds: null })), liveCount: null, stale: true,
+    text: "Jetzt LIVE · Team " + market + " · Stand " + formatLocal(new Date(at).toISOString(), TZ) + " " + why + ", LIVE unklar. Tageswerte · " + info.summary.asOf + ".",
+  });
+  if (now - at >= BOARD_ROOM_TTL_MS) return unclear("abgelaufen");
   if (at === stamp && overview && overview.live_status !== "unknown" &&
       (overview.live_status === "confirmed_empty" || overview.live_list_complete === true ||
        (overview.live_count != null && overview.live_count !== latest.liveCount))) return info;
+  // Integration 1.4 (Codex-P2 Runde 2): Ein NEUERER, aber unbrauchbarer Team-Stand
+  // (unvollstaendig, ungueltige oder doppelte Handles) darf nicht auf die aeltere
+  // Uebersicht zurueckfallen. Bei gleichem Zeitstempel bleibt die Uebersicht gueltig.
+  const reject = () => (at > stamp ? unclear("unvollständig") : info);
   const n = latest.liveCount;
-  if (n === null || !Number.isSafeInteger(n) || n < 0 || latest.liveNow.length !== n) return info;
+  if (n === null || !Number.isSafeInteger(n) || n < 0 || latest.liveNow.length !== n) return reject();
   const seen = new Set<string>();
   const live: CandOwn[] = [];
   for (const e of latest.liveNow) {
     const handle = normalizeLiveHandle(e.handle);
-    if (!handle || seen.has(handle)) return info;
+    if (!handle || seen.has(handle)) return reject();
     seen.add(handle);
     live.push({ market, handle, listed: true, diamonds: Number.isFinite(e.diamonds) ? e.diamonds : null });
   }

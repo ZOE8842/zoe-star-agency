@@ -24,8 +24,19 @@ test('Vollständige Teamliste ersetzt gekürzte Übersicht, ohne alte oder fremd
  assert.equal(queryProfiles(all,{...req,view:'own'}).items.length,24)
 })
 test('Falscher Markt, unvollständige, doppelte, ältere und zukünftige Stände ersetzen keine Daten',()=>{
- for(const patch of [{market:'FR'},{liveCount:82},{scrapedAt:now-4000},{scrapedAt:now+1},{liveCount:2,liveNow:[list.liveNow[0],list.liveNow[0]]}])
+ for(const patch of [{market:'FR'},{scrapedAt:now-4000},{scrapedAt:now+1}])
    assert.equal(teamNow(base,snapshot,[{...list,...patch}],'DE',now),base)
+ // Integration 1.4 (Codex-P2 Runde 2): neuerer, aber unvollstaendiger oder doppelter Team-Stand
+ // faellt nicht auf die aeltere Uebersicht zurueck ('past' darf nicht wieder LIVE sein)
+ for(const patch of [{liveCount:82},{liveCount:2,liveNow:[list.liveNow[0],list.liveNow[0]]}]){
+   const out=teamNow(base,snapshot,[{...list,...patch}],'DE',now)
+   assert.equal(out.liveCount,null)
+   assert.equal(out.stale,true)
+   assert.ok(out.own.every(p=>!p.listed))
+ }
+ // gleicher Zeitstempel wie die Uebersicht: Uebersicht bleibt gueltig
+ const same=Date.parse(snapshot.rows[0].scraped_at)
+ assert.equal(teamNow(base,snapshot,[{...list,scrapedAt:same,liveCount:82}],'DE',now),base)
  // Integration 1.4: abgelaufener, aber neuerer Team-Stand holt keine beendeten Lives zurueck
  const expired=teamNow(base,{kind:'empty'},[{...list,scrapedAt:now-360000}],'DE',now)
  assert.equal(expired.liveCount,null)
