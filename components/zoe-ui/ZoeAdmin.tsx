@@ -16,7 +16,7 @@
 // * Bei Ausfall kein Rueckgriff auf Demo-Daten: Fehlertext + "Erneut versuchen".
 
 import { useMemo } from "react";
-import { zoeDecide, zoeQuery } from "@/app/portal/admin/zoe/actions";
+import { zoeAdminGlobal, zoeDecide, zoeQuery } from "@/app/portal/admin/zoe/actions";
 import { cleanSlots, planWeek, slotKey, type ZoeMarket, type ZoeView } from "@/lib/zoe-ui/model";
 import { regionCookie, rememberRegion } from "@/lib/zoe-ui/brand";
 import { ZOE_CLASSIC_ADMIN } from "@/lib/zoe-ui/entry";
@@ -58,6 +58,12 @@ export function ZoeAdmin({ start, market }: { start: ZoeView; market: ZoeMarket 
       async decide({ id, state, version, confirm }) {
         // ZOE 1.4: confirm nur nach dem Dialog "Ja, global aktivieren"
         const res = await zoeDecide({ id, state, version, market: currentMarket, ...(confirm ? { confirm } : {}) });
+        if (!res.ok) throw fail(res.message);
+        return { revision: res.revision, previous: res.previous };
+      },
+      // ZOE 1.4: globales Deaktivieren (Masterliste, Dialog mit Begruendung)
+      async global({ id, action, version, confirm, reason }) {
+        const res = await zoeAdminGlobal({ id, action, version, confirm, reason, market: currentMarket });
         if (!res.ok) throw fail(res.message);
         return { revision: res.revision, previous: res.previous };
       },

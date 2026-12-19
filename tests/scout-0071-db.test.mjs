@@ -48,8 +48,8 @@ async function db() {
   const hide = (uid, id, market = 'DE') =>
     call(uid, `select public.live_hide_for_me($1, $2, $3)`, [id, market, 'test.handle'])
   const unhide = (uid, id) => call(uid, `select public.live_unhide_for_me($1)`, [id])
-  const global = (uid, id, action, v, confirm) =>
-    call(uid, `select public.live_admin_global($1, 'DE', $2, $3, $4)`, [id, action, v, confirm])
+  const global = (uid, id, action, v, confirm, reason = action === 'deactivate' ? 'Test-Begruendung' : null) =>
+    call(uid, `select public.live_admin_global($1, 'DE', $2, $3, $4, $5)`, [id, action, v, confirm, reason])
   return {pg, as, call, decide, hide, unhide, global}
 }
 
@@ -152,8 +152,14 @@ test('Globales Rot nur ueber die bestaetigte Admin-Aktion', async () => {
   await seed(d.pg, 'secG', '1004')
   assert.equal((await d.decide(A, 'secZ', 'red', 0)).reason, 'admin_action_required')
   assert.equal((await d.global(A, 'secZ', 'deactivate', 0, 'ja')).reason, 'confirm_required')
+  // v1.2: ohne bzw. mit zu kurzer Begruendung nichts
+  assert.equal((await d.global(A, 'secZ', 'deactivate', 0, 'GLOBAL:deactivate:secZ', null)).reason, 'reason_required')
+  assert.equal((await d.global(A, 'secZ', 'deactivate', 0, 'GLOBAL:deactivate:secZ', '  x ')).reason, 'bad_request')
   assert.equal((await d.global(A, 'secZ', 'deactivate', 5, 'GLOBAL:deactivate:secZ')).reason, 'version_conflict')
   assert.deepEqual(await d.global(A, 'secZ', 'deactivate', 0, 'GLOBAL:deactivate:secZ'), {ok: true, version: 1, state: 'red'})
+  const why = (await d.pg.query(`select reason, decided_by from public.live_decision_log where creator_id = 'secZ' and state = 'red'`)).rows[0]
+  assert.equal(why.reason, 'Test-Begruendung')
+  assert.equal(why.decided_by, A)
   // Rueckgabe eines globalen Rot geht nicht ueber live_decide
   assert.equal((await d.decide(B, 'secZ', 'undo', 1)).reason, 'admin_action_required')
   // eine Reservierung wird nie global ueberschrieben

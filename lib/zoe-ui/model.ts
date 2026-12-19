@@ -651,6 +651,7 @@ export const DECIDE_MESSAGES: Record<string, string> = {
   // ZOE 1.4 / Entwurf 0071 v1.1 (live_admin_global)
   admin_action_required: "Globales Aussortieren und Aktivieren ist eine eigene Admin-Aktion mit Bestätigung.",
   confirm_required: "Ohne Bestätigung wird nichts global geändert.",
+  reason_required: "Bitte eine Begründung mit 3 bis 200 Zeichen eingeben.",
   reserved: "Reserviert. Eine Reservierung wird nie global überschrieben.",
   hide_missing:
     "Persönliches Ausblenden ist noch nicht eingerichtet (Migration 0071 offen). Es wurde nichts global deaktiviert.",

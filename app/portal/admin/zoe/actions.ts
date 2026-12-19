@@ -220,3 +220,41 @@ export async function zoeDecide(raw: unknown): Promise<DecideOutcome> {
   revalidatePath("/portal/admin/scouting/live");
   return mapDecideResult(res as { ok?: unknown; reason?: unknown; version?: unknown } | null, plan.previous);
 }
+
+// ZOE 1.4 · Globales Deaktivieren als eigene, bestaetigte Admin-Aktion
+// (Entscheidung Oberchat 20.12.2026, Update 1.1 Abschnitt 3). Nur aus dem Dialog
+// der Masterliste. Bestaetigungstext und Begruendung kommen vom Nutzer; die
+// Datenbank (live_admin_global, Entwurf 0071 v1.2) prueft beides erneut,
+// dazu Sperre, Version und dass keine Reservierung ueberschrieben wird.
+const GlobalInput = z.object({
+  id: z.string().max(200),
+  action: z.literal("deactivate"),
+  version: z.number().int().min(0).max(1_000_000),
+  market: z.enum(["DE", "FR"]),
+  confirm: z.string().max(200),
+  reason: z.string().trim().min(3).max(200),
+});
+
+export async function zoeAdminGlobal(raw: unknown): Promise<DecideOutcome> {
+  const { supabase } = await requireAdmin();
+  if (!(await hasLiveAccess(supabase))) return { ok: false, message: NO_ACCESS };
+  const parsed = GlobalInput.safeParse(raw);
+  if (!parsed.success) return { ok: false, message: DECIDE_MESSAGES.reason_required };
+  const { id, version, market, confirm, reason } = parsed.data;
+  if (!hasStableId(id)) return { ok: false, message: DECIDE_MESSAGES.no_stable_id };
+  if (confirm !== `GLOBAL:deactivate:${id}`) return { ok: false, message: DECIDE_MESSAGES.confirm_required };
+  const { data: res, error } = await supabase.rpc("live_admin_global", {
+    p_creator_id: id,
+    p_market: market,
+    p_action: "deactivate",
+    p_expected_version: version,
+    p_confirm: confirm,
+    p_reason: reason,
+  });
+  if (error) {
+    // vor 0071 v1.2 fehlt die Funktion: nichts aendern, kein Rueckfall auf live_decide
+    return { ok: false, message: "Globales Deaktivieren ist noch nicht eingerichtet (Migration 0071 offen). Nichts geändert." };
+  }
+  revalidatePath("/portal/admin/scouting/live");
+  return mapDecideResult(res as { ok?: unknown; reason?: unknown; version?: unknown } | null, "active");
+}

@@ -18,6 +18,8 @@ type Player = (host: HTMLElement, profile: ZoeProfile) => () => void;
 export type ZoeAdapter = {
   query(input: ZoeRequest): Promise<ZoeResponse>;
   decide(input: { id: string; state: ZoeStatus; version: number; confirm?: string }): Promise<{ revision: number; previous: ZoeStatus }>;
+  // ZOE 1.4: eigene Admin-Aktion "global deaktivieren" (nur Masterliste, mit Begruendung)
+  global?(input: { id: string; action: "deactivate"; version: number; confirm: string; reason: string }): Promise<{ revision: number; previous: ZoeStatus }>;
   subscribe?(invalidate: () => void): () => void;
   // ZOE-Patch P6: ab diesem Alter des letzten erfolgreichen Abrufs "Stand veraltet", LIVE "unklar"
   staleAfterMs?: number;
