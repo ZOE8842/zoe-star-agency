@@ -298,7 +298,8 @@ function teamNow(info: OwnInfo, snapshots: SnapState, team: LiveData["teamBackst
   const live: CandOwn[] = [];
   for (const e of latest.liveNow) {
     const handle = normalizeLiveHandle(e.handle);
-    if (!handle || seen.has(handle)) return reject();
+    // Codex-P3 Runde 3: nur gueltige TikTok-Handles (wie tiktokLiveUrl in lib/live/view.ts)
+    if (!handle || !/^[a-z0-9._]{2,24}$/.test(handle) || handle.startsWith(".") || handle.endsWith(".") || seen.has(handle)) return reject();
     seen.add(handle);
     live.push({ market, handle, listed: true, diamonds: Number.isFinite(e.diamonds) ? e.diamonds : null });
   }
@@ -377,10 +378,13 @@ export async function zoeQueryData(
         day: {
           ...teamed.summary.board.day,
           metrics: teamed.summary.board.day.metrics.map((m) =>
-            m.key === "liveNow" && teamed.liveCount !== null
-              ? { ...m, value: teamed.liveCount, raw: null, state: teamed.liveCount === 0 ? "zero" as const : "exact" as const,
-                  note: "vollständige Team-Liste", source: "Backstage Jetzt LIVE (Team, alle Seiten)" }
-              : m),
+            m.key !== "liveNow" ? m
+              : teamed.liveCount !== null
+                ? { ...m, value: teamed.liveCount, raw: null, state: teamed.liveCount === 0 ? "zero" as const : "exact" as const,
+                    note: "vollständige Team-Liste", source: "Backstage Jetzt LIVE (Team, alle Seiten)" }
+                // Integration 1.4 (Codex-P2 Runde 3): neuerer, aber unbrauchbarer oder
+                // abgelaufener Team-Stand -> auch die Kachel zeigt "unklar", nicht den alten Wert
+                : { ...m, value: null, raw: null, state: "missing" as const, note: "LIVE unklar (Team-Stand unvollständig oder abgelaufen)" }),
         },
       },
     },
