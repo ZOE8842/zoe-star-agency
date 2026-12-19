@@ -1,0 +1,109 @@
+"use server";
+
+// Server Action: Gruen (Uebernehmen) / Rot (Raus) / Rueckgaengig.
+//
+// * Nur der freigegebene Admin (requireAdmin + portal_is_allowed_admin).
+// * Gruen braucht eine frische LIVE- und Einladbarkeitspruefung NACH dem
+//   serverseitigen Anforderungszeitpunkt. Fehlt sie, wird sie angefordert und
+//   die Aktion mit Grund abgelehnt (validateTake, lib/live/selection.ts).
+// * Gespeichert wird in public.live_decide: Transaktion, Sperre je Creator,
+//   Versionspruefung. Doppelklick und veraltete Ruecknahme scheitern dort.
+// * Keine Nachricht, keine Einladung, keine Aenderung an der Masterliste.
+
+import { revalidatePath } from "next/cache";
+import { z } from "zod";
+import { requireAdmin } from "@/lib/supabase/auth-helpers";
+import { hasLiveAccess, isMissingRelation, loadLiveData, selectInput } from "@/lib/live/data";
+import { CHECK_TTL_MS, TAKE_ROOM_TTL_MS, TakeError, validateTake } from "@/lib/live/selection";
+
+const Input = z.object({
+  market: z.enum(["DE", "FR"]),
+  creatorKey: z.string().min(3).max(140),
+  roomId: z.string().regex(/^[0-9]{1,32}$/),
+  action: z.enum(["green", "red", "undo"]),
+  expectedVersion: z.number().int().min(0).max(1_000_000),
+});
+
+export interface DecideResult {
+  ok: boolean;
+  message: string;
+}
+
+const REASONS: Record<string, string> = {
+  already_decided: "Schon entschieden (anderes Gerät oder Doppelklick). Ansicht wird neu geladen.",
+  version_conflict: "Der Stand hat sich inzwischen geändert. Ansicht wird neu geladen.",
+  nothing_to_undo: "Nichts rückgängig zu machen.",
+  room_unknown: "Raum nicht mehr im Datenstand.",
+  check_not_requested: "Es liegt keine Prüf-Anforderung vor.",
+  live_not_fresh: "Kein frischer LIVE-Status nach der Prüf-Anforderung.",
+  check_not_fresh: "Keine frische, positive Einladbarkeitsprüfung nach der Prüf-Anforderung.",
+  bad_request: "Ungültige Anfrage.",
+};
+
+const hhmm = (t: number) =>
+  new Date(t).toLocaleTimeString("de-DE", { timeZone: "Europe/Berlin", hour: "2-digit", minute: "2-digit" });
+
+export async function decideLive(raw: unknown): Promise<DecideResult> {
+  const { supabase } = await requireAdmin();
+  if (!(await hasLiveAccess(supabase))) {
+    return { ok: false, message: "Kein Zugriff: Konto ist nicht als Admin freigegeben." };
+  }
+  const parsed = Input.safeParse(raw);
+  if (!parsed.success) return { ok: false, message: REASONS.bad_request };
+  const inp = parsed.data;
+
+  if (inp.action === "green") {
+    const now = Date.now();
+    const data = await loadLiveData(supabase, now);
+    if (!data.connected) return { ok: false, message: "Noch nicht verbunden." };
+    const room = data.rooms.find((r) => r.market === inp.market && r.room === inp.roomId && r.id === inp.creatorKey);
+    if (!room) return { ok: false, message: REASONS.room_unknown };
+
+    const requestedAt = room.row.check_requested_at ? Date.parse(room.row.check_requested_at) : null;
+    if (requestedAt === null || !Number.isFinite(requestedAt) || now - requestedAt > CHECK_TTL_MS) {
+      const { error } = await supabase.rpc("live_request_check", { p_market: inp.market, p_room_id: inp.roomId });
+      if (error) return { ok: false, message: "Prüfung konnte nicht angefordert werden." };
+      revalidatePath("/portal/admin/scouting/live");
+      return {
+        ok: false,
+        message:
+          "Frische Prüfung angefordert. Übernehmen klappt, sobald LIVE-Status und Einladbarkeit danach neu gemeldet sind.",
+      };
+    }
+    try {
+      validateTake(
+        { ...selectInput(data, inp.market, now), roomTTL: TAKE_ROOM_TTL_MS, checkTTL: CHECK_TTL_MS },
+        { id: inp.creatorKey, market: inp.market, room: inp.roomId, start: room.start },
+        requestedAt,
+      );
+    } catch (e) {
+      if (e instanceof TakeError) {
+        return {
+          ok: false,
+          message:
+            e.reason === "not_fresh"
+              ? `Noch keine frische LIVE- und Einladbarkeitsprüfung nach der Anforderung um ${hhmm(requestedAt)} Uhr.`
+              : REASONS.bad_request,
+        };
+      }
+      throw e;
+    }
+  }
+
+  const { data: res, error } = await supabase.rpc("live_decide", {
+    p_creator_key: inp.creatorKey,
+    p_market: inp.market,
+    p_room_id: inp.roomId,
+    p_action: inp.action,
+    p_expected_version: inp.expectedVersion,
+  });
+  if (error) {
+    return { ok: false, message: isMissingRelation(error) ? "Noch nicht verbunden." : "Speichern fehlgeschlagen." };
+  }
+  const out = (res ?? {}) as { ok?: boolean; reason?: string; state?: string };
+  revalidatePath("/portal/admin/scouting/live");
+  if (!out.ok) return { ok: false, message: REASONS[out.reason ?? ""] ?? "Abgelehnt." };
+  const done =
+    out.state === "green" ? "Übernommen (interne Reservierung, keine Nachricht)." : out.state === "red" ? "Aussortiert." : "Rückgängig gemacht.";
+  return { ok: true, message: done };
+}

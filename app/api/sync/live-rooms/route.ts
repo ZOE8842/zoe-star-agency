@@ -1,0 +1,183 @@
+// POST /api/sync/live-rooms
+// Push-Senke fuer den LIVE-Raster-Dienst auf dem Haupt-PC (live_raster_sync.py).
+// Auth: Authorization: Bearer <LIVE_SYNC_BEARER>, solange nicht gesetzt
+//       <BACKSTAGE_SYNC_BEARER> (fail-closed, 503 wenn beides fehlt).
+// Body: { rooms?, metrics?, events?, checks?, health? } (zod, max 1 MB).
+//       Unbekannte Felder werden verworfen (z. B. Stream-URLs aus Raumdaten).
+// Idempotent: gleiche Lieferung zweimal aendert nichts (Migration 0068).
+// Antwort: geschriebene Zeilen, Alarme, offene Pruef-Anforderungen.
+
+import { NextRequest, NextResponse } from "next/server";
+import * as Sentry from "@sentry/nextjs";
+import { z } from "zod";
+import { checkLiveSyncAuth } from "@/lib/security/sync-auth";
+import { LiveMigrationMissing, syncLiveRooms } from "@/lib/sync/live-rooms";
+import { normalizeLiveHandle } from "@/lib/live/view";
+
+export const runtime = "nodejs";
+export const dynamic = "force-dynamic";
+
+const MAX_BODY_BYTES = 1_000_000;
+const MAX_FUTURE_MS = 2 * 60_000; // Uhrabweichung des Haupt-PCs
+
+const market = z.enum(["DE", "FR"]);
+const roomId = z.string().regex(/^[0-9]{1,32}$/);
+const handle = z
+  .string()
+  .max(80)
+  .transform((s) => normalizeLiveHandle(s))
+  .pipe(z.string().regex(/^[a-z0-9._]{1,64}$/));
+const creatorId = z.string().regex(/^[A-Za-z0-9_.-]{1,128}$/);
+const time = z
+  .string()
+  .max(40)
+  .refine((s) => /^\d{4}-\d{2}-\d{2}T/.test(s) && Number.isFinite(Date.parse(s)), "ISO time required")
+  .refine((s) => Date.parse(s) <= Date.now() + MAX_FUTURE_MS, "time in the future");
+const count = z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER);
+const optCount = count.nullable().optional();
+const source = z.enum(["scout_feed", "room_ws", "backstage", "test"]);
+
+const RoomSchema = z.object({
+  market,
+  room_id: roomId,
+  handle,
+  creator_id: creatorId.nullable().optional(),
+  started_at: time.nullable().optional(),
+  status: z.enum(["live", "ended", "unknown", "error"]),
+  status_at: time,
+  in_master: z.boolean().optional(),
+  viewers_now: optCount,
+  viewers_total: optCount,
+  likes_total: optCount,
+  diamonds_session: optCount,
+  gifters_count: optCount,
+  followers_new: optCount,
+  comments_count: optCount,
+  follower_count: optCount,
+  guest_count: optCount,
+  observed_since: time.nullable().optional(),
+  measured_at: time.nullable().optional(),
+  source,
+  labels: z.array(z.string().regex(/^[\p{L}\p{N} *._-]{1,40}$/u)).max(10).optional(),
+});
+
+const MetricSchema = z.object({
+  market,
+  room_id: roomId,
+  measured_at: time,
+  source,
+  viewers_now: optCount,
+  viewers_total: optCount,
+  likes_total: optCount,
+  diamonds_session: optCount,
+  gifters_count: optCount,
+  followers_new: optCount,
+});
+
+const EventSchema = z.object({
+  market,
+  room_id: roomId,
+  event_id: z.string().regex(/^[A-Za-z0-9:_.-]{3,200}$/),
+  kind: z.enum(["gift", "visit", "agency_hint"]),
+  occurred_at: time,
+  recipient_role: z.enum(["host", "guest", "unknown"]).default("unknown"),
+  gift_name: z.string().regex(/^[\p{L}\p{N} '._-]{1,64}$/u).nullable().optional(),
+  gift_count: z.number().int().positive().max(1_000_000).nullable().optional(),
+  diamonds: z.number().int().nonnegative().max(100_000_000).nullable().optional(),
+  final: z.boolean(),
+  realtime: z.boolean(),
+  // gehashte oder intern markierte Supporter-ID, nie ein Klarname
+  supporter_ref: z.string().regex(/^[a-z0-9:_-]{4,80}$/).nullable().optional(),
+  supporter_marked: z.boolean().default(false),
+});
+
+const CheckSchema = z.object({
+  market,
+  handle,
+  creator_id: creatorId.nullable().optional(),
+  room_id: roomId.nullable().optional(),
+  result: z.enum(["eligible", "not_eligible", "unknown", "error"]),
+  checked_at: time,
+  source: z.string().regex(/^[a-z0-9_]{2,40}$/),
+  reason: z.string().max(200).nullable().optional(),
+});
+
+const HealthSchema = z.object({
+  service: z.string().regex(/^[a-z0-9_]{2,40}$/),
+  market: z.enum(["DE", "FR", "ALL"]),
+  state: z.enum(["ok", "degraded", "blocked", "error", "unknown"]),
+  last_success_at: time.nullable().optional(),
+  last_error_at: time.nullable().optional(),
+  last_error_kind: z.string().regex(/^[a-z0-9_]{1,40}$/).nullable().optional(),
+  rooms_seen: optCount,
+  coverage_note: z.string().max(300).nullable().optional(),
+  reported_at: time,
+});
+
+// Eigenes Team laut Backstage-Uebersicht (overview_latest.json, live_now).
+// Handles werden serverseitig normalisiert, ungueltige Eintraege verworfen.
+const TeamSchema = z.object({
+  market,
+  scraped_at: time,
+  live_count: optCount,
+  live_total: optCount,
+  live_now: z
+    .array(z.object({ handle: z.string().max(80), diamonds: optCount }))
+    .max(300),
+});
+
+const BodySchema = z
+  .object({
+    rooms: z.array(RoomSchema).max(500).default([]),
+    metrics: z.array(MetricSchema).max(2000).default([]),
+    events: z.array(EventSchema).max(2000).default([]),
+    checks: z.array(CheckSchema).max(500).default([]),
+    health: z.array(HealthSchema).max(20).default([]),
+    team: z.array(TeamSchema).max(2).default([]),
+  })
+  .refine(
+    (b) =>
+      b.rooms.length + b.metrics.length + b.events.length + b.checks.length + b.health.length + b.team.length > 0,
+    "empty payload",
+  );
+
+export async function POST(request: NextRequest) {
+  const authResp = checkLiveSyncAuth(request);
+  if (authResp) return authResp;
+
+  const contentLength = Number(request.headers.get("content-length") ?? 0);
+  if (contentLength > MAX_BODY_BYTES) {
+    return NextResponse.json({ error: `body too large (max ${MAX_BODY_BYTES} bytes)` }, { status: 413 });
+  }
+
+  let raw: unknown;
+  try {
+    const text = await request.text();
+    if (text.length > MAX_BODY_BYTES) {
+      return NextResponse.json({ error: `body too large (max ${MAX_BODY_BYTES} bytes)` }, { status: 413 });
+    }
+    raw = JSON.parse(text);
+  } catch {
+    return NextResponse.json({ error: "invalid JSON body" }, { status: 400 });
+  }
+
+  const parsed = BodySchema.safeParse(raw);
+  if (!parsed.success) {
+    return NextResponse.json(
+      { error: "invalid body schema", issues: parsed.error.issues.slice(0, 20).map((i) => ({ path: i.path, message: i.message })) },
+      { status: 400 },
+    );
+  }
+
+  try {
+    const result = await syncLiveRooms(parsed.data);
+    return NextResponse.json(result, { headers: { "Cache-Control": "no-store" } });
+  } catch (e) {
+    if (e instanceof LiveMigrationMissing) {
+      return NextResponse.json({ error: "not_connected: migration 0068 missing" }, { status: 503 });
+    }
+    Sentry.captureException(e);
+    console.error("[sync/live-rooms] crash:", e instanceof Error ? e.message : "unknown error");
+    return NextResponse.json({ error: "sync failed" }, { status: 500 });
+  }
+}

@@ -15,12 +15,28 @@ import { NextRequest, NextResponse } from "next/server";
 import { timingSafeEqual } from "node:crypto";
 
 export function checkSyncAuth(request: NextRequest): NextResponse | null {
-  const secret = process.env.BACKSTAGE_SYNC_BEARER;
+  return checkBearerSecret(request, process.env.BACKSTAGE_SYNC_BEARER, "BACKSTAGE_SYNC_BEARER");
+}
+
+// LIVE-Raster (POST /api/sync/live-rooms): eigener Schluessel LIVE_SYNC_BEARER,
+// solange keiner gesetzt ist, gilt BACKSTAGE_SYNC_BEARER (Entscheidung offen).
+// Ist LIVE_SYNC_BEARER gesetzt, wird der Backstage-Schluessel NICHT angenommen.
+export function checkLiveSyncAuth(request: NextRequest): NextResponse | null {
+  const own = process.env.LIVE_SYNC_BEARER;
+  if (own) return checkBearerSecret(request, own, "LIVE_SYNC_BEARER");
+  return checkBearerSecret(request, process.env.BACKSTAGE_SYNC_BEARER, "BACKSTAGE_SYNC_BEARER");
+}
+
+function checkBearerSecret(
+  request: NextRequest,
+  secret: string | undefined,
+  name: string,
+): NextResponse | null {
   const header = request.headers.get("authorization");
 
   if (!secret) {
     return NextResponse.json(
-      { error: "BACKSTAGE_SYNC_BEARER not configured on server." },
+      { error: `${name} not configured on server.` },
       { status: 503 },
     );
   }
