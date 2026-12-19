@@ -11,6 +11,8 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { buildBoard, isMissingRelation, loadLiveData, selectInput, type BoardView, type LiveData } from "@/lib/live/data";
 import { BOARD_ROOM_TTL_MS, CHECK_TTL_MS, MARKETS, select } from "@/lib/live/selection";
 import { normalizeLiveHandle, sourceLabel } from "@/lib/live/view";
+import { attributeEvents, markingsFor, supportFor, tileHint, type ZoeSupport } from "@/lib/supporter/events";
+import { supporterAlerts } from "@/lib/zoe-ui/supporter";
 import {
   computeDelta,
   formatAge,
@@ -278,21 +280,26 @@ function teamNow(info: OwnInfo, snapshots: SnapState, team: LiveData["teamBackst
   // Uebersicht. Ein Rueckfall auf die aeltere Uebersicht wuerde dort noch gelistete,
   // inzwischen beendete Lives zurueckholen. Deshalb: niemand gilt als LIVE, Zahl unklar
   // (keine bestaetigte Null).
-  if (now - at >= BOARD_ROOM_TTL_MS) {
-    return { ...info, own: info.own.map(p => ({ ...p, listed: false, diamonds: null })), liveCount: null, stale: true,
-      text: "Jetzt LIVE · Team " + market + " · Stand " + formatLocal(new Date(at).toISOString(), TZ) + " abgelaufen, LIVE unklar. Tageswerte · " + info.summary.asOf + ".",
-    };
-  }
+  // Bisherige Profile nur als Historie, niemand LIVE, Zahl unklar (keine bestaetigte Null)
+  const unclear = (why: string): OwnInfo => ({
+    ...info, own: info.own.map(p => ({ ...p, listed: false, diamonds: null })), liveCount: null, stale: true,
+    text: "Jetzt LIVE · Team " + market + " · Stand " + formatLocal(new Date(at).toISOString(), TZ) + " " + why + ", LIVE unklar. Tageswerte · " + info.summary.asOf + ".",
+  });
+  if (now - at >= BOARD_ROOM_TTL_MS) return unclear("abgelaufen");
   if (at === stamp && overview && overview.live_status !== "unknown" &&
       (overview.live_status === "confirmed_empty" || overview.live_list_complete === true ||
        (overview.live_count != null && overview.live_count !== latest.liveCount))) return info;
+  // Integration 1.4 (Codex-P2 Runde 2): Ein NEUERER, aber unbrauchbarer Team-Stand
+  // (unvollstaendig, ungueltige oder doppelte Handles) darf nicht auf die aeltere
+  // Uebersicht zurueckfallen. Bei gleichem Zeitstempel bleibt die Uebersicht gueltig.
+  const reject = () => (at > stamp ? unclear("unvollständig") : info);
   const n = latest.liveCount;
-  if (n === null || !Number.isSafeInteger(n) || n < 0 || latest.liveNow.length !== n) return info;
+  if (n === null || !Number.isSafeInteger(n) || n < 0 || latest.liveNow.length !== n) return reject();
   const seen = new Set<string>();
   const live: CandOwn[] = [];
   for (const e of latest.liveNow) {
     const handle = normalizeLiveHandle(e.handle);
-    if (!handle || seen.has(handle)) return info;
+    if (!handle || seen.has(handle)) return reject();
     seen.add(handle);
     live.push({ market, handle, listed: true, diamonds: Number.isFinite(e.diamonds) ? e.diamonds : null });
   }
@@ -391,13 +398,40 @@ export async function zoeQueryData(
     ]),
   ) as Record<ZoeMarket, Set<string>>;
 
-  // markierte Supporter je sec_uid (Anzeige wie im LIVE-Raster, nur Hash/Label)
+  // Supporter 1.4: markierte Geschenke je sec_uid. Zugeordnet wird nur ein
+  // Geschenk an den Host eines Raums mit stabiler ID. Gast/unbekannt nie dem
+  // Host zurechnen, Anwesenheit getrennt (lib/supporter/events.ts).
   const watch = new Map<string, string>();
+  const support = new Map<string, ZoeSupport>();
   const board = data.connected && !data.problem ? buildBoard(data, now) : null;
-  if (board) {
-    for (const c of board.scout) {
-      const h = c.hints.find((x) => x.role !== "visit");
-      if (c.marked > 0 && h && !c.identityOpen) watch.set(c.creatorKey, h.supporter);
+  const supportOk = !!board;
+  const att = supportOk
+    ? attributeEvents(
+        data.events,
+        data.rooms.map((r) => ({
+          market: r.market,
+          room: r.room,
+          creatorId: r.row.creator_id,
+          handle: r.row.handle,
+          start: r.row.started_at !== null ? r.start : null,
+        })),
+        now,
+      )
+    : null;
+  if (att) {
+    const roomsById = new Map<string, string[]>();
+    for (const r of data.rooms) {
+      if (r.market !== req.market || !r.row.creator_id) continue;
+      const list = roomsById.get(r.row.creator_id) ?? [];
+      list.push(r.room);
+      roomsById.set(r.row.creator_id, list);
+    }
+    for (const [id, rooms] of roomsById) {
+      const s = supportFor(id, req.market, att, rooms, now);
+      if (s.giftTotal === 0 && s.visitTotal === 0 && !s.unassigned.guest && !s.unassigned.unknown && !s.unassigned.hostWithoutId) continue;
+      support.set(id, s);
+      const hint = tileHint(s);
+      if (hint) watch.set(id, hint);
     }
   }
 
@@ -418,6 +452,7 @@ export async function zoeQueryData(
     hidden: hides.ids,
     hiddenInfo: hides.info,
     watch,
+    support,
     own: own.own,
     ownStale: { DE: req.market === "DE" ? own.stale : true, FR: req.market === "FR" ? own.stale : true },
     roomTTL: BOARD_ROOM_TTL_MS,
@@ -460,6 +495,10 @@ export async function zoeQueryData(
       counts: countsFor(all, req.market, own.liveCount),
       summary,
       notice,
+      markings: att ? markingsFor(att, req.market) : [],
+      // Glocke: nur bestaetigte, live empfangene Host-Geschenke in geprueft freien Raeumen ab Scharfschaltung
+      alerts: board ? supporterAlerts(data, select(selectInput(data, req.market, now)).scout, req.market, now) : null,
+      supportState: supportOk ? "ok" : "missing",
     },
   };
 }
