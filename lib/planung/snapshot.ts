@@ -47,11 +47,13 @@ export type SnapshotState =
 
 // Snapshot nur aus Datei (ohne Portal-Zeiten); für Serveraktionen.
 export async function readSnapshotFile(): Promise<SnapshotState> {
+  // lokal: Dateipfad; Vercel-Vorschau: Inhalt als Base64 in ZOE_PLANUNG_SNAPSHOT_B64 (nur Preview-Umgebung)
   const file = process.env.ZOE_PLANUNG_SNAPSHOT;
-  if (!file) return { kind: "not_connected", message: "Datenstand nicht verbunden (ZOE_PLANUNG_SNAPSHOT fehlt)." };
+  const b64 = process.env.ZOE_PLANUNG_SNAPSHOT_B64;
+  if (!file && !b64) return { kind: "not_connected", message: "Datenstand nicht verbunden (ZOE_PLANUNG_SNAPSHOT fehlt)." };
   let raw: unknown;
   try {
-    raw = JSON.parse(await readFile(file, "utf8"));
+    raw = JSON.parse(file ? await readFile(file, "utf8") : Buffer.from(b64!, "base64").toString("utf8"));
   } catch {
     return { kind: "failed", message: "Datenstand konnte nicht gelesen werden." };
   }
@@ -75,9 +77,7 @@ export async function readSnapshotFile(): Promise<SnapshotState> {
 }
 
 // Portal-Wunschzeiten der Planungswoche als Vorbelegung (je Person und Tag die erste Zeit).
-export async function loadSnapshot(sb: SupabaseClient): Promise<SnapshotState> {
-  const base = await readSnapshotFile();
-  if (base.kind !== "ok") return base;
+async function withPortal(sb: SupabaseClient, base: Extract<SnapshotState, { kind: "ok" }>): Promise<SnapshotState> {
   const data = base.data;
   const start = pushWeek(data.today);
   const monday = addDays(start, -2);
@@ -115,4 +115,60 @@ export async function loadSnapshot(sb: SupabaseClient): Promise<SnapshotState> {
   } catch {
     return { ...base, portalNote: "Portal-Wunschzeiten nicht erreichbar." };
   }
+}
+
+// Monatswerte DE nur lesend aus den vorhandenen Tabellen (Entscheidung Nesip 19.12.):
+//   creator_monthly_metrics (handle + Monat): gültige Tage, LIVE-Minuten, Diamanten
+//   creator_revenue_metrics (handle + Monat): total_revenue_usd = Backstage-Zuordnung je Creator
+// Schlüssel ist tiktok_handle_normalized (Migration 0046). Keine Hochrechnung, fehlend bleibt null.
+const num = (v: unknown): number | null => (v === null || v === undefined || v === "" || !Number.isFinite(Number(v)) ? null : Number(v));
+
+async function withMonthly(sb: SupabaseClient, base: Extract<SnapshotState, { kind: "ok" }>): Promise<Extract<SnapshotState, { kind: "ok" }>> {
+  const data = base.data;
+  const month = data.today.slice(0, 8) + "01";
+  const handles = data.people.filter((p) => p.market === "DE").map((p) => p.handle.toLowerCase());
+  if (!handles.length) return base;
+  try {
+    const [m, r] = await Promise.all([
+      sb.from("creator_monthly_metrics")
+        .select("tiktok_handle_normalized, valid_live_days, live_minutes_total, diamonds_month, synced_at")
+        .eq("month", month).in("tiktok_handle_normalized", handles).limit(1000),
+      sb.from("creator_revenue_metrics")
+        .select("tiktok_handle_normalized, total_revenue_usd, synced_at")
+        .eq("period_month", month).in("tiktok_handle_normalized", handles).limit(1000),
+    ]);
+    const mm = new Map((m.error ? [] : m.data ?? []).map((x) => [String(x.tiktok_handle_normalized), x]));
+    const rr = new Map((r.error ? [] : r.data ?? []).map((x) => [String(x.tiktok_handle_normalized), x]));
+    const stamps: string[] = [];
+    for (const p of data.people) {
+      if (p.market !== "DE") continue;
+      const h = p.handle.toLowerCase();
+      const a = mm.get(h), b = rr.get(h);
+      if (a) {
+        p.days = num(a.valid_live_days);
+        p.minutes = num(a.live_minutes_total);
+        p.diamonds = num(a.diamonds_month);
+        if (a.synced_at) stamps.push(String(a.synced_at));
+      }
+      if (b) {
+        p.agency = num(b.total_revenue_usd);
+        if (b.synced_at) stamps.push(String(b.synced_at));
+      }
+    }
+    const last = stamps.sort().pop();
+    const note = m.error || r.error
+      ? "Monatswerte nicht vollständig lesbar"
+      : `Monatswerte ${mm.size}/${handles.length} Creator` + (last ? `, Stand ${new Date(last).toLocaleString("de-DE", { timeZone: "Europe/Berlin", dateStyle: "short", timeStyle: "short" })}` : "");
+    data.asOf = data.asOf + " · " + note;
+    return { ...base, data };
+  } catch {
+    data.asOf = data.asOf + " · Monatswerte nicht erreichbar";
+    return { ...base, data };
+  }
+}
+
+export async function loadSnapshot(sb: SupabaseClient): Promise<SnapshotState> {
+  const base = await readSnapshotFile();
+  if (base.kind !== "ok") return base;
+  return withPortal(sb, await withMonthly(sb, base));
 }

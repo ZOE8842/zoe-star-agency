@@ -154,3 +154,11 @@ test('Codex P2: Konflikt-IDs, Kalenderdatum, Texte nur für die aktuelle Woche',
   const snap = read('lib/planung/snapshot.ts')
   assert.match(snap, /PortalSlots\.safeParse/)
 })
+
+test('Monatswerte nur lesend aus creator_monthly_metrics und creator_revenue_metrics', () => {
+  const snap = read('lib/planung/snapshot.ts')
+  assert.match(snap, /from\("creator_monthly_metrics"\)/)
+  assert.match(snap, /from\("creator_revenue_metrics"\)/)
+  assert.match(snap, /tiktok_handle_normalized/)
+  assert.doesNotMatch(snap, /\.(insert|update|upsert|delete)\(/)
+})
