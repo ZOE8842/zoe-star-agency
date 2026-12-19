@@ -87,7 +87,7 @@ test('05+06 in isolierter Datenbank: Wochenliste -> Link -> Antwort -> Yang -> V
 
 test('Admin-Aktionen: Zugriff vor Daten, kein Versand, Links nicht gespeichert', () => {
   const a = read('app/portal/admin/planung/push-actions.ts')
-  assert.match(a, /async function guard\(\) \{\n  const \{ supabase \} = await requireAdmin\(\);\n  if \(!\(await hasLiveAccess\(supabase\)\)\) return null;/)
+  assert.match(a, /async function guard\(\) \{\r?\n  const \{ supabase \} = await requireAdmin\(\);\r?\n  if \(!\(await hasLiveAccess\(supabase\)\)\) return null;/)
   for (const fn of ['syncWeekRosterAction', 'createLinksAction', 'revokeLinkAction', 'yangExportAction', 'markSentAction']) {
     const body = a.slice(a.indexOf('export async function ' + fn))
     assert.ok(body.indexOf('await guard()') < body.indexOf('rpc(') || body.indexOf('rpc(') === -1, fn)
