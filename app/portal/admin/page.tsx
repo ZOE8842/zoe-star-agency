@@ -383,6 +383,16 @@ export default async function AdminPage() {
       />
 
       <main className="container-luxe py-12 md:py-20">
+        {/* Einstieg in die mobile Tagesansicht DE/FR (Backstage-Uebersicht) */}
+        {isAdmin && (
+          <Link
+            href="/portal/admin/heute"
+            className="mb-8 flex items-center justify-between rounded-xl border border-champagne/30 px-4 py-3 text-sm text-champagne hover:border-champagne/60"
+          >
+            <span>Heute · DE / FR · Backstage-Stand</span>
+            <span aria-hidden>→</span>
+          </Link>
+        )}
         {/* ═══ V2-A · TOP-BLOCK · HEUTE WICHTIG + NETWORK OVERVIEW ═══ */}
         {isAdmin && topBlockRows.length > 0 && (() => {
           // ──────────────────────────────────────────────────────────
