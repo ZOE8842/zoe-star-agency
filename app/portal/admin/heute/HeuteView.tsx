@@ -260,10 +260,13 @@ function RegionView({ region, rows, nowMs }: { region: Region; rows: Row[]; nowM
       {/* Tagesdiamanten */}
       <section className="mt-3 rounded-2xl border border-champagne/25 bg-ink-100/70 p-4" aria-label="Tagesdiamanten">
         <p className="text-xs text-cream/70">Tagesdiamanten · heute bis {measuredTime}</p>
-        <p className="mt-1 font-sans text-[2.6rem] font-semibold leading-none tabular-nums text-champagne">
+        {/* Groesse an die Bildschirmbreite gekoppelt (max. 2,6rem), damit auch
+            Millionenwerte bei vergroesserter Schrift auf 375 px passen.
+            "rund" steht dafuer klein ueber der Zahl statt daneben. */}
+        <p className="mt-1 break-words font-sans text-[min(2.6rem,11.5vw)] font-semibold leading-none tabular-nums text-champagne">
           {dia.current.status === "ok" && dia.current.value !== null ? (
             <>
-              {dia.current.step > 1 ? <span className="mr-1 align-middle text-base font-normal text-cream/60">rund</span> : null}
+              {dia.current.step > 1 ? <span className="mb-1 block text-sm font-normal text-cream/60">rund</span> : null}
               {formatInt(dia.current.value)}
             </>
           ) : (
@@ -332,31 +335,30 @@ function RegionView({ region, rows, nowMs }: { region: Region; rows: Row[]; nowM
         <summary className="min-h-[40px] cursor-pointer list-none py-2 text-sm font-semibold text-champagne">
           Vergleich heute · letzte Stunde · Vortag
         </summary>
-        <div className="-mx-1 overflow-x-auto pb-2">
-          <table className="w-full text-left text-xs tabular-nums">
-            <thead className="text-cream/55">
-              <tr>
-                <th className="px-1 py-1 font-normal">Kennzahl</th>
-                <th className="px-1 py-1 font-normal">Heute</th>
-                <th className="px-1 py-1 font-normal">
-                  {prevRow ? formatLocal(prevRow.scraped_at, DISPLAY_TZ, false) : "Vor 1 Std."}
-                </th>
-                <th className="px-1 py-1 font-normal">Vortag gesamt</th>
-              </tr>
-            </thead>
-            <tbody>
-              {METRIC_KEYS.map((k) => (
-                <tr key={k} className="border-t border-cream/10">
-                  <td className="px-1 py-1.5 text-cream/75">{METRIC_LABEL[k]}</td>
-                  <td className="px-1 py-1.5">{formatValue(k, metrics[k].current)}</td>
-                  <td className="px-1 py-1.5 text-cream/70">
-                    {prevMetrics && delta.ok ? formatValue(k, prevMetrics[k].current) : "–"}
-                  </td>
-                  <td className="px-1 py-1.5 text-cream/70">{formatValue(k, metrics[k].yesterday)}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+        {/* Je Kennzahl eine Zeile mit drei gleich breiten Spalten. Keine
+            4-spaltige Tabelle: die passte bei 375 px und groesserer Schrift
+            nicht in die Breite. "rund" steht klein ueber der Zahl. */}
+        <div className="pb-2">
+          <div className="grid grid-cols-3 gap-x-2 text-[11px] text-cream/55">
+            <span>Heute</span>
+            <span>{prevRow ? formatLocal(prevRow.scraped_at, DISPLAY_TZ, false) : "Vor 1 Std."}</span>
+            <span>Vortag gesamt</span>
+          </div>
+          <ul>
+            {METRIC_KEYS.map((k) => (
+              <li key={k} className="border-t border-cream/10 py-1.5">
+                <p className="text-[11px] text-cream/75">{METRIC_LABEL[k]}</p>
+                <div className="grid grid-cols-3 gap-x-2 text-xs tabular-nums">
+                  <CompareCell text={formatValue(k, metrics[k].current)} />
+                  <CompareCell
+                    muted
+                    text={prevMetrics && delta.ok ? formatValue(k, prevMetrics[k].current) : "–"}
+                  />
+                  <CompareCell muted text={formatValue(k, metrics[k].yesterday)} />
+                </div>
+              </li>
+            ))}
+          </ul>
           <p className="mt-2 text-[11px] text-cream/50">
             Quoten in Prozent, Differenzen in Prozentpunkten (Pp.). „Vortag gesamt“ ist der ganze Vortag, nicht der
             Stand zur gleichen Uhrzeit. Ein Stundenvergleich gilt nur innerhalb desselben Backstage-Tages.
@@ -430,24 +432,35 @@ function RegionView({ region, rows, nowMs }: { region: Region; rows: Row[]; nowM
   );
 }
 
+function CompareCell({ text, muted = false }: { text: string; muted?: boolean }) {
+  const approx = text.startsWith("rund ");
+  return (
+    <span className={`min-w-0 break-words leading-tight ${muted ? "text-cream/70" : ""}`}>
+      {approx ? <span className="block text-[10px] text-cream/50">rund</span> : null}
+      {approx ? text.slice(5) : text}
+    </span>
+  );
+}
+
 function LiveRow({ rank, entry }: { rank: number; entry: LiveEntry }) {
   const handle = entry.username.replace(/^@/, "");
   return (
     <li className="flex items-center gap-3 rounded-lg bg-ink-200/60 px-3 py-2">
       <span className="w-5 shrink-0 text-center text-sm font-semibold text-champagne tabular-nums">{rank}</span>
+      {/* Lange Handles umbrechen statt abschneiden (iPhone-Abnahme: lange Namen) */}
       <a
         href={`https://www.tiktok.com/@${encodeURIComponent(handle)}/live`}
         target="_blank"
         rel="noopener noreferrer"
-        className="min-w-0 flex-1 truncate text-sm"
+        className="min-w-0 flex-1 break-all text-sm leading-snug"
       >
         @{handle}
       </a>
-      <span className="shrink-0 text-sm font-semibold tabular-nums">
+      <span className="flex shrink-0 flex-col items-end text-sm font-semibold leading-tight tabular-nums">
         {entry.diamonds !== null ? (
           <>
             {parseLiveDiamonds(entry.diamonds_raw).step > 1 ? (
-              <span className="mr-1 text-[10px] font-normal text-cream/55">rund</span>
+              <span className="text-[10px] font-normal text-cream/55">rund</span>
             ) : null}
             {formatInt(entry.diamonds)}
           </>
