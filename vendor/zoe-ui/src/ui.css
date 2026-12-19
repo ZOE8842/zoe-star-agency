@@ -23,3 +23,29 @@ dialog{position:fixed;inset:0 0 0 auto;margin:0;padding:24px;width:min(100%,440p
 @media(max-width:390px){.brand.logo span{display:none}}
 /* ZOE-Patch P6: veralteter Stand */
 #stale{margin:12px var(--pad) 0;padding:10px 14px;border-radius:12px;background:#ffe8ef;color:#a3122f;font-size:13px;font-weight:bold;line-height:1.5;overflow-wrap:anywhere}#stale:empty{display:none}.stale .live{background:#7b7f90}.stale .pill{background:#eceef3;color:#5b5f70}
+/* Pro Wrapper, im Shadow DOM am inneren Wurzelelement einbinden. */
+[data-zoe-theme]{--bg:#f6f7fa;--surface:#fff;--ink:#151619;--sub:#565b68;--line:#d8dce4;--hot:#b9233e;--positive:#087257;color:var(--ink);background:var(--bg);color-scheme:light}
+[data-zoe-market="DE"]{--accent:#875608;--fill:#f1c35b;--onfill:#231909;--tint:#fff6df;--detail:#a96906}
+[data-zoe-market="FR"]{--accent:#184fc0;--fill:#154abf;--onfill:#fff;--tint:#eef4ff;--detail:#c6273d}
+[data-zoe-theme="black"]{--bg:#090a0d;--surface:#15161b;--ink:#f7f8fb;--sub:#babfcb;--line:#363943;--hot:#ff8195;--positive:#58dbb8;color-scheme:dark}
+[data-zoe-theme="black"][data-zoe-market="DE"]{--accent:#ffd479;--tint:#302718;--detail:#eeb851}
+[data-zoe-theme="black"][data-zoe-market="FR"]{--accent:#91b9ff;--fill:#8fb7ff;--onfill:#0a1a39;--tint:#152743;--detail:#ff7788}
+[data-zoe-theme] .zoe-brand{object-fit:contain;display:block;width:60px;height:60px;background:#000;flex:none;filter:none;opacity:1;mix-blend-mode:normal}
+[data-zoe-theme] :focus-visible{outline:3px solid var(--accent);outline-offset:3px}
+/* ZOE-Patch P7 · Länderfarben und manuell umschaltbare Oberflächen. */
+.shell{--dim:var(--sub);--bd:var(--line);--lav:var(--tint)}
+.shell :is(aside,header,nav,.filter,.search,.sort,.square,.grid article,.rows,.kpis,.empty,dialog,.foot,.market .on,.switch .on){background:var(--surface);color:var(--ink)}
+.shell :is(.brand strong,.crumb strong,.search input){color:var(--ink)}
+.shell :is(.brand small,aside>small,.navitem,nav button,.market button:not(.on),.switch button:not(.on),.info,.blocked){color:var(--sub)}
+.shell :is(.market,.switch,.num,.avatar){background:var(--bg);color:var(--ink)}
+.shell :is(.navitem.on,nav .on,.on .num,#notice,.filter.chosen){background:var(--tint);color:var(--accent)}
+.shell .primary{color:var(--onfill);background:var(--fill)}
+.shell .green{color:var(--positive)}
+.shell .hero{background:linear-gradient(120deg,#241a0d,#6d480e)}
+.shell[data-zoe-market=FR] .hero{background:linear-gradient(120deg,#0b1c42,#174798);border-bottom:3px solid var(--detail)}
+.shell .hero span:last-child{color:#fff}
+.shell .brand.logo img{object-fit:contain;filter:none;border-radius:4px}
+.shell .right{gap:6px}
+.shell .palette{min-width:36px;min-height:40px;font-size:21px}
+@media (hover:hover){.shell :is(.line,.navitem,.row,.square,.bell,.info):hover{background:var(--tint);color:var(--accent)}}
+@media(max-width:420px){.shell header{padding:0 10px}.shell header .brand.logo span{display:none}.shell .right{gap:3px}.shell .market button{padding-inline:7px}}
