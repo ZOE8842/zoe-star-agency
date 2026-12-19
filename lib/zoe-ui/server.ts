@@ -34,6 +34,7 @@ import {
   type ZoeResponse,
   type ZoeSummary,
 } from "./model";
+import { buildDashboard, type DashBoard } from "./dashboard";
 
 const TZ = "Europe/Berlin";
 const OWN_HISTORY_DAYS = 7;
@@ -49,17 +50,25 @@ interface SnapRow {
   live_list_complete: boolean | null;
   live_count: number | null;
   live_now: unknown;
+  live_total: number | null;
   diamonds_current_raw: string | null;
   diamonds_yesterday_raw: string | null;
   active_creators_current_raw: string | null;
+  active_creators_yesterday_raw: string | null;
+  valid_active_creators_current_raw: string | null;
+  new_creators_current_raw: string | null;
   go_live_rate_current_raw: string | null;
   valid_go_live_rate_current_raw: string | null;
+  // ZOE 1.4: Monatsabruf (chart.backstage = Ist-Bonus, Toepfe, Backstage-Prognose)
+  chart: unknown;
+  chart_month: string | null;
 }
 
 const SNAP_COLUMNS =
-  "scraped_at,logical_today_start,live_status,live_list_complete,live_count,live_now," +
-  "diamonds_current_raw,diamonds_yesterday_raw,active_creators_current_raw," +
-  "go_live_rate_current_raw,valid_go_live_rate_current_raw";
+  "scraped_at,logical_today_start,live_status,live_list_complete,live_count,live_total,live_now," +
+  "diamonds_current_raw,diamonds_yesterday_raw,active_creators_current_raw,active_creators_yesterday_raw," +
+  "valid_active_creators_current_raw,new_creators_current_raw," +
+  "go_live_rate_current_raw,valid_go_live_rate_current_raw,chart,chart_month";
 
 type SnapState = { kind: "ok"; rows: SnapRow[] } | { kind: "empty" } | { kind: "missing" } | { kind: "failed" };
 
@@ -141,10 +150,46 @@ function ownInfo(state: SnapState, market: ZoeMarket, now: number): OwnInfo {
     for (const e of liveList(r.live_now)) own.push({ handle: e.handle, market, listed: false, diamonds: null });
   }
   const cur = lite(latest);
-  const prev = pickPreviousHour(cur, older.slice(0, 6).map(lite));
+  // ZOE 1.4 (aus CODE_01 uebernommen): Vergleichsstand nach Zeit statt nach Anzahl waehlen.
+  // Bei haeufigen Importen liegen mehr als sechs Zeilen in einer Stunde. Nur derselbe
+  // Backstage-Tag, hoechstens 100 Minuten zurueck.
+  const curAt = Date.parse(latest.scraped_at);
+  const candidates = older.filter((r) => {
+    const t = Date.parse(r.scraped_at);
+    return r.logical_today_start === latest.logical_today_start && Number.isFinite(t) && t < curAt && t >= curAt - 100 * 60_000;
+  });
+  const prev = pickPreviousHour(cur, candidates.map(lite));
+  const prevRow = prev ? candidates.find((r) => r.scraped_at === prev.scraped_at) ?? null : null;
+  const prevActive = prevRow ? parseCount(prevRow.active_creators_current_raw) : null;
+  const curActive = parseCount(latest.active_creators_current_raw);
   const delta = computeDelta(cur, prev);
   const rounded = cur.diamonds.status === "ok" && cur.diamonds.step > 1;
   const num = (p: { status: string; value: number | null }) => (p.status === "ok" ? p.value : null);
+  // ZOE 1.4: Dashboard Tag/Monat mit Kennzeichnung je Zahl
+  const board: DashBoard = buildDashboard(
+    market,
+    { ...latest, live_listed: listed.length },
+    {
+      diamonds: cur.diamonds,
+      diamondsYesterday: parseCardNumber(latest.diamonds_yesterday_raw),
+      active: parseCount(latest.active_creators_current_raw),
+      activeYesterday: parseCount(latest.active_creators_yesterday_raw),
+      validActive: parseCount(latest.valid_active_creators_current_raw),
+      newCreators: parseCount(latest.new_creators_current_raw),
+      goLive: parsePercent(latest.go_live_rate_current_raw),
+      validGoLive: parsePercent(latest.valid_go_live_rate_current_raw),
+    },
+    {
+      ...delta,
+      previousStep: prev ? prev.diamonds.step : undefined,
+      activeDelta:
+        delta.ok && prevActive?.status === "ok" && curActive.status === "ok" && prevActive.value !== null && curActive.value !== null
+          ? curActive.value - prevActive.value
+          : null,
+    },
+    now,
+  );
+  const metric = (list: { key: string; value: number | null }[], key: string) => list.find((m) => m.key === key)?.value ?? null;
 
   const parts = [
     `Backstage ${market}: Stand ${formatLocal(latest.scraped_at, TZ)} (${fresh.text})`,
@@ -154,7 +199,8 @@ function ownInfo(state: SnapState, market: ZoeMarket, now: number): OwnInfo {
       : null,
     latest.live_status === "unknown" ? "LIVE-Liste nicht lesbar" : null,
     rounded ? "Tagesdiamanten laut Karte gerundet" : null,
-    "Monat, Bonus und Prognose: keine freigegebene Quelle",
+    board.month.valid ? null : `Monat: ${board.month.reason}`,
+    board.day.valid ? null : `Tag: ${board.day.reason}`,
   ].filter(Boolean);
 
   return {
@@ -164,14 +210,16 @@ function ownInfo(state: SnapState, market: ZoeMarket, now: number): OwnInfo {
     liveCount: fresh.stale || latest.live_status === "unknown" ? null : latest.live_status === "confirmed_empty" ? 0 : latest.live_count,
     summary: {
       asOf: `${formatLocal(latest.scraped_at, TZ)}${fresh.stale ? " · veraltet" : ""}`,
-      today: num(cur.diamonds),
-      yesterday: num(parseCardNumber(latest.diamonds_yesterday_raw)),
-      active: num(parseCount(latest.active_creators_current_raw)),
-      month: null,
-      growth: delta.ok ? delta.diamonds : null,
-      rate: num(parsePercent(latest.valid_go_live_rate_current_raw)),
-      bonus: null,
-      forecast: null,
+      // Tageswerte nur, wenn der Stand zum laufenden Backstage-Tag gehoert
+      today: board.day.valid ? num(cur.diamonds) : null,
+      yesterday: board.day.valid ? num(parseCardNumber(latest.diamonds_yesterday_raw)) : null,
+      active: board.day.valid ? num(parseCount(latest.active_creators_current_raw)) : null,
+      month: metric(board.month.metrics, "monthDiamonds"),
+      growth: board.day.valid && delta.ok ? delta.diamonds : null,
+      rate: board.day.valid ? num(parsePercent(latest.valid_go_live_rate_current_raw)) : null,
+      bonus: metric(board.month.bonus, "bonusIst"),
+      forecast: metric(board.month.forecast, "bonusPrognose"),
+      board,
     },
     text: parts.join(" · ") + ".",
   };
@@ -253,24 +301,35 @@ function teamNow(info: OwnInfo, snapshots: SnapState, team: LiveData["teamBackst
   };
 }
 
-const RECRUITING = new Set(["live", "master", "mine", "off"]);
+const RECRUITING = new Set(["live", "master", "mine", "off", "hidden"]);
 
 // ZOE 1.1 · persoenlich ausgeblendete Profile des angemeldeten Nutzers
 // (Tabelle live_personal_hides, Migrationsentwurf 0071, noch NICHT eingespielt).
 // Fehlt die Tabelle, gibt es keine persoenlichen Ausblendungen: ready=false.
-export type HideState = { ready: boolean; ids: Set<string> };
+export type HideState = {
+  ready: boolean;
+  ids: Set<string>;
+  info: Map<string, { handle: string; market: ZoeMarket }>;
+};
 
 export async function loadHides(sb: SupabaseClient, viewer: string): Promise<HideState> {
+  const none: HideState = { ready: false, ids: new Set(), info: new Map() };
   try {
     const { data, error } = await sb
       .from("live_personal_hides")
-      .select("creator_id")
+      .select("creator_id,market,handle")
       .eq("user_id", viewer)
       .limit(10_000);
-    if (error) return { ready: false, ids: new Set() };
-    return { ready: true, ids: new Set(((data ?? []) as { creator_id: string }[]).map((r) => r.creator_id)) };
+    if (error) return none;
+    const rows = (data ?? []) as { creator_id: string; market: ZoeMarket; handle: string | null }[];
+    return {
+      ready: true,
+      ids: new Set(rows.map((r) => r.creator_id)),
+      // Handle nur zur Anzeige in "Fuer mich ausgeblendet"
+      info: new Map(rows.map((r) => [r.creator_id, { handle: r.handle || r.creator_id.slice(0, 12), market: r.market }])),
+    };
   } catch {
-    return { ready: false, ids: new Set() };
+    return none;
   }
 }
 
@@ -297,8 +356,27 @@ export async function zoeQueryData(
   }
 
   const base = ownInfo(snaps, req.market, now);
-  const own = (req.view === "today" || req.view === "own") && data.connected && !data.problem
+  const teamed = (req.view === "today" || req.view === "own") && data.connected && !data.problem
     ? teamNow(base, snaps, data.teamBackstage, req.market, now) : base;
+  // ZOE 1.4: ersetzt die vollstaendige Team-Liste den Ueberblick, zeigt das Dashboard
+  // dieselbe Zahl (eine Quelle fuer Kachel und Liste), mit eigener Quellenangabe.
+  const own = teamed === base || !teamed.summary.board ? teamed : {
+    ...teamed,
+    summary: {
+      ...teamed.summary,
+      board: {
+        ...teamed.summary.board,
+        day: {
+          ...teamed.summary.board.day,
+          metrics: teamed.summary.board.day.metrics.map((m) =>
+            m.key === "liveNow" && teamed.liveCount !== null
+              ? { ...m, value: teamed.liveCount, raw: null, state: teamed.liveCount === 0 ? "zero" as const : "exact" as const,
+                  note: "vollständige Team-Liste", source: "Backstage Jetzt LIVE (Team, alle Seiten)" }
+              : m),
+        },
+      },
+    },
+  };
   if (!recruiting && own === base && (snaps.kind === "failed" || snaps.kind === "missing")) {
     return { ok: false, message: base.text };
   }
@@ -334,6 +412,7 @@ export async function zoeQueryData(
     })),
     viewer,
     hidden: hides.ids,
+    hiddenInfo: hides.info,
     watch,
     own: own.own,
     ownStale: { DE: req.market === "DE" ? own.stale : true, FR: req.market === "FR" ? own.stale : true },

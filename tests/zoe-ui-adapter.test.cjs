@@ -252,7 +252,18 @@ test("Gruen gehoert dem Besitzer: andere sehen 'reserviert' und koennen weder zu
 test("Versionskonflikt: anderes Geraet hat inzwischen entschieden", () => {
   assert.equal(M.planDecision("a1", { state: "red", version: 1 }, "active", 0).reason, "version_conflict");
   assert.equal(M.planDecision("a1", { state: "withdrawn", version: 2 }, "mine", 0).reason, "version_conflict");
-  assert.equal(M.planDecision("a1", null, "off", 3).reason, "version_conflict");
+  // ZOE 1.1: persoenliches Ausblenden/Einblenden haengt nicht an der globalen Version
+  assert.equal(M.planDecision("a1", null, "off", 3).action, "hide");
+  assert.equal(M.planDecision("a1", { state: "green", version: 1, by: "x" }, "active", 0, { viewer: "me", hidden: true }).action, "unhide");
+});
+
+test("ZOE 1.1: 'Fuer mich ausgeblendet' als eigene Ansicht, auch ohne aktuellen Raum", () => {
+  const hidden = new Set(["h1", "h2"]);
+  const hiddenInfo = new Map([["h2", { handle: "alt_h2", market: "DE" }]]);
+  const all = M.buildCandidates(input([room("h1")], { viewer: "me", hidden, hiddenInfo }));
+  assert.deepEqual(ids(M.queryProfiles(all, req("hidden")).items).sort(), ["h1", "h2"]);
+  assert.equal(M.countsFor(all, "DE").hidden, 2);
+  assert.equal(M.queryProfiles(all, req("master")).total, 0);
 });
 
 test("Gruen <-> Rot nie in einem Schritt; gleicher Zustand und Unsinn abgelehnt", () => {

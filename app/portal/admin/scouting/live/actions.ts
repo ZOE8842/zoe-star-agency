@@ -46,13 +46,24 @@ const hhmm = (t: number) =>
   new Date(t).toLocaleTimeString("de-DE", { timeZone: "Europe/Berlin", hour: "2-digit", minute: "2-digit" });
 
 export async function decideLive(raw: unknown): Promise<DecideResult> {
-  const { supabase } = await requireAdmin();
+  const { supabase, user } = await requireAdmin();
   if (!(await hasLiveAccess(supabase))) {
     return { ok: false, message: "Kein Zugriff: Konto ist nicht als Admin freigegeben." };
   }
   const parsed = Input.safeParse(raw);
   if (!parsed.success) return { ok: false, message: REASONS.bad_request };
   const inp = parsed.data;
+
+  // ZOE 1.1 (Codex-Gate P1): eine Reservierung (Gruen) gibt nur ihr Besitzer
+  // zurueck. Die Datenbank prueft das erst mit Migration 0071; bis dahin hier.
+  if (inp.action === "undo") {
+    const cur = await supabase.from("live_decisions").select("state,decided_by").eq("creator_id", inp.creatorKey).maybeSingle();
+    if (cur.error) return { ok: false, message: isMissingRelation(cur.error) ? "Noch nicht verbunden." : "Speichern fehlgeschlagen." };
+    const row = cur.data as { state: string; decided_by: string | null } | null;
+    if (row?.state === "green" && row.decided_by !== user.id) {
+      return { ok: false, message: "Diese Reservierung gehört jemand anderem. Nur der Besitzer kann sie zurückgeben." };
+    }
+  }
 
   if (inp.action === "green") {
     const now = Date.now();

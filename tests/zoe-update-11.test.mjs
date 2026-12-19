@@ -108,7 +108,9 @@ test('Bundles entsprechen den Quellen', () => {
   const z = (f) => read('vendor/zoe-ui/src/' + f)
   const s = (f) => read('vendor/scout-1.1/src/' + f)
   const css = (u) => u + '\n' + z('design-1.1.css') + '\n' + z('theme.css')
-  const zoe = '(()=>{\n"use strict";\n' + z('icons.js') + z('brand.js') + 'const styles=' + JSON.stringify(css(z('ui.css'))) + ';\n' + z('ui.js') + '\n})();\n'
+  // ZOE 1.4: zoe.js enthaelt zusaetzlich dashboard-1.4.css (nach design-1.1.css, vor theme.css)
+  const zoeCss = z('ui.css') + '\n' + z('design-1.1.css') + '\n' + z('dashboard-1.4.css') + '\n' + z('theme.css')
+  const zoe = '(()=>{\n"use strict";\n' + z('icons.js') + z('brand.js') + 'const styles=' + JSON.stringify(zoeCss) + ';\n' + z('ui.js') + '\n})();\n'
   const scout = '(()=>{\n"use strict";\n' + s('icons.js') + z('brand.js') + 'const styles=' + JSON.stringify(css(s('ui.css'))) + ';\n' + s('ui.js') + '\n})();\n'
   assert.equal(read('public/zoe-ui/zoe.js'), zoe)
   assert.equal(read('public/zoe-ui/scout-1.1.js'), scout)
@@ -121,6 +123,17 @@ test('Keine doppelte Leiste: ZoeSwitch nur auf klassischen Adminseiten', () => {
   // Rueckwege in den ZOE-Oberflaechen
   assert.match(read('components/zoe-ui/ZoeAdmin.tsx'), /href: ZOE_CLASSIC_ADMIN/)
   assert.match(read('components/scout/ScoutPanel.tsx'), /href: ZOE_START/)
+})
+
+test('Codex-Gate: globales Aktivieren nur mit Bestaetigung, Darstellung auch am Desktop, Besitz im alten LIVE-Raster', () => {
+  const ui = read('vendor/zoe-ui/src/ui.js')
+  assert.ok(ui.includes("btn('confirm-active'") && ui.includes("a==='confirm-active'&&p"))
+  assert.ok(!ui.includes("if(off)return btn('active'"))
+  assert.ok(ui.includes("btn('more',ic('Menu',20)+'Mehr · Darstellung','navitem')"))
+  assert.ok(read('vendor/scout-1.1/src/ui.js').includes("btn('more',ic('Menu',20)+'Mehr · Darstellung','navitem')"))
+  const live = read('app/portal/admin/scouting/live/actions.ts')
+  const own = live.indexOf('row.decided_by !== user.id'), rpc = live.indexOf('supabase.rpc("live_decide"')
+  assert.ok(own > 0 && rpc > own, 'Besitzerpruefung vor live_decide')
 })
 
 test('Rot heisst "Fuer mich ausblenden", keine globale Deaktivierung aus dem Raster', () => {
