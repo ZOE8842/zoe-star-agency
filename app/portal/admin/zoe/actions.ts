@@ -18,7 +18,7 @@ import { revalidatePath } from "next/cache";
 import { requireAdmin } from "@/lib/supabase/auth-helpers";
 import { hasLiveAccess, isMissingRelation, loadLiveData, selectInput } from "@/lib/live/data";
 import { CHECK_TTL_MS, TAKE_ROOM_TTL_MS, TakeError, validateTake } from "@/lib/live/selection";
-import { zoeQueryData, type QueryOutcome } from "@/lib/zoe-ui/server";
+import { loadHides, zoeQueryData, type QueryOutcome } from "@/lib/zoe-ui/server";
 import {
   DECIDE_MESSAGES,
   hasStableId,
@@ -44,12 +44,13 @@ const QueryInput = z.object({
 });
 
 export async function zoeQuery(raw: unknown): Promise<QueryOutcome> {
-  const { supabase } = await requireAdmin();
+  const { supabase, user } = await requireAdmin();
   if (!(await hasLiveAccess(supabase))) return { ok: false, message: NO_ACCESS };
   const parsed = QueryInput.safeParse(raw);
   if (!parsed.success) return { ok: false, message: "Ungültige Anfrage." };
   try {
-    return await zoeQueryData(supabase, parsed.data, Date.now());
+    // ZOE 1.1: Betrachter aus der Sitzung (Besitz von Gruen, persoenliches Ausblenden)
+    return await zoeQueryData(supabase, parsed.data, Date.now(), user.id);
   } catch {
     return { ok: false, message: "Daten konnten nicht geladen werden." };
   }
@@ -66,7 +67,7 @@ const hhmm = (t: number) =>
   new Date(t).toLocaleTimeString("de-DE", { timeZone: "Europe/Berlin", hour: "2-digit", minute: "2-digit" });
 
 export async function zoeDecide(raw: unknown): Promise<DecideOutcome> {
-  const { supabase } = await requireAdmin();
+  const { supabase, user } = await requireAdmin();
   if (!(await hasLiveAccess(supabase))) return { ok: false, message: NO_ACCESS };
   const parsed = DecideInput.safeParse(raw);
   if (!parsed.success) return { ok: false, message: DECIDE_MESSAGES.bad_request };
@@ -75,17 +76,39 @@ export async function zoeDecide(raw: unknown): Promise<DecideOutcome> {
   // Ohne stabile ID (sec_uid) weder zuordnen noch ausschliessen
   if (!hasStableId(id)) return { ok: false, message: DECIDE_MESSAGES.no_stable_id };
 
-  const cur = await supabase
-    .from("live_decisions")
-    .select("state,version,market,room_id")
-    .eq("creator_id", id)
-    .maybeSingle();
+  const [cur, hides] = await Promise.all([
+    supabase.from("live_decisions").select("state,version,market,room_id,decided_by").eq("creator_id", id).maybeSingle(),
+    loadHides(supabase, user.id),
+  ]);
   if (cur.error) {
     return { ok: false, message: isMissingRelation(cur.error) ? "Noch nicht verbunden." : "Speichern fehlgeschlagen." };
   }
-  const current = cur.data as { state: string; version: number; market: "DE" | "FR"; room_id: string | null } | null;
-  const plan = planDecision(id, current, state, version);
+  const row = cur.data as {
+    state: string;
+    version: number;
+    market: "DE" | "FR";
+    room_id: string | null;
+    decided_by: string | null;
+  } | null;
+  const current = row ? { ...row, by: row.decided_by } : null;
+  // ZOE 1.1: Besitzer kommt aus der Sitzung (user.id), nie aus dem Browser
+  const plan = planDecision(id, current, state, version, { viewer: user.id, hidden: hides.ids.has(id) });
   if (!plan.ok) return { ok: false, message: DECIDE_MESSAGES[plan.reason] };
+
+  // ZOE 1.1 · Rot = nur fuer mich ausblenden / Rueckgaengig. Keine globale
+  // Deaktivierung. Ohne eingespielte Migration 0071 wird NICHTS gespeichert.
+  if (plan.action === "hide" || plan.action === "unhide") {
+    if (!hides.ready) return { ok: false, message: DECIDE_MESSAGES.hide_missing };
+    const fn = plan.action === "hide" ? "live_hide_for_me" : "live_unhide_for_me";
+    const args = plan.action === "hide" ? { p_creator_id: id, p_market: market } : { p_creator_id: id };
+    const { data: out, error } = await supabase.rpc(fn, args);
+    if (error) {
+      return { ok: false, message: isMissingRelation(error) ? DECIDE_MESSAGES.hide_missing : "Speichern fehlgeschlagen." };
+    }
+    if ((out as { ok?: unknown } | null)?.ok !== true) return { ok: false, message: "Abgelehnt." };
+    // globale Version bleibt unveraendert, Rueckgaengig nutzt sie weiter
+    return { ok: true, revision: current?.version ?? 0, previous: plan.previous };
+  }
 
   let roomId = "";
   let rpcMarket: "DE" | "FR" = market;

@@ -216,9 +216,37 @@ function candRooms(data: LiveData): CandRoom[] {
 
 const RECRUITING = new Set(["live", "master", "mine", "off"]);
 
-export async function zoeQueryData(sb: SupabaseClient, req: ZoeRequest, now: number): Promise<QueryOutcome> {
+// ZOE 1.1 · persoenlich ausgeblendete Profile des angemeldeten Nutzers
+// (Tabelle live_personal_hides, Migrationsentwurf 0071, noch NICHT eingespielt).
+// Fehlt die Tabelle, gibt es keine persoenlichen Ausblendungen: ready=false.
+export type HideState = { ready: boolean; ids: Set<string> };
+
+export async function loadHides(sb: SupabaseClient, viewer: string): Promise<HideState> {
+  try {
+    const { data, error } = await sb
+      .from("live_personal_hides")
+      .select("creator_id")
+      .eq("user_id", viewer)
+      .limit(10_000);
+    if (error) return { ready: false, ids: new Set() };
+    return { ready: true, ids: new Set(((data ?? []) as { creator_id: string }[]).map((r) => r.creator_id)) };
+  } catch {
+    return { ready: false, ids: new Set() };
+  }
+}
+
+export async function zoeQueryData(
+  sb: SupabaseClient,
+  req: ZoeRequest,
+  now: number,
+  viewer: string,
+): Promise<QueryOutcome> {
   const recruiting = RECRUITING.has(req.view);
-  const [data, snaps] = await Promise.all([loadLiveData(sb, now), loadSnapshots(sb, req.market, now)]);
+  const [data, snaps, hides] = await Promise.all([
+    loadLiveData(sb, now),
+    loadSnapshots(sb, req.market, now),
+    loadHides(sb, viewer),
+  ]);
 
   if (recruiting) {
     if (data.problem === "migration_missing") {
@@ -260,7 +288,10 @@ export async function zoeQueryData(sb: SupabaseClient, req: ZoeRequest, now: num
       market: d.market,
       state: d.state,
       version: d.version,
+      by: d.decided_by ?? null,
     })),
+    viewer,
+    hidden: hides.ids,
     watch,
     own: own.own,
     ownStale: { DE: req.market === "DE" ? own.stale : true, FR: req.market === "FR" ? own.stale : true },
@@ -279,6 +310,7 @@ export async function zoeQueryData(sb: SupabaseClient, req: ZoeRequest, now: num
       (req.view === "master"
         ? " Masterliste hier = Kandidaten, die in diesem Fenster in Räumen gesichtet wurden, nicht die vollständige Liste vom Haupt-PC."
         : "") +
+      (hides.ready ? "" : " Persönliches Ausblenden noch nicht eingerichtet (Migration 0071 offen).") +
       " Kein Videobild: Profil öffnen, dann „In TikTok öffnen“.";
   } else if (req.view === "push") {
     summary = own.summary;

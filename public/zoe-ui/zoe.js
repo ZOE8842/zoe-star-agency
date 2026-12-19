@@ -149,7 +149,7 @@ function mount(el,api,opts={}){
  function top(){
  const c=result.counts,live=view==='live',master=view==='master';
  let extras=live?(stale?'<span class="pill">Stand veraltet</span>':`<span class="pill"><i class="red"></i>${fmt(c.live)} live</span>`)/* ZOE-Patch P1/P6 */:master&&api.demo?btn('reimport',ic('RefreshCw',15)+'Import testen','filter'):'';
- return head(extras)+`<div class="sub">${live?'Nur freie Lives · '+fmt(c.master)+' gelistet':master?'Aktiv in der Masterliste · '+fmt(c.master):view==='mine'?'Dir zugeordnete Profile':view==='off'?'Vom Scouting ausgeschlossen, auch nach einem Import.':fmt(c.own)+' gerade live'}${live||view==='own'?' · '+esc(result.summary.asOf):''}</div>`+
+ return head(extras)+`<div class="sub">${/* ZOE-1.1: c.master ist KEINE Masterlisten-Groesse, sondern Masterprofile, die im 6-h-Fenster in Raeumen gesichtet wurden ("52") */''}${live?'Nur freie Lives · '+fmt(c.master)+' Masterprofile in 6 h gesichtet':master?'In 6 h gesichtete Masterprofile · '+fmt(c.master):view==='mine'?'Nur deine Reservierungen':view==='off'?'Globale Ausschlüsse (alter roter Knopf), bleiben bis zum bestätigten Aktivieren.':fmt(c.own)+' gerade live'}${live||view==='own'?' · '+esc(result.summary.asOf):''}</div>`+
  (master||view==='off'?`<div class="tabs">${btn('go-master',tag('Aktiv',c.master),on(view,'master'))}${btn('go-off',tag('Deaktiviert',c.off),on(view,'off'))}</div>`:'');
  }
  function bindTiles(){

@@ -78,6 +78,8 @@ interface DecisionRowDb {
   state: DecisionState;
   version: number;
   decided_at: string;
+  // ZOE 1.1: Besitzer (auth.uid beim Setzen), fuer Gruen = Reservierung
+  decided_by: string | null;
 }
 
 export type LiveRoom = RoomRecord & { row: RoomRow };
@@ -179,7 +181,7 @@ export async function loadLiveData(sb: SupabaseClient, now: number): Promise<Liv
       .gte("checked_at", iso(now - 2 * 3600_000))
       .order("checked_at", { ascending: false })
       .limit(3000),
-    sb.from("live_decisions").select("creator_id,handle,market,room_id,state,version,decided_at").limit(5000),
+    sb.from("live_decisions").select("creator_id,handle,market,room_id,state,version,decided_at,decided_by").limit(5000),
     sb.from("live_source_health").select("service,market,state,last_success_at,last_error_at,last_error_kind,rooms_seen,coverage_note,reported_at"),
     sb.from("live_alert_settings").select("armed_at").maybeSingle(),
     sb

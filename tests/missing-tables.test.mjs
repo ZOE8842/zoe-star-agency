@@ -22,7 +22,8 @@ const root = pathResolve(dirname(fileURLToPath(import.meta.url)), "..");
 
 const STUBS = {
   "@/lib/supabase/auth-helpers":
-    "export async function requireAdmin(){ return { supabase: globalThis.__fakeSb, profile: { id: 'test' } }; }",
+    // ZOE 1.1: requireAdmin liefert wie im Original auch user (Betrachter fuer Gruen/Ausblenden)
+    "export async function requireAdmin(){ return { supabase: globalThis.__fakeSb, user: { id: 'test-user' }, profile: { id: 'test' } }; }",
   "next/cache": "export function revalidatePath(){}",
 };
 
@@ -65,6 +66,8 @@ function fakeClient(missing, code) {
     const b = new Proxy(function () {}, {
       get(_t, p) {
         if (p === "then") return (res, rej) => Promise.resolve(result).then(res, rej);
+        // wie PostgREST: maybeSingle auf leerer Menge = null (ZOE 1.1)
+        if (p === "maybeSingle") return () => chain({ ...result, data: Array.isArray(result.data) && !result.data.length ? null : result.data });
         return () => b;
       },
     });
@@ -161,6 +164,24 @@ test("ZOE-UI ohne 0068: Scouting meldet 'noch nicht verbunden', keine Demo-Daten
   }
   const d = await zoe.zoeDecide({ id: SEC, state: "off", version: 0, market: "DE" });
   assert.deepEqual([d.ok, d.message], [false, "Noch nicht verbunden."]);
+});
+
+test("ZOE 1.1 ohne 0071: Rot speichert nichts und ruft keine globale Deaktivierung auf", async () => {
+  const sb = fakeClient(new Set(["live_personal_hides", "live_hide_for_me", "live_unhide_for_me"]), "PGRST205");
+  globalThis.__fakeSb = sb;
+  const d = await zoe.zoeDecide({ id: SEC, state: "off", version: 0, market: "DE" });
+  assert.equal(d.ok, false);
+  assert.match(d.message, /Migration 0071/);
+  assert.ok(!sb.calls.includes("rpc:live_decide"), "kein live_decide");
+  assert.ok(!sb.calls.includes("rpc:live_hide_for_me"), "ohne Tabelle kein Schreibversuch");
+});
+
+test("ZOE 1.1 mit 0071: Rot ruft nur live_hide_for_me, nie live_decide", async () => {
+  const sb = fakeClient(new Set(), "PGRST205");
+  globalThis.__fakeSb = sb;
+  await zoe.zoeDecide({ id: SEC, state: "off", version: 0, market: "DE" });
+  assert.ok(sb.calls.includes("rpc:live_hide_for_me"));
+  assert.ok(!sb.calls.includes("rpc:live_decide"));
 });
 
 test("ZOE-UI ohne 0067: Heute meldet fehlende Tabelle, keine Zahlen", async () => {

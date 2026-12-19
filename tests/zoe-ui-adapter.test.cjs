@@ -119,6 +119,29 @@ test("gruen: zugeordnet erscheint in 'mine', nicht im Scouting", () => {
   assert.equal(M.queryProfiles(all, req("mine")).total, 1);
 });
 
+test("ZOE 1.1: Gruen eines anderen = reserviert, weder frei noch in 'mine'; auch im anderen Markt", () => {
+  const decisions = [{ id: "g1", handle: "h_g1", market: "FR", state: "green", version: 1, by: "user-a" }];
+  const freeIds = { DE: new Set(["g1"]), FR: new Set() };
+  const other = M.buildCandidates(input([room("g1")], { decisions, freeIds, viewer: "user-b" }));
+  assert.equal(M.queryProfiles(other, req("live")).total, 0);
+  assert.equal(M.queryProfiles(other, req("mine")).total, 0);
+  assert.equal(other.find((p) => p.id === "g1" && p.market === "DE").status, "taken");
+  const owner = M.buildCandidates(input([room("g1")], { decisions, freeIds, viewer: "user-a" }));
+  assert.equal(M.queryProfiles(owner, req("mine")).total, 1);
+  assert.equal(M.countsFor(owner, "DE").mine, 1);
+  assert.equal(M.countsFor(other, "DE").mine, 0);
+});
+
+test("ZOE 1.1: persoenlich ausgeblendet nur fuer den Betrachter, andere sehen das Profil weiter", () => {
+  const freeIds = { DE: new Set(["f1"]), FR: new Set() };
+  const me = M.buildCandidates(input([room("f1")], { freeIds, viewer: "user-a", hidden: new Set(["f1"]) }));
+  assert.equal(M.queryProfiles(me, req("live")).total, 0);
+  assert.equal(M.queryProfiles(me, req("master")).total, 0);
+  assert.equal(M.queryProfiles(me, req("off")).total, 0); // kein globaler Ausschluss
+  const other = M.buildCandidates(input([room("f1")], { freeIds, viewer: "user-b", hidden: new Set() }));
+  assert.equal(M.queryProfiles(other, req("live")).total, 1);
+});
+
 test("ohne sec_uid: weder Kandidat noch entscheidbar", () => {
   const all = M.buildCandidates(input([room(null)], { freeIds: { DE: new Set([null]), FR: new Set() } }));
   assert.equal(all.length, 0);
@@ -199,13 +222,31 @@ test("Push: alle Empfaenger ohne Seitenlimit", () => {
 
 // ── Entscheidungen: Abbildung auf live_decide ──────────────────────────────
 
-test("Abbildung decide -> live_decide (rot/gruen/zurueck) inkl. vorherigem Zustand", () => {
-  assert.deepEqual(M.planDecision("a1", null, "off", 0), { ok: true, action: "red", expectedVersion: 0, previous: "active" });
+test("Abbildung decide (ZOE 1.1): Rot = nur fuer mich ausblenden, Gruen, Zurueck, Global aktivieren", () => {
+  // Rot erzeugt nie mehr eine globale Deaktivierung
+  assert.deepEqual(M.planDecision("a1", null, "off", 0), { ok: true, action: "hide", expectedVersion: 0, previous: "active" });
+  assert.deepEqual(M.planDecision("a1", null, "off", 0, { hidden: true }).reason, "nothing_to_do");
+  assert.deepEqual(M.planDecision("a1", null, "active", 0, { hidden: true }), { ok: true, action: "unhide", expectedVersion: 0, previous: "off" });
   assert.deepEqual(M.planDecision("a1", null, "mine", 0), { ok: true, action: "green", expectedVersion: 0, previous: "active" });
+  // vorhandener globaler Ausschluss: nur bestaetigtes Aktivieren (undo)
   assert.deepEqual(M.planDecision("a1", { state: "red", version: 1 }, "active", 1), { ok: true, action: "undo", expectedVersion: 1, previous: "off" });
   assert.deepEqual(M.planDecision("a1", { state: "green", version: 4 }, "active", 4), { ok: true, action: "undo", expectedVersion: 4, previous: "mine" });
-  // nach Zuruecknahme (withdrawn) wieder Rot mit der Version der Zuruecknahme
-  assert.deepEqual(M.planDecision("a1", { state: "withdrawn", version: 2 }, "off", 2), { ok: true, action: "red", expectedVersion: 2, previous: "active" });
+  // nach Zuruecknahme (withdrawn) wieder Gruen mit der Version der Zuruecknahme
+  assert.deepEqual(M.planDecision("a1", { state: "withdrawn", version: 2 }, "mine", 2), { ok: true, action: "green", expectedVersion: 2, previous: "active" });
+});
+
+test("Gruen gehoert dem Besitzer: andere sehen 'reserviert' und koennen weder zuruecknehmen noch nehmen", () => {
+  const g = { state: "green", version: 3, by: "user-a" };
+  assert.equal(M.statusFromDb("green", "user-a", "user-a"), "mine");
+  assert.equal(M.statusFromDb("green", "user-a", "user-b"), "taken");
+  assert.equal(M.statusFromDb("green", null, "user-b"), "taken");
+  assert.deepEqual(M.planDecision("a1", g, "active", 3, { viewer: "user-a" }), { ok: true, action: "undo", expectedVersion: 3, previous: "mine" });
+  assert.equal(M.planDecision("a1", g, "active", 3, { viewer: "user-b" }).reason, "not_owner");
+  assert.equal(M.planDecision("a1", g, "mine", 3, { viewer: "user-b" }).reason, "taken");
+  // Ausblenden einer fremden Reservierung ist erlaubt (rein persoenlich)
+  assert.equal(M.planDecision("a1", g, "off", 3, { viewer: "user-b" }).action, "hide");
+  // eigene Reservierung erst zurueckgeben
+  assert.equal(M.planDecision("a1", g, "off", 3, { viewer: "user-a" }).reason, "undo_first");
 });
 
 test("Versionskonflikt: anderes Geraet hat inzwischen entschieden", () => {
@@ -217,7 +258,8 @@ test("Versionskonflikt: anderes Geraet hat inzwischen entschieden", () => {
 test("Gruen <-> Rot nie in einem Schritt; gleicher Zustand und Unsinn abgelehnt", () => {
   assert.equal(M.planDecision("a1", { state: "green", version: 1 }, "off", 1).reason, "undo_first");
   assert.equal(M.planDecision("a1", { state: "red", version: 1 }, "mine", 1).reason, "undo_first");
-  assert.equal(M.planDecision("a1", { state: "red", version: 1 }, "off", 1).reason, "nothing_to_do");
+  // global ausgeschlossen + persoenlich ausblenden: erlaubt, aendert global nichts
+  assert.equal(M.planDecision("a1", { state: "red", version: 1 }, "off", 1).action, "hide");
   assert.equal(M.planDecision("a1", null, "active", 0).reason, "nothing_to_do");
   assert.equal(M.planDecision("a1", null, "delete", 0).reason, "bad_request");
   assert.equal(M.planDecision("a1", null, "off", -1).reason, "bad_request");

@@ -17,7 +17,10 @@
 
 export type ZoeMarket = "DE" | "FR";
 export type ZoeView = "live" | "master" | "mine" | "off" | "today" | "own" | "push";
-export type ZoeStatus = "active" | "off" | "mine";
+// ZOE 1.1: "taken" = von jemand anderem reserviert (Gruen eines anderen Admins).
+// "off" bleibt der vorhandene GLOBALE Ausschluss (alter roter Knopf, nur Anzeige
+// und bestaetigtes Aktivieren). Rot in der Oberflaeche ist jetzt persoenlich (hidden).
+export type ZoeStatus = "active" | "off" | "mine" | "taken";
 export type ZoeEligible = "own" | "bound" | "unknown" | "free";
 export type ZoeOrder = "diamonds" | "minutes" | "eyes" | "name";
 
@@ -55,6 +58,8 @@ export interface ZoeProfile {
   watch?: string | null;
   gift?: null;
   history: ZoeHistory[];
+  // ZOE 1.1: nur fuer den angemeldeten Nutzer ausgeblendet ("Fuer mich ausblenden")
+  hidden?: boolean;
 }
 
 export interface ZoeRequest {
@@ -111,10 +116,15 @@ export function inView(p: ZoeProfile, view: ZoeView): boolean {
   switch (view) {
     case "live":
       return (
-        !p.own && p.live === true && p.eligible === "free" && p.status === "active" && hasStableId(p.id)
+        !p.own &&
+        p.live === true &&
+        p.eligible === "free" &&
+        p.status === "active" &&
+        p.hidden !== true &&
+        hasStableId(p.id)
       );
     case "master":
-      return !p.own && p.status !== "off" && hasStableId(p.id);
+      return !p.own && p.status !== "off" && p.hidden !== true && hasStableId(p.id);
     case "mine":
       return !p.own && p.status === "mine" && hasStableId(p.id);
     case "off":
@@ -220,6 +230,8 @@ export interface CandDecision {
   market: ZoeMarket;
   state: "green" | "red" | "withdrawn";
   version: number;
+  // ZOE 1.1: Besitzer der Entscheidung (live_decisions.decided_by), null = unbekannt
+  by?: string | null;
 }
 
 export interface CandOwn {
@@ -242,10 +254,24 @@ export interface CandInput {
   ownStale: Record<ZoeMarket, boolean>; // Backstage-Stand veraltet
   roomTTL: number; // Anzeige-Frist Raum (BOARD_ROOM_TTL_MS)
   checkTTL: number; // Frist Einladbarkeitspruefung (CHECK_TTL_MS)
+  // ZOE 1.1: angemeldeter Nutzer (auth.uid) und seine persoenlich ausgeblendeten IDs
+  viewer?: string | null;
+  hidden?: Set<string>;
 }
 
-export function statusFromDb(state: string | null | undefined): ZoeStatus {
-  return state === "green" ? "mine" : state === "red" ? "off" : "active";
+// ZOE 1.1: Gruen gehoert dem, der es gesetzt hat. Ist ein Betrachter bekannt,
+// sieht nur der Besitzer "mine", alle anderen "taken" (reserviert). Ohne
+// bekannten Besitzer gilt Gruen fuer andere ebenfalls als reserviert (fail-closed).
+export function statusFromDb(
+  state: string | null | undefined,
+  by?: string | null,
+  viewer?: string | null,
+): ZoeStatus {
+  if (state === "green") {
+    if (viewer === undefined) return "mine";
+    return viewer !== null && by === viewer ? "mine" : "taken";
+  }
+  return state === "red" ? "off" : "active";
 }
 
 function liveState(r: CandRoom, now: number, ttl: number): boolean | null {
@@ -258,6 +284,9 @@ function liveState(r: CandRoom, now: number, ttl: number): boolean | null {
 
 export function buildCandidates(input: CandInput): ZoeProfile[] {
   const { now } = input;
+  // ZOE 1.1: undefined = altes Verhalten (Tests/Aufrufer ohne Sitzung)
+  const viewer = input.viewer;
+  const hidden = input.hidden ?? new Set<string>();
   const out: ZoeProfile[] = [];
   const decisionById = new Map(input.decisions.map((d) => [d.id, d]));
   const teamIds = new Set(input.rooms.filter((r) => r.isTeam && r.id).map((r) => r.id as string));
@@ -300,7 +329,8 @@ export function buildCandidates(input: CandInput): ZoeProfile[] {
         market,
         own: false,
         live,
-        status: statusFromDb(decision?.state),
+        status: statusFromDb(decision?.state, decision?.by ?? null, viewer),
+        hidden: hidden.has(id),
         eligible,
         diamonds: live === true ? r.diamonds : null,
         eyes: live === true ? r.viewersNow : null,
@@ -325,7 +355,8 @@ export function buildCandidates(input: CandInput): ZoeProfile[] {
         market,
         own: false,
         live: null,
-        status: statusFromDb(d.state),
+        status: statusFromDb(d.state, d.by ?? null, viewer),
+        hidden: hidden.has(d.id),
         eligible: "unknown",
         diamonds: null,
         eyes: null,
@@ -375,22 +406,37 @@ export function buildCandidates(input: CandInput): ZoeProfile[] {
 
 // ── Entscheidungen: ZOE-UI → live_decide ───────────────────────────────────
 
-export type DecideAction = "green" | "red" | "undo";
-export type PlanReason = "bad_request" | "no_stable_id" | "version_conflict" | "nothing_to_do" | "undo_first";
+// ZOE 1.1: "hide"/"unhide" = persoenliches Ausblenden (nur dieser Nutzer,
+// Tabelle live_personal_hides aus dem Migrationsentwurf 0071). "red" (globaler
+// Ausschluss) erzeugt die Oberflaeche nicht mehr; vorhandene globale
+// Ausschluesse lassen sich nur ueber "Global aktivieren" (undo) aufheben.
+export type DecideAction = "green" | "red" | "undo" | "hide" | "unhide";
+export type PlanReason =
+  | "bad_request"
+  | "no_stable_id"
+  | "version_conflict"
+  | "nothing_to_do"
+  | "undo_first"
+  | "not_owner"
+  | "taken";
 
 export type DecisionPlan =
   | { ok: true; action: DecideAction; expectedVersion: number; previous: ZoeStatus }
   | { ok: false; reason: PlanReason };
 
-// Rot = red, Gruen = green, Aktivieren/Freigeben/Rueckgaengig = undo.
-// current = aktuelle Zeile aus live_decisions (null = keine Entscheidung).
+// Ziel aus der Oberflaeche: "mine" = Gruen (Zu mir), "off" = Rot (Fuer mich
+// ausblenden), "active" = Rueckgaengig / Freigeben / Global aktivieren.
+// current = aktuelle Zeile aus live_decisions (null = keine Entscheidung),
+// by = deren Besitzer. ctx.viewer = angemeldeter Nutzer (aus der Sitzung, nie
+// aus dem Browser), ctx.hidden = fuer ihn persoenlich ausgeblendet.
 // version = Version, die das Geraet gesehen hat. Die Datenbank (live_decide)
 // prueft dieselbe Version unter Sperre noch einmal.
 export function planDecision(
   id: unknown,
-  current: { state: string; version: number } | null,
+  current: { state: string; version: number; by?: string | null } | null,
   target: unknown,
   version: unknown,
+  ctx: { viewer?: string | null; hidden?: boolean } = {},
 ): DecisionPlan {
   if (!hasStableId(id)) return { ok: false, reason: "no_stable_id" };
   if (target !== "active" && target !== "off" && target !== "mine") return { ok: false, reason: "bad_request" };
@@ -399,12 +445,29 @@ export function planDecision(
   }
   const curVersion = current ? current.version : 0;
   if (curVersion !== version) return { ok: false, reason: "version_conflict" };
-  const previous = statusFromDb(current?.state);
-  if (previous === target) return { ok: false, reason: "nothing_to_do" };
-  if (target === "active") return { ok: true, action: "undo", expectedVersion: version, previous };
-  // Wechsel Gruen <-> Rot nie in einem Schritt (live_decide lehnt ab)
-  if (previous !== "active") return { ok: false, reason: "undo_first" };
-  return { ok: true, action: target === "off" ? "red" : "green", expectedVersion: version, previous };
+  const viewer = ctx.viewer === undefined ? undefined : ctx.viewer;
+  const shown = statusFromDb(current?.state, current?.by ?? null, viewer);
+  const hidden = ctx.hidden === true;
+
+  if (target === "off") {
+    // Rot: nur persoenlich, unabhaengig von der globalen Version
+    if (hidden) return { ok: false, reason: "nothing_to_do" };
+    if (shown === "mine") return { ok: false, reason: "undo_first" };
+    return { ok: true, action: "hide", expectedVersion: version, previous: "active" };
+  }
+  if (target === "active") {
+    // Rueckgaengig nach "Ausblenden" hat Vorrang (die Ablehnung ist persoenlich)
+    if (hidden) return { ok: true, action: "unhide", expectedVersion: version, previous: "off" };
+    if (shown === "active") return { ok: false, reason: "nothing_to_do" };
+    // fremde Reservierung gibt nur der Besitzer zurueck
+    if (shown === "taken") return { ok: false, reason: "not_owner" };
+    return { ok: true, action: "undo", expectedVersion: version, previous: shown };
+  }
+  // target === "mine"
+  if (shown === "mine") return { ok: false, reason: "nothing_to_do" };
+  if (shown === "taken") return { ok: false, reason: "taken" };
+  if (shown !== "active") return { ok: false, reason: "undo_first" };
+  return { ok: true, action: "green", expectedVersion: version, previous: "active" };
 }
 
 export const DECIDE_MESSAGES: Record<string, string> = {
@@ -420,6 +483,10 @@ export const DECIDE_MESSAGES: Record<string, string> = {
   check_not_requested: "Es liegt keine Prüf-Anforderung vor.",
   live_not_fresh: "Kein frischer LIVE-Status nach der Prüf-Anforderung.",
   check_not_fresh: "Keine frische, positive Einladbarkeitsprüfung nach der Prüf-Anforderung.",
+  not_owner: "Diese Reservierung gehört jemand anderem. Nur der Besitzer kann sie zurückgeben.",
+  taken: "Schon von jemand anderem reserviert. Ansicht wird neu geladen.",
+  hide_missing:
+    "Persönliches Ausblenden ist noch nicht eingerichtet (Migration 0071 offen). Es wurde nichts global deaktiviert.",
 };
 
 export type DecideOutcome =
