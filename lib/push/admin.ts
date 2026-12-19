@@ -25,6 +25,16 @@ export function rosterState(syncedAt: string | null, complete: boolean, count: n
   return count ? "vollstaendig" : "leer";
 }
 
+// Ist der Push-Speicher (Migration 0070) erreichbar? Unabhängig davon, ob schon eine Runde existiert.
+export async function pushStoreConnected(sb: SupabaseClient, weekStart: string): Promise<boolean> {
+  try {
+    const { error } = await sb.rpc("push_admin_week", { p_market: "DE", p_week_start: weekStart });
+    return !error;
+  } catch {
+    return false;
+  }
+}
+
 export async function loadWeekOverview(sb: SupabaseClient, weekStart: string): Promise<WeekOverview | null> {
   try {
     const { data, error } = await sb.rpc("push_admin_week", { p_market: "DE", p_week_start: weekStart });

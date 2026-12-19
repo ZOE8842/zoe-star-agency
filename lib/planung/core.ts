@@ -22,6 +22,7 @@ export interface PlanPerson {
   diamonds: number | null;
   agency: number | null;
   sent: string[] | null;
+  language?: "DE" | "FR" | "TR" | "EN";
 }
 
 export interface PlanInput {

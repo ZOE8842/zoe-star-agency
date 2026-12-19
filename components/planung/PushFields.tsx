@@ -44,9 +44,11 @@ export function PushFields({ language, dates, value, change, disabled = false }:
         {g.fill}
       </button>
     </fieldset>
+    {/* Integration 1.4 (Codex-P2 aus 1.3): "kein Push" behaelt die Zeiten; gespeichert
+        wird bei skip trotzdem nichts (PushLink sendet dann no_push mit leeren Slots). */}
     <label className={styles.skip}>
       <input type="checkbox" checked={value.skip} disabled={disabled}
-        onChange={e => change({ skip: e.target.checked, times: emptyWeek() })} />
+        onChange={e => change({ skip: e.target.checked, times: value.times })} />
       {g.skip}
     </label>
   </section>;
