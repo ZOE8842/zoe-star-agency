@@ -14,6 +14,8 @@ export interface PlanOptions {
   logo?: string;
   savedText?: string;
   note?: string;
+  locked?: boolean;      // ZOE-Patch P7: Liste fehlt/veraltet/leer -> Speichern/Export aus, keine Nullwerte
+  lockedText?: string;
   texts?: Partial<Record<"DE" | "FR", { personal: string; followUp?: string; group?: string }>>;
 }
 type Mount = (node: HTMLDivElement, data: PlanInput & PlanOptions & { save: PlanSave }) => { destroy: () => void };

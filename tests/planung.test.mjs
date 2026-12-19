@@ -56,13 +56,14 @@ test('Speichern: nur aktuelle Woche, nur DE, nur Personen der Liste, nur HH:mm',
   assert.equal(c.FR_ENABLED, false)
 })
 
-test('Texte DE: ZOE-Text vom 18.10. mit Datum der Woche, Frist Sonntag', async () => {
+test('Texte DE: Push 1.2, Frist Sonntag um Mitternacht = Montag 00:00', async () => {
   const c = await core()
   const t = c.textsDE('2026-12-23')
-  assert.match(t.personal, /Mittwoch 23\.12\. bis Sonntag 27\.12\.2026/)
-  assert.match(t.personal, /bis Sonntag, 20\.12\., 24 Uhr/)
-  assert.match(t.personal, /Anmeldename\+Datum\+Uhrzeit/)
-  assert.match(t.followUp, /Montag, 21\.12\./)
+  assert.match(t.personal, /bis Sonntag, 20\.12\., um Mitternacht ein \(Montag, 21\.12\., 00:00 Uhr Berliner Zeit\)/)
+  assert.match(t.personal, /10–15 Minuten vorher LIVE/)
+  assert.match(t.group, /Montag, 21\.12\., 00:00 Uhr/)
+  assert.match(t.followUp, /Mittwoch 23\.12\. bis Sonntag 27\.12\.2026/)
+  assert.doesNotMatch(t.personal + t.group, /23:59|24 Uhr/)
 })
 
 // --- Bundle mit vereinfachter DOM-Simulation (wie tests.cjs im Paket) ---

@@ -20,6 +20,7 @@ const Market = z.enum(["DE", "FR"]);
 const Snapshot = z.object({
   today: z.string().refine(isIsoDate),
   asOf: z.string().max(200),
+  rosterAt: z.string().datetime({ offset: true }).optional(), // Zeitpunkt des Gruppenabgleichs
   market: Market,
   groups: z.array(z.object({ market: Market, label: z.string().max(80), current: z.boolean(), ids: z.array(z.string().min(1).max(40)) })).max(20),
   people: z.array(z.object({
@@ -41,7 +42,7 @@ const Snapshot = z.object({
 });
 
 export type SnapshotState =
-  | { kind: "ok"; data: PlanInput; portalRows: number; portalNote: string }
+  | { kind: "ok"; data: PlanInput; portalRows: number; portalNote: string; rosterAt: string | null }
   | { kind: "not_connected"; message: string }
   | { kind: "failed"; message: string };
 
@@ -73,7 +74,7 @@ export async function readSnapshotFile(): Promise<SnapshotState> {
     return { kind: "failed", message: "Datenstand unvollständig. Gruppen und Profile prüfen." };
   }
   data.plans = Object.fromEntries(Object.entries(data.plans).filter(([, v]) => isSlotRow(v))) as Record<string, SlotRow>;
-  return { kind: "ok", data, portalRows: 0, portalNote: "" };
+  return { kind: "ok", data, portalRows: 0, portalNote: "", rosterAt: parsed.data.rosterAt ?? null };
 }
 
 // Portal-Wunschzeiten der Planungswoche als Vorbelegung (je Person und Tag die erste Zeit).

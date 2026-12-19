@@ -1,0 +1,89 @@
+// Push 1.2 · Tests für Wochenlink-Regeln, Berliner Kalendergrenzen, Portalpause-Ausnahme und Seitenaufbau
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import {readFileSync} from 'node:fs'
+
+const read = (p) => readFileSync(new URL('../' + p, import.meta.url), 'utf8')
+async function load(p, replace = []) {
+  const {stripTypeScriptTypes} = await import('node:module')
+  let js = stripTypeScriptTypes(read(p))
+  for (const [a, b] of replace) js = js.replace(a, b)
+  return import('data:text/javascript;base64,' + Buffer.from(js).toString('base64'))
+}
+const rules = () => load('lib/push/rules.ts')
+const rulesUrl = async () => 'data:text/javascript;base64,' + Buffer.from((await import('node:module')).stripTypeScriptTypes(read('lib/push/rules.ts'))).toString('base64')
+const time = async () => load('lib/push/time.ts', [['"./rules"', JSON.stringify(await rulesUrl())]])
+
+test('LIVE-Start 15–10 Minuten vor dem Push, auch über Mitternacht', async () => {
+  const r = await rules()
+  assert.deepEqual(r.liveWindow('20:30', 0), {from: '20:15', fromDay: 0, to: '20:20', toDay: 0})
+  assert.deepEqual(r.liveWindow('00:00', 0), {from: '23:45', fromDay: -1, to: '23:50', toDay: -1}) // Mi 00:00 -> Di 23:45–23:50
+  assert.deepEqual(r.liveWindow('00:10', 4), {from: '23:55', fromDay: 3, to: '00:00', toDay: 4})   // So 00:10 -> Sa 23:55 bis So 00:00
+})
+
+test('Yang bekommt die Push-Zeit, sortiert, Format handle+TT.MM.JJJJ+HH:MM', async () => {
+  const r = await rules()
+  const lines = r.yangLines([{handle: 'bea', slots: ['21:00', '', '', '', '00:10']}, {handle: 'al', slots: ['21:00', '', '', '', '']}], '2026-12-30')
+  assert.deepEqual(lines, ['al+30.12.2026+21:00', 'bea+30.12.2026+21:00', 'bea+03.01.2027+00:10'])
+  assert.match(r.yangText(lines, '2026-12-30'), /^Hallo Yang/)
+  assert.equal(r.yangText([], '2026-12-30'), '')
+})
+
+test('Eingaberegel wie push_slots_ok: 1–5 Zeiten ODER kein Push', async () => {
+  const r = await rules()
+  assert.equal(r.slotsOk('times', ['20:00', '', '', '', '']), true)
+  assert.equal(r.slotsOk('no_push', ['', '', '', '', '']), true)
+  assert.equal(r.slotsOk('times', ['', '', '', '', '']), false)
+  assert.equal(r.slotsOk('no_push', ['20:00', '', '', '', '']), false)
+  assert.equal(r.slotsOk('times', ['24:00', '', '', '', '']), false)
+  assert.equal(r.slotsOk('times', []), false)
+})
+
+test('Frist als Berliner Kalendergrenze ohne feste Offsets (Winter, Sommer, Umstellung)', async () => {
+  const t = await time()
+  assert.equal(t.pushDeadline('2026-12-23').toISOString(), '2026-12-20T23:00:00.000Z')
+  assert.equal(t.pushDeadline('2027-07-14').toISOString(), '2027-07-11T22:00:00.000Z')
+  assert.equal(t.pushDeadline('2027-03-31').toISOString(), '2027-03-28T22:00:00.000Z')
+  assert.equal(t.pushDeadline('2026-10-28').toISOString(), '2026-10-25T23:00:00.000Z') // Woche nach Umstellung auf Winterzeit
+  // Planungswoche nach Berliner Kalendertag: Sa 19.12. 23:30 Berlin und So 20.12. -> Mi 23.12.
+  assert.equal(t.testWeek(new Date('2026-12-19T22:30:00Z')), '2026-12-23')
+  assert.equal(t.testWeek(new Date('2026-12-20T22:59:59Z')), '2026-12-23')
+  assert.equal(t.berlinDate(new Date('2026-12-20T23:00:00Z')), '2026-12-21')
+})
+
+test('Portalpause: nur /push und seine Server Actions sind ausgenommen', async () => {
+  const w = await load('lib/portal-window.ts')
+  assert.equal(w.classifyPaused('/push', true), 'open')
+  assert.equal(w.classifyPaused('/push', false), 'open')
+  assert.equal(w.classifyPaused('/push/x', true), 'admin')
+  assert.equal(w.classifyPaused('/portal/admin/planung', true), 'admin')
+  assert.equal(w.classifyPaused('/', true), 'admin')
+})
+
+test('Wochenlink: Kennung nur im #-Teil, kein Index, kein Referrer, Speichern nur über Server', () => {
+  const page = read('app/push/page.tsx'), comp = read('app/push/PushLink.tsx'), store = read('lib/push/store.ts')
+  assert.match(page, /referrer: "no-referrer"/)
+  assert.match(page, /index: false/)
+  assert.match(comp, /location\.hash/)
+  assert.doesNotMatch(comp, /searchParams|location\.search/)
+  // Bestätigung erst nach Serverantwort
+  assert.match(comp, /if \(r\.ok\) \{[\s\S]*setStep\("saved"\)/)
+  // Geheimnis wird gehasht, nie geloggt; Testprofile nie in Produktion
+  assert.match(store, /hashToken\(token\)/)
+  assert.doesNotMatch(store, /console\./)
+  assert.match(store, /VERCEL_ENV !== "production"/)
+  // FR-Agentur gesperrt
+  assert.match(store, /market_locked/)
+})
+
+test('Planungsseite: kein Abbruch, Zustände und gesperrte Aktionen', () => {
+  const page = read('app/portal/admin/planung/page.tsx'), client = read('app/portal/admin/planung/PlanungClient.tsx')
+  for (const s of ['fehlt', 'veraltet', 'leer', 'vollstaendig']) assert.match(page, new RegExp(s + ':'))
+  assert.match(page, /Creator-Liste noch nicht verbunden/)
+  assert.doesNotMatch(page, /ZOE_PLANUNG_SNAPSHOT fehlt/) // keine technischen Variablennamen in der Anzeige
+  assert.match(client, /Erneut laden/)
+  assert.match(client, /Formularvorschau/)
+  const view = read('vendor/zoe-planung-1.0/src/view.js')
+  assert.match(view, /ZOE-Patch P7/)
+  assert.match(read('public/zoe-plan/zoe-plan.js'), /data\.locked&&\(a==='yang'\|\|a==='save'/)
+})

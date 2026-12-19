@@ -118,23 +118,21 @@ export function checkSave(data: PlanInput, key: unknown, times: unknown): SaveCh
 const short = (d: string) => d.slice(8) + "." + d.slice(5, 7) + ".";
 const full = (d: string) => short(d) + d.slice(0, 4);
 
-// Textvorlagen DE für die Woche. Grundlage: von ZOE freigegebener Text vom 18.10.2026.
+// Textvorlagen DE für die Woche (Push 1.2, AN_CLAUDE_PUSH_1.2.md): Frist Sonntag um Mitternacht = Montag 00:00 Berlin.
+// {{link}} = persönlicher Wochenlink, wird erst bei echter Linkerstellung eingesetzt.
 export function textsDE(start: string) {
+  const sonntag = short(addDays(start, -3));
+  const montag = short(addDays(start, -2));
   const von = short(start);
   const bis = full(addDays(start, 4));
-  const frist = short(addDays(start, -3));
-  const montag = short(addDays(start, -2));
   return {
     personal:
-      `Hey 😊 Kurze Erinnerung zum Platinum Push für die kommende Woche (Mittwoch ${von} bis Sonntag ${bis}).\n\n` +
-      `Schick mir deine Push-Zeiten bitte bis Sonntag, ${frist}, 24 Uhr. Bitte nur hier privat auf TikTok, nicht über WhatsApp oder andere Wege.\n\n` +
-      `Schreib bitte genau Tag und Uhrzeit, in diesem Format:\nAnmeldename+Datum+Uhrzeit\nBeispiel: Zoelandoo+${full(start)}+19Uhr\n\n` +
-      `Du kannst 1 bis 5 Pushes wählen, höchstens 1 pro Tag und nur von Mittwoch bis Sonntag. Was nach Mitternacht kommt, kann ich nicht mehr eintragen, dann gibt es für dich diese Woche keinen Push.\n\n` +
-      `Die Zeiten sind verbindlich. Wenn du sie nicht einhältst, verliert TikTok die Push-Funktion für deinen Account.`,
+      "Hey, wann möchtest du nächste Woche einen Platinum Push? Wir melden deine festen Zeiten an TikTok, damit mehr Menschen dein LIVE auf der „Für dich“-Seite entdecken können.\n\n" +
+      "Wähle von Mittwoch bis Sonntag bis zu fünf verbindliche Push-Zeiten, maximal eine pro Tag. Geh jeweils 10–15 Minuten vorher LIVE. Für einen Push um 20:30 Uhr startest du also zwischen 20:15 und 20:20 Uhr.\n\n" +
+      `Trag deine Zeiten bitte bis Sonntag, ${sonntag}, um Mitternacht ein (Montag, ${montag}, 00:00 Uhr Berliner Zeit). Du kannst sie bis dahin ändern oder „Diese Woche kein Push“ wählen. Hier ist dein persönlicher Link mit allen Tipps zur Vorbereitung.\n\n{{link}}`,
     followUp:
-      `Hey 😊 Ich habe von dir noch keine Push-Zeiten für Mittwoch ${von} bis Sonntag ${bis}. ` +
-      `Wenn du noch Pushes möchtest, schick sie mir bitte heute (Montag, ${montag}) bis 18 Uhr, Format Anmeldename+Datum+Uhrzeit.`,
+      `Hey, für Mittwoch ${von} bis Sonntag ${bis} fehlen uns noch deine Push-Zeiten. Die Frist ist abgelaufen. Wenn eine Nachfrist geöffnet ist, kannst du sie noch über deinen persönlichen Link eintragen oder „Diese Woche kein Push“ wählen.\n\n{{link}}`,
     group:
-      `Push-Zeiten für ${von} bis ${bis} bitte bis Sonntag, ${frist}, 24 Uhr privat an mich schicken, nicht hier in die Gruppe. Format: Anmeldename+Datum+Uhrzeit`,
+      `Bitte tragt eure Push-Zeiten für Mittwoch ${von} bis Sonntag ${bis} über euren persönlichen Link im Einzelchat ein, bis Sonntag, ${sonntag}, um Mitternacht (Montag, ${montag}, 00:00 Uhr Berliner Zeit). Wer aussetzt, wählt „Diese Woche kein Push“. Wenn euch der Link fehlt, meldet euch direkt bei mir.`,
   };
 }

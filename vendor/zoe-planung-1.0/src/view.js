@@ -37,7 +37,9 @@ function mount(el,data){
     (mode===1?[[n,'Creator'],[active,'Ziel erreicht'],[n-active,'Ziel prüfen']]:[[open,'Nächste Lektion'],[rows.filter(c=>next(c)===null).length,'Abgeschlossen'],[rows.filter(c=>next(c)===undefined).length,'Verlauf fehlt']]).map(([a,b])=>'<div class="metric"><b>'+a+'</b><small>'+b+'</small></div>').join('');
    const dates=mode===0?'<div class="dates">'+button('prev',icon('ChevronLeft'),'','Vorwoche')+'<strong>'+range()+'</strong>'+button('next',icon('ChevronRight'),'','Folgewoche')+'</div>':'';
    const due=mode===0?'<div class="due">'+icon('Clock3')+'<div><strong>Rückmeldung bis So, '+short(add(start,-3))+'</strong><small>Mo, '+short(add(start,-2))+' mittags nachfassen</small></div></div>':'';
-   return heading+'<section class="summary">'+summary+due+'</section><div class="bar">'+dates+'<div class="filters">'+button('filter',filter?icon('Check')+['Offen','Ziel prüfen','Fällig'][mode]:icon('ListFilter')+['Nur offen','Ziel prüfen','Nur fällig'][mode],filter?'on':'btn')+'<label>'+icon('Search')+'<input type="search" aria-label="Creator suchen" placeholder="Creator suchen" value="'+esc(q)+'"></label></div></div>';
+   /* ZOE-Patch P7: gesperrt (Liste fehlt/veraltet/leer) -> keine Nullwerte */
+   const sum=data.locked?'<p class="empty">'+esc(data.lockedText||'Creator-Liste nicht verbunden')+'</p>':summary;
+   return heading+'<section class="summary">'+sum+due+'</section><div class="bar">'+dates+'<div class="filters">'+button('filter',filter?icon('Check')+['Offen','Ziel prüfen','Fällig'][mode]:icon('ListFilter')+['Nur offen','Ziel prüfen','Nur fällig'][mode],filter?'on':'btn')+'<label>'+icon('Search')+'<input type="search" aria-label="Creator suchen" placeholder="Creator suchen" value="'+esc(q)+'"></label></div></div>';
  }
  function list(){
    const found=rows.map((c,i)=>({c,i})).filter(({c})=>(!filter||focus(c))&&c.handle.toLowerCase().includes(q.trim().replace(/^@/,'').toLowerCase()));
@@ -67,7 +69,7 @@ function mount(el,data){
  }
  function edit(c,i){
    selected=c;
-   if(mode===0)show('@'+c.handle,'<p>'+range()+' · '+market+'</p>'+get(c).map((t,j)=>'<label class="time">'+days[j]+' '+short(add(start,j))+'<input aria-label="'+days[j]+'" type="time" value="'+t+'"></label>').join('')+'<p>Leere Tage bleiben frei.</p>'+button('save','Zeiten speichern','primary wide'));
+   if(mode===0)show('@'+c.handle,'<p>'+range()+' · '+market+'</p>'+get(c).map((t,j)=>'<label class="time">'+days[j]+' '+short(add(start,j))+'<input aria-label="'+days[j]+'" type="time" value="'+t+'"></label>').join('')+'<p>Leere Tage bleiben frei.</p>'+(data.locked?'<p>'+esc(data.lockedText||'')+'</p>':button('save','Zeiten speichern','primary wide')));
    if(mode===1)show('@'+c.handle,'<p>'+esc(c.tier)+' · '+esc(data.asOf)+'</p>'+[['Gültige LIVE-Tage',number(c.days)+' / 8'],['LIVE-Zeit',hours(c.minutes)],['Noch offen',c.days==null||c.minutes==null?'Daten fehlen':Math.max(0,8-c.days)+' Tage · '+hours(Math.max(0,1200-c.minutes))],['Diamanten',number(c.diamonds)],['Agenturanteil',c.agency==null?'Unbekannt':number(c.agency)+' $']].map(([l,x])=>'<p class="line">'+l+'<b>'+x+'</b></p>').join('')+button('editPush','Push-Zeiten öffnen','primary wide'));
    if(mode===2)show('@'+c.handle,'<p>Versandverlauf</p>'+data.lessons.map(l=>'<p class="line">'+esc(l.title)+tag(!Array.isArray(c.sent)?'Unbekannt':c.sent.includes(l.id)?'Gesendet':'Offen',!!c.sent?.includes(l.id))+'</p>').join(''));
  }
@@ -99,6 +101,7 @@ function mount(el,data){
    }
    if(a==='hint'){hint=!hint;return ask()}
    if(a==='ask')return ask();
+   if(data.locked&&(a==='yang'||a==='save'||a==='lesson'))return toast(data.lockedText||'Deaktiviert');
    if(a==='yang')return draft('Liste für Yang',Plan.yang(rows,start,get,market),'Alle erfassten Zeiten für '+market+' · '+range()+' · unabhängig vom Filter');
    if(a==='lesson')return draft('Schulungsplan · '+market,rows.filter(c=>next(c)).map(c=>'@'+c.handle+' · '+next(c).title).join('\n'),'Alle fälligen Creator mit bekanntem Verlauf. Der Z Fold erhält in dieser Vorschau keinen Auftrag.');
    if(a.startsWith('row'))return edit(rows[+a.slice(3)],+a.slice(3));

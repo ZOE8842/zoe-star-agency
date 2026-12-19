@@ -1,30 +1,35 @@
 -- =====================================================================
 -- 0070_push_planung · Push 1.2 · Backstage-ID + Wochenlink
--- Aura, 19.12.2026. Grundlage: SQL/0070_push_planung_ENTWURF.sql, AN_CLAUDE_PUSH_1.2.md.
+-- Aura, 19.12.2026. Grundlage: SQL/0070_push_planung_ENTWURF.sql, AN_CLAUDE_PUSH_1.2.md,
+-- AN_CLAUDE_ANTWORT_2330_PUSH_0070.md (Antworten auf die vier Fragen).
 --
 -- STATUS: nur lokal in isolierter Testdatenbank (PGlite) geprüft.
 --         NICHT in Produktion einspielen ohne Nesips Freigabe.
 --
--- Inhalt
---   push_campaigns   eine Runde je Markt und Push-Woche (Mittwoch), Frist serverseitig
---   push_invites     persönlicher Link je Creator (Backstage-ID) und Runde, nur Hash des Geheimnisses
---   push_plan_slots  eine aktuelle Antwort je Runde und Creator: Zeiten ODER "kein Push"
---   push_plan_log    jede Änderung als eigene Zeile
+-- Tabellen
+--   push_campaigns    eine Runde je Markt und Push-Woche (Mittwoch); Frist und Stand des Empfängerabgleichs
+--   push_recipients   Wochenempfänger aus serverseitiger Quelle (Gruppenabgleich + bestätigte Einzelpersonen),
+--                     je Runde und Backstage-ID einmal; optional Link (nur SHA-256 der Linkkennung)
+--   push_plan_slots   eine aktuelle Antwort je Runde und Creator: 1–5 Zeiten ("times") ODER fünf leere ("no_push")
+--   push_plan_log     jede Änderung und jede Yang-Bestätigung als eigene Zeile (keine Links, keine Texte)
 --
 -- Regeln
---   * Frist = Montag 00:00 Europe/Berlin nach dem Anfrage-Wochenende, berechnet als lokale
---     Kalendergrenze ((Mittwoch - 2 Tage)::timestamp AT TIME ZONE 'Europe/Berlin'), keine festen Offsets.
---     Vorher sind Abgabe und Änderung möglich, ab Montag 00:00:00 geschlossen, außer Nachfrist (grace_until).
---   * Eingabe = Push-Zeit (HH:MM, Berliner Zeit), höchstens eine pro Tag, 1 bis 5 je Woche, oder "kein Push".
---   * Jede Speicherung ersetzt den Wochenstand vollständig (auch entfernte Tage), mit Versionsprüfung.
---   * Kein Portalprofil nötig. Schlüssel ist die Backstage-ID (creator_id), nie der Name.
---   * Link-Geheimnis wird nie gespeichert, nur sein SHA-256 (hex), berechnet im App-Server.
+--   * Frist = Montag 00:00 Europe/Berlin vor dem Push-Mittwoch, als lokale Kalendergrenze
+--     ((Mittwoch - 2 Tage)::timestamp AT TIME ZONE 'Europe/Berlin'), keine festen Offsets.
+--     Mo 00:00:00 ist die erste geschlossene Sekunde. Nachfrist nur gezielt (grace_until).
+--   * Eingabe = Push-Zeit (HH:MM, Berliner Zeit), höchstens eine pro Tag. Yang bekommt die Push-Zeit.
+--   * Jede Speicherung ersetzt den Wochenstand vollständig. Erwartete Version ist Pflicht (NULL = abgelehnt),
+--     parallele Erstabgaben ergeben einen Versionskonflikt. Speichern, Version und Protokoll atomar.
+--   * "offen" = Empfänger ohne Antwort; "gemeldet" / "verzichtet" / "verspätet" aus der Antwort.
+--   * Schreiben nur bei vollständigem, frischem Empfängerabgleich und aktueller Berechtigung.
+--   * Austritt beim Abgleich = Berechtigung weg und Link widerrufen.
 --   * Link-Funktionen nur für service_role (App-Server), Admin-Funktionen nur für den freigegebenen Admin.
---   * FR ist gesperrt (Nesip 19.12.2026: Agentur France nicht Elite). Freischalten nur per neuer Migration.
+--   * FR gesperrt (Nesip 19.12.2026: Agentur France nicht Elite). Freischalten nur per neuer Migration.
+--   * Aufbewahrung push_plan_log: Vorschlag 90 Tage, KEINE Löschroutine bis Nesip entscheidet.
 --   * Kein Versand, keine Trigger auf Nachrichten.
 -- =====================================================================
 
--- Uhr der Push-Funktionen. Eigene Funktion, damit Tests die Fristgrenze prüfen können.
+-- Uhr der Push-Funktionen (eigene Funktion, damit isolierte Tests die Fristgrenze prüfen können)
 create or replace function public.push_clock()
 returns timestamptz language sql stable as $$ select now() $$;
 
@@ -33,129 +38,123 @@ returns timestamptz language sql stable as $$
   select ((p_week_start - 2)::timestamp at time zone 'Europe/Berlin')
 $$;
 
+-- Höchstalter des Empfängerabgleichs zum Zeitpunkt des Schreibens
+create or replace function public.push_roster_max_age()
+returns interval language sql immutable as $$ select interval '48 hours' $$;
+
+-- Gemeinsame reine Prüffunktion für Tabelle und Schreibwege (Antwort 23:30, Frage 1)
+create or replace function public.push_slots_ok(p_decision text, p_slots text[])
+returns boolean language sql immutable as $$
+  select coalesce(
+       p_slots is not null
+   and array_ndims(p_slots) = 1
+   and array_lower(p_slots, 1) = 1
+   and array_length(p_slots, 1) = 5
+   and array_position(p_slots, null) is null
+   and not exists (select 1 from unnest(p_slots) t where t <> '' and t !~ '^([01][0-9]|2[0-3]):[0-5][0-9]$')
+   and case p_decision
+         when 'no_push' then not exists (select 1 from unnest(p_slots) t where t <> '')
+         when 'times'   then (select count(*) from unnest(p_slots) t where t <> '') between 1 and 5
+         else false
+       end, false)
+$$;
+
 create table if not exists public.push_campaigns (
-  id          uuid        primary key default gen_random_uuid(),
-  market      text        not null check (market in ('DE','FR')),
-  week_start  date        not null check (extract(isodow from week_start) = 3),
-  deadline    timestamptz not null,
-  grace_until timestamptz,
-  created_at  timestamptz not null default now(),
-  created_by  uuid,
+  id                uuid        primary key default gen_random_uuid(),
+  market            text        not null check (market in ('DE','FR')),
+  week_start        date        not null check (extract(isodow from week_start) = 3),
+  deadline          timestamptz not null,
+  grace_until       timestamptz,
+  roster_synced_at  timestamptz,                 -- Zeitpunkt des letzten Empfängerabgleichs
+  roster_complete   boolean     not null default false,
+  roster_source     text,                        -- z. B. 'gruppen+einzeln', 'test'
+  created_at        timestamptz not null default now(),
+  created_by        uuid,
   unique (market, week_start)
 );
 
-create table if not exists public.push_invites (
-  campaign_id uuid        not null references public.push_campaigns(id) on delete cascade,
-  creator_id  text        not null check (creator_id ~ '^[0-9]{5,25}$'),
-  handle      text        not null check (handle ~ '^[a-zA-Z0-9._]{1,24}$'),
-  language    text        not null default 'DE' check (language in ('DE','FR','TR','EN')),
-  token_hash  text        not null unique check (token_hash ~ '^[0-9a-f]{64}$'),
-  created_at  timestamptz not null default now(),
-  revoked_at  timestamptz,
+create table if not exists public.push_recipients (
+  campaign_id  uuid        not null references public.push_campaigns(id) on delete cascade,
+  creator_id   text        not null check (creator_id ~ '^[0-9]{5,25}$'),
+  handle       text        not null check (handle ~ '^[a-zA-Z0-9._]{1,24}$'),   -- aus dem bestätigten Bestand
+  language     text        not null default 'DE' check (language in ('DE','FR','TR','EN')),
+  origin       text        not null check (origin in ('gruppe','einzeln','test')),
+  eligible     boolean     not null default true,
+  blocked_reason text,
+  synced_at    timestamptz not null,
+  token_hash   text        unique check (token_hash ~ '^[0-9a-f]{64}$'),           -- nur Prüfsumme der Linkkennung
+  link_created_at timestamptz,
+  link_revoked_at timestamptz,
   primary key (campaign_id, creator_id)
 );
 
 create table if not exists public.push_plan_slots (
-  campaign_id uuid        not null references public.push_campaigns(id) on delete cascade,
-  creator_id  text        not null,
-  decision    text        not null check (decision in ('times','no_push')),
-  slots       text[]      not null check (array_length(slots, 1) = 5),
-  version     integer     not null default 1 check (version >= 1),
-  late        boolean     not null default false,
-  source      text        not null default 'link' check (source in ('link','admin')),
-  updated_at  timestamptz not null default now(),
+  campaign_id     uuid        not null,
+  creator_id      text        not null,
+  decision        text        not null check (decision in ('times','no_push')),
+  slots           text[]      not null,
+  version         integer     not null default 1 check (version >= 1),
+  late            boolean     not null default false,
+  source          text        not null check (source in ('creator_link','admin')),
+  updated_at      timestamptz not null default now(),
+  sent_to_yang_at timestamptz,                    -- nur per push_admin_mark_sent, bei Änderung wieder null
+  sent_version    integer,
   primary key (campaign_id, creator_id),
-  foreign key (campaign_id, creator_id) references public.push_invites(campaign_id, creator_id) on delete cascade
+  foreign key (campaign_id, creator_id) references public.push_recipients(campaign_id, creator_id) on delete cascade,
+  constraint push_plan_slots_valid check (public.push_slots_ok(decision, slots))
 );
 
 create table if not exists public.push_plan_log (
-  id          bigint      generated always as identity primary key,
-  campaign_id uuid        not null,
-  creator_id  text        not null,
+  id           bigint      generated always as identity primary key,
+  campaign_id  uuid        not null,
+  creator_id   text        not null,
+  action       text        not null check (action in ('save','sent_to_yang')),
+  status       text        not null,           -- gemeldet / verzichtet / verspaetet / gesendet
+  source       text        not null,           -- creator_link / admin
   old_decision text,
-  old_slots   text[],
-  new_decision text       not null,
-  new_slots   text[]      not null,
-  version     integer     not null,
-  late        boolean     not null,
-  source      text        not null,
-  changed_at  timestamptz not null default now()
+  old_slots    text[],
+  new_decision text,
+  new_slots    text[],
+  version      integer     not null,
+  changed_at   timestamptz not null,
+  changed_by   uuid
 );
 
 alter table public.push_campaigns  enable row level security;
-alter table public.push_invites    enable row level security;
+alter table public.push_recipients enable row level security;
 alter table public.push_plan_slots enable row level security;
 alter table public.push_plan_log   enable row level security;
 -- keine Policies: kein direkter Zugriff für anon/authenticated, nur über die Funktionen unten
-revoke all on public.push_campaigns, public.push_invites, public.push_plan_slots, public.push_plan_log from anon, authenticated;
+revoke all on public.push_campaigns, public.push_recipients, public.push_plan_slots, public.push_plan_log from anon, authenticated;
 
 -- ---------------------------------------------------------------------
--- Prüfung der Eingabe (gemeinsam für Link und Admin)
+-- Gemeinsame Speicherlogik (intern, nicht direkt aufrufbar)
 -- ---------------------------------------------------------------------
-create or replace function public.push_slots_ok(p_decision text, p_slots text[])
-returns boolean language sql immutable as $$
-  select p_slots is not null
-     and array_length(p_slots, 1) = 5
-     and array_position(p_slots, null) is null
-     and not exists (select 1 from unnest(p_slots) t where t <> '' and t !~ '^([01][0-9]|2[0-3]):[0-5][0-9]$')
-     and case p_decision
-           when 'no_push' then not exists (select 1 from unnest(p_slots) t where t <> '')
-           when 'times'   then (select count(*) from unnest(p_slots) t where t <> '') between 1 and 5
-           else false
-         end
-$$;
-
--- ---------------------------------------------------------------------
--- Link: lesen (speichert nichts)
--- ---------------------------------------------------------------------
-create or replace function public.push_link_get(p_token_hash text)
-returns jsonb language plpgsql stable security definer set search_path = public as $$
-declare
-  i public.push_invites%rowtype;
-  c public.push_campaigns%rowtype;
-  s public.push_plan_slots%rowtype;
-  v_now timestamptz := public.push_clock();
-begin
-  if p_token_hash is null or p_token_hash !~ '^[0-9a-f]{64}$' then
-    return jsonb_build_object('ok', false, 'reason', 'invalid');
-  end if;
-  select * into i from public.push_invites where token_hash = p_token_hash and revoked_at is null;
-  if not found then return jsonb_build_object('ok', false, 'reason', 'invalid'); end if;
-  select * into c from public.push_campaigns where id = i.campaign_id;
-  if c.market <> 'DE' then return jsonb_build_object('ok', false, 'reason', 'market_locked'); end if;
-  select * into s from public.push_plan_slots where campaign_id = i.campaign_id and creator_id = i.creator_id;
-  return jsonb_build_object(
-    'ok', true,
-    'market', c.market, 'week_start', c.week_start, 'deadline', c.deadline, 'grace_until', c.grace_until,
-    'open', v_now < greatest(c.deadline, coalesce(c.grace_until, c.deadline)),
-    'late_now', v_now >= c.deadline,
-    'handle', i.handle, 'language', i.language,
-    'decision', s.decision, 'slots', to_jsonb(s.slots), 'version', coalesce(s.version, 0), 'late', s.late,
-    'updated_at', s.updated_at
-  );
-end $$;
-
--- ---------------------------------------------------------------------
--- Link: speichern (vollständiger Wochenstand, Versionsprüfung, Frist)
--- ---------------------------------------------------------------------
-create or replace function public.push_link_save(
-  p_token_hash text, p_decision text, p_slots text[], p_expected_version integer
+create or replace function public.push__apply(
+  p_campaign_id uuid, p_creator_id text, p_decision text, p_slots text[], p_expected_version integer,
+  p_source text, p_actor uuid
 ) returns jsonb language plpgsql volatile security definer set search_path = public as $$
 declare
-  i public.push_invites%rowtype;
   c public.push_campaigns%rowtype;
+  r public.push_recipients%rowtype;
   s public.push_plan_slots%rowtype;
   v_now timestamptz := public.push_clock();
   v_late boolean;
   v_version integer;
+  v_status text;
 begin
-  if p_token_hash is null or p_token_hash !~ '^[0-9a-f]{64}$' then
-    return jsonb_build_object('ok', false, 'reason', 'invalid');
+  if p_expected_version is null or p_expected_version < 0 then
+    return jsonb_build_object('ok', false, 'reason', 'bad_request');
   end if;
-  select * into i from public.push_invites where token_hash = p_token_hash and revoked_at is null;
+  select * into c from public.push_campaigns where id = p_campaign_id for share;
   if not found then return jsonb_build_object('ok', false, 'reason', 'invalid'); end if;
-  select * into c from public.push_campaigns where id = i.campaign_id for share;
   if c.market <> 'DE' then return jsonb_build_object('ok', false, 'reason', 'market_locked'); end if;
+  if c.roster_complete is not true or c.roster_synced_at is null
+     or v_now - c.roster_synced_at > public.push_roster_max_age() then
+    return jsonb_build_object('ok', false, 'reason', 'roster_stale');
+  end if;
+  select * into r from public.push_recipients where campaign_id = p_campaign_id and creator_id = p_creator_id;
+  if not found or r.eligible is not true then return jsonb_build_object('ok', false, 'reason', 'not_eligible'); end if;
   if v_now >= greatest(c.deadline, coalesce(c.grace_until, c.deadline)) then
     return jsonb_build_object('ok', false, 'reason', 'closed');
   end if;
@@ -163,37 +162,90 @@ begin
   if not public.push_slots_ok(p_decision, p_slots) then
     return jsonb_build_object('ok', false, 'reason', 'bad_slots');
   end if;
+  v_status := case when v_late then 'verspaetet' when p_decision = 'no_push' then 'verzichtet' else 'gemeldet' end;
 
   select * into s from public.push_plan_slots
-   where campaign_id = i.campaign_id and creator_id = i.creator_id for update;
+   where campaign_id = p_campaign_id and creator_id = p_creator_id for update;
   if found then
-    if s.version <> coalesce(p_expected_version, -1) then
+    if s.version <> p_expected_version then
       return jsonb_build_object('ok', false, 'reason', 'conflict', 'version', s.version);
     end if;
     v_version := s.version + 1;
     update public.push_plan_slots
-       set decision = p_decision, slots = p_slots, version = v_version, late = v_late,
-           source = 'link', updated_at = v_now
-     where campaign_id = i.campaign_id and creator_id = i.creator_id;
+       set decision = p_decision, slots = p_slots, version = v_version, late = v_late, source = p_source,
+           updated_at = v_now,
+           -- geänderter Inhalt erscheint wieder als ungesendet (alte Bestätigung bleibt im Protokoll)
+           sent_to_yang_at = case when s.decision = p_decision and s.slots = p_slots then s.sent_to_yang_at end,
+           sent_version    = case when s.decision = p_decision and s.slots = p_slots then s.sent_version end
+     where campaign_id = p_campaign_id and creator_id = p_creator_id;
   else
-    if coalesce(p_expected_version, -1) <> 0 then
+    if p_expected_version <> 0 then
       return jsonb_build_object('ok', false, 'reason', 'conflict', 'version', 0);
     end if;
     v_version := 1;
     begin
       insert into public.push_plan_slots (campaign_id, creator_id, decision, slots, version, late, source, updated_at)
-      values (i.campaign_id, i.creator_id, p_decision, p_slots, 1, v_late, 'link', v_now);
+      values (p_campaign_id, p_creator_id, p_decision, p_slots, 1, v_late, p_source, v_now);
     exception when unique_violation then
+      -- parallele Erstabgabe: als Versionskonflikt melden
       return jsonb_build_object('ok', false, 'reason', 'conflict', 'version', 1);
     end;
   end if;
 
-  insert into public.push_plan_log (campaign_id, creator_id, old_decision, old_slots, new_decision, new_slots,
-                                    version, late, source, changed_at)
-  values (i.campaign_id, i.creator_id, s.decision, s.slots, p_decision, p_slots, v_version, v_late, 'link', v_now);
+  insert into public.push_plan_log (campaign_id, creator_id, action, status, source, old_decision, old_slots,
+                                    new_decision, new_slots, version, changed_at, changed_by)
+  values (p_campaign_id, p_creator_id, 'save', v_status, p_source, s.decision, s.slots,
+          p_decision, p_slots, v_version, v_now, p_actor);
 
-  return jsonb_build_object('ok', true, 'version', v_version, 'late', v_late, 'decision', p_decision,
-                            'slots', to_jsonb(p_slots), 'week_start', c.week_start);
+  return jsonb_build_object('ok', true, 'version', v_version, 'late', v_late, 'status', v_status,
+                            'decision', p_decision, 'slots', to_jsonb(p_slots), 'week_start', c.week_start);
+end $$;
+revoke all on function public.push__apply(uuid, text, text, text[], integer, text, uuid) from public, anon, authenticated;
+
+-- Empfänger zur Linkkennung (nur gültig, nicht widerrufen, berechtigt)
+create or replace function public.push__recipient(p_token_hash text)
+returns public.push_recipients language sql stable security definer set search_path = public as $$
+  select * from public.push_recipients
+   where p_token_hash ~ '^[0-9a-f]{64}$' and token_hash = p_token_hash
+     and link_revoked_at is null and eligible is true
+$$;
+revoke all on function public.push__recipient(text) from public, anon, authenticated;
+
+-- ---------------------------------------------------------------------
+-- Persönlicher Link: lesen (ohne Schreibwirkung) und speichern (begrenzter Weg)
+-- ---------------------------------------------------------------------
+create or replace function public.push_link_get(p_token_hash text)
+returns jsonb language plpgsql stable security definer set search_path = public as $$
+declare
+  r public.push_recipients%rowtype;
+  c public.push_campaigns%rowtype;
+  s public.push_plan_slots%rowtype;
+  v_now timestamptz := public.push_clock();
+begin
+  select * into r from public.push__recipient(p_token_hash);
+  if r.creator_id is null then return jsonb_build_object('ok', false, 'reason', 'invalid'); end if;
+  select * into c from public.push_campaigns where id = r.campaign_id;
+  if c.market <> 'DE' then return jsonb_build_object('ok', false, 'reason', 'market_locked'); end if;
+  select * into s from public.push_plan_slots where campaign_id = r.campaign_id and creator_id = r.creator_id;
+  return jsonb_build_object(
+    'ok', true,
+    'market', c.market, 'week_start', c.week_start, 'deadline', c.deadline, 'grace_until', c.grace_until,
+    'open', v_now < greatest(c.deadline, coalesce(c.grace_until, c.deadline)),
+    'late_now', v_now >= c.deadline,
+    'handle', r.handle, 'language', r.language,
+    'decision', s.decision, 'slots', to_jsonb(s.slots), 'version', coalesce(s.version, 0), 'late', s.late,
+    'updated_at', s.updated_at
+  );
+end $$;
+
+create or replace function public.push_link_save(
+  p_token_hash text, p_decision text, p_slots text[], p_expected_version integer
+) returns jsonb language plpgsql volatile security definer set search_path = public as $$
+declare r public.push_recipients%rowtype;
+begin
+  select * into r from public.push__recipient(p_token_hash);
+  if r.creator_id is null then return jsonb_build_object('ok', false, 'reason', 'invalid'); end if;
+  return public.push__apply(r.campaign_id, r.creator_id, p_decision, p_slots, p_expected_version, 'creator_link', null);
 end $$;
 
 -- ---------------------------------------------------------------------
@@ -203,8 +255,8 @@ create or replace function public.push_admin_campaign(p_market text, p_week_star
 returns jsonb language plpgsql volatile security definer set search_path = public as $$
 declare v_id uuid;
 begin
-  if not public.portal_is_allowed_admin() then return jsonb_build_object('ok', false, 'reason', 'forbidden'); end if;
-  if p_market <> 'DE' then return jsonb_build_object('ok', false, 'reason', 'market_locked'); end if;
+  if public.portal_is_allowed_admin() is not true then return jsonb_build_object('ok', false, 'reason', 'forbidden'); end if;
+  if p_market is distinct from 'DE' then return jsonb_build_object('ok', false, 'reason', 'market_locked'); end if;
   if p_week_start is null or extract(isodow from p_week_start) <> 3 then
     return jsonb_build_object('ok', false, 'reason', 'bad_week');
   end if;
@@ -215,30 +267,69 @@ begin
   return jsonb_build_object('ok', true, 'campaign_id', v_id, 'deadline', public.push_deadline(p_week_start));
 end $$;
 
--- Link ausstellen oder neu ausstellen (alter Link wird damit ungültig). Geheimnis erzeugt der App-Server.
-create or replace function public.push_admin_invite(
-  p_campaign_id uuid, p_creator_id text, p_handle text, p_language text, p_token_hash text
+-- Empfängerabgleich aus serverseitiger Quelle (Gruppen + bestätigte Einzelpersonen).
+-- p_rows: [{creator_id, handle, language, origin, eligible, blocked_reason}], p_complete = Abgleich vollständig.
+-- Wer nicht mehr in der Liste ist oder gesperrt ist: Berechtigung weg, Link widerrufen. Antworten bleiben erhalten.
+create or replace function public.push_admin_roster(
+  p_campaign_id uuid, p_rows jsonb, p_synced_at timestamptz, p_complete boolean, p_source text
 ) returns jsonb language plpgsql volatile security definer set search_path = public as $$
-declare c public.push_campaigns%rowtype;
+declare c public.push_campaigns%rowtype; v_n integer; v_removed integer;
 begin
-  if not public.portal_is_allowed_admin() then return jsonb_build_object('ok', false, 'reason', 'forbidden'); end if;
-  select * into c from public.push_campaigns where id = p_campaign_id;
-  if not found then return jsonb_build_object('ok', false, 'reason', 'no_campaign'); end if;
+  if public.portal_is_allowed_admin() is not true then return jsonb_build_object('ok', false, 'reason', 'forbidden'); end if;
+  select * into c from public.push_campaigns where id = p_campaign_id for update;
+  if not found then return jsonb_build_object('ok', false, 'reason', 'invalid'); end if;
   if c.market <> 'DE' then return jsonb_build_object('ok', false, 'reason', 'market_locked'); end if;
-  insert into public.push_invites (campaign_id, creator_id, handle, language, token_hash)
-  values (p_campaign_id, p_creator_id, p_handle, coalesce(p_language, 'DE'), p_token_hash)
+  if p_synced_at is null or p_complete is null or jsonb_typeof(p_rows) <> 'array' then
+    return jsonb_build_object('ok', false, 'reason', 'bad_request');
+  end if;
+  if exists (select 1 from jsonb_array_elements(p_rows) e
+              group by e->>'creator_id' having count(*) > 1) then
+    return jsonb_build_object('ok', false, 'reason', 'duplicate_id');
+  end if;
+  insert into public.push_recipients (campaign_id, creator_id, handle, language, origin, eligible, blocked_reason, synced_at)
+  select p_campaign_id, e->>'creator_id', e->>'handle', coalesce(e->>'language','DE'), e->>'origin',
+         coalesce((e->>'eligible')::boolean, false), e->>'blocked_reason', p_synced_at
+    from jsonb_array_elements(p_rows) e
   on conflict (campaign_id, creator_id) do update
-     set handle = excluded.handle, language = excluded.language, token_hash = excluded.token_hash,
-         revoked_at = null, created_at = now();
+     set handle = excluded.handle, language = excluded.language, origin = excluded.origin,
+         eligible = excluded.eligible, blocked_reason = excluded.blocked_reason, synced_at = excluded.synced_at,
+         link_revoked_at = case when excluded.eligible then push_recipients.link_revoked_at
+                                else coalesce(push_recipients.link_revoked_at, public.push_clock()) end;
+  get diagnostics v_n = row_count;
+  update public.push_recipients
+     set eligible = false, blocked_reason = 'nicht mehr im Abgleich',
+         link_revoked_at = coalesce(link_revoked_at, public.push_clock())
+   where campaign_id = p_campaign_id
+     and creator_id not in (select e->>'creator_id' from jsonb_array_elements(p_rows) e)
+     and eligible;
+  get diagnostics v_removed = row_count;
+  update public.push_campaigns
+     set roster_synced_at = p_synced_at, roster_complete = p_complete, roster_source = p_source
+   where id = p_campaign_id;
+  return jsonb_build_object('ok', true, 'rows', v_n, 'removed', v_removed);
+end $$;
+
+-- Link ausstellen oder neu ausstellen (alter Link wird ungültig). Linkkennung erzeugt der App-Server.
+create or replace function public.push_admin_link(p_campaign_id uuid, p_creator_id text, p_token_hash text)
+returns jsonb language plpgsql volatile security definer set search_path = public as $$
+declare r public.push_recipients%rowtype;
+begin
+  if public.portal_is_allowed_admin() is not true then return jsonb_build_object('ok', false, 'reason', 'forbidden'); end if;
+  if p_token_hash is null or p_token_hash !~ '^[0-9a-f]{64}$' then return jsonb_build_object('ok', false, 'reason', 'bad_request'); end if;
+  select * into r from public.push_recipients where campaign_id = p_campaign_id and creator_id = p_creator_id for update;
+  if not found or r.eligible is not true then return jsonb_build_object('ok', false, 'reason', 'not_eligible'); end if;
+  update public.push_recipients
+     set token_hash = p_token_hash, link_created_at = public.push_clock(), link_revoked_at = null
+   where campaign_id = p_campaign_id and creator_id = p_creator_id;
   return jsonb_build_object('ok', true);
 end $$;
 
 create or replace function public.push_admin_revoke(p_campaign_id uuid, p_creator_id text)
 returns jsonb language plpgsql volatile security definer set search_path = public as $$
 begin
-  if not public.portal_is_allowed_admin() then return jsonb_build_object('ok', false, 'reason', 'forbidden'); end if;
-  update public.push_invites set revoked_at = now()
-   where campaign_id = p_campaign_id and creator_id = p_creator_id and revoked_at is null;
+  if public.portal_is_allowed_admin() is not true then return jsonb_build_object('ok', false, 'reason', 'forbidden'); end if;
+  update public.push_recipients set link_revoked_at = public.push_clock()
+   where campaign_id = p_campaign_id and creator_id = p_creator_id and link_revoked_at is null and token_hash is not null;
   return jsonb_build_object('ok', found);
 end $$;
 
@@ -246,30 +337,78 @@ end $$;
 create or replace function public.push_admin_grace(p_campaign_id uuid, p_until timestamptz)
 returns jsonb language plpgsql volatile security definer set search_path = public as $$
 begin
-  if not public.portal_is_allowed_admin() then return jsonb_build_object('ok', false, 'reason', 'forbidden'); end if;
+  if public.portal_is_allowed_admin() is not true then return jsonb_build_object('ok', false, 'reason', 'forbidden'); end if;
   update public.push_campaigns set grace_until = p_until where id = p_campaign_id;
   return jsonb_build_object('ok', found);
 end $$;
 
--- Übersicht für Admin und Yang-Export: Status offen / gemeldet / verzichtet / verspätet, keine Link-Hashes
+-- Admin trägt eine Antwort ein oder korrigiert sie (gleiche Speicherlogik, Quelle 'admin')
+create or replace function public.push_admin_save(
+  p_campaign_id uuid, p_creator_id text, p_decision text, p_slots text[], p_expected_version integer
+) returns jsonb language plpgsql volatile security definer set search_path = public as $$
+begin
+  if public.portal_is_allowed_admin() is not true then return jsonb_build_object('ok', false, 'reason', 'forbidden'); end if;
+  return public.push__apply(p_campaign_id, p_creator_id, p_decision, p_slots, p_expected_version, 'admin', auth.uid());
+end $$;
+
+-- Nesips manuelle Bestätigung "an Yang gesendet" für genau diese Version (Kopieren ist kein Versand)
+create or replace function public.push_admin_mark_sent(p_campaign_id uuid, p_creator_id text, p_version integer)
+returns jsonb language plpgsql volatile security definer set search_path = public as $$
+declare s public.push_plan_slots%rowtype; v_now timestamptz := public.push_clock();
+begin
+  if public.portal_is_allowed_admin() is not true then return jsonb_build_object('ok', false, 'reason', 'forbidden'); end if;
+  if p_version is null then return jsonb_build_object('ok', false, 'reason', 'bad_request'); end if;
+  select * into s from public.push_plan_slots where campaign_id = p_campaign_id and creator_id = p_creator_id for update;
+  if not found then return jsonb_build_object('ok', false, 'reason', 'invalid'); end if;
+  if s.version <> p_version then return jsonb_build_object('ok', false, 'reason', 'conflict', 'version', s.version); end if;
+  update public.push_plan_slots set sent_to_yang_at = v_now, sent_version = s.version
+   where campaign_id = p_campaign_id and creator_id = p_creator_id;
+  insert into public.push_plan_log (campaign_id, creator_id, action, status, source, new_decision, new_slots, version, changed_at, changed_by)
+  values (p_campaign_id, p_creator_id, 'sent_to_yang', 'gesendet', 'admin', s.decision, s.slots, s.version, v_now, auth.uid());
+  return jsonb_build_object('ok', true, 'sent_to_yang_at', v_now);
+end $$;
+
+-- Übersicht für Admin und Yang-Export: Wochenliste inkl. "offen", ohne Linkkennungen
 create or replace function public.push_admin_overview(p_campaign_id uuid)
 returns jsonb language plpgsql stable security definer set search_path = public as $$
+declare c public.push_campaigns%rowtype;
 begin
-  if not public.portal_is_allowed_admin() then return jsonb_build_object('ok', false, 'reason', 'forbidden'); end if;
-  return jsonb_build_object('ok', true, 'rows', coalesce((
-    select jsonb_agg(jsonb_build_object(
-      'creator_id', i.creator_id, 'handle', i.handle, 'language', i.language,
-      'revoked', i.revoked_at is not null,
-      'status', case when s.creator_id is null then 'offen'
-                     when s.late then 'verspaetet'
-                     when s.decision = 'no_push' then 'verzichtet'
-                     else 'gemeldet' end,
-      'decision', s.decision, 'slots', to_jsonb(s.slots), 'version', coalesce(s.version, 0),
-      'updated_at', s.updated_at) order by i.handle)
-    from public.push_invites i
-    left join public.push_plan_slots s on s.campaign_id = i.campaign_id and s.creator_id = i.creator_id
-    where i.campaign_id = p_campaign_id), '[]'::jsonb));
+  if public.portal_is_allowed_admin() is not true then return jsonb_build_object('ok', false, 'reason', 'forbidden'); end if;
+  select * into c from public.push_campaigns where id = p_campaign_id;
+  if not found then return jsonb_build_object('ok', false, 'reason', 'invalid'); end if;
+  return jsonb_build_object('ok', true,
+    'campaign', jsonb_build_object('market', c.market, 'week_start', c.week_start, 'deadline', c.deadline,
+      'grace_until', c.grace_until, 'roster_synced_at', c.roster_synced_at, 'roster_complete', c.roster_complete,
+      'roster_source', c.roster_source),
+    'rows', coalesce((
+      select jsonb_agg(jsonb_build_object(
+        'creator_id', r.creator_id, 'handle', r.handle, 'language', r.language, 'origin', r.origin,
+        'eligible', r.eligible, 'blocked_reason', r.blocked_reason,
+        'link', case when r.token_hash is null then 'keiner' when r.link_revoked_at is not null then 'widerrufen' else 'aktiv' end,
+        'status', case when s.creator_id is null then 'offen'
+                       when s.late then 'verspaetet'
+                       when s.decision = 'no_push' then 'verzichtet'
+                       else 'gemeldet' end,
+        'decision', s.decision, 'slots', to_jsonb(s.slots), 'version', coalesce(s.version, 0),
+        'source', s.source, 'updated_at', s.updated_at,
+        'sent_to_yang_at', s.sent_to_yang_at, 'sent_version', s.sent_version) order by r.handle)
+      from public.push_recipients r
+      left join public.push_plan_slots s on s.campaign_id = r.campaign_id and s.creator_id = r.creator_id
+      where r.campaign_id = p_campaign_id), '[]'::jsonb));
 end $$;
+
+-- Übersicht über Markt und Woche (nur lesen, legt keine Runde an)
+create or replace function public.push_admin_week(p_market text, p_week_start date)
+returns jsonb language plpgsql stable security definer set search_path = public as $$
+declare v_id uuid;
+begin
+  if public.portal_is_allowed_admin() is not true then return jsonb_build_object('ok', false, 'reason', 'forbidden'); end if;
+  select id into v_id from public.push_campaigns where market = p_market and week_start = p_week_start;
+  if v_id is null then return jsonb_build_object('ok', false, 'reason', 'no_campaign'); end if;
+  return public.push_admin_overview(v_id) || jsonb_build_object('campaign_id', v_id);
+end $$;
+revoke all on function public.push_admin_week(text, date) from public, anon;
+grant execute on function public.push_admin_week(text, date) to authenticated;
 
 -- Rechte
 revoke all on function public.push_link_get(text) from public, anon, authenticated;
@@ -278,12 +417,18 @@ grant execute on function public.push_link_get(text) to service_role;
 grant execute on function public.push_link_save(text, text, text[], integer) to service_role;
 
 revoke all on function public.push_admin_campaign(text, date) from public, anon;
-revoke all on function public.push_admin_invite(uuid, text, text, text, text) from public, anon;
+revoke all on function public.push_admin_roster(uuid, jsonb, timestamptz, boolean, text) from public, anon;
+revoke all on function public.push_admin_link(uuid, text, text) from public, anon;
 revoke all on function public.push_admin_revoke(uuid, text) from public, anon;
 revoke all on function public.push_admin_grace(uuid, timestamptz) from public, anon;
+revoke all on function public.push_admin_save(uuid, text, text, text[], integer) from public, anon;
+revoke all on function public.push_admin_mark_sent(uuid, text, integer) from public, anon;
 revoke all on function public.push_admin_overview(uuid) from public, anon;
 grant execute on function public.push_admin_campaign(text, date) to authenticated;
-grant execute on function public.push_admin_invite(uuid, text, text, text, text) to authenticated;
+grant execute on function public.push_admin_roster(uuid, jsonb, timestamptz, boolean, text) to authenticated;
+grant execute on function public.push_admin_link(uuid, text, text) to authenticated;
 grant execute on function public.push_admin_revoke(uuid, text) to authenticated;
 grant execute on function public.push_admin_grace(uuid, timestamptz) to authenticated;
+grant execute on function public.push_admin_save(uuid, text, text, text[], integer) to authenticated;
+grant execute on function public.push_admin_mark_sent(uuid, text, integer) to authenticated;
 grant execute on function public.push_admin_overview(uuid) to authenticated;

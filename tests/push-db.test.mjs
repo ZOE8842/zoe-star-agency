@@ -36,16 +36,23 @@ async function db() {
   return {pg, q, one, setNow, admin}
 }
 
+const roster = (rows) => JSON.stringify(rows.map(([creator_id, handle, language, eligible = true]) =>
+  ({creator_id, handle, language, origin: 'test', eligible})))
+
 async function setup() {
   const d = await db()
+  await d.setNow('2026-12-19T22:00:00+01:00') // Samstagabend Berlin
   await d.admin(true)
   const camp = await d.one(`select public.push_admin_campaign('DE', '2026-12-23')`)
   assert.equal(camp.ok, true)
+  // Wochenempfänger aus (hier: Test-)Quelle, vollständig und frisch
+  const ro = await d.one(`select public.push_admin_roster($1, $2::jsonb, '2026-12-19T21:00:00+01:00', true, 'test')`,
+    [camp.campaign_id, roster([[CID, 'test.creator', 'DE'], [CID2, 'test.zwei', 'TR']])])
+  assert.equal(ro.ok, true)
   const token = randomBytes(32).toString('base64url'), token2 = randomBytes(32).toString('base64url')
-  assert.equal((await d.one(`select public.push_admin_invite($1, $2, 'test.creator', 'DE', $3)`, [camp.campaign_id, CID, hash(token)])).ok, true)
-  assert.equal((await d.one(`select public.push_admin_invite($1, $2, 'test.zwei', 'TR', $3)`, [camp.campaign_id, CID2, hash(token2)])).ok, true)
+  assert.equal((await d.one(`select public.push_admin_link($1, $2, $3)`, [camp.campaign_id, CID, hash(token)])).ok, true)
+  assert.equal((await d.one(`select public.push_admin_link($1, $2, $3)`, [camp.campaign_id, CID2, hash(token2)])).ok, true)
   await d.admin(false)
-  await d.setNow('2026-12-19T22:00:00+01:00') // Samstagabend Berlin
   const get = (t = token) => d.one(`select public.push_link_get($1)`, [hash(t)])
   const save = (decision, slots, v, t = token) => d.one(`select public.push_link_save($1, $2, $3, $4)`, [hash(t), decision, slots, v])
   return {...d, camp, token, token2, get, save}
@@ -101,7 +108,7 @@ test('Verzicht, ungültige Eingaben, ungültiger und widerrufener Link', async (
   assert.equal((await d.save('times', ['20:00', '', '', '', ''], 1, 'falsch')).reason, 'invalid')
   assert.equal((await d.get('falsch')).reason, 'invalid')
   await d.admin(true)
-  await d.one(`select public.push_admin_revoke($1, $2)`, [d.camp.campaign_id, CID])
+  assert.equal((await d.one(`select public.push_admin_revoke($1, $2)`, [d.camp.campaign_id, CID])).ok, true)
   await d.admin(false)
   assert.equal((await d.get()).reason, 'invalid')
   assert.equal((await d.save('times', ['20:00', '', '', '', ''], 1)).reason, 'invalid')
@@ -162,4 +169,74 @@ test('Fristwechsel: So 23:59:59 zulässig, Mo 00:00:00 geschlossen, Nachfrist nu
   await d.admin(false)
   await d.setNow('2026-12-21T18:00:00+01:00')
   assert.equal((await d.save('times', ['22:00', '', '', '', ''], 2)).reason, 'closed')
+})
+
+test('Antwort 23:30: NULL-Version, offen ohne Antwort, Abgleich alt/unvollständig, Austritt widerruft Link', async () => {
+  const d = await setup()
+  assert.equal((await d.save('times', ['20:00', '', '', '', ''], null)).reason, 'bad_request')
+  await d.admin(true)
+  let ov = await d.one(`select public.push_admin_overview($1)`, [d.camp.campaign_id])
+  assert.deepEqual(ov.rows.map((r) => [r.handle, r.status, r.link]), [['test.creator', 'offen', 'aktiv'], ['test.zwei', 'offen', 'aktiv']])
+  assert.equal(ov.campaign.roster_complete, true)
+  // Austritt von test.zwei: Berechtigung weg, Link widerrufen
+  await d.one(`select public.push_admin_roster($1, $2::jsonb, '2026-12-19T22:00:00+01:00', true, 'test')`,
+    [d.camp.campaign_id, roster([[CID, 'test.creator', 'DE']])])
+  ov = await d.one(`select public.push_admin_overview($1)`, [d.camp.campaign_id])
+  const zwei = ov.rows.find((r) => r.creator_id === CID2)
+  assert.equal(zwei.eligible, false); assert.equal(zwei.link, 'widerrufen')
+  await d.admin(false)
+  assert.equal((await d.get(d.token2)).reason, 'invalid')
+  // unvollständiger Abgleich sperrt Schreiben
+  await d.admin(true)
+  await d.one(`select public.push_admin_roster($1, $2::jsonb, '2026-12-19T22:00:00+01:00', false, 'test')`,
+    [d.camp.campaign_id, roster([[CID, 'test.creator', 'DE']])])
+  await d.admin(false)
+  assert.equal((await d.save('times', ['20:00', '', '', '', ''], 0)).reason, 'roster_stale')
+  // zu alter Abgleich (über 48 h) sperrt ebenfalls
+  await d.admin(true)
+  await d.one(`select public.push_admin_roster($1, $2::jsonb, '2026-12-17T20:00:00+01:00', true, 'test')`,
+    [d.camp.campaign_id, roster([[CID, 'test.creator', 'DE']])])
+  await d.admin(false)
+  assert.equal((await d.save('times', ['20:00', '', '', '', ''], 0)).reason, 'roster_stale')
+})
+
+test('Antwort 23:30: Tabellen-CHECK mit derselben Prüffunktion, leeres Array abgewiesen', async () => {
+  const d = await db()
+  for (const [dec, sl, ok] of [['times', '{20:00,"","","",""}', true], ['no_push', '{"","","","",""}', true],
+    ['times', '{}', false], ['times', '{"","","","",""}', false], ['no_push', '{20:00,"","","",""}', false],
+    ['times', '{{20:00,"","","",""}}', false], ['times', '{20:00,NULL,"","",""}', false], ['x', '{"","","","",""}', false]]) {
+    assert.equal(await d.one(`select public.push_slots_ok($1, $2::text[])`, [dec, sl]), ok, dec + ' ' + sl)
+  }
+  const chk = await d.q(`select pg_get_constraintdef(oid) as def from pg_constraint where conname = 'push_plan_slots_valid'`)
+  assert.match(chk[0].def, /push_slots_ok/)
+})
+
+test('Antwort 23:30: Yang-Bestätigung nur per Admin, Änderung macht wieder ungesendet, Protokoll bleibt', async () => {
+  const d = await setup()
+  await d.save('times', ['20:00', '', '', '', ''], 0)
+  await d.admin(true)
+  assert.equal((await d.one(`select public.push_admin_mark_sent($1, $2, 1)`, [d.camp.campaign_id, CID])).ok, true)
+  assert.ok((await d.one(`select public.push_admin_overview($1)`, [d.camp.campaign_id])).rows[0].sent_to_yang_at)
+  await d.admin(false)
+  await d.save('times', ['20:15', '', '', '', ''], 1)
+  await d.admin(true)
+  const row = (await d.one(`select public.push_admin_overview($1)`, [d.camp.campaign_id])).rows[0]
+  assert.equal(row.sent_to_yang_at, null); assert.equal(row.version, 2)
+  assert.deepEqual((await d.q(`select action from public.push_plan_log where creator_id = $1 order by id`, [CID])).map((x) => x.action),
+    ['save', 'sent_to_yang', 'save'])
+  // Admin-Korrektur über dieselbe Speicherlogik
+  const a = await d.one(`select public.push_admin_save($1, $2, 'no_push', '{"","","","",""}', 2)`, [d.camp.campaign_id, CID])
+  assert.equal(a.ok, true); assert.equal(a.status, 'verzichtet')
+  assert.equal((await d.q(`select source from public.push_plan_log order by id desc limit 1`))[0].source, 'admin')
+  await d.admin(false)
+  assert.equal((await d.one(`select public.push_admin_save($1, $2, 'no_push', '{"","","","",""}', 3)`, [d.camp.campaign_id, CID])).reason, 'forbidden')
+})
+
+test('Zwei Sitzungen: parallele Erstabgabe ergibt Konflikt, nichts doppelt', async () => {
+  const d = await setup()
+  const [a, b] = await Promise.all([d.save('times', ['20:00', '', '', '', ''], 0), d.save('times', ['21:00', '', '', '', ''], 0)])
+  assert.equal([a.ok, b.ok].filter(Boolean).length, 1)
+  assert.equal([a, b].find((x) => !x.ok).reason, 'conflict')
+  assert.equal(await d.one(`select count(*)::int from public.push_plan_slots`), 1)
+  assert.equal(await d.one(`select count(*)::int from public.push_plan_log`), 1)
 })
