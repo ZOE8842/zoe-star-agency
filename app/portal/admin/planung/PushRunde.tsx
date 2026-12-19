@@ -1,0 +1,82 @@
+"use client";
+
+// 05/06 · Bedienfeld der Push-Runde (Admin). Wochenliste übernehmen, persönliche Links erzeugen,
+// Yang-Liste kopieren, Versand an Yang von Hand bestätigen. Nichts wird automatisch gesendet.
+
+import { useState } from "react";
+import { createLinksAction, markSentAction, syncWeekRosterAction, yangExportAction } from "./push-actions";
+
+type Item = { creatorId: string; handle: string; version: number; slots: number; alreadySent: boolean };
+
+export function PushRunde({ connected, canSync }: { connected: boolean; canSync: boolean }) {
+  const [msg, setMsg] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [links, setLinks] = useState<{ handle: string; language: string; message: string }[]>([]);
+  const [yang, setYang] = useState<{ text: string; items: Item[]; skipped: Record<string, number> } | null>(null);
+  const [copied, setCopied] = useState<string | null>(null);
+
+  async function run<T>(f: () => Promise<T>, done: (r: T) => void) {
+    setBusy(true); setMsg("");
+    try { done(await f()); } catch { setMsg("Aktion fehlgeschlagen."); } finally { setBusy(false); }
+  }
+  const copy = async (key: string, text: string) => {
+    try { await navigator.clipboard.writeText(text); setCopied(key); } catch { setCopied(null); }
+  };
+
+  return (
+    <section aria-label="Push-Runde verwalten" style={box}>
+      <strong style={{ fontSize: 15 }}>Push-Runde verwalten</strong>
+      <p style={{ margin: "4px 0 10px", fontSize: 13, color: "#565b68" }}>
+        {connected ? "Push-Speicher verbunden." : "Push-Speicher nicht verbunden (Migration 0070 nicht eingespielt). Links und Yang-Export gesperrt."}
+        {" "}Kein automatischer Versand. Kopieren gilt nicht als Versand.
+      </p>
+      <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
+        <button type="button" style={btn} disabled={busy || !canSync}
+          onClick={() => run(syncWeekRosterAction, (r) => setMsg(r.ok ? `Wochenliste übernommen: ${r.rows} Empfänger, ${r.removed} entfernt${r.problems.length ? " · Hinweise: " + r.problems.join(", ") : ""}` : r.message))}>
+          Wochenliste übernehmen
+        </button>
+        <button type="button" style={btn} disabled={busy || !connected}
+          onClick={() => run(createLinksAction, (r) => { if (r.ok) { setLinks(r.links); setMsg(`${r.links.length} neue persönliche Links (nur hier sichtbar, nicht gespeichert)`); } else setMsg(r.message); })}>
+          Persönliche Links erstellen
+        </button>
+        <button type="button" style={btn} disabled={busy || !connected}
+          onClick={() => run(yangExportAction, (r) => { if (r.ok) setYang({ text: r.text, items: r.items, skipped: r.skipped }); else setMsg(r.message); })}>
+          Liste für Yang
+        </button>
+      </div>
+      {msg && <p role="status" style={{ fontSize: 14, margin: "10px 0 0" }}>{msg}</p>}
+
+      {links.length > 0 && (
+        <div style={{ marginTop: 12 }}>
+          <p style={{ fontSize: 13, color: "#9a3412", margin: "0 0 6px" }}>Diese Links nur einzeln im privaten Chat weitergeben. Neu erstellen macht den alten Link ungültig.</p>
+          {links.map((l) => (
+            <div key={l.handle} style={{ display: "flex", gap: 8, alignItems: "center", padding: "6px 0", borderTop: "1px solid #e4e6ed" }}>
+              <span style={{ flex: 1, fontWeight: 700 }}>@{l.handle} · {l.language}</span>
+              <button type="button" style={btn} onClick={() => copy("l:" + l.handle, l.message)}>{copied === "l:" + l.handle ? "Kopiert" : "Nachricht kopieren"}</button>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {yang && (
+        <div style={{ marginTop: 12 }}>
+          <p style={{ fontSize: 13, color: "#565b68", margin: "0 0 6px" }}>
+            {yang.items.length} Creator · ohne {yang.skipped.offen} offene, {yang.skipped.verzichtet} Verzichte, {yang.skipped.nichtBerechtigt} nicht berechtigte
+          </p>
+          <textarea readOnly value={yang.text || "Noch keine bestätigten Zeiten."} rows={8} style={area} />
+          <div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginTop: 6 }}>
+            <button type="button" style={btn} disabled={!yang.text} onClick={() => copy("yang", yang.text)}>{copied === "yang" ? "Kopiert (noch nicht als gesendet markiert)" : "Text kopieren"}</button>
+            <button type="button" style={btn} disabled={busy || !yang.items.length}
+              onClick={() => { if (confirm("Hast du genau diese Liste an Yang gesendet?")) run(() => markSentAction(yang.items.map((i) => ({ creatorId: i.creatorId, version: i.version }))), (r) => setMsg(r.ok ? `${r.marked} als an Yang gesendet bestätigt${r.conflicts ? `, ${r.conflicts} inzwischen geändert (nicht markiert)` : ""}` : r.message)); }}>
+              Ich habe diese Liste an Yang gesendet
+            </button>
+          </div>
+        </div>
+      )}
+    </section>
+  );
+}
+
+const box: React.CSSProperties = { fontFamily: "DM, system-ui, sans-serif", padding: 14, borderBottom: "1px solid #e4e6ed", background: "#fff", color: "#151619" };
+const btn: React.CSSProperties = { minHeight: 44, padding: "0 14px", borderRadius: 12, border: "1px solid #d8dce4", background: "#f7f8fb", fontWeight: 700, fontSize: 14, cursor: "pointer", color: "#151619" };
+const area: React.CSSProperties = { width: "100%", font: "inherit", fontSize: 14, padding: 10, borderRadius: 12, border: "1px solid #d8dce4" };

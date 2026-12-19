@@ -1,0 +1,119 @@
+"use server";
+
+// 05/06 · Admin-Aktionen für die Push-Runde (nur freigegebener Admin, jede Aktion prüft erneut).
+// Wirkt ausschließlich über die Funktionen aus Migration 0070. Ist 0070 nicht eingespielt: "nicht verbunden".
+// Kein Versand: Links und Nachrichten werden nur zum Kopieren angezeigt. Linkkennungen werden nur einmal
+// an den Admin zurückgegeben, nie gespeichert (nur ihr SHA-256) und nie protokolliert.
+
+import { randomBytes } from "node:crypto";
+import { headers } from "next/headers";
+import { requireAdmin } from "@/lib/supabase/auth-helpers";
+import { hasLiveAccess, isMissingRelation } from "@/lib/live/data";
+import { readSnapshotFile } from "@/lib/planung/snapshot";
+import { rosterRows } from "@/lib/push/roster";
+import { hashToken } from "@/lib/push/store";
+import { buildYang, type OverviewRow, type YangExport } from "@/lib/push/yang";
+import { personalMessage } from "@/lib/push/dates";
+import { testWeek } from "@/lib/push/time";
+
+type Fail = { ok: false; message: string };
+const NOT_CONNECTED: Fail = { ok: false, message: "Push-Speicher nicht verbunden (Migration 0070 nicht eingespielt)." };
+
+async function guard() {
+  const { supabase } = await requireAdmin();
+  if (!(await hasLiveAccess(supabase))) return null;
+  return supabase;
+}
+
+async function campaignId(sb: NonNullable<Awaited<ReturnType<typeof guard>>>, week: string) {
+  const { data, error } = await sb.rpc("push_admin_campaign", { p_market: "DE", p_week_start: week });
+  if (error) return { error: isMissingRelation(error) ? NOT_CONNECTED : ({ ok: false, message: "Runde konnte nicht angelegt werden." } as Fail) };
+  const d = data as { ok?: boolean; campaign_id?: string; reason?: string };
+  if (!d?.ok || !d.campaign_id) return { error: { ok: false, message: "Runde abgelehnt: " + (d?.reason ?? "unbekannt") } as Fail };
+  return { id: d.campaign_id };
+}
+
+// Wochenliste aus Gruppen + bestätigten Einzelpersonen an 0070 übergeben
+export async function syncWeekRosterAction(): Promise<Fail | { ok: true; rows: number; removed: number; problems: string[] }> {
+  const sb = await guard();
+  if (!sb) return { ok: false, message: "Kein Zugriff." };
+  const snap = await readSnapshotFile();
+  if (snap.kind !== "ok" || !snap.rosterAt) return { ok: false, message: "Creator-Liste noch nicht verbunden." };
+  const { rows, problems } = rosterRows(snap.data);
+  const week = testWeek(new Date());
+  const c = await campaignId(sb, week);
+  if ("error" in c) return c.error!;
+  const { data, error } = await sb.rpc("push_admin_roster", {
+    p_campaign_id: c.id, p_rows: rows, p_synced_at: snap.rosterAt, p_complete: problems.length === 0, p_source: "gruppen+einzeln",
+  });
+  if (error) return isMissingRelation(error) ? NOT_CONNECTED : { ok: false, message: "Abgleich fehlgeschlagen." };
+  const d = data as { ok?: boolean; rows?: number; removed?: number; reason?: string };
+  if (!d?.ok) return { ok: false, message: "Abgleich abgelehnt: " + (d?.reason ?? "unbekannt") };
+  return { ok: true, rows: d.rows ?? 0, removed: d.removed ?? 0, problems };
+}
+
+// Persönliche Links für alle berechtigten Empfänger ohne aktiven Link. Nur Anzeige, kein Versand.
+export async function createLinksAction(): Promise<Fail | { ok: true; links: { handle: string; language: string; message: string }[] }> {
+  const sb = await guard();
+  if (!sb) return { ok: false, message: "Kein Zugriff." };
+  const week = testWeek(new Date());
+  const { data, error } = await sb.rpc("push_admin_week", { p_market: "DE", p_week_start: week });
+  if (error) return isMissingRelation(error) ? NOT_CONNECTED : { ok: false, message: "Übersicht nicht lesbar." };
+  const d = data as { ok?: boolean; campaign_id?: string; campaign?: { roster_complete?: boolean }; rows?: { creator_id: string; handle: string; language: string; eligible: boolean; link: string }[] };
+  if (!d?.ok || !d.campaign_id) return { ok: false, message: "Erst die Wochenliste übernehmen." };
+  if (!d.campaign?.roster_complete) return { ok: false, message: "Wochenliste unvollständig, keine Links." };
+  const h = await headers();
+  const origin = `${h.get("x-forwarded-proto") ?? "https"}://${h.get("host")}`;
+  const links: { handle: string; language: string; message: string }[] = [];
+  for (const r of d.rows ?? []) {
+    if (!r.eligible || r.link === "aktiv") continue;
+    const token = randomBytes(32).toString("base64url");
+    const res = await sb.rpc("push_admin_link", { p_campaign_id: d.campaign_id, p_creator_id: r.creator_id, p_token_hash: hashToken(token) });
+    if (res.error || !(res.data as { ok?: boolean })?.ok) continue;
+    const lang = r.language === "FR" || r.language === "TR" ? r.language : "DE";
+    links.push({ handle: r.handle, language: lang, message: personalMessage(week, lang, `${origin}/push#${token}`) });
+  }
+  return { ok: true, links };
+}
+
+export async function revokeLinkAction(creatorId: unknown): Promise<Fail | { ok: true }> {
+  const sb = await guard();
+  if (!sb) return { ok: false, message: "Kein Zugriff." };
+  if (typeof creatorId !== "string" || !/^[0-9]{5,25}$/.test(creatorId)) return { ok: false, message: "ID ungültig." };
+  const week = testWeek(new Date());
+  const ov = await sb.rpc("push_admin_week", { p_market: "DE", p_week_start: week });
+  const id = (ov.data as { campaign_id?: string })?.campaign_id;
+  if (ov.error || !id) return NOT_CONNECTED;
+  const { data } = await sb.rpc("push_admin_revoke", { p_campaign_id: id, p_creator_id: creatorId });
+  return (data as { ok?: boolean })?.ok ? { ok: true } : { ok: false, message: "Kein aktiver Link." };
+}
+
+// 06 · Yang-Export (nur lesen, setzt keinen Status)
+export async function yangExportAction(): Promise<Fail | ({ ok: true } & YangExport)> {
+  const sb = await guard();
+  if (!sb) return { ok: false, message: "Kein Zugriff." };
+  const week = testWeek(new Date());
+  const { data, error } = await sb.rpc("push_admin_week", { p_market: "DE", p_week_start: week });
+  if (error) return isMissingRelation(error) ? NOT_CONNECTED : { ok: false, message: "Übersicht nicht lesbar." };
+  const d = data as { ok?: boolean; rows?: OverviewRow[] };
+  if (!d?.ok) return { ok: false, message: "Für diese Woche gibt es noch keine Runde." };
+  return { ok: true, ...buildYang(d.rows ?? [], week) };
+}
+
+// 06 · Nesip bestätigt von Hand: diese Versionen sind an Yang gesendet (Kopieren allein zählt nicht)
+export async function markSentAction(items: unknown): Promise<Fail | { ok: true; marked: number; conflicts: number }> {
+  const sb = await guard();
+  if (!sb) return { ok: false, message: "Kein Zugriff." };
+  if (!Array.isArray(items) || items.length > 500) return { ok: false, message: "Eingabe ungültig." };
+  const week = testWeek(new Date());
+  const ov = await sb.rpc("push_admin_week", { p_market: "DE", p_week_start: week });
+  const id = (ov.data as { campaign_id?: string })?.campaign_id;
+  if (ov.error || !id) return NOT_CONNECTED;
+  let marked = 0, conflicts = 0;
+  for (const it of items as { creatorId?: unknown; version?: unknown }[]) {
+    if (typeof it?.creatorId !== "string" || !Number.isInteger(it?.version)) continue;
+    const { data } = await sb.rpc("push_admin_mark_sent", { p_campaign_id: id, p_creator_id: it.creatorId, p_version: it.version });
+    if ((data as { ok?: boolean })?.ok) marked++; else conflicts++;
+  }
+  return { ok: true, marked, conflicts };
+}

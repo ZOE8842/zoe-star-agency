@@ -16,9 +16,10 @@ import type { Metadata } from "next";
 import { requireAdmin } from "@/lib/supabase/auth-helpers";
 import { hasLiveAccess } from "@/lib/live/data";
 import { FR_ENABLED, textsDE, type PlanInput } from "@/lib/planung/core";
-import { loadSnapshot } from "@/lib/planung/snapshot";
+import { loadSnapshot, readSnapshotFile } from "@/lib/planung/snapshot";
 import { testProfilesEnabled, testSnapshot } from "@/lib/planung/testprofiles";
-import { loadWeekOverview, rosterState, type RosterState } from "@/lib/push/admin";
+import { loadWeekOverview, pushStoreConnected, rosterState, type RosterState } from "@/lib/push/admin";
+import { PushRunde } from "./PushRunde";
 import { berlinDate, pushDeadline, testWeek } from "@/lib/push/time";
 import { pushDates, personalMessage } from "@/lib/push/dates";
 import { PlanungClient } from "./PlanungClient";
@@ -93,7 +94,14 @@ export default async function PlanungPage() {
     note: ["Quelle: " + source, "FR ohne Push (nicht Elite)", "Stand " + data.asOf].join(" · "),
     texts: { DE: textsDE(week) },
   };
-  return <PlanungClient snapshot={data} options={options} status={status} />;
+  const storeConnected = db ? true : await pushStoreConnected(supabase, week);
+  const canSync = storeConnected && (await readSnapshotFile()).kind === "ok";
+  return (
+    <>
+      <PlanungClient snapshot={data} options={options} status={status} />
+      <PushRunde connected={storeConnected && state === "vollstaendig"} canSync={canSync} />
+    </>
+  );
 }
 
 function isoWeek(date: string): number {
