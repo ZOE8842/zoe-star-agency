@@ -176,3 +176,14 @@ test("Team laut Backstage: ueber 45 Minuten = Stand veraltet, Ausfall nicht = ni
   // nur alter Erfolg ohne Fehler → veraltet
   assert.equal(L.sourceState([{ ...h[0], state: "ok", lastErrorAt: null }], "backstage_overview", "DE", now, L.TEAM_STALE_MS), "stale");
 });
+test("Trigger-Ereignis exakt wie signals: realtime:false verdraengt keinen gueltigen Trigger", () => {
+  const late = { ...g, eventId: "late", at: now - 1, realtime: false };
+  const ok = { ...g, eventId: "ok", at: now - 5 };
+  const x = sig([ok, late]);
+  assert.equal(x.triggerEventId, "ok");
+  assert.ok(x.alertKey);
+  assert.equal(sig([late]).triggerEventId, null);
+  // Geschenk an Gast oder unbekannt ist nie Trigger
+  assert.equal(sig([{ ...g, recipient: "guest" }]).triggerEventId, null);
+  assert.equal(sig([{ ...g, recipient: null }]).triggerEventId, null);
+});

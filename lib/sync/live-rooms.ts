@@ -113,15 +113,15 @@ async function computeAlerts(sb: SupabaseClient, now: number): Promise<{ armed: 
       const checked = "checked" in s && typeof s.checked === "number" ? s.checked : undefined;
       const sig = signals({ id: s.id, market: s.market, room: s.room, start: s.start, checked }, roomEvents, watch, now, data.armedAt);
       if (sig.alertKey) {
-        const trigger = sig.hints.filter((h) => h.role === "host").sort((a, b) => b.at - a.at)[0];
+        // Trigger exakt wie signals(): nur Echtzeit-Geschenke an den Host ab Aktivierung
         // Alarm schreibt nur die Datenbank-Funktion unter der sec_uid-Sperre;
         // sie prueft alle Bedingungen erneut, Schluessel Markt+sec_uid+Raum.
-        if (!trigger) continue;
+        if (!sig.triggerEventId) continue;
         const { data: ok, error } = await sb.rpc("live_raise_alert", {
           p_market: s.market,
           p_creator_id: s.row.creator_id,
           p_room_id: s.room,
-          p_event_id: trigger.eventId,
+          p_event_id: sig.triggerEventId,
         });
         if (!error && ok === true) created++;
       } else if (sig.needsCheck) {

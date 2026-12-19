@@ -22,11 +22,13 @@
 --     gezaehlt.
 --
 -- Sperren
---   Eine Advisory-Sperre pro sec_uid ('live_creator:<sec_uid>'). live_ingest
---   erwirbt alle benoetigten Sperren einer Lieferung auf einmal, global
---   sortiert nach Sperrschluessel. live_decide und live_raise_alert nehmen
---   jeweils genau eine dieser Sperren. Alarme schreibt nur live_raise_alert
---   unter dieser Sperre, eindeutig ueber (market, creator_id, room_id).
+--   Eine Advisory-Sperre pro sec_uid ('live_creator:<sec_uid>') und eine pro
+--   Raum ('live_room:<markt>:<room_id>'). live_ingest erwirbt alle Sperren
+--   einer Lieferung (alle referenzierten Raeume und sec_uids) auf einmal, in
+--   EINER global nach Sperrschluessel sortierten Liste. live_decide und
+--   live_raise_alert nehmen genau eine sec_uid-Sperre. Alarme legt nur
+--   live_raise_alert (SECURITY DEFINER) an; niemand sonst hat DML auf
+--   live_alerts. Eindeutig ueber (market, creator_id, room_id).
 --
 -- Datenschutz / Grundsaetze
 --   * Keine Stream-URLs, kein Video, keine Aufnahme. Die Tabellen haben dafuer
@@ -62,6 +64,7 @@
 -- Rueckbau (reversibel, loescht nur Daten dieser Migration)
 --   drop function if exists public.live_decide(text, text, text, text, integer);
 --   drop function if exists public.live_raise_alert(text, text, text, text);
+--   drop function if exists public.live_mark_alert_seen(bigint);
 --   drop function if exists public.live_request_check(text, text);
 --   drop function if exists public.live_ingest(jsonb);
 --   drop function if exists public.live_lock_creator(text);
@@ -335,7 +338,7 @@ grant  execute on function public.live_lock_creator(text) to service_role;
 -- 10) Ingest (nur service_role) ----------------------------------------------
 -- Ein Aufruf = eine Transaktion. Idempotent: gleiche Lieferung zweimal
 -- aendert nichts. Aeltere Meldungen ueberschreiben neuere nicht.
--- Reihenfolge: alle Sperren der Lieferung global sortiert → schreiben.
+-- Reihenfolge: alle Sperren (Raum + sec_uid) global sortiert -> schreiben.
 
 create or replace function public.live_ingest(p jsonb)
 returns jsonb
@@ -353,44 +356,56 @@ declare
   n_health    integer := 0;
   n_team      integer := 0;
   n_conflict  integer := 0;
-  v_conflicts text[] := '{}';
+  v_in_rooms  text[] := '{}';   -- alle Raeume, die diese Lieferung meldet
+  v_accepted  text[] := '{}';   -- davon tatsaechlich angenommen (RETURNING)
 begin
-  -- Sperren: jede sec_uid aus Raeumen, Pruefungen und den betroffenen
-  -- bestehenden Raeumen, global nach Sperrschluessel sortiert.
-  perform pg_advisory_xact_lock(s.k)
+  -- Sperren (Codex-Review Runde 3): EINE global sortierte Liste aus
+  --   * einer Sperre je (market, room_id) fuer ALLE referenzierten Raeume
+  --     (Raeume, Messwerte, Ereignisse, Pruefungen) und
+  --   * einer Sperre je sec_uid (Raeume, Pruefungen, bestehende Raeume).
+  -- Zwei Lieferungen sperren damit immer in derselben Reihenfolge; die
+  -- Erstanlage desselben Raums ist serialisiert.
+  perform pg_advisory_xact_lock(s.k::bigint)
      from (
-       select distinct hashtext('live_creator:' || c) as k
-         from (
-           select nullif(x ->> 'creator_id', '') as c
-             from jsonb_array_elements(coalesce(p -> 'rooms', '[]'::jsonb)) x
-           union
-           select nullif(x ->> 'creator_id', '')
-             from jsonb_array_elements(coalesce(p -> 'checks', '[]'::jsonb)) x
-           union
-           select lr.creator_id
-             from jsonb_array_elements(coalesce(p -> 'rooms', '[]'::jsonb)) x
-             join public.live_rooms lr
-               on lr.market = x ->> 'market' and lr.room_id = x ->> 'room_id'
-         ) u
-        where c is not null
+       select distinct k from (
+         select hashtext('live_room:' || (x ->> 'market') || ':' || (x ->> 'room_id')) as k
+           from jsonb_array_elements(coalesce(p -> 'rooms', '[]'::jsonb)) x
+         union
+         select hashtext('live_room:' || (x ->> 'market') || ':' || (x ->> 'room_id'))
+           from jsonb_array_elements(coalesce(p -> 'metrics', '[]'::jsonb)) x
+         union
+         select hashtext('live_room:' || (x ->> 'market') || ':' || (x ->> 'room_id'))
+           from jsonb_array_elements(coalesce(p -> 'events', '[]'::jsonb)) x
+         union
+         select hashtext('live_creator:' || c)
+           from (
+             select nullif(x ->> 'creator_id', '') as c
+               from jsonb_array_elements(coalesce(p -> 'rooms', '[]'::jsonb)) x
+             union
+             select nullif(x ->> 'creator_id', '')
+               from jsonb_array_elements(coalesce(p -> 'checks', '[]'::jsonb)) x
+             union
+             select lr.creator_id
+               from jsonb_array_elements(coalesce(p -> 'rooms', '[]'::jsonb)) x
+               join public.live_rooms lr
+                 on lr.market = x ->> 'market' and lr.room_id = x ->> 'room_id'
+           ) u
+          where c is not null
+       ) all_keys
+       where k is not null
      ) s
     order by s.k;
 
-  -- Raeume mit abweichender sec_uid gegenueber dem bekannten Raum: verwerfen
-  select coalesce(array_agg((x ->> 'market') || ':' || (x ->> 'room_id')), '{}')
-    into v_conflicts
-    from jsonb_array_elements(coalesce(p -> 'rooms', '[]'::jsonb)) x
-    join public.live_rooms lr
-      on lr.market = x ->> 'market' and lr.room_id = x ->> 'room_id'
-   where lr.creator_id is not null
-     and nullif(x ->> 'creator_id', '') is not null
-     and lr.creator_id <> x ->> 'creator_id';
+  select coalesce(array_agg(distinct (x ->> 'market') || ':' || (x ->> 'room_id')), '{}')
+    into v_in_rooms
+    from jsonb_array_elements(coalesce(p -> 'rooms', '[]'::jsonb)) x;
+  n_in := cardinality(v_in_rooms);
 
-  select count(*) into n_in
-    from (select distinct x ->> 'market', x ->> 'room_id'
-            from jsonb_array_elements(coalesce(p -> 'rooms', '[]'::jsonb)) x) d;
-
-  -- je (market, room_id) nur die neueste Meldung dieser Lieferung
+  -- je (market, room_id) nur die neueste Meldung dieser Lieferung. Ein Raum
+  -- mit bekannter, abweichender sec_uid wird nicht angenommen (WHERE unten).
+  -- Angenommene Raeume kommen per RETURNING zurueck; nur sie (bzw. bekannte
+  -- Raeume, die diese Lieferung nicht meldet) bekommen Messwerte/Ereignisse.
+  with up as (
   insert into public.live_rooms as t (
     market, room_id, creator_id, handle, handle_seen_at, started_at, first_seen_at, status, status_at,
     in_master, is_team, viewers_now, viewers_total, likes_total, diamonds_session,
@@ -412,7 +427,6 @@ begin
     follower_count bigint, guest_count integer, observed_since timestamptz,
     measured_at timestamptz, source text, labels text[]
   )
-  where (r.market || ':' || r.room_id) <> all (v_conflicts)
   order by r.market, r.room_id, r.status_at desc
   on conflict (market, room_id) do update set
     -- sec_uid: nur einmal setzen, nie aendern
@@ -457,12 +471,17 @@ begin
     labels           = case when excluded.status_at >= t.status_at then excluded.labels else t.labels end,
     measured_at      = greatest(t.measured_at, excluded.measured_at),
     updated_at       = now()
-  -- Absicherung gegen gleichzeitige Erstanlage mit anderer sec_uid
-  where t.creator_id is null or excluded.creator_id is null or t.creator_id = excluded.creator_id;
-  get diagnostics n_rooms = row_count;
+  -- bekannte, abweichende sec_uid: Meldung nicht annehmen (Konflikt)
+  where t.creator_id is null or excluded.creator_id is null or t.creator_id = excluded.creator_id
+  returning t.market, t.room_id
+  )
+  select coalesce(array_agg(up.market || ':' || up.room_id), '{}') into v_accepted from up;
+  n_rooms := cardinality(v_accepted);
   n_conflict := greatest(0, n_in - n_rooms);
 
-  -- Messverlauf (nur bekannte Raeume ohne Konflikt; Duplikate ignoriert)
+  -- Abhaengige Daten nur fuer angenommene Raeume oder fuer bekannte Raeume,
+  -- die diese Lieferung nicht selbst meldet. Abgelehnte Raeume: nichts.
+  -- Messverlauf (Duplikate ignoriert), sortiert nach Konfliktschluessel
   insert into public.live_room_metrics (
     market, room_id, measured_at, source, viewers_now, viewers_total, likes_total,
     diamonds_session, gifters_count, followers_new
@@ -474,8 +493,10 @@ begin
     viewers_total integer, likes_total bigint, diamonds_session bigint, gifters_count integer,
     followers_new integer
   )
-  where (m.market || ':' || m.room_id) <> all (v_conflicts)
-    and exists (select 1 from public.live_rooms x where x.market = m.market and x.room_id = m.room_id)
+  where ((m.market || ':' || m.room_id) = any (v_accepted)
+         or ((m.market || ':' || m.room_id) <> all (v_in_rooms)
+             and exists (select 1 from public.live_rooms x where x.market = m.market and x.room_id = m.room_id)))
+  order by m.market, m.room_id, m.source, m.measured_at
   on conflict (market, room_id, source, measured_at) do nothing;
   get diagnostics n_metrics = row_count;
 
@@ -496,8 +517,9 @@ begin
     recipient_role text, gift_name text, gift_count integer, diamonds integer, final boolean,
     realtime boolean, supporter_ref text, supporter_marked boolean
   )
-  where (e.market || ':' || e.room_id) <> all (v_conflicts)
-    and exists (select 1 from public.live_rooms x where x.market = e.market and x.room_id = e.room_id)
+  where ((e.market || ':' || e.room_id) = any (v_accepted)
+         or ((e.market || ':' || e.room_id) <> all (v_in_rooms)
+             and exists (select 1 from public.live_rooms x where x.market = e.market and x.room_id = e.room_id)))
   order by e.market, e.event_id, coalesce(e.final, false) desc
   on conflict (market, event_id) do update set
     final          = true,
@@ -512,7 +534,10 @@ begin
   get diagnostics n_events = row_count;
 
   -- Einladbarkeits-Pruefungen: nur mit sec_uid (sonst verworfen)
-  select count(*) into n_checks_in from jsonb_array_elements(coalesce(p -> 'checks', '[]'::jsonb));
+  -- (P3: Pruefungen ohne sec_uid separat zaehlen, Duplikate zaehlen nicht mit)
+  select count(*) into n_checks_in
+    from jsonb_array_elements(coalesce(p -> 'checks', '[]'::jsonb)) x
+   where nullif(x ->> 'creator_id', '') is null;
   insert into public.live_eligibility_checks (
     market, creator_id, handle, room_id, result, checked_at, source, reason
   )
@@ -522,6 +547,7 @@ begin
     checked_at timestamptz, source text, reason text
   )
   where nullif(c.creator_id, '') is not null
+  order by c.market, c.creator_id, c.source, c.checked_at
   on conflict (market, creator_id, source, checked_at) do nothing;
   get diagnostics n_checks = row_count;
 
@@ -587,7 +613,7 @@ begin
 
   return jsonb_build_object(
     'rooms', n_rooms, 'metrics', n_metrics, 'events', n_events,
-    'checks', n_checks, 'checks_without_id', n_checks_in - n_checks,
+    'checks', n_checks, 'checks_without_id', n_checks_in,
     'health', n_health, 'team', n_team, 'conflicts', n_conflict
   );
 end;
@@ -596,10 +622,21 @@ $$;
 revoke execute on function public.live_ingest(jsonb) from public, anon, authenticated;
 grant  execute on function public.live_ingest(jsonb) to service_role;
 
--- 11) Alarm schreiben (nur service_role, unter der Creator-Sperre) --------------
+-- 11) Alarme: Anlage nur ueber live_raise_alert (SECURITY DEFINER) ------------
+-- Codex-Review Runde 3: service_role darf live_alerts nicht direkt aendern.
 -- Die Route berechnet Kandidaten mit lib/live/selection.ts (signals). Diese
--- Funktion prueft unter der Sperre erneut und schreibt hoechstens einen
--- Alarm je (market, creator_id, room_id). Rueckgabe: true = neu angelegt.
+-- Funktion prueft UNTER der sec_uid-Sperre alles erneut und schreibt
+-- hoechstens einen Alarm je (market, creator_id, room_id):
+--   * Alarme aktiviert, Raum LIVE und frisch, Masterliste, kein Team (in
+--     keinem Markt), keine Entscheidung gruen/rot;
+--   * das NEUESTE qualifizierende Geschenk (markiert, final, Echtzeit, direkt
+--     an den Host, ab Aktivierung und Sitzungsbeginn) bestimmt, welche
+--     Pruefung noetig ist; die neueste Pruefung muss danach liegen;
+--   * widerspruechliche Pruefungen zur selben Zeit sperren (fail-closed).
+-- p_event_id ist nur der Hinweis der Route; gespeichert wird das neueste
+-- qualifizierende Geschenk. Rueckgabe: true = neu angelegt.
+
+revoke insert, update, delete on table public.live_alerts from service_role, authenticated;
 
 create or replace function public.live_raise_alert(
   p_market text,
@@ -609,7 +646,7 @@ create or replace function public.live_raise_alert(
 )
 returns boolean
 language plpgsql
-security invoker
+security definer
 set search_path = pg_catalog, public
 as $$
 declare
@@ -619,7 +656,7 @@ declare
   c       public.live_eligibility_checks%rowtype;
   v_start timestamptz;
 begin
-  if p_creator_id is null or p_market is null or p_room_id is null or p_event_id is null then
+  if p_creator_id is null or p_market is null or p_room_id is null then
     return false;
   end if;
   perform public.live_lock_creator(p_creator_id);
@@ -631,9 +668,12 @@ begin
 
   select * into r from public.live_rooms
    where market = p_market and room_id = p_room_id and creator_id = p_creator_id;
-  if not found or r.status <> 'live' or not r.in_master or r.is_team
+  if not found or r.status <> 'live' or not r.in_master
      or r.status_at < now() - interval '7 minutes' then
     return false;
+  end if;
+  if exists (select 1 from public.live_rooms t where t.creator_id = p_creator_id and t.is_team) then
+    return false;  -- eigener Creator, in irgendeinem Markt
   end if;
   v_start := coalesce(r.started_at, r.first_seen_at);
 
@@ -642,11 +682,15 @@ begin
     return false;
   end if;
 
-  select * into e from public.live_room_events
-   where market = p_market and event_id = p_event_id and room_id = p_room_id;
-  if not found or e.kind <> 'gift' or not e.final or not e.realtime or not e.supporter_marked
-     or e.recipient_role <> 'host' or e.occurred_at < v_armed or e.occurred_at < v_start
-     or e.occurred_at > now() then
+  -- neuestes qualifizierendes Geschenk dieser Sitzung
+  select * into e from public.live_room_events x
+   where x.market = p_market and x.room_id = p_room_id
+     and x.kind = 'gift' and x.final and x.realtime and x.supporter_marked
+     and x.recipient_role = 'host'
+     and x.occurred_at >= v_armed and x.occurred_at >= v_start and x.occurred_at <= now()
+   order by x.occurred_at desc, x.id desc
+   limit 1;
+  if not found then
     return false;
   end if;
 
@@ -659,9 +703,16 @@ begin
      or c.checked_at < now() - interval '5 minutes' then
     return false;
   end if;
+  if exists (
+    select 1 from public.live_eligibility_checks x
+     where x.market = p_market and x.creator_id = p_creator_id
+       and x.checked_at = c.checked_at and x.result <> c.result
+  ) then
+    return false;
+  end if;
 
   insert into public.live_alerts (market, creator_id, handle, room_id, room_started_at, event_id, checked_at)
-  values (p_market, p_creator_id, r.handle, p_room_id, r.started_at, p_event_id, c.checked_at)
+  values (p_market, p_creator_id, r.handle, p_room_id, r.started_at, e.event_id, c.checked_at)
   on conflict (market, creator_id, room_id) do nothing;
   return found;
 end;
@@ -670,6 +721,24 @@ $$;
 revoke execute on function public.live_raise_alert(text, text, text, text) from public, anon, authenticated;
 grant  execute on function public.live_raise_alert(text, text, text, text) to service_role;
 
+-- Alarm als gesehen markieren: nur der freigegebene Admin, nur seen_at.
+create or replace function public.live_mark_alert_seen(p_id bigint)
+returns boolean
+language plpgsql
+security definer
+set search_path = pg_catalog, public
+as $$
+begin
+  if not public.portal_is_allowed_admin() then
+    raise exception 'not_allowed' using errcode = '42501';
+  end if;
+  update public.live_alerts set seen_at = coalesce(seen_at, now()) where id = p_id;
+  return found;
+end;
+$$;
+
+revoke execute on function public.live_mark_alert_seen(bigint) from public, anon;
+grant  execute on function public.live_mark_alert_seen(bigint) to authenticated;
 -- 12) Frische Pruefung anfordern (Admin) --------------------------------------
 -- Setzt den serverseitigen Anforderungszeitpunkt fuer Gruen. Der Dienst auf
 -- dem Haupt-PC bekommt offene Anforderungen in der Sync-Antwort zurueck.
@@ -776,6 +845,11 @@ begin
    where market = p_market and room_id = p_room_id and creator_id = p_creator_id;
   if not found then
     return jsonb_build_object('ok', false, 'reason', 'room_unknown');
+  end if;
+  -- unter der Sperre erneut: Masterliste und kein eigener Creator (in keinem Markt)
+  if not r.in_master
+     or exists (select 1 from public.live_rooms t where t.creator_id = p_creator_id and t.is_team) then
+    return jsonb_build_object('ok', false, 'reason', 'not_candidate');
   end if;
 
   if p_action = 'green' then

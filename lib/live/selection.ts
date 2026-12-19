@@ -164,6 +164,8 @@ export interface SignalResult {
   hints: Hint[];
   needsCheck: boolean;
   alertKey: string | null;
+  // neuestes Geschenk, das den Alarm ausloesen darf (exakt die supports-Menge)
+  triggerEventId: string | null;
 }
 
 export function signals(
@@ -200,11 +202,13 @@ export function signals(
     if (role === "host" && e.at >= armedAt && e.realtime === true) supports.push(e);
   }
   const newest = supports.reduce((x, e) => Math.max(x, e.at), -Infinity);
+  const trigger = supports.reduce<LiveEvent | null>((x, e) => (!x || e.at > x.at ? e : x), null);
   const checked = typeof s.checked === "number" ? s.checked : -Infinity;
   return {
     hints,
     needsCheck: supports.length > 0 && !(checked >= newest),
     alertKey: supports.length > 0 && checked >= newest ? key(s.market, s.id, s.room, s.start) : null,
+    triggerEventId: trigger ? trigger.eventId : null,
   };
 }
 
