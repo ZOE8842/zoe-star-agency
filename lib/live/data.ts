@@ -56,7 +56,7 @@ const ROOM_COLUMNS =
   "followers_new,comments_count,follower_count,guest_count,observed_since,measured_at,source," +
   "labels,check_requested_at";
 
-interface EventRow {
+export interface EventRow {
   market: Market;
   room_id: string;
   event_id: string;
@@ -65,6 +65,7 @@ interface EventRow {
   recipient_role: "host" | "guest" | "unknown";
   gift_name: string | null;
   gift_count: number | null;
+  diamonds: number | null; // Anzahl x Katalogpreis (Haupt-PC), keine bestaetigte Gutschrift
   final: boolean;
   realtime: boolean;
   supporter_ref: string | null;
@@ -191,7 +192,7 @@ export async function loadLiveData(sb: SupabaseClient, now: number): Promise<Liv
       .gte("created_at", iso(now - 24 * 3600_000)),
     sb
       .from("live_room_events")
-      .select("market,room_id,event_id,kind,occurred_at,recipient_role,gift_name,gift_count,final,realtime,supporter_ref")
+      .select("market,room_id,event_id,kind,occurred_at,recipient_role,gift_name,gift_count,diamonds,final,realtime,supporter_ref")
       .eq("supporter_marked", true)
       .gte("occurred_at", since)
       .order("occurred_at", { ascending: false })
@@ -451,7 +452,9 @@ function card(
       giftName: typeof h.giftName === "string" ? h.giftName : null,
       count: typeof h.count === "number" ? h.count : null,
     }));
-  const marked = new Set(sig.hints.filter((h) => h.role !== "visit").map((h) => h.sender)).size;
+  // Supporter 1.4: nur Geschenke an den Host zaehlen als Markierung dieses Creators.
+  // Gast- und unbekannte Empfaenger nie dem Host zurechnen, Anwesenheit getrennt.
+  const marked = new Set(sig.hints.filter((h) => h.role === "host").map((h) => h.sender)).size;
   const decision = data.decisions.find((d) => d.creator_id === r.id);
   return {
     key: `${r.market}:${r.room}`,

@@ -11,6 +11,8 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { buildBoard, isMissingRelation, loadLiveData, selectInput, type BoardView, type LiveData } from "@/lib/live/data";
 import { BOARD_ROOM_TTL_MS, CHECK_TTL_MS, MARKETS, select } from "@/lib/live/selection";
 import { normalizeLiveHandle, sourceLabel } from "@/lib/live/view";
+import { attributeEvents, markingsFor, supportFor, tileHint, type ZoeSupport } from "@/lib/supporter/events";
+import { supporterAlerts } from "@/lib/zoe-ui/supporter";
 import {
   computeDelta,
   formatAge,
@@ -387,13 +389,40 @@ export async function zoeQueryData(
     ]),
   ) as Record<ZoeMarket, Set<string>>;
 
-  // markierte Supporter je sec_uid (Anzeige wie im LIVE-Raster, nur Hash/Label)
+  // Supporter 1.4: markierte Geschenke je sec_uid. Zugeordnet wird nur ein
+  // Geschenk an den Host eines Raums mit stabiler ID. Gast/unbekannt nie dem
+  // Host zurechnen, Anwesenheit getrennt (lib/supporter/events.ts).
   const watch = new Map<string, string>();
+  const support = new Map<string, ZoeSupport>();
   const board = data.connected && !data.problem ? buildBoard(data, now) : null;
-  if (board) {
-    for (const c of board.scout) {
-      const h = c.hints.find((x) => x.role !== "visit");
-      if (c.marked > 0 && h && !c.identityOpen) watch.set(c.creatorKey, h.supporter);
+  const supportOk = !!board;
+  const att = supportOk
+    ? attributeEvents(
+        data.events,
+        data.rooms.map((r) => ({
+          market: r.market,
+          room: r.room,
+          creatorId: r.row.creator_id,
+          handle: r.row.handle,
+          start: r.row.started_at !== null ? r.start : null,
+        })),
+        now,
+      )
+    : null;
+  if (att) {
+    const roomsById = new Map<string, string[]>();
+    for (const r of data.rooms) {
+      if (r.market !== req.market || !r.row.creator_id) continue;
+      const list = roomsById.get(r.row.creator_id) ?? [];
+      list.push(r.room);
+      roomsById.set(r.row.creator_id, list);
+    }
+    for (const [id, rooms] of roomsById) {
+      const s = supportFor(id, req.market, att, rooms, now);
+      if (s.giftTotal === 0 && s.visitTotal === 0 && !s.unassigned.guest && !s.unassigned.unknown && !s.unassigned.hostWithoutId) continue;
+      support.set(id, s);
+      const hint = tileHint(s);
+      if (hint) watch.set(id, hint);
     }
   }
 
@@ -414,6 +443,7 @@ export async function zoeQueryData(
     hidden: hides.ids,
     hiddenInfo: hides.info,
     watch,
+    support,
     own: own.own,
     ownStale: { DE: req.market === "DE" ? own.stale : true, FR: req.market === "FR" ? own.stale : true },
     roomTTL: BOARD_ROOM_TTL_MS,
@@ -456,6 +486,10 @@ export async function zoeQueryData(
       counts: countsFor(all, req.market, own.liveCount),
       summary,
       notice,
+      markings: att ? markingsFor(att, req.market) : [],
+      // Glocke: nur bestaetigte, live empfangene Host-Geschenke in geprueft freien Raeumen ab Scharfschaltung
+      alerts: board ? supporterAlerts(data, select(selectInput(data, req.market, now)).scout, req.market, now) : null,
+      supportState: supportOk ? "ok" : "missing",
     },
   };
 }

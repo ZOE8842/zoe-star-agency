@@ -7,6 +7,9 @@
 // Datenvertrag: ZoeAdapter in components/zoe-ui/ZoeOverlay.tsx
 // (aus der Designuebergabe ZOE-UI-1.0/ZoeOverlay.tsx).
 //
+// Supporter 1.4 (20.12.2026): Typen aus lib/supporter/events.ts nur als
+// "import type" (faellt beim Laden in den Tests weg).
+//
 // Grundregeln (integration.md + Auftrag Nesip 19.12.2026):
 //   * Scouting zeigt nur BESTAETIGT freie, aktuell sendende, nicht
 //     zugeordnete Fremdprofile mit stabiler ID (sec_uid).
@@ -15,7 +18,15 @@
 //   * Filtern, Sortieren, Seiten zu 24 und Zaehlen passieren auf dem Server
 //     ueber ALLE Treffer; bei Gleichstand entscheidet die ID (stabile Reihenfolge).
 
+import type { ZoeMarking, ZoeSupport } from "../supporter/events";
+
+export type { ZoeMarking, ZoeSupport };
+
 export type ZoeMarket = "DE" | "FR";
+// Supporter-Filter: all = ohne Filter, gift = nur mit zugeordnetem Geschenk
+// markierter Supporter an diesen Creator, visit = nur Anwesenheit markierter Supporter
+export type ZoeSupportFilter = "all" | "gift" | "visit";
+export const ZOE_SUPPORT_FILTERS: readonly ZoeSupportFilter[] = ["all", "gift", "visit"];
 export type ZoeView = "live" | "master" | "mine" | "off" | "hidden" | "today" | "own" | "push";
 // ZOE 1.1: "taken" = von jemand anderem reserviert (Gruen eines anderen Admins).
 // "off" bleibt der vorhandene GLOBALE Ausschluss (alter roter Knopf, nur Anzeige
@@ -55,8 +66,11 @@ export interface ZoeProfile {
   likes: number | null;
   views: number | null;
   league?: string;
-  watch?: string | null;
-  gift?: null;
+  watch?: string | null; // Kachel-Hinweis, nur bei zugeordnetem Geschenk an diesen Creator
+  // neuestes zugeordnetes Geschenk (Kurzform fuer die bestehende Profilzeile)
+  gift?: { name: string; amount: number; unit: string } | null;
+  supporter?: ZoeSupport | null; // Supporter-Block im Profil
+
   history: ZoeHistory[];
   // ZOE 1.1: nur fuer den angemeldeten Nutzer ausgeblendet ("Fuer mich ausblenden")
   hidden?: boolean;
@@ -67,6 +81,7 @@ export interface ZoeRequest {
   view: ZoeView;
   search: string;
   only: boolean;
+  support?: ZoeSupportFilter; // fehlt = "all"; only = true wirkt wie "gift"
   order: ZoeOrder;
   offset: number;
   limit: number;
@@ -105,6 +120,10 @@ export interface ZoeResponse {
   counts: ZoeCounts;
   summary: ZoeSummary;
   notice?: string; // ZOE-Patch P3: Datenstand, Abdeckung, Entwurfshinweis
+  markings?: ZoeMarking[]; // Supporter 1.4: markierte Supporter im Markt (ohne Klarnamen)
+  // Glocke (CODE_04, lib/zoe-ui/supporter.ts): null = aus/keine Verbindung, [] = keine
+  alerts?: { creatorId: string; handle: string; supporter: string; giftName: string | null; count: number; at: number }[] | null;
+  supportState?: "ok" | "missing"; // missing = Ereignisquelle nicht lesbar
 }
 
 // ── IDs ────────────────────────────────────────────────────────────────────
@@ -186,6 +205,18 @@ export function compareProfiles(order: ZoeOrder): (a: ZoeProfile, b: ZoeProfile)
   };
 }
 
+// Supporter-Filter. "gift" verlangt ein dem Creator zugeordnetes Geschenk
+// (Gast/unbekannt zaehlt nie), "visit" nur Anwesenheit. Beides getrennt.
+export function supportMatches(p: ZoeProfile, req: ZoeRequest): boolean {
+  const mode: ZoeSupportFilter = req.only ? "gift" : req.support ?? "all";
+  if (mode === "all") return true;
+  const s = p.supporter;
+  // Mit Block entscheidet der Block (auch nach Ende des Lives, watch ist dann leer).
+  // Ohne Block nur der Kachel-Hinweis, der serverseitig nur aus zugeordneten Geschenken entsteht.
+  if (mode === "gift") return s ? s.state === "ok" && s.giftTotal > 0 : !!p.watch;
+  return !!s && s.state === "ok" && s.visitTotal > 0;
+}
+
 export interface PageResult {
   total: number;
   items: ZoeProfile[];
@@ -196,7 +227,7 @@ export function queryProfiles(all: ZoeProfile[], req: ZoeRequest): PageResult {
   const q = normalizeSearch(req.search);
   const hits = all
     .filter((p) => p.market === req.market && inView(p, req.view))
-    .filter((p) => (!req.only || !!p.watch) && (!q || p.handle.toLowerCase().includes(q)))
+    .filter((p) => supportMatches(p, req) && (!q || p.handle.toLowerCase().includes(q)))
     .sort(compareProfiles(req.order));
   // Alle aktuell eigenen Lives aus einem Stand. Keine zweite Abfrage mit
   // wechselnder Reihenfolge. Masterliste und Scouting bleiben seitenweise.
@@ -260,6 +291,8 @@ export interface CandInput {
   freeIds: Record<ZoeMarket, Set<string>>;
   decisions: CandDecision[];
   watch: Map<string, string>; // sec_uid -> Anzeige des markierten Supporters
+  // Supporter 1.4: Block je sec_uid (nur zugeordnete Geschenke, Anwesenheit getrennt)
+  support?: Map<string, ZoeSupport>;
   own: CandOwn[];
   ownStale: Record<ZoeMarket, boolean>; // Backstage-Stand veraltet
   roomTTL: number; // Anzeige-Frist Raum (BOARD_ROOM_TTL_MS)
@@ -292,6 +325,13 @@ function liveState(r: CandRoom, now: number, ttl: number): boolean | null {
   if (r.status === "ended") return false;
   // "live", aber alte Meldung: unklar, nicht offline
   return fresh ? true : null;
+}
+
+// Kurzform des neuesten zugeordneten Geschenks fuer die Profilzeile
+export function giftOf(s: ZoeSupport | null | undefined): ZoeProfile["gift"] {
+  const g = s && s.state === "ok" ? s.gifts[0] : undefined;
+  if (!g) return null;
+  return { name: g.gift ?? "Geschenk (Name fehlt)", amount: g.count, unit: "×" };
 }
 
 export function buildCandidates(input: CandInput): ZoeProfile[] {
@@ -352,7 +392,8 @@ export function buildCandidates(input: CandInput): ZoeProfile[] {
         likes: live === true ? r.likes : null,
         views: live === true ? r.viewersTotal : null,
         watch: live === true ? input.watch.get(id) ?? null : null,
-        gift: null,
+        gift: giftOf(input.support?.get(id)),
+        supporter: input.support?.get(id) ?? null,
         history: [],
       });
     }
@@ -435,8 +476,10 @@ export function buildCandidates(input: CandInput): ZoeProfile[] {
         sessions: null,
         likes: live === true && room ? room.likes : null,
         views: live === true && room ? room.viewersTotal : null,
-        watch: null,
-        gift: null,
+        // eigene Creator: Ereignisse nur ueber die stabile ID des laufenden Raums
+        watch: room && hasStableId(room.id) ? input.watch.get(room.id) ?? null : null,
+        gift: room && hasStableId(room.id) ? giftOf(input.support?.get(room.id)) : null,
+        supporter: room && hasStableId(room.id) ? input.support?.get(room.id) ?? null : null,
         history: [],
       });
     }
