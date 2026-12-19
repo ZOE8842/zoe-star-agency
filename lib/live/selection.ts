@@ -27,7 +27,7 @@ export const TAKE_ROOM_TTL_MS = 3 * 60_000;
 export const CHECK_TTL_MS = 5 * 60_000;
 
 export interface RoomRecord {
-  id: string; // stabile Creator-ID (creator_key)
+  id: string; // interne, unveraenderliche Creator-ID (live_creators.id)
   market: Market;
   room: string; // Raum-ID
   live: boolean | null; // true = laeuft, false = beendet, null = unbekannt/Fehler

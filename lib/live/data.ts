@@ -28,7 +28,7 @@ export interface RoomRow {
   room_id: string;
   handle: string;
   creator_id: string | null;
-  creator_key: string;
+  creator_key: string; // interne, unveraenderliche Creator-ID (live_creators.id, Codex P1)
   started_at: string | null;
   first_seen_at: string;
   status: "live" | "ended" | "unknown" | "error";
@@ -52,7 +52,7 @@ export interface RoomRow {
 }
 
 const ROOM_COLUMNS =
-  "market,room_id,handle,creator_id,creator_key,started_at,first_seen_at,status,status_at," +
+  "market,room_id,handle,creator_id,creator_key:creator,started_at,first_seen_at,status,status_at," +
   "in_master,is_team,viewers_now,viewers_total,likes_total,diamonds_session,gifters_count," +
   "followers_new,comments_count,follower_count,guest_count,observed_since,measured_at,source," +
   "labels,check_requested_at";
@@ -175,11 +175,11 @@ export async function loadLiveData(sb: SupabaseClient, now: number): Promise<Liv
     sb.from("live_rooms").select(ROOM_COLUMNS).gte("status_at", since).order("status_at", { ascending: false }).limit(1000),
     sb
       .from("live_eligibility_checks")
-      .select("market,creator_key,room_id,result,checked_at")
+      .select("market,creator_key:creator,room_id,result,checked_at")
       .gte("checked_at", iso(now - 2 * 3600_000))
       .order("checked_at", { ascending: false })
       .limit(3000),
-    sb.from("live_decisions").select("creator_key,handle,market,room_id,state,version,decided_at").limit(5000),
+    sb.from("live_decisions").select("creator_key:creator,handle,market,room_id,state,version,decided_at").limit(5000),
     sb.from("live_source_health").select("service,market,state,last_success_at,last_error_at,last_error_kind,rooms_seen,coverage_note"),
     sb.from("live_alert_settings").select("armed_at").maybeSingle(),
     sb

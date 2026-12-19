@@ -118,14 +118,15 @@ async function computeAlerts(sb: SupabaseClient, now: number): Promise<{ armed: 
           .upsert(
             {
               market: s.market,
-              creator_key: s.id,
+              creator: s.id,
               handle: s.row.handle,
               room_id: s.room,
-              room_started_at: new Date(s.start).toISOString(),
+              // nur Anzeige; Schluessel ist Markt+Creator+Raum (Codex-Review P2)
+              room_started_at: s.row.started_at,
               event_id: trigger?.eventId ?? null,
               checked_at: checked !== undefined ? new Date(checked).toISOString() : null,
             },
-            { onConflict: "market,creator_key,room_id,room_started_at", ignoreDuplicates: true },
+            { onConflict: "market,creator,room_id", ignoreDuplicates: true },
           )
           .select("id");
         if (!error && ins && ins.length > 0) created++;

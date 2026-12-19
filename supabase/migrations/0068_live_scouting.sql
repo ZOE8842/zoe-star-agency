@@ -45,11 +45,34 @@
 --   drop function if exists public.live_decide(text, text, text, text, integer);
 --   drop function if exists public.live_request_check(text, text);
 --   drop function if exists public.live_ingest(jsonb);
+--   drop function if exists public.live_resolve_creator(text, text);
+--   drop function if exists public.live_merge_creator(uuid, uuid);
+--   drop function if exists public.live_lock_creator(uuid);
 --   drop table if exists public.live_alerts, public.live_decision_log,
 --     public.live_decisions, public.live_eligibility_checks,
 --     public.live_room_events, public.live_room_metrics,
 --     public.live_source_health, public.live_alert_settings, public.live_team_backstage,
---     public.live_rooms cascade;
+--     public.live_rooms, public.live_creator_aliases, public.live_creators cascade;
+
+-- 0) Creator-Identitaet (Codex-Review 19.12.2026, P1) -------------------------
+-- Jeder Creator bekommt eine unveraenderliche interne ID (uuid). Handle und
+-- stabile TikTok-ID (sec_uid) sind nur Aliase darauf. Wird die stabile ID
+-- spaeter nachgeliefert, haengt sie sich an die bestehende interne ID; der
+-- Schluessel fuer Raeume, Pruefungen, Entscheidungen und Alarme aendert sich
+-- dadurch nicht. Zuordnung atomar in live_resolve_creator().
+
+create table if not exists public.live_creators (
+  id           uuid primary key default gen_random_uuid(),
+  merged_into  uuid references public.live_creators (id),  -- nur bei Zusammenfuehrung
+  created_at   timestamptz not null default now()
+);
+
+create table if not exists public.live_creator_aliases (
+  alias      text primary key check (alias ~ '^(id:[A-Za-z0-9_.-]{1,128}|h:[a-z0-9._]{1,64})$'),
+  creator    uuid not null references public.live_creators (id),
+  updated_at timestamptz not null default now()
+);
+create index if not exists live_creator_aliases_creator_idx on public.live_creator_aliases (creator);
 
 -- 1) Raeume ------------------------------------------------------------------
 -- Eine Zeile je Markt und Raum-ID (eine Sitzung). Neustart = neue Raum-ID =
@@ -64,7 +87,7 @@ create table if not exists public.live_rooms (
   handle             text not null check (handle ~ '^[a-z0-9._]{1,64}$'),
   -- stabile Creator-ID, sobald bekannt (z. B. sec_uid aus dem Scout-Feed)
   creator_id         text check (creator_id is null or creator_id ~ '^[A-Za-z0-9_.-]{1,128}$'),
-  creator_key        text generated always as (coalesce('id:' || creator_id, 'h:' || handle)) stored,
+  creator            uuid not null references public.live_creators (id),  -- interne, unveraenderliche ID
   started_at         timestamptz,            -- Sitzungsstart laut Raumdaten, NULL = unbekannt
   first_seen_at      timestamptz not null,   -- erste Sichtung durch uns (kein Startzeitpunkt)
   status             text not null default 'unknown'
@@ -92,7 +115,7 @@ create table if not exists public.live_rooms (
 );
 
 create index if not exists live_rooms_status_at_idx on public.live_rooms (status_at desc);
-create index if not exists live_rooms_creator_key_idx on public.live_rooms (creator_key);
+create index if not exists live_rooms_creator_idx on public.live_rooms (creator);
 
 comment on table public.live_rooms is
   'LIVE-Raster: eine Zeile je Markt+Raum. Keine Stream-URLs. Loeschfrist offen (purge_after).';
@@ -158,7 +181,7 @@ create table if not exists public.live_eligibility_checks (
   market      text not null check (market in ('DE', 'FR')),
   handle      text not null check (handle ~ '^[a-z0-9._]{1,64}$'),
   creator_id  text check (creator_id is null or creator_id ~ '^[A-Za-z0-9_.-]{1,128}$'),
-  creator_key text generated always as (coalesce('id:' || creator_id, 'h:' || handle)) stored,
+  creator     uuid not null references public.live_creators (id),
   room_id     text check (room_id is null or room_id ~ '^[0-9]{1,32}$'),
   result      text not null check (result in ('eligible', 'not_eligible', 'unknown', 'error')),
   checked_at  timestamptz not null,
@@ -166,16 +189,17 @@ create table if not exists public.live_eligibility_checks (
   reason      text check (reason is null or length(reason) <= 200),
   created_at  timestamptz not null default now(),
   purge_after timestamptz,
-  unique (market, creator_key, source, checked_at)
+  unique (market, creator, source, checked_at)
 );
 
 create index if not exists live_checks_lookup_idx
-  on public.live_eligibility_checks (market, creator_key, checked_at desc);
+  on public.live_eligibility_checks (market, creator, checked_at desc);
 
 -- 5) Entscheidungen (versioniert, eindeutig je Creator) ------------------------
+-- Schluessel ist die interne Creator-ID, nie Handle oder sec_uid.
 
 create table if not exists public.live_decisions (
-  creator_key     text primary key check (length(creator_key) between 3 and 140),
+  creator         uuid primary key references public.live_creators (id),
   handle          text not null,
   creator_id      text,
   market          text not null check (market in ('DE', 'FR')),
@@ -191,7 +215,7 @@ create table if not exists public.live_decisions (
 
 create table if not exists public.live_decision_log (
   id              bigint generated always as identity primary key,
-  creator_key     text not null,
+  creator         uuid not null,
   version         integer not null,
   state           text not null check (state in ('green', 'red', 'withdrawn')),
   market          text not null,
@@ -199,24 +223,28 @@ create table if not exists public.live_decision_log (
   checked_at      timestamptz,
   decided_by      uuid,
   decided_at      timestamptz not null default now(),
-  unique (creator_key, version)
+  unique (creator, version)
 );
 
--- 6) Alarme (ein Alarm je Markt + Creator + Raum + Start) ----------------------
+-- 6) Alarme (ein Alarm je Markt + Creator + Sitzung) ----------------------------
+-- Codex-Review P2: Die Sitzung ist die Raum-ID (Neustart = neue Raum-ID). Der
+-- Startzeitpunkt ist kein Teil des Schluessels, weil er nachgeliefert werden
+-- kann (erst erste Sichtung, dann echter Start) und sonst ein zweiter Alarm
+-- fuer dieselbe Sitzung entstuende.
 
 create table if not exists public.live_alerts (
   id              bigint generated always as identity primary key,
   market          text not null check (market in ('DE', 'FR')),
-  creator_key     text not null,
+  creator         uuid not null references public.live_creators (id),
   handle          text not null,
   room_id         text not null,
-  room_started_at timestamptz not null,
+  room_started_at timestamptz,           -- nur Anzeige
   event_id        text,
   checked_at      timestamptz,
   created_at      timestamptz not null default now(),
   seen_at         timestamptz,
   purge_after     timestamptz,
-  unique (market, creator_key, room_id, room_started_at)
+  unique (market, creator, room_id)
 );
 
 -- Alarme sind aus, bis Nesip sie aktiviert (armed_at). Nur Ereignisse ab
@@ -270,7 +298,7 @@ begin
   foreach t in array array[
     'live_rooms', 'live_room_metrics', 'live_room_events', 'live_eligibility_checks',
     'live_decisions', 'live_decision_log', 'live_alerts', 'live_alert_settings',
-    'live_source_health', 'live_team_backstage'
+    'live_source_health', 'live_team_backstage', 'live_creators', 'live_creator_aliases'
   ] loop
     execute format('alter table public.%I enable row level security', t);
     execute format('revoke all on table public.%I from public, anon, authenticated', t);
@@ -303,9 +331,167 @@ begin
 end
 $$;
 
--- 9) Ingest (nur service_role) -----------------------------------------------
+
+-- 9) Creator-Identitaet aufloesen, sperren, zusammenfuehren -------------------
+--
+-- Sperren (Codex-Review P2): Jede Aenderung an Raeumen, Pruefungen und
+-- Entscheidungen eines Creators laeuft unter derselben Transaktionssperre
+-- 'live_creator:<uuid>' (live_ingest und live_decide). So kann zwischen dem
+-- Lesen und dem Schreiben einer Entscheidung kein "beendet" und keine
+-- negative Pruefung unbemerkt dazwischenkommen.
+
+create or replace function public.live_lock_creator(p_creator uuid)
+returns void
+language sql
+volatile
+set search_path = pg_catalog, public
+as $$
+  select pg_advisory_xact_lock(hashtext('live_creator:' || p_creator::text));
+$$;
+
+-- Fuehrt einen Creator, der nur ueber den Handle bekannt war, in den Creator
+-- mit stabiler ID zusammen. Entscheidungen bleiben erhalten: eine aktive
+-- (gruen/rot) gewinnt gegen "zurueckgenommen". Die Historie bleibt im Log.
+create or replace function public.live_merge_creator(p_from uuid, p_to uuid)
+returns void
+language plpgsql
+security invoker
+set search_path = pg_catalog, public
+as $$
+declare
+  d_from public.live_decisions%rowtype;
+  d_to   public.live_decisions%rowtype;
+  has_to boolean;
+begin
+  if p_from = p_to then
+    return;
+  end if;
+  perform public.live_lock_creator(x) from unnest(array[p_from, p_to]) x order by x::text;
+
+  update public.live_rooms set creator = p_to where creator = p_from;
+  delete from public.live_eligibility_checks x
+   where x.creator = p_from
+     and exists (select 1 from public.live_eligibility_checks y
+                  where y.creator = p_to and y.market = x.market
+                    and y.source = x.source and y.checked_at = x.checked_at);
+  update public.live_eligibility_checks set creator = p_to where creator = p_from;
+  delete from public.live_alerts x
+   where x.creator = p_from
+     and exists (select 1 from public.live_alerts y
+                  where y.creator = p_to and y.market = x.market and y.room_id = x.room_id);
+  update public.live_alerts set creator = p_to where creator = p_from;
+
+  select * into d_from from public.live_decisions where creator = p_from for update;
+  if found then
+    select * into d_to from public.live_decisions where creator = p_to for update;
+    has_to := found;
+    if not has_to then
+      insert into public.live_decisions (creator, handle, creator_id, market, room_id, room_started_at,
+                                         state, version, checked_at, decided_by, decided_at)
+      select p_to, d_from.handle, d_from.creator_id, d_from.market, d_from.room_id, d_from.room_started_at,
+             d_from.state, (select coalesce(max(version), 0) + 1 from public.live_decision_log where creator = p_to),
+             d_from.checked_at, d_from.decided_by, d_from.decided_at;
+    elsif d_to.state = 'withdrawn' and d_from.state <> 'withdrawn' then
+      update public.live_decisions
+         set state = d_from.state, version = d_to.version + 1, checked_at = d_from.checked_at,
+             decided_by = d_from.decided_by, decided_at = d_from.decided_at,
+             room_id = d_from.room_id, market = d_from.market
+       where creator = p_to;
+    end if;
+    delete from public.live_decisions where creator = p_from;
+  end if;
+
+  update public.live_creators set merged_into = p_to where id = p_from;
+end;
+$$;
+
+-- Liefert die interne Creator-ID zu (stabile ID, Handle). Atomar: Sperren je
+-- Alias in fester Reihenfolge. Regeln:
+--   * stabile ID bekannt  → deren Creator; der Handle zeigt danach dorthin
+--     (Umbenennung). War der Handle ein reiner Handle-Creator, wird er
+--     zusammengefuehrt (gleiche Person, erst ohne ID gesehen).
+--   * stabile ID neu, Handle gehoert einem reinen Handle-Creator → die ID
+--     haengt sich an DIESEN Creator (Schluessel bleibt gleich).
+--   * stabile ID neu, Handle gehoert einem Creator mit ANDERER ID → Handle
+--     wurde weitergegeben: neuer Creator, Handle zeigt auf ihn.
+--   * nur Handle → bestehender oder neuer Creator.
+create or replace function public.live_resolve_creator(p_creator_id text, p_handle text)
+returns uuid
+language plpgsql
+security invoker
+set search_path = pg_catalog, public
+as $$
+declare
+  a_id     text := case when p_creator_id is not null and p_creator_id <> '' then 'id:' || p_creator_id end;
+  a_h      text := 'h:' || p_handle;
+  c_id     uuid;
+  c_h      uuid;
+  v        uuid;
+  h_has_id boolean;
+begin
+  perform pg_advisory_xact_lock(hashtext('live_alias:' || x))
+     from unnest(array_remove(array[a_id, a_h], null)) x
+    order by x;
+
+  if a_id is not null then
+    select creator into c_id from public.live_creator_aliases where alias = a_id;
+  end if;
+  select creator into c_h from public.live_creator_aliases where alias = a_h;
+
+  if a_id is null then
+    if c_h is not null then
+      return c_h;
+    end if;
+    insert into public.live_creators default values returning id into v;
+    insert into public.live_creator_aliases (alias, creator) values (a_h, v);
+    return v;
+  end if;
+
+  if c_h is not null then
+    select exists (select 1 from public.live_creator_aliases
+                    where creator = c_h and alias like 'id:%')
+      into h_has_id;
+  end if;
+
+  if c_id is not null then
+    if c_h is null then
+      insert into public.live_creator_aliases (alias, creator) values (a_h, c_id);
+    elsif c_h <> c_id then
+      update public.live_creator_aliases set creator = c_id, updated_at = now() where alias = a_h;
+      if not h_has_id then
+        perform public.live_merge_creator(c_h, c_id);
+      end if;
+    end if;
+    return c_id;
+  end if;
+
+  if c_h is not null and not h_has_id then
+    insert into public.live_creator_aliases (alias, creator) values (a_id, c_h);
+    return c_h;
+  end if;
+
+  insert into public.live_creators default values returning id into v;
+  insert into public.live_creator_aliases (alias, creator) values (a_id, v);
+  if c_h is null then
+    insert into public.live_creator_aliases (alias, creator) values (a_h, v);
+  else
+    update public.live_creator_aliases set creator = v, updated_at = now() where alias = a_h;
+  end if;
+  return v;
+end;
+$$;
+
+revoke execute on function public.live_lock_creator(uuid) from public, anon, authenticated;
+revoke execute on function public.live_merge_creator(uuid, uuid) from public, anon, authenticated;
+revoke execute on function public.live_resolve_creator(text, text) from public, anon, authenticated;
+grant  execute on function public.live_lock_creator(uuid) to service_role;
+grant  execute on function public.live_merge_creator(uuid, uuid) to service_role;
+grant  execute on function public.live_resolve_creator(text, text) to service_role;
+
+-- 10) Ingest (nur service_role) ----------------------------------------------
 -- Ein Aufruf = eine Transaktion. Idempotent: gleiche Lieferung zweimal
 -- aendert nichts. Aeltere Meldungen ueberschreiben neuere nicht.
+-- Reihenfolge: Identitaeten aufloesen -> Creator-Sperren (sortiert) -> schreiben.
 
 create or replace function public.live_ingest(p jsonb)
 returns jsonb
@@ -320,16 +506,49 @@ declare
   n_checks  integer := 0;
   n_health  integer := 0;
   n_team    integer := 0;
+  rec       record;
+  v         uuid;
+  v_map     jsonb := '{}'::jsonb;  -- "handle|creator_id" -> interne Creator-ID
+  v_ids     uuid[] := '{}';
 begin
-  -- Raeume: je (market, room_id) nur die neueste Meldung dieser Lieferung
+  -- Identitaeten aufloesen (Paare mit stabiler ID zuerst, damit ein reiner
+  -- Handle danach schon auf die richtige interne ID zeigt). Ohne Temp-Tabellen.
+  for rec in
+    select u.creator_id, u.handle from (  -- union entfernt Dubletten
+      select nullif(x ->> 'creator_id', '') as creator_id, x ->> 'handle' as handle
+        from jsonb_array_elements(coalesce(p -> 'rooms', '[]'::jsonb)) x
+      union
+      select nullif(x ->> 'creator_id', ''), x ->> 'handle'
+        from jsonb_array_elements(coalesce(p -> 'checks', '[]'::jsonb)) x
+    ) u
+    where u.handle is not null
+    order by (u.creator_id is null), u.handle, u.creator_id
+  loop
+    v := public.live_resolve_creator(rec.creator_id, rec.handle);
+    v_map := v_map || jsonb_build_object(rec.handle || '|' || coalesce(rec.creator_id, ''), v);
+  end loop;
+
+  -- Zusammenfuehrungen waehrend der Aufloesung: auf die Ziel-ID umbiegen
+  for rec in select key, value from jsonb_each_text(v_map) loop
+    select coalesce(c.merged_into, c.id) into v from public.live_creators c where c.id = rec.value::uuid;
+    v_map := v_map || jsonb_build_object(rec.key, v);
+    v_ids := array_append(v_ids, v);
+  end loop;
+
+  -- dieselbe Sperre wie live_decide, sortiert gegen Verklemmungen
+  perform public.live_lock_creator(s.id)
+     from (select distinct unnest(v_ids) as id) s
+    order by s.id::text;
   insert into public.live_rooms as t (
-    market, room_id, handle, creator_id, started_at, first_seen_at, status, status_at,
+    market, room_id, handle, creator_id, creator, started_at, first_seen_at, status, status_at,
     in_master, is_team, viewers_now, viewers_total, likes_total, diamonds_session,
     gifters_count, followers_new, comments_count, follower_count, guest_count,
     observed_since, measured_at, source, labels, updated_at
   )
   select distinct on (r.market, r.room_id)
-    r.market, r.room_id, r.handle, r.creator_id, r.started_at, r.status_at, r.status, r.status_at,
+    r.market, r.room_id, r.handle, nullif(r.creator_id, ''),
+    (v_map ->> (r.handle || '|' || coalesce(nullif(r.creator_id, ''), '')))::uuid,
+    r.started_at, r.status_at, r.status, r.status_at,
     coalesce(r.in_master, false), coalesce(r.is_team, false), r.viewers_now, r.viewers_total,
     r.likes_total, r.diamonds_session, r.gifters_count, r.followers_new, r.comments_count,
     r.follower_count, r.guest_count, r.observed_since, r.measured_at, r.source,
@@ -346,6 +565,7 @@ begin
   on conflict (market, room_id) do update set
     -- Kennungen: einmal bekannt, bleiben sie (kein Ueberschreiben durch NULL)
     creator_id     = coalesce(t.creator_id, excluded.creator_id),
+    creator        = excluded.creator,
     handle         = case when excluded.status_at >= t.status_at then excluded.handle else t.handle end,
     started_at     = coalesce(t.started_at, excluded.started_at),
     first_seen_at  = least(t.first_seen_at, excluded.first_seen_at),
@@ -402,12 +622,15 @@ begin
   on conflict (market, room_id, source, measured_at) do nothing;
   get diagnostics n_metrics = row_count;
 
-  -- Ereignisse (gleiche Ereignis-ID = ein Eintrag, auch bei Wiederholung)
-  insert into public.live_room_events (
+  -- Ereignisse: gleiche Ereignis-ID = ein Eintrag. Codex-Review P2: ein
+  -- Zwischenstand (final=false) darf spaeter auf den finalen Stand
+  -- angehoben werden; ein finaler Eintrag wird nie wieder geaendert.
+  insert into public.live_room_events as t (
     market, room_id, event_id, kind, occurred_at, recipient_role, gift_name, gift_count,
     diamonds, final, realtime, supporter_ref, supporter_marked
   )
-  select e.market, e.room_id, e.event_id, e.kind, e.occurred_at,
+  select distinct on (e.market, e.event_id)
+         e.market, e.room_id, e.event_id, e.kind, e.occurred_at,
          coalesce(e.recipient_role, 'unknown'), e.gift_name, e.gift_count, e.diamonds,
          coalesce(e.final, false), coalesce(e.realtime, false), e.supporter_ref,
          coalesce(e.supporter_marked, false)
@@ -417,19 +640,31 @@ begin
     realtime boolean, supporter_ref text, supporter_marked boolean
   )
   where exists (select 1 from public.live_rooms x where x.market = e.market and x.room_id = e.room_id)
-  on conflict (market, event_id) do nothing;
+  order by e.market, e.event_id, coalesce(e.final, false) desc
+  on conflict (market, event_id) do update set
+    final          = true,
+    gift_count     = excluded.gift_count,
+    diamonds       = excluded.diamonds,
+    occurred_at    = excluded.occurred_at,
+    recipient_role = excluded.recipient_role,
+    gift_name      = coalesce(excluded.gift_name, t.gift_name),
+    ingested_at    = now()
+  where t.final = false and excluded.final = true
+    and t.room_id = excluded.room_id and t.kind = excluded.kind;
   get diagnostics n_events = row_count;
 
   -- Einladbarkeits-Pruefungen
   insert into public.live_eligibility_checks (
-    market, handle, creator_id, room_id, result, checked_at, source, reason
+    market, handle, creator_id, creator, room_id, result, checked_at, source, reason
   )
-  select c.market, c.handle, c.creator_id, c.room_id, c.result, c.checked_at, c.source, c.reason
+  select c.market, c.handle, nullif(c.creator_id, ''),
+         (v_map ->> (c.handle || '|' || coalesce(nullif(c.creator_id, ''), '')))::uuid,
+         c.room_id, c.result, c.checked_at, c.source, c.reason
   from jsonb_to_recordset(coalesce(p -> 'checks', '[]'::jsonb)) as c(
     market text, handle text, creator_id text, room_id text, result text,
     checked_at timestamptz, source text, reason text
   )
-  on conflict (market, creator_key, source, checked_at) do nothing;
+  on conflict (market, creator, source, checked_at) do nothing;
   get diagnostics n_checks = row_count;
 
   -- Quellen-Gesundheit: Zeitpunkte laufen nur vorwaerts
@@ -488,7 +723,7 @@ $$;
 revoke execute on function public.live_ingest(jsonb) from public, anon, authenticated;
 grant  execute on function public.live_ingest(jsonb) to service_role;
 
--- 10) Frische Pruefung anfordern (Admin) --------------------------------------
+-- 11) Frische Pruefung anfordern (Admin) --------------------------------------
 -- Setzt den serverseitigen Anforderungszeitpunkt fuer Gruen. Der Dienst auf
 -- dem Haupt-PC bekommt offene Anforderungen in der Sync-Antwort zurueck.
 -- Eine noch frische Anforderung (unter 5 Minuten) bleibt stehen.
@@ -519,11 +754,13 @@ $$;
 revoke execute on function public.live_request_check(text, text) from public, anon;
 grant  execute on function public.live_request_check(text, text) to authenticated, service_role;
 
--- 11) Entscheidung Gruen / Rot / Rueckgaengig (Admin) ---------------------------
--- Eine Transaktion, Zeilensperre, Versionspruefung. Fuer Gruen prueft die
--- Funktion selbst erneut: Raum LIVE und Einladbarkeit "eligible", beide nach
--- der serverseitigen Anforderung (check_requested_at) gemessen und frisch
--- (Raum 3 Minuten, Pruefung 5 Minuten, Testwerte wie lib/live/selection.ts).
+-- 12) Entscheidung Gruen / Rot / Rueckgaengig (Admin) ---------------------------
+-- Eine Transaktion, Creator-Sperre (dieselbe wie live_ingest), Versionspruefung.
+-- p_creator_key ist die interne Creator-ID (uuid als Text). Fuer Gruen prueft
+-- die Funktion UNTER der Sperre erneut: Raum LIVE und Einladbarkeit
+-- "eligible", beide nach der serverseitigen Anforderung (check_requested_at)
+-- gemessen und frisch (Raum 3 Minuten, Pruefung 5 Minuten, Testwerte wie
+-- lib/live/selection.ts).
 -- Rueckgabe: {"ok": true, "version": n} oder {"ok": false, "reason": "..."}.
 -- Keine Nachricht, keine Einladung.
 
@@ -541,6 +778,7 @@ set search_path = pg_catalog, public
 as $$
 declare
   v_uid     uuid := auth.uid();
+  v_creator uuid;
   v_has     boolean;
   d         public.live_decisions%rowtype;
   r         public.live_rooms%rowtype;
@@ -554,15 +792,23 @@ begin
   end if;
   if p_action is null or p_market is null or p_creator_key is null or p_expected_version is null
      or p_expected_version < 0
+     or p_creator_key !~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
      or p_action not in ('green', 'red', 'undo') or p_market not in ('DE', 'FR') then
     return jsonb_build_object('ok', false, 'reason', 'bad_request');
   end if;
+  v_creator := p_creator_key::uuid;
 
-  -- Paralleles Klicken auf mehreren Geraeten: Sperre je Creator, auch wenn
-  -- noch keine Zeile existiert.
-  perform pg_advisory_xact_lock(hashtext('live_decide:' || p_creator_key));
+  -- zusammengefuehrter Creator: auf die Ziel-ID umbiegen
+  select coalesce(merged_into, id) into v_creator from public.live_creators where id = v_creator;
+  if v_creator is null then
+    return jsonb_build_object('ok', false, 'reason', 'room_unknown');
+  end if;
 
-  select * into d from public.live_decisions where creator_key = p_creator_key for update;
+  -- Paralleles Klicken auf mehreren Geraeten und gleichzeitiger Ingest:
+  -- dieselbe Sperre je Creator, auch wenn noch keine Entscheidung existiert.
+  perform public.live_lock_creator(v_creator);
+
+  select * into d from public.live_decisions where creator = v_creator for update;
   v_has := found;
 
   if p_action = 'undo' then
@@ -575,9 +821,9 @@ begin
     v_version := d.version + 1;
     update public.live_decisions
        set state = 'withdrawn', version = v_version, decided_by = v_uid, decided_at = now()
-     where creator_key = p_creator_key;
-    insert into public.live_decision_log (creator_key, version, state, market, room_id, checked_at, decided_by)
-    values (p_creator_key, v_version, 'withdrawn', d.market, d.room_id, d.checked_at, v_uid);
+     where creator = v_creator;
+    insert into public.live_decision_log (creator, version, state, market, room_id, checked_at, decided_by)
+    values (v_creator, v_version, 'withdrawn', d.market, d.room_id, d.checked_at, v_uid);
     return jsonb_build_object('ok', true, 'version', v_version, 'state', 'withdrawn');
   end if;
 
@@ -589,7 +835,7 @@ begin
   end if;
 
   select * into r from public.live_rooms
-   where market = p_market and room_id = p_room_id and creator_key = p_creator_key;
+   where market = p_market and room_id = p_room_id and creator = v_creator;
   if not found then
     return jsonb_build_object('ok', false, 'reason', 'room_unknown');
   end if;
@@ -604,7 +850,7 @@ begin
       return jsonb_build_object('ok', false, 'reason', 'live_not_fresh');
     end if;
     select * into c from public.live_eligibility_checks
-     where market = p_market and creator_key = p_creator_key and checked_at <= now()
+     where market = p_market and creator = v_creator and checked_at <= now()
      order by checked_at desc, id desc
      limit 1;
     if not found
@@ -618,7 +864,7 @@ begin
     -- widerspruechliche Pruefung zur selben Zeit sperrt (fail-closed)
     if exists (
       select 1 from public.live_eligibility_checks x
-       where x.market = p_market and x.creator_key = p_creator_key
+       where x.market = p_market and x.creator = v_creator
          and x.checked_at = c.checked_at and x.result <> c.result
     ) then
       return jsonb_build_object('ok', false, 'reason', 'check_not_fresh');
@@ -629,13 +875,13 @@ begin
   v_version := (case when v_has then d.version else 0 end) + 1;
 
   insert into public.live_decisions as t (
-    creator_key, handle, creator_id, market, room_id, room_started_at, state, version,
+    creator, handle, creator_id, market, room_id, room_started_at, state, version,
     checked_at, decided_by, decided_at
   ) values (
-    p_creator_key, r.handle, r.creator_id, p_market, r.room_id, coalesce(r.started_at, r.first_seen_at),
+    v_creator, r.handle, r.creator_id, p_market, r.room_id, coalesce(r.started_at, r.first_seen_at),
     v_state, v_version, case when v_state = 'green' then c.checked_at end, v_uid, now()
   )
-  on conflict (creator_key) do update set
+  on conflict (creator) do update set
     handle = excluded.handle, creator_id = excluded.creator_id, market = excluded.market,
     room_id = excluded.room_id, room_started_at = excluded.room_started_at,
     state = excluded.state, version = excluded.version, checked_at = excluded.checked_at,
@@ -645,8 +891,8 @@ begin
     return jsonb_build_object('ok', false, 'reason', 'version_conflict');
   end if;
 
-  insert into public.live_decision_log (creator_key, version, state, market, room_id, checked_at, decided_by)
-  values (p_creator_key, v_version, v_state, p_market, r.room_id,
+  insert into public.live_decision_log (creator, version, state, market, room_id, checked_at, decided_by)
+  values (v_creator, v_version, v_state, p_market, r.room_id,
           case when v_state = 'green' then c.checked_at end, v_uid);
 
   return jsonb_build_object('ok', true, 'version', v_version, 'state', v_state);
