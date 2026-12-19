@@ -105,7 +105,8 @@ async function computeAlerts(sb: SupabaseClient, now: number): Promise<{ armed: 
   let requested = 0;
   for (const m of MARKETS) {
     const res = select(selectInput(data, m, now));
-    const candidates = [...res.scout, ...res.pending];
+    // nur Raeume mit sec_uid: ohne stabile Identitaet keine Pruefung, kein Alarm
+    const candidates = [...res.scout, ...res.pending].filter((s) => s.row.creator_id);
     for (const s of candidates) {
       const roomEvents = byRoom.get(`${s.market}:${s.room}`);
       if (!roomEvents) continue;
@@ -113,23 +114,16 @@ async function computeAlerts(sb: SupabaseClient, now: number): Promise<{ armed: 
       const sig = signals({ id: s.id, market: s.market, room: s.room, start: s.start, checked }, roomEvents, watch, now, data.armedAt);
       if (sig.alertKey) {
         const trigger = sig.hints.filter((h) => h.role === "host").sort((a, b) => b.at - a.at)[0];
-        const { data: ins, error } = await sb
-          .from("live_alerts")
-          .upsert(
-            {
-              market: s.market,
-              creator: s.id,
-              handle: s.row.handle,
-              room_id: s.room,
-              // nur Anzeige; Schluessel ist Markt+Creator+Raum (Codex-Review P2)
-              room_started_at: s.row.started_at,
-              event_id: trigger?.eventId ?? null,
-              checked_at: checked !== undefined ? new Date(checked).toISOString() : null,
-            },
-            { onConflict: "market,creator,room_id", ignoreDuplicates: true },
-          )
-          .select("id");
-        if (!error && ins && ins.length > 0) created++;
+        // Alarm schreibt nur die Datenbank-Funktion unter der sec_uid-Sperre;
+        // sie prueft alle Bedingungen erneut, Schluessel Markt+sec_uid+Raum.
+        if (!trigger) continue;
+        const { data: ok, error } = await sb.rpc("live_raise_alert", {
+          p_market: s.market,
+          p_creator_id: s.row.creator_id,
+          p_room_id: s.room,
+          p_event_id: trigger.eventId,
+        });
+        if (!error && ok === true) created++;
       } else if (sig.needsCheck) {
         const reqAt = s.row.check_requested_at ? Date.parse(s.row.check_requested_at) : null;
         if (reqAt === null || now - reqAt > CHECK_TTL_MS) {

@@ -18,7 +18,8 @@ import { CHECK_TTL_MS, TAKE_ROOM_TTL_MS, TakeError, validateTake } from "@/lib/l
 
 const Input = z.object({
   market: z.enum(["DE", "FR"]),
-  creatorKey: z.string().min(3).max(140),
+  // sec_uid: einzige stabile Identitaet; Raeume ohne sec_uid sind nicht entscheidbar
+  creatorKey: z.string().regex(/^[A-Za-z0-9_.-]{1,128}$/),
   roomId: z.string().regex(/^[0-9]{1,32}$/),
   action: z.enum(["green", "red", "undo"]),
   expectedVersion: z.number().int().min(0).max(1_000_000),
@@ -91,7 +92,7 @@ export async function decideLive(raw: unknown): Promise<DecideResult> {
   }
 
   const { data: res, error } = await supabase.rpc("live_decide", {
-    p_creator_key: inp.creatorKey,
+    p_creator_id: inp.creatorKey,
     p_market: inp.market,
     p_room_id: inp.roomId,
     p_action: inp.action,

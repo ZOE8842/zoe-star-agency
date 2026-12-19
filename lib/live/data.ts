@@ -27,8 +27,7 @@ export interface RoomRow {
   market: Market;
   room_id: string;
   handle: string;
-  creator_id: string | null;
-  creator_key: string; // interne, unveraenderliche Creator-ID (live_creators.id, Codex P1)
+  creator_id: string | null; // sec_uid = einzige stabile Identitaet; null = Identitaet offen
   started_at: string | null;
   first_seen_at: string;
   status: "live" | "ended" | "unknown" | "error";
@@ -52,7 +51,7 @@ export interface RoomRow {
 }
 
 const ROOM_COLUMNS =
-  "market,room_id,handle,creator_id,creator_key:creator,started_at,first_seen_at,status,status_at," +
+  "market,room_id,handle,creator_id,started_at,first_seen_at,status,status_at," +
   "in_master,is_team,viewers_now,viewers_total,likes_total,diamonds_session,gifters_count," +
   "followers_new,comments_count,follower_count,guest_count,observed_since,measured_at,source," +
   "labels,check_requested_at";
@@ -72,7 +71,7 @@ interface EventRow {
 }
 
 interface DecisionRowDb {
-  creator_key: string;
+  creator_id: string;
   handle: string;
   market: Market;
   room_id: string | null;
@@ -138,7 +137,8 @@ function toRoom(row: RoomRow): LiveRoom | null {
   const start = ms(row.started_at) ?? ms(row.first_seen_at);
   if (at === null || start === null) return null;
   return {
-    id: row.creator_key,
+    // ohne sec_uid: nur Anzeige-ID, nie Pruefung/Entscheidung/Alarm
+    id: row.creator_id ?? `open:${row.market}:${row.room_id}`,
     market: row.market,
     room: row.room_id,
     live: row.status === "live" ? true : row.status === "ended" ? false : null,
@@ -175,11 +175,11 @@ export async function loadLiveData(sb: SupabaseClient, now: number): Promise<Liv
     sb.from("live_rooms").select(ROOM_COLUMNS).gte("status_at", since).order("status_at", { ascending: false }).limit(1000),
     sb
       .from("live_eligibility_checks")
-      .select("market,creator_key:creator,room_id,result,checked_at")
+      .select("market,creator_id,room_id,result,checked_at")
       .gte("checked_at", iso(now - 2 * 3600_000))
       .order("checked_at", { ascending: false })
       .limit(3000),
-    sb.from("live_decisions").select("creator_key:creator,handle,market,room_id,state,version,decided_at").limit(5000),
+    sb.from("live_decisions").select("creator_id,handle,market,room_id,state,version,decided_at").limit(5000),
     sb.from("live_source_health").select("service,market,state,last_success_at,last_error_at,last_error_kind,rooms_seen,coverage_note"),
     sb.from("live_alert_settings").select("armed_at").maybeSingle(),
     sb
@@ -207,12 +207,12 @@ export async function loadLiveData(sb: SupabaseClient, now: number): Promise<Liv
     const r = toRoom(row);
     if (!r) continue;
     data.rooms.push(r);
-    if (row.in_master) data.master.add(row.creator_key);
-    if (row.is_team && !data.roster.has(row.creator_key)) data.roster.set(row.creator_key, row.market);
+    if (row.in_master && row.creator_id) data.master.add(r.id);
+    if (row.is_team && !data.roster.has(r.id)) data.roster.set(r.id, row.market);
   }
   for (const c of (checks.data ?? []) as {
     market: Market;
-    creator_key: string;
+    creator_id: string;
     room_id: string | null;
     result: string;
     checked_at: string;
@@ -220,7 +220,7 @@ export async function loadLiveData(sb: SupabaseClient, now: number): Promise<Liv
     const at = ms(c.checked_at);
     if (at === null) continue;
     data.checks.push({
-      id: c.creator_key,
+      id: c.creator_id,
       market: c.market,
       room: c.room_id,
       eligible: c.result === "eligible" ? true : c.result === "not_eligible" ? false : null,
@@ -229,8 +229,8 @@ export async function loadLiveData(sb: SupabaseClient, now: number): Promise<Liv
   }
   data.decisions = (decisions.data ?? []) as DecisionRowDb[];
   for (const d of data.decisions) {
-    if (d.state === "green") data.decided.add(d.creator_key);
-    if (d.state === "red") data.blocked.add(d.creator_key);
+    if (d.state === "green") data.decided.add(d.creator_id);
+    if (d.state === "red") data.blocked.add(d.creator_id);
   }
   for (const h of (health.data ?? []) as {
     service: string;
@@ -338,7 +338,8 @@ export interface CardView {
   markets: Market[];
   market: Market;
   handle: string;
-  creatorKey: string;
+  creatorKey: string; // sec_uid oder open:... (Identitaet offen)
+  identityOpen: boolean;
   roomId: string;
   startKnown: boolean;
   durationMs: number;
@@ -439,13 +440,14 @@ function card(
       count: typeof h.count === "number" ? h.count : null,
     }));
   const marked = new Set(sig.hints.filter((h) => h.role !== "visit").map((h) => h.sender)).size;
-  const decision = data.decisions.find((d) => d.creator_key === r.id);
+  const decision = data.decisions.find((d) => d.creator_id === r.id);
   return {
     key: `${r.market}:${r.room}`,
     markets: [r.market],
     market: r.market,
     handle: row.handle,
     creatorKey: r.id,
+    identityOpen: !row.creator_id,
     roomId: r.room,
     startKnown,
     durationMs: Math.max(0, now - r.start),
@@ -503,7 +505,8 @@ function teamCards(market: Market, roomCards: CardView[], data: LiveData, now: n
       markets: [market],
       market,
       handle: e.handle,
-      creatorKey: `h:${e.handle}`,
+      creatorKey: `open:${market}:bs:${e.handle}`,
+      identityOpen: true,
       roomId: "",
       startKnown: false,
       durationMs: -1,
@@ -581,7 +584,7 @@ export function buildBoard(data: LiveData, now: number): BoardView {
   }
 
   const decisionView = (d: DecisionRowDb): DecisionView => ({
-    creatorKey: d.creator_key,
+    creatorKey: d.creator_id,
     handle: d.handle,
     market: d.market,
     roomId: d.room_id,

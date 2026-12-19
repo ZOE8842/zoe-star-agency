@@ -319,6 +319,7 @@ function Card({
           </span>
           <div className="absolute inset-x-0 bottom-0 p-2.5 bg-gradient-to-t from-black/85 to-transparent">
             <p className="font-semibold text-sm truncate">@{c.handle}</p>
+            {c.identityOpen && <p className="text-[10px] text-amber-300">Identität offen</p>}
             <div className="grid grid-cols-3 gap-x-1 gap-y-1 mt-1 text-[11px]">
               <Metric icon={<Clock className={icon} aria-hidden />} value={dur} label="Dauer" />
               <Metric icon={<Gem className={icon} aria-hidden />} value={dia} label="Diamanten (Sitzung, beobachtet)" gold />
@@ -413,7 +414,12 @@ function Card({
             </a>
           )}
 
-          {kind === "scout" && (
+          {c.identityOpen && (
+            <p className="text-[11px] text-amber-300">
+              Identität offen: keine stabile TikTok-ID (sec_uid). Nur Anzeige, keine Prüfung, Entscheidung oder Alarm.
+            </p>
+          )}
+          {kind === "scout" && !c.identityOpen && (
             <div className="grid grid-cols-2 gap-2">
               <button
                 type="button"
