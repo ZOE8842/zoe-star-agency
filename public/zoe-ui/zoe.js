@@ -191,7 +191,7 @@ function mount(el,api,opts={}){
  ${p.watch?`<div class="highlight">${ic('Star')}<div><strong>${esc(p.watch)}</strong><small>${p.gift?esc(p.gift.name)+' · '+fmt(p.gift.amount)+' '+esc(p.gift.unit):'Markierter Supporter · Geschenk unbestätigt'}</small></div></div>`:''}
  <h3>Letzte Lives</h3><small>${fmt(p.sessions)} Streams an ${fmt(p.days)} Tagen · letzte 30 Tage</small>
  ${(p.history||[]).map(h=>`<div class="history"><span>${esc(h.date)}</span><span>${time(h.minutes)}</span><b>${stone()}${fmt(h.diamonds)}</b></div>`).join('')}
- ${!p.own?`<div class="foot">${decisions(p,true)}<small>${p.status==='off'?'Globaler Ausschluss. Nur manuelles Aktivieren hebt ihn auf.':p.status==='taken'?'Von jemand anderem reserviert.':'„Ausblenden“ gilt nur für dich. Alle anderen sehen das Profil weiter. „Zu mir“ reserviert es für dich allein.'}</small></div>`:''}</div>`);
+ ${!p.own?`<div class="foot">${decisions(p,true)}${/* ZOE 1.4: globales Deaktivieren nur in der Masterliste, eigene Admin-Aktion mit Begründung */view==='master'&&api.global&&p.status==='active'&&!p.hidden?btn('confirm-off',ic('X',16)+'Global deaktivieren …','restore'):''}<small>${p.status==='off'?'Globaler Ausschluss. Nur manuelles Aktivieren hebt ihn auf.':p.status==='taken'?'Von jemand anderem reserviert.':'„Ausblenden“ gilt nur für dich. Alle anderen sehen das Profil weiter. „Zu mir“ reserviert es für dich allein.'}</small></div>`:''}</div>`);
  if(p.live&&api.attachPreview)cleanVideo=api.attachPreview($('#preview'),p);
  }
  const line=(a,k,title,sub)=>btn(a,`${ic(k,21)}<div><strong>${title}</strong><small>${sub}</small></div>${ic('ChevronRight',18)}`,'line');
@@ -279,6 +279,8 @@ function mount(el,api,opts={}){
  /* ZOE-1.1 U4 (Codex P1): eigene Bestätigung für das globale Aktivieren */
  if(a==='confirm-active'&&p)return show(bar('Global aktivieren')+`<div data-id="${esc(p.id)}"><p>@${esc(p.handle)} ist global ausgeschlossen. Aktivieren hebt den Ausschluss für alle Nutzer auf.</p>${btn('global-active',ic('RotateCcw',16)+'Ja, global aktivieren','primary')}</div>`);
  if(a==='global-active'&&p)return decide(p,'active',false,'GLOBAL:reactivate:'+p.id);
+ /* ZOE 1.4: globales Deaktivieren mit Bestätigungsdialog und Pflicht-Begründung (3–200 Zeichen) */
+ if(a==='confirm-off'&&p&&api.global)return show(bar('Global deaktivieren')+`<form data-id="${esc(p.id)}" data-global="deactivate"><p>@${esc(p.handle)} wird für alle Nutzer ausgeschlossen. Nur „Global aktivieren …“ hebt das wieder auf. Persönliche Auswahl und Ausblendungen bleiben unberührt.</p><label>Begründung<textarea name="reason" minlength="3" maxlength="200" required placeholder="z. B. bereits bei anderer Agentur"></textarea></label><button class="primary" type="submit">Ja, global deaktivieren</button></form>`);
  if(['off','mine','active'].includes(a))return decide(p,a);
  if(a==='undo'&&undo)return decide(undo,undo.previous,true);
  if(a==='close')return close();
@@ -311,7 +313,10 @@ function mount(el,api,opts={}){
  listen('click',click);
  listen('input',e=>{if(e.target.id==='find'){search=e.target.value;offset=0;clearTimeout(throttle);throttle=setTimeout(()=>refresh(true),160)}});
  listen('change',e=>{if(e.target.tagName==='SELECT'){order=e.target.value;offset=0;refresh()}});
- listen('submit',async e=>{e.preventDefault();const inputs=[...e.target.querySelectorAll('input')];try{await api.saveSlots(e.target.dataset.id,inputs.flatMap((f,i)=>f.value?[weekdays[i]+' '+f.value]:[]));close();await refresh();toast('Zeiten gespeichert')}catch{close();toast('Nicht gespeichert')}});
+ listen('submit',async e=>{e.preventDefault();
+ /* ZOE 1.4: globales Deaktivieren (eigene Admin-Aktion), Fehlertext vom Server anzeigen */
+ if(e.target.dataset.global==='deactivate'){if(pending)return;const id=e.target.dataset.id,p=result?.items.find(i=>i.id===id),reason=(e.target.querySelector('textarea')?.value||'').trim();if(!p||reason.length<3||reason.length>200){toast('Bitte eine Begründung mit 3 bis 200 Zeichen eingeben.');return}pending=true;try{await api.global({id:p.id,action:'deactivate',version:p.version,confirm:'GLOBAL:deactivate:'+p.id,reason});close();await refresh();toast('Global deaktiviert',false)}catch(err){close();await refresh();toast(typeof err?.zoe==='string'?err.zoe:'Nicht geändert. Bitte Status prüfen.')}finally{pending=false}return}
+ const inputs=[...e.target.querySelectorAll('input')];try{await api.saveSlots(e.target.dataset.id,inputs.flatMap((f,i)=>f.value?[weekdays[i]+' '+f.value]:[]));close();await refresh();toast('Zeiten gespeichert')}catch{close();toast('Nicht gespeichert')}});
  dialog.addEventListener('cancel',e=>{e.preventDefault();close()});
  dialog.addEventListener('click',e=>{if(e.target===dialog&&e.clientX<dialog.getBoundingClientRect().left)close()});
  const reload=()=>{if(!pending)refresh(true)};/* ZOE-Patch P6: auch bei offenem Dialog/Suchfeld; Dialog bleibt offen */

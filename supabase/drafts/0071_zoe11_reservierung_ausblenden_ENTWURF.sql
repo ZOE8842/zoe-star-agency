@@ -39,12 +39,17 @@
 --      alt ist (vorher 5). Raum-Frist 3 Minuten bleibt.
 --   6) "Fuer mich ausblenden" geht nicht, solange ich das Profil selbst
 --      reserviert habe (undo_first), wie in lib/zoe-ui/model.ts.
+-- Ergaenzung v1.2 (Agent 03+21, Entscheidung Oberchat 20.12.):
+--   7) Globales Deaktivieren verlangt eine Begruendung (3-200 Zeichen),
+--      gespeichert in live_decision_log.reason (neue, nullbare Spalte).
+--      Reaktivieren nimmt eine Begruendung optional an.
 -- Getestet nur in einer isolierten PGlite-Datenbank (0068 + diese Datei),
 -- siehe ZOE_AGENTEN\21_Scout_Auswahl\TEST_0071_PGLITE.md.
 --
 -- Keine Daten werden geaendert, nichts geloescht.
 -- Rueckweg: drop function live_hide_for_me(text, text, text),
--- live_unhide_for_me(text), live_admin_global(text, text, text, integer, text);
+-- live_unhide_for_me(text), live_admin_global(text, text, text, integer, text, text);
+-- alter table live_decision_log drop column reason;
 -- drop table live_personal_hides; live_decide aus 0068 erneut einspielen.
 -- =============================================================================
 
@@ -284,6 +289,11 @@ revoke execute on function public.live_decide(text, text, text, text, integer) f
 grant  execute on function public.live_decide(text, text, text, text, integer) to authenticated;
 
 -- 4) Globales Deaktivieren / Reaktivieren (eigene, bestaetigte Admin-Aktion) -------
+
+-- v1.2: Begruendung je Logeintrag (nur fuer globale Admin-Aktionen gesetzt)
+alter table public.live_decision_log
+  add column if not exists reason text
+  check (reason is null or char_length(reason) between 3 and 200);
 -- p_confirm muss exakt 'GLOBAL:' || p_action || ':' || p_creator_id lauten. Die
 -- Oberflaeche erzeugt ihn erst nach einem eigenen Bestaetigungsdialog. Eine
 -- fremde oder eigene Reservierung (Gruen) wird nie ueberschrieben (reserved).
@@ -294,7 +304,8 @@ create or replace function public.live_admin_global(
   p_market text,
   p_action text,
   p_expected_version integer,
-  p_confirm text
+  p_confirm text,
+  p_reason text default null
 )
 returns jsonb
 language plpgsql
@@ -307,18 +318,24 @@ declare
   d         public.live_decisions%rowtype;
   r         public.live_rooms%rowtype;
   v_version integer;
+  v_reason  text := nullif(btrim(coalesce(p_reason, '')), '');
 begin
   if v_uid is null or not public.portal_is_allowed_admin() then
     raise exception 'not_allowed' using errcode = '42501';
   end if;
   if p_creator_id is null or p_creator_id !~ '^[A-Za-z0-9_.-]{1,128}$'
      or p_market is null or p_market not in ('DE', 'FR')
+     or (v_reason is not null and char_length(v_reason) not between 3 and 200)
      or p_action is null or p_action not in ('deactivate', 'reactivate')
      or p_expected_version is null or p_expected_version < 0 then
     return jsonb_build_object('ok', false, 'reason', 'bad_request');
   end if;
   if p_confirm is distinct from ('GLOBAL:' || p_action || ':' || p_creator_id) then
     return jsonb_build_object('ok', false, 'reason', 'confirm_required');
+  end if;
+  -- v1.2: globales Deaktivieren nur mit Begruendung
+  if p_action = 'deactivate' and v_reason is null then
+    return jsonb_build_object('ok', false, 'reason', 'reason_required');
   end if;
 
   -- dieselbe Sperre je sec_uid wie live_decide und live_ingest
@@ -337,8 +354,8 @@ begin
     update public.live_decisions
        set state = 'withdrawn', version = v_version, decided_by = v_uid, decided_at = now()
      where creator_id = p_creator_id and version = p_expected_version;
-    insert into public.live_decision_log (creator_id, version, state, market, room_id, checked_at, decided_by)
-    values (p_creator_id, v_version, 'withdrawn', d.market, d.room_id, null, v_uid);
+    insert into public.live_decision_log (creator_id, version, state, market, room_id, checked_at, decided_by, reason)
+    values (p_creator_id, v_version, 'withdrawn', d.market, d.room_id, null, v_uid, v_reason);
     return jsonb_build_object('ok', true, 'version', v_version, 'state', 'withdrawn');
   end if;
 
@@ -374,14 +391,14 @@ begin
   if not found then
     return jsonb_build_object('ok', false, 'reason', 'version_conflict');
   end if;
-  insert into public.live_decision_log (creator_id, version, state, market, room_id, checked_at, decided_by)
-  values (p_creator_id, v_version, 'red', p_market, r.room_id, null, v_uid);
+  insert into public.live_decision_log (creator_id, version, state, market, room_id, checked_at, decided_by, reason)
+  values (p_creator_id, v_version, 'red', p_market, r.room_id, null, v_uid, v_reason);
   return jsonb_build_object('ok', true, 'version', v_version, 'state', 'red');
 end;
 $$;
 
-revoke execute on function public.live_admin_global(text, text, text, integer, text) from public, anon;
-grant  execute on function public.live_admin_global(text, text, text, integer, text) to authenticated;
+revoke execute on function public.live_admin_global(text, text, text, integer, text, text) from public, anon;
+grant  execute on function public.live_admin_global(text, text, text, integer, text, text) to authenticated;
 
 notify pgrst, 'reload schema';
 
