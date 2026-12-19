@@ -287,3 +287,25 @@ test("LIVE-Frist 360 s ist Standard im Binding (Entscheidung Nesip)", async () =
   const withPackage = await createScout({ requireAdmin: requireNesip, load: loadScoutSnapshot }).query({ market: "DE", view: "live" });
   assert.deepEqual([withBinding.counts.pending, withPackage.counts.pending], [1, 0]);
 });
+
+// ── Scout-Fenster (feat/feed-fenster, 20.12.2026) ──
+test("Scout aus Datenbank: ausserhalb des Fensters meldet der Feed outside_window, sonst wie bisher", () => {
+  const rows = { rooms: [], metrics: [], checks: [], decisions: [], team: [],
+    health: [{ service: "scout_feed", market: "DE", state: "unknown", last_success_at: iso(20_000) }] };
+  const quiet = buildDbSnapshot("DE", rows, { ...OPTS, feedQuiet: true });
+  assert.equal(quiet.feed.state, "outside_window");
+  assert.equal(quiet.feed.ok, false); // bleibt "nicht ok", nur die Begruendung aendert sich
+  const normal = buildDbSnapshot("DE", rows, OPTS);
+  assert.equal(normal.feed.state, undefined); // im Fenster: Ausfall wie bisher ("Stand fehlt")
+});
+
+test("Scout aus Datenbank, Codex P2: Anlaufzeit getrennt von der naechsten Fensterzeit", () => {
+  const rows = { rooms: [], metrics: [], checks: [], decisions: [], team: [],
+    health: [{ service: "scout_feed", market: "DE", state: "unknown", last_success_at: iso(20_000) }] };
+  const anlauf = buildDbSnapshot("DE", rows, { ...OPTS, feedQuiet: true, feedSinceAt: 1_700_000_000_000, feedNextAt: 1_700_000_900_000 });
+  assert.equal(anlauf.feed.since, 1_700_000_000_000);
+  assert.equal(anlauf.feed.next, undefined); // im laufenden Fenster keine naechste Zeit
+  const aussen = buildDbSnapshot("DE", rows, { ...OPTS, feedQuiet: true, feedNextAt: 1_700_000_900_000 });
+  assert.equal(aussen.feed.next, 1_700_000_900_000);
+  assert.equal(aussen.feed.since, undefined);
+});

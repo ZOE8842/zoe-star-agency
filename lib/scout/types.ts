@@ -53,6 +53,10 @@ export type Response = {
   // ZOE-Patch S5: Quellenzustand, uebersprungene Feed-Zeilen, Umfang der Profilliste
   feedSkipped?: number;
   feedState?: "ok" | "outside_window" | "paused" | "failure" | "unknown" | null;
+  /** Naechster Beginn des Scout-Fensters (ms, UTC), nur bei feedState outside_window. */
+  feedNext?: number | null;
+  /** Beginn des laufenden Scout-Fensters (ms, UTC) in der Anlaufzeit. */
+  feedSince?: number | null;
   scope?: string | null;
   total: number;
   items: ScoutProfile[];

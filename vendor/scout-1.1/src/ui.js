@@ -4,6 +4,7 @@
    S3 Zahlen aus der Serverantwort nur ueber fmt()/time() ins HTML (keine rohe Verkettung)
    S4 Quellenzustand (ausserhalb Scout-Fenster / pausiert / Ausfall), "n Zeilen uebersprungen",
       Umfang der Profilliste (scope, escaped) – Entscheidungen Nesip 19.12.2026
+   S7 Anlaufzeit (feedSince, "Fenster seit HH:MM") bzw. naechster Fensterbeginn (feedNext) bei "Außerhalb Scout-Fenster", Berliner Zeit (20.12.2026)
    S6 Einladbarkeit: Pruefdatum und Alter der juengsten Pruefung (checkedAt, checkSource) bei
       frei / gebunden / offen, ohne Datum "ohne Prüfung"; eigene Stufe free_old "Frei, Prüfung alt"
       (Freigabe aelter als 14 Tage, kein Scout-Treffer, Zaehler counts.freeOld) – Regel Nesip 19.12.2026 */
@@ -70,7 +71,10 @@ function mount(el,api,opts={}){
  return `<div class="tools"><label class="search">${ic('Search')}<input id="find" type="search" autocomplete="off" placeholder="Creator suchen" aria-label="Creator suchen" value="${esc(search)}"></label>${view==='live'?btn('watch',ic('Star',17)+'Supporter'+(c.watch?'<b>'+fmt(c.watch)+'</b>'/* ZOE-Patch S3 */:''),'filter '+(only?'chosen':'')):''}<div class="grow"></div><label class="sort">${ic('ArrowDownWideNarrow',18)}<select aria-label="Sortieren">${Object.entries({diamonds:'Diamanten',eyes:'Zuschauer',minutes:'Dauer',name:'Name A–Z'}).map(([v,k])=>`<option value="${v}" ${order===v?'selected':''}>${k}</option>`).join('')}</select>${ic('ChevronDown',15)}</label>${['live','own'].includes(view)?'<div class="switch">'+icon('grid','LayoutGrid','Kacheln',on(layout,'grid'))+icon('list','List','Listenansicht',on(layout,'list'))+'</div>':''}</div>`;
  }
  /* ZOE-Patch S4: Quellenzustand (feste Texte), uebersprungene Feed-Zeilen, Umfang der Profilliste */
- const feedLabel=()=>({outside_window:'Außerhalb Scout-Fenster',paused:'Scout pausiert',failure:'Feed-Ausfall'})[result.feedState]||'Stand fehlt';
+ /* ZOE-Patch S7 (20.12.2026): naechster Fensterbeginn in Berliner Zeit, nur Zahl aus der Serverantwort */
+ const hm=t=>Number.isSafeInteger(t)&&t>0?new Intl.DateTimeFormat('de-DE',{timeZone:'Europe/Berlin',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).format(new Date(t)):null;
+ const nextAt=()=>hm(result.feedNext),sinceAt=()=>hm(result.feedSince);
+ const feedLabel=()=>result.feedState==='outside_window'&&sinceAt()?'Fenster seit '+sinceAt()+', erster Lauf folgt':result.feedState==='outside_window'&&nextAt()?'Außerhalb Scout-Fenster · nächstes ab '+nextAt():({outside_window:'Außerhalb Scout-Fenster',paused:'Scout pausiert',failure:'Feed-Ausfall'})[result.feedState]||'Stand fehlt';
  const skippedNote=()=>result.feedSkipped>0?'<small> · '+fmt(result.feedSkipped)+' Zeilen übersprungen</small>':'';
  const scopeText=()=>typeof result.scope==='string'&&result.scope?esc(result.scope):'gelistet';
  function page(){
@@ -102,7 +106,7 @@ function mount(el,api,opts={}){
  }
  function listing(){
  const {total,items}=result;
- if(result.sourceOK===false&&view==='live')return result.feedState==='outside_window'?'<p>Außerhalb des Scout-Fensters (07–12, 14–16, 18–00, 02–03 Uhr). Kein Ausfall, der Feed läuft im nächsten Fenster wieder.</p>':result.feedState==='paused'?'<p>Scout ist pausiert. Keine aktuellen Sichtungen.</p>':'<p>LIVE-Quelle fehlt oder ist veraltet. Die Liste wird automatisch neu geprüft.</p>';/* ZOE-Patch S4 */
+ if(result.sourceOK===false&&view==='live')return result.feedState==='outside_window'&&sinceAt()?'<p>Scout-Fenster seit '+sinceAt()+' Uhr, der erste Lauf folgt. Kein Ausfall.</p>'/* ZOE-Patch S7 */:result.feedState==='outside_window'?'<p>Außerhalb des Scout-Fensters (07–12, 14–16, 18–00, 02–03 Uhr). Kein Ausfall, der Feed läuft im nächsten Fenster wieder'+(nextAt()?' (ab '+nextAt()+' Uhr)':'')/* ZOE-Patch S7 */+'.</p>':result.feedState==='paused'?'<p>Scout ist pausiert. Keine aktuellen Sichtungen.</p>':'<p>LIVE-Quelle fehlt oder ist veraltet. Die Liste wird automatisch neu geprüft.</p>';/* ZOE-Patch S4 */
  if(!total)return `<div class="empty">${ic('Inbox',32)}<strong>${search||only?'Keine Treffer':view==='off'?'Keine deaktivierten Profile':view==='mine'?'Deine Auswahl ist leer':view==='live'?'Gerade keine bestätigten Lives':'Keine Profile'}</strong>${btn(search||only?'clear':'go-'+(view==='live'?'master':'live'),search||only?'Filter löschen':view==='live'?'Masterliste öffnen':'Zum Scouting','primary')}</div>`;
  let grid=layout==='grid'&&(view==='live'||view==='own');
  let data=grid?items.filter(p=>p.live):items;

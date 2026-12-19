@@ -77,6 +77,14 @@ export interface DbOptions {
   now: number;
   liveMs: number; // Messwerte aelter als liveMs gelten als unbekannt (Codex-Gate P2, 19.12.)
   scope?: string; // ehrliche Beschriftung des Masterlisten-Umfangs
+  /** Feed planmaessig still (ausserhalb Scout-Fenster oder Anlaufzeit), vom Aufrufer
+   *  mit feedPlannedQuiet() aus lib/live/view.ts bestimmt. Die Anzeige meldet dann
+   *  "Außerhalb Scout-Fenster" statt "Stand fehlt" (kein Ausfall). */
+  feedQuiet?: boolean;
+  /** Naechster Fensterbeginn (ms), nur zusammen mit feedQuiet. */
+  feedNextAt?: number;
+  /** Beginn des laufenden Fensters (ms) in der Anlaufzeit, nur zusammen mit feedQuiet. */
+  feedSinceAt?: number;
 }
 
 export interface DbTeamRow {
@@ -111,7 +119,7 @@ export interface DbRows {
 }
 
 // Snapshot-Form wie lib/scout/scout.d.mts (hier ausgeschrieben, damit die Datei ohne Imports bleibt)
-type Health = { ok: boolean; at: number };
+type Health = { ok: boolean; at: number; state?: "outside_window"; next?: number; since?: number };
 type SnapRoom = {
   sec_uid: string;
   market: DbMarket;
@@ -323,7 +331,18 @@ export function buildDbSnapshot(market: DbMarket, rows: DbRows, opts: DbOptions)
     market,
     complete: true,
     ...(opts.scope ? { scope: opts.scope } : {}),
-    feed: health(rows.health, market),
+    feed:
+      opts.feedQuiet === true
+        ? {
+            ...health(rows.health, market),
+            state: "outside_window",
+            ...(Number.isSafeInteger(opts.feedSinceAt)
+              ? { since: opts.feedSinceAt }
+              : Number.isSafeInteger(opts.feedNextAt)
+                ? { next: opts.feedNextAt }
+                : {}),
+          }
+        : health(rows.health, market),
     team: teamAt !== null ? { ok: true, at: teamAt } : { ok: false, at: 0 },
     profiles,
     rooms,

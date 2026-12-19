@@ -14,6 +14,7 @@
 
 import { requireAdmin } from "@/lib/supabase/auth-helpers";
 import { hasLiveAccess } from "@/lib/live/data";
+import { nextScoutWindowStart, scoutWindowStart, sourceState, type HealthRow } from "@/lib/live/view";
 import {
   buildDbSnapshot,
   type DbCheckRow,
@@ -104,7 +105,10 @@ export async function loadScoutSnapshot({ actor, market }: { actor: string; mark
     // Entscheidungen gelten marktuebergreifend
     supabase.from("live_decisions").select("creator_id,state,version,handle,market", EXACT).limit(LIMIT.decisions + 1),
     supabase.from("live_team_backstage").select("market,scraped_at,live_now", EXACT),
-    supabase.from("live_source_health").select("service,market,state,last_success_at", EXACT).eq("service", "scout_feed"),
+    supabase
+      .from("live_source_health")
+      .select("service,market,state,last_success_at,last_error_at,last_error_kind,reported_at", EXACT)
+      .eq("service", "scout_feed"),
   ]);
 
   return buildDbSnapshot(market, {
@@ -115,5 +119,33 @@ export async function loadScoutSnapshot({ actor, market }: { actor: string; mark
     decisions: rowsOf("live_decisions", decisions as unknown as Result<DbDecisionRow>, LIMIT.decisions),
     team: rowsOf("live_team_backstage", team as unknown as Result<DbTeamRow>),
     health: rowsOf("live_source_health", health as unknown as Result<DbHealthRow>),
-  }, { now, liveMs: LIVE_MS, scope: SCOPE_LABEL });
+  }, { now, liveMs: LIVE_MS, scope: SCOPE_LABEL, ...feedQuietFor(health, market, now) });
+}
+
+// Scout-Fenster (Codex-Gate P1, 20.12.2026): dieselbe fehlerbewahrende Einordnung
+// wie das LIVE-Raster (sourceState in lib/live/view.ts). "Ausserhalb Scout-Fenster"
+// nur, wenn kein ungeloester echter Fehler vorliegt; sonst bleibt es ein Ausfall.
+function feedQuietFor(
+  health: { data: unknown; error: unknown },
+  market: string,
+  now: number,
+): { feedQuiet?: boolean; feedNextAt?: number; feedSinceAt?: number } {
+  if (health.error || !Array.isArray(health.data)) return {};
+  const ms = (v: unknown) => (typeof v === "string" && Number.isFinite(Date.parse(v)) ? Date.parse(v) : null);
+  const rows: HealthRow[] = (health.data as Record<string, unknown>[]).map((h) => ({
+    service: String(h.service ?? ""),
+    market: String(h.market ?? ""),
+    state: String(h.state ?? ""),
+    lastSuccessAt: ms(h.last_success_at),
+    lastErrorAt: ms(h.last_error_at),
+    lastErrorKind: typeof h.last_error_kind === "string" ? h.last_error_kind : null,
+    reportedAt: ms(h.reported_at),
+  }));
+  if (sourceState(rows, "scout_feed", market, now) !== "outside_window") return {};
+  // Codex P2 (Runde 2): Anlaufzeit getrennt. Laeuft ein Fenster schon (erste
+  // Minuten), wird dessen Beginn uebertragen, die naechste Zeit nur ausserhalb.
+  const since = scoutWindowStart(now);
+  if (since !== null) return { feedQuiet: true, feedSinceAt: since };
+  const next = nextScoutWindowStart(now);
+  return { feedQuiet: true, ...(next !== null ? { feedNextAt: next } : {}) };
 }
