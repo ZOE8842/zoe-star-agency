@@ -1,34 +1,36 @@
 // ZOE Star Agency — Logo-Komponente
-// Brand-Strategie (2026-05-17 Unification):
-//   - Z⭐ Symbol = UI/Icon-Sprache (avatar / avatar-mini / monogram)
-//     -> Source: Nesips finale PWA-Icons in /app-icons/
-//   - ZOE Star Agency Wordmark = Brand/Header/Hero
-//     -> Source: bestehende Lockup-SVGs in /brand/ (alt-Z im Wordmark)
 //
-// Avatar-Variante zeigt jetzt das finale kursive Z⭐ mit goldenem
-// Kreis-Border. Vorher zeigte sie das alte Block-Z. Aenderung
-// fliesst automatisch in alle 9 Verwendungsstellen ein (Login,
-// Signup, Reset/Forgot/Pending, not-found, MoodHero,
-// CreatorShowcaseCard, portal/page).
+// ZOE 1.4 (Design 20, 20.12.2026): Nur noch die Originalbilder aus Update 1.1.
+//   DE = /brand/zoe-de.webp (Gold), FR = /brand/zoe-fr.webp (Blau-Weiss-Rot),
+//   beide bytegleich zum Original. Zuordnung ueber brandFor() (eine Quelle).
+//   Die alten Lockup-/Monogramm-SVGs und das kursive Z-Icon werden nicht mehr genutzt.
+//   Das Original ist quadratisch. Alle Varianten zeigen es unbeschnitten
+//   (object-fit: contain), ohne Filter oder Umfaerbung. Die Hoehe kommt weiter
+//   aus className (z. B. "h-8"), die Breite folgt dem Seitenverhaeltnis 1:1.
+//   Die Varianten bleiben als Parameter erhalten, damit bestehende Aufrufe gueltig bleiben.
+//
+// Oeffentliche Seite und Portal ohne Landauswahl: DE (Agentur Deutschland).
+// Seiten mit Land vor der Anmeldung nutzen components/zoe-ui/BrandLogo.tsx.
+
+import { brandFor, type BrandMarket } from "@/lib/zoe-ui/brand";
 
 interface LogoProps {
   variant?: "avatar" | "avatar-mini" | "horizontal" | "horizontal-cream" | "monogram";
   className?: string;
   alt?: string;
+  market?: BrandMarket;
 }
 
-const SOURCES: Record<NonNullable<LogoProps["variant"]>, string> = {
-  // Z⭐ Symbol (Nesips finales Brand-Icon, kursives Z + goldener Ring)
-  "avatar":           "/app-icons/icon-512.png",
-  "avatar-mini":      "/app-icons/icon-192.png",
-  "monogram":         "/app-icons/icon-512.png",
-  // ZOE Star Agency Wordmark (bestehende Lockup-SVGs, separates Update offen)
-  "horizontal":       "/brand/zoe_lockup_dark_v3.svg",
-  "horizontal-cream": "/brand/zoe_lockup_v3.svg",
-};
-
-export function Logo({ variant = "horizontal", className = "h-8", alt = "ZOE Star Agency" }: LogoProps) {
-  const src = SOURCES[variant];
-  // eslint-disable-next-line @next/next/no-img-element
-  return <img src={src} alt={alt} className={className} />;
+export function Logo({ className = "h-8", alt, market = "DE" }: LogoProps) {
+  const brand = brandFor(market);
+  return (
+    // eslint-disable-next-line @next/next/no-img-element
+    <img
+      src={brand.src}
+      alt={alt ?? brand.alt}
+      className={`${className} w-auto aspect-square object-contain`}
+      width={1254}
+      height={1254}
+    />
+  );
 }

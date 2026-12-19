@@ -166,7 +166,9 @@ function mount(el,api,opts={}){
  return pre+sign+v.toLocaleString('de-DE');
  }
  const mtag=m=>`<em class="kind k-${esc(m.kind)}">${KIND[m.kind]||''}</em>`+(m.state==='rounded'?'<em class="kind k-round">gerundet</em>':m.state==='zero'?'<em class="kind k-zero">bestätigt 0</em>':'');
- const mtile=m=>m?`<div class="tile${m.state==='missing'?' miss':''}" title="${esc(m.source+' · '+m.period)}"><small>${esc(m.label)}</small><strong>${mval(m)}</strong><span class="tags">${mtag(m)}</span><small class="why">${esc(m.note||m.period)}</small></div>`:'';
+ /* Codex R2 P3: "Jetzt LIVE" bleibt ein Knopf zu "Meine Creator" */
+ const mtile=m=>{if(!m)return '';const inner=`<small>${esc(m.label)}</small><strong>${mval(m)}</strong><span class="tags">${mtag(m)}</span><small class="why">${esc(m.note||m.period)}</small>`,cl=`tile${m.state==='missing'?' miss':''}`,t=esc(m.source+' · '+m.period);
+ return m.key==='liveNow'?`<button type="button" data-a="go-own" class="${cl} open-team" title="${t}">${inner}</button>`:`<div class="${cl}" title="${t}">${inner}</div>`};
  const pick=(list,k)=>(list||[]).find(m=>m.key===k);
  /* ZOE-1.4 D3 (Codex P2): fehlender Bonuswert zeigt "–" mit Grund, bestätigte 0 bleibt 0 */
  const pcell=m=>mval(m)+(m&&(m.state==='missing'||m.value==null)?`<small class="why">${esc(m?.note||'fehlt')}</small>`:'');

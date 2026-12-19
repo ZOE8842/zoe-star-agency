@@ -29,3 +29,5 @@
  .pots>div{padding:11px 12px;font-size:14px}
 }
 .pots .why{display:block;font-weight:400}
+button.tile{font:inherit;text-align:left;cursor:pointer;min-height:44px}
+button.tile:focus-visible{outline:2px solid var(--accent);outline-offset:2px}

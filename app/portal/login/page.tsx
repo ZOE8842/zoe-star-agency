@@ -4,7 +4,7 @@ import { Suspense, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
 import { createClient } from "@/lib/supabase/client";
-import { Logo } from "@/components/Logo";
+import { BrandLogo } from "@/components/zoe-ui/BrandLogo";
 import { authErrorText } from "@/lib/auth/error-messages";
 import { portalPaused } from "@/lib/portal-window";
 
@@ -153,7 +153,7 @@ export default function LoginPage() {
         <div className="w-full max-w-md">
 
           <Link href="/" className="block mb-10 mx-auto w-fit stagger-1">
-            <Logo variant="avatar" className="h-24 md:h-24 breathe" />
+            <BrandLogo size={96} />
           </Link>
 
           <p className="eyebrow text-center mb-4 stagger-1">Login</p>

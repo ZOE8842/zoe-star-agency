@@ -142,7 +142,7 @@ function SignupForm() {
       <main className="relative z-10 min-h-screen flex items-center justify-center px-6 py-16">
       <div className="w-full max-w-md">
         <Link href="/" className="block mb-10 mx-auto w-fit stagger-1">
-          <Logo variant="avatar" className="h-20 breathe" />
+          <Logo variant="avatar" className="h-20" />
         </Link>
 
         <p className="eyebrow text-center mb-4 stagger-1">Creator-Anmeldung</p>
