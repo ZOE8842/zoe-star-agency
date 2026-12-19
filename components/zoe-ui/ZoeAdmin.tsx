@@ -1,0 +1,70 @@
+"use client";
+
+// ZOE-UI 1.0 · echter Adapter fuer die Admin-Ansichten unter /portal/admin/zoe.
+//
+// * query / decide rufen nur die eigenen Server Actions (app/portal/admin/zoe/actions.ts)
+//   auf. Dort: requireAdmin + portal_is_allowed_admin. Keine Schluessel im Browser.
+// * readSlots / saveSlots (Push-Entwurf): KEINE Datenbank. Nur Browser-Speicher
+//   (localStorage) je Planwoche und ID, in der Oberflaeche als
+//   "ENTWURF, nur dieses Gerät" gekennzeichnet. Kein Versand.
+// * attachTile / attachPreview werden bewusst NICHT gesetzt: es gibt keinen
+//   freigegebenen Videoweg. Die Oberflaeche zeigt Profilbild-Platzhalter und
+//   im Profil "In TikTok öffnen".
+// * subscribe: alle 60 s neu laden, nur solange der Tab sichtbar ist.
+// * Bei Ausfall kein Rueckgriff auf Demo-Daten: Fehlertext + "Erneut versuchen".
+
+import { useMemo } from "react";
+import { zoeDecide, zoeQuery } from "@/app/portal/admin/zoe/actions";
+import { cleanSlots, planWeek, slotKey, type ZoeMarket, type ZoeView } from "@/lib/zoe-ui/model";
+import { ZoeOverlay, type ZoeAdapter } from "./ZoeOverlay";
+
+const LOGO = "/app-icons/icon-192.png"; // Original-Agenturlogo (components/Logo.tsx, "avatar-mini")
+const REFRESH_MS = 60_000;
+
+// Fehler mit Text fuer die Oberflaeche (ZOE-Patch P4 liest error.zoe)
+function fail(message: string): Error {
+  return Object.assign(new Error(message), { zoe: message });
+}
+
+export function ZoeAdmin({ start, market }: { start: ZoeView; market: ZoeMarket }) {
+  const adapter = useMemo<ZoeAdapter>(() => {
+    let currentMarket: ZoeMarket = market;
+    return {
+      async query(input) {
+        currentMarket = input.market;
+        const res = await zoeQuery(input);
+        if (!res.ok) throw fail(res.message);
+        return res.data;
+      },
+      async decide({ id, state, version }) {
+        const res = await zoeDecide({ id, state, version, market: currentMarket });
+        if (!res.ok) throw fail(res.message);
+        return { revision: res.revision, previous: res.previous };
+      },
+      subscribe(invalidate) {
+        const tick = () => {
+          if (document.visibilityState === "visible") invalidate();
+        };
+        const timer = window.setInterval(tick, REFRESH_MS);
+        document.addEventListener("visibilitychange", tick);
+        return () => {
+          window.clearInterval(timer);
+          document.removeEventListener("visibilitychange", tick);
+        };
+      },
+      async readSlots(id) {
+        try {
+          return cleanSlots(JSON.parse(window.localStorage.getItem(slotKey(planWeek(Date.now()), id)) ?? "[]"));
+        } catch {
+          return [];
+        }
+      },
+      async saveSlots(id, slots) {
+        // wirft bei vollem/gesperrtem Speicher; die Oberflaeche meldet dann "Nicht gespeichert"
+        window.localStorage.setItem(slotKey(planWeek(Date.now()), id), JSON.stringify(cleanSlots(slots)));
+      },
+    };
+  }, [market]);
+
+  return <ZoeOverlay adapter={adapter} start={start} market={market} logo={LOGO} />;
+}

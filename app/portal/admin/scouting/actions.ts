@@ -21,7 +21,7 @@ export interface ActionResult {
   version?: number;
 }
 
-const NOT_CONNECTED = "Noch nicht verbunden (Migration 0069 fehlt).";
+const NOT_CONNECTED = "Noch nicht eingerichtet (Migration 0069 fehlt).";
 
 async function guard() {
   const { supabase } = await requireAdmin();

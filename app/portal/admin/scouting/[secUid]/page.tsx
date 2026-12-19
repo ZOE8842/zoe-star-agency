@@ -292,7 +292,7 @@ function Profile({ view }: { view: CreatorProfileView }) {
       <section className={`${card} mt-4`}>
         <h2 className={h2}>Recruiting-Akte</h2>
         {view.akte.state !== "ok" ? (
-          <Muted>{view.akte.state === "not_connected" ? "Noch nicht verbunden (Migration 0069 fehlt)." : "Abruf fehlgeschlagen."}</Muted>
+          <Muted>{view.akte.state === "not_connected" ? "Noch nicht eingerichtet (Migration 0069 fehlt)." : "Abruf fehlgeschlagen."}</Muted>
         ) : (
           <>
             <p className="mb-3 text-xs text-cream/60">

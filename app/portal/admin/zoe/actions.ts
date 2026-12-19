@@ -1,0 +1,162 @@
+"use server";
+
+// ZOE-UI 1.0 · Server Actions fuer den Adapter (components/zoe-ui/ZoeAdmin.tsx).
+//
+// * Jede Aktion: requireAdmin() (inkl. Portalpause) UND
+//   portal_is_allowed_admin() (hasLiveAccess). Die Oberflaeche selbst ist
+//   keine Zugriffskontrolle.
+// * Eingaben werden mit zod geprueft; der Browser liefert nie Zeitstempel,
+//   Raum-IDs oder Pruefergebnisse, nur ID, Zielzustand und gesehene Version.
+// * Lesen und Entscheiden mit der Sitzung des Admins (RLS, live_decide ist
+//   SECURITY DEFINER mit eigener Admin-Pruefung, Sperre und Versionspruefung).
+// * Keine Nachricht, keine Einladung, kein Alarm, keine Aenderung an der
+//   Masterliste. Fehler werden als Text zurueckgegeben (nie geworfen), damit
+//   die Meldung auch im Produktions-Build ankommt.
+
+import { z } from "zod";
+import { revalidatePath } from "next/cache";
+import { requireAdmin } from "@/lib/supabase/auth-helpers";
+import { hasLiveAccess, isMissingRelation, loadLiveData, selectInput } from "@/lib/live/data";
+import { CHECK_TTL_MS, TAKE_ROOM_TTL_MS, TakeError, validateTake } from "@/lib/live/selection";
+import { zoeQueryData, type QueryOutcome } from "@/lib/zoe-ui/server";
+import {
+  DECIDE_MESSAGES,
+  hasStableId,
+  mapDecideResult,
+  PAGE_SIZE,
+  planDecision,
+  ZOE_MARKETS,
+  ZOE_ORDERS,
+  ZOE_VIEWS,
+  type DecideOutcome,
+} from "@/lib/zoe-ui/model";
+
+const NO_ACCESS = "Kein Zugriff: Konto ist nicht als Admin freigegeben.";
+
+const QueryInput = z.object({
+  market: z.enum(ZOE_MARKETS as unknown as ["DE", "FR"]),
+  view: z.enum(ZOE_VIEWS as unknown as ["live", "master", "mine", "off", "today", "own", "push"]),
+  search: z.string().max(200).default(""),
+  only: z.boolean().default(false),
+  order: z.enum(ZOE_ORDERS as unknown as ["diamonds", "minutes", "eyes", "name"]).default("diamonds"),
+  offset: z.number().int().min(0).max(1_000_000).default(0),
+  limit: z.number().int().min(1).max(48).default(PAGE_SIZE),
+});
+
+export async function zoeQuery(raw: unknown): Promise<QueryOutcome> {
+  const { supabase } = await requireAdmin();
+  if (!(await hasLiveAccess(supabase))) return { ok: false, message: NO_ACCESS };
+  const parsed = QueryInput.safeParse(raw);
+  if (!parsed.success) return { ok: false, message: "Ungültige Anfrage." };
+  try {
+    return await zoeQueryData(supabase, parsed.data, Date.now());
+  } catch {
+    return { ok: false, message: "Daten konnten nicht geladen werden." };
+  }
+}
+
+const DecideInput = z.object({
+  id: z.string().max(200),
+  state: z.enum(["active", "off", "mine"]),
+  version: z.number().int().min(0).max(1_000_000),
+  market: z.enum(["DE", "FR"]),
+});
+
+const hhmm = (t: number) =>
+  new Date(t).toLocaleTimeString("de-DE", { timeZone: "Europe/Berlin", hour: "2-digit", minute: "2-digit" });
+
+export async function zoeDecide(raw: unknown): Promise<DecideOutcome> {
+  const { supabase } = await requireAdmin();
+  if (!(await hasLiveAccess(supabase))) return { ok: false, message: NO_ACCESS };
+  const parsed = DecideInput.safeParse(raw);
+  if (!parsed.success) return { ok: false, message: DECIDE_MESSAGES.bad_request };
+  const { id, state, version, market } = parsed.data;
+
+  // Ohne stabile ID (sec_uid) weder zuordnen noch ausschliessen
+  if (!hasStableId(id)) return { ok: false, message: DECIDE_MESSAGES.no_stable_id };
+
+  const cur = await supabase
+    .from("live_decisions")
+    .select("state,version,market,room_id")
+    .eq("creator_id", id)
+    .maybeSingle();
+  if (cur.error) {
+    return { ok: false, message: isMissingRelation(cur.error) ? "Noch nicht verbunden." : "Speichern fehlgeschlagen." };
+  }
+  const current = cur.data as { state: string; version: number; market: "DE" | "FR"; room_id: string | null } | null;
+  const plan = planDecision(id, current, state, version);
+  if (!plan.ok) return { ok: false, message: DECIDE_MESSAGES[plan.reason] };
+
+  let roomId = "";
+  let rpcMarket: "DE" | "FR" = market;
+
+  if (plan.action === "undo") {
+    // live_decide nutzt Raum und Markt beim Zuruecknehmen nicht
+    rpcMarket = current?.market ?? market;
+    roomId = current?.room_id ?? "";
+  } else if (plan.action === "red") {
+    const room = await supabase
+      .from("live_rooms")
+      .select("room_id")
+      .eq("creator_id", id)
+      .eq("market", market)
+      .order("status_at", { ascending: false })
+      .limit(1)
+      .maybeSingle();
+    if (room.error) return { ok: false, message: "Speichern fehlgeschlagen." };
+    if (!room.data) return { ok: false, message: DECIDE_MESSAGES.room_unknown };
+    roomId = (room.data as { room_id: string }).room_id;
+  } else {
+    // Gruen: wie decideLive (scouting/live/actions.ts) frische LIVE- und
+    // Einladbarkeitspruefung NACH der serverseitigen Anforderung verlangen.
+    const now = Date.now();
+    const data = await loadLiveData(supabase, now);
+    if (!data.connected || data.problem) return { ok: false, message: "Noch nicht verbunden." };
+    const room = data.rooms
+      .filter((r) => r.market === market && r.id === id)
+      .sort((a, b) => b.at - a.at)[0];
+    if (!room) return { ok: false, message: DECIDE_MESSAGES.room_unknown };
+    roomId = room.room;
+    const requestedAt = room.row.check_requested_at ? Date.parse(room.row.check_requested_at) : null;
+    if (requestedAt === null || !Number.isFinite(requestedAt) || now - requestedAt > CHECK_TTL_MS) {
+      const { error } = await supabase.rpc("live_request_check", { p_market: market, p_room_id: roomId });
+      if (error) return { ok: false, message: "Prüfung konnte nicht angefordert werden." };
+      return {
+        ok: false,
+        message: "Frische Prüfung angefordert. „Zu mir“ klappt, sobald LIVE-Status und Einladbarkeit danach neu gemeldet sind.",
+      };
+    }
+    try {
+      validateTake(
+        { ...selectInput(data, market, now), roomTTL: TAKE_ROOM_TTL_MS, checkTTL: CHECK_TTL_MS },
+        { id, market, room: roomId, start: room.start },
+        requestedAt,
+      );
+    } catch (e) {
+      if (e instanceof TakeError) {
+        return {
+          ok: false,
+          message:
+            e.reason === "not_fresh"
+              ? `Noch keine frische LIVE- und Einladbarkeitsprüfung nach der Anforderung um ${hhmm(requestedAt)} Uhr.`
+              : DECIDE_MESSAGES.bad_request,
+        };
+      }
+      throw e;
+    }
+  }
+
+  const { data: res, error } = await supabase.rpc("live_decide", {
+    p_creator_id: id,
+    p_market: rpcMarket,
+    p_room_id: roomId,
+    p_action: plan.action,
+    p_expected_version: plan.expectedVersion,
+  });
+  if (error) {
+    return { ok: false, message: isMissingRelation(error) ? "Noch nicht verbunden." : "Speichern fehlgeschlagen." };
+  }
+  // bestehendes LIVE-Raster zeigt denselben Stand
+  revalidatePath("/portal/admin/scouting/live");
+  return mapDecideResult(res as { ok?: unknown; reason?: unknown; version?: unknown } | null, plan.previous);
+}

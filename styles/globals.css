@@ -888,3 +888,8 @@
   from { opacity: 0.04; }
   to   { opacity: 0.12; }
 }
+
+/* ZOE-UI 1.0 (Admin-Ansichten unter /portal/admin/zoe): DM Sans, lokal aus
+   /zoe-ui/ (Lizenz: public/zoe-ui/OFL.txt). Familie "DM" wie in zoe.js. */
+@font-face { font-family: DM; src: url("/zoe-ui/DMSans_400Regular.ttf") format("truetype"); font-weight: 400; font-display: swap; }
+@font-face { font-family: DM; src: url("/zoe-ui/DMSans_700Bold.ttf") format("truetype"); font-weight: 700; font-display: swap; }

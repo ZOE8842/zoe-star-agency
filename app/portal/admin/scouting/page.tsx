@@ -200,7 +200,7 @@ function Central({ view, status }: { view: CentralView; status: RecruitStatus | 
       <section className={`${card} mt-4`}>
         <h2 className={h2}>Akten</h2>
         {!profiles ? (
-          <Muted>{view.profiles.state === "not_connected" ? "Noch nicht verbunden (Migration 0069 fehlt)." : "Abruf fehlgeschlagen."}</Muted>
+          <Muted>{view.profiles.state === "not_connected" ? "Noch nicht eingerichtet (Migration 0069 fehlt)." : "Abruf fehlgeschlagen."}</Muted>
         ) : (
           <>
             <nav className="flex gap-1.5 overflow-x-auto pb-2 -mx-1 px-1" aria-label="Status-Filter">
@@ -246,7 +246,7 @@ function Central({ view, status }: { view: CentralView; status: RecruitStatus | 
           Einladbarkeitsprüfung aus, nie eine Nachricht.
         </p>
         {view.watchlist.state !== "ok" ? (
-          <Muted>{view.watchlist.state === "not_connected" ? "Noch nicht verbunden (Migration 0069 fehlt)." : "Abruf fehlgeschlagen."}</Muted>
+          <Muted>{view.watchlist.state === "not_connected" ? "Noch nicht eingerichtet (Migration 0069 fehlt)." : "Abruf fehlgeschlagen."}</Muted>
         ) : (
           <>
             <WatchlistPanel items={view.watchlist.data.list.map(toWatchItem)} />

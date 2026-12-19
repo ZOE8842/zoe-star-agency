@@ -1,0 +1,308 @@
+// ZOE-UI 1.0 · Datenaufbereitung (nur Server, aufgerufen aus
+// app/portal/admin/zoe/actions.ts nach requireAdmin + portal_is_allowed_admin).
+//
+// Quellen (beide in Produktion vorhanden, nur LESEN mit der Admin-Sitzung, RLS):
+//   * 0068 live_rooms / live_eligibility_checks / live_decisions /
+//     live_source_health / live_team_backstage (ueber lib/live/data.ts)
+//   * 0067 backstage_overview_snapshots (Heute, eigene Creator)
+// Kein Service-Role-Schluessel, keine Schreibzugriffe, keine Demo-Daten.
+
+import type { SupabaseClient } from "@supabase/supabase-js";
+import { buildBoard, isMissingRelation, loadLiveData, selectInput, type BoardView, type LiveData } from "@/lib/live/data";
+import { BOARD_ROOM_TTL_MS, CHECK_TTL_MS, MARKETS, select } from "@/lib/live/selection";
+import { normalizeLiveHandle, sourceLabel } from "@/lib/live/view";
+import {
+  computeDelta,
+  formatAge,
+  formatLocal,
+  freshness,
+  parseCardNumber,
+  parseCount,
+  parsePercent,
+  pickPreviousHour,
+  type SnapshotLite,
+} from "@/lib/backstage/overview-parse";
+import {
+  buildCandidates,
+  countsFor,
+  planWeek,
+  queryProfiles,
+  type CandOwn,
+  type CandRoom,
+  type ZoeMarket,
+  type ZoeRequest,
+  type ZoeResponse,
+  type ZoeSummary,
+} from "./model";
+
+const TZ = "Europe/Berlin";
+const OWN_HISTORY_DAYS = 7;
+
+export type QueryOutcome = { ok: true; data: ZoeResponse } | { ok: false; message: string };
+
+// ── Backstage-Uebersicht (0067) ─────────────────────────────────────────────
+
+interface SnapRow {
+  scraped_at: string;
+  logical_today_start: string | null;
+  live_status: "listed" | "confirmed_empty" | "unknown";
+  live_list_complete: boolean | null;
+  live_count: number | null;
+  live_now: unknown;
+  diamonds_current_raw: string | null;
+  diamonds_yesterday_raw: string | null;
+  active_creators_current_raw: string | null;
+  go_live_rate_current_raw: string | null;
+  valid_go_live_rate_current_raw: string | null;
+}
+
+const SNAP_COLUMNS =
+  "scraped_at,logical_today_start,live_status,live_list_complete,live_count,live_now," +
+  "diamonds_current_raw,diamonds_yesterday_raw,active_creators_current_raw," +
+  "go_live_rate_current_raw,valid_go_live_rate_current_raw";
+
+type SnapState = { kind: "ok"; rows: SnapRow[] } | { kind: "empty" } | { kind: "missing" } | { kind: "failed" };
+
+async function loadSnapshots(sb: SupabaseClient, market: ZoeMarket, now: number): Promise<SnapState> {
+  try {
+    const { data, error } = await sb
+      .from("backstage_overview_snapshots")
+      .select(SNAP_COLUMNS)
+      .eq("region", market)
+      .gte("scraped_at", new Date(now - OWN_HISTORY_DAYS * 86_400_000).toISOString())
+      .order("scraped_at", { ascending: false })
+      .order("id", { ascending: false })
+      .limit(400);
+    if (error) return isMissingRelation(error) ? { kind: "missing" } : { kind: "failed" };
+    const rows = (data ?? []) as unknown as SnapRow[];
+    return rows.length ? { kind: "ok", rows } : { kind: "empty" };
+  } catch {
+    return { kind: "failed" };
+  }
+}
+
+function liveList(v: unknown): { handle: string; diamonds: number | null }[] {
+  if (!Array.isArray(v)) return [];
+  const out: { handle: string; diamonds: number | null }[] = [];
+  for (const e of v as { username?: unknown; diamonds?: unknown }[]) {
+    if (!e || typeof e.username !== "string") continue;
+    const handle = normalizeLiveHandle(e.username);
+    if (!handle) continue;
+    out.push({ handle, diamonds: typeof e.diamonds === "number" && Number.isFinite(e.diamonds) ? e.diamonds : null });
+  }
+  return out;
+}
+
+function lite(r: SnapRow): SnapshotLite {
+  return {
+    scraped_at: r.scraped_at,
+    logical_today_start: r.logical_today_start,
+    diamonds: parseCardNumber(r.diamonds_current_raw),
+    go_live_rate: parsePercent(r.go_live_rate_current_raw),
+    valid_go_live_rate: parsePercent(r.valid_go_live_rate_current_raw),
+  };
+}
+
+interface OwnInfo {
+  own: CandOwn[];
+  stale: boolean;
+  liveCount: number | null;
+  summary: ZoeSummary;
+  text: string;
+}
+
+const EMPTY_SUMMARY: ZoeSummary = {
+  asOf: "kein Stand",
+  today: null,
+  yesterday: null,
+  active: null,
+  month: null,
+  growth: null,
+  rate: null,
+  bonus: null,
+  forecast: null,
+};
+
+function ownInfo(state: SnapState, market: ZoeMarket, now: number): OwnInfo {
+  if (state.kind !== "ok") {
+    const text =
+      state.kind === "missing"
+        ? `Backstage ${market}: noch nicht verbunden (Tabelle fehlt). Keine Zahlen.`
+        : state.kind === "empty"
+          ? `Backstage ${market}: noch kein Stand in den letzten ${OWN_HISTORY_DAYS} Tagen importiert.`
+          : `Backstage ${market}: Abruf fehlgeschlagen. Das ist kein Nullwert.`;
+    return { own: [], stale: true, liveCount: null, summary: EMPTY_SUMMARY, text };
+  }
+  const [latest, ...older] = state.rows;
+  const fresh = freshness(latest.scraped_at, now);
+  const listed = latest.live_status === "listed" ? liveList(latest.live_now) : [];
+  const own: CandOwn[] = listed.map((e) => ({ handle: e.handle, market, listed: true, diamonds: e.diamonds }));
+  for (const r of older) {
+    for (const e of liveList(r.live_now)) own.push({ handle: e.handle, market, listed: false, diamonds: null });
+  }
+  const cur = lite(latest);
+  const prev = pickPreviousHour(cur, older.slice(0, 6).map(lite));
+  const delta = computeDelta(cur, prev);
+  const rounded = cur.diamonds.status === "ok" && cur.diamonds.step > 1;
+  const num = (p: { status: string; value: number | null }) => (p.status === "ok" ? p.value : null);
+
+  const parts = [
+    `Backstage ${market}: Stand ${formatLocal(latest.scraped_at, TZ)} (${fresh.text})`,
+    fresh.stale ? "VERALTET, LIVE-Angaben gelten als unklar" : null,
+    latest.live_status === "listed" && latest.live_list_complete === false
+      ? `LIVE-Liste unvollständig (${listed.length} von ${latest.live_count ?? "?"})`
+      : null,
+    latest.live_status === "unknown" ? "LIVE-Liste nicht lesbar" : null,
+    rounded ? "Tagesdiamanten laut Karte gerundet" : null,
+    "Monat, Bonus und Prognose: keine freigegebene Quelle",
+  ].filter(Boolean);
+
+  return {
+    own,
+    stale: fresh.stale,
+    // veralteter Stand ist keine "jetzt LIVE"-Zahl
+    liveCount: fresh.stale ? null : latest.live_status === "confirmed_empty" ? 0 : latest.live_count,
+    summary: {
+      asOf: `${formatLocal(latest.scraped_at, TZ)}${fresh.stale ? " · veraltet" : ""}`,
+      today: num(cur.diamonds),
+      yesterday: num(parseCardNumber(latest.diamonds_yesterday_raw)),
+      active: num(parseCount(latest.active_creators_current_raw)),
+      month: null,
+      growth: delta.ok ? delta.diamonds : null,
+      rate: num(parsePercent(latest.valid_go_live_rate_current_raw)),
+      bonus: null,
+      forecast: null,
+    },
+    text: parts.join(" · ") + ".",
+  };
+}
+
+// ── LIVE-Tabellen (0068) ───────────────────────────────────────────────────
+
+function feedText(full: BoardView | null, market: ZoeMarket, now: number): { text: string; asOf: string } {
+  if (!full) return { text: `Scout-Feed ${market}: noch nicht verbunden.`, asOf: "nicht verbunden" };
+  const board = full.markets[market];
+  const at = board.lastSuccessAt;
+  const asOf = at ? `Feed ${formatLocal(new Date(at).toISOString(), TZ, false)}` : "Feed: kein Stand";
+  const parts = [
+    `Scout-Feed ${market}: ${sourceLabel(board.feed)}`,
+    at ? `letzter Abgleich ${formatLocal(new Date(at).toISOString(), TZ)} (${formatAge(Math.max(0, Math.floor((now - at) / 60_000)))})` : "noch kein erfolgreicher Abgleich",
+    board.roomsSeen !== null ? `${board.roomsSeen} Räume gesichtet` : null,
+    board.note,
+    `${board.pending} mit offener Prüfung, ${board.unclear} unklar (nicht als frei oder offline gezählt)`,
+    "Fenster: Räume der letzten 6 Stunden",
+  ].filter(Boolean);
+  return { text: parts.join(" · ") + ".", asOf };
+}
+
+function candRooms(data: LiveData): CandRoom[] {
+  return data.rooms.map((r) => ({
+    id: r.row.creator_id,
+    market: r.market,
+    room: r.room,
+    handle: r.row.handle,
+    status: r.row.status,
+    at: r.at,
+    start: r.start,
+    startKnown: r.row.started_at !== null,
+    inMaster: r.row.in_master,
+    isTeam: r.row.is_team,
+    diamonds: r.row.diamonds_session === null ? null : Number(r.row.diamonds_session),
+    viewersNow: r.row.viewers_now,
+    viewersTotal: r.row.viewers_total,
+    likes: r.row.likes_total === null ? null : Number(r.row.likes_total),
+  }));
+}
+
+const RECRUITING = new Set(["live", "master", "mine", "off"]);
+
+export async function zoeQueryData(sb: SupabaseClient, req: ZoeRequest, now: number): Promise<QueryOutcome> {
+  const recruiting = RECRUITING.has(req.view);
+  const [data, snaps] = await Promise.all([loadLiveData(sb, now), loadSnapshots(sb, req.market, now)]);
+
+  if (recruiting) {
+    if (data.problem === "migration_missing") {
+      return { ok: false, message: "LIVE-Scouting noch nicht verbunden (Tabellen aus 0068 fehlen). Keine Daten." };
+    }
+    if (!data.connected || data.problem) {
+      return { ok: false, message: "LIVE-Daten konnten nicht gelesen werden. Das heißt nicht, dass niemand LIVE ist." };
+    }
+  } else if (snaps.kind === "failed" || snaps.kind === "missing") {
+    return { ok: false, message: ownInfo(snaps, req.market, now).text };
+  }
+
+  const own = ownInfo(snaps, req.market, now);
+  const freeIds = Object.fromEntries(
+    MARKETS.map((m) => [
+      m,
+      new Set(data.connected && !data.problem ? select(selectInput(data, m, now)).scout.map((s) => s.id) : []),
+    ]),
+  ) as Record<ZoeMarket, Set<string>>;
+
+  // markierte Supporter je sec_uid (Anzeige wie im LIVE-Raster, nur Hash/Label)
+  const watch = new Map<string, string>();
+  const board = data.connected && !data.problem ? buildBoard(data, now) : null;
+  if (board) {
+    for (const c of board.scout) {
+      const h = c.hints.find((x) => x.role !== "visit");
+      if (c.marked > 0 && h && !c.identityOpen) watch.set(c.creatorKey, h.supporter);
+    }
+  }
+
+  const all = buildCandidates({
+    now,
+    rooms: candRooms(data),
+    checks: data.checks.map((c) => ({ id: c.id, market: c.market, room: c.room, eligible: c.eligible, at: c.at })),
+    freeIds,
+    decisions: data.decisions.map((d) => ({
+      id: d.creator_id,
+      handle: d.handle,
+      market: d.market,
+      state: d.state,
+      version: d.version,
+    })),
+    watch,
+    own: own.own,
+    ownStale: { DE: req.market === "DE" ? own.stale : true, FR: req.market === "FR" ? own.stale : true },
+    roomTTL: BOARD_ROOM_TTL_MS,
+    checkTTL: CHECK_TTL_MS,
+  });
+
+  const page = queryProfiles(all, req);
+  const feed = feedText(board, req.market, now);
+  let notice: string;
+  let summary: ZoeSummary;
+  if (recruiting) {
+    summary = { ...own.summary, asOf: feed.asOf };
+    notice =
+      feed.text +
+      (req.view === "master"
+        ? " Masterliste hier = Kandidaten, die in diesem Fenster in Räumen gesichtet wurden, nicht die vollständige Liste vom Haupt-PC."
+        : "") +
+      " Kein Videobild: Profil öffnen, dann „In TikTok öffnen“.";
+  } else if (req.view === "push") {
+    summary = own.summary;
+    const [y, m, d] = planWeek(now).split("-");
+    notice =
+      `ENTWURF, nur dieses Gerät (Browser-Speicher), kein Versand. Planwoche ab Mi ${d}.${m}.${y}. ` +
+      `Empfänger: eigene Creator, die in den letzten ${OWN_HISTORY_DAYS} Tagen laut Backstage ${req.market} LIVE gelistet waren.`;
+  } else {
+    summary = own.summary;
+    notice =
+      own.text +
+      (req.view === "own"
+        ? ` Weitere Creator = in den letzten ${OWN_HISTORY_DAYS} Tagen laut Backstage LIVE gelistet, keine vollständige Creator-Liste.`
+        : "");
+  }
+
+  return {
+    ok: true,
+    data: {
+      total: page.total,
+      items: page.items,
+      counts: countsFor(all, req.market, own.liveCount),
+      summary,
+      notice,
+    },
+  };
+}
