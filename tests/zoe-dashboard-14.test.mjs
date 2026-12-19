@@ -149,3 +149,26 @@ test('Monat: ohne Monatsabruf klare Meldung statt Zahl', async () => {
   assert.equal(b.month.valid, false)
   assert.match(b.month.reason, /fehlt/)
 })
+
+test('Monat: steht der Import, gilt auch der Monatsstand als veraltet', async () => {
+  const {buildDashboard} = await load()
+  const fresh = buildDashboard('DE', snap(), parsed(), delta, at('2026-12-19T21:10:00Z'))
+  assert.equal(fresh.month.stale, false)
+  const old = buildDashboard('DE', snap(), parsed(), delta, at('2026-12-19T23:00:00Z'))
+  assert.equal(old.month.stale, true)
+  assert.equal(old.month.valid, true)
+})
+
+test('Codex P1: gerundete Null ist nicht "bestätigt 0", auch nicht als Stundendifferenz', async () => {
+  const {buildDashboard} = await load()
+  const now = at('2026-12-19T21:10:00Z')
+  const b = buildDashboard('DE', snap(), parsed({diamondsYesterday: card('0,00K', 0, 10)}), {...delta, diamonds: 0, approx: true, previousStep: 10}, now)
+  assert.equal(m(b.day.metrics, 'diamondsYesterday').state, 'rounded')
+  assert.equal(m(b.day.metrics, 'hour').state, 'rounded')
+})
+
+test('Codex P2: Fehlergrenze der Stundendifferenz zählt beide Rundungsschritte', async () => {
+  const {buildDashboard} = await load()
+  const b = buildDashboard('DE', snap(), parsed(), {...delta, diamonds: 530, previousStep: 1000}, at('2026-12-19T21:10:00Z'))
+  assert.match(m(b.day.metrics, 'hour').note, /±505/)
+})

@@ -153,6 +153,8 @@ function mount(el,api,opts={}){
  const mtag=m=>`<em class="kind k-${esc(m.kind)}">${KIND[m.kind]||''}</em>`+(m.state==='rounded'?'<em class="kind k-round">gerundet</em>':m.state==='zero'?'<em class="kind k-zero">bestätigt 0</em>':'');
  const mtile=m=>m?`<div class="tile${m.state==='missing'?' miss':''}" title="${esc(m.source+' · '+m.period)}"><small>${esc(m.label)}</small><strong>${mval(m)}</strong><span class="tags">${mtag(m)}</span><small class="why">${esc(m.note||m.period)}</small></div>`:'';
  const pick=(list,k)=>(list||[]).find(m=>m.key===k);
+ /* ZOE-1.4 D3 (Codex P2): fehlender Bonuswert zeigt "–" mit Grund, bestätigte 0 bleibt 0 */
+ const pcell=m=>mval(m)+(m&&(m.state==='missing'||m.value==null)?`<small class="why">${esc(m?.note||'fehlt')}</small>`:'');
  function srcLine(sec,what){
  if(!sec)return '';
  const at=sec.measuredAt?berlin(sec.measuredAt):'Messzeit unbekannt';
@@ -174,8 +176,8 @@ function mount(el,api,opts={}){
  <div class="tiles">${['monthPrev','monthActive','monthRate'].map(k=>mtile(pick(M,k))).concat(mtile(pick(F,'diamondsPrognose'))).join('')}</div>
  <div class="section"><h2>Bonusarten</h2></div>
  <div class="pots" role="table" aria-label="Bonusarten Ist und Prognose"><div class="pothead" role="row"><span role="columnheader">Anreiz</span><span role="columnheader">Ist</span><span role="columnheader">Prognose</span></div>
- ${pots.map(k=>{const a=pick(B,'pot_'+k),f=pick(F,'fpot_'+k);return `<div role="row"><span role="cell">${esc(a?.label||k)}</span><span role="cell">${mval(a)}</span><span role="cell" class="prog">${mval(f)}</span></div>`}).join('')}
- <div role="row" class="potsum"><span role="cell">Bonus gesamt</span><span role="cell">${mval(ist)}</span><span role="cell" class="prog">${mval(pro)}</span></div></div>
+ ${pots.map(k=>{const a=pick(B,'pot_'+k),f=pick(F,'fpot_'+k);return `<div role="row"><span role="cell">${esc(a?.label||k)}</span><span role="cell">${pcell(a)}</span><span role="cell" class="prog">${pcell(f)}</span></div>`}).join('')}
+ <div role="row" class="potsum"><span role="cell">Bonus gesamt</span><span role="cell">${pcell(ist)}</span><span role="cell" class="prog">${pcell(pro)}</span></div></div>
  <small class="why">Ist und Prognose kommen beide aus Backstage. Die Prognose ist die Hochrechnung von Backstage bis Monatsende, kein erreichter Wert. Vormonat = gleicher Zeitraum im Vormonat.</small>`
  }
  /* ZOE-1.4 D2: unvollständige oder unklare LIVE-Liste ehrlich anzeigen */

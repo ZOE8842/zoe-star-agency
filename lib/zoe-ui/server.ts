@@ -168,7 +168,7 @@ function ownInfo(state: SnapState, market: ZoeMarket, now: number): OwnInfo {
       goLive: parsePercent(latest.go_live_rate_current_raw),
       validGoLive: parsePercent(latest.valid_go_live_rate_current_raw),
     },
-    delta,
+    { ...delta, previousStep: prev ? prev.diamonds.step : undefined },
     now,
   );
   const metric = (list: { key: string; value: number | null }[], key: string) => list.find((m) => m.key === key)?.value ?? null;

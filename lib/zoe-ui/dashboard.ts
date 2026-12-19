@@ -98,6 +98,8 @@ export interface HourDelta {
   diamonds: number | null;
   approx: boolean;
   previousAt: string | null;
+  /** Rundungsschritt des Vergleichsstands (1 = exakt) */
+  previousStep?: number;
 }
 
 const DAY_MS = 86_400_000;
@@ -111,8 +113,9 @@ const SRC_INCENTIVE = "Backstage Monatsabruf (Anreize)";
 
 function stateOf(v: CardValue): MetricState {
   if (v.status !== "ok" || v.value === null) return "missing";
-  if (v.value === 0) return "zero";
-  return v.step > 1 ? "rounded" : "exact";
+  // Codex P1: gerundete Null ("0,00K") ist keine bestaetigte Null
+  if (v.step > 1) return "rounded";
+  return v.value === 0 ? "zero" : "exact";
 }
 
 function missingNote(v: CardValue): string {
@@ -219,8 +222,9 @@ function daySection(snap: DashSnapshot, p: DashParsed, delta: HourDelta, now: nu
     metrics.push(card("diamonds", "Diamanten heute", p.diamonds, "diamonds", today));
     // Veraenderung letzte Stunde: Differenz zweier Messpunkte desselben Tages
     if (delta.ok && delta.diamonds !== null) {
-      const approx = delta.approx || p.diamonds.step > 1;
-      const step = p.diamonds.step;
+      const approx = delta.approx || p.diamonds.step > 1 || (delta.previousStep ?? 1) > 1;
+      // Codex P2: Fehlergrenze = halber Schritt je Stand, beide Staende zaehlen
+      const err = (p.diamonds.step + (delta.previousStep ?? 1)) / 2;
       metrics.push({
         key: "hour",
         label: "Letzte Stunde",
@@ -228,9 +232,10 @@ function daySection(snap: DashSnapshot, p: DashParsed, delta: HourDelta, now: nu
         raw: null,
         unit: "diamonds",
         kind: "ist",
-        state: delta.diamonds === 0 ? "zero" : approx ? "rounded" : "exact",
-        ...(approx ? { step: step * 2 } : {}),
-        note: `Differenz über ${delta.minutes} Min.` + (approx ? `, aus gerundeten Karten (±${step})` : ""),
+        // Codex P1: gleiche gerundete Werte beweisen keinen Nullzuwachs
+        state: approx ? "rounded" : delta.diamonds === 0 ? "zero" : "exact",
+        ...(approx ? { step: err * 2 } : {}),
+        note: `Differenz über ${delta.minutes} Min.` + (approx ? `, aus gerundeten Karten (±${err.toLocaleString("de-DE")})` : ""),
         period: "seit dem Stand davor",
         source: SRC_DAY,
       });
@@ -289,7 +294,10 @@ function monthSection(snap: DashSnapshot, now: number): DashBoard["month"] {
   const updMs = upd ? Date.parse(upd) : NaN;
   const measuredAt = Number.isFinite(updMs) ? new Date(updMs).toISOString() : null;
   // Monatsabruf laeuft stuendlich mit; Backstage aktualisiert die Anreize seltener
-  const stale = measuredAt === null || now - updMs > 3 * 3_600_000;
+  // veraltet auch, wenn der ganze Import steht (Snapshot aelter als die Tagesfrist)
+  const snapMs = Date.parse(snap.scraped_at);
+  const importStale = !Number.isFinite(snapMs) || now - snapMs > DASH_STALE_MIN * 60_000;
+  const stale = measuredAt === null || now - updMs > 3 * 3_600_000 || importStale;
   const empty = { valid: false, measuredAt, stale: true, monthLabel: label, metrics: [], bonus: [], forecast: [] };
 
   if (!chart || !bs) return { ...empty, reason: "Monatsabruf fehlt in diesem Stand" };
