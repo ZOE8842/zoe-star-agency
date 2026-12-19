@@ -136,3 +136,30 @@ export function textsDE(start: string) {
       `Bitte tragt eure Push-Zeiten für Mittwoch ${von} bis Sonntag ${bis} über euren persönlichen Link im Einzelchat ein, bis Sonntag, ${sonntag}, um Mitternacht (Montag, ${montag}, 00:00 Uhr Berliner Zeit). Wer aussetzt, wählt „Diese Woche kein Push“. Wenn euch der Link fehlt, meldet euch direkt bei mir.`,
   };
 }
+
+export function berlinDate(now: Date): string {
+  return new Intl.DateTimeFormat("sv-SE", { timeZone: "Europe/Berlin",
+    year: "numeric", month: "2-digit", day: "2-digit" }).format(now);
+}
+
+// Die Frist gilt für die reguläre Abgabe. Nachfristen prüft der Server pro Person.
+export function campaign(now: Date) {
+  const today = berlinDate(now);
+  const start = pushWeek(today);
+  const deadline = addDays(start, -2);
+  return { start, deadline, closed: today >= deadline,
+    dates: Array.from({length: 5}, (_, i) => addDays(start, i)),
+    sunday: addDays(start, -3) };
+}
+
+export function startWindow(i: number, time: string, days: readonly string[]) {
+  if (days.length !== 7 || !Number.isInteger(i) || i < 0 || i > 4 ||
+      !/^([01]\d|2[0-3]):[0-5]\d$/.test(time)) return "";
+  const n = Number(time.slice(0, 2)) * 60 + Number(time.slice(3));
+  const point = (minutes: number) => {
+    const clock = (minutes + 1440) % 1440;
+    return days[i + (minutes < 0 ? 1 : 2)] + " " +
+      String(Math.floor(clock / 60)).padStart(2, "0") + ":" + String(clock % 60).padStart(2, "0");
+  };
+  return point(n - 15) + " – " + point(n - 10);
+}

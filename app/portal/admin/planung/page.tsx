@@ -15,7 +15,8 @@
 import type { Metadata } from "next";
 import { requireAdmin } from "@/lib/supabase/auth-helpers";
 import { hasLiveAccess } from "@/lib/live/data";
-import { FR_ENABLED, textsDE, type PlanInput } from "@/lib/planung/core";
+import { campaign, FR_ENABLED, textsDE, type PlanInput } from "@/lib/planung/core";
+import { PlanungStart } from "@/components/planung/PlanungStart";
 import { loadSnapshot } from "@/lib/planung/snapshot";
 import { testProfilesEnabled, testSnapshot } from "@/lib/planung/testprofiles";
 import { loadWeekOverview, rosterState, type RosterState } from "@/lib/push/admin";
@@ -93,7 +94,17 @@ export default async function PlanungPage() {
     note: ["Quelle: " + source, "FR ohne Push (nicht Elite)", "Stand " + data.asOf].join(" · "),
     texts: { DE: textsDE(week) },
   };
-  return <PlanungClient snapshot={data} options={options} status={status} />;
+  // 1.3: gemeinsame Formularvorschau (PushFields, DE/FR/TR, Berliner Frist, LIVE-Startfenster)
+  const issue = state === "vollstaendig" ? "ready" : state === "leer" ? "empty" : state === "veraltet" ? "stale" : "not_connected";
+  return (
+    <>
+      <PlanungClient snapshot={data} options={options} status={status} />
+      <details open={locked}>
+        <summary style={{ padding: 14, cursor: "pointer", fontWeight: 700 }}>Platinum Push · Creator-Vorschau DE / FR / TR</summary>
+        <PlanungStart week={campaign(now)} issue={issue} />
+      </details>
+    </>
+  );
 }
 
 function isoWeek(date: string): number {
