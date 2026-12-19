@@ -94,3 +94,13 @@ test('Admin-Aktionen: Zugriff vor Daten, kein Versand, Links nicht gespeichert',
   assert.doesNotMatch(a, /console\.|fetch\(|telegram|sendMessage/i)
   assert.match(a, /hashToken\(token\)/)
 })
+
+test('Codex P2: Sperre einer Zeile bleibt bei späterer aktiver Zeile derselben ID bestehen', () => {
+  const s = {groups: [{market: 'DE', label: 'A', current: true, ids: ['7100000000000000001']}],
+    people: [P('7100000000000000001', 'test.a', {blocked: true}), P('7100000000000000001', 'test.a')]}
+  const {rows} = roster.rosterRows(s)
+  assert.equal(rows.length, 1); assert.equal(rows[0].eligible, false); assert.equal(rows[0].blocked_reason, 'gesperrt')
+  const a = read('app/portal/admin/planung/push-actions.ts')
+  assert.match(a, /markSentAction\(campaignId: unknown, items: unknown\)/)
+  assert.match(a, /createLinksAction\(reissue: unknown = \[\]\)/)
+})

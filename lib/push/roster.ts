@@ -34,12 +34,14 @@ export function rosterRows(data: Pick<PlanInput, "groups" | "people">): { rows: 
     const blocked = p.active !== true || p.blocked === true;
     const prev = rows.get(p.id);
     if (prev && prev.handle !== p.handle) { problems.push("Gleiche ID mit zwei Handles"); prev.eligible = false; prev.blocked_reason = "widersprüchlich"; continue; }
+    // Codex P2: eine Sperre/Inaktivität bei irgendeiner Zeile dieser ID bleibt bestehen
+    const eligible = !blocked && (prev ? prev.eligible : true);
     rows.set(p.id, {
       creator_id: p.id, handle: p.handle,
       language: lang === "FR" || lang === "TR" || lang === "EN" ? lang : "DE",
-      origin: member ? "gruppe" : "einzeln",
-      eligible: !blocked,
-      blocked_reason: blocked ? (p.blocked ? "gesperrt" : "inaktiv") : null,
+      origin: member || prev?.origin === "gruppe" ? "gruppe" : "einzeln",
+      eligible,
+      blocked_reason: eligible ? null : prev && !prev.eligible ? prev.blocked_reason : p.blocked ? "gesperrt" : "inaktiv",
     });
   }
   return { rows: [...rows.values()], problems };

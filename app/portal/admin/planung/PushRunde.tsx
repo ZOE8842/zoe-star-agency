@@ -4,15 +4,18 @@
 // Yang-Liste kopieren, Versand an Yang von Hand bestätigen. Nichts wird automatisch gesendet.
 
 import { useState } from "react";
-import { createLinksAction, markSentAction, syncWeekRosterAction, yangExportAction } from "./push-actions";
+import { createLinksAction, markSentAction, revokeLinkAction, syncWeekRosterAction, yangExportAction } from "./push-actions";
 
 type Item = { creatorId: string; handle: string; version: number; slots: number; alreadySent: boolean };
+type Link = { creatorId: string; handle: string; language: string; message: string };
 
 export function PushRunde({ connected, canSync }: { connected: boolean; canSync: boolean }) {
   const [msg, setMsg] = useState("");
   const [busy, setBusy] = useState(false);
-  const [links, setLinks] = useState<{ handle: string; language: string; message: string }[]>([]);
-  const [yang, setYang] = useState<{ text: string; items: Item[]; skipped: Record<string, number> } | null>(null);
+  const [links, setLinks] = useState<Link[]>([]);
+  const [yang, setYang] = useState<{ campaignId: string; text: string; items: Item[]; skipped: Record<string, number> } | null>(null);
+  // neue Links an die Liste anhängen (gleiche Person: neuer Link ersetzt den alten in der Anzeige)
+  const addLinks = (n: Link[]) => setLinks((old) => [...old.filter((o) => !n.some((x) => x.creatorId === o.creatorId)), ...n]);
   const [copied, setCopied] = useState<string | null>(null);
 
   async function run<T>(f: () => Promise<T>, done: (r: T) => void) {
@@ -36,11 +39,11 @@ export function PushRunde({ connected, canSync }: { connected: boolean; canSync:
           Wochenliste übernehmen
         </button>
         <button type="button" style={btn} disabled={busy || !connected}
-          onClick={() => run(createLinksAction, (r) => { if (r.ok) { setLinks(r.links); setMsg(`${r.links.length} neue persönliche Links (nur hier sichtbar, nicht gespeichert)`); } else setMsg(r.message); })}>
+          onClick={() => run(() => createLinksAction([]), (r) => { if (r.ok) { addLinks(r.links); setMsg(`${r.links.length} neue persönliche Links (nur hier sichtbar, nicht gespeichert)`); } else setMsg(r.message); })}>
           Persönliche Links erstellen
         </button>
         <button type="button" style={btn} disabled={busy || !connected}
-          onClick={() => run(yangExportAction, (r) => { if (r.ok) setYang({ text: r.text, items: r.items, skipped: r.skipped }); else setMsg(r.message); })}>
+          onClick={() => run(yangExportAction, (r) => { if (r.ok) setYang({ campaignId: r.campaignId, text: r.text, items: r.items, skipped: r.skipped }); else setMsg(r.message); })}>
           Liste für Yang
         </button>
       </div>
@@ -53,6 +56,10 @@ export function PushRunde({ connected, canSync }: { connected: boolean; canSync:
             <div key={l.handle} style={{ display: "flex", gap: 8, alignItems: "center", padding: "6px 0", borderTop: "1px solid #e4e6ed" }}>
               <span style={{ flex: 1, fontWeight: 700 }}>@{l.handle} · {l.language}</span>
               <button type="button" style={btn} onClick={() => copy("l:" + l.handle, l.message)}>{copied === "l:" + l.handle ? "Kopiert" : "Nachricht kopieren"}</button>
+              <button type="button" style={btn} disabled={busy}
+                onClick={() => { if (confirm(`Link für @${l.handle} neu ausstellen? Der bisherige Link wird ungültig.`)) run(() => createLinksAction([l.creatorId]), (r) => { if (r.ok) addLinks(r.links); else setMsg(r.message); }); }}>Neu ausstellen</button>
+              <button type="button" style={btn} disabled={busy}
+                onClick={() => { if (confirm(`Link für @${l.handle} widerrufen?`)) run(() => revokeLinkAction(l.creatorId), (r) => { setMsg(r.ok ? `Link für @${l.handle} widerrufen` : r.message); if (r.ok) setLinks((o) => o.filter((x) => x.creatorId !== l.creatorId)); }); }}>Widerrufen</button>
             </div>
           ))}
         </div>
@@ -67,7 +74,7 @@ export function PushRunde({ connected, canSync }: { connected: boolean; canSync:
           <div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginTop: 6 }}>
             <button type="button" style={btn} disabled={!yang.text} onClick={() => copy("yang", yang.text)}>{copied === "yang" ? "Kopiert (noch nicht als gesendet markiert)" : "Text kopieren"}</button>
             <button type="button" style={btn} disabled={busy || !yang.items.length}
-              onClick={() => { if (confirm("Hast du genau diese Liste an Yang gesendet?")) run(() => markSentAction(yang.items.map((i) => ({ creatorId: i.creatorId, version: i.version }))), (r) => setMsg(r.ok ? `${r.marked} als an Yang gesendet bestätigt${r.conflicts ? `, ${r.conflicts} inzwischen geändert (nicht markiert)` : ""}` : r.message)); }}>
+              onClick={() => { if (confirm("Hast du genau diese Liste an Yang gesendet?")) run(() => markSentAction(yang.campaignId, yang.items.map((i) => ({ creatorId: i.creatorId, version: i.version }))), (r) => setMsg(r.ok ? `${r.marked} als an Yang gesendet bestätigt${r.conflicts ? `, ${r.conflicts} inzwischen geändert (nicht markiert)` : ""}` : r.message)); }}>
               Ich habe diese Liste an Yang gesendet
             </button>
           </div>

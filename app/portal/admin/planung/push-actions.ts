@@ -53,7 +53,8 @@ export async function syncWeekRosterAction(): Promise<Fail | { ok: true; rows: n
 }
 
 // Persönliche Links für alle berechtigten Empfänger ohne aktiven Link. Nur Anzeige, kein Versand.
-export async function createLinksAction(): Promise<Fail | { ok: true; links: { handle: string; language: string; message: string }[] }> {
+// reissue: Liste von Backstage-IDs, deren Link neu ausgestellt wird (alter Link wird ungültig)
+export async function createLinksAction(reissue: unknown = []): Promise<Fail | { ok: true; links: { creatorId: string; handle: string; language: string; message: string }[] }> {
   const sb = await guard();
   if (!sb) return { ok: false, message: "Kein Zugriff." };
   const week = testWeek(new Date());
@@ -64,14 +65,15 @@ export async function createLinksAction(): Promise<Fail | { ok: true; links: { h
   if (!d.campaign?.roster_complete) return { ok: false, message: "Wochenliste unvollständig, keine Links." };
   const h = await headers();
   const origin = `${h.get("x-forwarded-proto") ?? "https"}://${h.get("host")}`;
-  const links: { handle: string; language: string; message: string }[] = [];
+  const again = new Set(Array.isArray(reissue) ? reissue.filter((x): x is string => typeof x === "string") : []);
+  const links: { creatorId: string; handle: string; language: string; message: string }[] = [];
   for (const r of d.rows ?? []) {
-    if (!r.eligible || r.link === "aktiv") continue;
+    if (!r.eligible || (r.link === "aktiv" && !again.has(r.creator_id))) continue;
     const token = randomBytes(32).toString("base64url");
     const res = await sb.rpc("push_admin_link", { p_campaign_id: d.campaign_id, p_creator_id: r.creator_id, p_token_hash: hashToken(token) });
     if (res.error || !(res.data as { ok?: boolean })?.ok) continue;
     const lang = r.language === "FR" || r.language === "TR" ? r.language : "DE";
-    links.push({ handle: r.handle, language: lang, message: personalMessage(week, lang, `${origin}/push#${token}`) });
+    links.push({ creatorId: r.creator_id, handle: r.handle, language: lang, message: personalMessage(week, lang, `${origin}/push#${token}`) });
   }
   return { ok: true, links };
 }
@@ -89,26 +91,25 @@ export async function revokeLinkAction(creatorId: unknown): Promise<Fail | { ok:
 }
 
 // 06 · Yang-Export (nur lesen, setzt keinen Status)
-export async function yangExportAction(): Promise<Fail | ({ ok: true } & YangExport)> {
+export async function yangExportAction(): Promise<Fail | ({ ok: true; campaignId: string; weekStart: string } & YangExport)> {
   const sb = await guard();
   if (!sb) return { ok: false, message: "Kein Zugriff." };
   const week = testWeek(new Date());
   const { data, error } = await sb.rpc("push_admin_week", { p_market: "DE", p_week_start: week });
   if (error) return isMissingRelation(error) ? NOT_CONNECTED : { ok: false, message: "Übersicht nicht lesbar." };
-  const d = data as { ok?: boolean; rows?: OverviewRow[] };
-  if (!d?.ok) return { ok: false, message: "Für diese Woche gibt es noch keine Runde." };
-  return { ok: true, ...buildYang(d.rows ?? [], week) };
+  const d = data as { ok?: boolean; campaign_id?: string; rows?: OverviewRow[] };
+  if (!d?.ok || !d.campaign_id) return { ok: false, message: "Für diese Woche gibt es noch keine Runde." };
+  return { ok: true, campaignId: d.campaign_id, weekStart: week, ...buildYang(d.rows ?? [], week) };
 }
 
 // 06 · Nesip bestätigt von Hand: diese Versionen sind an Yang gesendet (Kopieren allein zählt nicht)
-export async function markSentAction(items: unknown): Promise<Fail | { ok: true; marked: number; conflicts: number }> {
+// Codex P2: die Runde des Exports wird mitgegeben, nicht neu aus dem heutigen Datum berechnet
+export async function markSentAction(campaignId: unknown, items: unknown): Promise<Fail | { ok: true; marked: number; conflicts: number }> {
   const sb = await guard();
   if (!sb) return { ok: false, message: "Kein Zugriff." };
   if (!Array.isArray(items) || items.length > 500) return { ok: false, message: "Eingabe ungültig." };
-  const week = testWeek(new Date());
-  const ov = await sb.rpc("push_admin_week", { p_market: "DE", p_week_start: week });
-  const id = (ov.data as { campaign_id?: string })?.campaign_id;
-  if (ov.error || !id) return NOT_CONNECTED;
+  if (typeof campaignId !== "string" || !/^[0-9a-f-]{36}$/.test(campaignId)) return { ok: false, message: "Runde ungültig." };
+  const id = campaignId;
   let marked = 0, conflicts = 0;
   for (const it of items as { creatorId?: unknown; version?: unknown }[]) {
     if (typeof it?.creatorId !== "string" || !Number.isInteger(it?.version)) continue;
