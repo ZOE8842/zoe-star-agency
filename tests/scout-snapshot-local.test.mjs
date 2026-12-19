@@ -10,12 +10,14 @@ import {
   countMarket,
   currentRooms,
   currentWindow,
+  deriveFeedHealth,
   FeedError,
   indexMaster,
   liveDiamonds,
   measureCadence,
   parseFeedText,
   parseOverview,
+  parseScoutLog,
 } from "../tools/scout-snapshot-local.mjs";
 
 const line = (o) => JSON.stringify(o) + "\r\n";
@@ -68,15 +70,17 @@ test("Feed-Fenster 18-00 und ausserhalb", () => {
 
 // ── Kaputte Zeilen ──────────────────────────────────────────────────────────
 
-test("Feed: CRLF und BOM ok, kaputte/unvollstaendige/unpassende Zeile bricht ab", () => {
-  const ok = parseFeedText("﻿" + line(sighting()) + "\r\n" + line(sighting({ room_id: "7400000000000000002" })));
+test("Feed: CRLF und BOM ok, kaputte Zeilen werden uebersprungen und gezaehlt, letzte unvollstaendige ignoriert", () => {
+  const ok = parseFeedText("\uFEFF" + line(sighting()) + "\r\n" + line(sighting({ room_id: "7400000000000000002" })));
   assert.equal(ok.rows.length, 2);
+  assert.equal(ok.skipped, 0);
+  assert.equal(ok.tailPending, false);
   assert.equal(ok.rows[0].at, Date.parse("2026-12-19T18:30:19Z"));
   assert.equal(ok.rows[0].eyes, 42);
   assert.equal(ok.rows[0].room_id, "7400000000000000001"); // lange ID bleibt String
-  const cases = [
-    line(sighting()) + '{"seen_at":"2026-12-19T19:35:', // letzte Zeile ohne Zeilenende
-    line(sighting()) + "{\n",
+  // jede kaputte Zeile: uebersprungen, die gute Zeile davor bleibt
+  const broken = [
+    "{\n",
     line(sighting({ room_id: 7400000000000000001 })),
     line(sighting({ sec_uid: "" })),
     line(sighting({ username: "bad name!" })),
@@ -84,13 +88,114 @@ test("Feed: CRLF und BOM ok, kaputte/unvollstaendige/unpassende Zeile bricht ab"
     line(sighting({ seen_at: "2026-03-29T02:30:00" })),
     "[1,2]\n",
   ];
-  for (const text of cases) assert.throws(() => parseFeedText(text), FeedError);
-  // Fehlermeldung enthaelt keine Rohdaten
-  try {
-    parseFeedText(line(sighting()) + line(sighting({ username: "secret handle" })));
-  } catch (e) {
-    assert.equal(e.line, 2);
-    assert(!e.message.includes("secret"));
+  for (const bad of broken) {
+    const r = parseFeedText(line(sighting()) + bad + line(sighting({ room_id: "5" })));
+    assert.deepEqual([r.rows.length, r.skipped, r.tailPending], [2, 1, false]);
+  }
+  // Gruende ohne Rohdaten
+  const r = parseFeedText(line(sighting()) + line(sighting({ username: "secret/handle" })) + "{\n");
+  assert.deepEqual(r.reasons, { "Feld username fehlt oder ungültig": 1, "Zeile kein gültiges JSON": 1 });
+  assert(!JSON.stringify(r.reasons).includes("secret"));
+  // letzte Zeile ohne Zeilenende (Schreibvorgang): ignoriert, NICHT gezaehlt, naechstes Lesen holt sie
+  const partial = line(sighting()) + '{"seen_at":"2026-12-19T19:35:';
+  const p = parseFeedText(partial);
+  assert.deepEqual([p.rows.length, p.skipped, p.tailPending], [1, 0, true]);
+  const complete = parseFeedText(line(sighting()) + line(sighting({ seen_at: "2026-12-19T19:35:19", room_id: "6" })));
+  assert.deepEqual([complete.rows.length, complete.skipped, complete.tailPending], [2, 0, false]);
+  // auch eine vollstaendige JSON-Zeile ohne Zeilenende wartet auf das Zeilenende
+  assert.equal(parseFeedText(line(sighting()) + JSON.stringify(sighting({ room_id: "7" }))).rows.length, 1);
+  // seen_at_utc (Herzschlag-Patch) hat Vorrang
+  const u = parseFeedText(line(sighting({ seen_at_utc: "2026-12-19T18:30:19Z", seen_at: "2026-12-19T19:30:19" })));
+  assert.equal(u.rows[0].at, Date.parse("2026-12-19T18:30:19Z"));
+});
+
+test("Uebersprungene Zeilen bis zur Antwort sichtbar, Stand bleibt nutzbar", async () => {
+  const at = Date.parse("2026-12-19T18:30:19Z");
+  const parsed = parseFeedText(line(sighting()) + "{\n" + "kaputt\n");
+  const s = buildSnapshots({ feedRows: parsed.rows, master: master([["anna.live", "de", true, ""]]), own: noOwn, feedSkipped: parsed.skipped, feedHealth: { ok: true, at, state: "ok" } });
+  assert.equal(s.DE.feed.skipped, 2);
+  assert.equal(s.DE.scope, "im Feed gesichtet (heute/gestern)");
+  const c = await countMarket(s, "DE", { now: at + 60_000, liveMs: 360_000 });
+  assert.deepEqual([c.sourceOK, c.pending, c.feedSkipped, c.feedState], [true, 1, 2, "ok"]);
+});
+
+// ── Herzschlag aus dem Scout-Log ────────────────────────────────────────────
+
+const LOG = [
+  "[19.12.2026 13:55:01,09] scout_fetch.py --calls 20 ",
+  "[SKIP] Scout inaktiv: außerhalb Scout-Fenster (13:55, Fenster: 07-12 / 14-16 / 18-00 / 02-03)",
+  "[19.12.2026 13:55:01,23] Exit: 0 ",
+  "[19.12.2026 15:00:01,00] scout_fetch.py --calls 20 ",
+  "Traceback (most recent call last):",
+  "OSError: [WinError 1450] Nicht genügend Systemressourcen",
+  "[19.12.2026 15:00:03,04] Exit: 1 ",
+  "[19.12.2026 19:30:01,58] scout_fetch.py --calls 20 ",
+  "[1/3] 20 Feed-Calls auf channel_id=86…",
+  "  [feed-live] 140 Raeume mitgeschrieben",
+  "[19.12.2026 19:31:28,30] Exit: 0 ",
+  "[19.12.2026 19:35:01,59] scout_fetch.py --calls 20 ",
+  "  Call 1 FAIL: timeout",
+  "[19.12.2026 19:35:03,00] Exit: 0 ",
+  "[19.12.2026 19:40:01,58] scout_fetch.py --calls 20 ",
+  "  [feed-live] 180 Raeume mitgeschrieben",
+].join("\r\n");
+
+test("Scout-Log: Laeufe, Fenster-SKIP, Ausfall, laufender Lauf, einstellige Stunde", () => {
+  const runs = parseScoutLog(LOG + "\r\n[20.12.2026  0:00:01,43] scout_fetch.py --calls 20 \r\n[SKIP] Scout inaktiv: PAUSE.txt aktiv\r\n[20.12.2026  0:00:01,65] Exit: 0 ");
+  assert.deepEqual(runs.map((r) => r.state), ["outside_window", "failure", "ok", "failure", "ok", "paused"]);
+  assert.equal(runs[0].start, Date.parse("2026-12-19T12:55:01.090Z"));
+  assert.equal(runs[2].rooms, 140);
+  assert.equal(runs[5].start, Date.parse("2026-12-19T23:00:01.430Z")); // " 0:00" = 00:00 Berlin
+});
+
+test("Feed-Gesundheit: ok, Ausfall, ausserhalb Fenster, pausiert, ohne Log", () => {
+  const runs = parseScoutLog(LOG);
+  const rows = parseFeedText(line(sighting({ seen_at: "2026-12-19T19:30:19" })) + line(sighting({ seen_at: "2026-12-19T19:40:19", room_id: "2" }))).rows;
+  const t = (s) => Date.parse(s);
+  // 19:41: letzter Lauf hat geschrieben (Exit fehlt noch) → ok, at = Schreibzeit 19:40:19
+  let h = deriveFeedHealth({ runs, feedRows: rows, now: t("2026-12-19T18:41:00Z") });
+  assert.deepEqual([h.state, h.ok, h.at], ["ok", true, t("2026-12-19T18:40:19Z")]);
+  // 19:36: letzter abgeschlossener Lauf 19:35 ohne Feed-Zeilen → Ausfall, at = letzter Erfolg 19:30:19
+  h = deriveFeedHealth({ runs: runs.slice(0, 4), feedRows: rows.slice(0, 1), now: t("2026-12-19T18:36:00Z") });
+  assert.deepEqual([h.state, h.ok, h.at], ["failure", false, t("2026-12-19T18:30:19Z")]);
+  // 19:55 im Fenster 18-00, seit > 6 min kein Lauf im Log → Ausfall
+  h = deriveFeedHealth({ runs, feedRows: rows, now: t("2026-12-19T18:55:00Z") });
+  assert.deepEqual([h.state, h.ok], ["failure", false]);
+  // 13:56 ausserhalb der Fenster, letzter Lauf SKIP → kein Ausfall
+  h = deriveFeedHealth({ runs: runs.slice(0, 1), feedRows: [], now: t("2026-12-19T12:56:00Z") });
+  assert.deepEqual([h.state, h.ok], ["outside_window", false]);
+  // 00:30 nach Fensterende: letzter Lauf alt, ausserhalb → kein Ausfall
+  h = deriveFeedHealth({ runs, feedRows: rows, now: t("2026-12-19T23:30:00Z") });
+  assert.equal(h.state, "outside_window");
+  // Pause
+  const paused = parseScoutLog("[19.12.2026 19:45:01,00] scout_fetch.py --calls 20\n[SKIP] Scout inaktiv: Pause bis 22:00\n[19.12.2026 19:45:01,10] Exit: 0\n");
+  assert.equal(deriveFeedHealth({ runs: paused, feedRows: rows, now: t("2026-12-19T18:46:00Z") }).state, "paused");
+  // Datei aelter als der angeblich geschriebene Lauf → nicht vertrauen
+  h = deriveFeedHealth({ runs, feedRows: rows, now: t("2026-12-19T18:41:00Z"), feedMtime: t("2026-12-19T18:20:00Z") });
+  assert.equal(h.state, "failure");
+  // API-Fehler im ersten Call: "0 Raeume mitgeschrieben" + Exit 0 ist KEIN Erfolg (Codex-Befund)
+  const api = parseScoutLog(LOG + "\n[19.12.2026 19:45:01,00] scout_fetch.py --calls 20\n  Call 1: status_code=4 → Abbruch\n  [feed-live] 0 Raeume mitgeschrieben\n[19.12.2026 19:45:20,00] Exit: 0\n");
+  assert.equal(api[api.length - 1].state, "failure");
+  assert.equal(deriveFeedHealth({ runs: api, feedRows: rows, now: t("2026-12-19T18:46:00Z") }).state, "failure");
+  // haengende Starts ohne Ergebnis verdecken keinen Ausfall (Codex-Befund)
+  const stuck = parseScoutLog(LOG + "\n[19.12.2026 19:45:01,00] scout_fetch.py --calls 20\n[19.12.2026 19:50:01,00] scout_fetch.py --calls 20\n");
+  h = deriveFeedHealth({ runs: stuck, feedRows: rows, now: t("2026-12-19T18:51:00Z") });
+  assert.deepEqual([h.state, h.ok], ["failure", false]);
+  // ein gerade gestarteter Lauf (unter 3 min) ohne Ergebnis aendert den letzten Zustand nicht
+  h = deriveFeedHealth({ runs: stuck.slice(0, -1), feedRows: rows, now: t("2026-12-19T18:46:00Z") });
+  assert.equal(h.state, "ok");
+  // ohne Log: unbekannt, ok nur mit Sichtungen
+  h = deriveFeedHealth({ runs: [], feedRows: rows, now: t("2026-12-19T18:41:00Z") });
+  assert.deepEqual([h.state, h.ok, h.at], ["unknown", true, t("2026-12-19T18:40:19Z")]);
+});
+
+test("Ausserhalb Fenster und Ausfall kommen bis zur Antwort durch", async () => {
+  const at = Date.parse("2026-12-19T18:30:19Z");
+  const rows = parseFeedText(line(sighting())).rows;
+  for (const state of ["outside_window", "failure", "paused"]) {
+    const s = buildSnapshots({ feedRows: rows, master: master([["anna.live", "de", true, ""]]), own: noOwn, feedHealth: { ok: false, at, state } });
+    const c = await countMarket(s, "DE", { now: at + 60_000, liveMs: 360_000 });
+    assert.deepEqual([c.sourceOK, c.pending, c.feedState], [false, 0, state]);
   }
 });
 

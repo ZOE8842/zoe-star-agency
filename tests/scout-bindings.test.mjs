@@ -87,6 +87,7 @@ function session(sb, user = { id: "admin-uuid" }) {
 }
 
 const NOW = Date.now();
+const OPTS = { now: NOW, liveMs: 360_000 };
 const iso = (dt) => new Date(NOW - dt).toISOString();
 const room = (patch = {}) => ({
   market: "DE", room_id: "7400000000000000001", handle: "anna.live", handle_seen_at: iso(60_000), creator_id: "sid_anna",
@@ -209,7 +210,7 @@ test("Abbildung: Entscheidungen, Pruefung, Quellen, eigene Creator mit Vorrang",
     ],
     health: [{ service: "scout_feed", market: "DE", state: "degraded", last_success_at: iso(20_000) }],
   };
-  const de = buildDbSnapshot("DE", rows);
+  const de = buildDbSnapshot("DE", rows, OPTS);
   const ids = (list) => list.map((p) => p.sec_uid).sort();
   assert.deepEqual(ids(de.profiles.filter((p) => p.own)), ["bs:DE:solo", "sid_team"]);
   assert.deepEqual(ids(de.profiles.filter((p) => !p.own)), ["sid_anna", "sid_end"]); // test-Quelle und Team-Handle FR raus
@@ -223,8 +224,66 @@ test("Abbildung: Entscheidungen, Pruefung, Quellen, eigene Creator mit Vorrang",
   assert.equal(de.rooms.find((r) => r.sec_uid === "sid_end").live, false);
   assert.equal(de.rooms.some((r) => r.source === "feed" && r.sec_uid === "sid_team"), false);
   assert.deepEqual(de.feed.ok, false); // degraded ist kein ok
-  const fr = buildDbSnapshot("FR", rows);
+  const fr = buildDbSnapshot("FR", rows, OPTS);
   assert.deepEqual(ids(fr.profiles.filter((p) => !p.own)), ["sid_fr"]); // sid_team (Team DE) nicht im FR-Scouting
   assert.equal(fr.feed.ok, false); // keine FR- oder ALL-Zeile
-  assert.throws(() => buildDbSnapshot("DE", { ...rows, decisions: [{ creator_id: "a", state: "maybe", version: 1 }] }), /Entscheidung/);
+  assert.throws(() => buildDbSnapshot("DE", { ...rows, decisions: [{ creator_id: "a", state: "maybe", version: 1 }] }, OPTS), /Entscheidung/);
+  assert.throws(() => buildDbSnapshot("DE", rows), /Zeitgrenze/);
+});
+
+// ── Codex-Gate P2 (19.12.): Entscheidungen vollstaendig, Messwerte mit Altersgrenze ──
+
+test("Entscheidungen ausserhalb des Raumfensters bleiben in Auswahl/Deaktiviert, Umfang beschriftet", async () => {
+  const tables = {
+    ...goodTables(),
+    live_decisions: [
+      { creator_id: "sid_mine", state: "green", version: 2, handle: "mine.one", market: "DE" },
+      { creator_id: "sid_off", state: "red", version: 5, handle: "off.one", market: "DE" },
+      { creator_id: "sid_fr_off", state: "red", version: 1, handle: "fr.off", market: "FR" },
+      { creator_id: "sid_back", state: "withdrawn", version: 3, handle: "back.one", market: "DE" },
+    ],
+  };
+  session(fakeSb({ tables }));
+  const svc = createScout({ requireAdmin: requireNesip, load: loadScoutSnapshot });
+  const q = (view) => svc.query({ market: "DE", view });
+  const [mine, off, master] = [await q("mine"), await q("off"), await q("master")];
+  assert.deepEqual(mine.items.map((p) => [p.id, p.version]), [["sid_mine", 2]]);
+  assert.deepEqual(off.items.map((p) => p.id), ["sid_off"]);
+  assert.equal(mine.counts.mine, 1);
+  assert.equal(mine.counts.off, 1); // FR-Entscheidung zaehlt nur im FR-Markt
+  assert.deepEqual(master.items.map((p) => p.id), ["sid_anna"]); // zurueckgenommen + nicht gesichtet: kein Profil
+  assert.equal(master.scope, "gesichtet in den letzten 6 h");
+  // ausserdem: ausgeschlossene bleiben auch bei frischer Sichtung aus dem Scouting
+  session(fakeSb({ tables: { ...tables, live_rooms: [room(), room({ creator_id: "sid_off", handle: "off.one", room_id: "9" })] } }));
+  const live = await createScout({ requireAdmin: requireNesip, load: loadScoutSnapshot }).query({ market: "DE", view: "live" });
+  assert.deepEqual([live.counts.pending, live.counts.off], [1, 1]);
+});
+
+test("Messwerte nur, wenn hoechstens liveMs alt und vom selben Raum", () => {
+  const rows = (roomPatch, metrics) => ({ rooms: [room(roomPatch)], metrics, checks: [], decisions: [], team: [], health: [] });
+  const metric = (patch) => ({ market: "DE", room_id: "7400000000000000001", measured_at: iso(10_000), source: "room_ws", viewers_now: 70, viewers_total: 700, likes_total: 7, diamonds_session: 77, ...patch });
+  const eyes = (r) => buildDbSnapshot("DE", r, OPTS).rooms[0].eyes;
+  assert.equal(eyes(rows({ measured_at: iso(30_000) }, [])), 40); // Raumzeile frisch
+  assert.equal(eyes(rows({ measured_at: iso(400_000) }, [])), undefined); // Raumzeile zu alt, Status trotzdem frisch
+  assert.equal(eyes(rows({ measured_at: iso(400_000) }, [metric()])), 70); // juengere Messung desselben Raums
+  assert.equal(eyes(rows({ measured_at: iso(400_000) }, [metric({ measured_at: iso(380_000) })])), undefined); // beide zu alt
+  assert.equal(eyes(rows({ measured_at: iso(400_000) }, [metric({ room_id: "999" })])), undefined); // anderer Raum
+  assert.equal(eyes(rows({ measured_at: null }, [])), undefined); // ohne Zeitstempel unbekannt
+  assert.equal(eyes(rows({ measured_at: new Date(NOW + 3_600_000).toISOString() }, [])), undefined); // Zukunft
+  const d = buildDbSnapshot("DE", rows({ measured_at: iso(400_000) }, []), OPTS).rooms[0];
+  assert.deepEqual([d.diamonds, d.likes, d.views], [undefined, undefined, undefined]);
+});
+
+test("LIVE-Frist 360 s ist Standard im Binding (Entscheidung Nesip)", async () => {
+  const { SCOUT_TTL, LIVE_MS } = await import("../lib/scout/config.ts");
+  assert.equal(LIVE_MS, 360_000);
+  assert.equal(SCOUT_TTL.liveMs, 360_000);
+  assert.equal(SCOUT_TTL.teamMs, 75 * 60_000);
+  // Raum 5 min nach der Sichtung: mit dem Binding-Wert noch offen, mit dem Paketwert 90 s nicht mehr
+  const tables = { ...goodTables(), live_rooms: [room({ status_at: iso(300_000), measured_at: iso(300_000) })] };
+  session(fakeSb({ tables }));
+  const withBinding = await createScout({ requireAdmin: requireNesip, load: loadScoutSnapshot, ttl: SCOUT_TTL }).query({ market: "DE", view: "live" });
+  session(fakeSb({ tables }));
+  const withPackage = await createScout({ requireAdmin: requireNesip, load: loadScoutSnapshot }).query({ market: "DE", view: "live" });
+  assert.deepEqual([withBinding.counts.pending, withPackage.counts.pending], [1, 0]);
 });

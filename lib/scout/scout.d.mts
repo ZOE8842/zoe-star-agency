@@ -10,8 +10,12 @@ type Room=Timed & Metrics & {
  source:'feed'|'backstage'; live:boolean; room_id?:string; start?:number
  watch?:{marked:boolean;handle:string;gift?:{final:boolean;recipient:string;room_id:string;diamonds:number;name:string}}
 }
+// ZOE-Patch S5: feed.skipped (uebersprungene Feed-Zeilen), feed.state (Quellenzustand),
+// scope (ehrliche Beschriftung des Profil-Umfangs, z. B. "gesichtet in den letzten 6 h")
+type FeedState='ok'|'outside_window'|'paused'|'failure'|'unknown'
 export type Snapshot={
- market:Market; complete:boolean; feed:Health;team:Health & {summary?:Partial<Omit<Response['summary'],'asOf'>>};
+ market:Market; complete:boolean; scope?:string
+ feed:Health & {skipped?:number;state?:FeedState};team:Health & {summary?:Partial<Omit<Response['summary'],'asOf'>>};
  profiles:Array<Key & {market:Market;handle:string;active:boolean;own:boolean;avatar?:string;days?:number;sessions?:number;league?:string;history?:Array<{at:number;diamonds?:number;minutes?:number}>}>
  rooms:Room[]; checks:Array<Timed & {room_id:string;free:boolean|null}>
  decisions:Array<Key & {version:number;state:Status}>

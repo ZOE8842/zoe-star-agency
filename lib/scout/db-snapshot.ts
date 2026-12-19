@@ -13,6 +13,10 @@
 //   live_decisions          green → mine, red → off, withdrawn → active (gilt in allen Maerkten)
 //   live_source_health      Feed-Gesundheit (service scout_feed, Markt oder ALL)
 //
+// Umfang (Codex-Gate P2, 19.12.): Masterlisten-Profile stammen nur aus Raumzeilen des
+// Lesefensters (Aufrufer: 6 h) und werden ueber `scope` ehrlich beschriftet. Profile mit
+// Entscheidung (mine/off) kommen immer aus live_decisions dazu, unabhaengig vom Fenster.
+//
 // Identitaet: ausschliesslich creator_id (= sec_uid). Handles nur Anzeige. Einzige
 // Ausnahme: eigene Creator aus der Backstage-Liste haben dort keine sec_uid; sie
 // bekommen die sec_uid einer Team-Raumzeile mit gleichem Handle im selben Markt oder
@@ -63,6 +67,16 @@ export interface DbDecisionRow {
   creator_id: string;
   state: string;
   version: number;
+  // Anzeige zum Entscheidungszeitpunkt: haelt "Meine Auswahl" und "Deaktiviert" vollstaendig,
+  // auch wenn der Creator nicht im Raumfenster gesichtet wurde (Codex-Gate P2, 19.12.)
+  handle?: string | null;
+  market?: DbMarket | null;
+}
+
+export interface DbOptions {
+  now: number;
+  liveMs: number; // Messwerte aelter als liveMs gelten als unbekannt (Codex-Gate P2, 19.12.)
+  scope?: string; // ehrliche Beschriftung des Masterlisten-Umfangs
 }
 
 export interface DbTeamRow {
@@ -114,6 +128,7 @@ type SnapRoom = {
 export type DbSnapshot = {
   market: DbMarket;
   complete: boolean;
+  scope?: string;
   feed: Health;
   team: Health;
   profiles: { sec_uid: string; market: DbMarket; handle: string; active: boolean; own: boolean }[];
@@ -159,7 +174,10 @@ function health(rows: DbHealthRow[], market: DbMarket): Health {
   return h && at !== null ? { ok: h.state === "ok", at } : { ok: false, at: 0 };
 }
 
-export function buildDbSnapshot(market: DbMarket, rows: DbRows): DbSnapshot {
+export function buildDbSnapshot(market: DbMarket, rows: DbRows, opts: DbOptions): DbSnapshot {
+  if (!Number.isSafeInteger(opts?.now) || !Number.isSafeInteger(opts?.liveMs) || opts.liveMs <= 0) {
+    throw new Error("Zeitgrenze fehlt");
+  }
   // Eigene Creator (beide Maerkte): Vorrang vor der Masterliste in allen Maerkten
   const ownIds = new Set<string>();
   const ownHandles = new Set<string>();
@@ -223,6 +241,16 @@ export function buildDbSnapshot(market: DbMarket, rows: DbRows): DbSnapshot {
     profiles.push({ sec_uid: id, market, handle: h, active: true, own: false });
   }
 
+  // 2b. Entscheidungen dieses Marktes immer als Profil (auch ausserhalb des Raumfensters),
+  //     damit "Meine Auswahl" und "Deaktiviert" vollstaendig sind. Eigene Creator nie.
+  for (const d of rows.decisions) {
+    if (d.market !== market || (d.state !== "green" && d.state !== "red")) continue;
+    const h = normHandle(d.handle);
+    if (!h || done.has(d.creator_id) || ownIds.has(d.creator_id) || ownHandles.has(h)) continue;
+    done.add(d.creator_id);
+    profiles.push({ sec_uid: d.creator_id, market, handle: h, active: true, own: false });
+  }
+
   // 3. Feed-Raeume (nur Scout-Feed/Raumverbindung, nie test/backstage), juengste Messwerte je Raum
   const metric = new Map<string, DbMetricRow>();
   for (const m of rows.metrics) {
@@ -237,9 +265,16 @@ export function buildDbSnapshot(market: DbMarket, rows: DbRows): DbSnapshot {
     if (ownIds.has(r.creator_id) || ownProfileIds.has(r.creator_id)) continue;
     const at = ms(r.status_at);
     if (at === null) continue;
+    // Messwerte: juengster Satz dieses Raums (Raumzeile oder live_room_metrics, gleiche room_id).
+    // Nur verwenden, wenn er hoechstens liveMs alt ist (und nicht in der Zukunft), sonst leer.
     const m = metric.get(r.room_id);
-    const newer = m && (ms(m.measured_at) ?? 0) > (ms(r.measured_at) ?? 0) ? m : null;
-    const pick = <K extends keyof DbMetricRow & keyof DbRoomRow>(k: K) => count(newer ? newer[k] : r[k]);
+    const roomAt = ms(r.measured_at);
+    const metricAt = m ? ms(m.measured_at) : null;
+    const useMetric = metricAt !== null && (roomAt === null || metricAt > roomAt);
+    const measuredAt = useMetric ? metricAt : roomAt;
+    const fresh = measuredAt !== null && measuredAt <= opts.now + 60_000 && opts.now - measuredAt <= opts.liveMs;
+    const pick = <K extends keyof DbMetricRow & keyof DbRoomRow>(k: K) =>
+      fresh ? count(useMetric && m ? m[k] : r[k]) : undefined;
     const start = ms(r.started_at);
     rooms.push({
       sec_uid: r.creator_id,
@@ -283,6 +318,7 @@ export function buildDbSnapshot(market: DbMarket, rows: DbRows): DbSnapshot {
   return {
     market,
     complete: true,
+    ...(opts.scope ? { scope: opts.scope } : {}),
     feed: health(rows.health, market),
     team: teamAt !== null ? { ok: true, at: teamAt } : { ok: false, at: 0 },
     profiles,

@@ -34,12 +34,18 @@
 //     Sichtung aus der Masterliste ist "offen". Nichts wird abgeleitet.
 //   * Entscheidungen: fuer den lesenden Test leer (kein DB-Zugriff). Im echten Binding
 //     kommen sie aus live_decisions (lib/scout/project-bindings.ts).
-//   * Feed-Gesundheit: at = juengste Sichtung (Schreibzeit des letzten Laufs mit Daten).
-//     Ein Lauf ohne Sichtung hinterlaesst keine Zeile und ist nicht erkennbar.
-//   * Kaputte oder unvollstaendige Zeile → Abbruch (FeedError), wie im Paket: beim
-//     naechsten vollstaendigen Stand erneut lesen. Kein halber Stand.
+//   * Feed-Gesundheit (Entscheidung Nesip 19.12., bis scout_fetch einen Herzschlag schreibt):
+//     abgeleitet aus dem Scout-Log 05_Archiv\scout-logs\scout_YYYY-MM-DD.log (nur lesen;
+//     Zeilen "scout_fetch.py --calls", "[feed-live] n Raeume mitgeschrieben",
+//     "[SKIP] Scout inaktiv", "Exit:") und der Aenderungszeit der Feed-Tagesdatei.
+//     Ergebnis feed.state: ok | outside_window (kein Ausfall) | paused | failure | unknown.
+//     at = Schreibzeit der Sichtungen des letzten erfolgreichen Laufs.
+//   * Kaputte Zeile (Entscheidung Nesip 19.12.): wird uebersprungen und gezaehlt
+//     (feed.skipped, Anzeige "n Zeilen übersprungen"), sperrt den Stand NICHT mehr.
+//     Eine unvollstaendige LETZTE Zeile (Datei wird gerade geschrieben) wird nur
+//     ignoriert und beim naechsten Lesen neu versucht; sie zaehlt nicht als uebersprungen.
 
-import { readFile } from "node:fs/promises";
+import { readFile, stat } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { createScout } from "../lib/scout/scout.mjs";
@@ -50,6 +56,7 @@ export const PATHS = Object.freeze({
   overviewDE: "G:\\Meine Ablage\\TikTok Agency\\04_Assets\\overview_latest.json",
   overviewFR: "G:\\Meine Ablage\\Agentur France\\04_Assets\\backstage_push\\overview_latest.json",
   masterExport: "C:\\Projects\\_zoe_scout_local\\master_min.json",
+  scoutLogDir: "G:\\Meine Ablage\\TikTok Agency\\05_Archiv\\scout-logs",
 });
 
 // Feed-Fenster laut Scout (Ortszeit Berlin, Stunden): 07-12, 14-16, 18-00, 02-03
@@ -59,7 +66,9 @@ export const WINDOWS = Object.freeze([
   [18, 24],
   [2, 3],
 ]);
-export const PROPOSED_LIVE_MS = 360_000; // gleich lib/scout/config.ts
+export const LIVE_MS = 360_000; // gleich lib/scout/config.ts (Entscheidung Nesip 19.12.)
+export const FEED_MS = 360_000; // gleich defaults.feedMs in lib/scout/scout.mjs
+export const SCOPE_LABEL = "im Feed gesichtet (heute/gestern)";
 export const TEAM_MS = 75 * 60_000; // gleich lib/live/view.ts TEAM_STALE_MS
 
 const HANDLE = /^[\w.]{1,64}$/;
@@ -170,39 +179,56 @@ export function liveDiamonds(v) {
 
 // ── Feed-Mitschrift ─────────────────────────────────────────────────────────
 
-// Streng: jede kaputte, unvollstaendige oder unpassende Zeile bricht ab.
+// Eine Zeile pruefen; wirft FeedError mit Grund (ohne Rohdaten)
+function parseFeedLine(line, n) {
+  let o;
+  try {
+    o = JSON.parse(line);
+  } catch {
+    throw new FeedError("Zeile kein gültiges JSON", n);
+  }
+  if (!o || typeof o !== "object" || Array.isArray(o)) throw new FeedError("Zeile kein Objekt", n);
+  if (!isKey(o.sec_uid)) throw new FeedError("Feld sec_uid fehlt oder ungültig", n);
+  if (typeof o.room_id !== "string" || !/^\d{1,32}$/.test(o.room_id)) throw new FeedError("Feld room_id fehlt oder ungültig", n);
+  const handle = normHandle(o.username);
+  if (!handle) throw new FeedError("Feld username fehlt oder ungültig", n);
+  let t;
+  try {
+    // seen_at_utc (ab Herzschlag-Patch, mit Z) hat Vorrang vor seen_at (Ortszeit ohne Zone)
+    t = typeof o.seen_at_utc === "string" && ZONED.test(o.seen_at_utc) ? berlinToUtcMs(o.seen_at_utc) : berlinToUtcMs(o.seen_at);
+  } catch {
+    throw new FeedError("Feld seen_at fehlt oder ungültig", n);
+  }
+  const eyes = Number.isSafeInteger(o.zuschauer) && o.zuschauer >= 0 ? o.zuschauer : undefined;
+  return { row: { sec_uid: o.sec_uid, room_id: o.room_id, handle, at: t.ms, eyes }, ambiguous: t.ambiguous };
+}
+
+// Kaputte Zeilen werden uebersprungen und gezaehlt (skipped, reasons nach Grund).
+// Unvollstaendige letzte Zeile (kein Zeilenende) = Schreibvorgang laeuft: ignorieren,
+// tailPending = true, beim naechsten Lesen erneut versuchen. Zaehlt NICHT als uebersprungen.
 export function parseFeedText(text) {
   if (typeof text !== "string") throw new FeedError("keine Textdatei");
-  const body = text.replace(/^\uFEFF/, "");
-  if (body.length && !body.endsWith("\n")) throw new FeedError("letzte Zeile unvollständig (Schreibvorgang läuft?)");
+  const lines = text.replace(/^\uFEFF/, "").split("\n");
+  const last = lines.pop(); // nach dem letzten Zeilenende: leer oder unvollstaendige Zeile
+  const tailPending = typeof last === "string" && last.trim() !== "";
   const rows = [];
+  const reasons = {};
   let ambiguous = 0;
-  const lines = body.split("\n");
+  let skipped = 0;
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i].replace(/\r$/, "");
     if (!line.trim()) continue;
-    let o;
     try {
-      o = JSON.parse(line);
-    } catch {
-      throw new FeedError("Zeile kein gültiges JSON", i + 1);
+      const out = parseFeedLine(line, i + 1);
+      rows.push(out.row);
+      if (out.ambiguous) ambiguous++;
+    } catch (e) {
+      if (!(e instanceof FeedError)) throw e;
+      skipped++;
+      reasons[e.reason] = (reasons[e.reason] ?? 0) + 1;
     }
-    if (!o || typeof o !== "object" || Array.isArray(o)) throw new FeedError("Zeile kein Objekt", i + 1);
-    if (!isKey(o.sec_uid)) throw new FeedError("Feld sec_uid fehlt oder ungültig", i + 1);
-    if (typeof o.room_id !== "string" || !/^\d{1,32}$/.test(o.room_id)) throw new FeedError("Feld room_id fehlt oder ungültig", i + 1);
-    const handle = normHandle(o.username);
-    if (!handle) throw new FeedError("Feld username fehlt oder ungültig", i + 1);
-    let t;
-    try {
-      t = berlinToUtcMs(o.seen_at);
-    } catch {
-      throw new FeedError("Feld seen_at fehlt oder ungültig", i + 1);
-    }
-    if (t.ambiguous) ambiguous++;
-    const eyes = Number.isSafeInteger(o.zuschauer) && o.zuschauer >= 0 ? o.zuschauer : undefined;
-    rows.push({ sec_uid: o.sec_uid, room_id: o.room_id, handle, at: t.ms, eyes });
   }
-  return { rows, ambiguous };
+  return { rows, ambiguous, skipped, reasons, tailPending };
 }
 
 export function feedFiles(now, dir = PATHS.feedDir) {
@@ -266,7 +292,7 @@ export function parseOverview(json) {
 
 // feedRows: Ergebnis von parseFeedText (alle gelesenen Dateien zusammen)
 // master: indexMaster(...); own: { DE: {handles:Set, overview}, FR: {handles:Set, overview} }
-export function buildSnapshots({ feedRows, master, own }) {
+export function buildSnapshots({ feedRows, master, own, feedHealth = null, feedSkipped = 0 }) {
   const markets = ["DE", "FR"];
   const handlesBySid = new Map();
   const sidsByHandle = new Map();
@@ -357,9 +383,14 @@ export function buildSnapshots({ feedRows, master, own }) {
     snap[m].team = ov?.at ? { ok: true, at: ov.at } : { ok: false, at: 0 };
   }
 
-  // Feed-Gesundheit: juengste Sichtung (marktunabhaengig, ein Scout-Lauf fuer alle)
+  // Feed-Gesundheit (marktunabhaengig, ein Scout-Lauf fuer alle): aus dem Scout-Log abgeleitet
+  // (deriveFeedHealth); ohne Log nur juengste Sichtung mit Zustand "unknown".
   const last = feedRows.reduce((a, r) => Math.max(a, r.at), 0);
-  for (const m of markets) snap[m].feed = last > 0 ? { ok: true, at: last } : { ok: false, at: 0 };
+  const fh = feedHealth ?? (last > 0 ? { ok: true, at: last, state: "unknown" } : { ok: false, at: 0, state: "unknown" });
+  for (const m of markets) {
+    snap[m].feed = { ok: fh.ok, at: fh.at, state: fh.state, skipped: feedSkipped };
+    snap[m].scope = SCOPE_LABEL; // Profile nur aus gelesenen Feed-Dateien, keine ganze Masterliste
+  }
   return { DE: snap.DE, FR: snap.FR, stats };
 }
 
@@ -412,6 +443,101 @@ export function measureCadence(feedRows) {
   };
 }
 
+// ── Herzschlag aus dem Scout-Log (bis scout_fetch selbst einen schreibt) ──────
+
+const LOG_TS = /^\[(\d{2})\.(\d{2})\.(\d{4})\s+(\d{1,2}):(\d{2}):(\d{2}),(\d{2})\]\s*(.*)$/;
+
+function logTime(m) {
+  const [, D, M, Y, h, mi, s, cs] = m;
+  return berlinToUtcMs(`${Y}-${M}-${D}T${h.padStart(2, "0")}:${mi}:${s}`).ms + Number(cs) * 10;
+}
+
+// Laeufe aus dem Log: Start "scout_fetch.py --calls", Ende "Exit: n".
+// state: ok (Feed geschrieben) | outside_window | paused | failure | running (noch ohne Ergebnis)
+export function parseScoutLog(text) {
+  const runs = [];
+  let cur = null;
+  const close = () => {
+    if (!cur) return;
+    if (cur.skip) cur.state = cur.skip === "window" ? "outside_window" : "paused";
+    // ok nur mit geschriebenen Sichtungen. "0 Raeume" kommt auch nach status_code != 0 im
+    // ersten Call (Exit 0) und ist deshalb kein Erfolg (Codex-Befund 19.12.).
+    else if (cur.rooms > 0 && !cur.writeError && !cur.apiError) cur.state = "ok";
+    else if (cur.exit !== null || cur.writeError || cur.rooms !== null) cur.state = "failure";
+    else cur.state = "running";
+  };
+  for (const raw of String(text ?? "").split(/\r?\n/)) {
+    const line = raw.replace(/^\uFEFF/, "");
+    const m = LOG_TS.exec(line);
+    let t = null;
+    if (m) {
+      try {
+        t = logTime(m);
+      } catch {
+        t = null; // ungueltige Zeitangabe: Zeile nicht auswerten
+      }
+    }
+    const body = m ? m[8] : line.trim();
+    if (t !== null && /scout_fetch\.py\b/.test(body)) {
+      close();
+      cur = { start: t, end: null, exit: null, rooms: null, skip: null, writeError: false, apiError: false, state: "running" };
+      runs.push(cur);
+      continue;
+    }
+    if (!cur) continue;
+    let k;
+    if (/^\[SKIP\] Scout inaktiv/.test(body)) cur.skip = /Scout-Fenster/.test(body) ? "window" : "pause";
+    else if ((k = /^\[feed-live\] (\d+) Raeume mitgeschrieben/.exec(body))) cur.rooms = Number(k[1]);
+    else if (/^\[feed-live\] nicht geschrieben/.test(body)) cur.writeError = true;
+    else if (/^Call 1(: status_code=| FAIL)/.test(body)) cur.apiError = true;
+    else if (t !== null && (k = /^Exit:\s*(-?\d+)/.exec(body))) {
+      cur.exit = Number(k[1]);
+      cur.end = t;
+      close();
+    }
+  }
+  close();
+  return runs;
+}
+
+// Feed-Gesundheit aus Log-Laeufen, Sichtungen und Aenderungszeit der Feed-Tagesdatei.
+// Unterscheidet "ausserhalb Scout-Fenster" / "pausiert" (kein Ausfall) von "Ausfall".
+export function deriveFeedHealth({ runs, feedRows, now, feedMtime = null }) {
+  const lastSeen = feedRows.reduce((a, r) => (r.at <= now + 60_000 ? Math.max(a, r.at) : a), 0);
+  if (!runs || !runs.length) {
+    // kein Log: nur Sichtungen; Datei muss mindestens so neu sein wie die letzte Sichtung
+    const consistent = lastSeen > 0 && (feedMtime === null || feedMtime >= lastSeen - 60_000);
+    return { ok: consistent, at: lastSeen, state: "unknown", lastRunAt: null, lastOkAt: lastSeen || null };
+  }
+  // Ein Lauf ohne Ergebnis 3 min nach dem Start (Feed-Zeilen kommen sonst nach ~20 s) gilt
+  // als gescheitert. Sonst wuerden haengende Starts einen Ausfall dauerhaft verdecken
+  // (Codex-Befund 19.12.).
+  const STUCK_MS = 180_000;
+  const done = runs
+    .filter((r) => r.start <= now + 60_000)
+    .map((r) => (r.state === "running" && now - r.start > STUCK_MS ? { ...r, state: "failure" } : r))
+    .filter((r) => r.state !== "running");
+  const lastOk = [...done].reverse().find((r) => r.state === "ok") ?? null;
+  // Schreibzeit der Sichtungen des letzten erfolgreichen Laufs (sonst Laufbeginn)
+  let okAt = 0;
+  if (lastOk) {
+    const until = (lastOk.end ?? now) + 5_000;
+    okAt = feedRows.reduce((a, r) => (r.at >= lastOk.start - 5_000 && r.at <= until ? Math.max(a, r.at) : a), 0) || lastOk.start;
+  }
+  const last = done[done.length - 1] ?? null;
+  const lastAny = runs[runs.length - 1];
+  let state;
+  if (now - lastAny.start > FEED_MS) {
+    // seit mehr als einem Takt kein Lauf im Log: im Fenster Ausfall, ausserhalb kein Ausfall
+    state = currentWindow(now) ? "failure" : "outside_window";
+  } else {
+    state = last ? last.state : "unknown";
+  }
+  // Datei aelter als der angeblich geschriebene Lauf → nicht vertrauen
+  if (state === "ok" && feedMtime !== null && lastOk?.rooms > 0 && feedMtime < okAt - 60_000) state = "failure";
+  return { ok: state === "ok", at: okAt, state, lastRunAt: lastAny.start, lastOkAt: okAt || null };
+}
+
 // ── Laden von Platte und Abfrage ────────────────────────────────────────────
 
 async function readJson(path) {
@@ -420,34 +546,64 @@ async function readJson(path) {
 
 export async function loadFeed(now, files = feedFiles(now)) {
   const rows = [];
+  const reasons = {};
   let ambiguous = 0;
+  let skipped = 0;
+  let tailPending = false;
   let read = 0;
+  let mtime = null;
   for (const f of files) {
     if (!existsSync(f)) continue;
     const out = parseFeedText(await readFile(f, "utf8"));
     rows.push(...out.rows);
     ambiguous += out.ambiguous;
+    skipped += out.skipped;
+    for (const [k, v] of Object.entries(out.reasons)) reasons[k] = (reasons[k] ?? 0) + v;
+    tailPending = tailPending || out.tailPending;
+    mtime = Math.max(mtime ?? 0, Math.floor((await stat(f)).mtimeMs));
     read++;
   }
-  return { rows, ambiguous, files: read };
+  return { rows, ambiguous, skipped, reasons, tailPending, files: read, mtime };
+}
+
+export function scoutLogFiles(now, dir = PATHS.scoutLogDir) {
+  const today = berlinDate(now);
+  const yesterday = berlinDate(now - 86_400_000);
+  return [yesterday, today].map((d) => `${dir}\\scout_${d}.log`).filter((p, i, all) => all.indexOf(p) === i);
+}
+
+export async function loadScoutRuns(now, files = scoutLogFiles(now)) {
+  const runs = [];
+  for (const f of files) if (existsSync(f)) runs.push(...parseScoutLog(await readFile(f, "utf8")));
+  return runs.sort((a, b) => a.start - b.start);
 }
 
 export async function loadLocal(now, paths = PATHS) {
-  const [feed, masterExp, creators, ovDE, ovFR] = await Promise.all([
+  const [feed, runs, masterExp, creators, ovDE, ovFR] = await Promise.all([
     loadFeed(now, feedFiles(now, paths.feedDir)),
+    loadScoutRuns(now, scoutLogFiles(now, paths.scoutLogDir)),
     readJson(paths.masterExport),
     readJson(paths.creatorsDE),
     readJson(paths.overviewDE),
     readJson(paths.overviewFR),
   ]);
   const master = indexMaster(masterExp);
+  const feedHealth = deriveFeedHealth({ runs, feedRows: feed.rows, now, feedMtime: feed.mtime });
   const built = buildSnapshots({
     feedRows: feed.rows,
     master,
     own: { DE: { handles: parseCreators(creators), overview: parseOverview(ovDE) }, FR: { handles: new Set(), overview: parseOverview(ovFR) } },
+    feedHealth,
+    feedSkipped: feed.skipped,
   });
   built.stats.ambiguousTimes = feed.ambiguous;
   built.stats.feedFiles = feed.files;
+  built.stats.feedSkipped = feed.skipped;
+  built.stats.feedSkipReasons = feed.reasons;
+  built.stats.feedTailPending = feed.tailPending;
+  built.stats.feedMtime = feed.mtime;
+  built.stats.feedHealth = feedHealth;
+  built.stats.logRuns = runs.length;
   built.stats.masterExportedAt = masterExp.exported_at ?? null;
   return { ...built, feedRows: feed.rows };
 }
@@ -469,6 +625,8 @@ export async function countMarket(snapshots, market, { now, liveMs }) {
   return {
     sourceOK: live.sourceOK,
     feedOK: live.feedOK,
+    feedState: live.feedState,
+    feedSkipped: live.feedSkipped,
     teamOK: live.teamOK,
     master: live.counts.master,
     pending: live.counts.pending,
@@ -497,18 +655,28 @@ export function currentRooms(feedRows, now, liveMs, sids = null) {
 
 // ── Kommandozeile: nur Zahlen ausgeben ──────────────────────────────────────
 
+const hhmmss = (t) => (t ? new Date(t).toLocaleTimeString("de-DE", { timeZone: "Europe/Berlin" }) : null);
+
 async function main() {
   const now = Date.now();
   const local = await loadLocal(now);
   const win = currentWindow(now);
   const inWin = (r) => win && r.at >= win.from && r.at <= now;
   const winRows = local.feedRows.filter(inWin);
+  const fh = local.stats.feedHealth;
   const out = {
     stand: new Date(now).toLocaleString("de-DE", { timeZone: "Europe/Berlin" }),
     fenster: win?.label ?? "ausserhalb",
-    letzteSichtung: local.DE.feed.at ? new Date(local.DE.feed.at).toLocaleTimeString("de-DE", { timeZone: "Europe/Berlin" }) : null,
-    feed: { zeilenGelesen: local.stats.feedRows, zeilenImFenster: winRows.length, raeumeImFenster: new Set(winRows.map((r) => r.room_id)).size },
-    abgleich: { ...local.stats, markets: undefined },
+    quelle: { zustand: fh.state, ok: fh.ok, letzterLauf: hhmmss(fh.lastRunAt), letzterErfolg: hhmmss(fh.lastOkAt), dateiGeaendert: hhmmss(local.stats.feedMtime), logLaeufe: local.stats.logRuns },
+    feed: {
+      zeilenGelesen: local.stats.feedRows,
+      zeilenUebersprungen: local.stats.feedSkipped,
+      gruende: local.stats.feedSkipReasons,
+      letzteZeileUnvollstaendig: local.stats.feedTailPending,
+      zeilenImFenster: winRows.length,
+      raeumeImFenster: new Set(winRows.map((r) => r.room_id)).size,
+    },
+    abgleich: { ...local.stats, markets: undefined, feedHealth: undefined, feedSkipReasons: undefined },
     takt: measureCadence(local.feedRows),
     maerkte: {},
   };
@@ -517,12 +685,10 @@ async function main() {
     out.maerkte[m] = {
       ...local.stats.markets[m],
       sichtungenImFenster: winRows.filter((r) => sids.has(r.sec_uid)).length,
-      ttl90: { raeumeAktuell: currentRooms(local.feedRows, now, 90_000, sids), ...(await countMarket(local, m, { now, liveMs: 90_000 })) },
-      ttlVorschlag: { raeumeAktuell: currentRooms(local.feedRows, now, PROPOSED_LIVE_MS, sids), ...(await countMarket(local, m, { now, liveMs: PROPOSED_LIVE_MS })) },
+      ttl360: { raeumeAktuell: currentRooms(local.feedRows, now, LIVE_MS, sids), ...(await countMarket(local, m, { now, liveMs: LIVE_MS })) },
     };
   }
-  out.feed.raeumeAktuell90 = currentRooms(local.feedRows, now, 90_000);
-  out.feed.raeumeAktuellVorschlag = currentRooms(local.feedRows, now, PROPOSED_LIVE_MS);
+  out.feed.raeumeAktuell360 = currentRooms(local.feedRows, now, LIVE_MS);
   console.log(JSON.stringify(out, null, 1));
 }
 

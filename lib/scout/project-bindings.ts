@@ -26,6 +26,10 @@ import {
   type DbTeamIdRow,
   type DbTeamRow,
 } from "./db-snapshot";
+import { LIVE_MS } from "./config";
+
+// Beschriftung des Masterlisten-Umfangs (Codex-Gate P2): nur im Raumfenster gesichtete Profile
+export const SCOPE_LABEL = "gesichtet in den letzten 6 h";
 
 export async function requireNesip(): Promise<{ id: string; isAllowedAdmin: true } | null> {
   // requireAdmin leitet Nicht-Admins und abgemeldete Sitzungen um (wirft NEXT_REDIRECT)
@@ -98,7 +102,7 @@ export async function loadScoutSnapshot({ actor, market }: { actor: string; mark
       .order("checked_at", { ascending: false })
       .limit(LIMIT.checks + 1),
     // Entscheidungen gelten marktuebergreifend
-    supabase.from("live_decisions").select("creator_id,state,version", EXACT).limit(LIMIT.decisions + 1),
+    supabase.from("live_decisions").select("creator_id,state,version,handle,market", EXACT).limit(LIMIT.decisions + 1),
     supabase.from("live_team_backstage").select("market,scraped_at,live_now", EXACT),
     supabase.from("live_source_health").select("service,market,state,last_success_at", EXACT).eq("service", "scout_feed"),
   ]);
@@ -111,5 +115,5 @@ export async function loadScoutSnapshot({ actor, market }: { actor: string; mark
     decisions: rowsOf("live_decisions", decisions as unknown as Result<DbDecisionRow>, LIMIT.decisions),
     team: rowsOf("live_team_backstage", team as unknown as Result<DbTeamRow>),
     health: rowsOf("live_source_health", health as unknown as Result<DbHealthRow>),
-  });
+  }, { now, liveMs: LIVE_MS, scope: SCOPE_LABEL });
 }

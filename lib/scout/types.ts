@@ -46,6 +46,10 @@ export type Response = {
   feedOK: boolean;
   teamOK: boolean;
   readOnly: boolean;
+  // ZOE-Patch S5: Quellenzustand, uebersprungene Feed-Zeilen, Umfang der Profilliste
+  feedSkipped?: number;
+  feedState?: "ok" | "outside_window" | "paused" | "failure" | "unknown" | null;
+  scope?: string | null;
   total: number;
   items: ScoutProfile[];
   counts: Record<"master" | "off" | "mine" | "own" | "live" | "pending" | "watch", number>;

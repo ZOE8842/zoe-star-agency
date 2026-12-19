@@ -1,7 +1,9 @@
 /* ZOE Scout 1.1 · lokale Patches (Aura, 19.12.2026), markiert mit "ZOE-Patch":
    S1 kein Browser-Speicher: kein Lauschen auf "storage"-Ereignisse (Original reagierte auf localStorage anderer Tabs)
    S2 kein Demo-Modus: alle DEMO-Zweige fest aus (keine Portraet-Sprites, kein "Import testen", keine Beispieltexte)
-   S3 Zahlen aus der Serverantwort nur ueber fmt()/time() ins HTML (keine rohe Verkettung) */
+   S3 Zahlen aus der Serverantwort nur ueber fmt()/time() ins HTML (keine rohe Verkettung)
+   S4 Quellenzustand (ausserhalb Scout-Fenster / pausiert / Ausfall), "n Zeilen uebersprungen",
+      Umfang der Profilliste (scope, escaped) – Entscheidungen Nesip 19.12.2026 */
 const fmt=n=>n==null||!Number.isFinite(Number(n))?'–':Number(n).toLocaleString('de-DE');/* ZOE-Patch S3 */
 const esc=x=>String(x??'').replace(/[<>"'&]/g,k=>({'<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;','&':'&amp;'}[k]));
 const ic=(k,s=19)=>`<svg width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${svgIcons[k]||''}</svg>`;
@@ -61,10 +63,14 @@ function mount(el,api,opts={}){
  const c=result.counts;
  return `<div class="tools"><label class="search">${ic('Search')}<input id="find" type="search" autocomplete="off" placeholder="Creator suchen" aria-label="Creator suchen" value="${esc(search)}"></label>${view==='live'?btn('watch',ic('Star',17)+'Supporter'+(c.watch?'<b>'+fmt(c.watch)+'</b>'/* ZOE-Patch S3 */:''),'filter '+(only?'chosen':'')):''}<div class="grow"></div><label class="sort">${ic('ArrowDownWideNarrow',18)}<select aria-label="Sortieren">${Object.entries({diamonds:'Diamanten',eyes:'Zuschauer',minutes:'Dauer',name:'Name A–Z'}).map(([v,k])=>`<option value="${v}" ${order===v?'selected':''}>${k}</option>`).join('')}</select>${ic('ChevronDown',15)}</label>${['live','own'].includes(view)?'<div class="switch">'+icon('grid','LayoutGrid','Kacheln',on(layout,'grid'))+icon('list','List','Listenansicht',on(layout,'list'))+'</div>':''}</div>`;
  }
+ /* ZOE-Patch S4: Quellenzustand (feste Texte), uebersprungene Feed-Zeilen, Umfang der Profilliste */
+ const feedLabel=()=>({outside_window:'Außerhalb Scout-Fenster',paused:'Scout pausiert',failure:'Feed-Ausfall'})[result.feedState]||'Stand fehlt';
+ const skippedNote=()=>result.feedSkipped>0?'<small> · '+fmt(result.feedSkipped)+' Zeilen übersprungen</small>':'';
+ const scopeText=()=>typeof result.scope==='string'&&result.scope?esc(result.scope):'gelistet';
  function page(){
  const c=result.counts,live=view==='live',master=view==='master';
- let extras=live&&result.feedOK===false?'<span class="pill">Stand fehlt</span>':live?`<span class="pill"><i class="red"></i>${fmt(c.live)} live</span>`/* ZOE-Patch S3 */:master&&DEMO?btn('reimport',ic('RefreshCw',15)+'Import testen','filter'):'';
- return head(extras)+(result.readOnly?'<small>Nur Ansicht</small>':'')+(live&&c.pending?'<small> · '+fmt(c.pending)+' mit offener Prüfung</small>':'')+`<div class="sub">${live?'Nur freie Lives · '+fmt(c.master)+' gelistet':master?'Aktiv in der Masterliste · '+fmt(c.master):view==='mine'?'Dir zugeordnete Profile':view==='off'?'Vom Scouting ausgeschlossen, auch nach einem Import.':result.teamOK===false?'Stand veraltet':fmt(c.own)+' gerade live'/* ZOE-Patch S3 */}${live||view==='own'?' · '+esc(result.summary.asOf):''}</div>`+
+ let extras=live&&result.feedOK===false?'<span class="pill">'+feedLabel()+'</span>'/* ZOE-Patch S4 */:live?`<span class="pill"><i class="red"></i>${fmt(c.live)} live</span>`/* ZOE-Patch S3 */:master&&DEMO?btn('reimport',ic('RefreshCw',15)+'Import testen','filter'):'';
+ return head(extras)+(result.readOnly?'<small>Nur Ansicht</small>':'')+(live&&c.pending?'<small> · '+fmt(c.pending)+' mit offener Prüfung</small>':'')+(live?skippedNote():'')/* ZOE-Patch S4 */+`<div class="sub">${live?'Nur freie Lives · '+fmt(c.master)+' '+scopeText():master?'Aktiv in der Masterliste · '+fmt(c.master)+(result.scope?' · '+scopeText():''):view==='mine'?'Dir zugeordnete Profile':view==='off'?'Vom Scouting ausgeschlossen, auch nach einem Import.':result.teamOK===false?'Stand veraltet':fmt(c.own)+' gerade live'/* ZOE-Patch S3 */}${live||view==='own'?' · '+esc(result.summary.asOf):''}</div>`+
  (master||view==='off'?`<div class="tabs">${btn('go-master',tag('Aktiv',c.master),on(view,'master'))}${btn('go-off',tag('Deaktiviert',c.off),on(view,'off'))}</div>`:'')+tools()+`<div id="results"></div>`;
  }
  function bindTiles(){
@@ -90,7 +96,7 @@ function mount(el,api,opts={}){
  }
  function listing(){
  const {total,items}=result;
- if(result.sourceOK===false&&view==='live')return '<p>LIVE-Quelle fehlt oder ist veraltet. Die Liste wird automatisch neu geprüft.</p>';
+ if(result.sourceOK===false&&view==='live')return result.feedState==='outside_window'?'<p>Außerhalb des Scout-Fensters (07–12, 14–16, 18–00, 02–03 Uhr). Kein Ausfall, der Feed läuft im nächsten Fenster wieder.</p>':result.feedState==='paused'?'<p>Scout ist pausiert. Keine aktuellen Sichtungen.</p>':'<p>LIVE-Quelle fehlt oder ist veraltet. Die Liste wird automatisch neu geprüft.</p>';/* ZOE-Patch S4 */
  if(!total)return `<div class="empty">${ic('Inbox',32)}<strong>${search||only?'Keine Treffer':view==='off'?'Keine deaktivierten Profile':view==='mine'?'Deine Auswahl ist leer':view==='live'?'Gerade keine bestätigten Lives':'Keine Profile'}</strong>${btn(search||only?'clear':'go-'+(view==='live'?'master':'live'),search||only?'Filter löschen':view==='live'?'Masterliste öffnen':'Zum Scouting','primary')}</div>`;
  let grid=layout==='grid'&&(view==='live'||view==='own');
  let data=grid?items.filter(p=>p.live):items;
