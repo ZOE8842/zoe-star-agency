@@ -15,7 +15,8 @@ async function entry() {
 test('Leiste: Rueckweg zur klassischen Adminuebersicht und die drei Bereiche', async () => {
   const e = await entry()
   assert.equal(e.ZOE_CLASSIC_ADMIN, '/portal/admin?ansicht=klassisch')
-  assert.deepEqual(e.ZOE_AREAS.map((a) => a.href), ['/portal/admin/zoe/heute', '/portal/admin/zoe', '/portal/admin/scout', '/portal/admin/planung'])
+  assert.deepEqual(e.ZOE_AREAS.map((a) => a.href), ['/portal/admin/zoe/heute', '/portal/admin/zoe', '/portal/admin/scout', '/portal/admin/planung', '/portal/admin/akademie'])
+  assert.equal(e.zoeAreaOf('/portal/admin/akademie'), 'akademie')
   assert.equal(e.zoeAreaOf('/portal/admin/planung'), 'planung')
   assert.equal(e.zoeAreaOf('/portal/admin/zoe/heute'), 'today')
   assert.equal(e.zoeAreaOf('/portal/admin/zoe/'), 'live')

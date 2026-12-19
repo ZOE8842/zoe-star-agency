@@ -124,7 +124,7 @@ test('Bundles entsprechen den Quellen', () => {
 test('Keine doppelte Leiste: ZoeSwitch nur auf klassischen Adminseiten', () => {
   const src = read('components/zoe-ui/ZoeSwitch.tsx')
   // Integration 1.4: zusaetzlich auf der Planung (hat keine eigene ZOE-Navigation)
-  assert.match(src, /if \(active !== "admin" && active !== "planung"\) return null;/)
+  assert.match(src, /if \(active !== "admin" && active !== "planung" && active !== "akademie"\) return null;/)
   // Rueckwege in den ZOE-Oberflaechen
   assert.match(read('components/zoe-ui/ZoeAdmin.tsx'), /href: ZOE_CLASSIC_ADMIN/)
   assert.match(read('components/scout/ScoutPanel.tsx'), /href: ZOE_START/)

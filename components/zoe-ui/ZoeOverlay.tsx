@@ -17,7 +17,7 @@ type Player = (host: HTMLElement, profile: ZoeProfile) => () => void;
 
 export type ZoeAdapter = {
   query(input: ZoeRequest): Promise<ZoeResponse>;
-  decide(input: { id: string; state: ZoeStatus; version: number }): Promise<{ revision: number; previous: ZoeStatus }>;
+  decide(input: { id: string; state: ZoeStatus; version: number; confirm?: string }): Promise<{ revision: number; previous: ZoeStatus }>;
   subscribe?(invalidate: () => void): () => void;
   // ZOE-Patch P6: ab diesem Alter des letzten erfolgreichen Abrufs "Stand veraltet", LIVE "unklar"
   staleAfterMs?: number;

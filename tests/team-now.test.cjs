@@ -28,7 +28,8 @@ test('Falscher Markt, unvollständige, doppelte, ältere und zukünftige Stände
    assert.equal(teamNow(base,snapshot,[{...list,...patch}],'DE',now),base)
  // Integration 1.4 (Codex-P2 Runde 2): neuerer, aber unvollstaendiger oder doppelter Team-Stand
  // faellt nicht auf die aeltere Uebersicht zurueck ('past' darf nicht wieder LIVE sein)
- for(const patch of [{liveCount:82},{liveCount:2,liveNow:[list.liveNow[0],list.liveNow[0]]}]){
+ // Codex-P3 Runde 3: auch ein syntaktisch ungueltiges Handle macht den Stand unbrauchbar
+ for(const patch of [{liveCount:82},{liveCount:2,liveNow:[list.liveNow[0],list.liveNow[0]]},{liveCount:1,liveNow:[{handle:'bad/handle',diamonds:1}]}]){
    const out=teamNow(base,snapshot,[{...list,...patch}],'DE',now)
    assert.equal(out.liveCount,null)
    assert.equal(out.stale,true)

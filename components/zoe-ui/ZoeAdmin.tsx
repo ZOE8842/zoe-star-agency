@@ -55,8 +55,9 @@ export function ZoeAdmin({ start, market }: { start: ZoeView; market: ZoeMarket 
         if (!res.ok) throw fail(res.message);
         return res.data;
       },
-      async decide({ id, state, version }) {
-        const res = await zoeDecide({ id, state, version, market: currentMarket });
+      async decide({ id, state, version, confirm }) {
+        // ZOE 1.4: confirm nur nach dem Dialog "Ja, global aktivieren"
+        const res = await zoeDecide({ id, state, version, market: currentMarket, ...(confirm ? { confirm } : {}) });
         if (!res.ok) throw fail(res.message);
         return { revision: res.revision, previous: res.previous };
       },

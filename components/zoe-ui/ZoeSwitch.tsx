@@ -15,7 +15,8 @@
 // ZOE-Navigation. Deshalb erscheint die Leiste auf den klassischen Adminseiten
 // UND auf der Planung. Dort folgt sie dem Dunkelmodus der Planung
 // (localStorage zoe.color.v1, Ereignis "zoe-color").
-// Mobil (unter sm) kompakt wie in 1.3, damit fuenf Eintraege auf 320 px passen.
+// Mobil (unter sm) kompakt wie in 1.3, damit sechs Eintraege auf 320 px passen.
+// Integration 1.4: Akademie (07) hat ebenfalls keine eigene ZOE-Navigation.
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
@@ -34,8 +35,8 @@ export function ZoeSwitch() {
     return () => window.removeEventListener("zoe-color", sync);
   }, []);
   const active = zoeAreaOf(usePathname() ?? "");
-  // Nur klassische Adminseiten und Planung; Heute/LIVE/Scout haben eigene Navigation
-  if (active !== "admin" && active !== "planung") return null;
+  // Nur klassische Adminseiten, Planung und Akademie; Heute/LIVE/Scout haben eigene Navigation
+  if (active !== "admin" && active !== "planung" && active !== "akademie") return null;
   const selected = dark ? "bg-white text-black" : "bg-[#f0edff] text-[#6045d9]";
   const idle = dark ? "hover:bg-neutral-800" : "hover:bg-[#f7f8fb]";
   return (

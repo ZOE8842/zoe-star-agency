@@ -14,7 +14,7 @@ import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { requireAdmin } from "@/lib/supabase/auth-helpers";
 import { hasLiveAccess, isMissingRelation, loadLiveData, selectInput } from "@/lib/live/data";
-import { CHECK_TTL_MS, TAKE_ROOM_TTL_MS, TakeError, validateTake } from "@/lib/live/selection";
+import { CHECK_TTL_MS, TAKE_CHECK_TTL_MS, TAKE_ROOM_TTL_MS, TakeError, validateTake } from "@/lib/live/selection";
 
 const Input = z.object({
   market: z.enum(["DE", "FR"]),
@@ -40,6 +40,9 @@ const REASONS: Record<string, string> = {
   live_not_fresh: "Kein frischer LIVE-Status nach der Prüf-Anforderung.",
   check_not_fresh: "Keine frische, positive Einladbarkeitsprüfung nach der Prüf-Anforderung.",
   bad_request: "Ungültige Anfrage.",
+  // ZOE 1.4 / Entwurf 0071 v1.1
+  not_owner: "Diese Reservierung gehört jemand anderem. Nur der Besitzer kann sie zurückgeben.",
+  admin_action_required: "Globales Aussortieren und Aktivieren ist eine eigene Admin-Aktion mit Bestätigung (ZOE-Ansicht).",
 };
 
 const hhmm = (t: number) =>
@@ -54,12 +57,18 @@ export async function decideLive(raw: unknown): Promise<DecideResult> {
   if (!parsed.success) return { ok: false, message: REASONS.bad_request };
   const inp = parsed.data;
 
+  // ZOE 1.4 (Update 1.1): altes Rot war eine globale Deaktivierung. Diese ist
+  // jetzt nur noch die eigene, bestaetigte Admin-Aktion (live_admin_global).
+  if (inp.action === "red") return { ok: false, message: REASONS.admin_action_required };
+
   // ZOE 1.1 (Codex-Gate P1): eine Reservierung (Gruen) gibt nur ihr Besitzer
   // zurueck. Die Datenbank prueft das erst mit Migration 0071; bis dahin hier.
   if (inp.action === "undo") {
     const cur = await supabase.from("live_decisions").select("state,decided_by").eq("creator_id", inp.creatorKey).maybeSingle();
     if (cur.error) return { ok: false, message: isMissingRelation(cur.error) ? "Noch nicht verbunden." : "Speichern fehlgeschlagen." };
     const row = cur.data as { state: string; decided_by: string | null } | null;
+    // ZOE 1.4 (Codex P1): ein globales Rot hebt nur die bestaetigte Admin-Aktion auf
+    if (row?.state === "red") return { ok: false, message: REASONS.admin_action_required };
     if (row?.state === "green" && row.decided_by !== user.id) {
       return { ok: false, message: "Diese Reservierung gehört jemand anderem. Nur der Besitzer kann sie zurückgeben." };
     }
@@ -85,7 +94,7 @@ export async function decideLive(raw: unknown): Promise<DecideResult> {
     }
     try {
       validateTake(
-        { ...selectInput(data, inp.market, now), roomTTL: TAKE_ROOM_TTL_MS, checkTTL: CHECK_TTL_MS },
+        { ...selectInput(data, inp.market, now), roomTTL: TAKE_ROOM_TTL_MS, checkTTL: TAKE_CHECK_TTL_MS },
         { id: inp.creatorKey, market: inp.market, room: inp.roomId, start: room.start },
         requestedAt,
       );

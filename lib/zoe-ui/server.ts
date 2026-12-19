@@ -27,6 +27,7 @@ import {
 import {
   buildCandidates,
   countsFor,
+  funnelFor,
   planWeek,
   queryProfiles,
   type CandOwn,
@@ -299,7 +300,8 @@ function teamNow(info: OwnInfo, snapshots: SnapState, team: LiveData["teamBackst
   const live: CandOwn[] = [];
   for (const e of latest.liveNow) {
     const handle = normalizeLiveHandle(e.handle);
-    if (!handle || seen.has(handle)) return reject();
+    // Codex-P3 Runde 3: nur gueltige TikTok-Handles (wie tiktokLiveUrl in lib/live/view.ts)
+    if (!handle || !/^[a-z0-9._]{2,24}$/.test(handle) || handle.startsWith(".") || handle.endsWith(".") || seen.has(handle)) return reject();
     seen.add(handle);
     live.push({ market, handle, listed: true, diamonds: Number.isFinite(e.diamonds) ? e.diamonds : null });
   }
@@ -378,12 +380,15 @@ export async function zoeQueryData(
         day: {
           ...teamed.summary.board.day,
           metrics: teamed.summary.board.day.metrics.map((m) =>
-            m.key === "liveNow" && teamed.liveCount !== null
-              ? { ...m, value: teamed.liveCount, raw: null, state: teamed.liveCount === 0 ? "zero" as const : "exact" as const,
-                  // Codex R2 P2: eigene Messzeit der Team-Liste, nicht die des Tagesstands
-                  note: `vollständige Team-Liste, Stand ${teamed.teamAt ? formatLocal(new Date(teamed.teamAt).toISOString(), TZ) : "unbekannt"}`,
-                  source: "Backstage Jetzt LIVE (Team, alle Seiten)" }
-              : m),
+            m.key !== "liveNow" ? m
+              : teamed.liveCount !== null
+                ? { ...m, value: teamed.liveCount, raw: null, state: teamed.liveCount === 0 ? "zero" as const : "exact" as const,
+                    // Codex R2 P2: eigene Messzeit der Team-Liste, nicht die des Tagesstands
+                    note: `vollständige Team-Liste, Stand ${teamed.teamAt ? formatLocal(new Date(teamed.teamAt).toISOString(), TZ) : "unbekannt"}`,
+                    source: "Backstage Jetzt LIVE (Team, alle Seiten)" }
+                // Integration 1.4 (Codex-P2 Runde 3): neuerer, aber unbrauchbarer oder
+                // abgelaufener Team-Stand -> auch die Kachel zeigt "unklar", nicht den alten Wert
+                : { ...m, value: null, raw: null, state: "missing" as const, note: "LIVE unklar (Team-Stand unvollständig oder abgelaufen)" }),
         },
       },
     },
@@ -435,7 +440,7 @@ export async function zoeQueryData(
     }
   }
 
-  const all = buildCandidates({
+  const candInput: Parameters<typeof buildCandidates>[0] = {
     now,
     rooms: candRooms(data),
     checks: data.checks.map((c) => ({ id: c.id, market: c.market, room: c.room, eligible: c.eligible, at: c.at })),
@@ -457,7 +462,8 @@ export async function zoeQueryData(
     ownStale: { DE: req.market === "DE" ? own.stale : true, FR: req.market === "FR" ? own.stale : true },
     roomTTL: BOARD_ROOM_TTL_MS,
     checkTTL: CHECK_TTL_MS,
-  });
+  };
+  const all = buildCandidates(candInput);
 
   const page = queryProfiles(all, req);
   const feed = feedText(board, req.market, now);
@@ -499,6 +505,8 @@ export async function zoeQueryData(
       // Glocke: nur bestaetigte, live empfangene Host-Geschenke in geprueft freien Raeumen ab Scharfschaltung
       alerts: board ? supporterAlerts(data, select(selectInput(data, req.market, now)).scout, req.market, now) : null,
       supportState: supportOk ? "ok" : "missing",
+      // ZOE 1.4: Zaehlerfolge nur fuer die Scouting-Ansichten (Admin-Diagnose)
+      ...(recruiting ? { diagnose: funnelFor(candInput, all, req.market) } : {}),
     },
   };
 }
