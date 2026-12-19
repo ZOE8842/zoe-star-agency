@@ -103,3 +103,13 @@ header::after{content:"";position:absolute;left:0;right:0;bottom:0;height:3px;ba
  .market button{padding:0 8px}
  .right{gap:4px}
 }
+
+/* ZOE 1.5 · Flaggen-Umschalter oben rechts (zoe.js und scout-1.1.js) und Marke ohne Rahmen */
+.market.flags{display:flex;gap:4px;padding:3px;border-radius:12px}
+.market .flag{display:grid;place-items:center;min-width:44px;min-height:44px;height:44px;padding:0 8px;border-radius:9px;background:transparent;border:2px solid transparent}
+.market .flag svg{display:block;border-radius:3px;box-shadow:0 0 0 1px color-mix(in srgb,var(--ink) 22%,transparent)}
+.market .flag:not(.on) svg{opacity:.55}
+.market .flag.on{background:var(--tint);border-color:var(--accent)}
+.market .flag:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.zoe-brand{border-radius:0;background:transparent;object-fit:contain}
+@media(max-width:390px){.market .flag{min-width:44px;padding:0 6px}}
