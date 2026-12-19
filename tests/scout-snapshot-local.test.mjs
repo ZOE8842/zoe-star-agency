@@ -18,6 +18,14 @@ import {
   parseFeedText,
   parseOverview,
   parseScoutLog,
+  inviteClass,
+  parseBackstageState,
+  creatorInvite,
+  inviteSummary,
+  inviteCounts,
+  pathsFromEnv,
+  talentsucheChecks,
+  PATHS,
 } from "../tools/scout-snapshot-local.mjs";
 
 const line = (o) => JSON.stringify(o) + "\r\n";
@@ -315,4 +323,137 @@ test("Takt-Messung: Laeufe, Folgesichtungen, Luecken", () => {
   assert.equal(c.pairs, 4); // Raum 1: 3 Folgen, Raum 2: 1 Folge
   assert.equal(c.gaps, 1); // Raum 2: 15 min
   assert.equal(c.followMedianS, 300);
+});
+
+// ── Einladbarkeit je Creator (Regel Nesip 19.12.), fiktive Handles ───────────
+
+const NOW = Date.parse("2026-12-19T19:00:00Z"); // 20:00 Berlin
+const DAY = 86_400_000;
+
+test("Einladbarkeit: Status vor Einladungsart, Zeichensalat, unklar", () => {
+  assert.equal(inviteClass("Verfügbar", "Regular"), "berechtigt");
+  assert.equal(inviteClass("Verf\uFFFDgbar", "Regul\uFFFDr"), "berechtigt");
+  assert.equal(inviteClass("verf\uFFFDgbar", "Premium"), "berechtigt");
+  assert.equal(inviteClass("Verf\u00c3\u00bcgbar", "Regul\u00c3\u00a4r"), "berechtigt");
+  assert.equal(inviteClass("available", "Elite"), "berechtigt");
+  assert.equal(inviteClass(" Verfügbar ", "Regulaer"), "berechtigt");
+  // nur bekannte Schreibweisen von Verfuegbar (Codex-Befund)
+  assert.equal(inviteClass("Verfahren läuft", "Elite"), "unklar");
+  assert.equal(inviteClass("available soon", "Elite"), "unklar");
+  // Kalenderdatum auch mit Zone pruefen (Codex-Befund)
+  assert.throws(() => berlinToUtcMs("2026-02-30T12:00:00Z"), FeedError);
+  assert.equal(parseBackstageState({ "datum.falsch": { status: "Verfügbar", einladungsart: "Regular", checked_at: "2026-02-30T12:00:00+01:00" } }).map.get("datum.falsch").at, null);
+  // Ablehnung mit gesetzter Einladungsart ist NIE berechtigt (Parser-Fehler)
+  for (const st of ["Region nicht unterst\uFFFDtzt", "Region nicht unterstützt", "Unzul\uFFFDssig", "ineligible", "region_blocked", "Creator Network"]) {
+    for (const art of ["Elite", "Regular", "Premium", null]) assert.equal(inviteClass(st, art), "abgelehnt");
+  }
+  // Verfuegbar ohne bekannte Art, unbekannter Status → unklar
+  for (const [st, art] of [["Verfügbar", null], ["Verfügbar", "Gold"], ["not-found-in-modal", null], ["unknown", "Regular"], ["risiko.test", "Regular"], [null, "Regular"]]) {
+    assert.equal(inviteClass(st, art), "unklar");
+  }
+});
+
+test("Einladbarkeit: Fallunterscheidung frei / nicht frei / Widerspruch / ohne Datum", () => {
+  const at = NOW - 5 * DAY;
+  assert.deepEqual(creatorInvite({ cls: "berechtigt", at }, true), { free: true, at, reason: "frei" });
+  assert.equal(creatorInvite({ cls: "berechtigt", at }, false).free, null); // ohne Master-True offen
+  assert.deepEqual([creatorInvite({ cls: "abgelehnt", at }, false).free, creatorInvite({ cls: "abgelehnt", at }, false).at], [false, at]);
+  assert.equal(creatorInvite({ cls: "abgelehnt", at }, true).free, null); // Widerspruch
+  assert.deepEqual(creatorInvite({ cls: "berechtigt", at: null }, true), { free: null, at: null, reason: "ohne Pruefdatum" });
+  assert.equal(creatorInvite({ cls: "abgelehnt", at: null }, false).at, null);
+  assert.equal(creatorInvite({ cls: "unklar", at }, true).free, null);
+  assert.equal(creatorInvite(undefined, true).at, null);
+  assert.deepEqual(talentsucheChecks(), []); // Talentsuche ohne Freistatus
+});
+
+test("Statusdatei: Handle normalisiert, Datum Ortszeit Berlin, doppelte Handles unklar", () => {
+  const st = parseBackstageState({
+    "@Frei.Eins": { status: "Verf\uFFFDgbar", einladungsart: "Regular", checked_at: "2026-11-12T20:47:23.221983" },
+    "ohne.datum": { status: "Verfügbar", einladungsart: "Regular", checked_at: "kaputt" },
+    "dop.pelt": { status: "Verfügbar", einladungsart: "Regular", checked_at: "2026-12-01T10:00:00" },
+    "DOP.PELT": { status: "Unzulässig", einladungsart: null, checked_at: "2026-12-01T10:00:00" },
+    "bad name!": { status: "Verfügbar" },
+    "kein.objekt": "Verfügbar",
+  });
+  assert.deepEqual(st.map.get("frei.eins"), { cls: "berechtigt", at: Date.parse("2026-11-12T19:47:23.221Z") });
+  assert.equal(st.map.get("ohne.datum").at, null);
+  assert.deepEqual(st.map.get("dop.pelt"), { cls: "unklar", at: null });
+  assert.deepEqual([st.rows, st.invalid, st.undated, st.dup], [6, 2, 1, 1]);
+});
+
+test("Einladbarkeit bis zur Antwort: frei mit Alter, abgelehnt, Widerspruch, ohne Datum, Zeichensalat", async () => {
+  const seen = "2026-12-19T19:58:00"; // 2 min vor NOW, Ortszeit Berlin
+  const names = ["frei.eins", "frei.salat", "nein.alt", "nein.art", "wider.spruch", "ohne.datum", "ohne.eintrag", "unklar.eins"];
+  const rows = parseFeedText(names.map((u, i) => line(sighting({ username: u, sec_uid: "sid_" + i, room_id: String(100 + i), seen_at: seen }))).join("")).rows;
+  // nein.alt: alter Export (4 Spalten, Backstage_Status fehlt = nicht True)
+  const m = master([
+    ["frei.eins", "de", true, "", true, "Regular"],
+    ["frei.salat", "de", true, "", true, "Regular"],
+    ["nein.alt", "de", true, ""],
+    ["nein.art", "de", true, "", false, "Regular"],
+    ["wider.spruch", "de", true, "", true, "Regular"],
+    ["ohne.datum", "de", true, "", true, "Regular"],
+    ["ohne.eintrag", "de", true, "", true, "Regular"],
+    ["unklar.eins", "de", true, "", true, "Regular"],
+  ]);
+  const st = parseBackstageState({
+    "frei.eins": { status: "Verfügbar", einladungsart: "Regular", checked_at: "2026-11-12T20:00:00.000001" },
+    "frei.salat": { status: "Verf\uFFFDgbar", einladungsart: "Regul\uFFFDr", checked_at: "2026-12-18T20:00:00" },
+    "nein.alt": { status: "Unzul\uFFFDssig", einladungsart: null, checked_at: "2026-10-01T12:00:00" },
+    "nein.art": { status: "Region nicht unterst\uFFFDtzt", einladungsart: "Elite", checked_at: "2026-12-10T12:00:00" },
+    "wider.spruch": { status: "ineligible", einladungsart: null, checked_at: "2026-12-10T12:00:00" },
+    "ohne.datum": { status: "Verfügbar", einladungsart: "Regular", checked_at: null },
+    "unklar.eins": { status: "not-found-in-modal", einladungsart: null, checked_at: "2026-12-10T12:00:00" },
+  });
+  const s = buildSnapshots({ feedRows: rows, master: m, own: noOwn, inviteState: st, feedHealth: { ok: true, at: NOW - 120_000, state: "ok" } });
+  // ohne Datum und ohne Eintrag: keine Pruefung
+  assert.equal(s.DE.checks.length, 6);
+  assert(s.DE.checks.every((c) => c.scope === "creator" && c.source === "master" && c.room_id === undefined));
+  assert.equal(s.stats.markets.DE.checks, 6);
+
+  const svc = await countMarket(s, "DE", { now: NOW, liveMs: 360_000 });
+  assert.deepEqual([svc.free, svc.pending], [2, 4]); // offen: Widerspruch, unklar, ohne Datum, ohne Eintrag
+  const c = await inviteCounts(s, "DE", { now: NOW, liveMs: 360_000 });
+  assert.deepEqual(c.live, { frei: 2, offen: 4, nichtFrei: 2, ohnePruefung: 2 });
+  assert.deepEqual(c.gesamt, c.live);
+
+  // Datum und Alter je Eintrag
+  const { createScout } = await import("../lib/scout/scout.mjs");
+  const api = createScout({ requireAdmin: async () => ({ id: "t", isAllowedAdmin: true }), load: async () => s.DE, clock: () => NOW, ttl: { liveMs: 360_000 } });
+  const all = await api.query({ market: "DE", view: "master", search: "", only: false, order: "name", offset: 0, limit: 24 });
+  const by = Object.fromEntries(all.items.map((p) => [p.handle, p]));
+  assert.deepEqual([by["frei.eins"].eligible, by["frei.eins"].checkedAt, by["frei.eins"].checkSource], ["free", Date.parse("2026-11-12T19:00:00Z"), "master"]);
+  assert.equal(Math.floor((NOW - by["frei.eins"].checkedAt) / DAY), 37);
+  assert.equal(by["frei.salat"].eligible, "free");
+  assert.equal(by["nein.alt"].eligible, "bound");
+  assert.equal(by["nein.art"].eligible, "bound"); // Ablehnung mit Einladungsart nie frei
+  assert.deepEqual([by["wider.spruch"].eligible, by["wider.spruch"].checkedAt !== null], ["unknown", true]);
+  assert.deepEqual([by["ohne.datum"].eligible, by["ohne.datum"].checkedAt], ["unknown", null]);
+  assert.deepEqual([by["ohne.eintrag"].eligible, by["ohne.eintrag"].checkSource], ["unknown", null]);
+  assert.equal(by["unklar.eins"].eligible, "unknown");
+  // LIVE-Raster nur frei
+  const liveView = await api.query({ market: "DE", view: "live", search: "", only: false, order: "name", offset: 0, limit: 24 });
+  assert.deepEqual(liveView.items.map((p) => p.handle).sort(), ["frei.eins", "frei.salat"]);
+
+  // Gesamt ueber die Masterliste (unabhaengig vom Feed)
+  const sum = inviteSummary(m, st, NOW).DE;
+  assert.deepEqual([sum.gesamt, sum.frei, sum.nichtFrei, sum.offen], [8, 2, 2, 4]);
+  assert.deepEqual(sum.alterFrei, { "<=14 T": 1, "15-60 T": 1, ">60 T": 0 });
+  assert.equal(sum.offenGruende["Widerspruch Masterliste/Pruefung"], 1);
+});
+
+test("Einladbarkeit: uneindeutige Identitaet bekommt keine Pruefung, ohne Statusdatei keine", () => {
+  const rows = parseFeedText(line(sighting({ username: "zwei.ids", sec_uid: "a" })) + line(sighting({ username: "zwei.ids", sec_uid: "b", room_id: "2" }))).rows;
+  const m = master([["zwei.ids", "de", true, "", true, "Regular"], ["anna.live", "de", true, "", true, "Regular"]]);
+  const st = parseBackstageState({ "zwei.ids": { status: "Verfügbar", einladungsart: "Regular", checked_at: "2026-12-18T10:00:00" } });
+  assert.equal(buildSnapshots({ feedRows: rows, master: m, own: noOwn, inviteState: st }).DE.checks.length, 0);
+  const one = parseFeedText(line(sighting())).rows;
+  assert.equal(buildSnapshots({ feedRows: one, master: m, own: noOwn }).DE.checks.length, 0);
+});
+
+test("Pfade fuer Kopien per Umgebungsvariable, Standard bleibt Original", () => {
+  assert.equal(pathsFromEnv({}).backstageState, PATHS.backstageState);
+  assert.equal(pathsFromEnv({}).masterExport, PATHS.masterExport);
+  const p = pathsFromEnv({ SCOUT_BACKSTAGE_STATE: " C:\\kopie\\state.json ", SCOUT_MASTER_EXPORT: "C:\\kopie\\m.json" });
+  assert.deepEqual([p.backstageState, p.masterExport, p.feedDir], ["C:\\kopie\\state.json", "C:\\kopie\\m.json", PATHS.feedDir]);
 });

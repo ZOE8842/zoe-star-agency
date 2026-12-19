@@ -30,8 +30,21 @@
 //     Feed auf, wird die Feed-sec_uid uebernommen und der Creator ist aus dem Scouting
 //     ausgeschlossen (Vorrang in BEIDEN Maerkten). Sonst nicht stabile Anzeige-ID
 //     "bs:<Markt>:<handle>" (wie UI 1.0).
-//   * Einladbarkeit: es gibt keinen Pruefdienst → checks = [] → frei = 0, jede LIVE-
-//     Sichtung aus der Masterliste ist "offen". Nichts wird abgeleitet.
+//   * Einladbarkeit (Regel Nesip 19.12.): Pruefung JE CREATOR (scope 'creator', source
+//     'master') aus (1) Backstage_Status der Masterliste (Export-Spalte 5) und (2) der
+//     Statusdatei 99_Task-Queue\backstage_state.json ({username: {status, einladungsart,
+//     checked_at}}, checked_at = Pruefdatum, Ortszeit Berlin ohne Zone). Zuerst der Status,
+//     erst dann die Einladungsart (Parser-Fehler: Ablehnung mit gesetzter Art ist nie frei).
+//     frei nur bei "berechtigt" + gueltigem Datum + Masterliste True; abgelehnt + Datum ohne
+//     Master-True = nicht frei; abgelehnt + Master-True = Widerspruch = offen; sonst offen.
+//     Ohne gueltiges Datum entsteht KEINE Pruefung (Anzeige "ohne Prüfung"). Zuordnung
+//     Handle → sec_uid nur ueber die eindeutige Feed-Identitaet (wie die Profile).
+//     Referenz: C:\Projects\_zoe_bsmaster12\raster_einladbarkeit.py (klasse, main).
+//   * Talentsuche (Quelle 2): liefert vorerst KEINEN Freistatus, weil die Codes von
+//     InviteCheck und InvitationType nicht belegt sind (Platzhalter talentsucheChecks).
+//   * Der Pruefdienst (raumbezogen, live_eligibility_checks) ist nur Ergaenzung; lokal leer.
+//   * Kopien statt Originale (nur lesen): Umgebungsvariablen SCOUT_MASTER_EXPORT und
+//     SCOUT_BACKSTAGE_STATE (pathsFromEnv). Standard bleiben die Originalpfade.
 //   * Entscheidungen: fuer den lesenden Test leer (kein DB-Zugriff). Im echten Binding
 //     kommen sie aus live_decisions (lib/scout/project-bindings.ts).
 //   * Feed-Gesundheit (Entscheidung Nesip 19.12., bis scout_fetch einen Herzschlag schreibt):
@@ -56,6 +69,7 @@ export const PATHS = Object.freeze({
   overviewDE: "G:\\Meine Ablage\\TikTok Agency\\04_Assets\\overview_latest.json",
   overviewFR: "G:\\Meine Ablage\\Agentur France\\04_Assets\\backstage_push\\overview_latest.json",
   masterExport: "C:\\Projects\\_zoe_scout_local\\master_min.json",
+  backstageState: "G:\\Meine Ablage\\99_Task-Queue\\backstage_state.json",
   scoutLogDir: "G:\\Meine Ablage\\TikTok Agency\\05_Archiv\\scout-logs",
 });
 
@@ -108,6 +122,9 @@ function berlinWall(ms) {
 export function berlinToUtcMs(s) {
   if (typeof s !== "string") throw new FeedError("Zeit fehlt");
   if (ZONED.test(s)) {
+    // Kalender pruefen: Date.parse macht aus "2026-02-30T12:00:00Z" den 2. Maerz (Codex-Befund 19.12.)
+    const [Y, M, D, h, mi, se] = s.slice(0, 19).split(/[-T:]/).map(Number);
+    if (new Date(Date.UTC(Y, M - 1, D, h, mi, se)).toISOString().slice(0, 19) !== s.slice(0, 19)) throw new FeedError("Datum ungültig");
     const t = Date.parse(s);
     if (!Number.isSafeInteger(t)) throw new FeedError("Zeit ungültig");
     return { ms: t, ambiguous: false };
@@ -254,7 +271,14 @@ export function indexMaster(exp) {
       continue;
     }
     if (map.has(h)) dup.add(h);
-    map.set(h, { lang: typeof r[1] === "string" ? r[1].trim().toLowerCase() : "", scoring: r[2] === true, outreach: typeof r[3] === "string" ? r[3].trim() : "" });
+    map.set(h, {
+      lang: typeof r[1] === "string" ? r[1].trim().toLowerCase() : "",
+      scoring: r[2] === true,
+      outreach: typeof r[3] === "string" ? r[3].trim() : "",
+      // Spalten 5/6 erst ab Export mit Backstage_Status/Creator_Type; fehlt = nicht True
+      backstage: r[4] === true,
+      creatorType: typeof r[5] === "string" ? r[5].trim() : "",
+    });
   }
   for (const h of dup) map.delete(h); // doppeltes Handle = unklare Identitaet
   return { map, dup: dup.size, invalid, rows: exp.rows.length };
@@ -288,11 +312,106 @@ export function parseOverview(json) {
   return { at: ok ? at : null, live, liveCount, listComplete: liveCount === null ? null : liveCount === live.length };
 }
 
+// ── Einladbarkeit je Creator (Masterliste + Statusdatei) ────────────────────
+
+// Ablehnung und Verfuegbar wie raster_einladbarkeit.py. Zeichensalat-Varianten
+// ("Verf\uFFFDgbar", "Region nicht unterst\uFFFDtzt", "Regul\uFFFDr", "RegulÃ¤r") sind abgedeckt.
+const REFUSED = /region|unzul|ineligible|blocked|creator network|nicht unterst/i;
+// Nur bekannte Schreibweisen von "Verf\u00FCgbar" (ganzer Text), nicht jedes Wort mit "Verf..."
+// (Codex-Befund 19.12.: "Verfahren l\u00e4uft" waere sonst verfuegbar)
+const AVAILABLE = /^(verf(\u00FC|\uFFFD|\u00C3\u00BC|ue|u)gbar|available)$/i;
+const INVITE_TYPES = new Set(["regular", "regul\u00e4r", "regulaer", "regul\uFFFDr", "regul\u00e3\u00a4r", "premium", "elite"]);
+
+// Klasse einer Statuszeile. ZUERST der Status, erst dann die Einladungsart
+// (Parser-Fehler: "Region nicht unterstützt" mit Einladungsart "Elite" ist abgelehnt).
+export function inviteClass(status, art) {
+  const s = typeof status === "string" ? status.trim() : "";
+  if (REFUSED.test(s)) return "abgelehnt";
+  const a = typeof art === "string" ? art.trim().toLowerCase() : "";
+  if (AVAILABLE.test(s) && INVITE_TYPES.has(a)) return "berechtigt";
+  return "unklar";
+}
+
+// Statusdatei → Map(handle → {cls, at}). Doppelte Handles (nach Normalisierung) mit
+// unterschiedlichem Inhalt gelten als unklar und ohne Datum.
+export function parseBackstageState(json) {
+  if (!json || typeof json !== "object" || Array.isArray(json)) throw new Error("Statusdatei ungültig");
+  const map = new Map();
+  const dup = new Set();
+  let invalid = 0;
+  let undated = 0;
+  for (const [raw, v] of Object.entries(json)) {
+    const h = normHandle(raw);
+    if (!h || !v || typeof v !== "object" || Array.isArray(v)) {
+      invalid++;
+      continue;
+    }
+    let at = null;
+    try {
+      at = berlinToUtcMs(typeof v.checked_at === "string" ? v.checked_at.trim() : v.checked_at).ms;
+    } catch {
+      at = null;
+    }
+    if (at === null) undated++;
+    const entry = { cls: inviteClass(v.status, v.einladungsart), at };
+    const prev = map.get(h);
+    if (prev && (prev.cls !== entry.cls || prev.at !== entry.at)) dup.add(h);
+    map.set(h, entry);
+  }
+  for (const h of dup) map.set(h, { cls: "unklar", at: null });
+  return { map, rows: Object.keys(json).length, invalid, undated, dup: dup.size };
+}
+
+// Regel Nesip 19.12. (Fallunterscheidung wie raster_einladbarkeit.py main):
+// liefert { free: true|false|null, at: ms|null, reason }
+export function creatorInvite(entry, masterTrue) {
+  if (!entry) return { free: null, at: null, reason: "keine Pruefung" };
+  const { cls, at } = entry;
+  if (cls === "berechtigt" && at !== null && masterTrue) return { free: true, at, reason: "frei" };
+  if (cls === "abgelehnt" && masterTrue) return { free: null, at, reason: "Widerspruch Masterliste/Pruefung" };
+  if (cls === "abgelehnt" && at !== null) return { free: false, at, reason: "abgelehnt" };
+  if (at === null) return { free: null, at: null, reason: "ohne Pruefdatum" };
+  if (cls === "unklar") return { free: null, at, reason: "Status unklar" };
+  return { free: null, at, reason: "berechtigt ohne Masterliste" };
+}
+
+// Platzhalter Quelle 2 (Backstage-Talentsuche): KEIN Freistatus, solange die Codes von
+// InviteCheck und InvitationType nicht belegt sind. Liefert bewusst keine Pruefungen.
+export function talentsucheChecks() {
+  return [];
+}
+
+// Zaehlung ueber die ganze Masterliste je Markt (unabhaengig vom Feed), wie das Referenzskript
+export function inviteSummary(master, state, now) {
+  const out = {};
+  for (const [h, row] of master.map) {
+    const m = MARKET_BY_LANG[row.lang];
+    if (!m) continue;
+    const s = (out[m] ??= { gesamt: 0, frei: 0, offen: 0, nichtFrei: 0, alterFrei: { "<=14 T": 0, "15-60 T": 0, ">60 T": 0 }, offenGruende: {} });
+    s.gesamt++;
+    const r = creatorInvite(state?.map.get(h), row.backstage);
+    // Zukunftsdatum nimmt scout.mjs nicht an → hier ebenfalls offen
+    const usable = r.at !== null && r.at <= now;
+    if (r.free === true && usable) {
+      s.frei++;
+      const days = Math.floor((now - r.at) / 86_400_000);
+      s.alterFrei[days <= 14 ? "<=14 T" : days <= 60 ? "15-60 T" : ">60 T"]++;
+    } else if (r.free === false && usable) s.nichtFrei++;
+    else {
+      s.offen++;
+      const why = r.at !== null && !usable ? "Pruefdatum in der Zukunft" : r.reason;
+      s.offenGruende[why] = (s.offenGruende[why] ?? 0) + 1;
+    }
+  }
+  return out;
+}
+
 // ── Snapshot ────────────────────────────────────────────────────────────────
 
 // feedRows: Ergebnis von parseFeedText (alle gelesenen Dateien zusammen)
 // master: indexMaster(...); own: { DE: {handles:Set, overview}, FR: {handles:Set, overview} }
-export function buildSnapshots({ feedRows, master, own, feedHealth = null, feedSkipped = 0 }) {
+// inviteState: parseBackstageState(...) oder null (dann keine Pruefungen je Creator)
+export function buildSnapshots({ feedRows, master, own, feedHealth = null, feedSkipped = 0, inviteState = null }) {
   const markets = ["DE", "FR"];
   const handlesBySid = new Map();
   const sidsByHandle = new Map();
@@ -325,7 +444,7 @@ export function buildSnapshots({ feedRows, master, own, feedHealth = null, feedS
     ownExcluded: 0,
     masterDupHandles: master.dup,
     masterInvalidHandles: master.invalid,
-    markets: Object.fromEntries(markets.map((m) => [m, { master: 0, masterInactive: 0, own: 0, ownWithFeedId: 0, ownLiveBackstage: 0, backstageListComplete: null }])),
+    markets: Object.fromEntries(markets.map((m) => [m, { master: 0, masterInactive: 0, checks: 0, own: 0, ownWithFeedId: 0, ownLiveBackstage: 0, backstageListComplete: null }])),
   };
   const ownFeedId = { DE: new Map(), FR: new Map() };
 
@@ -358,6 +477,12 @@ export function buildSnapshots({ feedRows, master, own, feedHealth = null, feedS
     s.master++;
     if (!active) s.masterInactive++;
     snap[market].profiles.push({ sec_uid: sid, market, handle: h, active, own: false });
+    // Pruefung je Creator nur mit gueltigem Datum (ohne Datum: keine Pruefung = "ohne Prüfung")
+    const inv = creatorInvite(inviteState?.map.get(h), row.backstage);
+    if (inv.at !== null) {
+      snap[market].checks.push({ sec_uid: sid, market, at: inv.at, free: inv.free, scope: "creator", source: "master" });
+      s.checks++;
+    }
     for (const r of latest) {
       snap[market].rooms.push({ sec_uid: sid, market, source: "feed", live: true, at: r.at, room_id: r.room_id, ...(r.eyes !== undefined ? { eyes: r.eyes } : {}) });
     }
@@ -578,16 +703,25 @@ export async function loadScoutRuns(now, files = scoutLogFiles(now)) {
   return runs.sort((a, b) => a.start - b.start);
 }
 
+// Pfade fuer Kopien (nur lesen): SCOUT_MASTER_EXPORT, SCOUT_BACKSTAGE_STATE. Standard = PATHS.
+export function pathsFromEnv(env = process.env, base = PATHS) {
+  const pick = (k) => (typeof env[k] === "string" && env[k].trim() ? env[k].trim() : null);
+  return { ...base, masterExport: pick("SCOUT_MASTER_EXPORT") ?? base.masterExport, backstageState: pick("SCOUT_BACKSTAGE_STATE") ?? base.backstageState };
+}
+
 export async function loadLocal(now, paths = PATHS) {
-  const [feed, runs, masterExp, creators, ovDE, ovFR] = await Promise.all([
+  const [feed, runs, masterExp, creators, ovDE, ovFR, stateJson] = await Promise.all([
     loadFeed(now, feedFiles(now, paths.feedDir)),
     loadScoutRuns(now, scoutLogFiles(now, paths.scoutLogDir)),
     readJson(paths.masterExport),
     readJson(paths.creatorsDE),
     readJson(paths.overviewDE),
     readJson(paths.overviewFR),
+    // Statusdatei fehlt → keine Pruefungen je Creator (alles "ohne Prüfung"), kein Abbruch
+    paths.backstageState && existsSync(paths.backstageState) ? readJson(paths.backstageState) : null,
   ]);
   const master = indexMaster(masterExp);
+  const inviteState = stateJson ? parseBackstageState(stateJson) : null;
   const feedHealth = deriveFeedHealth({ runs, feedRows: feed.rows, now, feedMtime: feed.mtime });
   const built = buildSnapshots({
     feedRows: feed.rows,
@@ -595,7 +729,11 @@ export async function loadLocal(now, paths = PATHS) {
     own: { DE: { handles: parseCreators(creators), overview: parseOverview(ovDE) }, FR: { handles: new Set(), overview: parseOverview(ovFR) } },
     feedHealth,
     feedSkipped: feed.skipped,
+    inviteState,
   });
+  built.stats.backstageState = inviteState ? { zeilen: inviteState.rows, ungueltig: inviteState.invalid, ohneDatum: inviteState.undated, doppelt: inviteState.dup } : "fehlt";
+  built.stats.masterHasBackstageColumn = Array.isArray(masterExp.columns) && masterExp.columns.includes("backstage_status");
+  built.inviteSummary = inviteSummary(master, inviteState, now);
   built.stats.ambiguousTimes = feed.ambiguous;
   built.stats.feedFiles = feed.files;
   built.stats.feedSkipped = feed.skipped;
@@ -641,6 +779,28 @@ export async function countMarket(snapshots, market, { now, liveMs }) {
   };
 }
 
+// Einladbarkeit im Raster: alle aktiven Masterlisten-Profile seitenweise ueber die echte
+// Abfrage (scout.mjs), getrennt nach gesamt und aktuell LIVE. Nur Zahlen.
+export async function inviteCounts(snapshots, market, { now, liveMs }) {
+  const svc = localService(snapshots, { now, liveMs });
+  const zero = () => ({ frei: 0, offen: 0, nichtFrei: 0, ohnePruefung: 0 });
+  const out = { gesamt: zero(), live: zero() };
+  for (let offset = 0; ; offset += 24) {
+    const page = await svc.query({ market, view: "master", search: "", only: false, order: "name", offset, limit: 24 });
+    for (const p of page.items) {
+      for (const k of p.live ? ["gesamt", "live"] : ["gesamt"]) {
+        const c = out[k];
+        if (p.eligible === "free") c.frei++;
+        else if (p.eligible === "bound") c.nichtFrei++;
+        else c.offen++;
+        if (p.checkedAt === null) c.ohnePruefung++;
+      }
+    }
+    if (offset + 24 >= page.total) break;
+  }
+  return out;
+}
+
 // Raeume, deren letzte Sichtung juenger als liveMs ist (Feed-Sicht, ohne Masterliste)
 export function currentRooms(feedRows, now, liveMs, sids = null) {
   const last = new Map();
@@ -659,7 +819,7 @@ const hhmmss = (t) => (t ? new Date(t).toLocaleTimeString("de-DE", { timeZone: "
 
 async function main() {
   const now = Date.now();
-  const local = await loadLocal(now);
+  const local = await loadLocal(now, pathsFromEnv());
   const win = currentWindow(now);
   const inWin = (r) => win && r.at >= win.from && r.at <= now;
   const winRows = local.feedRows.filter(inWin);
@@ -686,6 +846,8 @@ async function main() {
       ...local.stats.markets[m],
       sichtungenImFenster: winRows.filter((r) => sids.has(r.sec_uid)).length,
       ttl360: { raeumeAktuell: currentRooms(local.feedRows, now, LIVE_MS, sids), ...(await countMarket(local, m, { now, liveMs: LIVE_MS })) },
+      einladbarkeitRaster: await inviteCounts(local, m, { now, liveMs: LIVE_MS }),
+      einladbarkeitMasterliste: local.inviteSummary[m] ?? null,
     };
   }
   out.feed.raeumeAktuell360 = currentRooms(local.feedRows, now, LIVE_MS);

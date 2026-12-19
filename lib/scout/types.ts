@@ -18,6 +18,9 @@ export type ScoutProfile = {
   live: boolean;
   status: ScoutDecision;
   eligible: "own" | "bound" | "unknown" | "free";
+  // ZOE-Patch S6: Zeitpunkt (ms) und Quelle der juengsten Pruefung; null = ohne Pruefung
+  checkedAt: number | null;
+  checkSource: "master" | "talentsuche" | "pruefdienst" | null;
   diamonds: number | null;
   eyes: number | null;
   minutes: number | null;

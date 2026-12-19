@@ -133,7 +133,8 @@ export type DbSnapshot = {
   team: Health;
   profiles: { sec_uid: string; market: DbMarket; handle: string; active: boolean; own: boolean }[];
   rooms: SnapRoom[];
-  checks: { sec_uid: string; market: DbMarket; at: number; room_id: string; free: boolean | null }[];
+  // immer raumbezogen (Pruefdienst); Pruefungen je Creator gibt es nur im lokalen Werkzeug
+  checks: { sec_uid: string; market: DbMarket; at: number; room_id: string; free: boolean | null; scope: "room"; source: "pruefdienst" }[];
   decisions: { sec_uid: string; version: number; state: "active" | "mine" | "off" }[];
 };
 
@@ -305,6 +306,9 @@ export function buildDbSnapshot(market: DbMarket, rows: DbRows, opts: DbOptions)
       // aber eine aeltere Freigabe (Codex-Befund 19.12.)
       room_id: typeof c.room_id === "string" ? c.room_id : "",
       free: c.result === "eligible" ? true : c.result === "not_eligible" ? false : null,
+      // auch Zeilen mit room_id null bleiben raumbezogen (kein Schema-Wechsel, Regel Nesip 19.12.)
+      scope: "room",
+      source: "pruefdienst",
     });
   }
 

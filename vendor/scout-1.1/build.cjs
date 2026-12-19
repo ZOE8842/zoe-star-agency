@@ -4,7 +4,7 @@
 // Gleiche Verkettung wie build.cjs im Originalpaket. Das Original-dist/scout-1.1.js
 // wurde vor dem Einbau aus den Originalquellen nachgebaut (SHA-256 identisch:
 // BBEF92069D7BBF5677271FDA1DF38E3F4A91F9950068EECB18CE76E1221D3178).
-// src/ui.js enthaelt lokale Patches S1-S4, alle markiert mit "ZOE-Patch"
+// src/ui.js enthaelt lokale Patches S1-S4 und S6, alle markiert mit "ZOE-Patch"
 // (Liste oben in src/ui.js). icons.js und ui.css sind unveraendert.
 // Keine Pakete noetig, kein Netz. Das alte Bundle public/zoe-ui/zoe.js (UI 1.0) bleibt.
 

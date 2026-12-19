@@ -7,7 +7,9 @@ const styles=":host{display:block;color:#171824;font:16px/1.4 DM,system-ui,sans-
    S2 kein Demo-Modus: alle DEMO-Zweige fest aus (keine Portraet-Sprites, kein "Import testen", keine Beispieltexte)
    S3 Zahlen aus der Serverantwort nur ueber fmt()/time() ins HTML (keine rohe Verkettung)
    S4 Quellenzustand (ausserhalb Scout-Fenster / pausiert / Ausfall), "n Zeilen uebersprungen",
-      Umfang der Profilliste (scope, escaped) – Entscheidungen Nesip 19.12.2026 */
+      Umfang der Profilliste (scope, escaped) – Entscheidungen Nesip 19.12.2026
+   S6 Einladbarkeit: Pruefdatum und Alter der juengsten Pruefung (checkedAt, checkSource) bei
+      frei / gebunden / offen, ohne Datum "ohne Prüfung" – Regel Nesip 19.12.2026 */
 const fmt=n=>n==null||!Number.isFinite(Number(n))?'–':Number(n).toLocaleString('de-DE');/* ZOE-Patch S3 */
 const esc=x=>String(x??'').replace(/[<>"'&]/g,k=>({'<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;','&':'&amp;'}[k]));
 const ic=(k,s=19)=>`<svg width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${svgIcons[k]||''}</svg>`;
@@ -16,6 +18,9 @@ const btn=(a,html,cls='')=>`<button data-a="${a}" class="${cls}">${html}</button
 const tag=(name,n)=>`<span>${name}</span><b class="num">${fmt(n)}</b>`;
 const time=n=>n==null||!Number.isSafeInteger(n)||n<0?'–'/* ZOE-Patch S3 */:n<60?n+' min':Math.floor(n/60)+'h '+String(n%60).padStart(2,'0')+'m';
 const stone=()=>'<svg aria-hidden="true" width="17" height="17" viewBox="0 0 24 24"><path fill="#50D8FF" d="M1 9 6 3H18L23 9 12 22Z"/><path fill="#A4F5FF" d="M1 9H23L18 3H6Z"/><path fill="#459BF6" d="M1 9H7L12 22ZM23 9H17L12 22Z"/><path fill="#FBFFFF" d="M7 9 12 3 17 9Z"/></svg>';
+/* ZOE-Patch S6: nur feste Texte und Zahlen, Datum Europe/Berlin, Alter gegen die Browser-Uhr */
+const checkNote=p=>{if(p.own||!['free','bound','unknown'].includes(p.eligible))return '';const t=p.checkedAt;if(!Number.isSafeInteger(t)||t<=0)return 'ohne Prüfung';const m=Math.floor(Math.max(0,Date.now()-t)/60000);return 'geprüft '+new Date(t).toLocaleDateString('de-DE',{timeZone:'Europe/Berlin',day:'2-digit',month:'2-digit'})+' · vor '+(m<60?m+' min':m<1440?Math.floor(m/60)+' h':Math.floor(m/1440)+' T')};
+const checkFrom=p=>({master:'Masterliste',talentsuche:'Talentsuche',pruefdienst:'Prüfdienst'})[p.checkSource]||'';
 const modes={live:'LIVE-Scouting',master:'Masterliste',mine:'Meine Auswahl',off:'Deaktiviert',own:'Meine Creator',today:'Heute',push:'Push-Planung'};
 function mount(el,api,opts={}){
  if(!api?.query||!api.decide)throw Error('ZOE adapter required');
@@ -55,10 +60,10 @@ function mount(el,api,opts={}){
  }
  const watch=p=>p.watch?`<span class="watch">${ic('Star',14)} ${esc(p.watch)}</span>`:'';
  function tile(p){
- return `<article data-id="${esc(p.id)}"><button class="cover" data-a="profile" aria-label="Details @${esc(p.handle)}">${photo(p)}<span class="preview"></span><div class="shade"></div>${DEMO?'':'<span class="missing">Vorschau fehlt</span>'}<div class="badges"><span class="live"><i></i>LIVE</span><span class="viewer">${ic('Eye',15)}${fmt(p.eyes)}</span></div><div class="cardtext">${watch(p)}<strong>@${esc(p.handle)}</strong><div class="facts">${stone()}${fmt(p.diamonds)}<em></em>${ic('Clock3',15)}${time(p.minutes)}</div></div></button>${decisions(p)}</article>`;
+ return `<article data-id="${esc(p.id)}"><button class="cover" data-a="profile" aria-label="Details @${esc(p.handle)}">${photo(p)}<span class="preview"></span><div class="shade"></div>${DEMO?'':'<span class="missing">Vorschau fehlt</span>'}<div class="badges"><span class="live"><i></i>LIVE</span><span class="viewer">${ic('Eye',15)}${fmt(p.eyes)}</span></div><div class="cardtext">${watch(p)}<strong>@${esc(p.handle)}</strong>${checkNote(p)?'<div><small>'+esc(checkNote(p))+'</small></div>':''/* ZOE-Patch S6 */}<div class="facts">${stone()}${fmt(p.diamonds)}<em></em>${ic('Clock3',15)}${time(p.minutes)}</div></div></button>${decisions(p)}</article>`;
  }
  function row(p,compact=false){
- return `<div class="row" data-id="${esc(p.id)}"><button class="person" data-a="profile">${avatar(p)}<div><strong>@${esc(p.handle)}</strong><small class="${cls(p)}">${p.live?'<i class="red"></i>LIVE · ':''}${label(p)}${p.live?' · '+time(p.minutes):''}</small></div></button>${p.live?`<span class="stat">${stone()}${fmt(p.diamonds)}</span>`:''}${!compact&&!p.own?decisions(p):icon('profile','ChevronRight','Profil')}</div>`
+ return `<div class="row" data-id="${esc(p.id)}"><button class="person" data-a="profile">${avatar(p)}<div><strong>@${esc(p.handle)}</strong><small class="${cls(p)}">${p.live?'<i class="red"></i>LIVE · ':''}${label(p)}${checkNote(p)?' · '+esc(checkNote(p)):''/* ZOE-Patch S6 */}${p.live?' · '+time(p.minutes):''}</small></div></button>${p.live?`<span class="stat">${stone()}${fmt(p.diamonds)}</span>`:''}${!compact&&!p.own?decisions(p):icon('profile','ChevronRight','Profil')}</div>`
  }
  function head(extra=''){
  return `<div class="heading"><h1>${modes[view]}</h1>${extra}</div>`;
@@ -108,7 +113,7 @@ function mount(el,api,opts={}){
  }
  function profile(p){
  let stats=[['Diamanten',fmt(p.live?p.diamonds:null)],['Dauer',p.live?time(p.minutes):'–'],['Zuschauer',fmt(p.live?p.eyes:null)],['Aufrufe',fmt(p.live?p.views:null)],['Likes',fmt(p.live?p.likes:null)],['Liga',esc(p.league||'–')]];
- show(`<div data-id="${esc(p.id)}">${bar('Creator-Profil')}<div class="bigperson">${avatar(p)}<div><h2>@${esc(p.handle)}</h2><small>${p.market==='FR'?'Frankreich':'Deutschland'} · ${label(p)} ${p.live?'· LIVE':''}</small></div></div>
+ show(`<div data-id="${esc(p.id)}">${bar('Creator-Profil')}<div class="bigperson">${avatar(p)}<div><h2>@${esc(p.handle)}</h2><small>${p.market==='FR'?'Frankreich':'Deutschland'} · ${label(p)} ${p.live?'· LIVE':''}${checkNote(p)?' · '+esc(checkNote(p))+(checkFrom(p)?' ('+esc(checkFrom(p))+')':''):''/* ZOE-Patch S6 */}</small></div></div>
  ${p.live?`<div id="preview"></div>${DEMO?'<small>Beispielprofil · simulierte LIVE-Daten</small>':`<a href="https://www.tiktok.com/@${encodeURIComponent(p.handle)}/live" target="_blank" rel="noopener noreferrer">In TikTok öffnen ${ic('ExternalLink',16)}</a>`}`:''}
  <div class="stats">${stats.map(([txt,val])=>`<div><small>${txt}</small><strong>${val}</strong></div>`).join('')}</div>
  ${p.watch?`<div class="highlight">${ic('Star')}<div><strong>${esc(p.watch)}</strong><small>${p.gift?esc(p.gift.name)+' · '+fmt(p.gift.amount)+' '+esc(p.gift.unit):'Markierter Supporter · Geschenk unbestätigt'}</small></div></div>`:''}
