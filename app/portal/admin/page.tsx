@@ -786,6 +786,7 @@ export default async function AdminPage() {
                 <AdminTile href="/portal/admin/audit-logs" title="Audit-Logs" hint="Trail aller Admin-Mutations" />
                 <AdminTile href="/portal/admin/umsatz" title="Umsatz" hint="Current · Forecast · Missing · Admin-only" />
                 <AdminTile href="/portal/admin/ranking" title="LIVE-Analyse" hint="7 Tabs · 52 Creator · Admin-only" />
+                <AdminTile href="/portal/admin/scouting" title="Recruiting" hint="Treffer · Prüfungen · Akten · Watchlist" />
                 <AdminTile href="/portal/admin/scouting/live" title="LIVE-Raster" hint="Recruiting · Masterliste · Team" />
               </>
             )}
