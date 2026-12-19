@@ -144,6 +144,8 @@ async function withMonthly(sb: SupabaseClient, base: Extract<SnapshotState, { ki
       if (p.market !== "DE") continue;
       const h = p.handle.toLowerCase();
       const a = mm.get(h), b = rr.get(h);
+      // Codex P2: nur Werte des abgefragten Monats zeigen, alte Snapshot-Werte nie stehen lassen
+      p.days = p.minutes = p.diamonds = p.agency = null;
       if (a) {
         p.days = num(a.valid_live_days);
         p.minutes = num(a.live_minutes_total);
