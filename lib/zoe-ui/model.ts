@@ -101,6 +101,83 @@ export interface ZoeResponse {
   counts: ZoeCounts;
   summary: ZoeSummary;
   notice?: string; // ZOE-Patch P3: Datenstand, Abdeckung, Entwurfshinweis
+  // ZOE 1.4: Zaehlerfolge des Marktes fuer die Admin-Diagnose (Ursache "52")
+  diagnose?: ZoeFunnel;
+}
+
+// ── Admin-Diagnose: Zaehlerfolge je Markt (ZOE 1.4, Ursache der "52") ─────────
+// Jede Zahl ist eine Anzahl eindeutiger sec_uid (Einheit "Creator"), ausser
+// rows/rooms (Raumzeilen / Raeume). Grundlage: dieselben Eingaben wie
+// buildCandidates, also nur der Datenstand der letzten 6 h in live_rooms.
+export interface ZoeFunnel {
+  market: ZoeMarket;
+  rows: number; // Raumzeilen des Marktes im Datenstand
+  rooms: number; // eindeutige Raeume
+  noId: number; // Raumzeilen ohne stabile ID (Identitaet offen)
+  ids: number; // eindeutige sec_uid
+  team: number; // davon eigene Creator (nie im Scouting)
+  notMaster: number; // davon nicht als Masterlisten-Kandidat markiert
+  master: number; // Master-Kandidaten im Datenstand (= frueherer Zaehler "Masterliste")
+  liveFresh: number; // davon mit frischem LIVE-Status
+  freeFresh: number; // davon frisch und raumbezogen als frei bestaetigt
+  reserved: number; // davon reserviert (Gruen, egal von wem)
+  globalOff: number; // davon global ausgeschlossen (altes Rot)
+  hiddenMine: number; // davon fuer den Betrachter persoenlich ausgeblendet
+  visible: number; // sichtbar in "LIVE / Scouting"
+}
+
+export function funnelFor(input: CandInput, list: ZoeProfile[], market: ZoeMarket): ZoeFunnel {
+  const rows = input.rooms.filter((r) => r.market === market);
+  const teamIds = new Set(input.rooms.filter((r) => r.isTeam && r.id).map((r) => r.id as string));
+  const latest = new Map<string, CandRoom>();
+  for (const r of rows) {
+    if (!hasStableId(r.id)) continue;
+    const prev = latest.get(r.id);
+    if (!prev || prev.at < r.at || (prev.at === r.at && prev.room < r.room)) latest.set(r.id, r);
+  }
+  const ids = [...latest.keys()];
+  const team = ids.filter((id) => teamIds.has(id));
+  const rest = ids.filter((id) => !teamIds.has(id));
+  const master = rest.filter((id) => latest.get(id)!.inMaster);
+  const masterSet = new Set(master);
+  const byId = new Map(list.filter((p) => p.market === market && !p.own).map((p) => [p.id, p]));
+  const dec = new Map(input.decisions.map((d) => [d.id, d]));
+  const hidden = input.hidden ?? new Set<string>();
+  const of = (pred: (id: string) => boolean) => master.filter(pred).length;
+  // Codex P2: "frisch frei" direkt aus den Pruefungen (raumbezogen, positiv,
+  // frisch, nach Sitzungsbeginn), NICHT aus freeIds: select() filtert dort
+  // Reservierte und global Ausgeschlossene schon heraus.
+  const freshFree = (id: string) => {
+    const r = latest.get(id)!;
+    const c = input.checks
+      .filter((x) => x.market === market && x.id === id)
+      .sort((a, b) => b.at - a.at)[0];
+    return (
+      byId.get(id)?.live === true &&
+      !!c &&
+      c.eligible === true &&
+      c.room === r.room &&
+      c.at >= r.start &&
+      c.at <= input.now &&
+      input.now - c.at <= input.checkTTL
+    );
+  };
+  return {
+    market,
+    rows: rows.length,
+    rooms: new Set(rows.map((r) => r.room)).size,
+    noId: rows.filter((r) => !hasStableId(r.id)).length,
+    ids: ids.length,
+    team: team.length,
+    notMaster: rest.length - master.length,
+    master: master.length,
+    liveFresh: of((id) => byId.get(id)?.live === true),
+    freeFresh: of(freshFree),
+    reserved: of((id) => dec.get(id)?.state === "green"),
+    globalOff: of((id) => dec.get(id)?.state === "red"),
+    hiddenMine: of((id) => hidden.has(id)),
+    visible: list.filter((p) => p.market === market && inView(p, "live") && masterSet.has(p.id)).length,
+  };
 }
 
 // ── IDs ────────────────────────────────────────────────────────────────────
@@ -523,6 +600,10 @@ export const DECIDE_MESSAGES: Record<string, string> = {
   check_not_fresh: "Keine frische, positive Einladbarkeitsprüfung nach der Prüf-Anforderung.",
   not_owner: "Diese Reservierung gehört jemand anderem. Nur der Besitzer kann sie zurückgeben.",
   taken: "Schon von jemand anderem reserviert. Ansicht wird neu geladen.",
+  // ZOE 1.4 / Entwurf 0071 v1.1 (live_admin_global)
+  admin_action_required: "Globales Aussortieren und Aktivieren ist eine eigene Admin-Aktion mit Bestätigung.",
+  confirm_required: "Ohne Bestätigung wird nichts global geändert.",
+  reserved: "Reserviert. Eine Reservierung wird nie global überschrieben.",
   hide_missing:
     "Persönliches Ausblenden ist noch nicht eingerichtet (Migration 0071 offen). Es wurde nichts global deaktiviert.",
 };
