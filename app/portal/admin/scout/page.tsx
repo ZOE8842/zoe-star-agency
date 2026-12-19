@@ -10,6 +10,7 @@ import { cookies } from "next/headers";
 import { requireAdmin } from "@/lib/supabase/auth-helpers";
 import { hasLiveAccess } from "@/lib/live/data";
 import { ScoutPanel } from "@/components/scout/ScoutPanel";
+import { ZoeSwitch } from "@/components/zoe-ui/ZoeSwitch";
 import { queryAction } from "./actions";
 
 export const dynamic = "force-dynamic";
@@ -27,5 +28,11 @@ export default async function ScoutPage() {
   // gleiche Regionswahl wie /portal/admin/heute (Cookie aus RegionMemory)
   const saved = (await cookies()).get("zoe_admin_region")?.value;
   const market = saved === "FR" ? "FR" : "DE";
-  return <ScoutPanel queryAction={queryAction} market={market} />;
+  // GELB 1: Leiste Admin · Heute · LIVE · Scout erst nach bestandener Zugriffspruefung
+  return (
+    <>
+      <ZoeSwitch active="scout" />
+      <ScoutPanel queryAction={queryAction} market={market} />
+    </>
+  );
 }

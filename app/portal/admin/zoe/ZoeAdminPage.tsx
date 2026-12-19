@@ -9,6 +9,7 @@ import { cookies } from "next/headers";
 import { requireAdmin } from "@/lib/supabase/auth-helpers";
 import { hasLiveAccess } from "@/lib/live/data";
 import { ZoeAdmin } from "@/components/zoe-ui/ZoeAdmin";
+import { ZoeSwitch } from "@/components/zoe-ui/ZoeSwitch";
 import type { ZoeMarket, ZoeView } from "@/lib/zoe-ui/model";
 
 export async function ZoeAdminPage({ start }: { start: ZoeView }) {
@@ -23,5 +24,11 @@ export async function ZoeAdminPage({ start }: { start: ZoeView }) {
   // gleiche Regionswahl wie /portal/admin/heute (Cookie aus RegionMemory)
   const saved = (await cookies()).get("zoe_admin_region")?.value;
   const market: ZoeMarket = saved === "FR" ? "FR" : "DE";
-  return <ZoeAdmin start={start} market={market} />;
+  // GELB 1: Leiste Admin · Heute · LIVE · Scout erst nach bestandener Zugriffspruefung
+  return (
+    <>
+      <ZoeSwitch active={start === "today" ? "today" : "live"} />
+      <ZoeAdmin start={start} market={market} />
+    </>
+  );
 }

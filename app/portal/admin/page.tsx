@@ -403,6 +403,17 @@ export default async function AdminPage() {
             </Link>
           </nav>
         )}
+        {/* GELB 1: Admin ohne ZOE-Freigabe behaelt den bisherigen Einstieg in die
+            Tagesansicht (die Seite prueft nur requireAdmin) */}
+        {isAdmin && !showZoe && (
+          <Link
+            href="/portal/admin/heute"
+            className="mb-8 flex items-center justify-between rounded-xl border border-champagne/30 px-4 py-3 text-sm text-champagne hover:border-champagne/60"
+          >
+            <span>Heute · DE / FR · Backstage-Stand</span>
+            <span aria-hidden>→</span>
+          </Link>
+        )}
         {/* ═══ V2-A · TOP-BLOCK · HEUTE WICHTIG + NETWORK OVERVIEW ═══ */}
         {isAdmin && topBlockRows.length > 0 && (() => {
           // ──────────────────────────────────────────────────────────

@@ -30,6 +30,12 @@ export type ZoeAdapter = {
 type MountOptions = { start: ZoeView; market: ZoeMarket; logo?: string };
 type UI = { mount: (node: HTMLElement, adapter: ZoeAdapter, opts: MountOptions) => { destroy: () => void } };
 
+// GELB 1: zoe.js und scout-1.1.js setzen beide window.ZoeUI. Beim Wechsel
+// Heute/LIVE <-> Scout ohne Neuladen zeigt das globale Objekt auf das zuletzt
+// geladene Bundle. Deshalb den eigenen mount direkt nach dem ersten Laden merken
+// (onLoad laeuft unmittelbar nach der Ausfuehrung dieses Skripts).
+let ownUI: UI | undefined;
+
 export function ZoeOverlay({
   adapter,
   start = "live",
@@ -45,8 +51,10 @@ export function ZoeOverlay({
   const [status, setStatus] = useState<"loading" | "ready" | "error">("loading");
 
   useEffect(() => {
-    const ui = (window as Window & { ZoeUI?: UI }).ZoeUI;
-    if (status !== "ready" || !element.current || !ui) return;
+    if (status !== "ready" || !element.current) return;
+    const ui = ownUI;
+    // ohne eigenes Bundle lieber Fehlertext als die falsche Oberflaeche
+    if (!ui) return setStatus("error");
     const instance = ui.mount(element.current, adapter, { start, market, logo });
     return () => instance.destroy();
   }, [status, adapter, start, market, logo]);
@@ -56,6 +64,9 @@ export function ZoeOverlay({
       <Script
         src="/zoe-ui/zoe.js"
         strategy="afterInteractive"
+        onLoad={() => {
+          ownUI = (window as Window & { ZoeUI?: UI }).ZoeUI;
+        }}
         onReady={() => setStatus("ready")}
         onError={() => setStatus("error")}
       />
