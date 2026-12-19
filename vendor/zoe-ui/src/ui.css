@@ -49,3 +49,5 @@ dialog{position:fixed;inset:0 0 0 auto;margin:0;padding:24px;width:min(100%,440p
 .shell .palette{min-width:36px;min-height:40px;font-size:21px}
 @media (hover:hover){.shell :is(.line,.navitem,.row,.square,.bell,.info):hover{background:var(--tint);color:var(--accent)}}
 @media(max-width:420px){.shell header{padding:0 10px}.shell header .brand.logo span{display:none}.shell .right{gap:3px}.shell .market button{padding-inline:7px}}
+.shell .open-team{display:block;width:100%;text-align:left;color:inherit}
+.shell .open-team small,.shell .open-team strong{display:block}

@@ -4,7 +4,7 @@ import {readFileSync} from 'node:fs'
 import vm from 'node:vm'
 const read = p => readFileSync(new URL('../'+p,import.meta.url),'utf8')
 const settle = () => new Promise(resolve=>setImmediate(resolve))
-async function mount(start='today',market='DE',count=11){
+async function mount(start='today',market='DE',count=11, delivered=8){
   const nodes = {}, calls=[], routes=[], handlers={}, storage=new Map()
   const lookup = key => nodes[key] ??= {dataset:{},innerHTML:'',addEventListener(){},classList:{toggle(){}}}
   const root={querySelector:lookup,addEventListener:(k,fn)=>handlers[k]=fn}
@@ -14,7 +14,7 @@ async function mount(start='today',market='DE',count=11){
   vm.runInContext(read('public/zoe-ui/zoe.js'),ctx)
   const query=async args=>{
     calls.push(args)
-    const items=Array.from({length:count?8:0},(_,i)=>({id:String(i),handle:'team_'+i,own:true,live:true,diamonds:20-i}))
+    const items=Array.from({length:count?delivered:0},(_,i)=>({id:String(i),handle:'team_'+i,own:true,live:true,diamonds:20-i}))
     if(args.view==='own')items.push({id:'X',handle:'offline',own:true,live:false})
     return {total:items.length,items,counts:{own:count,live:0,mine:0},summary:{asOf:'Test'}}
   }
@@ -66,4 +66,12 @@ test('LIVE zeigt nur eigene Lives aus der vollständigen verfügbaren Seite, mit
 test('Kein Messwert und bestätigte Null bleiben unterscheidbar',async()=>{
   assert.match((await mount('own','DE',null)).html('#results'),/Stand unklar/)
   assert.match((await mount('own','DE',0)).html('#results'),/niemand live/)
+})
+test('Klick auf Jetzt LIVE öffnet alle 81 gelieferten Streams ohne Blättern',async()=>{
+  const ui=await mount('today','DE',81,81)
+  assert.match(ui.body(),/data-a="go-own">Jetzt LIVE/)
+  await ui.click('go-own')
+  const entries=ui.html('#results')
+  assert.equal((entries.match(/<article /g)||[]).length,81)
+  assert.doesNotMatch(entries,/data-a="next"|data-a="prev"/)
 })

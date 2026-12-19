@@ -179,8 +179,9 @@ export function queryProfiles(all: ZoeProfile[], req: ZoeRequest): PageResult {
     .filter((p) => p.market === req.market && inView(p, req.view))
     .filter((p) => (!req.only || !!p.watch) && (!q || p.handle.toLowerCase().includes(q)))
     .sort(compareProfiles(req.order));
-  // Push: alle zulaessigen Empfaenger des Entwurfs, unabhaengig vom Seitenlimit
-  if (req.view === "push") return { total: hits.length, items: hits, offset: 0 };
+  // Alle aktuell eigenen Lives aus einem Stand. Keine zweite Abfrage mit
+  // wechselnder Reihenfolge. Masterliste und Scouting bleiben seitenweise.
+  if (req.view === "today" || req.view === "push") return { total: hits.length, items: hits, offset: 0 };
   const limit = Math.min(Math.max(1, Math.floor(req.limit) || PAGE_SIZE), MAX_PAGE_SIZE);
   let offset = Math.max(0, Math.floor(req.offset) || 0);
   if (offset >= hits.length) offset = 0;
