@@ -1,0 +1,119 @@
+// /portal/admin/planung · ZOE Planung 1.0 + Push 1.2, lokaler Einbau 19.12.2026.
+//
+// Zugriff: requireAdmin() (Sitzung, Rolle, Portalpause) UND portal_is_allowed_admin().
+// Danach IMMER der volle Seitenrahmen (Antwort 23:30): Logo, Navigation, KW, Frist, Nachricht,
+// Formularvorschau. Ohne verbundene Creator-Liste: Hinweis + "Erneut laden", keine Nullwerte,
+// Speichern/Export/Links aus. Zustände: fehlt / veraltet / leer / vollständig.
+//
+// Quellen in dieser Reihenfolge:
+//   1. Datenbank 0070 (Wochenempfänger + Antworten), nur lesen      -> echter Weg, Migration noch nicht eingespielt
+//   2. Datenstand-Datei ZOE_PLANUNG_SNAPSHOT (nur lokal, außerhalb des Repos)
+//   3. fiktive Testprofile (ZOE_PLANUNG_TESTPROFILE=1, nie in Produktion)
+//   4. sonst: Zustand "fehlt"
+// Nesips Entscheidungen 19.12.: FR keine Pushes, nur einzeln anschreiben, Versand nur durch Nesip.
+
+import type { Metadata } from "next";
+import { requireAdmin } from "@/lib/supabase/auth-helpers";
+import { hasLiveAccess } from "@/lib/live/data";
+import { campaign, FR_ENABLED, pushWeek, textsDE, type PlanInput } from "@/lib/planung/core";
+import { PlanungStart } from "@/components/planung/PlanungStart";
+import { loadSnapshot } from "@/lib/planung/snapshot";
+import { testProfilesEnabled, testSnapshot } from "@/lib/planung/testprofiles";
+import { loadWeekOverview, rosterState, type RosterState } from "@/lib/push/admin";
+import { berlinDate, pushDeadline, testWeek } from "@/lib/push/time";
+import { pushDates, personalMessage } from "@/lib/push/dates";
+import { PlanungClient } from "./PlanungClient";
+
+export const dynamic = "force-dynamic";
+export const metadata: Metadata = { title: "ZOE · Planung", robots: { index: false, follow: false } };
+
+const STATE_TEXT: Record<RosterState, string> = {
+  fehlt: "Creator-Liste noch nicht verbunden",
+  veraltet: "Creator-Liste veraltet oder unvollständig",
+  leer: "Creator-Liste verbunden, für diese Woche ohne Empfänger",
+  vollstaendig: "Creator-Liste vollständig",
+};
+
+export default async function PlanungPage() {
+  const { supabase } = await requireAdmin();
+  if (!(await hasLiveAccess(supabase))) {
+    return (
+      <main style={{ padding: 24, fontFamily: "system-ui, sans-serif" }}>
+        Kein Zugriff. Dieses Konto ist nicht als Admin freigegeben.
+      </main>
+    );
+  }
+  const now = new Date();
+  const today = berlinDate(now);
+  const week = testWeek(now);
+
+  let data: PlanInput = { today, asOf: "–", market: "DE", groups: [], people: [], lessons: [], plans: {} };
+  let state: RosterState = "fehlt";
+  let source = "keine Quelle";
+  let detail = "";
+  let otherWeek = false; // Datenstand gehört zu einer anderen Push-Woche
+
+  const db = await loadWeekOverview(supabase, week);
+  if (db) {
+    data = { ...data, asOf: "Empfängerabgleich " + (db.rosterSyncedAt ? new Date(db.rosterSyncedAt).toLocaleString("de-DE", { timeZone: "Europe/Berlin", dateStyle: "short", timeStyle: "short" }) : "–"), people: db.people, plans: db.plans };
+    state = db.state; source = "Datenbank";
+  } else {
+    const snap = await loadSnapshot(supabase);
+    if (snap.kind === "ok") {
+      data = snap.data;
+      const n = data.people.filter((p) => p.market === "DE").length;
+      state = rosterState(snap.rosterAt, true, n, now.getTime());
+      otherWeek = pushWeek(data.today) !== week;
+      if (otherWeek) state = "veraltet";
+      source = "Datenstand-Datei (lokal)";
+    } else if (testProfilesEnabled()) {
+      data = testSnapshot(today);
+      state = "vollstaendig"; source = "Testprofile (fiktiv)";
+    } else {
+      detail = snap.message; // nur intern sichtbar im Protokoll, nicht als Variablenname anzeigen
+      console.info("[planung] Creator-Liste nicht verbunden:", detail);
+    }
+  }
+
+  const d = pushDates(week, "DE");
+  const status = {
+    state,
+    title: STATE_TEXT[state],
+    source,
+    week,
+    weekLabel: d.range,
+    kw: isoWeek(week),
+    deadline: `${d.deadlineTitle} (Montag, ${d.monShort} 00:00 Uhr Berliner Zeit)`,
+    deadlinePassed: now >= pushDeadline(week),
+    message: personalMessage(week, "DE", "{{link}}"),
+  };
+  const locked = state !== "vollstaendig";
+  const options = {
+    allowFR: FR_ENABLED,
+    logo: "/brand/zoe-de.webp",
+    locked,
+    lockedText: locked ? STATE_TEXT[state] + " · Speichern, Export und Links sind deaktiviert" : "",
+    savedText: "Geprüft · nur in dieser Ansicht übernommen, nicht gespeichert",
+    note: ["Quelle: " + source, "FR ohne Push (nicht Elite)", "Stand " + data.asOf].join(" · "),
+    texts: { DE: textsDE(week) },
+  };
+  // 1.3: gemeinsame Formularvorschau (PushFields, DE/FR/TR, Berliner Frist, LIVE-Startfenster)
+  const issue = state === "vollstaendig" ? "ready" : state === "leer" ? "empty" : state === "veraltet" ? "stale" : "not_connected";
+  return (
+    <>
+      <PlanungClient snapshot={data} options={options} status={status} />
+      <details open={locked}>
+        <summary style={{ padding: 14, cursor: "pointer", fontWeight: 700 }}>Platinum Push · Creator-Vorschau DE / FR / TR</summary>
+        {otherWeek ? <PlanungStart week={campaign(now)} issue="outdated" /> : <PlanungStart week={campaign(now)} issue={issue} />}
+      </details>
+    </>
+  );
+}
+
+function isoWeek(date: string): number {
+  const d = new Date(date + "T12:00:00Z");
+  const day = (d.getUTCDay() + 6) % 7;
+  d.setUTCDate(d.getUTCDate() - day + 3);
+  const first = new Date(Date.UTC(d.getUTCFullYear(), 0, 4));
+  return 1 + Math.round(((d.getTime() - first.getTime()) / 86400000 - 3 + ((first.getUTCDay() + 6) % 7)) / 7);
+}

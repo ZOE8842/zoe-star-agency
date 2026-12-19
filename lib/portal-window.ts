@@ -50,6 +50,9 @@ const OPEN_API_PREFIXES = [
   "/api/i18n/set-lang",
   "/api/cron/",
   "/api/sync/",
+  // Push 1.2: persoenlicher Wochenlink. Nur dieser exakte Pfad, Berechtigung = Linkkennung (Migration 0070).
+  // Die Seite /push selbst ist eine oeffentliche Seite ohne Server Actions.
+  "/api/push-link",
 ];
 
 // Registrierung: waehrend der Pause fuer alle geschlossen, auch unangemeldet.

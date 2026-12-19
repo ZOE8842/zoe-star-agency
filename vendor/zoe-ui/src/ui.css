@@ -23,3 +23,6 @@ dialog{position:fixed;inset:0 0 0 auto;margin:0;padding:24px;width:min(100%,440p
 @media(max-width:390px){.brand.logo span{display:none}}
 /* ZOE-Patch P6: veralteter Stand */
 #stale{margin:12px var(--pad) 0;padding:10px 14px;border-radius:12px;background:#ffe8ef;color:#a3122f;font-size:13px;font-weight:bold;line-height:1.5;overflow-wrap:anywhere}#stale:empty{display:none}.stale .live{background:#7b7f90}.stale .pill{background:#eceef3;color:#5b5f70}
+/* Integration 1.4: klickbarer Zaehler "Jetzt LIVE" aus Paket 1.3. Farben und Modus kommen aus theme.css/design-1.1.css (ZOE 1.1). */
+.shell .open-team{display:block;width:100%;text-align:left;color:inherit}
+.shell .open-team small,.shell .open-team strong{display:block}

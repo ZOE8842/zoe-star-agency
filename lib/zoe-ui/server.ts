@@ -161,7 +161,7 @@ function ownInfo(state: SnapState, market: ZoeMarket, now: number): OwnInfo {
     own,
     stale: fresh.stale,
     // veralteter Stand ist keine "jetzt LIVE"-Zahl
-    liveCount: fresh.stale ? null : latest.live_status === "confirmed_empty" ? 0 : latest.live_count,
+    liveCount: fresh.stale || latest.live_status === "unknown" ? null : latest.live_status === "confirmed_empty" ? 0 : latest.live_count,
     summary: {
       asOf: `${formatLocal(latest.scraped_at, TZ)}${fresh.stale ? " · veraltet" : ""}`,
       today: num(cur.diamonds),
@@ -214,6 +214,36 @@ function candRooms(data: LiveData): CandRoom[] {
   }));
 }
 
+// Eigene Lives aus EINEM Markt und EINEM Abruf. Die vollständige Liste
+// darf einen älteren oder gekürzten Überblick ersetzen, nie ergänzen.
+// Keine Vermischung von Agentur- und Scouting-Räumen.
+function teamNow(info: OwnInfo, snapshots: SnapState, team: LiveData["teamBackstage"], market: ZoeMarket, now: number): OwnInfo {
+  const overview = snapshots.kind === "ok" ? snapshots.rows[0] : null;
+  const stamp = overview ? Date.parse(overview.scraped_at) : 0;
+  const latest = team.filter(x => x.market === market && x.scrapedAt !== null)
+    .sort((a,b) => (b.scrapedAt ?? 0) - (a.scrapedAt ?? 0))[0];
+  const at = latest?.scrapedAt;
+  if (!latest || !at || at > now || at < stamp || now - at >= BOARD_ROOM_TTL_MS) return info;
+  if (at === stamp && overview && overview.live_status !== "unknown" &&
+      (overview.live_status === "confirmed_empty" || overview.live_list_complete === true ||
+       (overview.live_count != null && overview.live_count !== latest.liveCount))) return info;
+  const n = latest.liveCount;
+  if (n === null || !Number.isSafeInteger(n) || n < 0 || latest.liveNow.length !== n) return info;
+  const seen = new Set<string>();
+  const live: CandOwn[] = [];
+  for (const e of latest.liveNow) {
+    const handle = normalizeLiveHandle(e.handle);
+    if (!handle || seen.has(handle)) return info;
+    seen.add(handle);
+    live.push({ market, handle, listed: true, diamonds: Number.isFinite(e.diamonds) ? e.diamonds : null });
+  }
+  const history = info.own.filter(p => !seen.has(p.handle)).map(p => ({...p, listed: false, diamonds: null}));
+  const time = formatLocal(new Date(at).toISOString(), TZ);
+  return { ...info, own: [...live, ...history], liveCount: n, stale: false,
+    text: "Jetzt LIVE · Team " + market + " · " + time + " · " + n + " Profile. Tageswerte · " + info.summary.asOf + ".",
+  };
+}
+
 const RECRUITING = new Set(["live", "master", "mine", "off"]);
 
 // ZOE 1.1 · persoenlich ausgeblendete Profile des angemeldeten Nutzers
@@ -255,11 +285,14 @@ export async function zoeQueryData(
     if (!data.connected || data.problem) {
       return { ok: false, message: "LIVE-Daten konnten nicht gelesen werden. Das heißt nicht, dass niemand LIVE ist." };
     }
-  } else if (snaps.kind === "failed" || snaps.kind === "missing") {
-    return { ok: false, message: ownInfo(snaps, req.market, now).text };
   }
 
-  const own = ownInfo(snaps, req.market, now);
+  const base = ownInfo(snaps, req.market, now);
+  const own = (req.view === "today" || req.view === "own") && data.connected && !data.problem
+    ? teamNow(base, snaps, data.teamBackstage, req.market, now) : base;
+  if (!recruiting && own === base && (snaps.kind === "failed" || snaps.kind === "missing")) {
+    return { ok: false, message: base.text };
+  }
   const freeIds = Object.fromEntries(
     MARKETS.map((m) => [
       m,

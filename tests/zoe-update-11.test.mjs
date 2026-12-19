@@ -116,7 +116,8 @@ test('Bundles entsprechen den Quellen', () => {
 
 test('Keine doppelte Leiste: ZoeSwitch nur auf klassischen Adminseiten', () => {
   const src = read('components/zoe-ui/ZoeSwitch.tsx')
-  assert.match(src, /if \(active !== "admin"\) return null;/)
+  // Integration 1.4: zusaetzlich auf der Planung (hat keine eigene ZOE-Navigation)
+  assert.match(src, /if \(active !== "admin" && active !== "planung"\) return null;/)
   // Rueckwege in den ZOE-Oberflaechen
   assert.match(read('components/zoe-ui/ZoeAdmin.tsx'), /href: ZOE_CLASSIC_ADMIN/)
   assert.match(read('components/scout/ScoutPanel.tsx'), /href: ZOE_START/)
@@ -131,7 +132,9 @@ test('Rot heisst "Fuer mich ausblenden", keine globale Deaktivierung aus dem Ras
 
 test('Heute startet auf Tag, fehlende Werte als "–", "Stand fehlt" getrennt von "Niemand live"', () => {
   const ui = read('vendor/zoe-ui/src/ui.js')
-  assert.match(ui, /function go\(v\)\{[^}]*month=false/)
-  assert.ok(ui.includes("'Stand fehlt':'Niemand live'"))
+  assert.match(ui, /function go\(v\)\{[\s\S]*?month=false;order='diamonds'/)
+  // Integration 1.4: Unterscheidung jetzt in ownStatus() aus Paket 1.3
+  assert.ok(ui.includes("if(stale||count==null)return 'LIVE-Stand unklar'"))
+  assert.ok(ui.includes("if(count===0)return 'Gerade niemand live'"))
   assert.equal(read('app/portal/admin/zoe/heute/page.tsx').includes('start="today"') || read('app/portal/admin/zoe/heute/page.tsx').includes("start=\"today\""), true)
 })
