@@ -11,11 +11,14 @@
 import { readFile } from "node:fs/promises";
 import { z } from "zod";
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { HANDLE_RE, addDays, isSlotRow, planKey, pushWeek, type PlanInput, type SlotRow } from "./core";
+import { HANDLE_RE, addDays, isIsoDate, isSlotRow, planKey, pushWeek, roster, type PlanInput, type SlotRow } from "./core";
+
+// Portal-Zeile einzeln prüfen (Codex P2): fehlerhafte Einträge überspringen, Rest bleibt
+const PortalSlots = z.array(z.object({ date: z.string(), time: z.string() }).passthrough()).max(20);
 
 const Market = z.enum(["DE", "FR"]);
 const Snapshot = z.object({
-  today: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+  today: z.string().refine(isIsoDate),
   asOf: z.string().max(200),
   market: Market,
   groups: z.array(z.object({ market: Market, label: z.string().max(80), current: z.boolean(), ids: z.array(z.string().min(1).max(40)) })).max(20),
@@ -62,6 +65,11 @@ export async function readSnapshotFile(): Promise<SnapshotState> {
     if (seen.has(h) && seen.get(h) !== p.id) return { kind: "failed", message: "Doppelter Name im Datenstand. Zuordnung prüfen." };
     seen.set(h, p.id);
   }
+  try {
+    roster(data, "DE");
+  } catch {
+    return { kind: "failed", message: "Datenstand unvollständig. Gruppen und Profile prüfen." };
+  }
   data.plans = Object.fromEntries(Object.entries(data.plans).filter(([, v]) => isSlotRow(v))) as Record<string, SlotRow>;
   return { kind: "ok", data, portalRows: 0, portalNote: "" };
 }
@@ -93,9 +101,11 @@ export async function loadSnapshot(sb: SupabaseClient): Promise<SnapshotState> {
       if (!id) continue;
       const key = planKey("DE", start, id);
       const row: SlotRow = [...(data.plans[key] ?? ["", "", "", "", ""])] as SlotRow;
-      for (const s of (r.requested_slots as { date?: string; time?: string }[] | null) ?? []) {
+      const slots = PortalSlots.safeParse(r.requested_slots ?? []);
+      if (!slots.success) continue;
+      for (const s of slots.data) {
         const i = [0, 1, 2, 3, 4].find((k) => addDays(start, k) === s.date);
-        const t = (s.time ?? "").slice(0, 5);
+        const t = s.time.slice(0, 5);
         if (i !== undefined && !row[i] && /^([01]\d|2[0-3]):[0-5]\d$/.test(t)) row[i] = t;
       }
       data.plans[key] = row;

@@ -139,3 +139,18 @@ test('Zugriff, keine Demo, kein Versand', () => {
   assert.doesNotMatch(read('public/zoe-plan/zoe-plan.js'), /demo-0|mila\.live/)
   assert.match(page, /allowFR: FR_ENABLED/)
 })
+
+test('Codex P2: Konflikt-IDs, Kalenderdatum, Texte nur für die aktuelle Woche', async () => {
+  const c = await core()
+  const dup = {...DATA, people: [...DATA.people, {...DATA.people[0], blocked: true}]}
+  assert.equal(c.checkSave(dup, c.planKey('DE', '2026-12-23', A), ['', '', '', '', '']).ok, false)
+  assert.equal(c.isIsoDate('2026-12-19'), true)
+  assert.equal(c.isIsoDate('2026-02-31'), false)
+  assert.equal(c.isIsoDate('2026-99-99'), false)
+  const ui = simulate()
+  await ui.click('next'); await ui.click('ask')
+  assert.doesNotMatch(ui.modal, /PERSOENLICH/)
+  assert.match(ui.modal, /nur für die aktuelle Planungswoche/)
+  const snap = read('lib/planung/snapshot.ts')
+  assert.match(snap, /PortalSlots\.safeParse/)
+})

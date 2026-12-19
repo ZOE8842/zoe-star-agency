@@ -39,6 +39,13 @@ export const HANDLE_RE = /^[a-zA-Z0-9._]{1,24}$/;
 const TIME_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
 const ISO_RE = /^\d{4}-\d{2}-\d{2}$/;
 
+// echtes Kalenderdatum (Codex P2: 2026-99-99 oder 2026-02-31 abweisen)
+export function isIsoDate(v: unknown): v is string {
+  if (typeof v !== "string" || !ISO_RE.test(v)) return false;
+  const t = Date.parse(v + "T12:00Z");
+  return Number.isFinite(t) && new Date(t).toISOString().slice(0, 10) === v;
+}
+
 export function addDays(date: string, n: number): string {
   return new Date(Date.parse(date + "T12:00Z") + 86400000 * n).toISOString().slice(0, 10);
 }
@@ -58,15 +65,22 @@ export function isSlotRow(v: unknown): v is SlotRow {
 }
 
 // Wer steht in der Liste des Markts: aktuelle Gruppe oder bestätigte Direktliste, aktiv, nicht gesperrt.
+// Gleiche Regeln wie Plan.roster im Bundle (Codex P2): eine ID mit inaktivem, gesperrtem
+// oder abweichendem Eintrag fällt ganz heraus; gleicher Handle mit anderer ID -> Fehler.
 export function roster(data: Pick<PlanInput, "groups" | "people">, market: Market): PlanPerson[] {
   const groups = data.groups.filter((g) => g.market === market && g.current === true);
-  return data.people.filter(
-    (p) =>
-      p.market === market &&
-      p.active === true &&
-      p.blocked !== true &&
-      (p.extra === true || groups.some((g) => g.ids.includes(p.id))),
-  );
+  const map = new Map<string, PlanPerson>(), conflicts = new Set<string>(), names = new Map<string, string>();
+  for (const p of data.people) {
+    if (p.market !== market) continue;
+    if (typeof p.id !== "string" || !p.id.trim() || !HANDLE_RE.test(p.handle)) throw new Error("Profil prüfen");
+    if (p.active !== true || p.blocked === true) conflicts.add(p.id);
+    if (map.has(p.id) && map.get(p.id)!.handle !== p.handle) conflicts.add(p.id);
+    const h = p.handle.toLowerCase();
+    if (names.has(h) && names.get(h) !== p.id) throw new Error("Doppelter Name. Zuordnung prüfen.");
+    names.set(h, p.id);
+    if (p.extra === true || groups.some((g) => g.ids.includes(p.id))) map.set(p.id, p);
+  }
+  return [...map.values()].filter((p) => !conflicts.has(p.id));
 }
 
 export type SaveCheck =
@@ -90,7 +104,13 @@ export function checkSave(data: PlanInput, key: unknown, times: unknown): SaveCh
   if (market !== "DE" && market !== "FR") return { ok: false, reason: "Markt ungültig." };
   if (market === "FR" && !FR_ENABLED) return { ok: false, reason: "FR ist für Pushes gesperrt (nicht Elite)." };
   if (!ISO_RE.test(start) || start !== pushWeek(data.today)) return { ok: false, reason: "Woche nicht freigegeben." };
-  if (!roster(data, market).some((p) => p.id === id)) return { ok: false, reason: "Person nicht in der aktuellen Liste." };
+  let list: PlanPerson[];
+  try {
+    list = roster(data, market);
+  } catch {
+    return { ok: false, reason: "Datenstand unvollständig. Gruppen und Profile prüfen." };
+  }
+  if (!list.some((p) => p.id === id)) return { ok: false, reason: "Person nicht in der aktuellen Liste." };
   if (!isSlotRow(times)) return { ok: false, reason: "Zeit prüfen (leer oder HH:mm, fünf Tage)." };
   return { ok: true, market, start, id, times };
 }

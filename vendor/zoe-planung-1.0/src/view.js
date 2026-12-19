@@ -75,6 +75,8 @@ function mount(el,data){
    const names=rows.filter(c=>!filter||!done(c));
    const until=short(add(start,-3));
    const tx=data.texts&&data.texts[market]||{};
+   /* ZOE-Patch P3b: Textvorlagen gelten nur für die Woche, für die sie erzeugt wurden (Codex P2) */
+   if(tx.personal&&start!==week(data.today))return show('Push-Zeiten abfragen','<p>Textvorlagen gibt es nur für die aktuelle Planungswoche '+short(week(data.today))+' – '+date(add(week(data.today),4))+'.</p>');
    if(tx.personal){
      const gs=data.groups.filter(g=>g.market===market&&g.current===true);
      const txt=filter?(tx.followUp||tx.personal):tx.personal;
