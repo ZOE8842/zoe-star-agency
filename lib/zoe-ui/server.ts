@@ -214,24 +214,35 @@ function candRooms(data: LiveData): CandRoom[] {
   }));
 }
 
-const RECRUITING = new Set(["live", "master", "mine", "off"]);
+const RECRUITING = new Set(["live", "master", "mine", "off", "hidden"]);
 
 // ZOE 1.1 · persoenlich ausgeblendete Profile des angemeldeten Nutzers
 // (Tabelle live_personal_hides, Migrationsentwurf 0071, noch NICHT eingespielt).
 // Fehlt die Tabelle, gibt es keine persoenlichen Ausblendungen: ready=false.
-export type HideState = { ready: boolean; ids: Set<string> };
+export type HideState = {
+  ready: boolean;
+  ids: Set<string>;
+  info: Map<string, { handle: string; market: ZoeMarket }>;
+};
 
 export async function loadHides(sb: SupabaseClient, viewer: string): Promise<HideState> {
+  const none: HideState = { ready: false, ids: new Set(), info: new Map() };
   try {
     const { data, error } = await sb
       .from("live_personal_hides")
-      .select("creator_id")
+      .select("creator_id,market,handle")
       .eq("user_id", viewer)
       .limit(10_000);
-    if (error) return { ready: false, ids: new Set() };
-    return { ready: true, ids: new Set(((data ?? []) as { creator_id: string }[]).map((r) => r.creator_id)) };
+    if (error) return none;
+    const rows = (data ?? []) as { creator_id: string; market: ZoeMarket; handle: string | null }[];
+    return {
+      ready: true,
+      ids: new Set(rows.map((r) => r.creator_id)),
+      // Handle nur zur Anzeige in "Fuer mich ausgeblendet"
+      info: new Map(rows.map((r) => [r.creator_id, { handle: r.handle || r.creator_id.slice(0, 12), market: r.market }])),
+    };
   } catch {
-    return { ready: false, ids: new Set() };
+    return none;
   }
 }
 
@@ -292,6 +303,7 @@ export async function zoeQueryData(
     })),
     viewer,
     hidden: hides.ids,
+    hiddenInfo: hides.info,
     watch,
     own: own.own,
     ownStale: { DE: req.market === "DE" ? own.stale : true, FR: req.market === "FR" ? own.stale : true },
