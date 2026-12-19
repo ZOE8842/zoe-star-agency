@@ -1,0 +1,105 @@
+// /portal/admin/akademie · ZOE Akademie 1.4 (Agent 07, lokaler Einbau 20.12.2026).
+//
+// Zugriff: requireAdmin() (Sitzung, Rolle, Portalpause) UND portal_is_allowed_admin().
+// Daten nur lesend aus dem Akademie-Datenstand (lib/akademie/snapshot.ts). Anzeige der
+// Lektionen über die Codex-Komponente Akademie (components/planung/Akademie.tsx).
+// Z-Fold: ausschließlich Simulation. Es gibt keinen Knopf und keinen Endpunkt, der
+// etwas an ein Gerät oder an Creator schickt. Versand macht Nesip selbst.
+
+import type { Metadata } from "next";
+import { requireAdmin } from "@/lib/supabase/auth-helpers";
+import { hasLiveAccess } from "@/lib/live/data";
+import { academyPreview } from "@/lib/planung/akademie";
+import { Akademie } from "@/components/planung/Akademie";
+import { loadAkademie } from "@/lib/akademie/snapshot";
+import { buildFoldOrder, FOLD_MODE, type FoldOrder } from "@/lib/akademie/fold";
+import { berlinDate } from "@/lib/push/time";
+import styles from "@/components/planung/Akademie.module.css";
+
+export const dynamic = "force-dynamic";
+export const metadata: Metadata = { title: "ZOE · Akademie", robots: { index: false, follow: false } };
+
+const when = (iso: string | null) =>
+  iso ? new Date(iso).toLocaleString("de-DE", { timeZone: "Europe/Berlin", dateStyle: "short", timeStyle: "short" }) : "–";
+const day = (d: string) => d.slice(8, 10) + "." + d.slice(5, 7) + ".";
+
+function FoldBlock({ order, label }: { order: FoldOrder; label: string }) {
+  return (
+    <article data-market={order.market}>
+      <h3>{label}</h3>
+      <p>
+        <strong>{order.jobs.length} heute fällig</strong> · {order.later.length} später · {order.held} zurückgestellt
+        {order.skipped ? ` · ${order.skipped} schon geplant` : ""}
+      </p>
+      {order.jobs.length > 0 && (
+        <details>
+          <summary>Auftrag ansehen (Simulation)</summary>
+          <ul>
+            {order.jobs.map((j) => (
+              <li key={j.key}>@{j.handle} · {j.title}</li>
+            ))}
+          </ul>
+        </details>
+      )}
+      {order.later.length > 0 && (
+        <details>
+          <summary>Später fällig</summary>
+          <ul>
+            {order.later.map((j) => (
+              <li key={j.key}>{day(j.dueOn)} · @{j.handle} · {j.title}</li>
+            ))}
+          </ul>
+        </details>
+      )}
+    </article>
+  );
+}
+
+export default async function AkademiePage() {
+  const { supabase } = await requireAdmin();
+  if (!(await hasLiveAccess(supabase))) {
+    return <main style={{ padding: 24, fontFamily: "system-ui, sans-serif" }}>Kein Zugriff. Dieses Konto ist nicht als Admin freigegeben.</main>;
+  }
+  const state = await loadAkademie();
+  if (state.kind !== "ok") {
+    if (state.kind === "failed") console.info("[akademie]", state.message);
+    return (
+      <main className={styles.panel}>
+        <h2>Akademie</h2>
+        <p>{state.kind === "not_connected" ? "Schulungsliste noch nicht verbunden." : state.message}</p>
+        <small>Keine Lektionen und keine Aufträge, solange der Datenstand fehlt.</small>
+      </main>
+    );
+  }
+  const { data, facts, meta } = state;
+  const today = berlinDate(new Date());
+  const orders = (["DE", "FR"] as const).flatMap((m) => {
+    const pv = academyPreview(data, m);
+    return pv.ok ? [{ m, order: buildFoldOrder(pv.batches, facts, m, today) }] : [];
+  });
+
+  return (
+    <main>
+      <Akademie snapshot={data} />
+      <section className={styles.panel} aria-label="Z-Fold-Auftrag">
+        <h2>Z-Fold-Auftrag</h2>
+        <small>
+          Modus {FOLD_MODE === "simulation" ? "Simulation" : "–"} · Z Folds gesperrt · kein Versand · Gruppen {when(meta.rosterAt)} · Versandliste {when(meta.listAt)}
+        </small>
+        <p>
+          {meta.blocked} gesperrt · {meta.unresolved} Gruppenname ohne Zuordnung · {meta.unknownHistory} Verlauf unklar · {meta.renamed} umbenannt
+          {meta.multiMarket ? ` · ${meta.multiMarket} in DE und FR` : ""}
+        </p>
+        {meta.stale ? (
+          <p><strong>Gruppenabgleich älter als 48 Stunden oder unvollständig.</strong> Vor einem Auftrag die Gruppen neu lesen.</p>
+        ) : (
+          <div className={styles.grid}>
+            {orders.map(({ m, order }) => (
+              <FoldBlock key={m} order={order} label={m === "DE" ? "Deutschland" : "Frankreich"} />
+            ))}
+          </div>
+        )}
+      </section>
+    </main>
+  );
+}
