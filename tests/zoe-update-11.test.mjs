@@ -29,8 +29,10 @@ async function brandTs() {
 
 test('brandFor: DE Gold, FR Blau-Weiss-Rot, sonst Fehler (nie fremde Marke)', async () => {
   const b = await brandTs()
-  assert.deepEqual(b.brandFor('DE'), {src: '/brand/zoe-de.webp', alt: 'ZOE Star Agency'})
-  assert.deepEqual(b.brandFor('FR'), {src: '/brand/zoe-fr.webp', alt: 'ZOE Star France'})
+  // ZOE 1.5: Motiv ohne schwarzen Aussenrahmen, Stern direkt hinter ZOE; Originale bleiben als ORIGINAL_SRC
+  assert.deepEqual(b.brandFor('DE'), {src: '/brand/zoe-de-motiv.webp', alt: 'ZOE★ Star Agency'})
+  assert.deepEqual(b.brandFor('FR'), {src: '/brand/zoe-fr-motiv.webp', alt: 'ZOE★ Star France'})
+  assert.deepEqual({...b.ORIGINAL_SRC}, {DE: '/brand/zoe-de.webp', FR: '/brand/zoe-fr.webp'})
   assert.throws(() => b.brandFor('IT'))
   assert.throws(() => b.brandFor('__proto__'))
   assert.equal(b.COLOR_KEY, 'zoe.color.v1')
@@ -66,7 +68,7 @@ function fakeShell() {
 
 test('brand.js: logo(market) nur Originalbild 60x60, Modus vor dem ersten Zeichnen, Land und Modus getrennt', () => {
   const {api, store} = brandJs('black')
-  assert.equal(api.logo('FR'), '<img class="zoe-brand" width="60" height="60" src="/brand/zoe-fr.webp" alt="ZOE Star France" fetchpriority="high">')
+  assert.equal(api.logo('FR'), '<img class="zoe-brand" width="60" height="60" src="/brand/zoe-fr-motiv.webp" alt="ZOE★ Star France" fetchpriority="high">')
   assert.throws(() => api.logo('XX'))
   const shell = fakeShell()
   const ctl = api.bindBrand(shell, 'DE')
@@ -75,7 +77,7 @@ test('brand.js: logo(market) nur Originalbild 60x60, Modus vor dem ersten Zeichn
   ctl.update('FR')
   assert.equal(shell.dataset.zoeMarket, 'FR')
   assert.equal(shell.dataset.zoeTheme, 'black') // Landwechsel laesst Modus stehen
-  assert.equal(shell.img.attrs.src, '/brand/zoe-fr.webp')
+  assert.equal(shell.img.attrs.src, '/brand/zoe-fr-motiv.webp')
   // Schalter data-zoe-mode="white"
   shell.listeners.click({target: {closest: () => shell.btns[0]}})
   assert.equal(shell.dataset.zoeTheme, 'white')
@@ -92,7 +94,9 @@ test('Bundles: kein generierter Stern/Schriftzug, kein altes Logo, theme.css nac
     assert.ok(!js.includes('M13 0 16.8 8.6'), p + ': Stern')
     assert.ok(!js.includes('STAR AGENCY</small>'), p + ': alte Wortmarke')
     assert.ok(!js.includes('/app-icons/icon-192.png'), p + ': altes Logo')
-    assert.ok(js.includes("'/brand/zoe-de.webp'") && js.includes("'/brand/zoe-fr.webp'"), p)
+    assert.ok(js.includes("'/brand/zoe-de-motiv.webp'") && js.includes("'/brand/zoe-fr-motiv.webp'"), p)
+    // ZOE 1.5: Flaggen-Umschalter mit zugaenglichen Laendernamen
+    assert.ok(js.includes(`aria-label="'+zoeFlags[m].name`) && js.includes("name:'Deutschland'") && js.includes("name:'Frankreich'"), p)
     assert.ok(js.includes('data-zoe-mode="white"') && js.includes('data-zoe-mode="black"'), p)
     const ui = read(src)
     assert.ok(ui.includes('const brandCtl=bindBrand(shell,market)'), src)

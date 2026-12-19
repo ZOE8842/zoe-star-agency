@@ -4,13 +4,16 @@
 // DE = /brand/zoe-de.webp (Gold), FR = /brand/zoe-fr.webp (Blau-Weiss-Rot).
 // Beide Dateien liegen bytegleich zum ZIP unter public/brand/.
 // Keine Imports, damit Tests die Datei ohne Build laden koennen.
+// Originale (bytegleich, z. B. fuer App-Icons): ORIGINAL_SRC.
 
 export type BrandMarket = "DE" | "FR";
 export type BrandMode = "white" | "black";
 
 const MAP: Readonly<Record<BrandMarket, { src: string; alt: string }>> = Object.freeze({
-  DE: { src: "/brand/zoe-de.webp", alt: "ZOE Star Agency" },
-  FR: { src: "/brand/zoe-fr.webp", alt: "ZOE Star France" },
+  // ZOE 1.5: Motiv ohne schwarzen Aussenrahmen, Name mit Stern direkt hinter ZOE.
+  // Abgeleitet aus den bytegleichen Originalen zoe-de.webp / zoe-fr.webp (Motiv pixelgleich).
+  DE: { src: "/brand/zoe-de-motiv.webp", alt: "ZOE★ Star Agency" },
+  FR: { src: "/brand/zoe-fr-motiv.webp", alt: "ZOE★ Star France" },
 });
 
 // Wirft bei unbekanntem Markt: nie eine fremde oder Ersatzmarke anzeigen.
@@ -55,3 +58,9 @@ export function readRegion(storage: Pick<Storage, "getItem"> | null): BrandMarke
     return "DE";
   }
 }
+
+// Originalbilder aus Update 1.1 (bytegleich). Die Anzeige nutzt die Motive ohne Rahmen.
+export const ORIGINAL_SRC: Readonly<Record<BrandMarket, string>> = Object.freeze({
+  DE: "/brand/zoe-de.webp",
+  FR: "/brand/zoe-fr.webp",
+});
