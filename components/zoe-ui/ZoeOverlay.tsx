@@ -27,7 +27,15 @@ export type ZoeAdapter = {
   saveSlots?(id: string, slots: string[]): Promise<void>;
 };
 
-type MountOptions = { start: ZoeView; market: ZoeMarket; logo?: string };
+// ZOE 1.1: Marke kommt im Bundle aus brand.js (logo(market)), kein logo-Pfad mehr.
+// links = Rueckwege (klassischer Admin, Scout), onMarket = Land speichern.
+export type ZoeLink = { href: string; label: string; sub?: string; icon?: string };
+type MountOptions = {
+  start: ZoeView;
+  market: ZoeMarket;
+  links?: ZoeLink[];
+  onMarket?: (market: ZoeMarket) => void;
+};
 type UI = { mount: (node: HTMLElement, adapter: ZoeAdapter, opts: MountOptions) => { destroy: () => void } };
 
 // GELB 1: zoe.js und scout-1.1.js setzen beide window.ZoeUI. Beim Wechsel
@@ -40,12 +48,14 @@ export function ZoeOverlay({
   adapter,
   start = "live",
   market = "DE",
-  logo,
+  links,
+  onMarket,
 }: {
   adapter: ZoeAdapter;
   start?: ZoeView;
   market?: ZoeMarket;
-  logo?: string;
+  links?: ZoeLink[];
+  onMarket?: (market: ZoeMarket) => void;
 }) {
   const element = useRef<HTMLDivElement>(null);
   const [status, setStatus] = useState<"loading" | "ready" | "error">("loading");
@@ -55,9 +65,9 @@ export function ZoeOverlay({
     const ui = ownUI;
     // ohne eigenes Bundle lieber Fehlertext als die falsche Oberflaeche
     if (!ui) return setStatus("error");
-    const instance = ui.mount(element.current, adapter, { start, market, logo });
+    const instance = ui.mount(element.current, adapter, { start, market, links, onMarket });
     return () => instance.destroy();
-  }, [status, adapter, start, market, logo]);
+  }, [status, adapter, start, market, links, onMarket]);
 
   return (
     <>

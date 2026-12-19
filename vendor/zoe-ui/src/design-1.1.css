@@ -1,0 +1,105 @@
+/* ZOE 1.1 · Design-Anpassung (Aura, 19.12.2026), geladen NACH ui.css und VOR theme.css.
+   Alle Farben laufen über die Variablen aus theme.css (data-zoe-market / data-zoe-theme
+   am .shell). Alte feste Werte (Lila, Weiß) werden hier überschrieben.
+   Maße laut Übergabe: 14 px Außenabstand, 10 px Lücke, Karten 14–18 px Radius,
+   Bedienflächen mindestens 44 px, DM Sans. */
+:host{font-family:DM,"DM Sans",system-ui,sans-serif}
+.shell{--lav:var(--tint);--dim:var(--sub);--bd:var(--line);background:var(--bg);color:var(--ink)}
+aside,header,nav,dialog,.foot{background:var(--surface);border-color:var(--line)}
+aside>small{color:var(--sub)}
+.navitem{color:var(--sub)}.navitem.on,nav .on{background:var(--tint);color:var(--accent)}
+nav .on{background:transparent}
+.num{background:color-mix(in srgb,var(--ink) 8%,transparent)}.on .num{background:color-mix(in srgb,var(--accent) 18%,transparent)}
+.account{border-color:var(--line)}
+.crumb strong{color:var(--ink)}
+.market,.switch{background:var(--bg);border:1px solid var(--line)}
+.market button,.switch button{color:var(--sub);min-height:40px}
+.market .on,.switch .on{background:var(--tint);color:var(--accent);box-shadow:none}
+.tools .switch{background:var(--bg)}
+.filter,.search,.sort,.square{background:var(--surface);border-color:var(--line);color:var(--sub);min-height:44px}
+.search input{color:var(--ink)}
+.filter svg{color:var(--detail)}.filter b{background:var(--tint);color:var(--accent)}.filter.chosen{background:var(--tint);border-color:var(--accent)}
+.grid article,.rows,.kpis,.empty{background:var(--surface);border-color:var(--line);box-shadow:none}
+.rows>:not(:last-child),.history,.slot,.line:not(:last-child){border-color:var(--line)}
+.pill{background:color-mix(in srgb,var(--hot) 14%,var(--surface));color:var(--hot)}
+.no{background:color-mix(in srgb,var(--hot) 12%,var(--surface));color:var(--hot)}
+.yes{background:color-mix(in srgb,var(--positive) 14%,var(--surface));color:var(--positive)}
+.green{color:var(--positive)}
+.info,.blocked{color:var(--sub)}
+.decisions button,.restore{min-height:44px}
+.restore{color:var(--accent);background:var(--tint)}
+.primary{background:var(--fill);color:var(--onfill)}
+.link,.line>svg:first-child,a{color:var(--accent)}
+a{text-decoration:none}a.navitem{color:var(--sub)}a.line{text-decoration:none}
+.line{color:var(--ink)}.line small{color:var(--sub)}
+.highlight{background:var(--tint);color:var(--ink)}
+.stats{background:var(--bg)}
+.slot input,textarea{background:var(--bg);border-color:var(--line);color:var(--ink)}
+.avatar{background:var(--tint)}
+.tabs{border-color:var(--line)}
+#notice{background:var(--tint);color:var(--ink)}
+#stale{background:color-mix(in srgb,var(--hot) 14%,var(--surface));color:var(--hot)}
+.stale .pill{background:var(--bg);color:var(--sub)}
+@media(hover:hover){.navitem:not(.on):hover,.line:hover,.info:hover,.bell:hover,.square:hover{background:color-mix(in srgb,var(--ink) 6%,transparent)}.no:hover{background:color-mix(in srgb,var(--hot) 22%,var(--surface))}.yes:hover{background:color-mix(in srgb,var(--positive) 24%,var(--surface))}}
+
+/* Marke: eine Stelle, Originalbild 60 × 60 (theme.css), Name daneben */
+.brand.zoe{flex-direction:row;align-items:center;gap:10px;margin:0 6px 28px;min-width:0}
+.brand.zoe span{display:flex;flex-direction:column;min-width:0}
+.brand.zoe strong{font-size:17px;line-height:1.2;letter-spacing:-.01em;color:var(--ink);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.brand.zoe small{font-size:13px;font-weight:400;letter-spacing:0;color:var(--sub);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.zoe-brand{border-radius:6px}
+.zoe-brand[data-failed]{visibility:hidden}
+aside .brand.zoe strong{white-space:normal}
+
+/* Kopfzeile: Markenstreifen DE Gold, FR Blau-Weiß-Rot */
+header{position:relative;border-bottom:0}
+header::after{content:"";position:absolute;left:0;right:0;bottom:0;height:3px;background:var(--fill)}
+[data-zoe-market="FR"] header::after{background:linear-gradient(90deg,var(--fill) 0 33.4%,#fff 33.4% 66.6%,var(--detail) 66.6%)}
+.bell{width:44px;height:44px}
+.dot:after{border-color:var(--surface)}
+
+/* Darstellung unter Mehr */
+.modes{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:10px}
+.modes button{min-height:44px;border-radius:12px;border:1px solid var(--line);background:var(--surface);font-weight:bold;color:var(--ink)}
+.modes button[aria-pressed="true"]{background:var(--fill);color:var(--onfill);border-color:var(--fill)}
+
+/* Heute: Tageszahlen + Fokus links, Jetzt live rechts */
+.day{display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,1fr);gap:22px;margin-top:20px;align-items:start}
+.daycol{min-width:0}
+.daycol>.section:first-child{margin-top:0}
+.hero{background:linear-gradient(135deg,var(--fill),color-mix(in srgb,var(--fill) 76%,#000));color:var(--onfill);border-radius:18px;padding:22px}
+.hero span:last-child{color:inherit;opacity:.86}
+.hero strong{font-size:44px}
+.kpis{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));text-align:center;margin-top:12px;padding:16px 8px;gap:4px;border-radius:16px}
+.kpis small{color:var(--sub)}.kpis strong{font-size:22px}
+
+/* Raster: 3–6 Spalten je nach Breite */
+@media(min-width:2000px){.grid{grid-template-columns:repeat(6,minmax(0,1fr))}}
+.grid article{border-radius:16px}
+
+/* Mobil: eine kompakte Leiste oben, fünf Ziele unten */
+@media(max-width:995px){
+ header{height:auto;min-height:76px;padding:8px 14px;gap:10px}
+ header .brand.zoe{display:flex;margin:0;flex:1;min-width:0}
+ nav{background:var(--surface);border-color:var(--line)}
+ nav button{color:var(--sub);min-height:55px}
+ nav .on{color:var(--accent);background:transparent}
+ .right{gap:8px;flex:none}
+ .market button{padding:0 10px;height:44px}
+ #notice,#stale{margin:10px 14px 0}
+}
+@media(max-width:995px) and (min-width:741px){.day{grid-template-columns:1fr 1fr}}
+@media(max-width:740px){
+ :host{--pad:14px}
+ .grid{gap:10px}
+ .day{grid-template-columns:1fr;gap:0;margin-top:14px}
+ .kpis{padding:12px 6px}.kpis strong{font-size:17px}
+ .hero{padding:17px}.hero strong{font-size:36px}
+ .decisions:not(.wide) button{min-height:44px}
+}
+@media(max-width:390px){
+ .brand.zoe small{display:none}
+ .brand.zoe strong{font-size:15px}
+ .market button{padding:0 8px}
+ .right{gap:4px}
+}

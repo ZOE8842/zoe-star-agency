@@ -8,7 +8,18 @@
 
 import { useMemo } from "react";
 import { makeClient } from "@/lib/scout/client.mjs";
-import { ZoeOverlay, type ZoeAdapter } from "./ZoeOverlay";
+import { regionCookie } from "@/lib/zoe-ui/brand";
+import { ZOE_CLASSIC_ADMIN, ZOE_START } from "@/lib/zoe-ui/entry";
+import { ZoeOverlay, type ScoutLink, type ZoeAdapter } from "./ZoeOverlay";
+
+// ZOE 1.1: Rueckwege in Seitenleiste und unter "Mehr" (keine zweite Leiste)
+const LINKS: ScoutLink[] = [
+  { href: ZOE_START, label: "ZOE Heute", sub: "Tageszahlen und LIVE-Scouting", icon: "LayoutDashboard" },
+  { href: ZOE_CLASSIC_ADMIN, label: "Klassischer Admin", sub: "Bisherige Übersicht", icon: "ChevronLeft" },
+];
+function rememberMarket(m: "DE" | "FR") {
+  document.cookie = regionCookie(m, window.location.protocol === "https:");
+}
 
 export function ScoutPanel({
   queryAction,
@@ -20,5 +31,5 @@ export function ScoutPanel({
   market?: "DE" | "FR";
 }) {
   const adapter = useMemo(() => makeClient(queryAction, decisionAction), [queryAction, decisionAction]);
-  return <ZoeOverlay adapter={adapter} start="live" market={market} />;
+  return <ZoeOverlay adapter={adapter} start="live" market={market} links={LINKS} onMarket={rememberMarket} />;
 }

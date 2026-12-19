@@ -1,0 +1,137 @@
+// ZOE 1.1 · Marke, Darstellung, eine Leiste (19.12.2026, Aura)
+// Aufruf aus dem Projektstamm: node --test tests/zoe-update-11.test.mjs
+// Kein Netz, keine Datenbank.
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import {readFileSync} from 'node:fs'
+import {createHash} from 'node:crypto'
+import vm from 'node:vm'
+
+const read = (p) => readFileSync(new URL('../' + p, import.meta.url), 'utf8')
+const bytes = (p) => readFileSync(new URL('../' + p, import.meta.url))
+const sha = (b) => createHash('sha256').update(b).digest('hex').toUpperCase()
+
+// SHA-256 der Originale aus ZOE-Update-1.1.zip (brand/zoe-de.webp, brand/zoe-fr.webp)
+const ORIGINAL = {
+  'public/brand/zoe-de.webp': '41EC9808C599D67A21C108B2B0903B1F02E2D144CDAE393E8D230F1ADF487733',
+  'public/brand/zoe-fr.webp': 'D03B5241ABAB25164927C762DDF4A455335A6D391538596B5C743F208EAA293A',
+}
+
+test('Originallogos bytegleich zum Uebergabe-ZIP', () => {
+  for (const [p, h] of Object.entries(ORIGINAL)) assert.equal(sha(bytes(p)), h, p)
+})
+
+async function brandTs() {
+  const {stripTypeScriptTypes} = await import('node:module')
+  const js = stripTypeScriptTypes(read('lib/zoe-ui/brand.ts'))
+  return import('data:text/javascript;base64,' + Buffer.from(js).toString('base64'))
+}
+
+test('brandFor: DE Gold, FR Blau-Weiss-Rot, sonst Fehler (nie fremde Marke)', async () => {
+  const b = await brandTs()
+  assert.deepEqual(b.brandFor('DE'), {src: '/brand/zoe-de.webp', alt: 'ZOE Star Agency'})
+  assert.deepEqual(b.brandFor('FR'), {src: '/brand/zoe-fr.webp', alt: 'ZOE Star France'})
+  assert.throws(() => b.brandFor('IT'))
+  assert.throws(() => b.brandFor('__proto__'))
+  assert.equal(b.COLOR_KEY, 'zoe.color.v1')
+  assert.equal(b.parseMode('black'), 'black')
+  assert.equal(b.parseMode('lila'), 'white')
+  assert.match(b.regionCookie('FR', true), /^zoe_admin_region=FR; path=\/portal\/admin;.*secure$/)
+})
+
+// brand.js (Bundle-Teil) in einer VM mit kleinem DOM-Ersatz pruefen
+function brandJs(stored) {
+  const store = new Map(stored ? [['zoe.color.v1', stored]] : [])
+  const ctx = {
+    localStorage: {getItem: (k) => store.get(k) ?? null, setItem: (k, v) => store.set(k, String(v))},
+    console: {error() {}},
+  }
+  vm.createContext(ctx)
+  vm.runInContext(read('vendor/zoe-ui/src/brand.js') + ';this.api={brandFor,logo,readTheme,applyBrand,bindBrand}', ctx)
+  return {api: ctx.api, store}
+}
+function fakeShell() {
+  const img = {alt: '', attrs: {src: '/brand/zoe-de.webp'}, getAttribute(k) { return this.attrs[k] }, setAttribute(k, v) { this.attrs[k] = v }, removeAttribute(k) { delete this.attrs[k] }}
+  const btns = ['white', 'black'].map((m) => ({dataset: {zoeMode: m}, attrs: {}, setAttribute(k, v) { this.attrs[k] = v }}))
+  const listeners = {}
+  return {
+    img, btns, dataset: {},
+    querySelectorAll: (s) => (s === 'img.zoe-brand' ? [img] : s === '[data-zoe-mode]' ? btns : []),
+    addEventListener: (n, f) => { listeners[n] = f },
+    removeEventListener: (n) => { delete listeners[n] },
+    contains: () => true,
+    listeners,
+  }
+}
+
+test('brand.js: logo(market) nur Originalbild 60x60, Modus vor dem ersten Zeichnen, Land und Modus getrennt', () => {
+  const {api, store} = brandJs('black')
+  assert.equal(api.logo('FR'), '<img class="zoe-brand" width="60" height="60" src="/brand/zoe-fr.webp" alt="ZOE Star France" fetchpriority="high">')
+  assert.throws(() => api.logo('XX'))
+  const shell = fakeShell()
+  const ctl = api.bindBrand(shell, 'DE')
+  assert.equal(shell.dataset.zoeTheme, 'black') // aus zoe.color.v1
+  assert.equal(shell.dataset.zoeMarket, 'DE')
+  ctl.update('FR')
+  assert.equal(shell.dataset.zoeMarket, 'FR')
+  assert.equal(shell.dataset.zoeTheme, 'black') // Landwechsel laesst Modus stehen
+  assert.equal(shell.img.attrs.src, '/brand/zoe-fr.webp')
+  // Schalter data-zoe-mode="white"
+  shell.listeners.click({target: {closest: () => shell.btns[0]}})
+  assert.equal(shell.dataset.zoeTheme, 'white')
+  assert.equal(store.get('zoe.color.v1'), 'white')
+  assert.equal(shell.btns[0].attrs['aria-pressed'], 'true')
+  assert.equal(shell.dataset.zoeMarket, 'FR')
+  ctl.dispose()
+  assert.equal(shell.listeners.click, undefined)
+})
+
+test('Bundles: kein generierter Stern/Schriftzug, kein altes Logo, theme.css nach dem bisherigen CSS', () => {
+  for (const [p, src] of [['public/zoe-ui/zoe.js', 'vendor/zoe-ui/src/ui.js'], ['public/zoe-ui/scout-1.1.js', 'vendor/scout-1.1/src/ui.js']]) {
+    const js = read(p)
+    assert.ok(!js.includes('M13 0 16.8 8.6'), p + ': Stern')
+    assert.ok(!js.includes('STAR AGENCY</small>'), p + ': alte Wortmarke')
+    assert.ok(!js.includes('/app-icons/icon-192.png'), p + ': altes Logo')
+    assert.ok(js.includes("'/brand/zoe-de.webp'") && js.includes("'/brand/zoe-fr.webp'"), p)
+    assert.ok(js.includes('data-zoe-mode="white"') && js.includes('data-zoe-mode="black"'), p)
+    const ui = read(src)
+    assert.ok(ui.includes('const brandCtl=bindBrand(shell,market)'), src)
+    assert.ok(ui.includes('brandCtl.update(market)') && ui.includes('brandCtl.dispose()'), src)
+    // Stylesheet-Reihenfolge: ui.css -> design-1.1.css -> theme.css
+    const styles = JSON.parse(js.match(/const styles=("(?:[^"\\]|\\.)*");/)[1])
+    const a = styles.indexOf('ZOE 1.1 · Design-Anpassung'), b = styles.indexOf('[data-zoe-theme="black"]{--bg')
+    assert.ok(a > 0 && b > a, p + ': Reihenfolge')
+  }
+})
+
+test('Bundles entsprechen den Quellen', () => {
+  const z = (f) => read('vendor/zoe-ui/src/' + f)
+  const s = (f) => read('vendor/scout-1.1/src/' + f)
+  const css = (u) => u + '\n' + z('design-1.1.css') + '\n' + z('theme.css')
+  const zoe = '(()=>{\n"use strict";\n' + z('icons.js') + z('brand.js') + 'const styles=' + JSON.stringify(css(z('ui.css'))) + ';\n' + z('ui.js') + '\n})();\n'
+  const scout = '(()=>{\n"use strict";\n' + s('icons.js') + z('brand.js') + 'const styles=' + JSON.stringify(css(s('ui.css'))) + ';\n' + s('ui.js') + '\n})();\n'
+  assert.equal(read('public/zoe-ui/zoe.js'), zoe)
+  assert.equal(read('public/zoe-ui/scout-1.1.js'), scout)
+})
+
+test('Keine doppelte Leiste: ZoeSwitch nur auf klassischen Adminseiten', () => {
+  const src = read('components/zoe-ui/ZoeSwitch.tsx')
+  assert.match(src, /if \(active !== "admin"\) return null;/)
+  // Rueckwege in den ZOE-Oberflaechen
+  assert.match(read('components/zoe-ui/ZoeAdmin.tsx'), /href: ZOE_CLASSIC_ADMIN/)
+  assert.match(read('components/scout/ScoutPanel.tsx'), /href: ZOE_START/)
+})
+
+test('Rot heisst "Fuer mich ausblenden", keine globale Deaktivierung aus dem Raster', () => {
+  const ui = read('vendor/zoe-ui/src/ui.js')
+  assert.ok(ui.includes('für mich ausblenden'))
+  assert.ok(!ui.includes('Aus Masterliste deaktivieren'))
+  assert.ok(ui.includes("p.status==='taken'"))
+})
+
+test('Heute startet auf Tag, fehlende Werte als "–", "Stand fehlt" getrennt von "Niemand live"', () => {
+  const ui = read('vendor/zoe-ui/src/ui.js')
+  assert.match(ui, /function go\(v\)\{[^}]*month=false/)
+  assert.ok(ui.includes("'Stand fehlt':'Niemand live'"))
+  assert.equal(read('app/portal/admin/zoe/heute/page.tsx').includes('start="today"') || read('app/portal/admin/zoe/heute/page.tsx').includes("start=\"today\""), true)
+})

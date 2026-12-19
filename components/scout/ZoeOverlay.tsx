@@ -23,8 +23,12 @@ import type { ScoutMarket, ScoutView, ZoeAdapter } from "@/lib/scout/types";
 
 export type { Request, Response, ZoeAdapter } from "@/lib/scout/types";
 
+// ZOE 1.1: links = Rueckwege (ersetzt die zweite Leiste), onMarket = Land speichern.
+// Einzige Browser-Ablage ist der Darstellungsmodus zoe.color.v1 (Vorgabe brand.mjs).
+export type ScoutLink = { href: string; label: string; sub?: string; icon?: string };
+type MountOpts = { start: ScoutView; market: ScoutMarket; links?: ScoutLink[]; onMarket?: (m: ScoutMarket) => void };
 type UI = {
-  mount: (node: HTMLElement, adapter: ZoeAdapter, opts: { start: ScoutView; market: ScoutMarket }) => { destroy: () => void };
+  mount: (node: HTMLElement, adapter: ZoeAdapter, opts: MountOpts) => { destroy: () => void };
 };
 
 // GELB 1: zoe.js (UI 1.0) und scout-1.1.js setzen beide window.ZoeUI. Beim
@@ -37,10 +41,14 @@ export function ZoeOverlay({
   adapter,
   start = "live",
   market = "DE",
+  links,
+  onMarket,
 }: {
   adapter: ZoeAdapter;
   start?: ScoutView;
   market?: ScoutMarket;
+  links?: ScoutLink[];
+  onMarket?: (m: ScoutMarket) => void;
 }) {
   const element = useRef<HTMLDivElement>(null);
   const [status, setStatus] = useState<"loading" | "ready" | "error">("loading");
@@ -50,9 +58,9 @@ export function ZoeOverlay({
     const ui = ownUI;
     // ohne eigenes Bundle lieber Fehlertext als die falsche Oberflaeche
     if (!ui) return setStatus("error");
-    const instance = ui.mount(element.current, adapter, { start, market });
+    const instance = ui.mount(element.current, adapter, { start, market, links, onMarket });
     return () => instance.destroy();
-  }, [status, adapter, start, market]);
+  }, [status, adapter, start, market, links, onMarket]);
 
   return (
     <>

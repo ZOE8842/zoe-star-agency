@@ -18,9 +18,20 @@
 import { useMemo } from "react";
 import { zoeDecide, zoeQuery } from "@/app/portal/admin/zoe/actions";
 import { cleanSlots, planWeek, slotKey, type ZoeMarket, type ZoeView } from "@/lib/zoe-ui/model";
-import { ZoeOverlay, type ZoeAdapter } from "./ZoeOverlay";
+import { regionCookie } from "@/lib/zoe-ui/brand";
+import { ZOE_CLASSIC_ADMIN } from "@/lib/zoe-ui/entry";
+import { ZoeOverlay, type ZoeAdapter, type ZoeLink } from "./ZoeOverlay";
 
-const LOGO = "/app-icons/icon-192.png"; // Original-Agenturlogo (components/Logo.tsx, "avatar-mini")
+// ZOE 1.1: Marke kommt aus dem Bundle (Originalbilder je Land, brand.js).
+// Rueckwege stehen in der Seitenleiste und unter "Mehr" (keine zweite Leiste mehr).
+const LINKS: ZoeLink[] = [
+  { href: ZOE_CLASSIC_ADMIN, label: "Klassischer Admin", sub: "Bisherige Übersicht", icon: "ChevronLeft" },
+  { href: "/portal/admin/scout", label: "Scout · Einladbarkeit", sub: "Masterliste und Prüfstand", icon: "ScanLine" },
+];
+// Land merken (gleiches Cookie wie RegionMemory); der Modus liegt getrennt in zoe.color.v1
+function rememberMarket(m: ZoeMarket) {
+  document.cookie = regionCookie(m, window.location.protocol === "https:");
+}
 const REFRESH_MS = 60_000;
 // Drei verpasste Aktualisierungen: Stand gilt als veraltet, LIVE-Kennzeichen "unklar"
 // (gleiche Frist wie TAKE_ROOM_TTL_MS fuer Gruen, lib/live/selection.ts)
@@ -72,5 +83,5 @@ export function ZoeAdmin({ start, market }: { start: ZoeView; market: ZoeMarket 
     };
   }, [market]);
 
-  return <ZoeOverlay adapter={adapter} start={start} market={market} logo={LOGO} />;
+  return <ZoeOverlay adapter={adapter} start={start} market={market} links={LINKS} onMarket={rememberMarket} />;
 }

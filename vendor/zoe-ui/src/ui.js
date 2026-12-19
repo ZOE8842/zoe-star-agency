@@ -5,7 +5,14 @@
    P4 Fehlertexte aus dem Adapter (error.zoe) escaped anzeigen statt nur Standardtext.
    P5 Stiller Refresh erneuert auch Kopf, Zaehler und Datenstand (Suchfeld bleibt erhalten).
    P6 Hintergrund-Refresh auch bei offenem Dialog/fokussiertem Suchfeld; Stand aelter als
-      api.staleAfterMs (sonst 3 min): "Stand veraltet · zuletzt hh:mm", LIVE als "unklar". */
+      api.staleAfterMs (sonst 3 min): "Stand veraltet · zuletzt hh:mm", LIVE als "unklar".
+   ZOE 1.1 (Aura, 19.12.2026), markiert mit "ZOE-1.1":
+   U1 Marke nur über logo(market)/bindBrand aus brand.js (Originalbilder DE/FR), kein Stern, kein Schriftzug-Ersatz.
+   U2 Darstellung Weiß/Schwarz unter Mehr → Darstellung (data-zoe-mode), Modus vor dem ersten Zeichnen.
+   U3 Heute: Tageszahlen links, Jetzt live rechts (Desktop); mobil eine Spalte.
+   U4 Rot = "Für mich ausblenden" (nur persönlich), Status "taken" = von jemand anderem reserviert.
+   U5 opts.links: Rückweg in den klassischen Admin und zu Scout (ersetzt die zweite Leiste).
+   U6 opts.onMarket: Land wird gespeichert (Cookie über den Adapter), unabhängig vom Modus. */
 const fmt=n=>n==null?'–':Number(n).toLocaleString('de-DE');
 const esc=x=>String(x??'').replace(/[<>"'&]/g,k=>({'<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;','&':'&amp;'}[k]));
 const ic=(k,s=19)=>`<svg width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${svgIcons[k]||''}</svg>`;
@@ -24,16 +31,20 @@ function mount(el,api,opts={}){
  if(api.demo&&opts.portraits)shell.style.setProperty('--sheet','url("'+new URL(opts.portraits,document.baseURI).href+'")');
  let removeTiles=()=>{},disposed=false;
  let view=Object.hasOwn(modes,opts.start)?opts.start:'live',market=opts.market==='FR'?'FR':'DE',order='diamonds',only=false,offset=0,search='',layout='grid',result,token=0,undo,notice,throttle,month=false,pending=false,slotMap={},cleanVideo,lastOk=0,stale=false,bgFailed=false;/* ZOE-Patch P6 */
+ /* ZOE-1.1 U1/U2: Land und Modus sofort setzen, noch bevor Inhalte gezeichnet werden */
+ const brandCtl=bindBrand(shell,market);
+ /* ZOE-1.1 U5: nur Pfade der eigenen Herkunft */
+ const links=Array.isArray(opts.links)?opts.links.filter(l=>l&&typeof l.href==='string'&&/^\/(?!\/)[A-Za-z0-9._\/?=&-]*$/.test(l.href)&&typeof l.label==='string').slice(0,4):[];
+ const linkLine=l=>`<a class="line" href="${esc(l.href)}">${ic(l.icon||'ChevronLeft',21)}<div><strong>${esc(l.label)}</strong><small>${esc(l.sub||'')}</small></div>${ic('ChevronRight',18)}</a>`;
  const staleAfter=Number.isFinite(api.staleAfterMs)&&api.staleAfterMs>0?api.staleAfterMs:180000;
  const hhmm=t=>new Date(t).toLocaleTimeString('de-DE',{hour:'2-digit',minute:'2-digit'});
  const limit=24;
  const photo=p=>p.photo!=null&&api.demo?`<span class="portrait" style="--x:${p.photo%4*100/3}%;--y:${Math.floor(p.photo/4)*50}%"></span>`:p.avatar&&/^https:\/\//.test(p.avatar)?`<img class="portrait" src="${esc(p.avatar)}" alt="" referrerpolicy="no-referrer">`:`<span class="portrait placeholder">${esc(p.handle.slice(0,2).toUpperCase())}</span>`;
  const avatar=p=>`<span class="avatar">${photo(p)}</span>`;
- const label=p=>p.status==='off'?'Deaktiviert':p.status==='mine'?'Mir zugeordnet':({own:'Agentur',bound:'Gebunden',free:'Frei',unknown:'Prüfung offen'})[p.eligible]||'Prüfung offen';
+ const label=p=>p.status==='off'?'Deaktiviert':p.status==='mine'?'Mir zugeordnet':p.status==='taken'?'Reserviert':({own:'Agentur',bound:'Gebunden',free:'Frei',unknown:'Prüfung offen'})[p.eligible]||'Prüfung offen';
  const cls=p=>p.eligible==='free'&&p.status==='active'?'green':'';
- /* ZOE-Patch P2: Original-Logo nur von eigener Herkunft */
- const logo=typeof opts.logo==='string'&&/^\/(?!\/)[A-Za-z0-9._\/-]+$/.test(opts.logo)?opts.logo:null;
- const brand=logo?`<div class="brand logo"><img src="${esc(logo)}" alt="ZOE Star Agency" width="44" height="44"><span><strong>ZOE</strong><small>STAR AGENCY</small></span></div>`:`<div class="brand"><strong>ZOE<svg viewBox="0 0 26 26" width="21" height="21" fill="#e1ae4a" aria-hidden="true"><path d="M13 0 16.8 8.6 26 10 19 16.4 20.8 26 13 21 5.2 26 7 16.4 0 10 9.2 8.6Z"/></svg></strong><small>STAR AGENCY</small></div>`;
+ /* ZOE-1.1 U1 (ersetzt ZOE-Patch P2 und den generierten Stern): eine Markenstelle, nur Originalbild je Land */
+ const brand=sub=>`<div class="brand zoe">${logo(market)}<span><strong>${esc(brandFor(market).alt)}</strong>${sub?`<small>${esc(sub)}</small>`:''}</span></div>`;
  function toast(msg,allow=false){if(disposed)return;clearTimeout(notice);let t=$('.toast');t.hidden=false;t.innerHTML=esc(msg)+(allow?btn('undo','Rückgängig'):'');notice=setTimeout(()=>t.hidden=true,5200)}
  function close(){if(dialog.open)dialog.close();cleanVideo?.();cleanVideo=null;dialog.innerHTML=''}
  function show(html,cl=''){
@@ -43,15 +54,21 @@ function mount(el,api,opts={}){
  function header(){
  const c=result.counts;
  const nav=(v,k,t,n)=>btn('go-'+v,ic(k,20)+t+(n?'<b class="num">'+fmt(n)+'</b>':''),'navitem '+on(view,v));
- $('aside').innerHTML=brand+`<div class="navset">${nav('today','LayoutDashboard','Heute')}${nav('own','UsersRound','Meine Creator')}${nav('push','CalendarClock','Push-Planung')}</div><small>RECRUITING</small><div class="navset">${nav('live','Radar','LIVE-Scouting',c.live)}${nav('mine','Bookmark','Meine Auswahl',c.mine)}${nav('master','ListChecks','Masterliste')}${nav('off','UserRoundMinus','Deaktiviert',c.off)}</div><div class="account"><b>N</b><div><strong>Nesip</strong><small>Administrator</small></div></div>`;
- $('header').innerHTML=`${brand}<div class="crumb">${['today','own','push'].includes(view)?'Agentur':'Recruiting'} ${ic('ChevronRight',15)} <strong>${modes[view]}</strong></div><div class="right">${api.demo?btn('help','Demo','demo'):''}<div class="market">${['DE','FR'].map(m=>btn('market-'+m,'<i class="flag '+m+'"></i>'+m,on(market,m))).join('')}</div>${icon('alerts','Bell','Supporter-Hinweise','bell '+(c.watch?'dot':''),21)}</div>`;
+ /* ZOE-1.1 U1/U5: Seitenleiste mit Originalmarke, Rückwege statt zweiter Leiste */
+ $('aside').innerHTML=brand(market==='FR'?'France':'Deutschland')+`<div class="navset">${nav('today','LayoutDashboard','Heute')}${nav('own','UsersRound','Meine Creator')}${nav('push','CalendarClock','Push-Planung')}</div><small>RECRUITING</small><div class="navset">${nav('live','Radar','LIVE-Scouting',c.live)}${nav('mine','Bookmark','Meine Auswahl',c.mine)}${nav('master','ListChecks','Masterliste')}${nav('off','UserRoundMinus','Deaktiviert',c.off)}</div>${links.length?'<small>WEITERE</small><div class="navset">'+links.map(l=>`<a class="navitem" href="${esc(l.href)}">${ic(l.icon||'ChevronLeft',20)}${esc(l.label)}</a>`).join('')+'</div>':''}<div class="account"><b>N</b><div><strong>Nesip</strong><small>Administrator</small></div></div>`;
+ /* ZOE-1.1: EINE kompakte Kopfzeile (Marke, Land, Glocke). Die Marke steht mobil hier, am Desktop in der Seitenleiste. */
+ $('header').innerHTML=`${brand(modes[view])}<div class="crumb">${['today','own','push'].includes(view)?'Agentur':'Recruiting'} ${ic('ChevronRight',15)} <strong>${modes[view]}</strong></div><div class="right">${api.demo?btn('help','Demo','demo'):''}<div class="market" role="group" aria-label="Land">${['DE','FR'].map(m=>`<button data-a="market-${m}" class="${on(market,m)}" aria-pressed="${market===m}">${m}</button>`).join('')}</div>${icon('alerts','Bell','Supporter-Hinweise','bell '+(c.watch?'dot':''),21)}</div>`;
+ brandCtl.update(market);
  $('nav').innerHTML=[['today','LayoutDashboard','Heute'],['live','Radar','Scouting'],['mine','Bookmark','Auswahl'],['master','ListChecks','Liste'],['more','Menu','Mehr']].map(([v,k,t])=>btn(v==='more'?'more':'go-'+v,ic(k,22)+t,on(view,v)||v==='more'&&['push','own','off'].includes(view)?'on':'')).join('');
  }
  function decisions(p,wide=false){
  if(p.own||!p.id)return '';
  const off=p.status==='off',mine=p.status==='mine',id=esc(p.id);
- if(off)return btn('active',ic('RotateCcw',16)+'Aktivieren','restore');
- return `<div class="decisions ${wide?'wide':''}" data-id="${id}"><button data-a="off" class="no" aria-label="@${esc(p.handle)} deaktivieren" title="Aus Masterliste deaktivieren">${ic('X',21)}<span>Raus</span></button>${wide?'':icon('profile','Info','Profil von @'+p.handle,'info',19)}${mine||p.eligible==='free'?`<button data-a="${mine?'active':'mine'}" class="yes" title="${mine?'Freigeben':'Mir zuordnen'}" aria-label="@${esc(p.handle)} ${mine?'freigeben':'mir zuordnen'}">${ic(mine?'RotateCcw':'Check',21)}<span>${mine?'Zurück':'Zu mir'}</span></button>`:'<div class="blocked">Prüfung offen</div>'}</div>`;
+ if(off)return btn('active',ic('RotateCcw',16)+'Global aktivieren','restore');
+ /* ZOE-1.1 U4: von jemand anderem reserviert → keine Aktion, nur Hinweis */
+ if(p.status==='taken')return '<div class="blocked">Reserviert</div>';
+ /* ZOE-1.1 U4: Rot blendet nur für mich aus (keine globale Deaktivierung) */
+ return `<div class="decisions ${wide?'wide':''}" data-id="${id}"><button data-a="off" class="no" aria-label="@${esc(p.handle)} für mich ausblenden" title="Für mich ausblenden">${ic('X',21)}<span>Ausblenden</span></button>${wide?'':icon('profile','Info','Profil von @'+p.handle,'info',19)}${mine||p.eligible==='free'?`<button data-a="${mine?'active':'mine'}" class="yes" title="${mine?'Freigeben':'Mir zuordnen'}" aria-label="@${esc(p.handle)} ${mine?'freigeben':'mir zuordnen'}">${ic(mine?'RotateCcw':'Check',21)}<span>${mine?'Zurück':'Zu mir'}</span></button>`:'<div class="blocked">Prüfung offen</div>'}</div>`;
  }
  const watch=p=>p.watch?`<span class="watch">${ic('Star',14)} ${esc(p.watch)}</span>`:'';
  function tile(p){
@@ -112,19 +129,22 @@ function mount(el,api,opts={}){
  ${p.watch?`<div class="highlight">${ic('Star')}<div><strong>${esc(p.watch)}</strong><small>${p.gift?esc(p.gift.name)+' · '+fmt(p.gift.amount)+' '+esc(p.gift.unit):'Markierter Supporter · Geschenk unbestätigt'}</small></div></div>`:''}
  <h3>Letzte Lives</h3><small>${fmt(p.sessions)} Streams an ${fmt(p.days)} Tagen · letzte 30 Tage</small>
  ${(p.history||[]).map(h=>`<div class="history"><span>${esc(h.date)}</span><span>${time(h.minutes)}</span><b>${stone()}${fmt(h.diamonds)}</b></div>`).join('')}
- ${!p.own?`<div class="foot">${decisions(p,true)}<small>${p.status==='off'?'Nur manuelles Aktivieren hebt den Ausschluss auf.':'„Raus“ deaktiviert das Profil auch für künftige Importe.'}</small></div>`:''}</div>`);
+ ${!p.own?`<div class="foot">${decisions(p,true)}<small>${p.status==='off'?'Globaler Ausschluss. Nur manuelles Aktivieren hebt ihn auf.':p.status==='taken'?'Von jemand anderem reserviert.':'„Ausblenden“ gilt nur für dich. Alle anderen sehen das Profil weiter. „Zu mir“ reserviert es für dich allein.'}</small></div>`:''}</div>`);
  if(p.live&&api.attachPreview)cleanVideo=api.attachPreview($('#preview'),p);
  }
  const line=(a,k,title,sub)=>btn(a,`${ic(k,21)}<div><strong>${title}</strong><small>${sub}</small></div>${ic('ChevronRight',18)}`,'line');
  function today(){
  const s=result.summary;
  return head('<div class="switch">'+btn('day','Tag',month?'':'on')+btn('month','Monat',month?'on':'')+'</div>')+`<div class="sub">${market} · ${esc(s.asOf)}</div>
- <div class="today">
- <div class="hero"><span>${stone()} Diamanten ${month?'im Monat':'heute'}</span><strong>${fmt(month?s.month:s.today)}</strong><span>${month?'Bonus bisher · '+(s.bonus==null?'–':fmt(s.bonus)+' $'):'Letzte Stunde · +'+fmt(s.growth)}</span></div>
- <div class="kpis"><div><small>${month?'Bonusprognose':'Gestern'}</small><strong>${month?(s.forecast==null?'–':fmt(s.forecast)+' $'):fmt(s.yesterday)}</strong></div><div><small>Aktiv heute</small><strong>${fmt(s.active)}</strong></div><div><small>Gültig heute</small><strong>${fmt(s.rate)} %</strong></div><div><small>Jetzt live</small><strong>${fmt(stale?null:result.counts.own)}</strong></div></div></div>
- <div class="columns"><div><div class="section"><h2>Jetzt live</h2>${btn('go-own','Alle ansehen','link')}</div><div class="rows">${result.items.slice(0,6).map(p=>row(p,true)).join('')||'<p>Keine Lives gemeldet</p>'}</div></div>
- <div><div class="section"><h2>Heute im Fokus</h2></div><div class="rows">${line('go-push','CalendarClock','Push-Zeiten sammeln','Mittwoch bis Sonntag')}${line('go-live','Radar','Scouting öffnen',fmt(result.counts.live)+' freie LIVE-Profile')}${line('go-mine','Bookmark','Meine Auswahl',fmt(result.counts.mine)+' zugeordnet')}</div></div></div>`
- }
+ <div class="day">
+ <div class="daycol">
+ <div class="hero"><span>${stone()} Diamanten ${month?'im Monat':'heute'}</span><strong>${fmt(month?s.month:s.today)}</strong><span>${month?'Bonus bisher · '+(s.bonus==null?'–':fmt(s.bonus)+' $'):'Letzte Stunde · '+(s.growth==null?'–':'+'+fmt(s.growth))}</span></div>
+ <div class="kpis"><div><small>${month?'Prognose':'Gestern'}</small><strong>${month?(s.forecast==null?'–':fmt(s.forecast)+' $'):fmt(s.yesterday)}</strong></div><div><small>Aktiv</small><strong>${fmt(s.active)}</strong></div><div><small>Gültig live</small><strong>${s.rate==null?'–':fmt(s.rate)+' %'}</strong></div><div><small>Jetzt live</small><strong>${fmt(stale?null:result.counts.own)}</strong></div></div>
+ <div class="section"><h2>Heute im Fokus</h2></div><div class="rows">${line('go-push','CalendarClock','Push-Zeiten anfragen','Mi – So · Entwurf')}${line('go-live','Radar','Scouting öffnen',fmt(result.counts.live)+' freie LIVE-Profile')}${line('showwatch','Gift','Markierte Supporter',fmt(result.counts.watch)+' Hinweise im Scouting')}${line('go-mine','Bookmark','Meine Auswahl',fmt(result.counts.mine)+' zugeordnet')}</div>
+ </div>
+ <div class="daycol"><div class="section"><h2>Jetzt live</h2>${btn('go-own','Alle ansehen','link')}</div><div class="rows">${result.items.slice(0,8).map(p=>row(p,true)).join('')||'<p>'+(stale||result.counts.own==null?'Stand fehlt':'Niemand live')+'</p>'}</div></div>
+ </div>`
+ }/* ZOE-1.1 U3: Tageszahlen + Fokus links, Jetzt live rechts; fehlende Werte "–", "Stand fehlt" ≠ "Niemand live" */
  function push(){
  if(!api.readSlots||!api.saveSlots)return head()+'<p>Die Push-Planung ist noch nicht angebunden.</p>';
  return head()+`<div class="sub">Mittwoch bis Sonntag · lokale Zeit · Entwurf</div><div class="rows">${line('request','MessageSquareText','Zeiten anfragen','Erinnerung für Samstag kopieren')}${line('plan','CalendarClock','Plan für Yang','Aus eingetragenen Zeiten erstellen')}</div><h2>Rückmeldungen</h2><div class="rows">${result.items.map(p=>`<div data-id="${esc(p.id)}">${line('edit','Clock3','@'+esc(p.handle),esc(slotMap[p.id]?.join(' · ')||'Zeiten eintragen'))}</div>`).join('')}</div>`
@@ -181,7 +201,7 @@ function mount(el,api,opts={}){
  try{
  const rc=await api.decide({id:p.id,state,version:p.version});
  undo={id:p.id,version:rc.revision,previous:rc.previous};
- close();await refresh();toast(reverse?'Änderung rückgängig gemacht':({off:'Profil deaktiviert',mine:'Dir zugeordnet',active:'Wieder aktiv'})[state],!reverse);
+ close();await refresh();toast(reverse?'Änderung rückgängig gemacht':({off:'Für dich ausgeblendet',mine:'Dir zugeordnet',active:'Wieder aktiv'})[state],!reverse);/* ZOE-1.1 U4 */
  }catch(e){close();await refresh();toast(typeof e?.zoe==='string'?e.zoe:'Änderung nicht bestätigt. Bitte Status prüfen.')}/* ZOE-Patch P4 (toast escaped selbst) */
  finally{pending=false}
  }
@@ -189,7 +209,7 @@ function mount(el,api,opts={}){
  const b=e.target.closest('[data-a]');if(!b||pending)return;
  const a=b.dataset.a,id=b.closest('[data-id]')?.dataset.id,p=result?.items.find(i=>i.id===id);
  if(a.startsWith('go-'))return go(a.slice(3));
- if(a.startsWith('market-')){market=a.slice(-2);return go(view)}
+ if(a.startsWith('market-')){const next=a.slice(-2);if(next!=='DE'&&next!=='FR')return;market=next;brandCtl.update(market);try{opts.onMarket?.(market)}catch{};return go(view)}/* ZOE-1.1 U6: veraltete Anfragen verwirft token in refresh() */
  if(a==='profile'&&p)return profile(p);
  if(['off','mine','active'].includes(a))return decide(p,a);
  if(a==='undo'&&undo)return decide(undo,undo.previous,true);
@@ -200,7 +220,12 @@ function mount(el,api,opts={}){
  if(a==='clear')return go(view);
  if(a==='prev'||a==='next'){offset+=a==='next'?limit:-limit;window.scrollTo(0,0)}
  if(a==='help')return show(bar('Design-Test')+`<p>Alle Profile, Bilder und LIVE-Werte sind Beispiele. Entscheidungen bleiben in diesem Browser.</p><p>Rot deaktiviert, Grün ordnet dir ein Profil zu. Prüfe den Ausschluss unter Masterliste mit „Import testen“.</p><p>50.000 simulierte Profile einschließlich der eigenen Creator, auf DE und FR verteilt. Kein Versand und keine Verbindung zu TikTok.</p>`);
- if(a==='more')return show(bar('Mehr')+line('go-own','UsersRound','Meine Creator','Lives und Profile')+line('go-push','CalendarClock','Push-Planung','Zeiten und Entwurf')+line('go-off','UserRoundMinus','Deaktiviert','Profile verwalten')+(api.demo?line('help','Info','Design-Test','Beispieldaten'):''));
+ if(a==='more'){
+ /* ZOE-1.1 U2/U5: Darstellung (Weiß/Schwarz) und Rückwege */
+ const mode=brandCtl.mode();
+ show(bar('Mehr')+line('go-own','UsersRound','Meine Creator','Lives und Profile')+line('go-push','CalendarClock','Push-Planung','Zeiten und Entwurf')+line('go-off','UserRoundMinus','Deaktiviert','Globale Ausschlüsse')+links.map(linkLine).join('')+(api.demo?line('help','Info','Design-Test','Beispieldaten'):'')+
+ `<h3>Darstellung</h3><div class="modes" role="group" aria-label="Darstellung"><button type="button" data-zoe-mode="white" aria-pressed="${mode==='white'}">Weiß</button><button type="button" data-zoe-mode="black" aria-pressed="${mode==='black'}">Schwarz</button></div>`);
+ return}
  if(a==='alerts')return show(bar('Supporter-Hinweise')+'<p>'+fmt(result.counts.watch)+' freie LIVE-Profile mit markierten Supportern in '+market+'.</p>'+btn('showwatch','Treffer ansehen','primary'));
  if(a==='showwatch'){go('live');only=true;return refresh()}
  if(a==='reimport'&&api.demo){api.importAgain().then(async r=>{await refresh();toast(fmt(r.total)+' Testprofile · '+fmt(r.off)+' deaktiviert')});return}
@@ -225,6 +250,6 @@ function mount(el,api,opts={}){
  window.addEventListener('storage',reload);
  const unsubscribe=api.subscribe?.(reload);
  refresh();
- return {refresh:reload,destroy(){disposed=true;bindings.abort();removeTiles();++token;close();clearTimeout(notice);clearTimeout(throttle);clearInterval(staleTimer);unsubscribe?.();window.removeEventListener('storage',reload);root.innerHTML='';}};
+ return {refresh:reload,destroy(){disposed=true;bindings.abort();removeTiles();++token;close();clearTimeout(notice);clearTimeout(throttle);clearInterval(staleTimer);unsubscribe?.();window.removeEventListener('storage',reload);brandCtl.dispose();root.innerHTML='';}};
 }
 window.ZoeUI={mount};

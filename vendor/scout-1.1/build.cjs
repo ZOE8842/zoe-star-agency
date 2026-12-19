@@ -15,8 +15,12 @@ const dir = path.join(__dirname, "src");
 const read = (f) => fs.readFileSync(path.join(dir, f), "utf8");
 const out = path.join(__dirname, "..", "..", "public", "zoe-ui", "scout-1.1.js");
 
+// ZOE 1.1: Marke/Modus und Design teilt sich Scout mit vendor/zoe-ui
+// (brand.js, design-1.1.css, theme.css), gleiche Reihenfolge wie dort.
+const shared = (f) => fs.readFileSync(path.join(__dirname, "..", "zoe-ui", "src", f), "utf8");
+const css = read("ui.css") + "\n" + shared("design-1.1.css") + "\n" + shared("theme.css");
 fs.writeFileSync(
   out,
-  '(()=>{\n"use strict";\n' + read("icons.js") + "const styles=" + JSON.stringify(read("ui.css")) + ";\n" + read("ui.js") + "\n})();\n",
+  '(()=>{\n"use strict";\n' + read("icons.js") + shared("brand.js") + "const styles=" + JSON.stringify(css) + ";\n" + read("ui.js") + "\n})();\n",
 );
 console.log("geschrieben:", path.relative(process.cwd(), out));
