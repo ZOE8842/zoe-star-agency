@@ -118,6 +118,12 @@ function result(raw: string | null, status: FieldStatus, value: number | null = 
   return { value, raw, status, step };
 }
 
+/** Kennzahlen der Karte kommen als Text. Eine nackte Zahl (11.25, 1.234) ist
+ *  mehrdeutig (Punkt = Dezimal oder Tausender?) und wird nicht geraten. */
+function rejectNumber(input: unknown): ParsedValue | null {
+  return typeof input === "number" ? result(String(input), "unparsed") : null;
+}
+
 /** Ganzzahl mit optionalen Tausenderpunkten (deutsche Karte): "81", "1.234". */
 function germanInt(s: string): number | null {
   if (/^\d+$/.test(s)) return Number(s);
@@ -130,6 +136,8 @@ function germanInt(s: string): number | null {
  * Komma = Dezimaltrenner, K = Tausend, M = Million.
  */
 export function parseCardNumber(input: unknown): ParsedValue {
+  const num = rejectNumber(input);
+  if (num) return num;
   const raw = asRaw(input);
   if (raw === null) return result(null, "missing");
   if (DASHES.has(raw)) return result(raw, "missing");
@@ -151,6 +159,8 @@ export function parseCardNumber(input: unknown): ParsedValue {
 
 /** Ganze Anzahl ("43", "0"). */
 export function parseCount(input: unknown): ParsedValue {
+  const num = rejectNumber(input);
+  if (num) return num;
   const raw = asRaw(input);
   if (raw === null) return result(null, "missing");
   if (DASHES.has(raw)) return result(raw, "missing");
@@ -160,6 +170,8 @@ export function parseCount(input: unknown): ParsedValue {
 
 /** Prozentwert im deutschen Format: "33,43 %", "30 %", "30%". "-" = kein Vergleich. */
 export function parsePercent(input: unknown): ParsedValue {
+  const num = rejectNumber(input);
+  if (num) return num;
   const raw = asRaw(input);
   if (raw === null) return result(null, "missing");
   if (DASHES.has(raw)) return result(raw, "no_comparison");
@@ -224,12 +236,21 @@ export function isValidTimeZone(tz: unknown): boolean {
   }
 }
 
+export interface LocalTimeResult {
+  /** Alle UTC-Zeitpunkte, die zu dieser Ortszeit passen, aufsteigend.
+   *  1 = eindeutig · 2 = Zeitumstellung Herbst (Stunde doppelt) ·
+   *  0 = Zeitumstellung Fruehjahr (Uhrzeit existiert nicht) */
+  candidates: string[];
+  /** true, wenn der Text selbst schon einen Offset (Z, +01:00) traegt */
+  hasOffset: boolean;
+}
+
 /**
- * Lokale Zeitangabe der Quelle in ISO-UTC umrechnen.
- * "2026-12-19T13:59:01.139525" + "Europe/Berlin" -> "2026-12-19T12:59:01.139Z".
- * Steht schon ein Offset dran (Z, +01:00), wird er genommen.
+ * Ortszeit der Quelle in alle passenden UTC-Zeitpunkte umrechnen.
+ * "2026-12-19T13:59:01.139525" + "Europe/Berlin" -> ["2026-12-19T12:59:01.139Z"].
+ * Gibt null zurueck, wenn der Text kein lesbares Datum ist.
  */
-export function localToUtcIso(input: unknown, timeZone: string): string | null {
+export function localTimeCandidates(input: unknown, timeZone: string): LocalTimeResult | null {
   if (typeof input !== "string") return null;
   const s = input.trim();
   const m = /^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})(?::(\d{2})(?:\.(\d+))?)?(Z|[+-]\d{2}:?\d{2})?$/.exec(s);
@@ -240,14 +261,64 @@ export function localToUtcIso(input: unknown, timeZone: string): string | null {
   if (mo < 1 || mo > 12 || d < 1 || d > 31 || h > 23 || mi > 59 || sec > 59) return null;
   if (m[8]) {
     const t = Date.parse(s.replace(" ", "T"));
-    return Number.isFinite(t) ? new Date(t).toISOString() : null;
+    return Number.isFinite(t) ? { candidates: [new Date(t).toISOString()], hasOffset: true } : null;
   }
   if (!isValidTimeZone(timeZone)) return null;
-  const guess = Date.UTC(y, mo - 1, d, h, mi, sec, ms);
-  // Zweimal nachfuehren, damit die Sommerzeit-Grenze stimmt.
-  let ts = guess - tzOffsetMs(guess, timeZone);
-  ts = guess - tzOffsetMs(ts, timeZone);
-  return new Date(ts).toISOString();
+  const wall = Date.UTC(y, mo - 1, d, h, mi, sec, ms);
+  // Offsets rund um den Zeitpunkt sammeln (deckt jede Umstellung ab) und
+  // nur die behalten, bei denen die Ortszeit wirklich wieder herauskommt.
+  const offsets = new Set([-14, -2, 0, 2, 14].map((hh) => tzOffsetMs(wall + hh * 3_600_000, timeZone)));
+  const found = new Set<number>();
+  for (const off of offsets) {
+    const ts = wall - off;
+    if (tzOffsetMs(ts, timeZone) === off) found.add(ts);
+  }
+  return {
+    candidates: [...found].sort((a, b) => a - b).map((t) => new Date(t).toISOString()),
+    hasOffset: false,
+  };
+}
+
+/**
+ * Ortszeit in einen UTC-Zeitpunkt umrechnen (fuer Tagesgrenzen und Chart).
+ * Bei doppelter Stunde (Herbst) wird der FRUEHERE Zeitpunkt genommen, damit
+ * alle Staende eines Tages dieselbe Tagesgrenze tragen. Nicht existierende
+ * Uhrzeit (Fruehjahr) -> null. Fuer die Messzeit resolveMeasuredAt nutzen.
+ */
+export function localToUtcIso(input: unknown, timeZone: string): string | null {
+  const r = localTimeCandidates(input, timeZone);
+  return r && r.candidates.length ? r.candidates[0] : null;
+}
+
+/**
+ * Messzeit eindeutig bestimmen. utcHint ist der vom Absender beim Lesen
+ * ermittelte UTC-Zeitpunkt (Push-Skript). Er muss zu einer der moeglichen
+ * Deutungen der Ortszeit passen. Ohne Hinweis wird eine mehrdeutige
+ * Ortszeit (Zeitumstellung) zurueckgewiesen statt geraten, damit zwei
+ * verschiedene Messungen nicht auf denselben Zeitpunkt fallen.
+ */
+export function resolveMeasuredAt(
+  input: unknown,
+  timeZone: string,
+  utcHint?: string | null,
+): { iso: string | null; issue: string | null } {
+  const r = localTimeCandidates(input, timeZone);
+  if (!r) return { iso: null, issue: "scraped_at fehlt oder ist nicht lesbar" };
+  if (r.candidates.length === 0) return { iso: null, issue: "scraped_at liegt in der Zeitumstellungs-Luecke" };
+  if (utcHint !== undefined && utcHint !== null) {
+    const t = Date.parse(utcHint);
+    if (!Number.isFinite(t) || !/(Z|[+-]\d{2}:?\d{2})$/.test(utcHint.trim())) {
+      return { iso: null, issue: "scraped_at_utc nicht lesbar" };
+    }
+    // Toleranz 1 s: Python schneidet Mikrosekunden anders als JS
+    const match = r.candidates.find((c) => Math.abs(Date.parse(c) - t) < 1000);
+    if (!match) return { iso: null, issue: "scraped_at_utc passt nicht zur Ortszeit" };
+    return { iso: match, issue: null };
+  }
+  if (r.candidates.length > 1) {
+    return { iso: null, issue: "scraped_at mehrdeutig (Zeitumstellung), scraped_at_utc fehlt" };
+  }
+  return { iso: r.candidates[0], issue: null };
 }
 
 // ---------------------------------------------------------------------------
@@ -271,20 +342,29 @@ function nonNegInt(v: unknown): number | null {
  * Ein overview-Dokument (overview_latest.json oder Snapshot) normalisieren.
  * Wirft nie; Probleme landen in record.issues.
  */
-export function parseOverviewDocument(doc: unknown, region: Region, sourceTz: string): OverviewRecord {
+export function parseOverviewDocument(
+  doc: unknown,
+  region: Region,
+  sourceTz: string,
+  scrapedAtUtc?: string | null,
+): OverviewRecord {
   const d = isRecord(doc) ? doc : {};
   const issues: string[] = [];
   const anchor = isRecord(d.day_anchor) ? d.day_anchor : {};
   const metricsIn = isRecord(d.metrics) ? d.metrics : {};
 
   const scrapedRaw = typeof d.scraped_at === "string" ? d.scraped_at : null;
-  const scrapedAt = localToUtcIso(scrapedRaw, sourceTz);
-  if (!scrapedAt) issues.push("scraped_at fehlt oder ist nicht lesbar");
+  const measured = resolveMeasuredAt(scrapedRaw, sourceTz, scrapedAtUtc);
+  const scrapedAt = measured.iso;
+  if (measured.issue) issues.push(measured.issue);
 
   const todayRaw = typeof anchor.logical_today_start === "string" ? anchor.logical_today_start : null;
   const yestRaw = typeof anchor.logical_yesterday_start === "string" ? anchor.logical_yesterday_start : null;
   const todayStart = localToUtcIso(todayRaw, sourceTz);
   if (!todayStart) issues.push("day_anchor.logical_today_start fehlt");
+  else if ((localTimeCandidates(todayRaw, sourceTz)?.candidates.length ?? 0) > 1) {
+    issues.push("Tagesgrenze faellt in die doppelte Stunde der Zeitumstellung, frueherer Zeitpunkt genommen");
+  }
 
   const metrics = {} as Record<MetricKey, ParsedMetric>;
   let okCount = 0;

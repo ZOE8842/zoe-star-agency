@@ -23,8 +23,12 @@ const MAX_ITEMS_PER_BATCH = 50;
 const MAX_BODY_BYTES = 2_000_000; // 2 MB
 const MAX_LIVE_ROWS = 500;
 
-// Quelle liefert Kennzahlen als Text. Zahlen werden toleriert, null = fehlt.
-const Cell = z.union([z.string().max(64), z.number().finite(), z.null()]).optional();
+// Quelle liefert Kennzahlen als Text ("643,03K", "11,25 %"). Nur Text oder
+// null (= fehlt) zulassen: eine Zahl wie 11.25 waere mehrdeutig und wuerde
+// vom Parser ohnehin als "nicht lesbar" verworfen.
+const Cell = z.union([z.string().max(64), z.null()]).optional();
+// LIVE-Liste: Text wie "3,671" oder eine ganze Zahl.
+const LiveCell = z.union([z.string().max(64), z.number().int().nonnegative(), z.null()]).optional();
 
 const MetricSchema = z
   .object({
@@ -56,7 +60,7 @@ const OverviewSchema = z
         z
           .object({
             username: z.string().min(1).max(100),
-            diamonds: Cell,
+            diamonds: LiveCell,
           })
           .passthrough(),
       )
@@ -70,6 +74,13 @@ const ItemSchema = z.object({
   region: z.enum(["DE", "FR"]),
   source_tz: z.string().min(1).max(64).refine(isValidTimeZone, "source_tz must be an IANA time zone"),
   source_file: z.string().max(200).nullable().optional(),
+  // UTC-Messzeit mit Offset, vom Push-Skript ermittelt (Zeitumstellung).
+  scraped_at_utc: z
+    .string()
+    .max(40)
+    .regex(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})$/, "scraped_at_utc must be ISO with offset")
+    .nullable()
+    .optional(),
   overview: OverviewSchema,
   monthly_chart: z.record(z.string(), z.unknown()).nullable().optional(),
 });

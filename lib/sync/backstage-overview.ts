@@ -29,6 +29,10 @@ export interface OverviewPushItem {
   region: Region;
   source_tz: string;
   source_file?: string | null;
+  /** UTC-Messzeit, vom Push-Skript beim Lesen ermittelt (loest die doppelte
+   *  Stunde bei der Zeitumstellung auf). Ohne Angabe wird eine mehrdeutige
+   *  Ortszeit zurueckgewiesen. */
+  scraped_at_utc?: string | null;
   overview: Record<string, unknown>;
   monthly_chart?: Record<string, unknown> | null;
 }
@@ -128,7 +132,7 @@ export async function syncBackstageOverview(items: OverviewPushItem[]): Promise<
   }
 
   for (const item of items) {
-    const rec = parseOverviewDocument(item.overview, item.region, item.source_tz);
+    const rec = parseOverviewDocument(item.overview, item.region, item.source_tz, item.scraped_at_utc ?? null);
     const fail = (reason: string) => {
       result.errors.push({ region: item.region, scraped_at_raw: rec.scraped_at_raw, reason });
       result.skipped++;
@@ -141,7 +145,7 @@ export async function syncBackstageOverview(items: OverviewPushItem[]): Promise<
 
     const { data: existing, error: selErr } = await sb
       .from(OVERVIEW_TABLE)
-      .select("id, chart_fetched_at")
+      .select("id")
       .eq("region", rec.region)
       .eq("scraped_at", rec.scraped_at)
       .maybeSingle();
@@ -162,18 +166,25 @@ export async function syncBackstageOverview(items: OverviewPushItem[]): Promise<
     }
 
     // Gleicher Messstand: nur einen NEUEREN Monatschart nachtragen.
-    const oldChartAt = existing.chart_fetched_at ? Date.parse(existing.chart_fetched_at as string) : null;
-    const newChartAt = chart.chart_fetched_at ? Date.parse(chart.chart_fetched_at) : null;
-    if (newChartAt !== null && (oldChartAt === null || newChartAt > oldChartAt)) {
-      const { error: updErr } = await sb.from(OVERVIEW_TABLE).update(chart).eq("id", existing.id);
-      if (updErr) {
-        fail(`chart update failed: ${updErr.message}`);
-        continue;
-      }
-      result.chart_updated++;
-    } else {
+    // Die Zeitbedingung steht im UPDATE selbst (atomar in der Datenbank):
+    // laeuft parallel ein neuerer Chart durch, trifft ein aelterer danach
+    // keine Zeile mehr und ueberschreibt nichts.
+    if (!chart.chart_fetched_at) {
       result.unchanged++;
+      continue;
     }
+    const { data: updated, error: updErr } = await sb
+      .from(OVERVIEW_TABLE)
+      .update(chart)
+      .eq("id", existing.id)
+      .or(`chart_fetched_at.is.null,chart_fetched_at.lt."${chart.chart_fetched_at}"`)
+      .select("id");
+    if (updErr) {
+      fail(`chart update failed: ${updErr.message}`);
+      continue;
+    }
+    if (updated && updated.length > 0) result.chart_updated++;
+    else result.unchanged++;
   }
 
   await writeAudit({

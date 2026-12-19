@@ -16,7 +16,7 @@ const names = [
   "parseCardNumber", "parseCount", "parsePercent", "parseLiveDiamonds", "localToUtcIso",
   "parseOverviewDocument", "describeRatio", "percentagePointDiff", "pickPreviousHour",
   "computeDelta", "freshness", "formatAge", "topLive", "liveHeadline", "formatDiamonds",
-  "formatPp", "formatSignedInt", "isValidTimeZone",
+  "formatPp", "formatSignedInt", "isValidTimeZone", "localTimeCandidates", "resolveMeasuredAt",
 ];
 const P = new Function(src + "\nreturn {" + names.join(",") + "};")();
 
@@ -121,6 +121,45 @@ test("Zeit: lokale Quelle -> UTC, Tagesgrenze 01:00, Sommerzeit", () => {
   assert.equal(P.localToUtcIso("19.12.2026 13:59", TZ), null);
   assert.equal(P.localToUtcIso("2026-12-18T01:00:00", "Mars/Olympus"), null);
   assert.equal(P.isValidTimeZone("Europe/Paris"), true);
+});
+
+test("Zeitumstellung Herbst: doppelte 02:55 wird nicht geraten", () => {
+  // 25.10.2026: 03:00 MESZ -> 02:00 MEZ, 02:55 gibt es zweimal
+  const c = P.localTimeCandidates("2026-10-25T02:55:00", TZ);
+  assert.deepEqual(c.candidates, ["2026-10-25T00:55:00.000Z", "2026-10-25T01:55:00.000Z"]);
+  const noHint = P.resolveMeasuredAt("2026-10-25T02:55:00", TZ);
+  assert.equal(noHint.iso, null);
+  assert.match(noHint.issue, /mehrdeutig/);
+  // Mit UTC vom Push-Skript ergeben die beiden Messungen zwei Zeitpunkte
+  const first = P.resolveMeasuredAt("2026-10-25T02:55:00", TZ, "2026-10-25T00:55:00.000123Z");
+  const second = P.resolveMeasuredAt("2026-10-25T02:55:00", TZ, "2026-10-25T01:55:00Z");
+  assert.equal(first.iso, "2026-10-25T00:55:00.000Z");
+  assert.equal(second.iso, "2026-10-25T01:55:00.000Z");
+  // UTC, das zu keiner Deutung passt, wird abgelehnt
+  assert.equal(P.resolveMeasuredAt("2026-10-25T02:55:00", TZ, "2026-10-25T05:00:00Z").iso, null);
+  assert.equal(P.resolveMeasuredAt("2026-10-25T02:55:00", TZ, "2026-10-25T01:55:00").iso, null); // ohne Offset
+  // Dokument ohne UTC-Hinweis: kein Messzeitpunkt -> Sync verwirft den Stand
+  const rec = P.parseOverviewDocument(doc({ at: "2026-10-25T02:55:00.0", dayStart: "2026-10-25T02:00:00" }), "DE", TZ);
+  assert.equal(rec.scraped_at, null);
+  const rec2 = P.parseOverviewDocument(doc({ at: "2026-10-25T02:55:00.0", dayStart: "2026-10-25T02:00:00" }), "DE", TZ, "2026-10-25T01:55:00Z");
+  assert.equal(rec2.scraped_at, "2026-10-25T01:55:00.000Z");
+  // Tagesgrenze 02:00 in der doppelten Stunde: frueherer Zeitpunkt (00:00 UTC), mit Hinweis
+  assert.equal(rec2.logical_today_start, "2026-10-25T00:00:00.000Z");
+  assert.ok(rec2.issues.some((i) => i.includes("Zeitumstellung")));
+});
+
+test("Zeitumstellung Fruehjahr: nicht existierende 02:30 wird abgelehnt", () => {
+  // 29.03.2026: 02:00 MEZ -> 03:00 MESZ
+  assert.deepEqual(P.localTimeCandidates("2026-03-29T02:30:00", TZ).candidates, []);
+  assert.equal(P.resolveMeasuredAt("2026-03-29T02:30:00", TZ).iso, null);
+  assert.equal(P.localTimeCandidates("2026-03-29T03:30:00", TZ).candidates[0], "2026-03-29T01:30:00.000Z");
+});
+
+test("Nackte Zahl statt Text bei Karte/Prozent/Anzahl wird nicht geraten", () => {
+  assert.equal(P.parsePercent(11.25).status, "unparsed");
+  assert.equal(P.parseCardNumber(1.234).status, "unparsed");
+  assert.equal(P.parseCount(43).status, "unparsed");
+  assert.equal(P.parseLiveDiamonds(3671).value, 3671); // LIVE-Liste: ganze Zahl erlaubt
 });
 
 // --- Abnahmefaelle --------------------------------------------------------
