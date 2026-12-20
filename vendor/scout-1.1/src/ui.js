@@ -215,6 +215,7 @@ function mount(el,api,opts={}){
  if(a==='more'){/* ZOE-1.1 U2/U5: Rueckwege und Darstellung */
  show(bar('Menü')+line('go-today','LayoutDashboard','Dashboard','')+line('go-live','Radar','LIVE-Scouting','')+line('go-mine','Bookmark','Meine Auswahl','')+line('go-master','ListChecks','Masterliste','')+line('go-own','UsersRound','Meine Creator','Lives und Profile')+line('go-push','CalendarClock','Push-Planung','Zeiten und Entwurf')+line('go-off','UserRoundMinus','Deaktiviert','Profile verwalten')+links.map(linkLine).join('')+(DEMO?line('help','Info','Design-Test','Beispieldaten'):''));
  return}
+ if(a==='alerts'&&!result)return;/* Codex P2 */
  if(a==='alerts'&&result?.feedOK===false)return toast('Scout-Feed fehlt oder ist veraltet.');
  if(a==='alerts')return show(bar('Supporter-Hinweise')+'<p>'+fmt(result.counts.watch)+' freie LIVE-Profile mit markierten Supportern in '+market+'.</p>'+btn('showwatch','Treffer ansehen','primary'));
  if(a==='showwatch'){go('live');only=true;return refresh()}

@@ -106,7 +106,18 @@ async function loadSnapshots(sb: SupabaseClient, market: ZoeMarket, now: number)
     const rows = (data ?? []) as unknown as SnapRow[];
     if (!rows.length) return { kind: "empty" };
     // Monatsabruf nur, wenn er zur selben Messzeit wie der neueste Stand gehoert
-    const top = ((latestChart.data ?? [])[0] ?? null) as { scraped_at?: string; chart?: unknown; chart_month?: string | null } | null;
+    type Top = { scraped_at?: string; chart?: unknown; chart_month?: string | null } | null;
+    let top = ((latestChart.data ?? [])[0] ?? null) as Top;
+    // Codex P3: kam zwischen beiden Abfragen ein neuer Import, gezielt zur Messzeit der Historie nachladen
+    if (!latestChart.error && top && top.scraped_at !== rows[0].scraped_at) {
+      const again = await sb
+        .from("backstage_overview_snapshots")
+        .select("scraped_at,chart,chart_month")
+        .eq("region", market)
+        .eq("scraped_at", rows[0].scraped_at)
+        .limit(1);
+      top = ((again.data ?? [])[0] ?? null) as Top;
+    }
     const same = !!top && !latestChart.error && top.scraped_at === rows[0].scraped_at;
     for (let k = 0; k < rows.length; k++) {
       rows[k] = { ...rows[k], chart: k === 0 && same ? top!.chart ?? null : null, chart_month: k === 0 && same ? top!.chart_month ?? null : null };
