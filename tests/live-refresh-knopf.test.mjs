@@ -1,0 +1,54 @@
+// Update 2 · Knopf "Aktualisieren" und Haupt-PC-Endpunkte (statische Pruefung, ohne Next/DB).
+// Aufruf: node --test tests/live-refresh-knopf.test.mjs
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import {readFileSync} from 'node:fs'
+
+const read = (p) => readFileSync(new URL('../' + p, import.meta.url), 'utf8').replace(/\r\n/g, '\n')
+
+test('Haupt-PC-Endpunkte: Bearer zuerst, nur gueltige Werte, 503 ohne 0076', () => {
+  for (const p of ['app/api/sync/live-refresh/pending/route.ts', 'app/api/sync/live-refresh/ack/route.ts']) {
+    const s = read(p)
+    const auth = s.indexOf('checkLiveSyncAuth(request)')
+    assert.ok(auth > 0, p)
+    assert.ok(auth < s.indexOf('try {'), p + ': Auth vor jeder Verarbeitung')
+    assert.match(s, /migration 0076 missing/)
+  }
+  const ack = read('app/api/sync/live-refresh/ack/route.ts')
+  assert.match(ack, /\.strict\(\)/)
+  assert.match(ack, /reason: z\.string\(\)\.regex\(\/\^\[a-z0-9_\]\{1,40\}\$\/\)/)
+})
+
+test('Quittung: nur erlaubte Uebergaenge, abgeschlossene Auftraege bleiben', () => {
+  const s = read('lib/live/refresh.ts')
+  assert.match(s, /const from = ack\.status === "laeuft" \? \["offen"\] : \["offen", "laeuft"\]/)
+  assert.match(s, /\.in\("status", from\)/)
+  assert.match(s, /REFRESH_EXPIRE_MS = 10 \* 60_000/)
+})
+
+test('Admin-Endpunkt: Sitzung + Freigabe, nur RPCs, keine direkte Tabelle', () => {
+  const s = read('app/api/live/refresh/route.ts')
+  assert.match(s, /hasLiveAccess\(sb\)/)
+  assert.match(s, /rpc\("live_request_refresh"/)
+  assert.match(s, /rpc\("live_refresh_status"/)
+  assert.doesNotMatch(s, /from\("live_refresh_requests"\)/)
+  assert.doesNotMatch(s, /SERVICE_ROLE/)
+  // Pausenregel: /api/live/ ist kein offener Pfad, also nur freigegebener Admin
+  const w = read('lib/portal-window.ts')
+  assert.doesNotMatch(w, /"\/api\/live/)
+})
+
+test('Knopf: auf jeder Adminseite nur fuer Admin, sofort neu laden, 2-Min.-Grenzen', () => {
+  const l = read('app/portal/admin/layout.tsx')
+  assert.match(l, /\{show && <RefreshButton \/>\}/)
+  const b = read('components/zoe-ui/RefreshButton.tsx')
+  assert.match(b, /AUTO_GAP_MS = 2 \* 60_000/)
+  assert.match(b, /WAIT_MS = 2 \* 60_000/)
+  assert.match(b, /router\.refresh\(\);\n\s*window\.dispatchEvent\(new Event\("zoe:refresh"\)\)/)
+  assert.match(b, /"wird aktualisiert …"/)
+  assert.match(b, /Aktualisierung fehlgeschlagen/)
+  assert.match(b, /visibilitychange/)
+  const z = read('components/zoe-ui/ZoeAdmin.tsx')
+  assert.match(z, /window\.addEventListener\("zoe:refresh", now\)/)
+  assert.match(z, /window\.removeEventListener\("zoe:refresh", now\)/)
+})

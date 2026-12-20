@@ -89,9 +89,13 @@ export function ZoeAdmin({ start, market, initial = null }: { start: ZoeView; ma
         };
         const timer = window.setInterval(tick, REFRESH_MS);
         document.addEventListener("visibilitychange", tick);
+        // Update 2: Knopf "Aktualisieren" (RefreshButton) laedt sofort neu
+        const now = () => invalidate();
+        window.addEventListener("zoe:refresh", now);
         return () => {
           window.clearInterval(timer);
           document.removeEventListener("visibilitychange", tick);
+          window.removeEventListener("zoe:refresh", now);
         };
       },
       async readSlots(id) {

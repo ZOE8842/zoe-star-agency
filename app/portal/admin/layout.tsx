@@ -8,6 +8,7 @@
 import type { ReactNode } from "react";
 import { liveAccessForRequest } from "@/lib/live/access-cache";
 import { ZoeSwitch } from "@/components/zoe-ui/ZoeSwitch";
+import { RefreshButton } from "@/components/zoe-ui/RefreshButton";
 
 export default async function AdminLayout({ children }: { children: ReactNode }) {
   // ZOE 1.5 (Tempo): gleiche Pruefung wie die Seite, einmal je Anfrage (React cache),
@@ -16,6 +17,8 @@ export default async function AdminLayout({ children }: { children: ReactNode })
   return (
     <>
       {show && <ZoeSwitch />}
+      {/* Update 2: Knopf "Aktualisieren" auf jeder Adminseite, nur fuer den freigegebenen Admin */}
+      {show && <RefreshButton />}
       {children}
     </>
   );
