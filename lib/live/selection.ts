@@ -320,8 +320,10 @@ export interface CheckCandidate {
 export function planCheckRequests(
   pending: readonly CheckCandidate[],
   openLastHour: number,
-  opts: { block?: number; hourCap?: number } = {},
+  opts: { block?: number; hourCap?: number; market?: Market } = {},
 ): CheckCandidate[] {
+  // Update 3: Markt waehlbar (DE Standard, FR freigegeben 20.12.2026), immer nur EIN Markt je Plan
+  const market = opts.market ?? "DE";
   const block = Math.min(opts.block ?? CHECK_BLOCK, CHECK_BLOCK);
   const cap = Math.min(opts.hourCap ?? CHECK_HOUR_CAP, CHECK_HOUR_CAP);
   const budget = Math.max(0, Math.min(block, cap - Math.max(0, openLastHour)));
@@ -329,7 +331,7 @@ export function planCheckRequests(
   const seenRoom = new Set<string>();
   const seenId = new Set<string>();
   return pending
-    .filter((c) => c.market === "DE" && c.requestedAt === null && typeof c.id === "string" && c.id && c.room)
+    .filter((c) => c.market === market && c.requestedAt === null && typeof c.id === "string" && c.id && c.room)
     .sort((a, b) => b.at - a.at || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
     .filter((c) => {
       // einmal je Raum und je Creator pro Aufruf

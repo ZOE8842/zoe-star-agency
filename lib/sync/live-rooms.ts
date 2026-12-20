@@ -156,6 +156,10 @@ async function computeAlerts(sb: SupabaseClient, now: number): Promise<{ armed: 
   return { armed: true, created, requested };
 }
 
+// FR (Update 3, Freigabe Nesip 20.12.2026: FR-Pruefer ueber fr_check): gleiche Regeln je Markt,
+// Block 30, zusaetzlich hoechstens ein FR-Block je 10 Minuten (= hoechstens 6 Bloecke je Stunde).
+// Abschalten ohne Deploy: ZOE_AUTO_CHECK_FR=0 (DE weiter ZOE_AUTO_CHECK_DE=0).
+export const FR_BLOCK_GAP_MS = 10 * 60_000;
 // ZOE 1.6 (PRIORITAET_START 2): Pruefauftraege fuer Masterlisten-Profile, die frisch
 // LIVE sind, aber keine frische Pruefung haben. Einmal je Raum (nur solange
 // check_requested_at leer ist, atomar per Filter im UPDATE), nur DE, Durchsatz des
@@ -166,13 +170,35 @@ async function computeAlerts(sb: SupabaseClient, now: number): Promise<{ armed: 
 // begrenzt zusaetzlich selbst). Alarm-Pruefanforderungen (computeAlerts, nur bei
 // scharfen Alarmen) laufen wie bisher getrennt, zaehlen aber ins Stundenbudget.
 async function autoRequestChecks(sb: SupabaseClient, now: number): Promise<number> {
-  if (process.env.ZOE_AUTO_CHECK_DE === "0") return 0;
+  const markets = (["DE", "FR"] as const).filter((m) => process.env[`ZOE_AUTO_CHECK_${m}`] !== "0");
+  if (!markets.length) return 0;
   const data = await loadLiveData(sb, now);
   if (!data.connected || data.problem) return 0;
+  let requested = 0;
+  for (const m of markets) requested += await autoRequestChecksMarket(sb, data, m, now);
+  return requested;
+}
+
+async function autoRequestChecksMarket(
+  sb: SupabaseClient,
+  data: Awaited<ReturnType<typeof loadLiveData>>,
+  market: "DE" | "FR",
+  now: number,
+): Promise<number> {
   // Paket 1.7 (Abgleich): keine Auftraege, solange die Quelle nicht "ok" ist
   // (ausserhalb Fenster, blockiert, veraltet) - keine automatische Wiederholung
-  if (sourceState(data.health, "scout_feed", "DE", now, BOARD_ROOM_TTL_MS) !== "ok") return 0;
-  const res = select(selectInput(data, "DE", now));
+  if (sourceState(data.health, "scout_feed", market, now, BOARD_ROOM_TTL_MS) !== "ok") return 0;
+  if (market === "FR") {
+    // hoechstens ein FR-Block je 10 Minuten; ohne sicheren Lesewert keine neuen Auftraege
+    const { data: last, error } = await sb
+      .from("live_rooms")
+      .select("check_requested_at")
+      .eq("market", "FR")
+      .gte("check_requested_at", new Date(now - FR_BLOCK_GAP_MS).toISOString())
+      .limit(1);
+    if (error || !Array.isArray(last) || last.length > 0) return 0;
+  }
+  const res = select(selectInput(data, market, now));
   const pending: CheckCandidate[] = res.pending
     .filter((s) => s.row.creator_id)
     .map((s) => ({
@@ -183,15 +209,15 @@ async function autoRequestChecks(sb: SupabaseClient, now: number): Promise<numbe
   const { count, error: countError } = await sb
     .from("live_rooms")
     .select("room_id", { count: "exact", head: true })
-    .eq("market", "DE")
+    .eq("market", market)
     .gte("check_requested_at", hourAgo);
   if (countError || typeof count !== "number") return 0; // ohne sicheren Zaehler keine neuen Auftraege
   let requested = 0;
-  for (const c of planCheckRequests(pending, count)) {
+  for (const c of planCheckRequests(pending, count, { market })) {
     const { data: upd, error } = await sb
       .from("live_rooms")
       .update({ check_requested_at: new Date(now).toISOString() })
-      .eq("market", "DE")
+      .eq("market", market)
       .eq("room_id", c.room)
       .eq("creator_id", c.id)
       .is("check_requested_at", null)

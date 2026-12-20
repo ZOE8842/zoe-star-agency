@@ -65,3 +65,22 @@ test('Abdeckung: Masterliste, heute gesichtet, frisch geprueft, letzte Pruefung'
   assert.match(M.coverageText(M.coverageFor(inp, 'DE', {total: null, at: null}), now), /unbekannt \(Dienst meldet sie noch nicht\)/)
   assert.match(M.coverageText({...cov, lastCheckAt: null}, now), /noch keine Prüfung/)
 })
+
+// Update 3: FR-Pruefer freigegeben (Nesip 20.12.2026), gleiche Regeln, immer nur ein Markt je Plan
+test('FR: eigener Plan je Markt, gleiche Grenzen, nie gemischt', () => {
+  const mixed = [c(1), c(2, {market: 'FR'}), c(3, {market: 'FR', requestedAt: 500}), c(4, {market: 'FR', room: '9002', id: 'sec2'})]
+  assert.deepEqual(S.planCheckRequests(mixed, 0, {market: 'FR'}).map((x) => [x.id, x.room]), [['sec2', '9002']])
+  assert.deepEqual(S.planCheckRequests(mixed, 0).map((x) => x.id), ['sec1'])
+  const many = Array.from({length: 100}, (_, i) => c(i, {market: 'FR'}))
+  assert.equal(S.planCheckRequests(many, 0, {market: 'FR'}).length, 30)
+  assert.equal(S.planCheckRequests(many, 120, {market: 'FR'}).length, 0)
+})
+
+test('FR im Sync: eigener Schalter, Quelle je Markt, hoechstens ein Block je 10 Min.', () => {
+  const s = readFileSync(new URL('../lib/sync/live-rooms.ts', import.meta.url), 'utf8')
+  assert.match(s, /process\.env\[`ZOE_AUTO_CHECK_\$\{m\}`\] !== "0"/)
+  assert.match(s, /sourceState\(data\.health, "scout_feed", market, now, BOARD_ROOM_TTL_MS\) !== "ok"/)
+  assert.match(s, /FR_BLOCK_GAP_MS = 10 \* 60_000/)
+  assert.match(s, /planCheckRequests\(pending, count, \{ market \}\)/)
+  assert.doesNotMatch(s, /\.eq\("market", "DE"\)/)
+})
