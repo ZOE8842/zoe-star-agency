@@ -147,6 +147,11 @@ async function computeAlerts(sb: SupabaseClient, now: number): Promise<{ armed: 
 // LIVE sind, aber keine frische Pruefung haben. Einmal je Raum (nur solange
 // check_requested_at leer ist, atomar per Filter im UPDATE), nur DE, Durchsatz des
 // Pruefdienstes (planCheckRequests). Abschalten ohne Deploy: ZOE_AUTO_CHECK_DE=0.
+// Bekannte Grenzen (Codex 20.12.): Zaehlen und Setzen sind getrennt; bei zwei
+// gleichzeitigen Syncs kann das Stundenbudget einmalig um bis zu einen Block
+// ueberschritten werden (es gibt nur einen Dienst im 5-min-Takt; der Pruefdienst
+// begrenzt zusaetzlich selbst). Alarm-Pruefanforderungen (computeAlerts, nur bei
+// scharfen Alarmen) laufen wie bisher getrennt, zaehlen aber ins Stundenbudget.
 async function autoRequestChecks(sb: SupabaseClient, now: number): Promise<number> {
   if (process.env.ZOE_AUTO_CHECK_DE === "0") return 0;
   const data = await loadLiveData(sb, now);

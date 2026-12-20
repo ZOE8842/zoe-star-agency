@@ -55,7 +55,12 @@ test('Abdeckung: Masterliste, heute gesichtet, frisch geprueft, letzte Pruefung'
   const cov = M.coverageFor(inp, 'DE', {total: 23976, at: now - 3_600_000})
   assert.deepEqual({...cov, masterAt: null}, {masterTotal: 23976, masterAt: null, seenToday: 2, checkedFresh: 1, checked2h: 2, lastCheckAt: now - 10_000})
   const txt = M.coverageText(cov, now)
-  assert.match(txt, /aktive Masterliste 23\.976 · heute gesichtet 2 \(0,01 %\) · frisch geprüft 1/)
+  assert.match(txt, /aktive Masterliste 23\.976 · heute gesichtet \(letzte 6 h\) 2 \(0,01 %\) · frisch geprüft 1/)
+  // unknown/error zaehlt nicht als frisch geprueft, und nur die juengste Pruefung zaehlt
+  const inp2 = {...inp, checks: [{id: 'sec2', market: 'DE', room: '1002', eligible: null, at: now - 20_000},
+    {id: 'sec1', market: 'DE', room: '1001', eligible: true, at: now - 40_000},
+    {id: 'sec1', market: 'DE', room: '1001', eligible: null, at: now - 5_000}]}
+  assert.equal(M.coverageFor(inp2, 'DE', {total: 1, at: null}).checkedFresh, 0)
   assert.match(txt, /letzte Prüfung vor 0 min/)
   assert.match(M.coverageText(M.coverageFor(inp, 'DE', {total: null, at: null}), now), /unbekannt \(Dienst meldet sie noch nicht\)/)
   assert.match(M.coverageText({...cov, lastCheckAt: null}, now), /noch keine Prüfung/)

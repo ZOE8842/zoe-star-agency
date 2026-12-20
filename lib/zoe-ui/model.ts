@@ -207,7 +207,7 @@ export interface ZoeFunnel {
 export interface ZoeCoverage {
   masterTotal: number | null; // aktive Masterliste des Marktes (Profile)
   masterAt: number | null; // Stand der Masterliste (ms)
-  seenToday: number; // davon heute im Feed gesichtet (eindeutige sec_uid)
+  seenToday: number; // davon heute im Feed gesichtet (eindeutige sec_uid; Datenstand max. 6 h)
   checkedFresh: number; // davon frisch und raumbezogen geprueft (Frist checkTTL)
   checked2h: number; // davon in den geladenen 2 h ueberhaupt geprueft
   lastCheckAt: number | null; // juengste Pruefung des Marktes (ms)
@@ -226,15 +226,22 @@ export function coverageFor(
     if (!prev || prev.at < r.at) latest.set(r.id, r);
   }
   let last: number | null = null;
-  const fresh = new Set<string>();
   const any = new Set<string>();
+  // Codex P2: je Creator zaehlt nur die juengste Pruefung, und nur ein eindeutiges
+  // Ergebnis (frei/nicht frei); unknown/error ist keine Pruefung im Sinne der Abdeckung
+  const newest = new Map<string, CandCheck>();
   for (const c of input.checks) {
     if (c.market !== market || !(c.at <= input.now)) continue;
     if (last === null || c.at > last) last = c.at;
-    const r = latest.get(c.id);
-    if (!r) continue;
+    if (!latest.has(c.id)) continue;
     any.add(c.id);
-    if (c.room === r.room && c.at >= r.start && input.now - c.at <= input.checkTTL) fresh.add(c.id);
+    const prev = newest.get(c.id);
+    if (!prev || c.at > prev.at) newest.set(c.id, c);
+  }
+  const fresh = new Set<string>();
+  for (const [id, c] of newest) {
+    const r = latest.get(id)!;
+    if ((c.eligible === true || c.eligible === false) && c.room === r.room && c.at >= r.start && input.now - c.at <= input.checkTTL) fresh.add(id);
   }
   const total = typeof master.total === "number" && Number.isSafeInteger(master.total) && master.total >= 0 ? master.total : null;
   return {
@@ -252,7 +259,8 @@ export function coverageText(c: ZoeCoverage, now: number): string {
   const age = c.lastCheckAt === null ? "noch keine Prüfung" : `letzte Prüfung vor ${Math.max(0, Math.floor((now - c.lastCheckAt) / 60_000))} min`;
   return (
     `Abdeckung: aktive Masterliste ${c.masterTotal === null ? "unbekannt (Dienst meldet sie noch nicht)" : c.masterTotal.toLocaleString("de-DE")}` +
-    ` · heute gesichtet ${c.seenToday}${pct(c.seenToday)}` +
+    // Codex P2: der Datenstand reicht nur 6 h zurueck, das steht so in der Anzeige
+    ` · heute gesichtet (letzte 6 h) ${c.seenToday}${pct(c.seenToday)}` +
     ` · frisch geprüft ${c.checkedFresh}${pct(c.checkedFresh)}` +
     ` · geprüft letzte 2 h ${c.checked2h} · ${age}.`
   );
