@@ -9,7 +9,7 @@ import { createLinksAction, markSentAction, revokeLinkAction, syncWeekRosterActi
 type Item = { creatorId: string; handle: string; version: number; slots: number; alreadySent: boolean };
 type Link = { creatorId: string; handle: string; language: string; message: string };
 
-export function PushRunde({ connected, canSync }: { connected: boolean; canSync: boolean }) {
+export function PushRunde({ connected, canSync, storageReady, listStatus }: { storageReady?: boolean; listStatus?: string; connected: boolean; canSync: boolean }) {
   const [msg, setMsg] = useState("");
   const [busy, setBusy] = useState(false);
   const [links, setLinks] = useState<Link[]>([]);
@@ -27,10 +27,10 @@ export function PushRunde({ connected, canSync }: { connected: boolean; canSync:
   };
 
   return (
-    <section aria-label="Push-Runde verwalten" style={box}>
+    <section id="push-runde" aria-label="Push-Runde verwalten" style={box}>
       <strong style={{ fontSize: 15 }}>Push-Runde verwalten</strong>
       <p style={{ margin: "4px 0 10px", fontSize: 13, color: "#565b68" }}>
-        {connected ? "Push-Speicher verbunden." : "Push-Speicher nicht verbunden (Migration 0070 nicht eingespielt). Links und Yang-Export gesperrt."}
+        {connected ? "Push-Speicher verbunden." : (storageReady ? (listStatus || "Empfängerliste prüfen") : "Push-Speicher nicht erreichbar") + " · Links und Yang-Export gesperrt."}
         {" "}Kein automatischer Versand. Kopieren gilt nicht als Versand.
       </p>
       <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>

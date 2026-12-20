@@ -91,7 +91,7 @@ export default async function PlanungPage() {
   const locked = state !== "vollstaendig";
   const options = {
     allowFR: FR_ENABLED,
-    logo: "/brand/zoe-de.webp",
+    logo: "/brand/zoe-de-161.webp",
     locked,
     lockedText: locked ? STATE_TEXT[state] + " · Speichern, Export und Links sind deaktiviert" : "",
     savedText: "Geprüft · nur in dieser Ansicht übernommen, nicht gespeichert",
@@ -106,7 +106,7 @@ export default async function PlanungPage() {
     <>
       <PlanungClient snapshot={data} options={options} status={status} />
       {/* 05/06: Wochenrunde (0070) mit Links und Yang-Export */}
-      <PushRunde connected={storeConnected && state === "vollstaendig"} canSync={canSync} />
+      <PushRunde connected={storeConnected && state === "vollstaendig"} canSync={canSync} storageReady={storeConnected} listStatus={status.title} />
       <details open={locked}>
         <summary style={{ padding: 14, cursor: "pointer", fontWeight: 700 }}>Platinum Push · Creator-Vorschau DE / FR / TR</summary>
         {otherWeek ? <PlanungStart week={campaign(now)} issue="outdated" /> : <PlanungStart week={campaign(now)} issue={issue} />}

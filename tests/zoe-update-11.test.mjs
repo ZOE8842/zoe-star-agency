@@ -7,7 +7,10 @@ import {readFileSync} from 'node:fs'
 import {createHash} from 'node:crypto'
 import vm from 'node:vm'
 
-const read = (p) => readFileSync(new URL('../' + p, import.meta.url), 'utf8')
+// Zeilenenden vereinheitlichen (Windows-Checkout mit CRLF)
+const read = (p) => readFileSync(new URL('../' + p, import.meta.url), 'utf8').replace(/\r\n/g, '\n')
+// Bundles enthalten die Quellen byteweise (inkl. Zeilenenden)
+const readRaw = (p) => readFileSync(new URL('../' + p, import.meta.url), 'utf8')
 const bytes = (p) => readFileSync(new URL('../' + p, import.meta.url))
 const sha = (b) => createHash('sha256').update(b).digest('hex').toUpperCase()
 
@@ -30,8 +33,8 @@ async function brandTs() {
 test('brandFor: DE Gold, FR Blau-Weiss-Rot, sonst Fehler (nie fremde Marke)', async () => {
   const b = await brandTs()
   // ZOE 1.6: wieder die vollstaendigen Originale (Motiv-Freistellung verworfen), Stern direkt hinter ZOE
-  assert.deepEqual(b.brandFor('DE'), {src: '/brand/zoe-de.webp', alt: 'ZOE★ Star Agency'})
-  assert.deepEqual(b.brandFor('FR'), {src: '/brand/zoe-fr.webp', alt: 'ZOE★ Star France'})
+  assert.deepEqual(b.brandFor('DE'), {src: '/brand/zoe-de-161.webp', alt: 'ZOE★ Star Agency'})
+  assert.deepEqual(b.brandFor('FR'), {src: '/brand/zoe-fr-161.webp', alt: 'ZOE★ Star France'})
   assert.deepEqual({...b.ORIGINAL_SRC}, {DE: '/brand/zoe-de.webp', FR: '/brand/zoe-fr.webp'})
   assert.throws(() => b.brandFor('IT'))
   assert.throws(() => b.brandFor('__proto__'))
@@ -68,7 +71,7 @@ function fakeShell() {
 
 test('brand.js: logo(market) nur Originalbild 60x60, Modus vor dem ersten Zeichnen, Land und Modus getrennt', () => {
   const {api, store} = brandJs('black')
-  assert.equal(api.logo('FR'), '<img class="zoe-brand" width="60" height="60" src="/brand/zoe-fr.webp" alt="ZOE★ Star France" fetchpriority="high">')
+  assert.equal(api.logo('FR'), '<img class="zoe-brand" width="60" height="60" src="/brand/zoe-fr-161.webp" alt="ZOE★ Star France" fetchpriority="high">')
   assert.throws(() => api.logo('XX'))
   const shell = fakeShell()
   const ctl = api.bindBrand(shell, 'DE')
@@ -77,7 +80,7 @@ test('brand.js: logo(market) nur Originalbild 60x60, Modus vor dem ersten Zeichn
   ctl.update('FR')
   assert.equal(shell.dataset.zoeMarket, 'FR')
   assert.equal(shell.dataset.zoeTheme, 'black') // Landwechsel laesst Modus stehen
-  assert.equal(shell.img.attrs.src, '/brand/zoe-fr.webp')
+  assert.equal(shell.img.attrs.src, '/brand/zoe-fr-161.webp')
   // Schalter data-zoe-mode="white"
   shell.listeners.click({target: {closest: () => shell.btns[0]}})
   assert.equal(shell.dataset.zoeTheme, 'white')
@@ -94,7 +97,7 @@ test('Bundles: kein generierter Stern/Schriftzug, kein altes Logo, theme.css nac
     assert.ok(!js.includes('M13 0 16.8 8.6'), p + ': Stern')
     assert.ok(!js.includes('STAR AGENCY</small>'), p + ': alte Wortmarke')
     assert.ok(!js.includes('/app-icons/icon-192.png'), p + ': altes Logo')
-    assert.ok(js.includes("'/brand/zoe-de.webp'") && js.includes("'/brand/zoe-fr.webp'"), p)
+    assert.ok(js.includes("'/brand/zoe-de-161.webp'") && js.includes("'/brand/zoe-fr-161.webp'"), p)
     // ZOE 1.5: Flaggen-Umschalter mit zugaenglichen Laendernamen
     assert.ok(js.includes(`aria-label="'+zoeFlags[m].name`) && js.includes("name:'Deutschland'") && js.includes("name:'Frankreich'"), p)
     // ZOE 1.6: Hell/Dunkel als Schalter direkt neben den Flaggen (data-appearance)
@@ -110,16 +113,16 @@ test('Bundles: kein generierter Stern/Schriftzug, kein altes Logo, theme.css nac
 })
 
 test('Bundles entsprechen den Quellen', () => {
-  const z = (f) => read('vendor/zoe-ui/src/' + f)
-  const s = (f) => read('vendor/scout-1.1/src/' + f)
+  const z = (f) => readRaw('vendor/zoe-ui/src/' + f)
+  const s = (f) => readRaw('vendor/scout-1.1/src/' + f)
   const css = (u) => u + '\n' + z('design-1.1.css') + '\n' + z('theme.css')
   // ZOE 1.4: zoe.js enthaelt zusaetzlich dashboard-1.4.css (nach design-1.1.css, vor theme.css)
   // Integration 1.4: supporter.css direkt nach ui.css, supporter.js nach ui.js (Supporter 1.4)
   const zoeCss = z('ui.css') + '\n' + z('supporter.css') + '\n' + z('design-1.1.css') + '\n' + z('dashboard-1.4.css') + '\n' + z('creator-detail.css') + '\n' + z('theme.css')
   const zoe = '(()=>{\n"use strict";\n' + z('icons.js') + z('brand.js') + 'const styles=' + JSON.stringify(zoeCss) + ';\n' + z('creator-detail.js') + '\n' + z('ui.js') + '\n' + z('supporter.js') + '\n})();\n'
   const scout = '(()=>{\n"use strict";\n' + s('icons.js') + z('brand.js') + 'const styles=' + JSON.stringify(css(s('ui.css'))) + ';\n' + s('ui.js') + '\n})();\n'
-  assert.equal(read('public/zoe-ui/zoe.js'), zoe)
-  assert.equal(read('public/zoe-ui/scout-1.1.js'), scout)
+  assert.equal(readRaw('public/zoe-ui/zoe.js'), zoe)
+  assert.equal(readRaw('public/zoe-ui/scout-1.1.js'), scout)
 })
 
 test('Keine doppelte Leiste: auf ZOE-Seiten nur natives Ersatzmenue, das nach dem Mount verschwindet', () => {
@@ -129,7 +132,7 @@ test('Keine doppelte Leiste: auf ZOE-Seiten nur natives Ersatzmenue, das nach de
   assert.match(read('components/zoe-ui/ZoeSwitch.module.css'), /:global\(html\[data-zoe-ui="ready"\]\) \.bar \{\s*display: none;/)
   for (const f of ['components/zoe-ui/ZoeOverlay.tsx', 'components/scout/ZoeOverlay.tsx']) {
     assert.match(read(f), /document\.documentElement\.dataset\.zoeUi = "ready"/, f)
-    assert.match(read(f), /\?v=16-brand"/, f)
+    assert.match(read(f), /\?v=161-brand"/, f)
   }
   // Rueckwege in den ZOE-Oberflaechen
   assert.match(read('components/zoe-ui/ZoeAdmin.tsx'), /href: ZOE_CLASSIC_ADMIN/)
@@ -157,7 +160,7 @@ test('Rot heisst "Fuer mich ausblenden", keine globale Deaktivierung aus dem Ras
 
 test('Heute startet auf Tag, fehlende Werte als "–", "Stand fehlt" getrennt von "Niemand live"', () => {
   const ui = read('vendor/zoe-ui/src/ui.js')
-  assert.match(ui, /function go\(v\)\{[\s\S]*?month=false;order='diamonds'/)
+  assert.match(ui, /function go\(v,watch=false\)\{[\s\S]*?month=false;[\s\S]*?order='diamonds'/)
   // Integration 1.4: Unterscheidung jetzt in ownStatus() aus Paket 1.3
   assert.ok(ui.includes("if(stale||count==null)return 'LIVE-Stand unklar'"))
   assert.ok(ui.includes("if(count===0)return 'Gerade niemand live'"))

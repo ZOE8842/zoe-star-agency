@@ -2,11 +2,11 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {readFileSync} from 'node:fs'
 import vm from 'node:vm'
-const read = p => readFileSync(new URL('../'+p,import.meta.url),'utf8')
+const read = p => readFileSync(new URL('../'+p,import.meta.url),'utf8').replace(/\r\n/g,'\n')
 const settle = () => new Promise(resolve=>setImmediate(resolve))
 async function mount(start='today',market='DE',count=11, delivered=8){
   const nodes = {}, calls=[], routes=[], handlers={}, storage=new Map()
-  const lookup = key => nodes[key] ??= {dataset:{},innerHTML:'',addEventListener(){},querySelectorAll(){return []},classList:{toggle(){}}}
+  const lookup = key => nodes[key] ??= {dataset:{},innerHTML:'',addEventListener(){},querySelectorAll(){return []},classList:{toggle(){},remove(){},add(){}}}
   const root={querySelector:lookup,addEventListener:(k,fn)=>handlers[k]=fn}
   const store={getItem:k=>storage.get(k),setItem:(k,v)=>storage.set(k,v)}
   const window={sessionStorage:store,localStorage:store,location:{assign:s=>routes.push(s)},scrollTo(){},addEventListener(){},removeEventListener(){},dispatchEvent(){}}
@@ -38,9 +38,9 @@ test('Heute und Menü führen zur gemeinsamen Planung, ohne lokale Termindaten',
 })
 test('Land und Originalmarke wechseln, Push bleibt in FR aus',async()=>{
   const ui=await mount()
-  assert.match(ui.html('header'),/zoe-de\.webp/)
+  assert.match(ui.html('header'),/zoe-de-161\.webp/)
   await ui.click('market-FR')
-  assert.match(ui.html('header'),/zoe-fr\.webp/)
+  assert.match(ui.html('header'),/zoe-fr-161\.webp/)
   assert.doesNotMatch(ui.body()+ui.html('aside'),/go-push/)
   await ui.click('go-push')
   assert.deepEqual(ui.routes,[])

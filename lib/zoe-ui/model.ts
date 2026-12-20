@@ -53,6 +53,7 @@ export interface ZoeProfile {
   handle: string;
   avatar?: string;
   videoKey?: string;
+  session?: number; // Start oder erste Sichtung als Vergleichswert im Profil. Keine Raum-ID.
   detail?: import("./creator-detail").CreatorDetail;
   market: ZoeMarket;
   own: boolean;
@@ -534,6 +535,7 @@ export function buildCandidates(input: CandInput): ZoeProfile[] {
         id,
         version: decision?.version ?? 0,
         handle: r.handle,
+        session: r.start,
         market,
         own: false,
         live,
@@ -616,6 +618,7 @@ export function buildCandidates(input: CandInput): ZoeProfile[] {
       const live = o.listed ? (input.ownStale[market] ? null : true) : false;
       out.push({
         id: `bs:${market}:${o.handle}`,
+        session: room?.start,
         version: 0,
         handle: o.handle,
         market,

@@ -53,7 +53,7 @@ function mount(el,api,opts={}){
  /* ZOE-1.5 M1: Kopf und Menü auch ohne Daten */
  const c=result?.counts||{};
  const nav=(v,k,t,n)=>btn('go-'+v,ic(k,20)+t+(n?'<b class="num">'+fmt(n)+'</b>':''),'navitem '+on(view,v));
- $('aside').innerHTML=brand()+`<div class="navset">${nav('today','LayoutDashboard','Dashboard')}${nav('own','UsersRound','Meine Creator')}${nav('push','CalendarClock','Push-Planung')}</div><small>RECRUITING</small><div class="navset">${nav('live','Radar','LIVE-Scouting',c.live)}${nav('mine','Bookmark','Meine Auswahl',c.mine)}${nav('master','ListChecks','Masterliste')}${nav('off','UserRoundMinus','Deaktiviert',c.off)}${btn('more',ic('Menu',20)+'Menü','navitem')/* ZOE-1.1 U2: Darstellung auch am Desktop */}</div>${links.length?'<small>WEITERE</small><div class="navset">'+links.map(l=>`<a class="navitem" href="${esc(l.href)}">${ic(l.icon||'ChevronLeft',20)}${esc(l.label)}</a>`).join('')+'</div>':''}<div class="account"><b>N</b><div><strong>Nesip</strong><small>Administrator</small></div></div>`;
+ $('aside').innerHTML=brand()+`<div class="navset">${nav('today','LayoutDashboard','Dashboard')}${nav('own','UsersRound','Meine Creator')}${market==='DE'?nav('push','CalendarClock','Push-Planung'):''}</div><small>RECRUITING</small><div class="navset">${nav('live','Radar','LIVE-Scouting',c.live)}${nav('mine','Bookmark','Meine Auswahl',c.mine)}${nav('master','ListChecks','Masterliste')}${nav('off','UserRoundMinus','Deaktiviert',c.off)}${btn('more',ic('Menu',20)+'Menü','navitem')/* ZOE-1.1 U2: Darstellung auch am Desktop */}</div>${links.length?'<small>WEITERE</small><div class="navset">'+links.map(l=>`<a class="navitem" href="${esc(l.href)}">${ic(l.icon||'ChevronLeft',20)}${esc(l.label)}</a>`).join('')+'</div>':''}<div class="account"><b>N</b><div><strong>Nesip</strong><small>Administrator</small></div></div>`;
  $('header').innerHTML=`${icon('more','Menu','Menü öffnen','menu-open',22)}${brand()}<div class="crumb">${['today','own','push'].includes(view)?'Agentur':'Recruiting'} ${ic('ChevronRight',15)} <strong>${modes[view]}</strong></div><div class="right">${DEMO?btn('help','Demo','demo'):''}${marketSwitch(market)/* ZOE-1.5: Flaggen statt DE/FR-Text */}${appearanceButton()}${icon('alerts','Bell','Supporter-Hinweise','bell '+(c.watch?'dot':''),21)}</div>`;
  brandCtl.update(market);
  const bell=$('header .bell');
@@ -143,7 +143,7 @@ function mount(el,api,opts={}){
  <div class="hero"><span>${stone()} Diamanten ${month?'im Monat':'heute'}</span><strong>${fmt(month?s.month:s.today)}</strong><span>${month?'Bonus bisher · '+(s.bonus==null?'–':fmt(s.bonus)+' $'):'Letzte Stunde · '+(s.growth>0?'+':'')+fmt(s.growth)}</span></div>
  <div class="kpis"><div><small>${month?'Bonusprognose':'Gestern'}</small><strong>${month?(s.forecast==null?'–':fmt(s.forecast)+' $'):fmt(s.yesterday)}</strong></div><div><small>Aktiv heute</small><strong>${fmt(s.active)}</strong></div><div><small>Gültig heute</small><strong>${fmt(s.rate)} %</strong></div><div><small>Jetzt live</small><strong>${fmt(result.counts.own)}</strong></div></div></div>
  <div class="columns"><div><div class="section"><h2>Jetzt live</h2>${btn('go-own','Alle ansehen','link')}</div><div class="rows">${result.items.slice(0,6).map(p=>row(p,true)).join('')||'<p>Keine Lives gemeldet</p>'}</div></div>
- <div><div class="section"><h2>Heute im Fokus</h2></div><div class="rows">${line('go-push','CalendarClock','Push-Zeiten sammeln','Mittwoch bis Sonntag')}${line('go-live','Radar','Scouting öffnen',result.feedOK===false?'Feed veraltet':fmt(result.counts.live)+' freie LIVE-Profile')}${line('go-mine','Bookmark','Meine Auswahl',fmt(result.counts.mine)+' zugeordnet')}</div></div></div>`
+ <div><div class="section"><h2>Heute im Fokus</h2></div><div class="rows">${market==='DE'?line('go-push','CalendarClock','Push-Zeiten sammeln','Mittwoch bis Sonntag'):''}${line('go-live','Radar','Scouting öffnen',result.feedOK===false?'Feed veraltet':fmt(result.counts.live)+' freie LIVE-Profile')}${line('go-mine','Bookmark','Meine Auswahl',fmt(result.counts.mine)+' zugeordnet')}</div></div></div>`
  }
  function push(){
  if(!api.readSlots||!api.saveSlots)return head()+'<p>Die Push-Planung ist noch nicht angebunden.</p>';
@@ -184,9 +184,19 @@ function mount(el,api,opts={}){
  body.innerHTML=page();
  if(oldField){const f=$('#find');f.focus({preventScroll:true});if(pos!=null)f.setSelectionRange(pos,pos)}
  $('#results').innerHTML=listing();bindTiles()}
- }catch(e){if(token!==now)return;removeTiles();close();result=null;header();/* ZOE-1.5 M1: Menü bleibt bei Ausfall bedienbar */$('#body').innerHTML='<p>Daten konnten nicht geladen werden.</p>'+btn('retry','Erneut versuchen','primary')}
+ }catch(e){if(token!==now)return;resetView();$('#body').innerHTML='<p>Daten konnten nicht geladen werden.</p>'+btn('retry','Erneut versuchen','primary')}
  }
- function go(v){clearTimeout(throttle);view=v;offset=0;only=false;search='';month=false;order='diamonds';close();window.scrollTo(0,0);refresh()}
+ function resetView(){
+ removeTiles();close();result=null;undo=undefined;clearTimeout(notice);$('.toast').hidden=true;
+
+ $('#body').innerHTML='<p role="status">Daten werden geladen …</p>';header()
+ }
+ function go(v,watch=false){
+ if(v==='push'&&!DEMO){
+  if(market!=='DE')return toast('Push-Zeiten sind nur für Deutschland verfügbar.');
+  return window.location.assign('/portal/admin/planung')
+ }
+ clearTimeout(throttle);view=v;offset=0;only=false;search='';month=false;order='diamonds';resetView();if(watch){only=true}window.scrollTo(0,0);return refresh()}
  async function decide(p,state,reverse=false){
  if(pending||!p||result?.readOnly)return;
  pending=true;
@@ -201,7 +211,7 @@ function mount(el,api,opts={}){
  const b=e.target.closest('[data-a]');if(!b||pending)return;
  const a=b.dataset.a,id=b.closest('[data-id]')?.dataset.id,p=result?.items.find(i=>i.id===id);
  if(a.startsWith('go-'))return go(a.slice(3));
- if(a.startsWith('market-')){const next=a.slice(-2);if(next!=='DE'&&next!=='FR')return;market=next;header();try{opts.onMarket?.(market)}catch{};return go(view)}/* ZOE-1.1 U6 */
+ if(a.startsWith('market-')){const next=a.slice(-2);if(next!=='DE'&&next!=='FR')return;market=next;try{window.sessionStorage.setItem('zoe:market',market)}catch{};try{opts.onMarket?.(market)}catch{};return go(view)}/* ZOE-1.1 U6 */
  if(a==='profile'&&p)return profile(p);
  if(['off','mine','active'].includes(a))return decide(p,a);
  if(a==='undo'&&undo)return decide(undo,undo.previous,true);
@@ -213,12 +223,13 @@ function mount(el,api,opts={}){
  if(a==='prev'||a==='next'){offset+=a==='next'?limit:-limit;window.scrollTo(0,0)}
  if(a==='help')return show(bar('Design-Test')+`<p>Alle Profile, Bilder und LIVE-Werte sind Beispiele. Entscheidungen bleiben in diesem Browser.</p><p>Rot deaktiviert, Grün ordnet dir ein Profil zu. Prüfe den Ausschluss unter Masterliste mit „Import testen“.</p><p>50.000 simulierte Profile einschließlich der eigenen Creator, auf DE und FR verteilt. Kein Versand und keine Verbindung zu TikTok.</p>`);
  if(a==='more'){/* ZOE-1.1 U2/U5: Rueckwege und Darstellung */
- show(bar('Menü')+line('go-today','LayoutDashboard','Dashboard','')+line('go-live','Radar','LIVE-Scouting','')+line('go-mine','Bookmark','Meine Auswahl','')+line('go-master','ListChecks','Masterliste','')+line('go-own','UsersRound','Meine Creator','Lives und Profile')+line('go-push','CalendarClock','Push-Planung','Zeiten und Entwurf')+line('go-off','UserRoundMinus','Deaktiviert','Profile verwalten')+links.map(linkLine).join('')+(DEMO?line('help','Info','Design-Test','Beispieldaten'):''));
+ show(bar('Menü')+line('go-today','LayoutDashboard','Dashboard','')+line('go-live','Radar','LIVE-Scouting','')+line('go-mine','Bookmark','Meine Auswahl','')+line('go-master','ListChecks','Masterliste','')+line('go-own','UsersRound','Meine Creator','Lives und Profile')+(market==='DE'?line('go-push','CalendarClock','Push-Planung','Mittwoch bis Sonntag'):'')+line('go-off','UserRoundMinus','Deaktiviert','Profile verwalten')+links.map(linkLine).join('')+(DEMO?line('help','Info','Design-Test','Beispieldaten'):''));
  return}
  if(a==='alerts'&&!result)return;/* Codex P2 */
  if(a==='alerts'&&result?.feedOK===false)return toast('Scout-Feed fehlt oder ist veraltet.');
+ if(a==='alerts'&&!result)return;
  if(a==='alerts')return show(bar('Supporter-Hinweise')+'<p>'+fmt(result.counts.watch)+' freie LIVE-Profile mit markierten Supportern in '+market+'.</p>'+btn('showwatch','Treffer ansehen','primary'));
- if(a==='showwatch'){go('live');only=true;return refresh()}
+ if(a==='showwatch')return go('live',true);
  if(a==='reimport'&&DEMO){api.importAgain().then(async r=>{await refresh();toast(fmt(r.total)+' Testprofile · '+fmt(r.off)+' deaktiviert')});return}
  if(a==='edit'&&p)return edit(p);
  if(a==='request')return textSheet('Erinnerung',market==='DE'?'Bitte schick mir bis Sonntagabend deine gewünschten Push-Zeiten für Mittwoch bis Sonntag mit Tag und Uhrzeit. Vielen Dank!':'Envoie-moi tes créneaux de promotion du mercredi au dimanche avant dimanche soir, avec le jour et l’heure. Merci !');

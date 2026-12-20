@@ -3,13 +3,16 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {readFileSync} from 'node:fs'
-const read = (p) => readFileSync(new URL('../' + p, import.meta.url), 'utf8')
+// Zeilenenden vereinheitlichen (Windows-Checkout mit CRLF)
+const read = (p) => readFileSync(new URL('../' + p, import.meta.url), 'utf8').replace(/\r\n/g, '\n')
 
 test('zoe.js: Kopf und Menue vor dem ersten Abruf und im Fehlerfall', () => {
   const ui = read('vendor/zoe-ui/src/ui.js')
   assert.ok(ui.includes('const c=result?.counts||{};'))
   assert.match(ui, /header\(\);\$\('#body'\)\.innerHTML='<p class="loading" role="status">Daten werden geladen …<\/p>';\n refresh\(\);/)
-  assert.ok(ui.includes("header();/* ZOE-1.5 M1 */$('#notice')"))
+  // 1.6.1: Fehlerzweig über resetView(), das header() zeichnet
+  assert.ok(ui.includes("resetView();$('#body').innerHTML='<p>'"))
+  assert.match(ui, /function resetView\(\)\{[\s\S]*?header\(\)/)
 })
 
 test('zoe.js: Burger links oben öffnet das volle Menue, Logo führt zum Dashboard (Umsetzung 1.6)', () => {
@@ -28,9 +31,9 @@ test('scout-1.1.js: Menue bleibt bei Ausfall, Kopf vor dem Abruf', () => {
 })
 
 test('Version 15m an beiden Browserdateien (und Scout)', () => {
-  assert.match(read('components/zoe-ui/ZoeOverlay.tsx'), /src="\/zoe-ui\/zoe\.js\?v=16-brand"/)
+  assert.match(read('components/zoe-ui/ZoeOverlay.tsx'), /src="\/zoe-ui\/zoe\.js\?v=161-brand"/)
   assert.match(read('components/planung/ZoePlanung.tsx'), /src="\/zoe-plan\/zoe-plan\.js\?v=15m"/)
-  assert.match(read('components/scout/ZoeOverlay.tsx'), /src="\/zoe-ui\/scout-1\.1\.js\?v=16-brand"/)
+  assert.match(read('components/scout/ZoeOverlay.tsx'), /src="\/zoe-ui\/scout-1\.1\.js\?v=161-brand"/)
 })
 
 test('Tempo: Freigabe und Datenabruf parallel, Ergebnis ohne Freigabe verworfen', () => {

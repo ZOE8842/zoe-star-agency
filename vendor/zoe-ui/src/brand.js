@@ -1,13 +1,13 @@
 /* ZOE 1.1 · Marke und Darstellung (aus brand.mjs der Übergabe 19.12.2026, Aura).
    Gleiche Logik wie brand.mjs, nur als Skriptteil des Bundles (ohne export),
    weil zoe.js und scout-1.1.js als einfache Skripte geladen werden.
-   * Nur die zwei Originalbilder unter /brand/ (bytegleich aus dem ZIP).
+   * Webversionen der Drive-PNGs, vollständig und proportional verkleinert.
    * Keine Schrift-/SVG-Marke, kein Filter, kein Beschnitt.
    * Modus "white"/"black" in localStorage zoe.color.v1, Land getrennt davon. */
 const zoeBrandMap=Object.freeze({
- /* Originalbilder, unverändert. */
- DE:{src:'/brand/zoe-de.webp',alt:'ZOE★ Star Agency'},
- FR:{src:'/brand/zoe-fr.webp',alt:'ZOE★ Star France'}
+ /* DE und FR aus dem Paket 1.6.1. */
+ DE:{src:'/brand/zoe-de-161.webp',alt:'ZOE★ Star Agency'},
+ FR:{src:'/brand/zoe-fr-161.webp',alt:'ZOE★ Star France'}
 });
 /* ZOE 1.5: Länderumschalter mit Flaggen (oben rechts), zugänglicher Name je Land */
 const zoeFlags=Object.freeze({

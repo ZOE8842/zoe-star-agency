@@ -53,9 +53,7 @@ export function PlanungClient({ snapshot, options, status }: { snapshot: PlanInp
           )}
           <button type="button" onClick={() => setShowMsg((v) => !v)} style={btn}>{showMsg ? "Nachricht ausblenden" : "Persönliche Nachricht"}</button>
           <a href="/push#vorschau" target="_blank" rel="noopener noreferrer" style={{ ...btn, textDecoration: "none" }}>Formularvorschau</a>
-          <button type="button" disabled style={{ ...btn, opacity: 0.5 }} title={locked ? "Erst mit verbundener, vollständiger Creator-Liste" : "Linkerstellung erst nach Freigabe von Migration 0070"}>
-            Persönliche Links erstellen
-          </button>
+          <a href="#push-runde" style={{ ...btn, textDecoration: "none" }}>Zu den Wochenlinks und zum Yang-Export</a>
         </div>
         {showMsg && (
           <div style={{ marginTop: 10 }}>

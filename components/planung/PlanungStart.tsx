@@ -33,7 +33,7 @@ export function PlanungStart({ week, issue }: Props) {
   return <section className={styles.root} data-theme={dark ? "dark" : "light"}>
     <div className={styles.container}>
       <div className={styles.toolbar}>
-        <a href="/portal/admin/zoe/heute" aria-label="ZOE★ Star Agency · Dashboard"><Image src="/brand/zoe-de.webp" alt="ZOE Star Agency" width={52} height={52} unoptimized /></a>
+        <a href="/portal/admin/zoe/heute" aria-label="ZOE★ Star Agency · Dashboard"><Image src="/brand/zoe-de-161.webp" alt="ZOE Star Agency" width={52} height={52} unoptimized /></a>
         <div><small>DE · Push-Planung</small>
           <h1>{dateLabel(week.start).slice(0,6)} – {dateLabel(week.dates[4])}</h1></div>
         <button type="button" onClick={toggle} aria-pressed={dark}>Dunkelmodus</button>

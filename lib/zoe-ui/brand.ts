@@ -1,8 +1,6 @@
 // ZOE 1.1 · Marke und Darstellung fuer normale React-Seiten (19.12.2026, Aura).
 //
 // Gleiche Zuordnung wie vendor/zoe-ui/src/brand.js (aus brand.mjs der Uebergabe):
-// DE = /brand/zoe-de.webp (Gold), FR = /brand/zoe-fr.webp (Blau-Weiss-Rot).
-// Beide Dateien liegen bytegleich zum ZIP unter public/brand/.
 // Keine Imports, damit Tests die Datei ohne Build laden koennen.
 // Originale (bytegleich, z. B. fuer App-Icons): ORIGINAL_SRC.
 
@@ -10,10 +8,9 @@ export type BrandMarket = "DE" | "FR";
 export type BrandMode = "white" | "black";
 
 const MAP: Readonly<Record<BrandMarket, { src: string; alt: string }>> = Object.freeze({
-  // ZOE 1.6 (Nesip 20.12., 01:15): vollstaendige Originale, keine Freistellung (die
-  // 1.5-Motive haben den Schriftzug beschaedigt). Name mit Stern direkt hinter ZOE.
-  DE: { src: "/brand/zoe-de.webp", alt: "ZOE★ Star Agency" },
-  FR: { src: "/brand/zoe-fr.webp", alt: "ZOE★ Star France" },
+  // Webversionen aus den beiden Original-PNGs von Nesip.
+  DE: { src: "/brand/zoe-de-161.webp", alt: "ZOE★ Star Agency" },
+  FR: { src: "/brand/zoe-fr-161.webp", alt: "ZOE★ Star France" },
 });
 
 // Wirft bei unbekanntem Markt: nie eine fremde oder Ersatzmarke anzeigen.

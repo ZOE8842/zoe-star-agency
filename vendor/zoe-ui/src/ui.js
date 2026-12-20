@@ -241,11 +241,22 @@ function mount(el,api,opts={}){
  const slots=await Promise.all(res.items.map(async p=>[p.id,await api.readSlots(p.id)]));
  if(token!==now)return;slotMap=Object.fromEntries(slots)
  }
- result=res;lastOk=Date.now();stale=false;bgFailed=false;paint(quiet);
+ const dialogId=dialog.open&&dialog.querySelector('[data-id]')?.dataset.id;
+ const prior=dialogId&&result?.items.find(i=>i.id===dialogId);
+ result=res;
+ if(prior){
+   const next=res.items.find(i=>i.id===dialogId);
+   if(!next||['session','live','version','eligible','status','hidden','market'].some(k=>next[k]!==prior[k])){
+     close();toast('LIVE oder Verfügbarkeit geändert. Bitte Profil neu öffnen.')
+   }else if(dialog.querySelector('.bigperson')&&!api.demo){
+     const y=dialog.scrollTop;profile(next);dialog.scrollTop=y
+   }
+ }
+ lastOk=Date.now();stale=false;bgFailed=false;paint(quiet);
  }catch(e){if(token!==now)return;
  /* ZOE-Patch P6: misslungener Hintergrund-Refresh laesst den letzten Stand stehen und meldet es */
  if(quiet&&result){bgFailed=true;checkStale(true);return}
- header();/* ZOE-1.5 M1 */$('#notice').innerHTML='';$('#stale').innerHTML='';$('#body').innerHTML='<p>'+(typeof e?.zoe==='string'?esc(e.zoe):'Daten konnten nicht geladen werden.')+'</p>'+btn('retry','Erneut versuchen','primary')}/* ZOE-Patch P4 */
+ resetView();$('#body').innerHTML='<p>'+(typeof e?.zoe==='string'?esc(e.zoe):'Daten konnten nicht geladen werden.')+'</p>'+btn('retry','Erneut versuchen','primary')}/* ZOE-Patch P4 */
  }
  function paint(quiet){
  if(disposed||!result)return;
@@ -267,18 +278,24 @@ function mount(el,api,opts={}){
  function checkStale(force=false){
  if(disposed||!result)return;
  const s=Date.now()-lastOk>staleAfter;
- if(s!==stale||force){stale=s;paint(true)}
+ if(s!==stale||force){stale=s;if(s&&dialog.open&&dialog.querySelector('[data-id]'))close();paint(true)}
  }
  const staleTimer=setInterval(()=>checkStale(),15000);
- function go(v){
+ function resetView(){
+ removeTiles();close();result=null;undo=undefined;clearTimeout(notice);$('.toast').hidden=true;
+ stale=false;bgFailed=false;$('#notice').innerHTML='';$('#stale').innerHTML='';shell.classList.remove('stale');
+ $('#body').innerHTML='<p role="status">Daten werden geladen …</p>';header()
+ }
+ function go(v,watch=false){
  if(v==='push'&&!api.demo){
    if(market!=='DE')return toast('Push-Zeiten sind nur für Deutschland verfügbar.');
    return window.location.assign('/portal/admin/planung');
  }
  if(v==='own'&&view!=='own')liveOnly=!api.demo;
- clearTimeout(throttle);view=v;offset=0;only=false;support='all';search='';month=false;order='diamonds';close();window.scrollTo(0,0);refresh()}
+ clearTimeout(throttle);view=v;offset=0;only=false;support='all';search='';month=false;order='diamonds';resetView();if(watch){if(api.demo)only=true;else support='gift'}window.scrollTo(0,0);return refresh()}
  async function decide(p,state,reverse=false,confirm){
  if(pending||!p)return;
+ if(stale)return toast('Stand veraltet. Bitte zuerst aktualisieren.');
  pending=true;
  try{
  /* ZOE 1.4: confirm nur aus dem Dialog "Ja, global aktivieren" (Server verlangt ihn) */
@@ -295,11 +312,12 @@ function mount(el,api,opts={}){
  const a=b.dataset.a,id=b.closest('[data-id]')?.dataset.id,p=result?.items.find(i=>i.id===id);
  if(a.startsWith('go-'))return go(a.slice(3));
  if(a==='market-DE'||a==='market-FR'){
-   market=a.slice(-2);undo=undefined;header();
+   market=a.slice(-2);
    if(!api.demo){try{window.sessionStorage.setItem('zoe:market',market)}catch{}}
    try{opts.onMarket?.(market)}catch{};
    return go(view)
  }/* ZOE-1.1 U6 + 1.3: veraltete Anfragen verwirft token in refresh() */
+ if(a==='profile'&&p&&stale)return toast('Stand veraltet. Bitte zuerst aktualisieren.');
  if(a==='profile'&&p)return profile(p);
  /* ZOE-1.1 U4 (Codex P1): eigene Bestätigung für das globale Aktivieren */
  if(a==='confirm-active'&&p)return show(bar('Global aktivieren')+`<div data-id="${esc(p.id)}"><p>@${esc(p.handle)} ist global ausgeschlossen. Aktivieren hebt den Ausschluss für alle Nutzer auf.</p>${btn('global-active',ic('RotateCcw',16)+'Ja, global aktivieren','primary')}</div>`);
@@ -309,11 +327,11 @@ function mount(el,api,opts={}){
  if(['off','mine','active'].includes(a))return decide(p,a);
  if(a==='undo'&&undo)return decide(undo,undo.previous,true);
  if(a==='close')return close();
- if(a==='grid'||a==='list')layout=a;
+ if((a==='grid'||a==='list')&&result){layout=a;removeTiles();$('#results').innerHTML=listing();bindTiles();return}
  if(a==='own-now'||a==='own-all'){liveOnly=a==='own-now';offset=0}
  if(a==='watch'){if(api.demo){only=!only;offset=0}else return show(bar('Supporter · Markierungen und Filter')+supportSheet(result,only?'gift':support))}
  if(a.startsWith('sup-')){support=a.slice(4);only=false;offset=0;close()}
- if(a==='day'||a==='month')month=a==='month';
+ if((a==='day'||a==='month')&&result){month=a==='month';$('#body').innerHTML=today();return}
  if(a==='clear')return go(view);
  if(a==='prev'||a==='next'){offset+=a==='next'?limit:-limit;window.scrollTo(0,0)}
  if(a==='help')return show(bar('Design-Test')+`<p>Alle Profile, Bilder und LIVE-Werte sind Beispiele. Entscheidungen bleiben in diesem Browser.</p><p>Rot deaktiviert, Grün ordnet dir ein Profil zu. Prüfe den Ausschluss unter Masterliste mit „Import testen“.</p><p>50.000 simulierte Profile einschließlich der eigenen Creator, auf DE und FR verteilt. Kein Versand und keine Verbindung zu TikTok.</p>`);
@@ -321,9 +339,9 @@ function mount(el,api,opts={}){
  /* ZOE-1.1 U2/U5: Navigation und Rückwege */
  show(bar('Menü')+line('go-today','LayoutDashboard','Dashboard','')+line('go-live','Radar','LIVE-Scouting','')+line('go-mine','Bookmark','Meine Auswahl','')+line('go-master','ListChecks','Masterliste','')+line('go-own','UsersRound','Meine Creator','Lives und Profile')+(pushVisible()?line('go-push','CalendarClock','Push-Planung','Deutschland · Mittwoch bis Sonntag'):'')+line('go-hidden','Eye','Für mich ausgeblendet',fmt(result?.counts?.hidden)+' Profile')+line('go-off','UserRoundMinus','Deaktiviert','Globale Ausschlüsse')+links.map(linkLine).join('')+(api.demo?line('help','Info','Design-Test','Beispieldaten'):''));
  return}
- if(a==='alerts'&&!result)return;/* Codex P2: vor dem ersten Abruf keine Hinweise */
+ if(a==='alerts'&&!result)return;
  if(a==='alerts')return show(bar('Supporter-Hinweise')+(api.demo?'<p>'+fmt(result.counts.watch)+' freie LIVE-Profile mit markierten Supportern in '+market+'.</p>'+btn('showwatch','Treffer ansehen','primary'):supporterPanel(result.alerts,market,stale)));/* ZOE-Patch S3 */
- if(a==='showwatch'){go('live');if(api.demo)only=true;else support='gift';return refresh()}/* ZOE-Patch S1: Demo behaelt only */
+ if(a==='showwatch')return go('live',true);
  if(a==='reimport'&&api.demo){api.importAgain().then(async r=>{await refresh();toast(fmt(r.total)+' Testprofile · '+fmt(r.off)+' deaktiviert')});return}
  if(a==='edit'&&p)return edit(p);
  if(a==='request')return textSheet('Erinnerung',market==='DE'?'Bitte schick mir bis Sonntagabend deine gewünschten Push-Zeiten für Mittwoch bis Sonntag mit Tag und Uhrzeit. Vielen Dank!':'Envoie-moi tes créneaux de promotion du mercredi au dimanche avant dimanche soir, avec le jour et l’heure. Merci !');

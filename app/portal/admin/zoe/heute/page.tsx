@@ -5,7 +5,7 @@ import type { Metadata } from "next";
 import { ZoeAdminPage } from "../ZoeAdminPage";
 
 export const dynamic = "force-dynamic";
-export const metadata: Metadata = { title: "ZOE · Heute", robots: { index: false, follow: false } };
+export const metadata: Metadata = { title: "ZOE · Dashboard", robots: { index: false, follow: false } };
 
 export default function ZoeTodayPage() {
   return <ZoeAdminPage start="today" />;
