@@ -69,6 +69,10 @@ test('Haupt-PC -> push_sync_roster: Runde angelegt, Empfänger geschrieben, Sper
   const other = await sync.pushRoster(sb, sync.RosterPush.parse(payload({synced_at: '2026-12-19T21:30:00+01:00'})))
   assert.equal(other.ok, false); assert.equal(other.reason, 'stale_sync')
   assert.equal((await pg.query(`select eligible from push_recipients where creator_id = $1`, [row(2).creator_id])).rows[0].eligible, false)
+  // unvollständiger Abgleich ergänzt nur, entfernt niemanden (Codex P2)
+  const inc = await sync.pushRoster(sb, sync.RosterPush.parse(payload({synced_at: '2026-12-19T21:40:00+01:00', complete: false, rows: [row(3)]})))
+  assert.equal(inc.ok, true); assert.equal(inc.removed, 0)
+  assert.equal((await pg.query(`select eligible from push_recipients where creator_id = $1`, [row(1).creator_id])).rows[0].eligible, true)
   // Zeitpunkt in der Zukunft abgelehnt
   const fut = await sync.pushRoster(sb, sync.RosterPush.parse(payload({synced_at: '2026-12-20T10:00:00+01:00'})))
   assert.equal(fut.ok, false); assert.equal(fut.reason, 'bad_request')

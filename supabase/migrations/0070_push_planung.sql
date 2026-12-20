@@ -330,13 +330,17 @@ begin
          link_revoked_at = case when excluded.eligible then push_recipients.link_revoked_at
                                 else coalesce(push_recipients.link_revoked_at, public.push_clock()) end;
   get diagnostics v_n = row_count;
-  update public.push_recipients
-     set eligible = false, blocked_reason = 'nicht mehr im Abgleich',
-         link_revoked_at = coalesce(link_revoked_at, public.push_clock())
-   where campaign_id = p_campaign_id
-     and creator_id not in (select e->>'creator_id' from jsonb_array_elements(p_rows) e)
-     and eligible;
-  get diagnostics v_removed = row_count;
+  -- Nur ein VOLLSTÄNDIGER Abgleich entfernt Fehlende (Codex P2); ein unvollständiger ergänzt nur
+  v_removed := 0;
+  if p_complete then
+    update public.push_recipients
+       set eligible = false, blocked_reason = 'nicht mehr im Abgleich',
+           link_revoked_at = coalesce(link_revoked_at, public.push_clock())
+     where campaign_id = p_campaign_id
+       and creator_id not in (select e->>'creator_id' from jsonb_array_elements(p_rows) e)
+       and eligible;
+    get diagnostics v_removed = row_count;
+  end if;
   update public.push_campaigns
      set roster_synced_at = p_synced_at, roster_complete = p_complete, roster_source = p_source, roster_hash = v_hash
    where id = p_campaign_id;

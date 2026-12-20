@@ -59,34 +59,32 @@ def gruppen_vollstaendig(snap: dict) -> tuple[bool, list[str]]:
 
 
 def zeilen(snap: dict) -> list[dict]:
+    """Je Backstage-ID genau eine Zeile. Erst ALLE Einträge einer ID zusammenführen, dann filtern:
+    Mitglied, wenn die ID in einer aktuellen DE-Gruppe steht; Einzelperson, wenn irgendein Eintrag extra ist.
+    Sperre/Inaktivität bei irgendeinem Eintrag gewinnt, abweichende Handles = widersprüchlich (Codex P2)."""
     gruppen = [g for g in snap["groups"] if g["market"] == "DE" and g["current"]]
     in_gruppe = {i for g in gruppen for i in g["ids"]}
-    rows, nach_id = [], {}
+    nach_id: dict[str, list[dict]] = {}
     for p in snap["people"]:
-        if p["market"] != "DE":
+        if p["market"] == "DE":
+            nach_id.setdefault(p["id"], []).append(p)
+    rows = []
+    for pid, eintraege in nach_id.items():
+        mitglied = pid in in_gruppe
+        if not mitglied and not any(e.get("extra") for e in eintraege):
             continue
-        mitglied = p["id"] in in_gruppe
-        if not mitglied and not p.get("extra"):
-            continue
-        gesperrt = p.get("blocked") is True or p.get("active") is not True
-        alt = nach_id.get(p["id"])
-        if alt is not None:
-            # gleiche ID mehrfach: Sperre gewinnt, abweichender Handle = widersprüchlich -> nicht berechtigt
-            if gesperrt or alt["handle"] != p["handle"]:
-                alt["eligible"] = False
-                alt["blocked_reason"] = "widersprüchlich" if alt["handle"] != p["handle"] else ("gesperrt" if p.get("blocked") else "inaktiv")
-            if mitglied:
-                alt["origin"] = "gruppe"
-            continue
-        row = {
-            "creator_id": p["id"], "handle": p["handle"],
-            "language": p.get("language") if p.get("language") in ("DE", "FR", "TR", "EN") else "DE",
+        handles = {e["handle"] for e in eintraege}
+        gesperrt = any(e.get("blocked") is True for e in eintraege)
+        inaktiv = any(e.get("active") is not True for e in eintraege)
+        grund = "widersprüchlich" if len(handles) > 1 else "gesperrt" if gesperrt else "inaktiv" if inaktiv else None
+        sprache = eintraege[0].get("language")
+        rows.append({
+            "creator_id": pid, "handle": sorted(handles)[0],
+            "language": sprache if sprache in ("DE", "FR", "TR", "EN") else "DE",
             "origin": "gruppe" if mitglied else "einzeln",
-            "eligible": not gesperrt,
-            "blocked_reason": ("gesperrt" if p.get("blocked") else "inaktiv") if gesperrt else None,
-        }
-        nach_id[p["id"]] = row
-        rows.append(row)
+            "eligible": grund is None,
+            "blocked_reason": grund,
+        })
     return rows
 
 
@@ -141,6 +139,9 @@ def main():
     if not a.senden:
         print("Nur geprüft, nichts gesendet (--senden zum Übertragen).")
         return
+    if not voll:
+        # Codex P2: ein unvollständiger Abgleich wird nie gesendet (er könnte gültige Links widerrufen)
+        sys.exit("Abgleich unvollständig - nicht gesendet. Erst alle Gruppen vollständig lesen.")
     if a.url != STANDARD_URL and not a.url.startswith("https://"):
         sys.exit("Andere Zieladresse nur mit https")
     key = os.environ.get("PUSH_SYNC_BEARER")
