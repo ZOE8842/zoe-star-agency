@@ -141,7 +141,7 @@ test('todayOnly: Vortag raus, heute bleibt, ungueltige Zeit raus', () => {
 })
 
 // ZOE 1.6: vorbereitete Weiterleitung der alten Scouting-Seiten
-test('Weiterleitung alte Scouting-Seiten nur mit Schalter, Rueckweg ?ansicht=alt', async () => {
+test('Weiterleitung alte Scouting-Seiten nur Vorschau oder Schalter, Rueckweg ?ansicht=alt', async () => {
   const src = stripTypeScriptTypes(readFileSync(new URL('../lib/zoe-ui/legacy.ts', import.meta.url), 'utf8'))
   const L = await import('data:text/javascript;base64,' + Buffer.from(src).toString('base64'))
   assert.equal(L.legacyScoutRedirect(undefined, undefined), false)
@@ -149,6 +149,12 @@ test('Weiterleitung alte Scouting-Seiten nur mit Schalter, Rueckweg ?ansicht=alt
   assert.equal(L.legacyScoutRedirect('1', undefined), true)
   assert.equal(L.legacyScoutRedirect('1', 'alt'), false)
   assert.equal(L.legacyScoutRedirect('1', ['alt', 'x']), false)
+  // ohne Schalter: nur Vercel-Vorschau, nie Produktion oder lokal
+  assert.equal(L.legacyScoutRedirect(undefined, undefined, 'preview'), true)
+  assert.equal(L.legacyScoutRedirect(undefined, undefined, 'production'), false)
+  assert.equal(L.legacyScoutRedirect(undefined, undefined, undefined), false)
+  assert.equal(L.legacyScoutRedirect('0', undefined, 'preview'), false)
+  assert.equal(L.legacyScoutRedirect(undefined, 'alt', 'preview'), false)
   assert.equal(L.ZOE_SCOUTING, '/portal/admin/zoe/scouting')
 })
 

@@ -23,8 +23,8 @@ export default async function ScoutPage({
   searchParams: Promise<{ ansicht?: string | string[] }>;
 }) {
   const { supabase } = await requireAdmin();
-  // ZOE 1.6: vorbereitete Weiterleitung auf die ZOE-Ansicht (Schalter aus = unveraendert)
-  if (legacyScoutRedirect(process.env.ZOE_LEGACY_SCOUT_REDIRECT, (await searchParams).ansicht)) redirect(ZOE_SCOUTING);
+  // ZOE 1.6: Weiterleitung auf die ZOE-Ansicht, nur Vorschau (lib/zoe-ui/legacy.ts)
+  if (legacyScoutRedirect(process.env.ZOE_LEGACY_SCOUT_REDIRECT, (await searchParams).ansicht, process.env.VERCEL_ENV)) redirect(ZOE_SCOUTING);
   if (!(await hasLiveAccess(supabase))) {
     return (
       <main style={{ padding: 24, fontFamily: "system-ui, sans-serif" }}>
