@@ -1,0 +1,143 @@
+r"""
+Tests für push_fold_versand.py OHNE Gerät und OHNE Netz (simuliertes Gerät + simulierter Server mit 0077-Regeln).
+Aufruf:  python -I -m unittest tools\push\test_push_fold_versand.py   (aus dem Repo-Ordner)
+"""
+import sys, unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).parent))
+import push_fold_versand as pv  # noqa: E402
+
+LINK = "https://www.zoe-star.de/push#GEHEIMEKENNUNG_abcdefghijklmnop"
+
+
+class FakeApi:
+    """Server-Zustand wie 0077: claim nur bei passendem Handle, issue nur nach claim, keine Wiederholung bei unklar."""
+    def __init__(self, handle="test_a"):
+        self.handle, self.status, self.calls = handle, None, []
+
+    def claim(self, cid, absender, chat):
+        self.calls.append("claim")
+        if chat.lower() != self.handle.lower():
+            return {"ok": False, "reason": "wrong_recipient"}
+        if self.status not in (None, "fehlgeschlagen"):
+            return {"ok": False, "reason": "already_" + self.status}
+        self.status = "vorbereitet"
+        return {"ok": True, "link_revision": 0}
+
+    def issue(self, cid, rev):
+        self.calls.append("issue")
+        if self.status != "vorbereitet":
+            return {"ok": False, "reason": "not_claimed"}
+        self.status = "link_ausgestellt"
+        return {"ok": True, "revision": rev + 1, "handle": self.handle, "message": "Hey ...\n\n" + LINK}
+
+    def mark(self, cid, status, note=None):
+        self.calls.append("mark:" + status)
+        self.note = note
+        self.status = status
+        return {"ok": True}
+
+
+class FakeGeraet:
+    def __init__(self, eigen="zoe_sender", chat="test_a", fehler=None, header_ok=True):
+        self.eigen, self.chat, self.fehler, self.header_ok = eigen, chat, fehler, header_ok
+        self.gesendet, self.ablage_geleert = [], False
+
+    def absender_pruefen(self, absender):
+        if self.eigen != absender:
+            raise pv.Stopp("falscher Absender am Gerät")
+
+    def chat_oeffnen(self, handle):
+        return self.chat
+
+    def chat_erneut_pruefen(self, handle):
+        if not self.header_ok:
+            raise pv.VorDemSenden("Kopfzeile passt vor dem Einfügen nicht mehr")
+
+    def text_senden(self, text):
+        if self.fehler:
+            raise self.fehler
+        self.gesendet.append(text)
+
+    def zwischenablage_ueberschreiben(self):
+        self.ablage_geleert = True
+
+
+ROW = {"creator_id": "7100000000000000001", "handle": "test_a", "eligible": True, "submitted": False, "device_status": None}
+
+
+class Tests(unittest.TestCase):
+    def test_normalfall_genau_eine_nachricht(self):
+        api, g = FakeApi(), FakeGeraet()
+        self.assertEqual(pv.person_versenden(api, g, dict(ROW), "zoe_sender"), "gesendet_unbestaetigt")
+        self.assertEqual(len(g.gesendet), 1)
+        self.assertTrue(g.ablage_geleert)
+        self.assertEqual(api.calls, ["claim", "issue", "mark:gesendet_unbestaetigt"])
+
+    def test_falscher_absender_stoppt_vor_jedem_serveraufruf(self):
+        api, g = FakeApi(), FakeGeraet(eigen="anderer")
+        with self.assertRaises(pv.Stopp):
+            pv.person_versenden(api, g, dict(ROW), "zoe_sender")
+        self.assertEqual(api.calls, [])
+        self.assertEqual(g.gesendet, [])
+
+    def test_vertauschter_chat_kein_link_kein_versand(self):
+        api, g = FakeApi(), FakeGeraet(chat="test_b")
+        with self.assertRaises(pv.Stopp):
+            pv.person_versenden(api, g, dict(ROW), "zoe_sender")
+        self.assertNotIn("issue", api.calls)
+        self.assertEqual(g.gesendet, [])
+
+    def test_fehler_vor_dem_senden_ist_fehlgeschlagen(self):
+        api, g = FakeApi(), FakeGeraet(fehler=pv.VorDemSenden("Eingabefeld nicht gefunden"))
+        r = pv.person_versenden(api, g, dict(ROW), "zoe_sender")
+        self.assertTrue(r.startswith("fehlgeschlagen"))
+        self.assertEqual(api.status, "fehlgeschlagen")
+        self.assertTrue(g.ablage_geleert)
+
+    def test_abbruch_nach_senden_ist_unklar_und_wird_nicht_wiederholt(self):
+        api, g = FakeApi(), FakeGeraet(fehler=RuntimeError("Text wurde nicht abgeschickt"))
+        r = pv.person_versenden(api, g, dict(ROW), "zoe_sender")
+        self.assertTrue(r.startswith("UNKLAR"))
+        self.assertEqual(api.status, "unklar")
+        # zweiter Start: Plan meldet device_status=unklar -> übersprungen, kein claim
+        row2 = dict(ROW, device_status="unklar")
+        api.calls.clear()
+        self.assertTrue(pv.person_versenden(api, FakeGeraet(), row2, "zoe_sender").startswith("übersprungen"))
+        self.assertEqual(api.calls, [])
+
+    def test_kopfzeile_vor_einfuegen_falsch(self):
+        api, g = FakeApi(), FakeGeraet(header_ok=False)
+        self.assertTrue(pv.person_versenden(api, g, dict(ROW), "zoe_sender").startswith("fehlgeschlagen"))
+        self.assertEqual(g.gesendet, [])
+
+    def test_antwort_da_oder_nicht_berechtigt_wird_uebersprungen(self):
+        for row in (dict(ROW, submitted=True), dict(ROW, eligible=False), dict(ROW, device_status="gesendet_unbestaetigt")):
+            api = FakeApi()
+            self.assertTrue(pv.person_versenden(api, FakeGeraet(), row, "zoe_sender").startswith("übersprungen"))
+            self.assertEqual(api.calls, [])
+
+    def test_kein_link_im_protokoll(self):
+        api, g = FakeApi(), FakeGeraet(fehler=RuntimeError("Fehler mit " + LINK))
+        r = pv.person_versenden(api, g, dict(ROW), "zoe_sender")
+        self.assertNotIn("GEHEIMEKENNUNG", r)
+        self.assertNotIn("GEHEIMEKENNUNG", api.note or "")
+        self.assertNotIn("GEHEIMEKENNUNG", pv.sicher("x /push#GEHEIMEKENNUNG_abcdefghijklmnop y"))
+
+    def test_auswahl_eindeutig(self):
+        plan = {"ok": True, "roster_complete": True, "rows": [dict(ROW), dict(ROW, creator_id="2", handle="TEST_A")]}
+        with self.assertRaises(pv.Stopp):
+            pv.auswaehlen(plan, "test_a")
+        with self.assertRaises(pv.Stopp):
+            pv.auswaehlen({"ok": True, "roster_complete": False, "rows": [ROW]}, "test_a")
+
+    def test_geraet_ohne_freigabe_startet_nicht(self):
+        with self.assertRaises(pv.Stopp):
+            pv.FoldGeraet(r"C:\gibt\es\nicht", "")
+        with self.assertRaises(pv.Stopp):
+            pv.FoldGeraet(r"C:\gibt\es\nicht", "ja bitte")
+
+
+if __name__ == "__main__":
+    unittest.main()

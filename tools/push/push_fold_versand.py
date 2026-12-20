@@ -1,0 +1,274 @@
+r"""
+Push 1.9.4 · Geräteversand der persönlichen Wochenlinks über den Z-Fold DE · ENTWURF (Aura/05, 20.12.2026)
+
+STATUS: Konzept + Code. NICHT am Gerät getestet. Die Z-Folds sind gesperrt (flotte.json, Gedächtnisregel
+"Z Folds nur auf Nesips Anweisung"). Ohne --freigabe "<JJJJ-MM-TT Anlass>" startet KEIN Geräteweg.
+
+Ablauf je Person (immer nur EINE Person pro Lauf, --nur <handle>):
+  1. Plan von www lesen (ohne Kennungen): berechtigt, keine Antwort, kein laufender/unklarer Geräteversand.
+  2. Gerät: Absender prüfen (eigenes Profil == konfigurierter DE-Account), sonst STOPP.
+  3. Gerät: Profil per @handle öffnen, @Benutzername EXAKT prüfen, Chat öffnen, Kopfzeile prüfen (schulung_senden).
+  4. Server: claim (Absender + geprüfter Chat-Handle; Server vergleicht mit dem bestätigten Handle des Empfängers).
+  5. Server: issue -> Link + Text entstehen erst jetzt, nur im Speicher.
+  6. Gerät: Kopfzeile direkt vor dem Einfügen erneut prüfen, Text einfügen, Inhalt prüfen, senden.
+  7. Server: gesendet_unbestaetigt. Zustellung (Teilen-Pfeil statt rotem "!") per Sichtprüfung, dann --bestaetigen.
+Fehler VOR dem Senden-Tipp -> fehlgeschlagen (neuer Versuch erlaubt, neuer Link ersetzt den alten).
+Alles andere (Abbruch nach/um den Senden-Tipp, unbekannte Fehler) -> unklar: KEINE automatische Wiederholung,
+erst nach Sichtprüfung durch einen Menschen (Admin-Freigabe in 0077).
+Links und Texte werden nie protokolliert, nie gespeichert, nie fotografiert. Die Zwischenablage wird überschrieben.
+
+Aufrufe:
+  python -I push_fold_versand.py --woche 2026-12-23 --plan
+  python -I push_fold_versand.py --woche 2026-12-23 --nur <handle> --freigabe "2026-12-20 Nesip: Fold freigegeben"
+  python -I push_fold_versand.py --woche 2026-12-23 --bestaetigen <handle> --zustand zugestellt|unklar
+Konfiguration (nicht im Repo): C:\ZOE_RUNTIME\push\fold_versand\konfig.json
+  {"absender": "<DE-Absender-Handle>", "skripte": "G:\\Meine Ablage\\Onboarding Streamer\\03_Skripte",
+   "basis": "https://www.zoe-star.de"}
+Schlüssel: PUSH_SYNC_BEARER aus Umgebung oder Benutzerprofil (wie push_roster_sync.py), nie ausgegeben.
+"""
+import argparse, json, os, re, sys, time, urllib.error, urllib.request
+from pathlib import Path
+
+LAUFZEIT = Path(r"C:\ZOE_RUNTIME\push\fold_versand")
+KONFIG = LAUFZEIT / "konfig.json"
+PROTOKOLL = LAUFZEIT / "versand.log"
+HANDLE_RE = re.compile(r"^[a-zA-Z0-9._]{1,24}$")
+FREIGABE_RE = re.compile(r"^\d{4}-\d{2}-\d{2} .{5,}$")
+
+
+class Stopp(Exception):
+    """Ganzer Lauf endet sofort (falscher Absender, unklare Identität, Sperre)."""
+
+
+class VorDemSenden(Exception):
+    """Nachweislich nichts gesendet (Fehler vor dem Senden-Tipp)."""
+
+
+def sicher(text: str) -> str:
+    """Kennungen/Links aus jedem Protokolltext entfernen."""
+    return re.sub(r"/push#[A-Za-z0-9_\-]+", "/push#<kennung>", re.sub(r"https?://\S+", "<link>", str(text)))
+
+
+def log(text: str) -> None:
+    zeile = time.strftime("%Y-%m-%d %H:%M:%S ") + sicher(text)
+    print(zeile)
+    try:
+        LAUFZEIT.mkdir(parents=True, exist_ok=True)
+        with open(PROTOKOLL, "a", encoding="utf-8") as f:
+            f.write(zeile + "\n")
+    except OSError:
+        pass
+
+
+# ---------------------------------------------------------------- Server (www)
+class KeineWeiterleitung(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        raise urllib.error.HTTPError(req.full_url, code, "Weiterleitung", headers, fp)
+
+
+def schluessel():
+    k = os.environ.get("PUSH_SYNC_BEARER")
+    if k:
+        return k
+    try:
+        import winreg
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, "Environment") as h:
+            return winreg.QueryValueEx(h, "PUSH_SYNC_BEARER")[0] or None
+    except Exception:
+        return None
+
+
+class Api:
+    def __init__(self, basis: str, woche: str):
+        if not basis.startswith("https://"):
+            raise Stopp("Basis muss https sein")
+        self.url = basis.rstrip("/") + "/api/sync/push-device"
+        self.woche = woche
+        self.key = schluessel()
+        if not self.key:
+            raise Stopp("PUSH_SYNC_BEARER fehlt")
+        self.opener = urllib.request.build_opener(KeineWeiterleitung)
+
+    def _post(self, body: dict) -> dict:
+        body = {"week_start": self.woche, **body}
+        req = urllib.request.Request(self.url, data=json.dumps(body).encode(), method="POST",
+                                     headers={"Content-Type": "application/json", "Authorization": f"Bearer {self.key}"})
+        try:
+            with self.opener.open(req, timeout=30) as r:
+                return json.loads(r.read().decode("utf-8"))
+        except urllib.error.HTTPError as e:
+            try:
+                return json.loads(e.read().decode("utf-8"))
+            except Exception:
+                return {"ok": False, "reason": f"http_{e.code}"}
+
+    def plan(self): return self._post({"op": "plan"})
+    def claim(self, cid, absender, chat): return self._post({"op": "claim", "creator_id": cid, "sender_handle": absender, "chat_handle": chat})
+    def issue(self, cid, rev): return self._post({"op": "issue", "creator_id": cid, "expected_revision": rev})
+    def mark(self, cid, status, note=None): return self._post({"op": "mark", "creator_id": cid, "status": status, **({"note": note} if note else {})})
+
+
+# ---------------------------------------------------------------- Kernlogik (gerätefrei testbar)
+def auswaehlen(plan: dict, handle: str) -> dict:
+    """Genau eine Zeile per exaktem Handle (Groß/Klein egal). Mehrdeutig oder fehlend -> Stopp."""
+    if not plan.get("ok") or not plan.get("roster_complete"):
+        raise Stopp("Plan nicht lesbar oder Wochenliste unvollständig")
+    treffer = [r for r in plan.get("rows", []) if str(r.get("handle", "")).lower() == handle.lower()]
+    if len(treffer) != 1:
+        raise Stopp(f"Empfänger nicht eindeutig ({len(treffer)} Treffer)")
+    return treffer[0]
+
+
+def sendbar(row: dict) -> str | None:
+    if not row.get("eligible"):
+        return "nicht berechtigt"
+    if row.get("submitted"):
+        return "Antwort schon eingegangen"
+    if row.get("device_status") not in (None, "fehlgeschlagen"):
+        return f"Geräteversand schon {row.get('device_status')}"
+    return None
+
+
+def person_versenden(api, geraet, row: dict, absender: str) -> str:
+    """Ein Versand. Rückgabe = Endzustand für das Protokoll. Text/Link verlassen diese Funktion nie."""
+    grund = sendbar(row)
+    if grund:
+        return "übersprungen: " + grund
+    geraet.absender_pruefen(absender)                         # Stopp bei falschem Absender
+    chat = geraet.chat_oeffnen(row["handle"])                 # @Benutzername exakt + Kopfzeile, sonst Stopp
+    if not HANDLE_RE.match(chat or "") or chat.lower() != row["handle"].lower():
+        raise Stopp("Chat-Handle stimmt nicht mit dem Empfänger überein")
+    c = api.claim(row["creator_id"], absender, chat)
+    if not c.get("ok"):
+        return "nicht beansprucht: " + str(c.get("reason"))
+    i = api.issue(row["creator_id"], c.get("link_revision"))
+    if not i.get("ok") or not i.get("message"):
+        api.mark(row["creator_id"], "fehlgeschlagen", "issue: " + str(i.get("reason")))
+        return "fehlgeschlagen: kein Link (" + str(i.get("reason")) + ")"
+    if str(i.get("handle", "")).lower() != row["handle"].lower():   # Server bestätigt denselben Empfänger
+        api.mark(row["creator_id"], "fehlgeschlagen", "issue: handle")
+        raise Stopp("Server meldet anderen Empfänger")
+    nachricht = i["message"]
+    try:
+        try:
+            geraet.chat_erneut_pruefen(row["handle"])         # unmittelbar vor dem Einfügen
+            geraet.text_senden(nachricht)
+        finally:
+            geraet.zwischenablage_ueberschreiben()
+    except VorDemSenden as e:
+        api.mark(row["creator_id"], "fehlgeschlagen", sicher(e)[:200])
+        return "fehlgeschlagen (nicht gesendet): " + sicher(e)
+    except Exception as e:  # noqa: BLE001 - jeder andere Fehler ist ein unklarer Versand
+        api.mark(row["creator_id"], "unklar", sicher(e)[:200])
+        return "UNKLAR (keine Wiederholung, Sichtprüfung nötig): " + sicher(e)
+    finally:
+        nachricht = None  # noqa: F841 - Text nicht länger im Speicher halten
+    m = api.mark(row["creator_id"], "gesendet_unbestaetigt")
+    return "gesendet_unbestaetigt" if m.get("ok") else "UNKLAR: Status nicht gesetzt (" + str(m.get("reason")) + ")"
+
+
+# ---------------------------------------------------------------- Geräteadapter (nur mit Freigabe)
+VOR_DEM_SENDEN = ("Eingabefeld nicht gefunden", "eingefügter Text stimmt nicht", "Senden-Pfeil nicht gefunden")
+
+
+class FoldGeraet:
+    """Nutzt die erprobten Schulungsfunktionen (schulung_senden / tiktok_ui). AM GERÄT NOCH NICHT GETESTET."""
+
+    def __init__(self, skripte: str, freigabe: str):
+        if not FREIGABE_RE.match(freigabe or ""):
+            raise Stopp("Freigabe fehlt (Format: \"JJJJ-MM-TT Anlass\")")
+        sys.path.insert(0, skripte)
+        import fold_sperre  # noqa: E402
+        import schulung_senden as ss  # noqa: E402
+        import tiktok_ui as ui  # noqa: E402
+        self.ss, self.ui = ss, ui
+        self._sperre = fold_sperre.holen("Push-Linkversand")   # gerätweite Sperre (kein zweites Sende-Programm)
+        log(f"Freigabe: {freigabe}")
+
+    def absender_pruefen(self, absender: str) -> None:
+        self.ui.tiktok_vorne()
+        self.ui.tippe("Profil", warten=3)
+        eigen = (self.ui.profil_username() or "").lstrip("@")
+        if eigen.lower() != absender.lower():
+            raise Stopp("falscher Absender am Gerät")
+
+    def chat_oeffnen(self, handle: str) -> str:
+        p = {"name": handle, "user": handle, "gruppe": "", "sprache": "DE"}
+        try:
+            user = self.ss.chat_oeffnen(p)          # Profil per Link, @Benutzername == Liste, Chat, Kopfzeile
+        except RuntimeError as e:
+            raise Stopp("Chat nicht eindeutig geöffnet: " + str(e)) from None
+        self._profilname = p.get("profilname", "")
+        return (user or "").lstrip("@")
+
+    def chat_erneut_pruefen(self, handle: str) -> None:
+        if not self.ss.chat_pruefen(self._profilname or handle, self._profilname):
+            raise VorDemSenden("Kopfzeile passt vor dem Einfügen nicht mehr")
+
+    def text_senden(self, text: str) -> None:
+        try:
+            self.ss.text_senden(text)
+        except RuntimeError as e:
+            if any(s in str(e) for s in VOR_DEM_SENDEN):
+                try:
+                    self.ui.feld_leeren()           # Link nicht als Entwurf im Feld stehen lassen
+                except Exception:
+                    raise RuntimeError("Feld nach Fehler nicht geleert: " + str(e)) from None  # -> unklar
+                raise VorDemSenden(str(e)) from None
+            raise
+
+    def zwischenablage_ueberschreiben(self) -> None:
+        try:
+            self.ui.text_kopieren(".", erzwingen=True)
+        except Exception:
+            log("Hinweis: Zwischenablage nicht überschrieben")
+
+
+# ---------------------------------------------------------------- Hauptprogramm
+def main(argv=None) -> int:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--woche", required=True)
+    ap.add_argument("--plan", action="store_true")
+    ap.add_argument("--nur")
+    ap.add_argument("--freigabe")
+    ap.add_argument("--bestaetigen")
+    ap.add_argument("--zustand", choices=["zugestellt", "unklar"])
+    a = ap.parse_args(argv)
+    if not re.match(r"^\d{4}-\d{2}-\d{2}$", a.woche):
+        log("Woche ungültig"); return 2
+    try:
+        konf = json.loads(KONFIG.read_text(encoding="utf-8"))
+        absender = konf["absender"]
+        if not HANDLE_RE.match(absender):
+            raise ValueError
+    except Exception:
+        log(f"Konfiguration fehlt oder ungültig: {KONFIG}"); return 2
+    try:
+        api = Api(konf.get("basis", "https://www.zoe-star.de"), a.woche)
+        plan = api.plan()
+        if a.plan:
+            rows = plan.get("rows", []) if plan.get("ok") else []
+            offen = [r for r in rows if sendbar(r) is None]
+            log(f"Plan {a.woche}: {len(rows)} Empfänger, sendbar {len(offen)}, "
+                f"Geräteversand {sum(1 for r in rows if r.get('device_status'))}, Antworten {sum(1 for r in rows if r.get('submitted'))}")
+            return 0
+        if a.bestaetigen:
+            if not a.zustand:
+                log("--zustand fehlt"); return 2
+            row = auswaehlen(plan, a.bestaetigen)
+            m = api.mark(row["creator_id"], a.zustand, "Sichtprüfung")
+            log(f"{row['handle']}: {a.zustand} -> {m.get('ok')} {m.get('reason') or ''}")
+            return 0 if m.get("ok") else 1
+        if not a.nur:
+            log("Nur einzeln: --nur <handle> angeben"); return 2
+        row = auswaehlen(plan, a.nur)
+        geraet = FoldGeraet(konf["skripte"], a.freigabe or "")   # ohne Freigabe: Stopp vor jedem Gerätezugriff
+        ergebnis = person_versenden(api, geraet, row, absender)
+        log(f"{row['handle']}: {ergebnis}")
+        return 0 if ergebnis.startswith(("gesendet", "übersprungen")) else 1
+    except Stopp as e:
+        log(f"STOPP: {e}"); return 3
+
+
+if __name__ == "__main__":
+    sys.exit(main())
