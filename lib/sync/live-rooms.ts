@@ -17,7 +17,7 @@
 import { createClient as createSrClient, type SupabaseClient } from "@supabase/supabase-js";
 import { writeAudit } from "@/lib/audit/log";
 import { buildEventsByRoom, loadLiveData, selectInput, toLiveEvents, isMissingRelation } from "@/lib/live/data";
-import { CHECK_TTL_MS, MARKETS, select, signals } from "@/lib/live/selection";
+import { CHECK_TTL_MS, MARKETS, planCheckRequests, select, signals, type CheckCandidate } from "@/lib/live/selection";
 import { normalizeLiveHandle } from "@/lib/live/view";
 
 import { collectStarts, type StartReply } from "@/lib/scout/start-sync";
@@ -64,7 +64,7 @@ export interface LiveSyncResult {
   alerts_created: number;
   checks_requested: number;
   live_start_de?: StartReply;
-  pending_checks: { market: string; room_id: string; handle: string; requested_at: string }[];
+  pending_checks: { market: string; room_id: string; handle: string; sec_uid: string | null; requested_at: string }[];
 }
 
 export class LiveMigrationMissing extends Error {}
@@ -143,6 +143,43 @@ async function computeAlerts(sb: SupabaseClient, now: number): Promise<{ armed: 
   return { armed: true, created, requested };
 }
 
+// ZOE 1.6 (PRIORITAET_START 2): Pruefauftraege fuer Masterlisten-Profile, die frisch
+// LIVE sind, aber keine frische Pruefung haben. Einmal je Raum (nur solange
+// check_requested_at leer ist, atomar per Filter im UPDATE), nur DE, Durchsatz des
+// Pruefdienstes (planCheckRequests). Abschalten ohne Deploy: ZOE_AUTO_CHECK_DE=0.
+async function autoRequestChecks(sb: SupabaseClient, now: number): Promise<number> {
+  if (process.env.ZOE_AUTO_CHECK_DE === "0") return 0;
+  const data = await loadLiveData(sb, now);
+  if (!data.connected || data.problem) return 0;
+  const res = select(selectInput(data, "DE", now));
+  const pending: CheckCandidate[] = res.pending
+    .filter((s) => s.row.creator_id)
+    .map((s) => ({
+      id: s.id, market: s.market, room: s.room, handle: s.row.handle, at: s.at,
+      requestedAt: s.row.check_requested_at ? Date.parse(s.row.check_requested_at) : null,
+    }));
+  const hourAgo = new Date(now - 3600_000).toISOString();
+  const { count, error: countError } = await sb
+    .from("live_rooms")
+    .select("room_id", { count: "exact", head: true })
+    .eq("market", "DE")
+    .gte("check_requested_at", hourAgo);
+  if (countError || typeof count !== "number") return 0; // ohne sicheren Zaehler keine neuen Auftraege
+  let requested = 0;
+  for (const c of planCheckRequests(pending, count)) {
+    const { data: upd, error } = await sb
+      .from("live_rooms")
+      .update({ check_requested_at: new Date(now).toISOString() })
+      .eq("market", "DE")
+      .eq("room_id", c.room)
+      .eq("creator_id", c.id)
+      .is("check_requested_at", null)
+      .select("room_id");
+    if (!error && Array.isArray(upd) && upd.length === 1) requested++;
+  }
+  return requested;
+}
+
 export async function syncLiveRooms(payload: LivePayload): Promise<LiveSyncResult> {
   const sb = srClient();
   const now = Date.now();
@@ -161,10 +198,11 @@ export async function syncLiveRooms(payload: LivePayload): Promise<LiveSyncResul
   }
 
   const alerts = await computeAlerts(sb, now);
+  const autoRequested = await autoRequestChecks(sb, now);
 
   const { data: pending } = await sb
     .from("live_rooms")
-    .select("market,room_id,handle,check_requested_at")
+    .select("market,room_id,handle,creator_id,check_requested_at")
     .gte("check_requested_at", new Date(now - CHECK_TTL_MS).toISOString())
     .in("status", ["live", "unknown", "error"])
     .order("check_requested_at", { ascending: false })
@@ -175,9 +213,10 @@ export async function syncLiveRooms(payload: LivePayload): Promise<LiveSyncResul
     written: (written ?? {}) as Record<string, number>,
     alerts_armed: alerts.armed,
     alerts_created: alerts.created,
-    checks_requested: alerts.requested,
-    pending_checks: ((pending ?? []) as { market: string; room_id: string; handle: string; check_requested_at: string }[]).map(
-      (p) => ({ market: p.market, room_id: p.room_id, handle: p.handle, requested_at: p.check_requested_at }),
+    checks_requested: alerts.requested + autoRequested,
+    // sec_uid fuer den Pruefdienst (Konzept 6.7): Ergebnis eindeutig der stabilen ID zuordnen
+    pending_checks: ((pending ?? []) as { market: string; room_id: string; handle: string; creator_id: string | null; check_requested_at: string }[]).map(
+      (p) => ({ market: p.market, room_id: p.room_id, handle: p.handle, sec_uid: p.creator_id, requested_at: p.check_requested_at }),
     ),
   };
 

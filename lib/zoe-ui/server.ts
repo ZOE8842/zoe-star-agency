@@ -29,6 +29,7 @@ import {
 import {
   buildCandidates,
   countsFor,
+  coverageFor,
   funnelFor,
   funnelText,
   scoutEmptyText,
@@ -380,6 +381,14 @@ async function monthlyFor(sb: SupabaseClient, items: { own: boolean; market: Zoe
   return out;
 }
 
+// Aktive Masterliste je Markt aus live_source_health (service master_list):
+// rooms_seen = Anzahl Profile, last_success_at = Exportzeit. Fehlt sie: unbekannt.
+function masterListOf(data: LiveData, market: ZoeMarket): { total: number | null; at: number | null } {
+  const note = data.healthNotes.find((h) => h.service === "master_list" && h.market === market);
+  const row = data.health.find((h) => h.service === "master_list" && h.market === market);
+  return { total: note?.roomsSeen ?? null, at: row?.lastSuccessAt ?? null };
+}
+
 export async function zoeQueryData(
   sb: SupabaseClient,
   req: ZoeRequest,
@@ -520,6 +529,9 @@ export async function zoeQueryData(
         // ZOE 1.6: Alarmstatus wie im alten LIVE-Raster (live_alert_settings / live_alerts)
         alertsArmed: data.connected && !data.problem ? data.armedAt !== null : null,
         alertsOpen: data.connected && !data.problem ? data.alertsOpen : null,
+        // ZOE 1.6: Abdeckung der aktiven Masterliste (Health service=master_list vom Haupt-PC)
+        coverage: coverageFor(candInput, req.market, masterListOf(data, req.market)),
+        coverageNow: now,
       }
     : null;
   const feedState = board ? board.markets[req.market].feed : "not_connected";

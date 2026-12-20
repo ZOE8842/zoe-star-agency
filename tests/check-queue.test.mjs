@@ -1,0 +1,62 @@
+// ZOE 1.6 · Pruefauftraege an den DE-Pruefdienst (planCheckRequests) und Abdeckung.
+// Ohne Build, ohne Netz, ohne Datenbank. Aufruf: node --test tests/check-queue.test.mjs
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import {readFileSync} from 'node:fs'
+import {stripTypeScriptTypes} from 'node:module'
+
+const load = async (p) => import('data:text/javascript;base64,' +
+  Buffer.from(stripTypeScriptTypes(readFileSync(new URL('../' + p, import.meta.url), 'utf8'))).toString('base64'))
+const S = await load('lib/live/selection.ts')
+const M = await load('lib/zoe-ui/model.ts')
+
+const c = (i, over = {}) => ({id: `sec${i}`, market: 'DE', room: String(9000 + i), handle: `h${i}`, at: 1000 + i, requestedAt: null, ...over})
+
+test('nur DE, nur ohne bisherigen Auftrag, einmal je Raum und Creator', () => {
+  const plan = S.planCheckRequests([
+    c(1), c(2, {market: 'FR'}), c(3, {requestedAt: 500}), c(4, {room: '9001'}), c(5, {id: 'sec1', room: '9555'}),
+  ], 0)
+  // juengste Meldung zuerst: sec1 im Raum 9555, dann sec4 im Raum 9001; der aeltere
+  // Eintrag sec1/9001 entfaellt (Creator schon dabei)
+  assert.deepEqual(plan.map((x) => [x.id, x.room]), [['sec1', '9555'], ['sec4', '9001']])
+  const ids = plan.map((x) => x.id)
+  assert.ok(!ids.includes('sec2'), 'FR nie')
+  assert.ok(!ids.includes('sec3'), 'Raum mit Auftrag nie erneut')
+  assert.equal(new Set(plan.map((x) => x.room)).size, plan.length, 'je Raum einmal')
+  assert.equal(new Set(ids).size, ids.length, 'je Creator einmal')
+})
+
+test('Durchsatz des Pruefdienstes: hoechstens ein Block je Aufruf, 4 Bloecke je Stunde', () => {
+  const many = Array.from({length: 100}, (_, i) => c(i))
+  assert.equal(S.planCheckRequests(many, 0).length, 30)
+  assert.equal(S.planCheckRequests(many, 100).length, 20)
+  assert.equal(S.planCheckRequests(many, 120).length, 0)
+  assert.equal(S.planCheckRequests(many, 500).length, 0)
+  // Optionen duerfen nur senken
+  assert.equal(S.planCheckRequests(many, 0, {block: 999}).length, 30)
+  assert.equal(S.planCheckRequests(many, 0, {block: 5}).length, 5)
+  // juengste LIVE-Meldung zuerst
+  assert.equal(S.planCheckRequests(many, 0, {block: 1})[0].id, 'sec99')
+})
+
+test('Abdeckung: Masterliste, heute gesichtet, frisch geprueft, letzte Pruefung', () => {
+  const now = Date.parse('2026-12-20T18:00:00Z')
+  const room = (i, over = {}) => ({id: `sec${i}`, market: 'DE', room: String(1000 + i), handle: `h${i}`, status: 'live',
+    at: now - 60_000, start: now - 600_000, startKnown: true, inMaster: true, isTeam: false,
+    diamonds: null, viewersNow: null, viewersTotal: null, likes: null, ...over})
+  const rooms = [room(1), room(2), room(3, {inMaster: false}), room(4, {isTeam: true}), room(5, {at: Date.parse('2026-12-19T20:00:00Z')})]
+  const checks = [
+    {id: 'sec1', market: 'DE', room: '1001', eligible: true, at: now - 30_000},     // frisch
+    {id: 'sec2', market: 'DE', room: '1002', eligible: false, at: now - 3_600_000}, // alt
+    {id: 'secX', market: 'DE', room: '9', eligible: true, at: now - 10_000},       // nicht gesichtet
+  ]
+  const inp = {now, rooms, checks, freeIds: {DE: new Set(), FR: new Set()}, decisions: [], watch: new Map(), own: [],
+    ownStale: {DE: true, FR: true}, roomTTL: 420_000, checkTTL: 300_000}
+  const cov = M.coverageFor(inp, 'DE', {total: 23976, at: now - 3_600_000})
+  assert.deepEqual({...cov, masterAt: null}, {masterTotal: 23976, masterAt: null, seenToday: 2, checkedFresh: 1, checked2h: 2, lastCheckAt: now - 10_000})
+  const txt = M.coverageText(cov, now)
+  assert.match(txt, /aktive Masterliste 23\.976 · heute gesichtet 2 \(0,01 %\) · frisch geprüft 1/)
+  assert.match(txt, /letzte Prüfung vor 0 min/)
+  assert.match(M.coverageText(M.coverageFor(inp, 'DE', {total: null, at: null}), now), /unbekannt \(Dienst meldet sie noch nicht\)/)
+  assert.match(M.coverageText({...cov, lastCheckAt: null}, now), /noch keine Prüfung/)
+})
