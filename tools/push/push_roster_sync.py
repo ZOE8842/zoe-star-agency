@@ -28,6 +28,7 @@ SNAPSHOT = Path(r"C:\ZOE_RUNTIME\push\Planung_Snapshot_Backstage.json")
 # Alternative: Gruppen-Lesung am Fold -> --datenstand C:\ZOE_RUNTIME\push\Planung_Snapshot_2026-12-23.json
 MITGLIEDER = Path(r"G:\Meine Ablage\Onboarding Streamer\04_Assets\Versand_Protokoll")
 STANDARD_URL = "http://127.0.0.1:3917/api/sync/push-roster"
+WWW_URL = "https://www.zoe-star.de/api/sync/push-roster"   # Produktion (nur nach Freigabe senden)
 BERLIN = ZoneInfo("Europe/Berlin")
 
 
@@ -142,10 +143,25 @@ def kurz(body: bytes) -> str:
     return json.dumps(out, ensure_ascii=False)
 
 
+def schluessel():
+    """PUSH_SYNC_BEARER aus der Prozessumgebung, sonst aus dem Windows-Benutzerprofil (HKCU\\Environment).
+    Der Wert wird nie ausgegeben."""
+    k = os.environ.get("PUSH_SYNC_BEARER")
+    if k:
+        return k
+    try:
+        import winreg
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, "Environment") as h:
+            return winreg.QueryValueEx(h, "PUSH_SYNC_BEARER")[0] or None
+    except Exception:
+        return None
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--senden", action="store_true")
     ap.add_argument("--url", default=STANDARD_URL)
+    ap.add_argument("--www", action="store_true", help="Ziel = https://www.zoe-star.de (Produktion)")
     ap.add_argument("--datenstand", default=str(SNAPSHOT),
                     help="Standard: C:\\ZOE_RUNTIME\\push\\Planung_Snapshot_Backstage.json (Gruppenstand aus Backstage)")
     a = ap.parse_args()
@@ -172,9 +188,11 @@ def main():
     if not voll:
         # Codex P2: ein unvollständiger Abgleich wird nie gesendet (er könnte gültige Links widerrufen)
         sys.exit("Abgleich unvollständig - nicht gesendet. Erst alle Gruppen vollständig lesen.")
+    if a.www:
+        a.url = WWW_URL
     if a.url != STANDARD_URL and not a.url.startswith("https://"):
         sys.exit("Andere Zieladresse nur mit https")
-    key = os.environ.get("PUSH_SYNC_BEARER")
+    key = schluessel()
     if not key:
         sys.exit("PUSH_SYNC_BEARER fehlt in der Umgebung")
     req = urllib.request.Request(a.url, data=json.dumps(payload).encode("utf-8"), method="POST",
