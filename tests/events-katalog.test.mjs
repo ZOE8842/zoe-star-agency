@@ -51,3 +51,12 @@ test('Adapter: Backstage-Eigenkampagnen zählen als ZOE, Portal-TikTok ohne Kamp
   assert.equal(activityIdAusLink('https://www.tiktok.com/x?lang=fr-FR'), null)
   assert.equal(activityIdAusLink('https://example.org/x?activityId=7716897736214301447'), null)
 })
+
+test('Leser-Format (exakt, mit Quellzeit und teamId) passt zu crewPosition; andere Kampagne oder Einzelrangliste ergibt nichts', () => {
+  const stand = {activityId: e.activityId, ranking: 'crew', rounded: false, sourceTimestamp: '2026-12-20T02:56:48.000Z',
+    observedDate: '2026-12-20', rows: [{rank: 1, name: 'A', points: 300, teamId: '1'}, {rank: 2, name: 'ZOE Star', points: 200, teamId: '2'}, {rank: 3, name: 'C', points: 150, teamId: '3'}]}
+  const p = crewPosition({...e, origin: 'tiktok'}, stand, 'ZOE Star')
+  assert.deepEqual([p.rank, p.points, p.behind, p.lead, p.approximate, p.sourceTimestamp], [2, 200, 100, 50, false, '2026-12-20T02:56:48.000Z'])
+  assert.equal(crewPosition({...e, origin: 'tiktok'}, {...stand, ranking: 'creator'}, 'ZOE Star'), null)
+  assert.equal(crewPosition({...e, origin: 'tiktok'}, null, 'ZOE Star'), null)
+})
