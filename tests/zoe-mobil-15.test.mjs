@@ -76,8 +76,10 @@ test('1.6.3: Inhalt von Akademie, Finanzen, Planung folgt Hell/Dunkel', () => {
 
 test('1.6.3: Planung bei FR ohne DE-Logo, mit Hinweis; kein generierter Schriftzug', () => {
   const page = read('app/portal/admin/planung/page.tsx')
-  assert.match(page, /logo: regionFR \? "" : "\/brand\/zoe-de-161\.webp"/)
-  assert.match(page, /Push-Planung gilt nur für Deutschland/)
+  // B3: bei FR endet die Seite vor jedem Datenabruf mit dem Hinweis (kein Umweg in die DE-Runde)
+  const fr = page.indexOf('get("zoe_admin_region")?.value === "FR"')
+  assert.ok(fr > 0 && fr < page.indexOf('loadWeekOverview(') && fr < page.indexOf('<PlanungClient'))
+  assert.match(page, /Push-Planung nur für Deutschland/)
   assert.ok(!read('vendor/zoe-planung-1.0/src/view.js').includes("ZOE<span>✦</span>"))
   assert.match(read('components/planung/PlanungStart.tsx'), /\{fr === null \? <span aria-hidden[^}]*\}\} \/> : fr \? <strong role="status">Push nur für Deutschland<\/strong>/)
 })

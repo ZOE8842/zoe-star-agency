@@ -45,6 +45,23 @@ export default async function PlanungPage() {
       </main>
     );
   }
+  // ZOE 1.6.3 (B3-Pruefung): Push gibt es nur fuer DE. Bei gewaehltem FR fuehrt auch kein
+  // Umweg (z. B. Akademie -> Planung) in die DE-Runde: nur der Hinweis, keine DE-Daten.
+  if ((await cookies()).get("zoe_admin_region")?.value === "FR") {
+    return (
+      <div data-zoe-surface="">
+        <main style={{ maxWidth: 640, margin: "0 auto", padding: "24px 16px", fontFamily: "DM, system-ui, sans-serif" }}>
+          <h1 style={{ fontSize: 22, margin: "0 0 8px" }}>Push-Planung nur für Deutschland</h1>
+          <p style={{ margin: "0 0 16px" }}>
+            Frankreich (ZOE★ Star France) hat keinen Push. Für die Push-Runde oben über die Flagge auf Deutschland wechseln.
+          </p>
+          <a href="/portal/admin/zoe/heute" style={{ display: "inline-flex", alignItems: "center", minHeight: 44, padding: "0 16px", borderRadius: 12, border: "1px solid currentColor", fontWeight: 600 }}>
+            Zum Dashboard
+          </a>
+        </main>
+      </div>
+    );
+  }
   const now = new Date();
   const today = berlinDate(now);
   const week = testWeek(now);
@@ -89,12 +106,11 @@ export default async function PlanungPage() {
     deadlinePassed: now >= pushDeadline(week),
     message: personalMessage(week, "DE", "{{link}}"),
   };
-  const regionFR = (await cookies()).get("zoe_admin_region")?.value === "FR";
   const locked = state !== "vollstaendig";
   const options = {
     allowFR: FR_ENABLED,
-    // ZOE 1.6.3: Push nur DE. Bei gewaehltem FR kein DE-Logo im FR-Rahmen (Hinweis oben).
-    logo: regionFR ? "" : "/brand/zoe-de-161.webp",
+    // Push nur DE (FR endet oben mit einem Hinweis)
+    logo: "/brand/zoe-de-161.webp",
     locked,
     lockedText: locked ? STATE_TEXT[state] + " · Speichern, Export und Links sind deaktiviert" : "",
     savedText: "Geprüft · nur in dieser Ansicht übernommen, nicht gespeichert",
@@ -107,11 +123,6 @@ export default async function PlanungPage() {
   const issue = state === "vollstaendig" ? "ready" : state === "leer" ? "empty" : state === "veraltet" ? "stale" : "not_connected";
   return (
     <div data-zoe-surface="">
-      {regionFR && (
-        <p role="status" style={{ margin: "12px 16px", padding: "12px 14px", borderRadius: 12, border: "1px solid currentColor", fontWeight: 600 }}>
-          Push-Planung gilt nur für Deutschland. Frankreich (ZOE★ Star France) hat keinen Push.
-        </p>
-      )}
       <PlanungClient snapshot={data} options={options} status={status} />
       {/* 05/06: Wochenrunde (0070) mit Links und Yang-Export */}
       <PushRunde connected={storeConnected && state === "vollstaendig"} canSync={canSync} storageReady={storeConnected} listStatus={status.title} />
