@@ -17,7 +17,8 @@ const fs = require("node:fs");
 const path = require("node:path");
 
 const dir = path.join(__dirname, "src");
-const read = (f) => fs.readFileSync(path.join(dir, f), "utf8");
+// Integration 1.4: Zeilenenden vereinheitlichen (Windows-Checkout mit CRLF), wie vendor/zoe-ui/build.cjs
+const read = (f) => fs.readFileSync(path.join(dir, f), "utf8").replace(/\r\n/g, "\n");
 const out = path.join(__dirname, "..", "..", "public", "zoe-plan", "zoe-plan.js");
 
 fs.mkdirSync(path.dirname(out), { recursive: true });
