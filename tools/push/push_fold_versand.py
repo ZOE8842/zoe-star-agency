@@ -34,6 +34,8 @@ KONFIG = LAUFZEIT / "konfig.json"
 PROTOKOLL = LAUFZEIT / "versand.log"
 HANDLE_RE = re.compile(r"^[a-zA-Z0-9._]{1,24}$")
 FREIGABE_RE = re.compile(r"^\d{4}-\d{2}-\d{2} .{5,}$")
+# Warn-/Sperrhinweise von TikTok (Stopp des ganzen Laufs)
+WARN_RE = re.compile(r"captcha|schieberegler|drag the slider|zu schnell|zu viele|vorübergehend|eingeschränkt|gesperrt|spam|verifizier|nachrichtenlimit|kannst (derzeit|keine) nachrichten|limit erreicht|ungewöhnliche aktivität", re.I)
 # Link am Nachrichtenende: nur feste Herkunft + Kennung (sicher für "input text", keine Shell-Sonderzeichen)
 LINK_RE = re.compile(r"^https://[a-z0-9.-]+/push#[A-Za-z0-9_-]{20,100}$")
 
@@ -315,6 +317,9 @@ class FoldGeraet:
             f = self._feld()
             if f["text"].strip() != text.strip():
                 raise VorDemSenden("eingefügter Text stimmt nicht")
+            w = self.warnung()                       # Codex P1: unmittelbar vor dem Senden-Tipp
+            if w:
+                raise VorDemSenden("Warnhinweis: " + w)
         except Exception as e:  # noqa: BLE001 - Codex P2: JEDER Fehler vor dem Senden-Tipp = nicht gesendet
             try:
                 ui.feld_leeren()                     # Link nicht als Entwurf im Feld stehen lassen
@@ -336,14 +341,74 @@ class FoldGeraet:
                 raise RuntimeError("Senden-Pfeil fehlt, Feld nicht geleert") from None
             raise VorDemSenden("Senden-Pfeil nicht gefunden")
         ui.tippe_b(send[-1]["b"], 2.5)               # ab hier: Fehler = unklar
+        w = self.warnung()                           # Codex P1: direkt danach, vor dem Überschreiben der Ablage
+        if w:
+            raise RuntimeError("Warnhinweis nach dem Senden: " + w)
         if [e["text"] for e in ui.knoten() if e["cls"] == "EditText"] != ["Schreib etwas"]:
             raise RuntimeError("Text wurde nicht abgeschickt")
+
+    def warnung(self) -> str:
+        """Warn-/Sperrhinweise auf dem Bildschirm (Captcha, Limit, Einschränkung). Leer = nichts gefunden."""
+        try:
+            k = self.ui.knoten()
+        except Exception:  # noqa: BLE001
+            return "Bildschirm nicht lesbar"
+        for e in k:
+            t = ((e.get("text") or "") + " " + (e.get("desc") or "")).strip()
+            if WARN_RE.search(t):
+                return sicher(t)[:120]
+        return ""
 
     def zwischenablage_ueberschreiben(self) -> None:
         try:
             self.ui.text_kopieren(".", erzwingen=True)
         except Exception:
             log("Hinweis: Zwischenablage nicht überschrieben")
+
+
+# ---------------------------------------------------------------- Lauf über alle (einzeln, mit Abstand)
+def alle_versenden(api, konf, a, plan, absender) -> int:
+    """Jede Person einzeln mit allen Prüfungen; 45–60 s Abstand nach jedem Versand.
+    Stopp des ganzen Laufs bei: Stopp-Ausnahme, UNKLAR, Warnhinweis, 3 Fehlschlägen in Folge."""
+    import random
+    if not plan.get("ok") or not plan.get("roster_complete"):
+        raise Stopp("Plan nicht lesbar oder Wochenliste unvollständig")
+    offen = [r for r in plan.get("rows", []) if sendbar(r) is None and r.get("origin") != "test"]
+    log(f"Lauf über alle: {len(offen)} sendbar")
+    geraet = FoldGeraet(konf["skripte"], a.freigabe or "")
+    zahl = {"gesendet": 0, "fehlgeschlagen": 0, "übersprungen": 0, "unklar": 0}
+    folge = 0
+    for n, row in enumerate(offen, 1):
+        if a.max and zahl["gesendet"] >= a.max:
+            break
+        w = geraet.warnung()
+        if w:
+            raise Stopp(f"Warnhinweis vor Person {n}: {w}")
+        aktuell = auswaehlen(api.plan(), row["handle"])          # frischer Stand (Antwort/Zustand) je Person
+        ergebnis = person_versenden(api, geraet, aktuell, absender)
+        log(f"{n}/{len(offen)} {aktuell['handle']}: {ergebnis}")
+        if ergebnis.startswith("gesendet"):
+            zahl["gesendet"] += 1; folge = 0
+        elif ergebnis.startswith("UNKLAR"):
+            zahl["unklar"] += 1
+            raise Stopp("unklarer Versand – Lauf angehalten, Sichtprüfung nötig")
+        elif ergebnis.startswith(("übersprungen", "nicht beansprucht")):
+            zahl["übersprungen"] += 1
+            continue
+        else:
+            zahl["fehlgeschlagen"] += 1; folge += 1
+            if "Warnhinweis" in ergebnis:
+                raise Stopp("Warnhinweis vor dem Senden – Lauf angehalten")
+            if folge >= 3:
+                raise Stopp("3 Fehlschläge in Folge")
+        w = geraet.warnung()
+        if w:
+            raise Stopp(f"Warnhinweis nach Person {n}: {w}")
+        if n % 20 == 0:
+            log(f"FORTSCHRITT {n}/{len(offen)}: " + ", ".join(f"{k} {v}" for k, v in zahl.items()))
+        time.sleep(random.uniform(45, 60))
+    log("ENDE: " + ", ".join(f"{k} {v}" for k, v in zahl.items()))
+    return 0
 
 
 # ---------------------------------------------------------------- Hauptprogramm
@@ -355,6 +420,9 @@ def main(argv=None) -> int:
     ap.add_argument("--freigabe")
     ap.add_argument("--bestaetigen")
     ap.add_argument("--zustand", choices=["zugestellt", "unklar"])
+    ap.add_argument("--test-praefix", action="store_true")
+    ap.add_argument("--alle", action="store_true")
+    ap.add_argument("--max", type=int, default=0)        # höchstens so viele Versände in diesem Lauf (0 = alle)
     a = ap.parse_args(argv)
     if not re.match(r"^\d{4}-\d{2}-\d{2}$", a.woche):
         log("Woche ungültig"); return 2
@@ -383,10 +451,25 @@ def main(argv=None) -> int:
             m = api.mark(row["creator_id"], a.zustand, "Sichtprüfung")
             log(f"{row['handle']}: {a.zustand} -> {m.get('ok')} {m.get('reason') or ''}")
             return 0 if m.get("ok") else 1
+        if a.test_praefix and a.alle:
+            log("--test-praefix nie zusammen mit --alle (Codex P1)"); return 2
+        if a.test_praefix:
+            # nur für Testeinträge: Text beginnt klar mit TEST (Nesip 20.12.)
+            ziel = [auswaehlen(plan, a.nur)] if a.nur else []
+            if not ziel or ziel[0].get("origin") != "test":
+                log("--test-praefix nur mit --nur und nur für Testeinträge"); return 2
+            roh = api.issue
+            api.issue = lambda c, r: (lambda i: {**i, "message": "TEST – bitte ignorieren\n\n" + i["message"]}
+                                      if i.get("ok") and i.get("message") else i)(roh(c, r))
+        if a.alle:
+            return alle_versenden(api, konf, a, plan, absender)
         if not a.nur:
-            log("Nur einzeln: --nur <handle> angeben"); return 2
+            log("Einzeln: --nur <handle> oder Lauf über alle mit --alle"); return 2
         row = auswaehlen(plan, a.nur)
         geraet = FoldGeraet(konf["skripte"], a.freigabe or "")   # ohne Freigabe: Stopp vor jedem Gerätezugriff
+        w = geraet.warnung()
+        if w:
+            raise Stopp("Warnhinweis am Gerät: " + w)
         ergebnis = person_versenden(api, geraet, row, absender)
         log(f"{row['handle']}: {ergebnis}")
         return 0 if ergebnis.startswith(("gesendet", "übersprungen")) else 1
