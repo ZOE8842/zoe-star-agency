@@ -1,0 +1,72 @@
+// Local React refresh control, no remote access. All server responses and handles synthetic.
+const ts=require('typescript'), fs=require('node:fs'),path=require('node:path')
+const {chromium}=require('playwright'),assert=require('node:assert/strict')
+const read=p=>fs.readFileSync(p,'utf8')
+function bundle(){
+ let src='const reg={},cache={};function req(k){if(cache[k])return cache[k];const e=cache[k]={};reg[k](e,req);return e;}'
+ for(const [key,file] of Object.entries({'react':'react/react','react/jsx-runtime':'react/react-jsx-runtime','react-dom':'react-dom/react-dom','client':'react-dom/react-dom-client',scheduler:'scheduler/scheduler'})){
+  const [pkg,name]=file.split('/'),p=path.join(path.dirname(require.resolve(pkg+'/package.json')),'cjs',name+'.production.js')
+  src+='reg["'+key+'"]=function(exports,require){\n'+read(p)+'\n};'
+ }
+ const file='components/zoe-ui/RefreshButton.tsx'
+ const code=ts.transpileModule(read(file),{fileName:file,compilerOptions:{target:ts.ScriptTarget.ES2022,jsx:ts.JsxEmit.ReactJSX,module:ts.ModuleKind.CommonJS}}).outputText
+ src+='reg["next/navigation"]=e=>{e.useRouter=()=>window.router;e.usePathname=()=>location.pathname};reg.ctrl=function(exports,require){\n'+code+'\n};'
+ return src+'req("client").createRoot(document.getElementById("root")).render(req("react").createElement(req("ctrl").RefreshButton));'
+}
+async function run(b,width){
+ const page=await b.newPage({viewport:{width,height:820},hasTouch:width<500,isMobile:width<500,serviceWorkers:'block'})
+ const requests=[],errs=[]
+ page.setDefaultTimeout(4500)
+ page.on('pageerror',e=>errs.push(e.message))
+ await page.route('**/*',r=>{
+  const u=new URL(r.request().url())
+  if(u.pathname==='/api/live/refresh'){
+   if(r.request().method()==='POST'){
+     requests.push(r.request().postDataJSON())
+     if(requests.length===2)return r.fulfill({status:503,json:{ok:false,reason:'nicht_verfuegbar'}})
+     return r.fulfill({json:{ok:true,id:'test1'}})
+   }
+   return r.fulfill({json:{ok:true,id:u.searchParams.get('id'),status:'erledigt',finished_at:'2026-12-20T11:06:00.000Z'}})
+  }
+  if(u.pathname.startsWith('/brand/'))return r.fulfill({path:path.resolve('public'+u.pathname),contentType:'image/webp'})
+  return r.fulfill({contentType:'text/html',body:'<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><style>body{margin:0}</style><div id="root"></div><div id="mount" data-zoe-overlay></div>'})
+ })
+ await page.goto('https://app.example.test/portal/admin/zoe/heute')
+ await page.addScriptTag({path:'public/zoe-ui/zoe.js'})
+ await page.evaluate(()=>{
+  localStorage.setItem('zoe.refresh.auto.v1.DE.jetzt_live',Date.now().toString())
+  window.router={refresh(){throw Error('page remounted')}}
+  window.queries=0
+  window.app=ZoeUI.mount(document.querySelector('#mount'),{
+    query:async({market})=>{queries++;return {items:[],total:0,feedOK:false,teamOK:true,teamAsOf:'12:06',counts:{live:null,own:0,master:0,mine:0,watch:0},summary:{asOf:'11:55'},notice:market,noticeMore:'Detail'}},
+    subscribe(fn){window.addEventListener('zoe:refresh',fn);return ()=>window.removeEventListener('zoe:refresh',fn)},
+    decide(){throw Error('no writes')}
+  },{start:'own',market:'DE',onMarket(m){document.cookie='zoe_admin_region='+m+'; Path=/'}})
+ })
+ await page.addScriptTag({content:bundle()})
+ const btn=page.locator('header .appearance + [data-refresh-slot] button')
+ await btn.waitFor()
+ assert.equal(await page.locator('[data-zoe-refresh]').count(),1)
+ assert.match(await page.locator('#top').innerText(),/12:06/)
+ const layout=await page.locator('header').evaluate(el=>{
+   const a=[...el.querySelectorAll('button')].map(e=>e.getBoundingClientRect()).filter(b=>b.width).sort((a,b)=>a.left-b.left)
+   return a.every((r,i)=>r.left>=0 && r.right<=innerWidth+.1 && r.width>=43.9 && r.height>=43.9 && (!i||a[i-1].right<=r.left+.01))
+ })
+ assert.equal(layout,true,'buttons at '+width)
+ await page.locator('summary').click()
+ await page.locator('input#find').fill('qa')
+ await btn.click()
+ await page.locator('[data-zoe-refresh][aria-busy=true]').waitFor()
+ await page.getByText('Haupt-PC quittiert · 12:06 Uhr').waitFor({timeout:9500})
+ assert.equal(await page.locator('input#find').inputValue(),'qa')
+ assert.equal(await page.locator('details[open]').count(),1)
+ assert.equal(await page.evaluate(()=>queries>=3),true)
+ await page.locator('header [data-a=market-FR]').click()
+ await btn.click()
+ await page.getByText('Nur gespeicherte Daten · Haupt-PC nicht verbunden').waitFor()
+ assert.deepEqual(requests,[{market:'DE',bereich:'jetzt_live'},{market:'FR',bereich:'jetzt_live'}])
+ assert.deepEqual(errs,[])
+ await page.close()
+ console.log('OK header refresh',width)
+}
+;(async()=>{const b=await chromium.launch({executablePath:process.env.CHROMIUM||undefined});try{await Promise.all([320,375,390,430,768,1440].map(w=>run(b,w)))}finally{await b.close()}})().catch(e=>{console.error(e);process.exitCode=1})

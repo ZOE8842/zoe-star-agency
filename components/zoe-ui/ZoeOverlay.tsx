@@ -84,7 +84,7 @@ export function ZoeOverlay({
   return (
     <>
       <Script
-        src="/zoe-ui/zoe.js?v=20-p0-1133"
+        src="/zoe-ui/zoe.js?v=20-gesamt-2"
         strategy="afterInteractive"
         onLoad={() => {
           ownUI = (window as Window & { ZoeUI?: UI }).ZoeUI;
@@ -97,7 +97,7 @@ export function ZoeOverlay({
           Die ZOE-Oberfläche konnte nicht geladen werden.
         </p>
       )}
-      <div ref={element} />
+      <div ref={element} data-zoe-overlay="" />
     </>
   );
 }

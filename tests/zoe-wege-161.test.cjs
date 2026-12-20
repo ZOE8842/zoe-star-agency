@@ -3,10 +3,10 @@ const tick=()=>new Promise(r=>setImmediate(r))
 function mount(file,roomTest=false){
  const nodes={}, loads=[], path=[], edits=[], store=new Map()
  const localStorage={getItem:k=>store.get(k),setItem:(k,v)=>store.set(k,v)}
- const win={addEventListener(){},removeEventListener(){},scrollTo(){},sessionStorage:localStorage,location:{assign:s=>path.push(s)}}
- function node(){return {classList:{toggle(){},remove(){}},dataset:{},events:{},querySelector:k=>nodes[k]??=node(),querySelectorAll:()=>[],contains:()=>true,addEventListener(k,f){this.events[k]=f},removeEventListener(){},setAttribute(k,v){this[k]=v},showModal(){this.open=true},close(){this.open=false}}}
+ const win={addEventListener(){},removeEventListener(){},dispatchEvent(){},scrollTo(){},sessionStorage:localStorage,location:{assign:s=>path.push(s)}}
+ function node(){return {after(){},classList:{toggle(){},remove(){}},dataset:{},events:{},querySelector:k=>nodes[k]??=node(),querySelectorAll:()=>[],contains:()=>true,addEventListener(k,f){this.events[k]=f},removeEventListener(){},setAttribute(k,v){this[k]=v},showModal(){this.open=true},close(){this.open=false}}}
  const root=node()
- const ctx={window:win,localStorage,AbortController,setInterval:()=>1,setTimeout:()=>1,clearInterval(){},clearTimeout(){},console}
+ const ctx={window:win,localStorage,AbortController,Event,setInterval:()=>1,setTimeout:()=>1,clearInterval(){},clearTimeout(){},console}
  vm.runInNewContext(fs.readFileSync('public/zoe-ui/'+file,'utf8'),ctx)
  const app=win.ZoeUI.mount({shadowRoot:root},{query:q=>new Promise((resolve,reject)=>loads.push({...q,resolve,reject})),decide(q){edits.push(q);throw Error('test')}},{start:'live',market:'DE',roomTest})
  const click=(a,id)=>root.events.click({target:{closest:s=>s==='[data-a]'?{dataset:{a},closest:()=>id?{dataset:{id}}:null}:null}})

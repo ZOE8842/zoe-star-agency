@@ -108,3 +108,21 @@
 .shell .room-test iframe{display:block;width:100%;height:62dvh;border:1px solid var(--line);border-radius:12px}
 .shell .room-test p{overflow-wrap:anywhere}
 .shell .room-help{font-size:14px;color:var(--sub)}
+
+/* Keep controls together, including on 320px screens. */
+.shell header [data-refresh-slot]{display:contents}
+.shell header [data-zoe-refresh]{background:var(--surface);color:var(--ink);border-color:var(--line)}
+.shell header [data-zoe-refresh]:hover{background:var(--tint)}
+@media(max-width:550px){
+ .shell .main header{gap:4px;padding-inline:calc(6px + var(--safe-l)) calc(6px + var(--safe-r))}
+ .shell header .brand.zoe span{display:none}
+ .shell header .brand.zoe{padding:0;min-width:44px;min-height:44px}
+ .shell header .right{gap:2px}
+ .shell header .bell{width:44px;min-height:44px}
+}
+@media(max-width:359px){
+ .shell .main header{gap:1px;padding-inline:2px}
+ .shell header .right,.shell .market.flags{gap:0}
+ .shell .market.flags{padding:1px}
+ .shell header .brand.zoe .zoe-brand{width:44px;height:44px}
+}

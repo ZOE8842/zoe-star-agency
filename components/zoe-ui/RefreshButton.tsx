@@ -14,6 +14,7 @@
 // Gerendert nur fuer den freigegebenen Admin (app/portal/admin/layout.tsx).
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { usePathname, useRouter } from "next/navigation";
 
 const AUTO_GAP_MS = 2 * 60_000; // Oeffnen/Rueckkehr: hoechstens einmal je 2 Min.
@@ -55,21 +56,40 @@ export function RefreshButton() {
   const router = useRouter();
   const path = usePathname() ?? "";
   const [view, setView] = useState<View>({ kind: "idle" });
+  // One controller for the Shadow DOM and the ordinary admin pages.
+  const [dock, setDock] = useState<HTMLElement | null>(null);
+  useEffect(() => {
+    const sync = () => {
+      const overlay = document.querySelector("[data-zoe-overlay]")?.shadowRoot;
+      const slot = overlay?.querySelector<HTMLElement>("[data-refresh-slot]") ??
+        Array.from(document.querySelectorAll<HTMLElement>("[data-refresh-slot]")).find(el => el.getClientRects().length);
+      setDock(slot ?? null);
+    };
+    sync();
+    window.addEventListener("zoe:refresh-slot", sync);
+    window.addEventListener("resize", sync);
+    return () => {
+      window.removeEventListener("zoe:refresh-slot", sync);
+      window.removeEventListener("resize", sync);
+    };
+  }, [path]);
   const run = useRef(0); // laufende Runde; eine neue Runde beendet die alte
   const bereich = path.startsWith("/portal/admin/events") ? "events" : "jetzt_live";
 
   const reload = useCallback(() => {
-    router.refresh();
+    // Keep filters, selection and scroll in a mounted overlay. Its own query reads the database.
+    if (!document.querySelector("[data-zoe-overlay]")?.shadowRoot?.querySelector("header")) router.refresh();
     window.dispatchEvent(new Event("zoe:refresh"));
   }, [router]);
 
   const start = useCallback(async () => {
     const my = ++run.current;
+    const until = Date.now() + WAIT_MS;
     const market = currentMarket();
     setView({ kind: "busy", market });
     reload();
     try {
-      window.localStorage.setItem(LAST_KEY, String(Date.now()));
+      window.localStorage.setItem(LAST_KEY + "." + market + "." + bereich, String(Date.now()));
     } catch {}
     let id: string | null = null;
     try {
@@ -77,7 +97,7 @@ export function RefreshButton() {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ market, bereich }),
-        cache: "no-store",
+        cache: "no-store", signal: AbortSignal.timeout(15_000),
       });
       const j = await r.json().catch(() => null);
       if (my !== run.current || currentMarket() !== market) return;
@@ -92,7 +112,6 @@ export function RefreshButton() {
       return;
     }
     const rid: string = id;
-    const until = Date.now() + WAIT_MS;
     while (Date.now() < until) {
       await new Promise((ok) => window.setTimeout(ok, POLL_MS));
       if (my !== run.current) return;
@@ -103,7 +122,7 @@ export function RefreshButton() {
           setView({ kind: "idle" });
           return;
         }
-        const r: Response = await fetch(`/api/live/refresh?market=${market}&bereich=${bereich}&id=${encodeURIComponent(rid)}`, { cache: "no-store" });
+        const r: Response = await fetch(`/api/live/refresh?market=${market}&bereich=${bereich}&id=${encodeURIComponent(rid)}`, { cache: "no-store", signal: AbortSignal.timeout(10_000) });
         const s: { ok?: boolean; id?: string; status?: string; reason?: string; finished_at?: string | null } | null =
           await r.json().catch(() => null);
         // nach jeder asynchronen Antwort erneut: gleiche Runde, gleicher Markt
@@ -113,7 +132,7 @@ export function RefreshButton() {
           setView({ kind: "idle" });
           return;
         }
-        if (!s?.ok || s.id !== rid) continue;
+        if (!r.ok || !s?.ok || s.id !== rid) continue;
         if (s.status === "erledigt") {
           reload();
           setView({ kind: "done", at: s.finished_at ?? null, market });
@@ -148,14 +167,14 @@ export function RefreshButton() {
       if (document.visibilityState !== "visible") return;
       let last = 0;
       try {
-        last = Number(window.localStorage.getItem(LAST_KEY) ?? 0) || 0;
+        last = Number(window.localStorage.getItem(LAST_KEY + "." + currentMarket() + "." + bereich) ?? 0) || 0;
       } catch {}
       if (Date.now() - last >= AUTO_GAP_MS) void start();
     };
     auto();
     document.addEventListener("visibilitychange", auto);
     return () => document.removeEventListener("visibilitychange", auto);
-  }, [start]);
+  }, [start, bereich]);
 
   useEffect(() => () => void ++run.current, []);
 
@@ -176,39 +195,47 @@ export function RefreshButton() {
       ? "wird aktualisiert …"
       : view.kind === "done"
         ? hhmm(view.at)
-          ? `Stand ${hhmm(view.at)}`
-          : "aktualisiert"
+          ? `Haupt-PC quittiert · ${hhmm(view.at)} Uhr`
+          : "Haupt-PC quittiert · Messzeit fehlt"
         : view.kind === "local"
-          ? "Daten neu geladen"
+          ? "Nur gespeicherte Daten · Haupt-PC nicht verbunden"
           : view.kind === "fail"
             ? `Aktualisierung fehlgeschlagen (${view.why})`
             : "Aktualisieren";
 
-  return (
-    <button
-      type="button"
-      onClick={() => void start()}
-      disabled={view.kind === "busy"}
-      aria-live="polite"
-      data-zoe-refresh=""
+  const busy = view.kind === "busy";
+  const [showInfo, setShowInfo] = useState(false);
+  useEffect(() => {
+    if (view.kind === "idle") { setShowInfo(false); return; }
+    setShowInfo(true);
+    const id = window.setTimeout(() => setShowInfo(false), 5000);
+    return () => window.clearTimeout(id);
+  }, [view]);
+  const failed = view.kind === "fail" || view.kind === "local";
+  const button = (
+    <button type="button" onClick={() => void start()} disabled={busy}
+      aria-label="Aktualisieren" aria-busy={busy} title={label} data-zoe-refresh=""
       style={{
-        position: "fixed",
-        right: 12,
-        bottom: "calc(env(safe-area-inset-bottom, 0px) + 84px)",
-        zIndex: 2147483000,
-        minHeight: 44,
-        maxWidth: "min(92vw, 360px)",
-        padding: "0 16px",
-        borderRadius: 22,
-        border: "1px solid rgba(0,0,0,.15)",
-        background: view.kind === "fail" ? "#fff4f2" : "#ffffff",
-        color: view.kind === "fail" ? "#a1260d" : "#111",
-        font: "600 14px/1.2 system-ui, -apple-system, sans-serif",
-        boxShadow: "0 4px 16px rgba(0,0,0,.18)",
-        cursor: view.kind === "busy" ? "progress" : "pointer",
-      }}
-    >
-      {label}
+        flex: "none", display: "grid", placeItems: "center", height: 44, width: 44, padding: 0,
+        borderRadius: 12, border: "1px solid color-mix(in srgb, currentColor 25%, transparent)",
+        color: failed ? "#d97706" : "inherit", background: "transparent", cursor: busy ? "progress" : "pointer",
+      }}>
+      <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+        strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+        <path d="M20 5v6h-6M4 19v-6h6M20 11a8 8 0 0 0-14-4M4 13a8 8 0 0 0 14 4"/>
+        {busy && <circle cx="12" cy="12" r="1.6" fill="currentColor"/>}
+      </svg>
     </button>
+  );
+  return (
+    <>
+      {dock ? createPortal(button, dock) : <div style={{display:"flex",justifyContent:"flex-end",paddingInline:8}}>{button}</div>}
+      <span role="status" aria-live="polite" style={{
+        position:"fixed", top:"calc(env(safe-area-inset-top, 0px) + 78px)", right:12, zIndex:90,
+        maxWidth:"calc(100vw - 24px)", padding:"8px 12px", borderRadius:12, pointerEvents:"none",
+        font:"500 14px/1.35 system-ui", background: failed ? "#852d17" : "#28282e", color:"#fff",
+        opacity:showInfo ? 1 : 0,
+      }}>{label}</span>
+    </>
   );
 }

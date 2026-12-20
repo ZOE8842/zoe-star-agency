@@ -39,12 +39,25 @@ function mount(el,api,opts={}){
  let removeTiles=()=>{},disposed=false;
  let view=Object.hasOwn(modes,opts.start)?opts.start:'live',market=opts.market==='FR'?'FR':'DE',order='diamonds',only=false,offset=0,search='',layout='grid',result,token=0,undo,notice,throttle,month=false,pending=false,slotMap={},cleanVideo,lastOk=0,stale=false,bgFailed=false,support='all';/* ZOE-Patch P6, S1 */
  if(!api.demo){
-   try{const saved=window.sessionStorage.getItem('zoe:market');if(saved==='FR'||saved==='DE')market=saved}catch{}
+   try{const saved=/(?:^|; *)zoe_admin_region=(DE|FR)(?:;|$)/.exec(document.cookie)?.[1];if(saved)market=saved}catch{}
  }
+ // Only view names in the fragment. No IDs, search terms or personal links.
+ const entryView=view,navURL=!api.demo&&/^\/portal\/admin\/zoe(?:\/|$)/.test(window.location?.pathname||'')&&!!window.history?.pushState;
+ function routeView(){
+   const key=/^#zoe-([a-z]+)$/.exec(window.location.hash)?.[1];
+   return key&&key!=='push'&&Object.hasOwn(modes,key)?key:entryView;
+ }
+ function address(write){
+   if(!navURL)return;
+   document.title='ZOE★ · '+modes[view]+' · '+market;
+   const goal=view===entryView?'':'#zoe-'+view;
+   if(write&&goal!==window.location.hash)window.history.pushState(null,'',window.location.pathname+window.location.search+goal);
+ }
+ if(navURL)view=routeView();
  /* ZOE-1.1 U1/U2: Land und Modus sofort setzen, noch bevor Inhalte gezeichnet werden */
  const brandCtl=bindBrand(shell,market);
  /* ZOE-1.1 U5: nur Pfade der eigenen Herkunft */
- const links=Array.isArray(opts.links)?opts.links.filter(l=>l&&typeof l.href==='string'&&/^\/(?!\/)[A-Za-z0-9._\/?=&-]*$/.test(l.href)&&typeof l.label==='string').slice(0,4):[];
+ const links=Array.isArray(opts.links)?opts.links.filter(l=>l&&typeof l.href==='string'&&/^\/(?!\/)[A-Za-z0-9._\/?=&-]*$/.test(l.href)&&typeof l.label==='string').slice(0,10):[];
  const linkLine=l=>`<a class="line" href="${esc(l.href)}">${ic(l.icon||'ChevronLeft',21)}<div><strong>${esc(l.label)}</strong><small>${esc(l.sub||'')}</small></div>${ic('ChevronRight',18)}</a>`;
  const staleAfter=Number.isFinite(api.staleAfterMs)&&api.staleAfterMs>0?api.staleAfterMs:180000;
  const hhmm=t=>new Date(t).toLocaleTimeString('de-DE',{hour:'2-digit',minute:'2-digit'});
@@ -60,6 +73,7 @@ function mount(el,api,opts={}){
  function ownStatus(){
    const count=result.counts.own;
    if(stale||bgFailed||result.teamOK===false||count==null)return 'LIVE-Stand unklar';
+   if(view==='own'&&(search||support!=='all'))return fmt(result.total)+' Treffer';
    if(count===0)return 'Gerade niemand live';
    if(!search&&(view==='today'||liveOnly)&&count!==result.total)
      return fmt(result.total)+' von '+fmt(count)+' LIVE-Profilen verfügbar';
@@ -72,22 +86,28 @@ function mount(el,api,opts={}){
  }
  const bar=t=>`<div class="modalbar"><h2>${t}</h2>${icon('close','X','Schließen','square')}</div>`;
  function header(){
+ address(false);
  /* ZOE-1.5 M1: Kopf und Menü auch ohne Daten (vor dem ersten Abruf, bei Ausfall) */
  const c=result?.counts||{};
  const nav=(v,k,t,n)=>btn('go-'+v,ic(k,20)+t+(n?'<b class="num">'+fmt(n)+'</b>':''),'navitem '+on(view,v));
  /* ZOE-1.1 U1/U5: Seitenleiste mit Originalmarke, Rückwege statt zweiter Leiste */
  $('aside').innerHTML=brand()+`<div class="navset">${nav('today','LayoutDashboard','Dashboard')}${nav('own','UsersRound','Meine Creator')}${(pushVisible()?nav('push','CalendarClock','Push-Planung'):'')}</div><small>RECRUITING</small><div class="navset">${nav('live','Radar','LIVE-Scouting',c.live)}${nav('mine','Bookmark','Meine Auswahl',c.mine)}${nav('master','ListChecks','Masterliste')}${nav('off','UserRoundMinus','Deaktiviert',c.off)}${nav('hidden','Eye','Ausgeblendet',c.hidden)}${btn('more',ic('Menu',20)+'Menü','navitem')}</div>${links.length?'<small>WEITERE</small><div class="navset">'+links.map(l=>`<a class="navitem" href="${esc(l.href)}">${ic(l.icon||'ChevronLeft',20)}${esc(l.label)}</a>`).join('')+'</div>':''}<div class="account"><b>N</b><div><strong>Nesip</strong><small>Administrator</small></div></div>`;
  /* ZOE-1.1: EINE kompakte Kopfzeile (Marke, Land, Glocke). Die Marke steht mobil hier, am Desktop in der Seitenleiste. */
+ const refreshHost=$('header [data-refresh-slot]')||document.createElement('span');
+ refreshHost.dataset.refreshSlot='';
  $('header').innerHTML=`${icon('more','Menu','Menü öffnen','menu-open',22)}${brand()}<div class="crumb">${['today','own','push'].includes(view)?'Agentur':'Recruiting'} ${ic('ChevronRight',15)} <strong>${modes[view]}</strong></div><div class="right">${api.demo?btn('help','Demo','demo'):''}${marketSwitch(market)/* ZOE-1.5: Flaggen statt DE/FR-Text */}${appearanceButton()}${icon('alerts','Bell','Supporter-Hinweise','bell '+(c.watch?'dot':''),21)}</div>`;
+ $('header .appearance').after(refreshHost);
+ window.dispatchEvent(new Event('zoe:refresh-slot'));
  brandCtl.update(market);
  const bell=$('header .bell');
  if(bell)bell.disabled=!result;
- $('nav').innerHTML=[['today','LayoutDashboard','Dashboard'],['live','Radar','Scouting'],['mine','Bookmark','Auswahl'],['master','ListChecks','Liste'],['more','Menu','Mehr']].map(([v,k,t])=>btn(v==='more'?'more':'go-'+v,ic(k,22)+t,on(view,v)||v==='more'&&['push','own','off','hidden'].includes(view)?'on':'')).join('');
+ $('nav').innerHTML=[['today','LayoutDashboard','Dashboard'],['own','UsersRound','Creator'],['live','Radar','Scouting'],['mine','Bookmark','Auswahl'],['more','Menu','Mehr']].map(([v,k,t])=>btn(v==='more'?'more':'go-'+v,ic(k,22)+t,on(view,v)||v==='more'&&['push','master','off','hidden'].includes(view)?'on':'')).join('');
  }
  function decisions(p,wide=false){
  if(p.own||!p.id)return '';
  const off=p.status==='off',mine=p.status==='mine',id=esc(p.id);
  /* ZOE-1.1 U4: persönlich ausgeblendet → nur persönlich wieder einblenden */
+ if(mine)return btn('active',ic('RotateCcw',16)+'Freigeben','restore');
  if(p.hidden)return btn('active',ic('RotateCcw',16)+'Wieder einblenden','restore');
  /* ZOE-1.1 U4 (Codex P1): globaler Ausschluss nur mit ausdrücklicher Bestätigung aufheben */
  if(off)return btn('confirm-active',ic('RotateCcw',16)+'Global aktivieren …','restore');
@@ -117,13 +137,13 @@ function mount(el,api,opts={}){
  const c=result.counts;
  return `<div class="tools"><label class="search">${ic('Search')}<input id="find" type="search" autocomplete="off" placeholder="Creator suchen" aria-label="Creator suchen" value="${esc(search)}"></label>${['live','master','own'].includes(view)?btn('watch',watchInner(),'filter '+(only||support!=='all'?'chosen':'')):''}<div class="grow"></div><label class="sort">${ic('ArrowDownWideNarrow',18)}<select aria-label="Sortieren">${Object.entries({diamonds:'Diamanten',eyes:'Zuschauer',minutes:'Dauer',name:'Name A–Z'}).map(([v,k])=>`<option value="${v}" ${order===v?'selected':''}>${k}</option>`).join('')}</select>${ic('ChevronDown',15)}</label>${['live','own'].includes(view)?'<div class="switch">'+icon('grid','LayoutGrid','Kacheln',on(layout,'grid'))+icon('list','List','Listenansicht',on(layout,'list'))+'</div>':''}</div>`;
  }
- const watchInner=()=>ic('Star',17)+'Supporter'+(result.counts.watch?'<b>'+fmt(result.counts.watch)+'</b>':'');
+ const watchInner=()=>ic('Star',17)+(support==='gift'?'Geschenke':support==='visit'?'Besuche':'Supporter')+(view==='live'&&support==='all'&&result.counts.watch?'<b>'+fmt(result.counts.watch)+'</b>':'');
  /* ZOE-Patch P5: Kopfbereich getrennt von Suchfeld/Werkzeugen, damit der stille Refresh ihn erneuern kann */
  function page(){return `<div id="top">${top()}</div>`+tools()+`<div id="results"></div>`}
  function top(){
  const c=result.counts,live=view==='live',master=view==='master';
  let extras=live?(stale||bgFailed||result.feedOK===false&&c.live!=null?'<span class="pill">Stand veraltet</span>':(c.live==null?`<span class="pill" title="${esc(result.liveReason||'')}">Stand unklar${result.liveReason?' · '+esc(result.liveReason):''}</span>`/* B3: keine 0 ohne aktuelle Quelle */:`<span class="pill"><i class="red"></i>${fmt(c.live)} live</span>`))/* ZOE-Patch P1/P6 */:master&&api.demo?btn('reimport',ic('RefreshCw',15)+'Import testen','filter'):'';
- return head(extras)+`<div class="sub">${/* ZOE-1.1: c.master ist KEINE Masterlisten-Groesse, sondern Masterprofile, die im 6-h-Fenster in Raeumen gesichtet wurden ("52") */''}${live?'Nur freie Lives · '+fmt(c.master)+' Master-Kandidaten im Datenstand (6 h)':master?'Master-Kandidaten im Datenstand (Räume der letzten 6 h und Entscheidungen) · '+fmt(c.master):view==='mine'?'Nur deine Reservierungen':view==='off'?'Globale Ausschlüsse (alter roter Knopf), bleiben bis zum bestätigten Aktivieren.':view==='hidden'?'Nur für dich ausgeblendet. Alle anderen sehen diese Profile weiter.':ownStatus()}${live||view==='own'?' · '+esc(result.summary.asOf):''}</div>`+
+ return head(extras)+`<div class="sub">${/* ZOE-1.1: c.master ist KEINE Masterlisten-Groesse, sondern Masterprofile, die im 6-h-Fenster in Raeumen gesichtet wurden ("52") */''}${live?'Nur freie Lives · '+fmt(c.master)+' Master-Kandidaten im Datenstand (6 h)':master?'Kandidaten (6 h) inkl. Entscheidungen · '+fmt(c.master)+(c.master&&result.diagnose?.coverage?.masterTotal!=null?' · Aktive Masterliste · '+fmt(result.diagnose.coverage.masterTotal):''):view==='mine'?'Nur deine Reservierungen':view==='off'?'Globale Ausschlüsse (alter roter Knopf), bleiben bis zum bestätigten Aktivieren.':view==='hidden'?'Nur für dich ausgeblendet. Alle anderen sehen diese Profile weiter.':ownStatus()}${live?' · '+esc(result.summary.asOf):view==='own'&&result.teamOK!==false?' · '+esc(result.teamAsOf||result.summary.asOf):''}</div>`+
  (view==='own'&&!api.demo?'<div class="tabs">'+btn('own-now','Jetzt LIVE',liveOnly?'on':'')+btn('own-all','Alle Creator',liveOnly?'':'on')+'</div>':'')+
  (master||view==='off'||view==='hidden'?`<div class="tabs">${btn('go-master',tag('Kandidaten',c.master),on(view,'master'))}${btn('go-hidden',tag('Ausgeblendet',c.hidden),on(view,'hidden'))}${btn('go-off',tag('Global aus',c.off),on(view,'off'))}</div>`:'');
  }
@@ -181,13 +201,18 @@ function mount(el,api,opts={}){
  const {total,items}=result;
  /* ZOE-Patch MC1: Meine Creator → Jetzt LIVE als Tabelle mit Listenzustand */
  if(view==='live'&&(result.feedOK===false||result.sourceOK===false||stale||bgFailed))return '<div class="empty"><strong>Aktuelle LIVE-Daten fehlen</strong><p>'+esc(result.emptyText||'Die Quelle hat keinen aktuellen Stand geliefert.')+'</p>'+btn('retry','Erneut laden','primary')+'</div>';
- if(view==='own'&&liveOnly&&!api.demo&&result.ownList&&(!search||total>0)){
+ if(support!=='all'&&result.supportState==='missing')return '<div class="empty"><strong>Supporter-Daten nicht verfügbar</strong>'+btn('clear','Filter löschen','primary')+'</div>';
+ if(view==='own'&&liveOnly&&!api.demo&&result.ownList&&(!search&&support==='all'||total>0)){
    if(stale||bgFailed||result.teamOK===false||result.ownList.state==='unclear')
      return '<div class="empty"><strong>LIVE-Stand unklar</strong><p>Die aktuelle Liste lässt sich gerade nicht bestätigen.</p>'+btn('retry','Erneut laden','primary')+btn('own-all','Alle Creator','restore')+'</div>';
    const available=items.filter(p=>p.own&&p.market===market&&p.live===true);
    return ownBanner(result.ownList)+(available.length?'<div class="ownrows '+(layout==='grid'?'room-grid':'')+'">'+available.map(p=>ownRow(p,testURL(p),liveURL(p))).join('')+'</div>':'');
  }
- if(!total&&view==='own'&&!search)return '<div class="empty"><strong>'+ownStatus()+'</strong>'+btn(liveOnly?'own-all':'retry',liveOnly?'Alle Creator':'Aktualisieren','primary')+'</div>';
+ if(!total&&view==='master'&&!search&&!only&&support==='all'){
+   const n=result.diagnose?.coverage?.masterTotal;
+   return '<div class="empty"><strong>'+(n==null?'Gesamtbestand unbekannt':'Aktive Masterliste · '+fmt(n))+'</strong><p>Keine Kandidaten im aktuellen Ausschnitt. Hier erscheinen Sichtungen der letzten 6 Stunden und Entscheidungen.</p>'+btn('retry','Erneut laden','primary')+'</div>';
+ }
+ if(!total&&view==='own'&&!search&&support==='all')return '<div class="empty"><strong>'+ownStatus()+'</strong>'+btn(liveOnly?'own-all':'retry',liveOnly?'Alle Creator':'Aktualisieren','primary')+'</div>';
  if(!total)return `<div class="empty">${ic('Inbox',32)}<strong>${search||only||support!=='all'?'Keine Treffer':view==='off'?'Keine deaktivierten Profile':view==='hidden'?'Nichts für dich ausgeblendet':view==='mine'?'Deine Auswahl ist leer':view==='live'?(result.counts.live==null?'LIVE-Stand unklar':'Gerade keine bestätigten Lives'):'Keine Profile'}</strong>${/* ZOE 1.4: Grund vom Server (ABNAHME_SCOUT_0003), escaped */view==='live'&&!search&&!only&&support==='all'&&result.emptyText?'<p>'+esc(result.emptyText)+'</p>':''}${btn(search||only||support!=='all'?'clear':'go-'+(view==='live'?'master':'live'),search||only||support!=='all'?'Filter löschen':view==='live'?'Masterliste öffnen':'Zum Scouting','primary')}</div>`;
  let grid=layout==='grid'&&(view==='live'||view==='own');
  let data=view==='live'?items.filter(p=>p.live===true&&p.eligible==='free'&&!p.own&&!p.hidden&&p.status==='active'&&p.market===market):grid?items.filter(p=>p.live):items;
@@ -204,7 +229,7 @@ function mount(el,api,opts={}){
  ${api.demo?'':supportBlock(p,result?.supportState)}
  ${/* ZOE 1.5 (03/09): Profilindex eigener Creator aus creator-detail.js, sonst bisherige Historie */p.detail?creatorDetailPanel(p.detail):`<h3>Letzte Lives</h3><small>${fmt(p.sessions)} Streams an ${fmt(p.days)} Tagen · letzte 30 Tage</small>
  ${(p.history||[]).map(h=>`<div class="history"><span>${esc(h.date)}</span><span>${time(h.minutes)}</span><b>${stone()}${fmt(h.diamonds)}</b></div>`).join('')}`}
- ${!p.own?`<div class="foot">${decisions(p,true)}${/* ZOE 1.4: globales Deaktivieren nur in der Masterliste, eigene Admin-Aktion mit Begründung */view==='master'&&api.global&&p.status==='active'&&!p.hidden?btn('confirm-off',ic('X',16)+'Global deaktivieren …','restore'):''}<small>${p.status==='off'?'Globaler Ausschluss. Nur manuelles Aktivieren hebt ihn auf.':p.status==='taken'?'Von jemand anderem reserviert.':'„Ausblenden“ gilt nur für dich. Alle anderen sehen das Profil weiter. „Zu mir“ reserviert es für dich allein.'}</small></div>`:''}</div>`);
+ ${!p.own?`<div class="foot">${decisions(p,true)}${/* ZOE 1.4: globales Deaktivieren nur in der Masterliste, eigene Admin-Aktion mit Begründung */view==='master'&&api.global&&p.status==='active'&&!p.hidden?btn('confirm-off',ic('X',16)+'Global deaktivieren …','restore'):''}<small>${p.status==='off'?'Globaler Ausschluss. Nur manuelles Aktivieren hebt ihn auf.':p.status==='mine'?'Gib das Profil zuerst frei, bevor du es persönlich ausblendest.':p.status==='taken'?'Von jemand anderem reserviert.':'„Ausblenden“ gilt nur für dich. Alle anderen sehen das Profil weiter. „Zu mir“ reserviert es für dich allein.'}</small></div>`:''}</div>`);
  if(p.live)cleanVideo=api.openScoutStream&&!p.own?scoutPlayer($('#preview'),p,true):api.attachPreview?.($('#preview'),p);
  }
  const line=(a,k,title,sub)=>btn(a,`${ic(k,21)}<div><strong>${title}</strong><small>${sub}</small></div>${ic('ChevronRight',18)}`,'line');
@@ -266,10 +291,10 @@ function mount(el,api,opts={}){
  const s=result.summary,b=s.board;
  const left=b?(month?monthBoard(b):dayBoard(b)):`<div class="hero"><span>${stone()} Diamanten ${month?'im Monat':'heute'}</span><strong>${fmt(month?s.month:s.today)}</strong><span>${month?'Bonus bisher · '+(s.bonus==null?'–':fmt(s.bonus)+' $'):'Letzte Stunde · '+(s.growth==null?'–':'+'+fmt(s.growth))}</span></div>
  <div class="kpis"><div><small>${month?'Prognose':'Gestern'}</small><strong>${month?(s.forecast==null?'–':fmt(s.forecast)+' $'):fmt(s.yesterday)}</strong></div><div><small>Aktiv</small><strong>${fmt(s.active)}</strong></div><div><small>Gültig live</small><strong>${s.rate==null?'–':fmt(s.rate)+' %'}</strong></div><div><small>Jetzt live</small><strong>${fmt(stale?null:result.counts.own)}</strong></div></div>`;
- return head('<div class="switch">'+btn('day','Tag',month?'':'on')+btn('month','Monat',month?'on':'')+'</div>')+`<div class="sub">${market} · ${esc(s.asOf)}</div>
+ return head('<div class="switch">'+btn('day','Tag',month?'':'on')+btn('month','Monat',month?'on':'')+'</div>')+`<div class="sub">${market} · ${esc(month&&b?.month?.measuredAt?berlin(b.month.measuredAt):s.asOf)}</div>
  <div class="day">
  <div class="daycol">${left}
- <div class="section"><h2>Heute im Fokus</h2></div><div class="rows">${(pushVisible()?line('go-push','CalendarClock','Push-Zeiten anfragen','Mittwoch bis Sonntag'):'')}${line('go-live','Radar','Scouting öffnen',(result.counts.live==null?'Stand unklar'+(result.liveReason?' · '+esc(result.liveReason):''):fmt(result.counts.live)+' freie LIVE-Profile'))}${line('showwatch','Gift','Markierte Supporter',fmt(result.counts.watch)+' Hinweise im Scouting')}${line('go-mine','Bookmark','Meine Auswahl',fmt(result.counts.mine)+' zugeordnet')}</div>
+ <div class="section"><h2>Heute im Fokus</h2></div><div class="rows">${(pushVisible()?line('go-push','CalendarClock','Push-Zeiten anfragen','Mittwoch bis Sonntag'):'')}${line('go-live','Radar','Scouting öffnen',(stale||bgFailed?'LIVE-Stand unklar':result.counts.live==null?'Stand unklar'+(result.liveReason?' · '+esc(result.liveReason):''):result.feedOK===false?'LIVE-Stand unklar':fmt(result.counts.live)+' freie LIVE-Profile'))}${!api.demo&&(!Array.isArray(result.alerts)||stale||bgFailed||result.feedOK!==true||result.supportState==='missing')?line('alerts','Bell','Supporter-Hinweise','Verfügbarkeit prüfen'):line('showwatch','Gift','Markierte Supporter',fmt(result.counts.watch)+' Profile mit Geschenken')}${line('go-mine','Bookmark','Meine Auswahl',fmt(result.counts.mine)+' zugeordnet')}</div>
  </div>
  <div class="daycol"><div class="section"><h2><button type="button" data-a="go-own">Jetzt LIVE</button></h2>${btn('go-own','Alle ansehen','link')}</div>${liveHint(b)}<div class="rows">${result.items.slice(0,6).map(p=>row(p,true)).join('')||'<p>'+ownStatus()+'</p>'}</div></div>
  </div>`
@@ -323,7 +348,9 @@ function mount(el,api,opts={}){
  function paint(quiet){
  if(disposed||!result)return;
  removeTiles();header();
+ const expanded=$('#notice details')?.open;
  $('#notice').innerHTML=(typeof result.notice==='string'?esc(result.notice):'')+(typeof result.noticeMore==='string'&&result.noticeMore?`<details class="more-notice"><summary>Diagnose anzeigen</summary>${esc(result.noticeMore)}</details>`:'');/* ZOE-Patch P3; B3: lange Diagnose einklappbar */
+ if(expanded&&$('#notice details'))$('#notice details').open=true;
  /* ZOE-Patch P6: Alter des Stands sichtbar */
  $('#stale').innerHTML=stale||bgFailed?esc((stale?'Stand veraltet · zuletzt ':'Aktualisierung fehlgeschlagen · Stand ')+hhmm(lastOk)+(stale?' · LIVE-Angaben unklar':'')):'';
  shell.classList.toggle('stale',stale);
@@ -348,16 +375,16 @@ function mount(el,api,opts={}){
  stale=false;bgFailed=false;$('#notice').innerHTML='';$('#stale').innerHTML='';shell.classList.remove('stale');
  $('#body').innerHTML='<p role="status">Daten werden geladen …</p>';header()
  }
- function go(v,watch=false){
+ function go(v,watch=false,write=true){
  if(v==='push'&&!api.demo){
    if(market!=='DE')return toast('Push-Zeiten sind nur für Deutschland verfügbar.');
    return window.location.assign('/portal/admin/planung');
  }
  if(v==='own'&&view!=='own')liveOnly=!api.demo;
- clearTimeout(throttle);view=v;offset=0;only=false;support='all';search='';month=false;order='diamonds';resetView();if(watch){if(api.demo)only=true;else support='gift'}window.scrollTo(0,0);return refresh()}
+ clearTimeout(throttle);view=v;address(write);offset=0;only=false;support='all';search='';month=false;order='diamonds';resetView();if(watch){if(api.demo)only=true;else support='gift'}window.scrollTo(0,0);return refresh()}
  async function decide(p,state,reverse=false,confirm){
  if(pending||!p)return;
- if(stale)return toast('Stand veraltet. Bitte zuerst aktualisieren.');
+ if(stale||bgFailed)return toast('Stand veraltet. Bitte zuerst aktualisieren.');
  pending=true;
  try{
  /* ZOE 1.4: confirm nur aus dem Dialog "Ja, global aktivieren" (Server verlangt ihn) */
@@ -374,12 +401,14 @@ function mount(el,api,opts={}){
  const a=b.dataset.a,id=b.closest('[data-id]')?.dataset.id,p=result?.items.find(i=>i.id===id);
  if(a.startsWith('go-'))return go(a.slice(3));
  if(a==='market-DE'||a==='market-FR'){
+   if(market===a.slice(-2))return;
    market=a.slice(-2);
    if(!api.demo){try{window.sessionStorage.setItem('zoe:market',market)}catch{}}
    try{opts.onMarket?.(market)}catch{};
    return go(view)
  }/* ZOE-1.1 U6 + 1.3: veraltete Anfragen verwirft token in refresh() */
- if(a==='profile'&&p&&stale)return toast('Stand veraltet. Bitte zuerst aktualisieren.');
+ if((a==='profile'||a==='mine')&&p&&p.scoutUntil!=null&&Date.now()>=p.scoutUntil){close();refresh(true);return toast('Prüfung abgelaufen. Daten werden neu geladen.')}
+ if(a==='profile'&&p&&(stale||bgFailed))return toast('Stand veraltet. Bitte zuerst aktualisieren.');
  if(a==='room-test'&&p&&testURL(p)){
    return show(bar('LIVE-Ansicht')+roomTestMarkup(p,testURL(p),liveURL(p)),'room-test-dialog');
  }
@@ -405,7 +434,7 @@ function mount(el,api,opts={}){
  show(bar('Menü')+line('go-today','LayoutDashboard','Dashboard','')+line('go-live','Radar','LIVE-Scouting','')+line('go-mine','Bookmark','Meine Auswahl','')+line('go-master','ListChecks','Masterliste','')+line('go-own','UsersRound','Meine Creator','Lives und Profile')+(pushVisible()?line('go-push','CalendarClock','Push-Planung','Deutschland · Mittwoch bis Sonntag'):'')+line('go-hidden','Eye','Für mich ausgeblendet',fmt(result?.counts?.hidden)+' Profile')+line('go-off','UserRoundMinus','Deaktiviert','Globale Ausschlüsse')+links.map(linkLine).join('')+(api.demo?line('help','Info','Design-Test','Beispieldaten'):''));
  return}
  if(a==='alerts'&&!result)return;
- if(a==='alerts')return show(bar('Supporter-Hinweise')+(api.demo?'<p>'+fmt(result.counts.watch)+' freie LIVE-Profile mit markierten Supportern in '+market+'.</p>'+btn('showwatch','Treffer ansehen','primary'):supporterPanel(result.alerts,market,stale)));/* ZOE-Patch S3 */
+ if(a==='alerts')return show(bar('Supporter-Hinweise')+(api.demo?'<p>'+fmt(result.counts.watch)+' freie LIVE-Profile mit markierten Supportern in '+market+'.</p>'+btn('showwatch','Treffer ansehen','primary'):supporterPanel(result.alerts,market,stale||bgFailed||result.feedOK===false)));/* ZOE-Patch S3 */
  if(a==='showwatch')return go('live',true);
  if(a==='reimport'&&api.demo){api.importAgain().then(async r=>{await refresh();toast(fmt(r.total)+' Testprofile · '+fmt(r.off)+' deaktiviert')});return}
  if(a==='edit'&&p)return edit(p);
@@ -418,6 +447,10 @@ function mount(el,api,opts={}){
  refresh()
  }
  const bindings=new AbortController();
+ if(navURL)window.addEventListener('popstate',()=>{
+   if(disposed)return;
+   if(routeView()!==view)go(routeView(),false,false);
+ },{signal:bindings.signal});
  const listen=(name,fn)=>root.addEventListener(name,fn,{signal:bindings.signal});
  listen('click',click);
  listen('input',e=>{if(e.target.id==='find'){search=e.target.value;offset=0;clearTimeout(throttle);throttle=setTimeout(()=>refresh(true),160)}});
@@ -434,6 +467,6 @@ function mount(el,api,opts={}){
  /* ZOE-1.5 M1: Menü und Kopf sofort, Daten folgen */
  header();$('#body').innerHTML='<p class="loading" role="status">Daten werden geladen …</p>';
  refresh();
- return {refresh:reload,destroy(){disposed=true;bindings.abort();removeTiles();++token;close();clearTimeout(notice);clearTimeout(throttle);clearInterval(staleTimer);unsubscribe?.();window.removeEventListener('storage',reload);brandCtl.dispose();root.innerHTML='';}};
+ return {refresh:reload,destroy(){disposed=true;bindings.abort();removeTiles();++token;close();clearTimeout(notice);clearTimeout(throttle);clearInterval(staleTimer);unsubscribe?.();window.removeEventListener('storage',reload);brandCtl.dispose();root.innerHTML='';window.dispatchEvent(new Event('zoe:refresh-slot'));}};
 }
 window.ZoeUI={mount};

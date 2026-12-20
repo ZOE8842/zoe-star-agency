@@ -6,7 +6,7 @@ const read = p => readFileSync(new URL('../'+p,import.meta.url),'utf8').replace(
 const settle = () => new Promise(resolve=>setImmediate(resolve))
 async function mount(start='today',market='DE',count=11, delivered=8){
   const nodes = {}, calls=[], routes=[], handlers={}, storage=new Map()
-  const lookup = key => nodes[key] ??= {dataset:{},innerHTML:'',addEventListener(){},querySelectorAll(){return []},classList:{toggle(){},remove(){},add(){}}}
+  const lookup = key => nodes[key] ??= {after(){},dataset:{},innerHTML:'',addEventListener(){},querySelectorAll(){return []},classList:{toggle(){},remove(){},add(){}}}
   const root={querySelector:lookup,addEventListener:(k,fn)=>handlers[k]=fn}
   const store={getItem:k=>storage.get(k),setItem:(k,v)=>storage.set(k,v)}
   const window={sessionStorage:store,localStorage:store,location:{assign:s=>routes.push(s)},scrollTo(){},addEventListener(){},removeEventListener(){},dispatchEvent(){}}

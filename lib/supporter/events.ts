@@ -427,3 +427,22 @@ export function markingsFor(att: Attribution, market: SupportMarket): ZoeMarking
     .sort((a, b) => b.gifts - a.gifts || b.visits - a.visits || (a.ref < b.ref ? -1 : 1))
     .map(({ ref: _ref, ...rest }) => rest);
 }
+
+
+// Pro Anfrage einmal aufteilen. Bei zwei LIVEs desselben Kontos darf der
+// erste Raum keine Geschenk- oder Besuchsmarkierung im zweiten erzeugen.
+export function roomAttribution(att: Attribution, market: SupportMarket) {
+  const rooms = new Map<string, Attribution>();
+  function bucket(room: string) {
+    let entry = rooms.get(room);
+    if (!entry) {
+      entry = { ...att, gifts: [], visits: [] };
+      rooms.set(room, entry);
+    }
+    return entry;
+  }
+  for (const gift of att.gifts) if (gift.market === market) bucket(gift.room).gifts.push(gift);
+  for (const visit of att.visits) if (visit.market === market) bucket(visit.room).visits.push(visit);
+  return (room: string): Attribution | null =>
+    rooms.get(room) ?? (att.unassignedByRoom.has(roomKey(market, room)) ? bucket(room) : null);
+}

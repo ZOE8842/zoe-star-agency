@@ -128,11 +128,12 @@ test('Bundles entsprechen den Quellen', () => {
 test('Keine doppelte Leiste: auf ZOE-Seiten nur natives Ersatzmenue, das nach dem Mount verschwindet', () => {
   const src = read('components/zoe-ui/ZoeSwitch.tsx')
   // ZOE 1.5: Heute/LIVE/Scout bekommen das native Menue aus der Serverausgabe (ohne JS bedienbar)
-  assert.match(src, /const own = active === "admin" \|\| active === "planung" \|\| active === "akademie" \|\| active === "finanzen";[\s\S]*?if \(!own\) return <ZoeNativeMenu active=\{active\} \/>;/)
+  // R2: alle Bereiche ausser den ZOE-Oberflaechen (Heute/LIVE/Scout/Altweg) behalten die Leiste
+  assert.match(src, /const own = !\["today","live","scout","legacy"\]\.includes\(active\);[\s\S]*?if \(!own\) return <ZoeNativeMenu active=\{active\} market=\{market\} \/>;/)
   assert.match(read('components/zoe-ui/ZoeSwitch.module.css'), /:global\(html\[data-zoe-ui="ready"\]\) \.bar \{\s*display: none;/)
   for (const f of ['components/zoe-ui/ZoeOverlay.tsx', 'components/scout/ZoeOverlay.tsx']) {
     assert.match(read(f), /document\.documentElement\.dataset\.zoeUi = "ready"/, f)
-    assert.match(read(f), f.includes('scout/') ? /\?v=17-live"/ : /\?v=20-p0-1133"/, f)   // P0-1133: zoe.js neu
+    assert.match(read(f), f.includes('scout/') ? /\?v=17-live"/ : /\?v=20-gesamt-2"/, f)   // R2: zoe.js neu
   }
   // Rueckwege in den ZOE-Oberflaechen
   assert.match(read('components/zoe-ui/ZoeAdmin.tsx'), /href: ZOE_CLASSIC_ADMIN/)
@@ -160,7 +161,8 @@ test('Rot heisst "Fuer mich ausblenden", keine globale Deaktivierung aus dem Ras
 
 test('Heute startet auf Tag, fehlende Werte als "–", "Stand fehlt" getrennt von "Niemand live"', () => {
   const ui = read('vendor/zoe-ui/src/ui.js')
-  assert.match(ui, /function go\(v,watch=false\)\{[\s\S]*?month=false;[\s\S]*?order='diamonds'/)
+  // R2: go() schreibt zusaetzlich die Adresse (Zurueck/Neuladen), Tag und Sortierung bleiben Standard
+  assert.match(ui, /function go\(v,watch=false,write=true\)\{[\s\S]*?month=false;[\s\S]*?order='diamonds'/)
   // Integration 1.4: Unterscheidung jetzt in ownStatus() aus Paket 1.3
   // 1.9.3/P0-1133: strenger, auch Hintergrundfehler und teamOK=false gelten als unklar
   assert.ok(ui.includes("if(stale||bgFailed||result.teamOK===false||count==null)return 'LIVE-Stand unklar'"))

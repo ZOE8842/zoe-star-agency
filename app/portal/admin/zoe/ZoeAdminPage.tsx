@@ -29,7 +29,7 @@ export async function ZoeAdminPage({ start }: { start: ZoeView }) {
   if (!auth.user) redirect("/portal/login");
   // Startabfrage wie die Oberflaeche sie beim Mount stellt (Heute und
   // "Meine Creator · Jetzt LIVE" fragen beide view "today" ab)
-  const req: ZoeRequest = { view: "today", market, search: "", order: "diamonds", only: false, support: "all", offset: 0, limit: PAGE_SIZE };
+  const req: ZoeRequest = { view: start === "own" ? "today" : start, market, search: "", order: "diamonds", only: false, support: "all", offset: 0, limit: PAGE_SIZE };
   const [, allowed, first] = await Promise.all([
     requireAdmin(),
     liveAccessForRequest(),

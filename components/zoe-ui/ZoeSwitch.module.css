@@ -112,3 +112,19 @@
    Nur Flaechen mit data-zoe-surface (Akademie, Finanzen, Planung-Huelle). */
 
 /* ZOE 1.6.3 · Farbvariablen fuer Huellen mit Inline-Stilen (Planung 05): hell = bisherige Werte */
+
+.markets{display:flex;align-items:center;margin-left:auto;flex:none}
+.markets button{display:grid;place-items:center;min-width:44px;min-height:44px;border-radius:10px;border:2px solid transparent}
+.markets [aria-pressed=true]{border-color:#b78318}
+.markets span{width:26px;height:17px;border-radius:2px;box-shadow:0 0 0 1px #8887}
+.de{background:linear-gradient(#000 33.333%,#d00 33.333% 66.667%,#ffce00 66.667%)}
+.fr{background:linear-gradient(90deg,#0055a4 33.333%,#fff 33.333% 66.667%,#ef4135 66.667%)}
+.markets + .mode{margin-left:0}
+.mobile{position:relative;gap:4px;padding-inline:max(6px,env(safe-area-inset-left)) max(6px,env(safe-area-inset-right))}
+.mobile details[open] nav{position:absolute;inset:100% 0 auto;z-index:65;background:inherit;padding:6px 12px max(12px,env(safe-area-inset-bottom));max-height:calc(100dvh - 60px - env(safe-area-inset-top));overflow:auto;box-shadow:0 12px 22px #0002}
+.mobile summary{min-height:48px;display:flex;align-items:center;gap:6px}
+.list{max-height:calc(100dvh - 74px - env(safe-area-inset-top));overflow:auto}
+
+.mobile [data-refresh-slot]{flex:none;display:flex;align-items:center}
+.mobile details{min-width:44px}
+@media(max-width:380px){.mobile summary{justify-content:center;min-width:44px}}

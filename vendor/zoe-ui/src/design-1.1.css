@@ -113,3 +113,34 @@ header::after{content:"";position:absolute;left:0;right:0;bottom:0;height:3px;ba
 .market .flag:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 .zoe-brand{border-radius:0;background:transparent;object-fit:contain}
 @media(max-width:390px){.market .flag{min-width:44px;padding:0 6px}}
+
+/* ZOE 1.9.4 · Mindestens 44 CSS-Pixel pro Bedienfläche auf Telefon und Tablet. */
+@media(max-width:995px),(pointer:coarse){
+ .shell .heading .switch button,.shell .tools .switch button,.shell .section button,
+ .shell .pages button,.shell .row>button,.shell .decisions button,.shell .ttlink,
+ .shell .tools .sort select,.shell .ownrow .person{
+   min-width:44px;min-height:44px;
+ }
+ .shell .tools .sort{min-height:46px}
+ .shell .grid .decisions:not(.wide){grid-template-columns:minmax(44px,1fr) 44px minmax(44px,1fr)}
+ .shell .row>.decisions:not(.wide){flex-shrink:0;grid-template-columns:minmax(44px,1fr) 44px minmax(44px,1fr)}
+ .shell .ttlink{padding-block:5px}
+}
+@media(max-width:740px){
+ .shell .row>.decisions:not(.wide){grid-template-columns:repeat(2,minmax(44px,1fr));width:94px}
+}
+@media(max-width:995px){
+ .shell .main :is(button,input,select,a){scroll-margin-block:calc(84px + var(--safe-t)) calc(74px + var(--safe-b))}
+ .shell dialog :is(button,a,input,select){scroll-margin-block:calc(50px + var(--safe-t)) calc(12px + var(--safe-b))}
+}
+@media(min-width:996px) and (pointer:coarse){
+ .shell .grid .decisions:not(.wide){grid-template-columns:minmax(44px,1.4fr) 44px minmax(44px,1fr)}
+ .shell .row>.decisions:not(.wide){grid-template-columns:minmax(44px,1.4fr) 44px minmax(44px,1fr)}
+ .shell .grid .decisions:not(.wide) span{overflow-wrap:anywhere}
+}
+/* Tablet im Querformat verwendet bereits die Desktop-Seitenleiste. */
+@media(min-width:996px) and (pointer:coarse){
+ .shell .main header{height:auto;min-height:calc(74px + var(--safe-t));padding-top:var(--safe-t)}
+ .shell aside{padding-top:calc(30px + var(--safe-t));padding-bottom:calc(18px + var(--safe-b))}
+}
+#notice summary{cursor:pointer;min-height:44px;line-height:1.4;padding-block:12px}

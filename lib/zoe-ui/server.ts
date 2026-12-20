@@ -14,7 +14,7 @@ import { BOARD_ROOM_TTL_MS, CHECK_TTL_MS, MARKETS, select } from "@/lib/live/sel
 import { normalizeLiveHandle, sourceLabel, sourceState, tiktokLiveUrl, TEAM_LIVE_STALE_MS } from "@/lib/live/view";
 import { prepareCreatorDetails, type OfficialCreator } from "./creator-detail";
 import { readMonthlyMetrics } from "@/lib/planung/snapshot";
-import { attributeEvents, markingsFor, supportFor, tileHint, type ZoeSupport } from "@/lib/supporter/events";
+import { roomAttribution, attributeEvents, markingsFor, supportFor, tileHint, type ZoeSupport } from "@/lib/supporter/events";
 import { supporterAlerts } from "@/lib/zoe-ui/supporter";
 import {
   computeDelta,
@@ -586,19 +586,18 @@ export async function zoeQueryData(
       )
     : null;
   if (att) {
-    const roomsById = new Map<string, string[]>();
+    const getRoom = roomAttribution(att, req.market);
     for (const r of data.rooms) {
-      if (r.market !== req.market || !r.row.creator_id) continue;
-      const list = roomsById.get(r.row.creator_id) ?? [];
-      list.push(r.room);
-      roomsById.set(r.row.creator_id, list);
-    }
-    for (const [id, rooms] of roomsById) {
-      const s = supportFor(id, req.market, att, rooms, now);
+      const id = r.row.creator_id;
+      if (r.market !== req.market || !id) continue;
+      const events = getRoom(r.room);
+      if (!events) continue;
+      const s = supportFor(id, req.market, events, [r.room], now);
       if (s.giftTotal === 0 && s.visitTotal === 0 && !s.unassigned.guest && !s.unassigned.unknown && !s.unassigned.hostWithoutId) continue;
-      support.set(id, s);
+      const key = JSON.stringify([req.market, id, r.room]);
+      support.set(key, s);
       const hint = tileHint(s);
-      if (hint) watch.set(id, hint);
+      if (hint) watch.set(key, hint);
     }
   }
 
@@ -620,6 +619,7 @@ export async function zoeQueryData(
     hiddenInfo: hides.info,
     watch,
     support,
+    supportByRoom: true,
     own: ownAll,
     ownStale: { DE: req.market === "DE" ? own.stale : true, FR: req.market === "FR" ? own.stale : true },
     roomTTL: BOARD_ROOM_TTL_MS,
@@ -699,6 +699,7 @@ export async function zoeQueryData(
     ok: true,
     data: {
       feedOK: feedState === "ok" && hides.ready,
+      ...(own.teamAt ? { teamAsOf: formatLocal(new Date(own.teamAt).toISOString(), TZ) } : {}),
       teamOK: !own.stale && own.liveCount !== null,
       total: page.total,
       items: page.items,

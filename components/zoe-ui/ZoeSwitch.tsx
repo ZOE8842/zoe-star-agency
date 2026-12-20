@@ -23,7 +23,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { ZOE_AREAS, ZOE_CLASSIC_ADMIN, ZOE_START, zoeAreaOf, type ZoeArea } from "@/lib/zoe-ui/entry";
 import styles from "./ZoeSwitch.module.css";
-import { brandFor, readRegion, type BrandMarket } from "@/lib/zoe-ui/brand";
+import { brandFor, readRegion, rememberRegion, regionCookie, type BrandMarket } from "@/lib/zoe-ui/brand";
 
 export function ZoeSwitch() {
   const menu = useRef<HTMLDetailsElement>(null);
@@ -31,10 +31,11 @@ export function ZoeSwitch() {
   // ZOE 1.6.3: Land fuer das Logo (Cookie zoe_admin_region, sonst zuletzt gewaehlt, sonst DE).
   // Bis es feststeht, bleibt der Platz leer (nie kurz die falsche Marke).
   const [market, setMarket] = useState<BrandMarket | null>(null);
+  const pathname = usePathname() ?? "";
   useEffect(() => {
     const m = /(?:^|; )zoe_admin_region=(DE|FR)/.exec(document.cookie)?.[1] as BrandMarket | undefined;
-    setMarket(m ?? readRegion(window.localStorage));
-  }, []);
+    try { setMarket(m ?? readRegion(window.localStorage)); } catch { setMarket(m ?? "DE"); }
+  }, [pathname]);
   useEffect(() => {
     // Gleicher Schluessel wie ZOE 1.1 (brand.js) und PlanungStart
     const sync = () => {
@@ -48,7 +49,7 @@ export function ZoeSwitch() {
       window.removeEventListener("storage", sync);
     };
   }, []);
-  const active = zoeAreaOf(usePathname() ?? "");
+  const active = zoeAreaOf(pathname);
   useEffect(() => {
     if (menu.current) menu.current.open = false;
     try { setDark(window.localStorage.getItem("zoe.color.v1") === "black"); } catch {}
@@ -60,12 +61,12 @@ export function ZoeSwitch() {
   // Datenabruf oder ist das Skript blockiert, bleibt dieses Menue stehen.
   // ZOE 1.6.3: Modus auch fuer den Seiteninhalt (Akademie, Finanzen, Planung lesen
   // html[data-zoe-theme]); auf Heute/LIVE/Scout setzt die ZOE-Oberflaeche ihn selbst.
-  const own = active === "admin" || active === "planung" || active === "akademie" || active === "finanzen";
+  const own = !["today","live","scout","legacy"].includes(active);
   useEffect(() => {
     if (!own) return;
     document.documentElement.dataset.zoeTheme = dark ? "black" : "white";
   }, [own, dark]);
-  if (!own) return <ZoeNativeMenu active={active} />;
+  if (!own) return <ZoeNativeMenu active={active} market={market} />;
   const toggleMode = () => {
     const next = !dark;
     setDark(next);
@@ -83,6 +84,23 @@ export function ZoeSwitch() {
       )}
     </a>
   );
+  function switchMarket(next: BrandMarket) {
+    if (market === next) return;
+    document.cookie = regionCookie(next, window.location.protocol === "https:");
+    try { rememberRegion(next, window.localStorage); } catch {}
+    try { window.sessionStorage.setItem("zoe:market", next); } catch {}
+    // DE-only planning has no FR equivalent. Go to the FR dashboard.
+    if (active === "planung" && next === "FR") window.location.assign(ZOE_START);
+    else window.location.reload();
+  }
+  const areas = ZOE_AREAS.filter(a => a.id !== "planung" || market !== "FR");
+  const flags = <div role="group" aria-label="Land wählen" className={styles.markets}>
+    {(["DE","FR"] as const).map(m => <button key={m} type="button" aria-pressed={market === m}
+      aria-label={m === "DE" ? "Deutschland" : active === "planung" ? "Frankreich · zum Dashboard" : "Frankreich"}
+      onClick={() => switchMarket(m)}>
+      <span aria-hidden className={m === "DE" ? styles.de : styles.fr} />
+    </button>)}
+  </div>;
   const mode = (
     <button type="button" onClick={toggleMode} aria-pressed={dark} aria-label="Dunkelmodus" className={styles.mode}>
       <span aria-hidden>{dark ? "☾" : "☀"}</span>
@@ -92,29 +110,29 @@ export function ZoeSwitch() {
   const idle = dark ? "hover:bg-neutral-800" : "hover:bg-[#f7f8fb]";
   return (
     <>
-    <div className={"sm:hidden flex items-start gap-2 " + (dark ? "bg-neutral-950 text-white" : "bg-white text-neutral-900")}
-      style={{paddingTop:"env(safe-area-inset-top, 0px)",paddingLeft:"8px"}}>
+    <div className={styles.mobile + " min-[1180px]:hidden flex items-start gap-2 " + (dark ? "bg-neutral-950 text-white" : "bg-white text-neutral-900")}
+      style={{paddingTop:"env(safe-area-inset-top, 0px)"}}>
     {logo}
     <details ref={menu} className={"flex-1 " + (dark ? "bg-neutral-950 text-white" : "bg-white text-neutral-900")}
-      style={{paddingTop:"env(safe-area-inset-top, 0px)",paddingInline:"12px"}}
+      style={{paddingInline:"4px",minWidth:0}}
       onKeyDown={(e) => {if (e.key === "Escape") {e.currentTarget.open=false;e.currentTarget.querySelector("summary")?.focus();}}}>
       <summary className="flex min-h-12 cursor-pointer items-center gap-3 font-semibold" aria-label="Bereichsmenü">
         <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true"><path d="M3 5h18M3 12h18M3 19h18"/></svg>
-        Menü · {ZOE_AREAS.find(a=>a.id===active)?.label ?? "Admin"}
+        <span className="max-[380px]:sr-only">Menü</span>
       </summary>
       <nav aria-label="ZOE Bereiche mobil" onClick={()=>{if(menu.current)menu.current.open=false;}}>
-        {[{id:"admin",label:"Klassischer Admin",href:ZOE_CLASSIC_ADMIN}, ...ZOE_AREAS].map(a=>(
+        {[{id:"admin",label:"Klassischer Admin",href:ZOE_CLASSIC_ADMIN}, ...areas].map(a=>(
           <a key={a.id} href={a.href} aria-current={a.id===active?"page":undefined}
             className={"flex min-h-12 items-center rounded-lg px-3 text-base " + (a.id===active ? selected : idle)}>{a.label}</a>
         ))}
       </nav>
     </details>
-    {mode}
+    {flags}{mode}<span data-refresh-slot="" />
     </div>
     <nav
       aria-label="ZOE Bereiche"
       className={
-        "hidden sm:flex flex-wrap items-center gap-0.5 border-b px-1 py-1 text-[12px] font-semibold sm:gap-1.5 sm:px-3 sm:py-2 sm:text-sm " +
+        "hidden min-[1180px]:flex flex-wrap items-center gap-0.5 border-b px-1 py-1 text-[12px] font-semibold sm:gap-1.5 sm:px-3 sm:py-2 sm:text-sm " +
         (dark ? "border-neutral-700 bg-neutral-950 text-white" : "border-[#e4e6ed] bg-white text-[#555969]")
       }
     >
@@ -131,7 +149,7 @@ export function ZoeSwitch() {
       >
         Admin
       </a>
-      {ZOE_AREAS.map((a) => (
+      {areas.map((a) => (
         <Link
           key={a.id}
           href={a.href}
@@ -145,7 +163,7 @@ export function ZoeSwitch() {
           {a.label}
         </Link>
       ))}
-      {mode}
+      {flags}{mode}<span data-refresh-slot="" />
     </nav>
     </>
   );
@@ -155,11 +173,11 @@ export function ZoeSwitch() {
 const NATIVE_LABEL: Partial<Record<ZoeArea, string>> = {
   today: "Dashboard",
   live: "Meine Creator · LIVE",
-  scout: "Scout · Einladbarkeit",
+  scout: "LIVE-Scouting",
   planung: "Push-Planung",
 };
 
-function ZoeNativeMenu({ active }: { active: ZoeArea }) {
+function ZoeNativeMenu({ active, market }: { active: ZoeArea; market: BrandMarket | null }) {
   return (
     <div className={styles.bar} data-zoe-native="">
       <details className={styles.menu}>
@@ -173,7 +191,7 @@ function ZoeNativeMenu({ active }: { active: ZoeArea }) {
           Menü
         </summary>
         <nav aria-label="ZOE★ Bereiche" className={styles.list}>
-          {ZOE_AREAS.map((a) => (
+          {ZOE_AREAS.filter(a => a.id !== "planung" || market !== "FR").map((a) => (
             <a key={a.id} href={a.href} aria-current={a.id === active ? "page" : undefined}>
               {NATIVE_LABEL[a.id] ?? a.label}
             </a>

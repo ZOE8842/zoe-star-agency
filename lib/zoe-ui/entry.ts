@@ -8,18 +8,20 @@
 export const ZOE_START = "/portal/admin/zoe/heute";
 export const ZOE_CLASSIC_ADMIN = "/portal/admin?ansicht=klassisch";
 
-export type ZoeArea = "admin" | "today" | "live" | "scout" | "planung" | "akademie" | "finanzen";
+export type ZoeArea = "admin" | "today" | "live" | "scout" | "planung" | "akademie" | "finanzen" | "legacy" | "events" | "ranking";
 
 export const ZOE_AREAS: readonly { id: Exclude<ZoeArea, "admin">; href: string; label: string }[] = [
   { id: "today", href: ZOE_START, label: "Dashboard" },
-  { id: "live", href: "/portal/admin/zoe", label: "LIVE" },
-  { id: "scout", href: "/portal/admin/scout", label: "Scout" },
+  { id: "live", href: "/portal/admin/zoe", label: "Meine Creator" },
+  { id: "scout", href: "/portal/admin/zoe/scouting", label: "LIVE-Scouting" },
   // Planung 1.0 (lokaler Einbau 19.12.2026): Push-Zeiten, Creator, Akademie
-  { id: "planung", href: "/portal/admin/planung", label: "Planung" },
+  { id: "planung", href: "/portal/admin/planung", label: "Push-Planung" },
   // Integration 1.4: Akademie + Z-Fold (07), Z-Fold nur Simulation
   { id: "akademie", href: "/portal/admin/akademie", label: "Akademie" },
   // Integration 1.4: Finanzen 1.6 (10), nur lesend ueber Admin-Sitzung
   { id: "finanzen", href: "/portal/admin/finanzen", label: "Finanzen" },
+  { id: "events", href: "/portal/admin/events", label: "Events" },
+  { id: "ranking", href: "/portal/admin/ranking", label: "LIVE-Analyse" },
 ];
 
 // Bereich zum Pfad (ohne Query). Unbekannte Adminpfade zaehlen als "admin".
@@ -28,8 +30,10 @@ export function zoeAreaOf(pathname: string): ZoeArea {
   if (p === "/portal/admin/zoe/heute") return "today";
   if (p === "/portal/admin/zoe") return "live";
   // ZOE 1.6: Ziel der Weiterleitung der alten Scouting-Seiten
-  if (p === "/portal/admin/zoe/scouting") return "live";
-  if (p === "/portal/admin/scout") return "scout";
+  if (p === "/portal/admin/zoe/scouting") return "scout";
+  if (p === "/portal/admin/scout") return "legacy";
+  if (p === "/portal/admin/events") return "events";
+  if (p === "/portal/admin/ranking") return "ranking";
   if (p === "/portal/admin/planung") return "planung";
   if (p === "/portal/admin/akademie") return "akademie";
   if (p === "/portal/admin/finanzen") return "finanzen";
