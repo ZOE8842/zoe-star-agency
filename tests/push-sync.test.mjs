@@ -62,6 +62,13 @@ test('Haupt-PC -> push_sync_roster: Runde angelegt, Empfänger geschrieben, Sper
   // älterer Stand überschreibt keinen neueren
   const old = await sync.pushRoster(sb, sync.RosterPush.parse(payload({synced_at: '2026-12-19T20:00:00+01:00'})))
   assert.equal(old.ok, false); assert.equal(old.reason, 'stale_sync')
+  // gleicher Zeitpunkt: identische Wiederholung ohne Änderung, abweichender Inhalt abgelehnt (Codex P2)
+  const same = sync.RosterPush.parse(payload({synced_at: '2026-12-19T21:30:00+01:00', rows: [row(1), row(3)]}))
+  const again = await sync.pushRoster(sb, same)
+  assert.equal(again.ok, true); assert.equal(again.rows, 0)
+  const other = await sync.pushRoster(sb, sync.RosterPush.parse(payload({synced_at: '2026-12-19T21:30:00+01:00'})))
+  assert.equal(other.ok, false); assert.equal(other.reason, 'stale_sync')
+  assert.equal((await pg.query(`select eligible from push_recipients where creator_id = $1`, [row(2).creator_id])).rows[0].eligible, false)
   // Zeitpunkt in der Zukunft abgelehnt
   const fut = await sync.pushRoster(sb, sync.RosterPush.parse(payload({synced_at: '2026-12-20T10:00:00+01:00'})))
   assert.equal(fut.ok, false); assert.equal(fut.reason, 'bad_request')

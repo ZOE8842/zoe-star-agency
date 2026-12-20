@@ -70,6 +70,7 @@ create table if not exists public.push_campaigns (
   roster_synced_at  timestamptz,                 -- Zeitpunkt des letzten Empfängerabgleichs
   roster_complete   boolean     not null default false,
   roster_source     text,                        -- z. B. 'gruppen+einzeln', 'test'
+  roster_hash       text,                        -- Prüfsumme des letzten Abgleichs (gleicher Zeitpunkt = gleicher Inhalt)
   created_at        timestamptz not null default now(),
   created_by        uuid,
   unique (market, week_start)
@@ -295,7 +296,7 @@ end $$;
 create or replace function public.push__roster(
   p_campaign_id uuid, p_rows jsonb, p_synced_at timestamptz, p_complete boolean, p_source text
 ) returns jsonb language plpgsql volatile security definer set search_path = public as $$
-declare c public.push_campaigns%rowtype; v_n integer; v_removed integer;
+declare c public.push_campaigns%rowtype; v_n integer; v_removed integer; v_hash text;
 begin
   select * into c from public.push_campaigns where id = p_campaign_id for update;
   if not found then return jsonb_build_object('ok', false, 'reason', 'invalid'); end if;
@@ -305,6 +306,14 @@ begin
     return jsonb_build_object('ok', false, 'reason', 'bad_request');
   end if;
   if c.roster_synced_at is not null and p_synced_at < c.roster_synced_at then
+    return jsonb_build_object('ok', false, 'reason', 'stale_sync', 'roster_synced_at', c.roster_synced_at);
+  end if;
+  -- Codex P2: gleicher Zeitpunkt -> nur identische Wiederholung zulassen (ohne Änderung), sonst ablehnen
+  v_hash := md5(p_rows::text || '|' || p_complete::text);
+  if c.roster_synced_at is not null and p_synced_at = c.roster_synced_at then
+    if c.roster_hash is not distinct from v_hash then
+      return jsonb_build_object('ok', true, 'campaign_id', p_campaign_id, 'rows', 0, 'removed', 0, 'unchanged', true);
+    end if;
     return jsonb_build_object('ok', false, 'reason', 'stale_sync', 'roster_synced_at', c.roster_synced_at);
   end if;
   if exists (select 1 from jsonb_array_elements(p_rows) e
@@ -329,7 +338,7 @@ begin
      and eligible;
   get diagnostics v_removed = row_count;
   update public.push_campaigns
-     set roster_synced_at = p_synced_at, roster_complete = p_complete, roster_source = p_source
+     set roster_synced_at = p_synced_at, roster_complete = p_complete, roster_source = p_source, roster_hash = v_hash
    where id = p_campaign_id;
   return jsonb_build_object('ok', true, 'campaign_id', p_campaign_id, 'rows', v_n, 'removed', v_removed);
 end $$;
