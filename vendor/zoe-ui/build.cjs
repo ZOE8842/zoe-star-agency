@@ -26,6 +26,7 @@ const css = read("ui.css") + "\n" + read("supporter.css") + "\n" + read("design-
 fs.writeFileSync(
   out,
   // Supporter 1.4: supporter.js nach ui.js (gleicher Gueltigkeitsbereich)
-  '(()=>{\n"use strict";\n' + read("icons.js") + read("brand.js") + "const styles=" + JSON.stringify(css) + ";\n" + read("creator-detail.js") + "\n" + read("ui.js") + "\n" + read("supporter.js") + "\n" + read("meine-creator.js") + "\n})();\n", // Meine Creator 1.4: meine-creator.js/.css
+  // ZOE 1.7: live-links.js vor ui.js; Meine Creator 1.4: meine-creator.js nach supporter.js
+  '(()=>{\n"use strict";\n' + read("icons.js") + read("brand.js") + read("live-links.js") + "const styles=" + JSON.stringify(css) + ";\n" + read("creator-detail.js") + "\n" + read("ui.js") + "\n" + read("supporter.js") + "\n" + read("meine-creator.js") + "\n})();\n",
 );
 console.log("geschrieben:", path.relative(process.cwd(), out));

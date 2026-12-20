@@ -23,6 +23,9 @@ const supabaseHost = (() => {
 // Nur die ZOE-Admin-Seiten (/portal/admin/zoe) duerfen die Backstage-LIVE-Analyse
 // eines eigenen Raums als Frame laden (live-backstage.tiktok.com), sonst nichts.
 const BACKSTAGE_FRAME = "https://live-backstage.tiktok.com";
+// ZOE 1.7: Einbettungstest (nur Vercel-Vorschau, per Klick) laedt fuer Scout-Profile die
+// oeffentliche Seite www.tiktok.com/@handle/live. Nur ZOE- und Scout-Adminseiten.
+const TIKTOK_FRAME = "https://www.tiktok.com";
 const csp = (frameSrc) => [
   "default-src 'self'",
   "script-src 'self' 'unsafe-inline' 'unsafe-eval' https://*.vercel-insights.com https://va.vercel-scripts.com",
@@ -80,11 +83,20 @@ const nextConfig = {
       // Nur hier ist der Backstage-Frame erlaubt; alles andere bleibt 'none'.
       {
         source: "/portal/admin/zoe/:path*",
-        headers: [{ key: "Content-Security-Policy", value: csp(BACKSTAGE_FRAME) }],
+        headers: [{ key: "Content-Security-Policy", value: csp(`${BACKSTAGE_FRAME} ${TIKTOK_FRAME}`) }],
       },
       {
         source: "/portal/admin/zoe",
-        headers: [{ key: "Content-Security-Policy", value: csp(BACKSTAGE_FRAME) }],
+        headers: [{ key: "Content-Security-Policy", value: csp(`${BACKSTAGE_FRAME} ${TIKTOK_FRAME}`) }],
+      },
+      // ZOE 1.7: Scout zeigt nur fremde Profile -> nur die oeffentliche TikTok-Seite, kein Backstage
+      {
+        source: "/portal/admin/scout/:path*",
+        headers: [{ key: "Content-Security-Policy", value: csp(TIKTOK_FRAME) }],
+      },
+      {
+        source: "/portal/admin/scout",
+        headers: [{ key: "Content-Security-Policy", value: csp(TIKTOK_FRAME) }],
       },
     ];
   },

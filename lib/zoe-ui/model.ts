@@ -53,6 +53,7 @@ export interface ZoeProfile {
   handle: string;
   avatar?: string;
   videoKey?: string;
+  backstageRoomId?: string; // Nur autorisierte eigene LIVE-Sitzung, nie als JS-Zahl.
   session?: number; // Start oder erste Sichtung als Vergleichswert im Profil. Keine Raum-ID.
   detail?: import("./creator-detail").CreatorDetail;
   // ZOE 1.6 (Raumtest): https://www.tiktok.com/@<aktueller Handle>/live, serverseitig
@@ -83,8 +84,6 @@ export interface ZoeProfile {
   hidden?: boolean;
   // Meine Creator 1.4: Grund je fehlendem oder eingeschraenktem Wert ("–" mit Grund)
   notes?: ZoeNotes;
-  // Meine Creator 1.4: aktuelle Raum-ID als TEXT (nie Number), nur eigene laufende Lives
-  roomId?: string | null;
 }
 
 export type ZoeNoteKey = "diamonds" | "minutes" | "eyes" | "views";
@@ -558,7 +557,7 @@ export function ownMetrics(
   live: boolean | null,
   room: CandRoom | undefined,
   now: number,
-): Pick<ZoeProfile, "diamonds" | "eyes" | "minutes" | "views" | "likes" | "notes" | "roomId"> {
+): Pick<ZoeProfile, "diamonds" | "eyes" | "minutes" | "views" | "likes" | "notes" | "backstageRoomId"> {
   const notes: ZoeNotes = {};
   // Codex P2: liefert Backstage eine Raum-ID, gilt nur ein Feed-Raum mit GENAU dieser ID.
   // Sonst keine Kennzahlen aus einem anderen LIVE mischen.
@@ -570,7 +569,7 @@ export function ownMetrics(
       const why = "LIVE-Stand unklar (Backstage veraltet oder nicht lesbar)";
       notes.diamonds = notes.minutes = notes.eyes = notes.views = why;
     }
-    return { diamonds: null, eyes: null, minutes: null, views: null, likes: null, notes, roomId: null };
+    return { diamonds: null, eyes: null, minutes: null, views: null, likes: null, notes, backstageRoomId: undefined };
   }
   let diamonds: number | null = o.diamonds;
   if (diamonds === null) {
@@ -599,7 +598,8 @@ export function ownMetrics(
     views,
     likes: room ? room.likes : null,
     notes,
-    roomId: bsRoom ?? (room ? roomIdText(room.room) : null),
+    // ZOE 1.7: Feldname backstageRoomId (Text), nur eigene laufende Lives
+    backstageRoomId: bsRoom ?? (room ? roomIdText(room.room) : null) ?? undefined,
   };
 }
 
