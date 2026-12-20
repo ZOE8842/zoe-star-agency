@@ -352,7 +352,17 @@ class FoldGeraet:
         w = self.warnung()                           # Codex P1: direkt danach, vor dem Überschreiben der Ablage
         if w:
             raise RuntimeError("Warnhinweis nach dem Senden: " + w)
-        if [e["text"] for e in ui.knoten() if e["cls"] == "EditText"] != ["Schreib etwas"]:
+        # 20.12.: In Chats mit Serie/animierter Figur liefert der UI-Dump oft nichts -> bis zu 3 Leseversuche
+        felder = None
+        for _ in range(3):
+            k2 = ui.knoten()
+            if k2:
+                felder = [e["text"] for e in k2 if e["cls"] == "EditText"]
+                break
+            time.sleep(2)
+        if felder is None:
+            raise RuntimeError("Bildschirm nach dem Senden nicht lesbar (Sichtprüfung nötig)")
+        if felder != ["Schreib etwas"]:
             raise RuntimeError("Text wurde nicht abgeschickt")
 
     def warnung(self) -> str:
@@ -381,7 +391,9 @@ def alle_versenden(api, konf, a, plan, absender) -> int:
     import random
     if not plan.get("ok") or not plan.get("roster_complete"):
         raise Stopp("Plan nicht lesbar oder Wochenliste unvollständig")
-    offen = [r for r in plan.get("rows", []) if sendbar(r) is None and r.get("origin") != "test"]
+    zurueck = {h.lower().lstrip("@") for h in (a.ohne or [])}
+    offen = [r for r in plan.get("rows", []) if sendbar(r) is None and r.get("origin") != "test"
+             and str(r.get("handle", "")).lower() not in zurueck]
     log(f"Lauf über alle: {len(offen)} sendbar")
     geraet = FoldGeraet(konf["skripte"], a.freigabe or "")
     zahl = {"gesendet": 0, "fehlgeschlagen": 0, "übersprungen": 0, "unklar": 0}
@@ -430,6 +442,7 @@ def main(argv=None) -> int:
     ap.add_argument("--zustand", choices=["zugestellt", "unklar"])
     ap.add_argument("--test-praefix", action="store_true")
     ap.add_argument("--alle", action="store_true")
+    ap.add_argument("--ohne", action="append", default=[])   # Handles zurückstellen (z. B. gerade LIVE), später einzeln
     ap.add_argument("--max", type=int, default=0)        # höchstens so viele Versände in diesem Lauf (0 = alle)
     a = ap.parse_args(argv)
     if not re.match(r"^\d{4}-\d{2}-\d{2}$", a.woche):
