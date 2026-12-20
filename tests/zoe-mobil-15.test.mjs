@@ -49,9 +49,9 @@ test('Tempo 2: erste Daten mit der Seite, nur nach Rolle und Freigabe, einmal ve
   assert.ok(page.indexOf('if (!allowed)') < page.indexOf('initial={initial}'))
   const adm = read('components/zoe-ui/ZoeAdmin.tsx')
   assert.match(adm, /const pre = pending;\n\s*pending = null;/)
-  assert.match(adm, /Date\.now\(\) - born < INITIAL_MAX_AGE_MS && sameRequest\(pre\.req, input\)/)
+  assert.match(adm, /Date\.now\(\) - pre\.at < INITIAL_MAX_AGE_MS && Date\.now\(\) - born < INITIAL_MAX_AGE_MS && sameRequest\(pre\.req, input\)/)
 })
 
 test('Klassischer Admin: geschlossenes Mobil-Menue erzeugt keine Ueberbreite', () => {
-  assert.match(read('components/MobileNavDrawer.tsx'), /<div className="fixed inset-0 z-\[9999\] overflow-hidden pointer-events-none">/)
+  assert.match(read('components/MobileNavDrawer.tsx'), /<div className="fixed top-0 left-0 z-\[9999\] h-\[100dvh\] w-screen overflow-hidden pointer-events-none">/)
 })

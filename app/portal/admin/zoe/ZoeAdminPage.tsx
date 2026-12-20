@@ -42,7 +42,7 @@ export async function ZoeAdminPage({ start }: { start: ZoeView }) {
       </main>
     );
   }
-  const initial = first && first.ok ? { req, data: first.data } : null;
+  const initial = first && first.ok ? { req, data: first.data, at: Date.now() } : null;
   // Leiste Admin · Heute · LIVE · Scout kommt aus app/portal/admin/layout.tsx
   return <ZoeAdmin start={start} market={market} initial={initial} />;
 }

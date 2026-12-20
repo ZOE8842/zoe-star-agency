@@ -47,7 +47,7 @@ function fail(message: string): Error {
 
 // ZOE 1.5 (Tempo): erste Antwort kommt schon mit der Seite (Serverausgabe),
 // damit die erste Kennzahl ohne weitere Server-Aktion erscheint.
-export type ZoeInitial = { req: ZoeRequest; data: ZoeResponse } | null;
+export type ZoeInitial = { req: ZoeRequest; data: ZoeResponse; at: number } | null;
 const INITIAL_MAX_AGE_MS = 15_000;
 const sameRequest = (a: ZoeRequest, b: Partial<ZoeRequest>) =>
   a.view === b.view && a.market === b.market && a.search === (b.search ?? "") && a.order === b.order &&
@@ -65,7 +65,8 @@ export function ZoeAdmin({ start, market, initial = null }: { start: ZoeView; ma
         currentMarket = input.market;
         const pre = pending;
         pending = null;
-        if (pre && Date.now() - born < INITIAL_MAX_AGE_MS && sameRequest(pre.req, input)) return pre.data;
+        // Codex P3: Alter ab dem Serverabruf (at) UND ab dem Laden pruefen
+        if (pre && Date.now() - pre.at < INITIAL_MAX_AGE_MS && Date.now() - born < INITIAL_MAX_AGE_MS && sameRequest(pre.req, input)) return pre.data;
         const res = await zoeQuery(input);
         if (!res.ok) throw fail(res.message);
         return res.data;
