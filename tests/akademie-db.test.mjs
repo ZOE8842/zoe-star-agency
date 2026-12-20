@@ -109,3 +109,9 @@ test('Endpunkt: eigener Schlüssel fail-closed, gleiche Prüfung wie die Seite, 
   assert.ok(page.includes('loadAkademie(Date.now(), supabase)'))
   assert.throws(() => read('supabase/migrations/0074_akademie_snapshots.sql')) // Entwurf, nicht unter migrations
 })
+
+test('1.7: Datenstand mit Star-Quelle nur für DE wird angenommen', () => {
+  const st = S.parseAkademie({...SNAP, starSource: {DE: {file: 'creator_vergleich_2026-12-12.xlsx', at: '2026-12-12', rows: 71}}}, Date.parse('2026-12-20T03:00:00+01:00'))
+  assert.equal(st.kind, 'ok')
+  assert.equal(st.starSource.DE.file, 'creator_vergleich_2026-12-12.xlsx')
+})

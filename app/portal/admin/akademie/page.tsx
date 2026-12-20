@@ -15,6 +15,27 @@ import { loadAkademie } from "@/lib/akademie/snapshot";
 import { buildFoldOrder, FOLD_MODE, type FoldOrder } from "@/lib/akademie/fold";
 import { berlinDate } from "@/lib/push/time";
 import styles from "@/components/planung/Akademie.module.css";
+import { buildStatusRows, type GradRow } from "@/lib/akademie/status";
+import type { SupabaseClient } from "@supabase/supabase-js";
+
+// 1.7: Graduierung je Handle aus creator_backstage_meta (0059), nur lesen über die Admin-Sitzung (RLS)
+async function loadGrad(sb: SupabaseClient, handles: string[]): Promise<GradRow[] | null> {
+  const out: GradRow[] = [];
+  try {
+    for (let i = 0; i < handles.length; i += 200) {
+      const { data, error } = await sb
+        .from("creator_backstage_meta")
+        .select("tiktok_handle_normalized, graduation_status_label, management_period_start, is_new_creator, synced_at")
+        .in("tiktok_handle_normalized", handles.slice(i, i + 200));
+      if (error) return null;
+      out.push(...((data ?? []) as GradRow[]));
+    }
+    return out;
+  } catch {
+    return null;
+  }
+}
+const monthName = (m: string) => new Date(m + "-01T12:00Z").toLocaleDateString("de-DE", { month: "short", year: "2-digit", timeZone: "UTC" });
 
 export const dynamic = "force-dynamic";
 export const metadata: Metadata = { title: "ZOE · Akademie", robots: { index: false, follow: false } };
@@ -83,6 +104,8 @@ export default async function AkademiePage() {
     );
   }
   const { data, facts, meta } = state;
+  const grad = await loadGrad(supabase, state.profiles.map((p) => p.handle.toLowerCase()));
+  const statusRows = buildStatusRows(state.profiles, grad, state.starSource);
   const today = berlinDate(new Date());
   const orders = (["DE", "FR"] as const).flatMap((m) => {
     const pv = academyPreview(data, m);
@@ -128,6 +151,27 @@ export default async function AkademiePage() {
             ))}
           </div>
         )}
+      </section>
+
+      {/* 1.7: Status je Person und Markt, jede Angabe mit Quelle und Stand */}
+      <section className={styles.panel} aria-label="Status je Person">
+        <h2>Star Creator · LIVE PRO · Graduierung</h2>
+        <small>
+          Star: Wochenvergleich {state.starSource.DE?.file ?? "–"} / {state.starSource.FR?.file ?? "–"} · LIVE PRO: {"–"} (keine belegte Quelle je Person) ·
+          Graduierung: Backstage-Text, Monate aus dem Betreuungsbeginn abgeleitet
+        </small>
+        <details>
+          <summary>{statusRows.length} Personen anzeigen</summary>
+          <ul>
+            {statusRows.map((r) => (
+              <li key={r.market + r.handle}>
+                <b>@{r.handle}</b> · {r.market} · Star: {r.star.text}{r.star.why ? ` (${r.star.why})` : ""} ·
+                LIVE PRO: {r.livePro.text} · Graduierung: {r.graduation.text}{r.graduation.why ? ` (${r.graduation.why})` : ""}
+                {r.months.length ? ` · Monate ${r.months.map((m) => monthName(m.month)).join(", ")} (abgeleitet)` : ""}
+              </li>
+            ))}
+          </ul>
+        </details>
       </section>
     </main>
   );

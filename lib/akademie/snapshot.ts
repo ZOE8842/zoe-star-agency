@@ -39,11 +39,16 @@ const Snapshot = z.object({
     groups: z.array(z.string().max(40)),
     multiMarket: z.boolean().optional(),
     aliases: z.array(z.string().max(80)).max(10).optional(),
+    // 1.7: Star-Status aus dem Wochenvergleich (Stand am Wert), Backstage-Berechtigung (nur DE)
+    star: z.object({ reached: z.boolean().nullable(), days: z.number().min(0).max(31).nullable(), at: z.string().regex(/^\d{4}-\d{2}-\d{2}$/) }).nullable().optional(),
+    backstage: z.boolean().nullable().optional(),
   })).max(500),
   lessons: z.array(z.object({ id: LessonId, title: z.string().max(120) })).max(50),
   lessonDays: z.record(LessonId, z.number().int().min(0).max(365)),
   unresolved: z.array(z.object({ group: z.string().max(40), market: Market, reason: z.string().max(80) })).max(200),
   // 1.7: Backstage-Berechtigung (Teamliste DE) getrennt von der Gruppenmitgliedschaft, je Handle abgeglichen
+  // Codex P2: partialRecord, damit ein Datenstand mit nur einem Markt nicht abgelehnt wird
+  starSource: z.partialRecord(Market, z.object({ file: z.string().max(80), at: z.string().max(20), rows: z.number().int().min(0) })).optional(),
   backstage: z.object({
     at: z.string().max(40).nullable(),
     complete: z.boolean(),
@@ -72,8 +77,16 @@ export interface AkademieMeta {
   receivedAt?: string | null; // nur Datenbank: wann der Haupt-PC ihn geliefert hat
 }
 
+// 1.7: Status je Person (nicht gesperrt) für die Statusliste der Akademie
+export interface AkademieProfile {
+  id: string;
+  handle: string;
+  market: "DE" | "FR";
+  star: { reached: boolean | null; days: number | null; at: string } | null;
+}
+
 export type AkademieState =
-  | { kind: "ok"; data: PlanInput; facts: FoldFacts; meta: AkademieMeta }
+  | { kind: "ok"; data: PlanInput; facts: FoldFacts; meta: AkademieMeta; profiles: AkademieProfile[]; starSource: Partial<Record<"DE" | "FR", { file: string; at: string }>> }
   | { kind: "not_connected"; message: string }
   | { kind: "failed"; message: string };
 
@@ -117,7 +130,9 @@ export function parseAkademie(raw: unknown, now = Date.now()): AkademieState {
     multiMarket: s.people.filter((p) => p.multiMarket).length,
     backstage: s.backstage ?? null,
   };
-  return { kind: "ok", data, facts, meta };
+  const profiles: AkademieProfile[] = s.people.filter((p) => !p.blocked)
+    .map((p) => ({ id: p.id, handle: p.handle, market: p.market, star: p.star ?? null }));
+  return { kind: "ok", data, facts, meta, profiles, starSource: s.starSource ?? {} };
 }
 
 // Tabelle 0074 fehlt (noch nicht eingespielt) -> kein Fehler, sondern "nicht verbunden" bzw. Datei
