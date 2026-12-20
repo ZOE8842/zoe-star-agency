@@ -178,6 +178,9 @@ export interface ZoeFunnel {
   previousDay: number; // davon vom Vortag ohne neue Meldung (ausgeblendet)
   rooms: number; // eindeutige Raeume
   noId: number; // Raumzeilen ohne stabile ID (Identitaet offen)
+  // ZOE 1.6 (aus dem alten LIVE-Raster uebernommen): Alarmstatus; null = unbekannt
+  alertsArmed?: boolean | null;
+  alertsOpen?: number | null;
   ids: number; // eindeutige sec_uid
   team: number; // davon eigene Creator (nie im Scouting)
   notMaster: number; // davon nicht als Masterlisten-Kandidat markiert
@@ -197,7 +200,16 @@ export function funnelText(f: ZoeFunnel): string {
     (f.previousDay ? ` (davon ${f.previousDay} vom Vortag ausgeblendet)` : "") +
     ` → ${f.ids} Creator → −${f.team} eigene → −${f.notMaster} nicht Masterliste → ${f.master} Master-Kandidaten` +
     ` → ${f.liveFresh} frisch LIVE → ${f.freeFresh} frisch als frei geprüft` +
-    ` → −${f.reserved} reserviert, −${f.globalOff} global aus, −${f.hiddenMine} für mich ausgeblendet → ${f.visible} sichtbar.`
+    ` → −${f.reserved} reserviert, −${f.globalOff} global aus, −${f.hiddenMine} für mich ausgeblendet → ${f.visible} sichtbar.` +
+    // ZOE 1.6: Restfunktionen des alten LIVE-Rasters
+    ` Identität offen (ohne stabile ID, nie entscheidbar): ${f.noId} Raumzeilen.` +
+    (f.alertsArmed === undefined
+      ? ""
+      : f.alertsArmed === null
+        ? " Alarme: Stand unbekannt."
+        : f.alertsArmed
+          ? ` Alarme: aktiv · ${f.alertsOpen ?? "?"} offen.`
+          : " Alarme: aus (nicht aktiviert).")
   );
 }
 

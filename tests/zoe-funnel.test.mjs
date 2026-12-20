@@ -141,7 +141,7 @@ test('todayOnly: Vortag raus, heute bleibt, ungueltige Zeit raus', () => {
 })
 
 // ZOE 1.6: vorbereitete Weiterleitung der alten Scouting-Seiten
-test('Weiterleitung alte Scouting-Seiten nur mit Schalter, Rueckweg ?ansicht=alt', async () => {
+test('Weiterleitung alte Scouting-Seiten nur Vorschau oder Schalter, Rueckweg ?ansicht=alt', async () => {
   const src = stripTypeScriptTypes(readFileSync(new URL('../lib/zoe-ui/legacy.ts', import.meta.url), 'utf8'))
   const L = await import('data:text/javascript;base64,' + Buffer.from(src).toString('base64'))
   assert.equal(L.legacyScoutRedirect(undefined, undefined), false)
@@ -149,5 +149,24 @@ test('Weiterleitung alte Scouting-Seiten nur mit Schalter, Rueckweg ?ansicht=alt
   assert.equal(L.legacyScoutRedirect('1', undefined), true)
   assert.equal(L.legacyScoutRedirect('1', 'alt'), false)
   assert.equal(L.legacyScoutRedirect('1', ['alt', 'x']), false)
+  // ohne Schalter: nur Vercel-Vorschau, nie Produktion oder lokal
+  assert.equal(L.legacyScoutRedirect(undefined, undefined, 'preview'), true)
+  assert.equal(L.legacyScoutRedirect(undefined, undefined, 'production'), false)
+  assert.equal(L.legacyScoutRedirect(undefined, undefined, undefined), false)
+  assert.equal(L.legacyScoutRedirect('0', undefined, 'preview'), false)
+  assert.equal(L.legacyScoutRedirect(undefined, 'alt', 'preview'), false)
   assert.equal(L.ZOE_SCOUTING, '/portal/admin/zoe/scouting')
+})
+
+// ZOE 1.6: Alarmstatus und "Identitaet offen" in der Diagnose (aus dem alten LIVE-Raster)
+test('Diagnose nennt Identitaet offen und Alarmstatus', () => {
+  const base = {market: 'DE', rows: 5, previousDay: 0, rooms: 5, noId: 2, ids: 3, team: 0, notMaster: 0, master: 3,
+    liveFresh: 0, freeFresh: 0, reserved: 0, globalOff: 0, hiddenMine: 0, visible: 0}
+  assert.match(M.funnelText(base), /Identität offen \(ohne stabile ID, nie entscheidbar\): 2 Raumzeilen\.$/)
+  assert.match(M.funnelText({...base, alertsArmed: true, alertsOpen: 4}), /Alarme: aktiv · 4 offen\.$/)
+  assert.match(M.funnelText({...base, alertsArmed: false, alertsOpen: 0}), /Alarme: aus \(nicht aktiviert\)\.$/)
+  assert.match(M.funnelText({...base, alertsArmed: null, alertsOpen: null}), /Alarme: Stand unbekannt\.$/)
+  // noId zaehlt Raumzeilen ohne sec_uid
+  const inp = input([room(1), room(2, {id: null}), room(3, {id: 'bad id!'})], {now: Date.parse('2026-12-19T21:01:00Z')})
+  assert.equal(M.funnelFor(inp, M.buildCandidates(inp), 'DE').noId, 2)
 })

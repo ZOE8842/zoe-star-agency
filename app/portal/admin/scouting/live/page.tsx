@@ -24,8 +24,8 @@ export default async function LiveScoutingPage({
   searchParams: Promise<{ ansicht?: string | string[] }>;
 }) {
   const { supabase, profile } = await requireAdmin();
-  // ZOE 1.6: vorbereitete Weiterleitung auf die ZOE-Ansicht (Schalter aus = unveraendert)
-  if (legacyScoutRedirect(process.env.ZOE_LEGACY_SCOUT_REDIRECT, (await searchParams).ansicht)) redirect(ZOE_SCOUTING);
+  // ZOE 1.6: Weiterleitung auf die ZOE-Ansicht, nur Vorschau (lib/zoe-ui/legacy.ts)
+  if (legacyScoutRedirect(process.env.ZOE_LEGACY_SCOUT_REDIRECT, (await searchParams).ansicht, process.env.VERCEL_ENV)) redirect(ZOE_SCOUTING);
   const allowed = await hasLiveAccess(supabase);
   const now = Date.now();
   const board = allowed ? buildBoard(await loadLiveData(supabase, now), now) : null;
