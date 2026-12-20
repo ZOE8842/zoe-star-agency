@@ -47,15 +47,19 @@ const QueryInput = z.object({
 
 export async function zoeQuery(raw: unknown): Promise<QueryOutcome> {
   const { supabase, user } = await requireAdmin();
-  if (!(await hasLiveAccess(supabase))) return { ok: false, message: NO_ACCESS };
   const parsed = QueryInput.safeParse(raw);
   if (!parsed.success) return { ok: false, message: "Ungültige Anfrage." };
-  try {
-    // ZOE 1.1: Betrachter aus der Sitzung (Besitz von Gruen, persoenliches Ausblenden)
-    return await zoeQueryData(supabase, parsed.data, Date.now(), user.id);
-  } catch {
-    return { ok: false, message: "Daten konnten nicht geladen werden." };
-  }
+  // ZOE 1.5 (Tempo): Freigabepruefung und Datenabruf parallel statt nacheinander
+  // (eine Datenbank-Rundreise weniger je Abruf). Gelesen wird ohnehin nur mit der
+  // Sitzung des Nutzers (RLS: nur freigegebener Admin). Ohne Freigabe wird das
+  // Ergebnis verworfen und nichts ausgeliefert.
+  const [allowed, out] = await Promise.all([
+    hasLiveAccess(supabase),
+    zoeQueryData(supabase, parsed.data, Date.now(), user.id).catch(() => null),
+  ]);
+  if (!allowed) return { ok: false, message: NO_ACCESS };
+  // ZOE 1.1: Betrachter aus der Sitzung (Besitz von Gruen, persoenliches Ausblenden)
+  return out ?? { ok: false, message: "Daten konnten nicht geladen werden." };
 }
 
 const DecideInput = z.object({

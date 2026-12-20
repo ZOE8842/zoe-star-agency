@@ -68,13 +68,18 @@ export function ZoeOverlay({
     // ohne eigenes Bundle lieber Fehlertext als die falsche Oberflaeche
     if (!ui) return setStatus("error");
     const instance = ui.mount(element.current, adapter, { start, market, links, onMarket });
-    return () => instance.destroy();
+    // ZOE 1.5: eigenes Menue steht -> natives Ersatzmenue (ZoeSwitch) ausblenden
+    document.documentElement.dataset.zoeUi = "ready";
+    return () => {
+      delete document.documentElement.dataset.zoeUi;
+      instance.destroy();
+    };
   }, [status, adapter, start, market, links, onMarket]);
 
   return (
     <>
       <Script
-        src="/zoe-ui/zoe.js"
+        src="/zoe-ui/zoe.js?v=15m"
         strategy="afterInteractive"
         onLoad={() => {
           ownUI = (window as Window & { ZoeUI?: UI }).ZoeUI;

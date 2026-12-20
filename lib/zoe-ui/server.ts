@@ -74,23 +74,44 @@ const SNAP_COLUMNS =
   "scraped_at,logical_today_start,live_status,live_list_complete,live_count,live_total,live_now," +
   "diamonds_current_raw,diamonds_yesterday_raw,active_creators_current_raw,active_creators_yesterday_raw," +
   "valid_active_creators_current_raw,new_creators_current_raw," +
-  "go_live_rate_current_raw,valid_go_live_rate_current_raw,chart,chart_month";
+  "go_live_rate_current_raw,valid_go_live_rate_current_raw";
+// ZOE 1.5 (Tempo): Monatsabruf (jsonb, ca. 1 KB je Zeile) nur fuer den neuesten Stand
+// laden, nicht fuer alle bis zu 400 Zeilen der Wochenhistorie.
 
 type SnapState = { kind: "ok"; rows: SnapRow[] } | { kind: "empty" } | { kind: "missing" } | { kind: "failed" };
 
 async function loadSnapshots(sb: SupabaseClient, market: ZoeMarket, now: number): Promise<SnapState> {
   try {
-    const { data, error } = await sb
-      .from("backstage_overview_snapshots")
-      .select(SNAP_COLUMNS)
-      .eq("region", market)
-      .gte("scraped_at", new Date(now - OWN_HISTORY_DAYS * 86_400_000).toISOString())
-      .order("scraped_at", { ascending: false })
-      .order("id", { ascending: false })
-      .limit(400);
+    // ZOE 1.5 (Tempo): Wochenhistorie ohne Monatsabruf und der neueste Monatsabruf
+    // parallel (keine zusaetzliche Rundreise nacheinander).
+    const [hist, latestChart] = await Promise.all([
+      sb
+        .from("backstage_overview_snapshots")
+        .select(SNAP_COLUMNS)
+        .eq("region", market)
+        .gte("scraped_at", new Date(now - OWN_HISTORY_DAYS * 86_400_000).toISOString())
+        .order("scraped_at", { ascending: false })
+        .order("id", { ascending: false })
+        .limit(400),
+      sb
+        .from("backstage_overview_snapshots")
+        .select("scraped_at,chart,chart_month")
+        .eq("region", market)
+        .order("scraped_at", { ascending: false })
+        .order("id", { ascending: false })
+        .limit(1),
+    ]);
+    const { data, error } = hist;
     if (error) return isMissingRelation(error) ? { kind: "missing" } : { kind: "failed" };
     const rows = (data ?? []) as unknown as SnapRow[];
-    return rows.length ? { kind: "ok", rows } : { kind: "empty" };
+    if (!rows.length) return { kind: "empty" };
+    // Monatsabruf nur, wenn er zur selben Messzeit wie der neueste Stand gehoert
+    const top = ((latestChart.data ?? [])[0] ?? null) as { scraped_at?: string; chart?: unknown; chart_month?: string | null } | null;
+    const same = !!top && !latestChart.error && top.scraped_at === rows[0].scraped_at;
+    for (let k = 0; k < rows.length; k++) {
+      rows[k] = { ...rows[k], chart: k === 0 && same ? top!.chart ?? null : null, chart_month: k === 0 && same ? top!.chart_month ?? null : null };
+    }
+    return { kind: "ok", rows };
   } catch {
     return { kind: "failed" };
   }

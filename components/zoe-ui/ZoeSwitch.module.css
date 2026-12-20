@@ -1,0 +1,101 @@
+/* ZOE 1.5 · natives Menue fuer Heute/LIVE/Scout (Serverausgabe, ohne JavaScript bedienbar).
+   Sobald die ZOE-Oberflaeche gemountet ist (html[data-zoe-ui="ready"]), uebernimmt deren
+   eigenes Menue und diese Leiste wird ausgeblendet. */
+.bar {
+  position: sticky;
+  top: 0;
+  z-index: 60;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 14px;
+  background: #fff;
+  color: #17171c;
+  border-bottom: 1px solid #e4e6ed;
+  font: 600 15px/1.2 "DM Sans", system-ui, sans-serif;
+}
+:global(html[data-zoe-ui="ready"]) .bar {
+  display: none;
+}
+.menu {
+  position: relative;
+}
+.burger {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  min-width: 44px;
+  padding: 0 10px;
+  border-radius: 12px;
+  border: 1px solid #e4e6ed;
+  cursor: pointer;
+  list-style: none;
+}
+.burger::-webkit-details-marker {
+  display: none;
+}
+.burger:focus-visible,
+.list a:focus-visible,
+.home:focus-visible {
+  outline: 2px solid #b8860b;
+  outline-offset: 2px;
+}
+.lines {
+  display: grid;
+  gap: 4px;
+}
+.lines i {
+  display: block;
+  width: 18px;
+  height: 2px;
+  border-radius: 2px;
+  background: currentColor;
+}
+.list {
+  position: absolute;
+  left: 0;
+  top: calc(100% + 6px);
+  display: grid;
+  min-width: 240px;
+  padding: 6px;
+  border-radius: 14px;
+  background: #fff;
+  border: 1px solid #e4e6ed;
+  box-shadow: 0 12px 32px rgb(0 0 0 / 0.14);
+}
+.list a {
+  display: flex;
+  align-items: center;
+  min-height: 44px;
+  padding: 0 12px;
+  border-radius: 10px;
+  color: inherit;
+  text-decoration: none;
+}
+.list a[aria-current="page"] {
+  background: #fbf3dc;
+  color: #8a6400;
+}
+.home {
+  display: flex;
+  align-items: center;
+  min-height: 44px;
+  color: inherit;
+  text-decoration: none;
+}
+@media (prefers-color-scheme: dark) {
+  .bar,
+  .list {
+    background: #0d0d11;
+    color: #f4f4f6;
+    border-color: #2a2a33;
+  }
+  .burger {
+    border-color: #2a2a33;
+  }
+  .list a[aria-current="page"] {
+    background: #2a2414;
+    color: #f0c75e;
+  }
+}

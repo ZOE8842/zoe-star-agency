@@ -36,7 +36,7 @@ export default function ZoePlanung({ snapshot, save, options }: { snapshot: Plan
   }, [snapshot, save, options, ready]);
   return (
     <>
-      <Script src="/zoe-plan/zoe-plan.js" onReady={() => setReady(true)} onError={() => setError(true)} />
+      <Script src="/zoe-plan/zoe-plan.js?v=15m" onReady={() => setReady(true)} onError={() => setError(true)} />
       {error ? <p style={{ padding: 24 }}>Planung konnte nicht geladen werden.</p> : !ready ? <p style={{ padding: 24 }}>Planung wird geladen …</p> : null}
       <div ref={node} />
     </>

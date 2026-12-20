@@ -21,7 +21,8 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { ZOE_AREAS, ZOE_CLASSIC_ADMIN, zoeAreaOf } from "@/lib/zoe-ui/entry";
+import { ZOE_AREAS, ZOE_CLASSIC_ADMIN, ZOE_START, zoeAreaOf, type ZoeArea } from "@/lib/zoe-ui/entry";
+import styles from "./ZoeSwitch.module.css";
 
 export function ZoeSwitch() {
   const [dark, setDark] = useState(false);
@@ -35,8 +36,12 @@ export function ZoeSwitch() {
     return () => window.removeEventListener("zoe-color", sync);
   }, []);
   const active = zoeAreaOf(usePathname() ?? "");
-  // Nur klassische Adminseiten, Planung und Akademie; Heute/LIVE/Scout haben eigene Navigation
-  if (active !== "admin" && active !== "planung" && active !== "akademie") return null;
+  // ZOE 1.5 (Mobil zuerst): Heute/LIVE/Scout bekommen ein natives Menue aus der
+  // Serverausgabe. Es ist ohne JavaScript bedienbar (details/summary, echte Links)
+  // und verschwindet erst, wenn die ZOE-Oberflaeche gemountet ist und ihr eigenes
+  // Menue zeigt (html[data-zoe-ui="ready"], gesetzt in ZoeOverlay). Haengt der
+  // Datenabruf oder ist das Skript blockiert, bleibt dieses Menue stehen.
+  if (active !== "admin" && active !== "planung" && active !== "akademie") return <ZoeNativeMenu active={active} />;
   const selected = dark ? "bg-white text-black" : "bg-[#f0edff] text-[#6045d9]";
   const idle = dark ? "hover:bg-neutral-800" : "hover:bg-[#f7f8fb]";
   return (
@@ -74,5 +79,43 @@ export function ZoeSwitch() {
         </Link>
       ))}
     </nav>
+  );
+}
+
+// Bezeichnungen wie in der ZOE-Oberflaeche (Dashboard statt "Heute", 1.5)
+const NATIVE_LABEL: Partial<Record<ZoeArea, string>> = {
+  today: "Dashboard",
+  live: "Meine Creator · LIVE",
+  scout: "Scout · Einladbarkeit",
+  planung: "Push-Planung",
+};
+
+function ZoeNativeMenu({ active }: { active: ZoeArea }) {
+  return (
+    <div className={styles.bar} data-zoe-native="">
+      <details className={styles.menu}>
+        {/* Burger links oben, 44 px, ohne JavaScript bedienbar */}
+        <summary aria-label="Menü öffnen" className={styles.burger}>
+          <span aria-hidden className={styles.lines}>
+            <i />
+            <i />
+            <i />
+          </span>
+          Menü
+        </summary>
+        <nav aria-label="ZOE★ Bereiche" className={styles.list}>
+          {ZOE_AREAS.map((a) => (
+            <a key={a.id} href={a.href} aria-current={a.id === active ? "page" : undefined}>
+              {NATIVE_LABEL[a.id] ?? a.label}
+            </a>
+          ))}
+          <a href={ZOE_CLASSIC_ADMIN}>Klassischer Admin</a>
+        </nav>
+      </details>
+      {/* Logo-Text fuehrt immer zurueck zum Dashboard */}
+      <a href={ZOE_START} className={styles.home}>
+        ZOE★ Dashboard
+      </a>
+    </div>
   );
 }

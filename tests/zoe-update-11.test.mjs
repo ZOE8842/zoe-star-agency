@@ -121,10 +121,15 @@ test('Bundles entsprechen den Quellen', () => {
   assert.equal(read('public/zoe-ui/scout-1.1.js'), scout)
 })
 
-test('Keine doppelte Leiste: ZoeSwitch nur auf klassischen Adminseiten', () => {
+test('Keine doppelte Leiste: auf ZOE-Seiten nur natives Ersatzmenue, das nach dem Mount verschwindet', () => {
   const src = read('components/zoe-ui/ZoeSwitch.tsx')
-  // Integration 1.4: zusaetzlich auf der Planung (hat keine eigene ZOE-Navigation)
-  assert.match(src, /if \(active !== "admin" && active !== "planung" && active !== "akademie"\) return null;/)
+  // ZOE 1.5: Heute/LIVE/Scout bekommen das native Menue aus der Serverausgabe (ohne JS bedienbar)
+  assert.match(src, /if \(active !== "admin" && active !== "planung" && active !== "akademie"\) return <ZoeNativeMenu active=\{active\} \/>;/)
+  assert.match(read('components/zoe-ui/ZoeSwitch.module.css'), /:global\(html\[data-zoe-ui="ready"\]\) \.bar \{\s*display: none;/)
+  for (const f of ['components/zoe-ui/ZoeOverlay.tsx', 'components/scout/ZoeOverlay.tsx']) {
+    assert.match(read(f), /document\.documentElement\.dataset\.zoeUi = "ready"/, f)
+    assert.match(read(f), /\?v=15m"/, f)
+  }
   // Rueckwege in den ZOE-Oberflaechen
   assert.match(read('components/zoe-ui/ZoeAdmin.tsx'), /href: ZOE_CLASSIC_ADMIN/)
   assert.match(read('components/scout/ScoutPanel.tsx'), /href: ZOE_START/)

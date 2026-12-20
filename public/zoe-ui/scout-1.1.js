@@ -120,7 +120,8 @@ function mount(el,api,opts={}){
  }
  const bar=t=>`<div class="modalbar"><h2>${t}</h2>${icon('close','X','Schließen','square')}</div>`;
  function header(){
- const c=result.counts;
+ /* ZOE-1.5 M1: Kopf und Menü auch ohne Daten */
+ const c=result?.counts??{};
  const nav=(v,k,t,n)=>btn('go-'+v,ic(k,20)+t+(n?'<b class="num">'+fmt(n)+'</b>':''),'navitem '+on(view,v));
  $('aside').innerHTML=brand('Scout · Einladbarkeit')+`<div class="navset">${nav('today','LayoutDashboard','Heute')}${nav('own','UsersRound','Meine Creator')}${nav('push','CalendarClock','Push-Planung')}</div><small>RECRUITING</small><div class="navset">${nav('live','Radar','LIVE-Scouting',c.live)}${nav('mine','Bookmark','Meine Auswahl',c.mine)}${nav('master','ListChecks','Masterliste')}${nav('off','UserRoundMinus','Deaktiviert',c.off)}${btn('more',ic('Menu',20)+'Mehr · Darstellung','navitem')/* ZOE-1.1 U2: Darstellung auch am Desktop */}</div>${links.length?'<small>WEITERE</small><div class="navset">'+links.map(l=>`<a class="navitem" href="${esc(l.href)}">${ic(l.icon||'ChevronLeft',20)}${esc(l.label)}</a>`).join('')+'</div>':''}<div class="account"><b>N</b><div><strong>Nesip</strong><small>Administrator</small></div></div>`;
  $('header').innerHTML=`${brand('Scout · '+modes[view])}<div class="crumb">${['today','own','push'].includes(view)?'Agentur':'Recruiting'} ${ic('ChevronRight',15)} <strong>${modes[view]}</strong></div><div class="right">${DEMO?btn('help','Demo','demo'):''}${marketSwitch(market)/* ZOE-1.5: Flaggen statt DE/FR-Text */}${icon('alerts','Bell','Supporter-Hinweise','bell '+(c.watch?'dot':''),21)}</div>`;
@@ -251,7 +252,7 @@ function mount(el,api,opts={}){
  body.innerHTML=page();
  if(oldField){const f=$('#find');f.focus({preventScroll:true});if(pos!=null)f.setSelectionRange(pos,pos)}
  $('#results').innerHTML=listing();bindTiles()}
- }catch(e){if(token!==now)return;removeTiles();close();result=null;$('aside').innerHTML='';$('header').innerHTML='';$('nav').innerHTML='';$('#body').innerHTML='<p>Daten konnten nicht geladen werden.</p>'+btn('retry','Erneut versuchen','primary')}
+ }catch(e){if(token!==now)return;removeTiles();close();result=null;header();/* ZOE-1.5 M1: Menü bleibt bei Ausfall bedienbar */$('#body').innerHTML='<p>Daten konnten nicht geladen werden.</p>'+btn('retry','Erneut versuchen','primary')}
  }
  function go(v){clearTimeout(throttle);view=v;offset=0;only=false;search='';month=false;order='diamonds';close();window.scrollTo(0,0);refresh()}
  async function decide(p,state,reverse=false){
@@ -308,6 +309,7 @@ function mount(el,api,opts={}){
  const reload=()=>{if(!pending&&(!dialog.open||dialog.querySelector('.bigperson')))refresh(true)};
  /* ZOE-Patch S1: kein window 'storage'-Listener */
  const unsubscribe=api.subscribe?.(reload);
+ header();/* ZOE-1.5 M1: Menü vor dem Datenabruf */
  refresh();
  return {refresh:reload,destroy(){disposed=true;bindings.abort();removeTiles();++token;close();clearTimeout(notice);clearTimeout(throttle);unsubscribe?.();/* ZOE-Patch S1 */brandCtl.dispose();root.innerHTML='';}};
 }

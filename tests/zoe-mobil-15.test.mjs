@@ -1,0 +1,41 @@
+// ZOE 1.5 · Mobil zuerst: Menue vor dem Datenabruf und bei Ausfall, Burger links oben, Logo -> Dashboard
+// Aufruf aus dem Projektstamm: node --test tests/zoe-mobil-15.test.mjs
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import {readFileSync} from 'node:fs'
+const read = (p) => readFileSync(new URL('../' + p, import.meta.url), 'utf8')
+
+test('zoe.js: Kopf und Menue vor dem ersten Abruf und im Fehlerfall', () => {
+  const ui = read('vendor/zoe-ui/src/ui.js')
+  assert.ok(ui.includes('const c=result?.counts??{};'))
+  assert.match(ui, /header\(\);\$\('#body'\)\.innerHTML='<p class="loading" role="status">Daten werden geladen …<\/p>';\n refresh\(\);/)
+  assert.ok(ui.includes("header();/* ZOE-1.5 M1 */$('#notice')"))
+})
+
+test('zoe.js: Burger links oben öffnet das volle Menue, Logo führt zum Dashboard', () => {
+  const ui = read('vendor/zoe-ui/src/ui.js')
+  assert.ok(ui.includes("$('header').innerHTML=`${btn('menu',ic('Menu',22),'burger\" aria-label=\"Menü öffnen\""))
+  assert.ok(ui.includes("if(a==='menu'||a==='more'){"))
+  assert.ok(ui.includes("line('go-today','LayoutDashboard','Dashboard'"))
+  assert.ok(ui.includes('data-a="go-today" aria-label="${esc(brandFor(market).alt)} · zum Dashboard"'))
+})
+
+test('scout-1.1.js: Menue bleibt bei Ausfall, Kopf vor dem Abruf', () => {
+  const ui = read('vendor/scout-1.1/src/ui.js')
+  assert.ok(ui.includes('const c=result?.counts??{};'))
+  assert.ok(!ui.includes("$('aside').innerHTML='';$('header').innerHTML='';$('nav').innerHTML='';"))
+  assert.match(ui, /header\(\);\/\* ZOE-1\.5 M1: Menü vor dem Datenabruf \*\/\n refresh\(\);/)
+})
+
+test('Version 15m an beiden Browserdateien (und Scout)', () => {
+  assert.match(read('components/zoe-ui/ZoeOverlay.tsx'), /src="\/zoe-ui\/zoe\.js\?v=15m"/)
+  assert.match(read('components/planung/ZoePlanung.tsx'), /src="\/zoe-plan\/zoe-plan\.js\?v=15m"/)
+  assert.match(read('components/scout/ZoeOverlay.tsx'), /src="\/zoe-ui\/scout-1\.1\.js\?v=15m"/)
+})
+
+test('Tempo: Freigabe und Datenabruf parallel, Ergebnis ohne Freigabe verworfen', () => {
+  const a = read('app/portal/admin/zoe/actions.ts')
+  assert.match(a, /const \[allowed, out\] = await Promise\.all\(\[\n\s*hasLiveAccess\(supabase\),/)
+  assert.match(a, /if \(!allowed\) return \{ ok: false, message: NO_ACCESS \};/)
+  assert.match(read('lib/zoe-ui/server.ts'), /\.select\("scraped_at,chart,chart_month"\)/)
+})
