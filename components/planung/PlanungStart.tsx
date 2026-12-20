@@ -22,7 +22,8 @@ export function PlanungStart({ week, issue }: Props) {
   const [dark, setDark] = useState(false);
   const [answer, setAnswer] = useState<PushAnswer>({times: emptyWeek(), skip: false});
   // ZOE 1.6.3: folgt dem Schalter in der Leiste; Land fuer Logo bzw. FR-Hinweis
-  const [fr, setFr] = useState(false);
+  // Codex P3: null bis das Land bekannt ist -> keine Marke in der Serverausgabe
+  const [fr, setFr] = useState<boolean | null>(null);
   useEffect(() => {
     const sync = () => {
       try { setDark(localStorage.getItem("zoe.color.v1") === "black"); } catch {}
@@ -41,7 +42,7 @@ export function PlanungStart({ week, issue }: Props) {
   return <section className={styles.root} data-theme={dark ? "dark" : "light"}>
     <div className={styles.container}>
       <div className={styles.toolbar}>
-        {fr ? <strong role="status">Push nur für Deutschland</strong> : <a href="/portal/admin/zoe/heute" aria-label="ZOE★ Star Agency · Dashboard"><Image src="/brand/zoe-de-161.webp" alt="ZOE★ Star Agency" width={52} height={52} unoptimized /></a>}
+        {fr === null ? <span aria-hidden style={{ display: "inline-block", width: 52, height: 52 }} /> : fr ? <strong role="status">Push nur für Deutschland</strong> : <a href="/portal/admin/zoe/heute" aria-label="ZOE★ Star Agency · Dashboard"><Image src="/brand/zoe-de-161.webp" alt="ZOE★ Star Agency" width={52} height={52} unoptimized /></a>}
         <div><small>DE · Push-Planung</small>
           <h1>{dateLabel(week.start).slice(0,6)} – {dateLabel(week.dates[4])}</h1></div>
         <button type="button" onClick={toggle} aria-pressed={dark}>Dunkelmodus</button>

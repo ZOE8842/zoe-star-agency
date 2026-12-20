@@ -79,5 +79,5 @@ test('1.6.3: Planung bei FR ohne DE-Logo, mit Hinweis; kein generierter Schriftz
   assert.match(page, /logo: regionFR \? "" : "\/brand\/zoe-de-161\.webp"/)
   assert.match(page, /Push-Planung gilt nur für Deutschland/)
   assert.ok(!read('vendor/zoe-planung-1.0/src/view.js').includes("ZOE<span>✦</span>"))
-  assert.match(read('components/planung/PlanungStart.tsx'), /\{fr \? <strong role="status">Push nur für Deutschland<\/strong>/)
+  assert.match(read('components/planung/PlanungStart.tsx'), /\{fr === null \? <span aria-hidden[^}]*\}\} \/> : fr \? <strong role="status">Push nur für Deutschland<\/strong>/)
 })
