@@ -43,7 +43,8 @@ import {
   type ZoeResponse,
   type ZoeSummary,
 } from "./model";
-import { buildDashboard, type DashBoard } from "./dashboard";
+import { buildDashboard, utcMonth, type DashBoard } from "./dashboard";
+import { buildHistory, buildStage, MAX_WEEKS, type HistRow } from "./history";
 
 const TZ = "Europe/Berlin";
 const OWN_HISTORY_DAYS = 7;
@@ -128,6 +129,27 @@ async function loadSnapshots(sb: SupabaseClient, market: ZoeMarket, now: number)
     return { kind: "ok", rows };
   } catch {
     return { kind: "failed" };
+  }
+}
+
+// ZOE 1.6.3 · Historie fuer den Wochentagsvergleich: nur Messzeit, Tagesgrenze und
+// Tagesdiamanten (klein), bis zu MAX_WEEKS Wochen zurueck. Fehler = keine Historie.
+async function loadHistRows(sb: SupabaseClient, market: ZoeMarket, now: number): Promise<HistRow[] | null> {
+  try {
+    const { data, error } = await sb
+      .from("backstage_overview_snapshots")
+      .select("scraped_at,logical_today_start,diamonds_current_raw")
+      .eq("region", market)
+      .gte("scraped_at", new Date(now - (MAX_WEEKS * 7 + 1) * 86_400_000).toISOString())
+      .order("scraped_at", { ascending: false })
+      .limit(2000);
+    if (error) return null;
+    return ((data ?? []) as { scraped_at: string; logical_today_start: string | null; diamonds_current_raw: string | null }[]).map((r) => {
+      const v = parseCardNumber(r.diamonds_current_raw);
+      return { scraped_at: r.scraped_at, logical_today_start: r.logical_today_start, diamonds: v.status === "ok" ? v.value : null, step: v.step };
+    });
+  } catch {
+    return null;
   }
 }
 
@@ -442,10 +464,12 @@ export async function zoeQueryData(
   viewer: string,
 ): Promise<QueryOutcome> {
   const recruiting = RECRUITING.has(req.view);
-  const [data, snaps, hides] = await Promise.all([
+  const [data, snaps, hides, hist] = await Promise.all([
     loadLiveData(sb, now),
     loadSnapshots(sb, req.market, now),
     loadHides(sb, viewer),
+    // ZOE 1.6.3: Aura-Historie nur fuer das Dashboard (parallel, nur lesend)
+    req.view === "today" ? loadHistRows(sb, req.market, now) : Promise.resolve(null),
   ]);
 
   if (recruiting) {
@@ -610,6 +634,14 @@ export async function zoeQueryData(
       `Empfänger: eigene Creator, die in den letzten ${OWN_HISTORY_DAYS} Tagen laut Backstage ${req.market} LIVE gelistet waren.`;
   } else {
     summary = own.summary;
+    // ZOE 1.6.3: Vergleich gleicher Wochentage, staerkste Stunde, Luecke zur naechsten Stufe
+    if (hist && summary.board) {
+      const md = summary.board.month.metrics.find((m) => m.key === "monthDiamonds")?.value ?? null;
+      summary = {
+        ...summary,
+        history: { ...buildHistory(hist, now), stage: buildStage(req.market, summary.board.month.valid ? utcMonth(now) : null, md) },
+      };
+    }
     notice =
       own.text +
       (req.view === "own"

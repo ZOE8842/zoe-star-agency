@@ -199,11 +199,33 @@ function mount(el,api,opts={}){
  const at=sec.measuredAt?berlin(sec.measuredAt):'Messzeit unbekannt';
  return `<div class="srcline${sec.stale||!sec.valid?' old':''}">${esc(what)} · Stand ${esc(at)}${sec.stale?' · <b>veraltet, letzter verlässlicher Stand</b>':''}${sec.valid?'':' · '+esc(sec.reason||'')}</div>`;
  }
+ /* ZOE-1.6.3 H1: Aura-Historie. Nur Belegtes: Vergleich gleicher Wochentage bis zur gleichen Uhrzeit,
+    Korridor, stärkste Stunde. Zu wenig Historie wird genannt, keine Chancen in Prozent. Mobil aufklappbar. */
+ function histBlock(h){
+ if(!h)return '';
+ const c=h.compare,hr=h.hour,n=v=>v==null?'–':Number(v).toLocaleString('de-DE');
+ const head=c.ok?`${esc(c.weekday)} bis ${esc(c.untilLocal)} · ${c.pct==null?'–':(c.pct>0?'+':'')+c.pct.toLocaleString('de-DE')+' %'} zum Schnitt`:esc(c.reason||'Kein Vergleich');
+ const rows=c.ok?`<div class="pots" role="table" aria-label="Vergleich gleicher Wochentage"><div class="pothead" role="row"><span role="columnheader">Tag</span><span role="columnheader">Stand</span><span role="columnheader">Uhrzeit</span></div>${c.samples.map(x=>`<div role="row"><span role="cell">${esc(x.day)}</span><span role="cell">${c.approx?'≈ ':''}${n(x.value)}</span><span role="cell" class="prog">${esc(x.at)}</span></div>`).join('')}<div role="row" class="potsum"><span role="cell">Korridor</span><span role="cell">${n(c.min)} – ${n(c.max)}</span><span role="cell" class="prog">Ø ${n(c.avg)}</span></div></div>`:'';
+ const best=hr.ok?`Stärkste Stunde heute: ${esc(hr.from)}–${esc(hr.at)} · ${hr.approx?'≈ ':''}+${n(hr.gain)} Diamanten`:'Stärkste Stunde heute: '+esc(hr.reason||'–');
+ return `<details class="hist"><summary><span>Vergleich und Verlauf <em class="kind k-bezug">Vergleich</em></span><small>${head}</small></summary>
+ ${rows}<small class="why">${best}</small>
+ <small class="why">Tagesgrenze laut Backstage ${c.dayStart?esc(berlin(c.dayStart)):'–'} · Messzeit ${c.measuredAt?esc(berlin(c.measuredAt)):'–'} · ${c.samples.length} frühere ${esc(c.weekday)}e mit Stand bis zur gleichen Uhrzeit${c.approx?' · Werte laut Karte gerundet':''}. Eigene Auswertung der gespeicherten Stände, keine Prognose.</small></details>`
+ }
+ function stageBlock(st){
+ if(!st)return '';
+ const n=v=>v==null?'–':Number(v).toLocaleString('de-DE');
+ if(!st.ok)return `<div class="srcline">Nächste Anreizstufe: – · ${esc(st.reason||'')}</div>`;
+ return `<div class="section"><h2>Inkrementeller Anreiz</h2></div><div class="tiles">
+ <div class="tile"><small>Erreicht</small><strong>${st.reached?esc(st.reached.label):'–'}</strong><span class="tags"><em class="kind k-bezug">Eigene Berechnung</em></span><small class="why">${st.reached?'ab '+st.reached.rate+' % des Bezugswerts':'unter 70 % des Bezugswerts'}</small></div>
+ <div class="tile"><small>Bis nächste Stufe</small><strong>${st.next?n(st.next.gap):'–'}</strong><span class="tags"><em class="kind k-bezug">Eigene Berechnung</em></span><small class="why">${st.next?esc(st.next.label)+' bei '+st.next.rate+' % = '+n(st.next.threshold)+' Diamanten':'höchste Stufe erreicht'}</small></div>
+ </div><small class="why">Bezugswert ${esc(st.month)}: ${n(st.reference)} Diamanten. ${esc(st.source)}. Keine Backstage-Prognose.</small>`
+ }
  function dayBoard(b){
  const d=b.day,M=d.metrics,dia=pick(M,'diamonds'),hr=pick(M,'hour');
  return `<div class="hero"><span>${stone()} Diamanten heute <em class="kind k-ist">Ist</em>${dia&&dia.state==='rounded'?'<em class="kind k-round">gerundet</em>':''}</span><strong>${mval(dia)}</strong><span>Letzte Stunde · ${mval(hr)}${hr&&hr.note?' · '+esc(hr.note):''}</span></div>
  ${srcLine(d,'Backstage Tageskarte '+b.market)}
- <div class="tiles">${['diamondsYesterday','active','activeYesterday','newCreators','goLive','validGoLive','validActive','liveNow','total'].map(k=>mtile(pick(M,k))).join('')}</div>`
+ <div class="tiles">${['diamondsYesterday','active','activeYesterday','newCreators','goLive','validGoLive','validActive','liveNow','total'].map(k=>mtile(pick(M,k))).join('')}</div>
+ ${histBlock(result.summary.history)}`
  }
  function monthBoard(b){
  const m=b.month,M=m.metrics,cur=pick(M,'monthDiamonds'),vs=pick(M,'monthVsPrev');
@@ -217,7 +239,8 @@ function mount(el,api,opts={}){
  <div class="pots" role="table" aria-label="Bonusarten Ist und Prognose"><div class="pothead" role="row"><span role="columnheader">Anreiz</span><span role="columnheader">Ist</span><span role="columnheader">Prognose</span></div>
  ${pots.map(k=>{const a=pick(B,'pot_'+k),f=pick(F,'fpot_'+k);return `<div role="row"><span role="cell">${esc(a?.label||k)}</span><span role="cell">${pcell(a)}</span><span role="cell" class="prog">${pcell(f)}</span></div>`}).join('')}
  <div role="row" class="potsum"><span role="cell">Bonus gesamt</span><span role="cell">${pcell(ist)}</span><span role="cell" class="prog">${pcell(pro)}</span></div></div>
- <small class="why">Ist und Prognose kommen beide aus Backstage. Die Prognose ist die Hochrechnung von Backstage bis Monatsende, kein erreichter Wert. Vormonat = gleicher Zeitraum im Vormonat.</small>`
+ <small class="why">Ist und Prognose kommen beide aus Backstage. Die Prognose ist die Hochrechnung von Backstage bis Monatsende, kein erreichter Wert. Vormonat = gleicher Zeitraum im Vormonat.</small>
+ ${stageBlock(result.summary.history?.stage)}`
  }
  /* ZOE-1.4 D2: unvollständige oder unklare LIVE-Liste ehrlich anzeigen */
  function liveHint(b){const l=b&&pick(b.day.metrics,'liveNow');return l&&l.note&&/geladen|unklar|nicht lesbar/.test(l.note)?`<div class="srcline old">${esc(l.note)}</div>`:''}

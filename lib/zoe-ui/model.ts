@@ -135,6 +135,8 @@ export interface ZoeSummary {
   // ZOE 1.4 · Dashboard Tag/Monat mit Art (Ist/Schaetzung/Prognose/Bezug), Zustand,
   // Rohanzeige, Quelle und Messzeit je Zahl (lib/zoe-ui/dashboard.ts). Fehlt bei Fehlern.
   board?: import("./dashboard").DashBoard | null;
+  // ZOE 1.6.3 · Aura-Historie (lib/zoe-ui/history.ts), nur Dashboard
+  history?: (import("./history").HistView & { stage: import("./history").HistStage }) | null;
 }
 
 export interface ZoeResponse {

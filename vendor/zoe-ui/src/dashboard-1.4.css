@@ -37,3 +37,11 @@ header .burger:focus-visible,.brand.home:focus-visible{outline:2px solid var(--a
 .brand.home{background:transparent;border:0;padding:0;font:inherit;color:inherit;text-align:left;cursor:pointer}
 @media(min-width:996px){header .burger{display:none}}
 .loading{color:var(--sub);padding:12px 0}
+
+/* ZOE 1.6.3 · Aura-Historie: aufklappbar, mobil erst Ist-Werte */
+.hist{margin-top:10px;border:1px solid var(--line);border-radius:14px;background:var(--surface);padding:0 12px 10px}
+.hist>summary{display:flex;flex-direction:column;gap:2px;min-height:44px;justify-content:center;padding:10px 0;cursor:pointer;list-style:none;font-weight:700;color:var(--ink)}
+.hist>summary::-webkit-details-marker{display:none}
+.hist>summary small{font-weight:400;color:var(--sub)}
+.hist .pots{margin:6px 0}
+.hist>summary:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
