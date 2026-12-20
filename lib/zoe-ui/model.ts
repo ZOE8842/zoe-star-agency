@@ -1,0 +1,1002 @@
+// ZOE-UI 1.0 · Adapter-Logik als reine Funktionen (19.12.2026, Aura).
+//
+// Diese Datei hat bewusst KEINE Imports. So laden die Tests sie ohne Build
+// (tests/zoe-ui-adapter.test.cjs, Muster wie tests/live-selection.test.cjs),
+// und Server wie Browser koennen dieselben Typen nutzen.
+//
+// Datenvertrag: ZoeAdapter in components/zoe-ui/ZoeOverlay.tsx
+// (aus der Designuebergabe ZOE-UI-1.0/ZoeOverlay.tsx).
+//
+// Supporter 1.4 (20.12.2026): Typen aus lib/supporter/events.ts nur als
+// "import type" (faellt beim Laden in den Tests weg).
+//
+// Grundregeln (integration.md + Auftrag Nesip 19.12.2026):
+//   * Scouting zeigt nur BESTAETIGT freie, aktuell sendende, nicht
+//     zugeordnete Fremdprofile mit stabiler ID (sec_uid).
+//   * unklar / Fehler ist weder "frei" noch "offline" (live = null).
+//   * fehlende Werte bleiben null, IDs sind Strings, Zahlen unformatiert.
+//   * Filtern, Sortieren, Seiten zu 24 und Zaehlen passieren auf dem Server
+//     ueber ALLE Treffer; bei Gleichstand entscheidet die ID (stabile Reihenfolge).
+
+import type { ZoeMarking, ZoeSupport } from "../supporter/events";
+
+export type { ZoeMarking, ZoeSupport };
+
+export type ZoeMarket = "DE" | "FR";
+// Supporter-Filter: all = ohne Filter, gift = nur mit zugeordnetem Geschenk
+// markierter Supporter an diesen Creator, visit = nur Anwesenheit markierter Supporter
+export type ZoeSupportFilter = "all" | "gift" | "visit";
+export const ZOE_SUPPORT_FILTERS: readonly ZoeSupportFilter[] = ["all", "gift", "visit"];
+export type ZoeView = "live" | "master" | "mine" | "off" | "hidden" | "today" | "own" | "push";
+// ZOE 1.1: "taken" = von jemand anderem reserviert (Gruen eines anderen Admins).
+// "off" bleibt der vorhandene GLOBALE Ausschluss (alter roter Knopf, nur Anzeige
+// und bestaetigtes Aktivieren). Rot in der Oberflaeche ist jetzt persoenlich (hidden).
+export type ZoeStatus = "active" | "off" | "mine" | "taken";
+export type ZoeEligible = "own" | "bound" | "unknown" | "free";
+export type ZoeOrder = "diamonds" | "minutes" | "eyes" | "name";
+
+export const ZOE_MARKETS: readonly ZoeMarket[] = ["DE", "FR"];
+export const ZOE_VIEWS: readonly ZoeView[] = ["live", "master", "mine", "off", "hidden", "today", "own", "push"];
+export const ZOE_ORDERS: readonly ZoeOrder[] = ["diamonds", "minutes", "eyes", "name"];
+export const PAGE_SIZE = 24;
+export const MAX_PAGE_SIZE = 48;
+
+export interface ZoeHistory {
+  date: string;
+  minutes: number;
+  diamonds: number | null;
+}
+
+export interface ZoeProfile {
+  id: string; // sec_uid oder (eigene Creator ohne sec_uid) "bs:<Markt>:<handle>"
+  version: number; // Version der Entscheidung in live_decisions, 0 = keine
+  handle: string;
+  avatar?: string;
+  videoKey?: string;
+  backstageRoomId?: string; // Nur autorisierte eigene LIVE-Sitzung, nie als JS-Zahl.
+  session?: number; // Start oder erste Sichtung als Vergleichswert im Profil. Keine Raum-ID.
+  detail?: import("./creator-detail").CreatorDetail;
+  // ZOE 1.6 (Raumtest): https://www.tiktok.com/@<aktueller Handle>/live, serverseitig
+  // geprueft (lib/live/view.ts tiktokLiveUrl). Nur fuer frisch LIVE gemeldete Profile.
+  // Ein Link belegt weder LIVE-Status noch Wiedergabe.
+  liveUrl?: string | null;
+  market: ZoeMarket;
+  own: boolean;
+  // true = laeuft (frisch gemeldet), false = beendet, null = unklar/Fehler/alt
+  live: boolean | null;
+  status: ZoeStatus;
+  eligible: ZoeEligible;
+  diamonds: number | null;
+  eyes: number | null;
+  minutes: number | null;
+  days: number | null;
+  sessions: number | null;
+  likes: number | null;
+  views: number | null;
+  league?: string;
+  watch?: string | null; // Kachel-Hinweis, nur bei zugeordnetem Geschenk an diesen Creator
+  // neuestes zugeordnetes Geschenk (Kurzform fuer die bestehende Profilzeile)
+  gift?: { name: string; amount: number; unit: string } | null;
+  supporter?: ZoeSupport | null; // Supporter-Block im Profil
+
+  history: ZoeHistory[];
+  // ZOE 1.1: nur fuer den angemeldeten Nutzer ausgeblendet ("Fuer mich ausblenden")
+  hidden?: boolean;
+  // Meine Creator 1.4: Grund je fehlendem oder eingeschraenktem Wert ("–" mit Grund)
+  notes?: ZoeNotes;
+}
+
+export type ZoeNoteKey = "diamonds" | "minutes" | "eyes" | "views";
+export type ZoeNotes = Partial<Record<ZoeNoteKey, string>>;
+
+// Meine Creator 1.4: Zustand der eigenen LIVE-Liste je Markt.
+// complete = alle gemeldeten Lives geladen; incomplete = weniger geladen als gemeldet;
+// empty = bestaetigt niemand LIVE (einzige echte 0); unclear = Stand veraltet/unlesbar.
+export interface ZoeOwnList {
+  state: "complete" | "incomplete" | "empty" | "unclear";
+  shown: number;
+  total: number | null;
+  note: string;
+}
+
+export interface ZoeRequest {
+  market: ZoeMarket;
+  view: ZoeView;
+  search: string;
+  only: boolean;
+  support?: ZoeSupportFilter; // fehlt = "all"; only = true wirkt wie "gift"
+  order: ZoeOrder;
+  offset: number;
+  limit: number;
+}
+
+export interface ZoeCounts {
+  master: number;
+  off: number;
+  // ZOE 1.1: fuer mich ausgeblendet (persoenlich)
+  hidden: number;
+  mine: number;
+  own: number | null; // eigene Creator gerade LIVE; null = unbekannt
+  live: number | null; // unbekannte Abdeckung ist keine bestätigte Null
+  watch: number;
+}
+
+export interface ZoeSummary {
+  asOf: string;
+  today: number | null;
+  yesterday: number | null;
+  active: number | null;
+  month: number | null;
+  growth: number | null;
+  rate: number | null;
+  bonus: number | null; // nie hochgerechnet: ohne Quelle null
+  // ZOE 1.4: nur die eigene Backstage-Prognose (ForecastContributionBonusUSD), sonst null
+  forecast: number | null;
+  // ZOE 1.4 · Dashboard Tag/Monat mit Art (Ist/Schaetzung/Prognose/Bezug), Zustand,
+  // Rohanzeige, Quelle und Messzeit je Zahl (lib/zoe-ui/dashboard.ts). Fehlt bei Fehlern.
+  board?: import("./dashboard").DashBoard | null;
+}
+
+export interface ZoeResponse {
+  total: number;
+  items: ZoeProfile[];
+  counts: ZoeCounts;
+  summary: ZoeSummary;
+  notice?: string; // ZOE-Patch P3: Datenstand, Abdeckung, Entwurfshinweis
+  markings?: ZoeMarking[]; // Supporter 1.4: markierte Supporter im Markt (ohne Klarnamen)
+  // Glocke (CODE_04, lib/zoe-ui/supporter.ts): null = aus/keine Verbindung, [] = keine
+  alerts?: { creatorId: string; handle: string; supporter: string; giftName: string | null; count: number; at: number }[] | null;
+  supportState?: "ok" | "missing"; // missing = Ereignisquelle nicht lesbar
+  // ZOE 1.4 (ABNAHME_SCOUT_0003): Text fuer ein leeres Scouting, nie eine stille Null
+  emptyText?: string;
+  // ZOE 1.4: Zaehlerfolge des Marktes fuer die Admin-Diagnose (Ursache "52")
+  diagnose?: ZoeFunnel;
+  ownList?: ZoeOwnList; // Meine Creator 1.4
+}
+
+// ── Tageswechsel (ZOE 1.4, ABNAHME_SCOUT_0003) ──────────────────────────────
+// Beginn des laufenden Kalendertags in Europe/Berlin als UTC-ms. Raeume, deren
+// letzte Meldung vor diesem Zeitpunkt liegt, gelten ohne erneute Bestaetigung
+// als "vom Vortag" und werden ausgeblendet. Ein ueber Mitternacht laufender
+// Raum erscheint wieder, sobald eine frische Meldung desselben Raums (gleiche
+// room_id, also dieselbe Zeile, keine Dublette) nach Mitternacht kommt.
+function berlinOffsetMs(t: number): number {
+  const p = new Intl.DateTimeFormat("en-US", {
+    timeZone: "Europe/Berlin", hourCycle: "h23",
+    year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit",
+  }).formatToParts(new Date(t));
+  const g = (k: string) => Number(p.find((x) => x.type === k)?.value ?? 0);
+  const asUtc = Date.UTC(g("year"), g("month") - 1, g("day"), g("hour"), g("minute"), g("second"));
+  return asUtc - Math.floor(t / 1000) * 1000;
+}
+
+export function berlinDayStart(now: number): number {
+  const local = now + berlinOffsetMs(now);
+  const d = new Date(local);
+  const midnightLocal = Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate());
+  // Offset zur Mitternacht selbst (Sommer-/Winterzeit), zweimal angenaehert
+  let t = midnightLocal - berlinOffsetMs(now);
+  t = midnightLocal - berlinOffsetMs(t);
+  return t;
+}
+
+// ZOE 1.6 (03): EINE gemeinsame Tagesregel fuer ZOE-Ansicht, altes LIVE-Raster
+// (lib/live/data.ts selectInput) und Scout 1.1 (lib/scout/project-bindings.ts).
+export function todayOnly<T>(rows: readonly T[], now: number, at: (row: T) => number): T[] {
+  const start = berlinDayStart(now);
+  return rows.filter((r) => {
+    const t = at(r);
+    return Number.isFinite(t) && t >= start;
+  });
+}
+
+// ── Admin-Diagnose: Zaehlerfolge je Markt (ZOE 1.4, Ursache der "52") ─────────
+// Jede Zahl ist eine Anzahl eindeutiger sec_uid (Einheit "Creator"), ausser
+// rows/rooms (Raumzeilen / Raeume). Grundlage: dieselben Eingaben wie
+// buildCandidates, also nur der Datenstand der letzten 6 h in live_rooms.
+export interface ZoeFunnel {
+  market: ZoeMarket;
+  rows: number; // Raumzeilen des Marktes im Datenstand
+  previousDay: number; // davon vom Vortag ohne neue Meldung (ausgeblendet)
+  rooms: number; // eindeutige Raeume
+  noId: number; // Raumzeilen ohne stabile ID (Identitaet offen)
+  // ZOE 1.6 (aus dem alten LIVE-Raster uebernommen): Alarmstatus; null = unbekannt
+  alertsArmed?: boolean | null;
+  alertsOpen?: number | null;
+  // ZOE 1.6 (PRIORITAET_START 2): Abdeckung der aktiven Masterliste
+  coverage?: ZoeCoverage;
+  coverageNow?: number; // Bezugszeit fuer das Alter der letzten Pruefung
+  ids: number; // eindeutige sec_uid
+  team: number; // davon eigene Creator (nie im Scouting)
+  notMaster: number; // davon nicht als Masterlisten-Kandidat markiert
+  master: number; // Master-Kandidaten im Datenstand (= frueherer Zaehler "Masterliste")
+  liveFresh: number; // davon mit frischem LIVE-Status
+  freeFresh: number; // davon frisch und raumbezogen als frei bestaetigt
+  reserved: number; // davon reserviert (Gruen, egal von wem)
+  globalOff: number; // davon global ausgeschlossen (altes Rot)
+  hiddenMine: number; // davon fuer den Betrachter persoenlich ausgeblendet
+  visible: number; // sichtbar in "LIVE / Scouting"
+}
+
+// ── Abdeckung der Masterliste (ZOE 1.6) ─────────────────────────────────────
+// Grundlage ist die gesamte aktive Masterliste; der Feed ist nur eine Stichprobe.
+// masterTotal kommt vom Dienst auf dem Haupt-PC (Health-Zeile service=master_list,
+// rooms_seen = Anzahl, last_success_at = Exportzeit); fehlt sie: null = unbekannt.
+export interface ZoeCoverage {
+  masterTotal: number | null; // aktive Masterliste des Marktes (Profile)
+  masterAt: number | null; // Stand der Masterliste (ms)
+  seenToday: number; // davon heute im Feed gesichtet (eindeutige sec_uid; Datenstand max. 6 h)
+  checkedFresh: number; // davon frisch und raumbezogen geprueft (Frist checkTTL)
+  checked2h: number; // davon in den geladenen 2 h ueberhaupt geprueft
+  lastCheckAt: number | null; // juengste Pruefung des Marktes (ms)
+}
+
+export function coverageFor(
+  input: CandInput,
+  market: ZoeMarket,
+  master: { total: number | null; at: number | null },
+): ZoeCoverage {
+  const teamIds = new Set(input.rooms.filter((r) => r.isTeam && r.id).map((r) => r.id as string));
+  const latest = new Map<string, CandRoom>();
+  for (const r of todayOnly(input.rooms, input.now, (x) => x.at)) {
+    if (r.market !== market || !r.inMaster || !hasStableId(r.id) || teamIds.has(r.id)) continue;
+    const prev = latest.get(r.id);
+    if (!prev || prev.at < r.at) latest.set(r.id, r);
+  }
+  let last: number | null = null;
+  const any = new Set<string>();
+  // Codex P2: je Creator zaehlt nur die juengste Pruefung, und nur ein eindeutiges
+  // Ergebnis (frei/nicht frei); unknown/error ist keine Pruefung im Sinne der Abdeckung
+  const newest = new Map<string, CandCheck>();
+  for (const c of input.checks) {
+    if (c.market !== market || !(c.at <= input.now)) continue;
+    if (last === null || c.at > last) last = c.at;
+    if (!latest.has(c.id)) continue;
+    any.add(c.id);
+    const prev = newest.get(c.id);
+    if (!prev || c.at > prev.at) newest.set(c.id, c);
+  }
+  const fresh = new Set<string>();
+  for (const [id, c] of newest) {
+    const r = latest.get(id)!;
+    if ((c.eligible === true || c.eligible === false) && c.room === r.room && c.at >= r.start && input.now - c.at <= input.checkTTL) fresh.add(id);
+  }
+  const total = typeof master.total === "number" && Number.isSafeInteger(master.total) && master.total >= 0 ? master.total : null;
+  return {
+    masterTotal: total,
+    masterAt: typeof master.at === "number" && Number.isFinite(master.at) ? master.at : null,
+    seenToday: latest.size,
+    checkedFresh: fresh.size,
+    checked2h: any.size,
+    lastCheckAt: last,
+  };
+}
+
+export function coverageText(c: ZoeCoverage, now: number): string {
+  const pct = (n: number) => (c.masterTotal ? ` (${((n / c.masterTotal) * 100).toLocaleString("de-DE", { maximumFractionDigits: 2 })} %)` : "");
+  const age = c.lastCheckAt === null ? "noch keine Prüfung" : `letzte Prüfung vor ${Math.max(0, Math.floor((now - c.lastCheckAt) / 60_000))} min`;
+  return (
+    `Abdeckung: aktive Masterliste ${c.masterTotal === null ? "unbekannt (Dienst meldet sie noch nicht)" : c.masterTotal.toLocaleString("de-DE")}` +
+    // Codex P2: der Datenstand reicht nur 6 h zurueck, das steht so in der Anzeige
+    ` · heute gesichtet (letzte 6 h) ${c.seenToday}${pct(c.seenToday)}` +
+    ` · frisch geprüft ${c.checkedFresh}${pct(c.checkedFresh)}` +
+    ` · geprüft letzte 2 h ${c.checked2h} · ${age}.`
+  );
+}
+
+// Zaehlerfolge als eine Zeile fuer den Hinweis (ABNAHME_SCOUT_0003, Fall FR ohne Treffer)
+export function funnelText(f: ZoeFunnel): string {
+  return (
+    `Zählerfolge ${f.market}: ${f.rows} Raumzeilen` +
+    (f.previousDay ? ` (davon ${f.previousDay} vom Vortag ausgeblendet)` : "") +
+    ` → ${f.ids} Creator → −${f.team} eigene → −${f.notMaster} nicht Masterliste → ${f.master} Master-Kandidaten` +
+    ` → ${f.liveFresh} frisch LIVE → ${f.freeFresh} frisch als frei geprüft` +
+    ` → −${f.reserved} reserviert, −${f.globalOff} global aus, −${f.hiddenMine} für mich ausgeblendet → ${f.visible} sichtbar.` +
+    // ZOE 1.6: Restfunktionen des alten LIVE-Rasters
+    ` Identität offen (ohne stabile ID, nie entscheidbar): ${f.noId} Raumzeilen.` +
+    (f.coverage ? " " + coverageText(f.coverage, f.coverageNow ?? Date.now()) : "") +
+    (f.alertsArmed === undefined
+      ? ""
+      : f.alertsArmed === null
+        ? " Alarme: Stand unbekannt."
+        : f.alertsArmed
+          ? ` Alarme: aktiv · ${f.alertsOpen ?? "?"} offen.`
+          : " Alarme: aus (nicht aktiviert).")
+  );
+}
+
+// Leeres Scouting: "Keine geprüften freien Lives" nur bei aktueller Quelle und
+// wenn kein frisch LIVE-Profil mehr auf eine Pruefung wartet. Sonst der Grund.
+export function scoutEmptyText(
+  f: Pick<ZoeFunnel, "liveFresh" | "master">,
+  feed: { ok: boolean; label: string },
+  unchecked: number,
+): string {
+  if (!feed.ok) return `${feed.label}. Ohne aktuelle Quelle wird nichts als frei gemeldet, das ist kein Nullwert.`;
+  if (unchecked > 0) {
+    return `${unchecked} LIVE aus der Masterliste ohne frische Einladbarkeitsprüfung. Sie erscheinen erst nach einer positiven Prüfung.`;
+  }
+  if (f.liveFresh === 0) {
+    return `Keine geprüften freien Lives. Quelle aktuell, ${f.master} Master-Kandidaten heute, keiner gerade LIVE. Der Feed ist eine Stichprobe, keine vollständige Abdeckung.`;
+  }
+  return `Keine geprüften freien Lives. Alle ${f.liveFresh} LIVE-Profile sind geprüft und reserviert, ausgeblendet, global aus oder nicht frei.`;
+}
+
+export function funnelFor(input: CandInput, list: ZoeProfile[], market: ZoeMarket): ZoeFunnel {
+  const all = input.rooms.filter((r) => r.market === market);
+  const dayStart = berlinDayStart(input.now);
+  const rows = all.filter((r) => r.at >= dayStart);
+  const teamIds = new Set(input.rooms.filter((r) => r.isTeam && r.id).map((r) => r.id as string));
+  const latest = new Map<string, CandRoom>();
+  for (const r of rows) {
+    if (!hasStableId(r.id)) continue;
+    const prev = latest.get(r.id);
+    if (!prev || prev.at < r.at || (prev.at === r.at && prev.room < r.room)) latest.set(r.id, r);
+  }
+  const ids = [...latest.keys()];
+  const team = ids.filter((id) => teamIds.has(id));
+  const rest = ids.filter((id) => !teamIds.has(id));
+  const master = rest.filter((id) => latest.get(id)!.inMaster);
+  const masterSet = new Set(master);
+  const byId = new Map(list.filter((p) => p.market === market && !p.own).map((p) => [p.id, p]));
+  const dec = new Map(input.decisions.map((d) => [d.id, d]));
+  const hidden = input.hidden ?? new Set<string>();
+  const of = (pred: (id: string) => boolean) => master.filter(pred).length;
+  // Codex P2: "frisch frei" direkt aus den Pruefungen (raumbezogen, positiv,
+  // frisch, nach Sitzungsbeginn), NICHT aus freeIds: select() filtert dort
+  // Reservierte und global Ausgeschlossene schon heraus.
+  // 1.5: Pruefungen einmal je Markt indizieren (bei Zeitgleichheit zaehlt der erste)
+  const checkById = new Map<string, CandCheck>();
+  for (const x of input.checks) {
+    if (x.market !== market) continue;
+    const prev = checkById.get(x.id);
+    if (!prev || x.at > prev.at) checkById.set(x.id, x);
+  }
+  const freshFree = (id: string) => {
+    const r = latest.get(id)!;
+    const c = checkById.get(id);
+    return (
+      byId.get(id)?.live === true &&
+      !!c &&
+      c.eligible === true &&
+      c.room === r.room &&
+      c.at >= r.start &&
+      c.at <= input.now &&
+      input.now - c.at <= input.checkTTL
+    );
+  };
+  return {
+    market,
+    rows: all.length,
+    previousDay: all.length - rows.length,
+    rooms: new Set(rows.map((r) => r.room)).size,
+    noId: rows.filter((r) => !hasStableId(r.id)).length,
+    ids: ids.length,
+    team: team.length,
+    notMaster: rest.length - master.length,
+    master: master.length,
+    liveFresh: of((id) => byId.get(id)?.live === true),
+    freeFresh: of(freshFree),
+    reserved: of((id) => dec.get(id)?.state === "green"),
+    globalOff: of((id) => dec.get(id)?.state === "red"),
+    hiddenMine: of((id) => hidden.has(id)),
+    visible: list.filter((p) => p.market === market && inView(p, "live") && masterSet.has(p.id)).length,
+  };
+}
+
+// ── IDs ────────────────────────────────────────────────────────────────────
+
+// Gleiche Regel wie live_decisions.creator_id (Migration 0068).
+export const SEC_UID_RE = /^[A-Za-z0-9_.-]{1,128}$/;
+
+// Gleiche Regel wie tiktokLiveUrl (lib/live/view.ts) bzw. scoutLiveUrl aus Paket 1.7:
+// 2-24 Zeichen a-z 0-9 . _, nicht mit Punkt beginnend oder endend
+export function liveHandleOk(h: unknown): boolean {
+  if (typeof h !== "string") return false;
+  const x = h.trim().replace(/^@/, "").toLowerCase();
+  return /^[a-z0-9._]{2,24}$/.test(x) && !x.startsWith(".") && !x.endsWith(".");
+}
+
+export function hasStableId(id: unknown): id is string {
+  return typeof id === "string" && SEC_UID_RE.test(id);
+}
+
+// ── Sichten und Zaehler ─────────────────────────────────────────────────────
+
+export function inView(p: ZoeProfile, view: ZoeView): boolean {
+  switch (view) {
+    case "live":
+      return (
+        !p.own &&
+        p.live === true &&
+        p.eligible === "free" &&
+        p.status === "active" &&
+        p.hidden !== true &&
+        hasStableId(p.id)
+      );
+    case "master":
+      return !p.own && p.status !== "off" && p.hidden !== true && hasStableId(p.id);
+    case "mine":
+      return !p.own && p.status === "mine" && hasStableId(p.id);
+    case "hidden":
+      return !p.own && p.hidden === true && hasStableId(p.id);
+    case "off":
+      return !p.own && p.status === "off" && hasStableId(p.id);
+    case "today":
+      return p.own && p.live === true;
+    case "own":
+    case "push":
+      return p.own;
+  }
+}
+
+export function countsFor(list: ZoeProfile[], market: ZoeMarket, ownLive?: number | null): ZoeCounts {
+  const m = list.filter((p) => p.market === market);
+  const live = m.filter((p) => inView(p, "live"));
+  return {
+    master: m.filter((p) => inView(p, "master")).length,
+    off: m.filter((p) => inView(p, "off")).length,
+    hidden: m.filter((p) => inView(p, "hidden")).length,
+    mine: m.filter((p) => inView(p, "mine")).length,
+    // Backstage-Zaehler hat Vorrang (die Liste kann gekuerzt sein, DE zeigt oft nur 8)
+    own: ownLive !== undefined ? ownLive : m.filter((p) => inView(p, "today")).length,
+    live: live.length,
+    watch: live.filter((p) => !!p.watch).length,
+  };
+}
+
+export function normalizeSearch(s: unknown): string {
+  if (typeof s !== "string") return "";
+  return s.trim().replace(/^@+/, "").toLowerCase().slice(0, 64);
+}
+
+// Absteigend nach Kennzahl; echte 0 vor fehlendem Wert; laufende vor nicht
+// laufenden; bei Gleichstand ID aufsteigend (stabile Reihenfolge ueber Seiten).
+export function compareProfiles(order: ZoeOrder): (a: ZoeProfile, b: ZoeProfile) => number {
+  const byId = (a: ZoeProfile, b: ZoeProfile) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+  if (order === "name") {
+    return (a, b) => (a.handle < b.handle ? -1 : a.handle > b.handle ? 1 : byId(a, b));
+  }
+  const key = order === "eyes" ? "eyes" : order === "minutes" ? "minutes" : "diamonds";
+  return (a, b) => {
+    const la = a.live === true ? 1 : 0;
+    const lb = b.live === true ? 1 : 0;
+    if (la !== lb) return lb - la;
+    const x = a[key];
+    const y = b[key];
+    if (x === null && y !== null) return 1;
+    if (y === null && x !== null) return -1;
+    if (x !== null && y !== null && x !== y) return y - x;
+    return byId(a, b);
+  };
+}
+
+// Supporter-Filter. "gift" verlangt ein dem Creator zugeordnetes Geschenk
+// (Gast/unbekannt zaehlt nie), "visit" nur Anwesenheit. Beides getrennt.
+export function supportMatches(p: ZoeProfile, req: ZoeRequest): boolean {
+  const mode: ZoeSupportFilter = req.only ? "gift" : req.support ?? "all";
+  if (mode === "all") return true;
+  const s = p.supporter;
+  // Mit Block entscheidet der Block (auch nach Ende des Lives, watch ist dann leer).
+  // Ohne Block nur der Kachel-Hinweis, der serverseitig nur aus zugeordneten Geschenken entsteht.
+  if (mode === "gift") return s ? s.state === "ok" && s.giftTotal > 0 : !!p.watch;
+  return !!s && s.state === "ok" && s.visitTotal > 0;
+}
+
+export interface PageResult {
+  total: number;
+  items: ZoeProfile[];
+  offset: number;
+}
+
+export function queryProfiles(all: ZoeProfile[], req: ZoeRequest): PageResult {
+  const q = normalizeSearch(req.search);
+  const hits = all
+    .filter((p) => p.market === req.market && inView(p, req.view))
+    .filter((p) => supportMatches(p, req) && (!q || p.handle.toLowerCase().includes(q)))
+    .sort(compareProfiles(req.order));
+  // Alle aktuell eigenen Lives aus einem Stand. Keine zweite Abfrage mit
+  // wechselnder Reihenfolge. Masterliste und Scouting bleiben seitenweise.
+  if (req.view === "today" || req.view === "push") return { total: hits.length, items: hits, offset: 0 };
+  const limit = Math.min(Math.max(1, Math.floor(req.limit) || PAGE_SIZE), MAX_PAGE_SIZE);
+  let offset = Math.max(0, Math.floor(req.offset) || 0);
+  if (offset >= hits.length) offset = 0;
+  return { total: hits.length, items: hits.slice(offset, offset + limit), offset };
+}
+
+// ── Kandidaten aus den LIVE-Tabellen (0068) ────────────────────────────────
+
+export interface CandRoom {
+  id: string | null; // sec_uid oder null (Identitaet offen)
+  market: ZoeMarket;
+  room: string;
+  handle: string;
+  status: "live" | "ended" | "unknown" | "error";
+  at: number; // status_at
+  start: number; // started_at oder erste Sichtung
+  startKnown: boolean;
+  inMaster: boolean;
+  isTeam: boolean;
+  diamonds: number | null;
+  viewersNow: number | null;
+  viewersTotal: number | null;
+  likes: number | null;
+  // Meine Creator 1.4: Diamanten nur ab Beobachtungsbeginn (Raumverbindung kam spaeter)
+  diamondsPartial?: boolean;
+}
+
+export interface CandCheck {
+  id: string;
+  market: ZoeMarket;
+  room: string | null;
+  eligible: boolean | null;
+  at: number;
+}
+
+export interface CandDecision {
+  id: string;
+  handle: string;
+  market: ZoeMarket;
+  state: "green" | "red" | "withdrawn";
+  version: number;
+  // ZOE 1.1: Besitzer der Entscheidung (live_decisions.decided_by), null = unbekannt
+  by?: string | null;
+}
+
+export interface CandOwn {
+  handle: string;
+  market: ZoeMarket;
+  // im neuesten Backstage-Stand gelistet?
+  listed: boolean;
+  diamonds: number | null;
+  roomId?: string | null; // aus der vollstaendigen Backstage-Liste, falls geliefert (Text)
+}
+
+// TikTok-Raum-IDs bleiben Text (bis 20 Stellen, groesser als Number.MAX_SAFE_INTEGER)
+export const ROOM_ID_RE = /^[1-9][0-9]{0,19}$/;
+export function roomIdText(v: unknown): string | null {
+  return typeof v === "string" && ROOM_ID_RE.test(v) ? v : null;
+}
+
+// Werte und Gruende fuer einen eigenen Creator. room = laufender Team-Raum aus
+// live_rooms (Feed oder Raumverbindung), falls vorhanden.
+export function ownMetrics(
+  o: CandOwn,
+  live: boolean | null,
+  room: CandRoom | undefined,
+  now: number,
+): Pick<ZoeProfile, "diamonds" | "eyes" | "minutes" | "views" | "likes" | "notes" | "backstageRoomId"> {
+  const notes: ZoeNotes = {};
+  // Codex P2: liefert Backstage eine Raum-ID, gilt nur ein Feed-Raum mit GENAU dieser ID.
+  // Sonst keine Kennzahlen aus einem anderen LIVE mischen.
+  const bsRoom = roomIdText(o.roomId);
+  const other = !!(bsRoom && room && room.room !== bsRoom);
+  if (other) room = undefined;
+  if (live !== true) {
+    if (live === null) {
+      const why = "LIVE-Stand unklar (Backstage veraltet oder nicht lesbar)";
+      notes.diamonds = notes.minutes = notes.eyes = notes.views = why;
+    }
+    return { diamonds: null, eyes: null, minutes: null, views: null, likes: null, notes, backstageRoomId: undefined };
+  }
+  let diamonds: number | null = o.diamonds;
+  if (diamonds === null) {
+    if (room && room.diamonds !== null) {
+      diamonds = room.diamonds;
+      notes.diamonds = room.diamondsPartial
+        ? "aus der Raumverbindung, erst ab Beobachtungsbeginn"
+        : "aus der Raumverbindung";
+    } else notes.diamonds = room ? "Backstage und Raum ohne Diamantenwert" : other ? "Backstage ohne Wert, " + noRoomShort(other) : "Backstage ohne Wert, kein Raum verbunden";
+  }
+  const noRoom = other
+    ? "Feed zeigt einen anderen Raum als Backstage, Werte nicht übernommen"
+    : "kein Raum im Feed oder in der Raumverbindung";
+  let minutes: number | null = null;
+  if (!room) notes.minutes = noRoom;
+  else if (!room.startKnown) notes.minutes = "Startzeit unbekannt";
+  else minutes = Math.max(0, Math.floor((now - room.start) / 60_000));
+  const eyes = room ? room.viewersNow : null;
+  if (eyes === null) notes.eyes = room ? "Raum ohne Zuschauerzahl" : noRoom;
+  const views = room ? room.viewersTotal : null;
+  if (views === null) notes.views = room ? "Aufrufe nur mit Raumverbindung" : noRoom;
+  return {
+    diamonds,
+    eyes,
+    minutes,
+    views,
+    likes: room ? room.likes : null,
+    notes,
+    // ZOE 1.7: Feldname backstageRoomId (Text), nur eigene laufende Lives
+    backstageRoomId: bsRoom ?? (room ? roomIdText(room.room) : null) ?? undefined,
+  };
+}
+
+function noRoomShort(other: boolean): string {
+  return other ? "Feed-Raum passt nicht" : "kein Raum verbunden";
+}
+
+// Zustand der eigenen LIVE-Liste. 0 nur bei bestaetigt leerer Liste.
+// duplicates = doppelte Eintraege in der Quelle (Codex P2): nie "vollstaendig".
+export function ownListState(shown: number, total: number | null, stale: boolean, note: string, duplicates = 0): ZoeOwnList {
+  if (duplicates > 0 && !stale && total !== null) {
+    return { state: "unclear", shown, total: null, note: `${duplicates} doppelte Einträge in der Backstage-Liste: Stand widersprüchlich.` };
+  }
+  if (stale || total === null || !Number.isSafeInteger(total) || total < 0) {
+    return { state: "unclear", shown, total: null, note: note || "LIVE-Stand unklar, keine bestätigte Zahl." };
+  }
+  if (total === 0) {
+    return shown === 0
+      ? { state: "empty", shown: 0, total: 0, note: "Bestätigt: gerade niemand LIVE." }
+      : { state: "unclear", shown, total: null, note: "Zähler 0, aber Profile gelistet: Stand widersprüchlich." };
+  }
+  if (shown < total) {
+    return { state: "incomplete", shown, total, note: `Liste unvollständig: ${shown} von ${total} LIVEs geladen.` };
+  }
+  if (shown > total) {
+    return { state: "unclear", shown, total: null, note: `Mehr Profile gelistet (${shown}) als gemeldet (${total}): Stand widersprüchlich.` };
+  }
+  return { state: "complete", shown, total, note: `Vollständig: ${total} von ${total} LIVEs.` };
+}
+
+export interface CandInput {
+  now: number;
+  rooms: CandRoom[];
+  checks: CandCheck[];
+  // Ergebnis von select() (lib/live/selection.ts): frisch als einladbar geprueft
+  freeIds: Record<ZoeMarket, Set<string>>;
+  decisions: CandDecision[];
+  watch: Map<string, string>; // sec_uid -> Anzeige des markierten Supporters
+  // Supporter 1.4: Block je sec_uid (nur zugeordnete Geschenke, Anwesenheit getrennt)
+  support?: Map<string, ZoeSupport>;
+  own: CandOwn[];
+  ownStale: Record<ZoeMarket, boolean>; // Backstage-Stand veraltet
+  roomTTL: number; // Anzeige-Frist Raum (BOARD_ROOM_TTL_MS)
+  checkTTL: number; // Frist Einladbarkeitspruefung (CHECK_TTL_MS)
+  // ZOE 1.1: angemeldeter Nutzer (auth.uid) und seine persoenlich ausgeblendeten IDs
+  viewer?: string | null;
+  hidden?: Set<string>;
+  // Anzeige fuer ausgeblendete Profile ohne aktuellen Raum (Handle/Markt aus live_personal_hides)
+  hiddenInfo?: Map<string, { handle: string; market: ZoeMarket }>;
+}
+
+// ZOE 1.1: Gruen gehoert dem, der es gesetzt hat. Ist ein Betrachter bekannt,
+// sieht nur der Besitzer "mine", alle anderen "taken" (reserviert). Ohne
+// bekannten Besitzer gilt Gruen fuer andere ebenfalls als reserviert (fail-closed).
+export function statusFromDb(
+  state: string | null | undefined,
+  by?: string | null,
+  viewer?: string | null,
+): ZoeStatus {
+  if (state === "green") {
+    if (viewer === undefined) return "mine";
+    return viewer !== null && by === viewer ? "mine" : "taken";
+  }
+  return state === "red" ? "off" : "active";
+}
+
+function liveState(r: CandRoom, now: number, ttl: number): boolean | null {
+  const fresh = r.at <= now && now - r.at <= ttl;
+  if (r.status === "unknown" || r.status === "error") return null;
+  if (r.status === "ended") return false;
+  // "live", aber alte Meldung: unklar, nicht offline
+  return fresh ? true : null;
+}
+
+// Kurzform des neuesten zugeordneten Geschenks fuer die Profilzeile
+export function giftOf(s: ZoeSupport | null | undefined): ZoeProfile["gift"] {
+  const g = s && s.state === "ok" ? s.gifts[0] : undefined;
+  if (!g) return null;
+  return { name: g.gift ?? "Geschenk (Name fehlt)", amount: g.count, unit: "×" };
+}
+
+export function buildCandidates(input: CandInput): ZoeProfile[] {
+  const { now } = input;
+  // ZOE 1.1: undefined = altes Verhalten (Tests/Aufrufer ohne Sitzung)
+  const viewer = input.viewer;
+  const hidden = input.hidden ?? new Set<string>();
+  const out: ZoeProfile[] = [];
+  const decisionById = new Map(input.decisions.map((d) => [d.id, d]));
+  const teamIds = new Set(input.rooms.filter((r) => r.isTeam && r.id).map((r) => r.id as string));
+
+  // ZOE 1.4: Raeume vom Vortag ohne neue Meldung nicht anzeigen (Teamerkennung oben nutzt alle Zeilen)
+  const dayStart = berlinDayStart(now);
+  for (const market of ZOE_MARKETS) {
+    // Ein Durchlauf je Markt. Bei gleicher Zeit zählt wie bisher der erste Treffer.
+    const checkById = new Map<string, CandCheck>();
+    for (const check of input.checks) {
+      if (check.market !== market) continue;
+      const prev = checkById.get(check.id);
+      if (!prev || check.at > prev.at) checkById.set(check.id, check);
+    }
+    const teamLive = new Map<string, CandRoom>();
+    // neueste Raumzeile je sec_uid in diesem Markt
+    const latest = new Map<string, CandRoom>();
+    for (const r of input.rooms) {
+      if (r.market !== market) continue;
+      if (r.isTeam && !teamLive.has(r.handle) && liveState(r, now, input.roomTTL) === true)
+        teamLive.set(r.handle, r);
+      // ZOE 1.4 (03): Raeume vom Vortag ohne neue Meldung nicht als Kandidat
+      if (!hasStableId(r.id) || r.at < dayStart) continue;
+      const prev = latest.get(r.id);
+      if (!prev || prev.at < r.at || (prev.at === r.at && prev.room < r.room)) latest.set(r.id, r);
+    }
+    const seen = new Set<string>();
+    for (const [id, r] of latest) {
+      const decision = decisionById.get(id);
+      // eigene Creator nie im Scouting, in keinem Markt
+      if (teamIds.has(id)) continue;
+      if (!r.inMaster && !decision) continue;
+      seen.add(id);
+      const live = liveState(r, now, input.roomTTL);
+      let eligible: ZoeEligible = "unknown";
+      // Paket 1.7 (Abgleich): ohne gueltigen TikTok-Handle (Regel scoutLiveUrl) keine Karte
+      if (live === true && input.freeIds[market].has(id) && liveHandleOk(r.handle)) eligible = "free";
+      else {
+        const c = checkById.get(id);
+        if (
+          c &&
+          c.eligible === false &&
+          c.room === r.room &&
+          c.at >= r.start &&
+          c.at <= now &&
+          now - c.at <= input.checkTTL
+        ) eligible = "bound";
+      }
+      out.push({
+        id,
+        version: decision?.version ?? 0,
+        handle: r.handle,
+        session: r.start,
+        market,
+        own: false,
+        live,
+        status: statusFromDb(decision?.state, decision?.by ?? null, viewer),
+        hidden: hidden.has(id),
+        eligible,
+        diamonds: live === true ? r.diamonds : null,
+        eyes: live === true ? r.viewersNow : null,
+        minutes: live === true && r.startKnown ? Math.max(0, Math.floor((now - r.start) / 60_000)) : null,
+        days: null,
+        sessions: null,
+        likes: live === true ? r.likes : null,
+        views: live === true ? r.viewersTotal : null,
+        watch: live === true ? input.watch.get(id) ?? null : null,
+        gift: giftOf(input.support?.get(id)),
+        supporter: input.support?.get(id) ?? null,
+        history: [],
+      });
+    }
+    // Entscheidungen ohne aktuellen Raum (z. B. Rot vor Tagen) bleiben sichtbar
+    for (const d of input.decisions) {
+      if (d.market !== market || seen.has(d.id) || !hasStableId(d.id) || teamIds.has(d.id)) continue;
+      if (d.state === "withdrawn") continue;
+      seen.add(d.id);
+      out.push({
+        id: d.id,
+        version: d.version,
+        handle: d.handle,
+        market,
+        own: false,
+        live: null,
+        status: statusFromDb(d.state, d.by ?? null, viewer),
+        hidden: hidden.has(d.id),
+        eligible: "unknown",
+        diamonds: null,
+        eyes: null,
+        minutes: null,
+        days: null,
+        sessions: null,
+        likes: null,
+        views: null,
+        watch: null,
+        gift: null,
+        history: [],
+      });
+    }
+    // ZOE 1.1: persoenlich ausgeblendete Profile ohne aktuellen Raum, damit
+    // "Fuer mich ausgeblendet" einen dauerhaften Rueckweg hat (Codex-Gate P2)
+    for (const [id, info] of input.hiddenInfo ?? new Map<string, { handle: string; market: ZoeMarket }>()) {
+      if (info.market !== market || seen.has(id) || !hasStableId(id) || teamIds.has(id) || !hidden.has(id)) continue;
+      seen.add(id);
+      out.push({
+        id,
+        version: 0,
+        handle: info.handle,
+        market,
+        own: false,
+        live: null,
+        status: "active",
+        hidden: true,
+        eligible: "unknown",
+        diamonds: null,
+        eyes: null,
+        minutes: null,
+        days: null,
+        sessions: null,
+        likes: null,
+        views: null,
+        watch: null,
+        gift: null,
+        history: [],
+      });
+    }
+    // Eigene Creator laut Backstage (ohne sec_uid, nur Anzeige)
+    const ownSeen = new Set<string>();
+    for (const o of input.own) {
+      if (o.market !== market || !o.handle || ownSeen.has(o.handle)) continue;
+      ownSeen.add(o.handle);
+      const room = teamLive.get(o.handle);
+      const live = o.listed ? (input.ownStale[market] ? null : true) : false;
+      out.push({
+        id: `bs:${market}:${o.handle}`,
+        session: room?.start,
+        version: 0,
+        handle: o.handle,
+        market,
+        own: true,
+        live,
+        status: "active",
+        eligible: "own",
+        // Meine Creator 1.4: Werte mit Grund, Raum-ID als Text
+        ...ownMetrics(o, live, room, now),
+        days: null,
+        sessions: null,
+        // eigene Creator: Ereignisse nur ueber die stabile ID des laufenden Raums
+        watch: room && hasStableId(room.id) ? input.watch.get(room.id) ?? null : null,
+        gift: room && hasStableId(room.id) ? giftOf(input.support?.get(room.id)) : null,
+        supporter: room && hasStableId(room.id) ? input.support?.get(room.id) ?? null : null,
+        history: [],
+      });
+    }
+  }
+  return out;
+}
+
+// ── Entscheidungen: ZOE-UI → live_decide ───────────────────────────────────
+
+// ZOE 1.1: "hide"/"unhide" = persoenliches Ausblenden (nur dieser Nutzer,
+// Tabelle live_personal_hides aus dem Migrationsentwurf 0071). "red" (globaler
+// Ausschluss) erzeugt die Oberflaeche nicht mehr; vorhandene globale
+// Ausschluesse lassen sich nur ueber "Global aktivieren" (undo) aufheben.
+export type DecideAction = "green" | "red" | "undo" | "hide" | "unhide";
+export type PlanReason =
+  | "bad_request"
+  | "no_stable_id"
+  | "version_conflict"
+  | "nothing_to_do"
+  | "undo_first"
+  | "not_owner"
+  | "taken";
+
+export type DecisionPlan =
+  | { ok: true; action: DecideAction; expectedVersion: number; previous: ZoeStatus }
+  | { ok: false; reason: PlanReason };
+
+// Ziel aus der Oberflaeche: "mine" = Gruen (Zu mir), "off" = Rot (Fuer mich
+// ausblenden), "active" = Rueckgaengig / Freigeben / Global aktivieren.
+// current = aktuelle Zeile aus live_decisions (null = keine Entscheidung),
+// by = deren Besitzer. ctx.viewer = angemeldeter Nutzer (aus der Sitzung, nie
+// aus dem Browser), ctx.hidden = fuer ihn persoenlich ausgeblendet.
+// version = Version, die das Geraet gesehen hat. Die Datenbank (live_decide)
+// prueft dieselbe Version unter Sperre noch einmal.
+export function planDecision(
+  id: unknown,
+  current: { state: string; version: number; by?: string | null } | null,
+  target: unknown,
+  version: unknown,
+  ctx: { viewer?: string | null; hidden?: boolean } = {},
+): DecisionPlan {
+  if (!hasStableId(id)) return { ok: false, reason: "no_stable_id" };
+  if (target !== "active" && target !== "off" && target !== "mine") return { ok: false, reason: "bad_request" };
+  if (typeof version !== "number" || !Number.isSafeInteger(version) || version < 0) {
+    return { ok: false, reason: "bad_request" };
+  }
+  const curVersion = current ? current.version : 0;
+  const viewer = ctx.viewer === undefined ? undefined : ctx.viewer;
+  const shown = statusFromDb(current?.state, current?.by ?? null, viewer);
+  const hidden = ctx.hidden === true;
+
+  // Persoenliche Aktionen haengen NICHT an der globalen Entscheidungsversion
+  // (Codex-Gate P2): eine fremde Reservierung dazwischen blockiert sie nicht.
+  if (target === "off") {
+    if (hidden) return { ok: false, reason: "nothing_to_do" };
+    if (shown === "mine") return { ok: false, reason: "undo_first" };
+    return { ok: true, action: "hide", expectedVersion: curVersion, previous: "active" };
+  }
+  if (target === "active" && hidden) {
+    // Rueckgaengig nach "Ausblenden" bzw. "Wieder einblenden"
+    return { ok: true, action: "unhide", expectedVersion: curVersion, previous: "off" };
+  }
+  if (curVersion !== version) return { ok: false, reason: "version_conflict" };
+  if (target === "active") {
+    if (shown === "active") return { ok: false, reason: "nothing_to_do" };
+    // fremde Reservierung gibt nur der Besitzer zurueck
+    if (shown === "taken") return { ok: false, reason: "not_owner" };
+    return { ok: true, action: "undo", expectedVersion: version, previous: shown };
+  }
+  // target === "mine"
+  if (shown === "mine") return { ok: false, reason: "nothing_to_do" };
+  if (shown === "taken") return { ok: false, reason: "taken" };
+  if (shown !== "active") return { ok: false, reason: "undo_first" };
+  return { ok: true, action: "green", expectedVersion: version, previous: "active" };
+}
+
+export const DECIDE_MESSAGES: Record<string, string> = {
+  bad_request: "Ungültige Anfrage.",
+  no_stable_id: "Ohne stabile ID (sec_uid) wird nichts zugeordnet oder ausgeschlossen. Erst prüfen.",
+  version_conflict: "Der Stand hat sich inzwischen geändert (anderes Gerät?). Ansicht wird neu geladen.",
+  nothing_to_do: "Schon in diesem Zustand.",
+  undo_first: "Erst die bestehende Entscheidung zurücknehmen, dann neu entscheiden.",
+  already_decided: "Schon entschieden (anderes Gerät oder Doppelklick). Ansicht wird neu geladen.",
+  nothing_to_undo: "Nichts rückgängig zu machen.",
+  room_unknown: "Kein Raum mit dieser ID im Datenstand.",
+  not_candidate: "Kein Scouting-Kandidat mehr (nicht in der Masterliste oder eigener Creator).",
+  check_not_requested: "Es liegt keine Prüf-Anforderung vor.",
+  live_not_fresh: "Kein frischer LIVE-Status nach der Prüf-Anforderung.",
+  check_not_fresh: "Keine frische, positive Einladbarkeitsprüfung nach der Prüf-Anforderung.",
+  not_owner: "Diese Reservierung gehört jemand anderem. Nur der Besitzer kann sie zurückgeben.",
+  taken: "Schon von jemand anderem reserviert. Ansicht wird neu geladen.",
+  // ZOE 1.4 / Entwurf 0071 v1.1 (live_admin_global)
+  admin_action_required: "Globales Aussortieren und Aktivieren ist eine eigene Admin-Aktion mit Bestätigung.",
+  confirm_required: "Ohne Bestätigung wird nichts global geändert.",
+  reason_required: "Bitte eine Begründung mit 3 bis 200 Zeichen eingeben.",
+  reserved: "Reserviert. Eine Reservierung wird nie global überschrieben.",
+  hide_missing:
+    "Persönliches Ausblenden ist noch nicht eingerichtet (Migration 0071 offen). Es wurde nichts global deaktiviert.",
+};
+
+export type DecideOutcome =
+  | { ok: true; revision: number; previous: ZoeStatus }
+  | { ok: false; message: string };
+
+// Antwort von live_decide in das ZOE-Format uebersetzen.
+export function mapDecideResult(
+  out: { ok?: unknown; reason?: unknown; version?: unknown } | null | undefined,
+  previous: ZoeStatus,
+): DecideOutcome {
+  if (!out || out.ok !== true) {
+    const reason = typeof out?.reason === "string" ? out.reason : "";
+    return { ok: false, message: DECIDE_MESSAGES[reason] ?? "Abgelehnt." };
+  }
+  if (typeof out.version !== "number" || !Number.isSafeInteger(out.version)) {
+    return { ok: false, message: "Antwort ohne Version. Bitte Status prüfen." };
+  }
+  return { ok: true, revision: out.version, previous };
+}
+
+// ── Push-Entwurf (nur Browser-Speicher, kein Versand) ─────────────────────
+
+const WEEKDAY_INDEX: Record<string, number> = { Sun: 0, Mon: 1, Tue: 2, Wed: 3, Thu: 4, Fri: 5, Sat: 6 };
+
+// Planwoche = Mittwoch, ab dem Mi–So geplant wird. Samstag bis Dienstag:
+// der kommende Mittwoch. Mittwoch bis Freitag: Mittwoch der Folgewoche
+// (die laufende Woche ist schon verplant). Kalendertag in Europe/Berlin.
+export function planWeek(nowMs: number): string {
+  const parts = new Intl.DateTimeFormat("en-US", {
+    timeZone: "Europe/Berlin",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    weekday: "short",
+  }).formatToParts(new Date(nowMs));
+  const get = (t: string) => parts.find((p) => p.type === t)?.value ?? "";
+  const dow = WEEKDAY_INDEX[get("weekday")] ?? 0;
+  const delta = (3 - dow + 7) % 7 || 7;
+  const base = Date.UTC(Number(get("year")), Number(get("month")) - 1, Number(get("day")));
+  return new Date(base + delta * 86_400_000).toISOString().slice(0, 10);
+}
+
+export function slotKey(week: string, id: string): string {
+  return `zoe.push.v1.${week}.${id}`;
+}
+
+const SLOT_RE = /^(Mi|Do|Fr|Sa|So) ([01][0-9]|2[0-3]):[0-5][0-9]$/;
+
+export function cleanSlots(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return [];
+  const out: string[] = [];
+  for (const s of raw) {
+    if (typeof s === "string" && SLOT_RE.test(s) && !out.some((o) => o.slice(0, 2) === s.slice(0, 2))) out.push(s);
+  }
+  return out.slice(0, 5);
+}

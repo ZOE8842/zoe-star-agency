@@ -1,0 +1,226 @@
+// Tests Supporter 1.4 (lib/supporter/events.ts, Filter in lib/zoe-ui/model.ts,
+// Anzeige vendor/zoe-ui/src/supporter.js). Nur Testdaten, kein Netz, keine Datenbank.
+// Aufruf aus dem Projektstamm:
+//   node --test tests/supporter.test.cjs
+
+const { readFileSync } = require("node:fs");
+const { stripTypeScriptTypes } = require("node:module");
+const { test } = require("node:test");
+const assert = require("node:assert/strict");
+
+// TypeScript ohne Build laden (Muster wie tests/zoe-ui-adapter.test.cjs)
+function load(file, names) {
+  const code = stripTypeScriptTypes(readFileSync(file, "utf8"))
+    .replace(/^import .*$/gm, "")
+    .replace(/^export \{[^}]*\};?$/gm, "")
+    .replace(/^export /gm, "");
+  return new Function(code + "\nreturn {" + names.join(",") + "};")();
+}
+const S = load("lib/supporter/events.ts", [
+  "attributeEvents", "supportFor", "missingSupport", "tileHint", "markingsFor", "supporterLabel",
+  "isStableCreatorId", "CATALOG_UNIT", "SUPPORT_SOURCE_LIVE", "SUPPORT_SOURCE_LATE",
+]);
+const M = load("lib/zoe-ui/model.ts", ["supportMatches", "queryProfiles", "buildCandidates", "giftOf"]);
+
+// Anzeige: supporter.js mit denselben Helfern wie im Bundle (ui.js)
+const helpers = `
+const fmt=n=>n==null?'–':Number(n).toLocaleString('de-DE');
+const esc=x=>String(x??'').replace(/[<>"'&]/g,k=>({'<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;','&':'&amp;'}[k]));
+const ic=()=>'';const btn=(a,h,c='')=>'<button data-a="'+a+'" class="'+c+'">'+h+'</button>';`;
+const UI = new Function(helpers + readFileSync("vendor/zoe-ui/src/supporter.js", "utf8") + "\nreturn {supportBlock, supportSheet};")();
+
+// ── Testdaten (Pseudonyme, keine echten Konten) ───────────────────────────
+const now = Date.parse("2026-12-20T20:00:00Z");
+const iso = (min) => new Date(now - min * 60_000).toISOString();
+const HOST_A = "MS4wLjABAAAA_testHostA_000000000001";
+const HOST_B = "MS4wLjABAAAA_testHostB_000000000002";
+const rooms = [
+  { market: "DE", room: "7001", creatorId: HOST_A, handle: "test_host_a", start: now - 120 * 60_000 },
+  { market: "DE", room: "7002", creatorId: HOST_B, handle: "test_host_b", start: now - 60 * 60_000 },
+  { market: "DE", room: "7003", creatorId: null, handle: "test_offen", start: now - 60 * 60_000 },
+];
+function ev(id, extra = {}) {
+  return {
+    market: "DE", room_id: "7001", event_id: "g:7001:" + id + ":m_s1", kind: "gift", occurred_at: iso(10),
+    recipient_role: "host", gift_name: "Rose", gift_count: 5, diamonds: 5, final: true, realtime: true,
+    supporter_ref: "m:s1", supporter_marked: true, ...extra,
+  };
+}
+const rows = [
+  ev("1"), // zugeordnet an A
+  ev("1"), // Doppelmeldung, zaehlt einmal
+  ev("2", { recipient_role: "guest", gift_name: "Lion", diamonds: 29999 }), // Gast ohne ID
+  ev("3", { recipient_role: "unknown" }), // Empfaenger leer
+  ev("4", { final: false }), // Serie offen
+  ev("5", { occurred_at: iso(200) }), // vor Raumstart
+  ev("6", { occurred_at: new Date(now + 10 * 60_000).toISOString() }), // Zukunft
+  ev("7", { room_id: "7003", event_id: "g:7003:7:m_s1" }), // Host ohne stabile ID
+  ev("8", { realtime: false, diamonds: 100, gift_name: "GG", gift_count: 1, occurred_at: iso(5) }), // Nachlauf
+  ev("9", { supporter_ref: "h:abcdef0123456789", room_id: "7002", event_id: "g:7002:9:h_abc", occurred_at: iso(3), diamonds: null }),
+  ev("10", { kind: "visit", event_id: "v:7001:10:m_s2", supporter_ref: "m:s2", recipient_role: "unknown", gift_name: null, gift_count: null, diamonds: null }),
+  ev("11", { supporter_ref: "Klarname Mit Leerzeichen" }), // kaputte Referenz
+  ev("12", { kind: "agency_hint", event_id: "a:7001:12" }), // nie als Geschenk
+  ev("13", { supporter_marked: false }),
+  ev("14", { gift_count: 0 }),
+];
+
+test("nur Geschenke an den Host mit stabiler ID werden zugeordnet", () => {
+  const att = S.attributeEvents(rows, rooms, now);
+  assert.deepEqual(att.gifts.map((g) => g.eventId).sort(), ["g:7001:1:m_s1", "g:7001:8:m_s1", "g:7002:9:h_abc"]);
+  for (const g of att.gifts) assert.ok([HOST_A, HOST_B].includes(g.recipientId));
+  assert.equal(att.skipped.guest, 1);
+  assert.equal(att.skipped.unknown, 1);
+  assert.equal(att.skipped.host_without_id, 1);
+  assert.equal(att.skipped.open_series, 1);
+  assert.equal(att.skipped.before_start, 1);
+  assert.equal(att.skipped.future, 1);
+  assert.equal(att.skipped.duplicate, 1);
+  assert.equal(att.skipped.not_marked, 1);
+  assert.equal(att.skipped.invalid, 3); // kaputte Ref, agency_hint, Menge 0
+});
+
+test("gleiche Ereignis-ID mit abweichendem Inhalt: Ereignis faellt ganz weg", () => {
+  const att = S.attributeEvents([ev("50"), ev("50", { gift_count: 99 }), ev("51"), ev("51", { final: false, gift_count: 2 })], rooms, now);
+  assert.deepEqual(att.gifts.map((g) => g.eventId), ["g:7001:51:m_s1"]);
+  assert.equal(att.skipped.conflict, 1);
+});
+
+test("Anwesenheit getrennt vom Geschenk", () => {
+  const att = S.attributeEvents(rows, rooms, now);
+  assert.equal(att.visits.length, 1);
+  assert.equal(att.visits[0].hostId, HOST_A);
+  assert.ok(!att.gifts.some((g) => g.supporterRef === "m:s2"));
+});
+
+test("Wert nur bei live empfangenem Ereignis, als Katalogwert gekennzeichnet", () => {
+  const att = S.attributeEvents(rows, rooms, now);
+  const live = att.gifts.find((g) => g.eventId === "g:7001:1:m_s1");
+  const late = att.gifts.find((g) => g.eventId === "g:7001:8:m_s1");
+  assert.equal(live.catalogDiamonds, 5);
+  assert.equal(live.source, S.SUPPORT_SOURCE_LIVE);
+  assert.equal(late.catalogDiamonds, null);
+  assert.equal(late.source, S.SUPPORT_SOURCE_LATE);
+  const s = S.supportFor(HOST_A, "DE", att, ["7001"], now);
+  assert.equal(s.gifts[0].unit, S.CATALOG_UNIT);
+});
+
+test("Profilblock je Creator: wer, wem, Geschenk, Menge, Zeit, Quelle; Gast nur als Zahl", () => {
+  const att = S.attributeEvents(rows, rooms, now);
+  const s = S.supportFor(HOST_A, "DE", att, ["7001"], now);
+  assert.equal(s.giftTotal, 2);
+  assert.equal(s.supporters, 1);
+  assert.deepEqual(s.unassigned, { guest: 1, unknown: 1, hostWithoutId: 0 });
+  assert.equal(s.visitTotal, 1);
+  assert.equal(s.agency, null);
+  const g = s.gifts.find((x) => x.eventId === "g:7001:1:m_s1");
+  assert.deepEqual(
+    { supporter: g.supporter, recipient: g.recipient, gift: g.gift, count: g.count, at: g.at },
+    { supporter: "Markiert s1", recipient: "@test_host_a", gift: "Rose", count: 5, at: iso(10) },
+  );
+  // Raum ohne stabile ID: kein Creator bekommt das Geschenk
+  const b = S.supportFor(HOST_B, "DE", att, ["7002"], now);
+  assert.equal(b.giftTotal, 1);
+  assert.equal(b.gifts[0].supporter, "Markiert #abcdef");
+});
+
+test("Kachel-Hinweis nur bei zugeordnetem Geschenk", () => {
+  const att = S.attributeEvents(rows.filter((r) => r.recipient_role !== "host"), rooms, now);
+  const s = S.supportFor(HOST_A, "DE", att, ["7001"], now);
+  assert.equal(s.giftTotal, 0);
+  assert.equal(S.tileHint(s), null);
+  assert.equal(S.tileHint(S.missingSupport(now)), null);
+  const full = S.supportFor(HOST_A, "DE", S.attributeEvents(rows, rooms, now), ["7001"], now);
+  assert.equal(S.tileHint(full), "Markiert s1");
+});
+
+test("Markierungen ohne Klarnamen, Geschenk und Anwesenheit getrennt gezaehlt", () => {
+  const m = S.markingsFor(S.attributeEvents(rows, rooms, now), "DE");
+  assert.deepEqual(m.map((x) => [x.supporter, x.creatorsWithGift, x.gifts, x.visits]), [
+    ["Markiert s1", 1, 2, 0],
+    ["Markiert #abcdef", 1, 1, 0],
+    ["Markiert s2", 0, 0, 1],
+  ]);
+  assert.equal(S.markingsFor(S.attributeEvents(rows, rooms, now), "FR").length, 0);
+});
+
+test("Watchlist-Markierung wl:<id> wird angezeigt und zugeordnet", () => {
+  assert.equal(S.supporterLabel("wl:42"), "Watchlist #42");
+  const att = S.attributeEvents([ev("60", { supporter_ref: "wl:42", event_id: "g:7001:60:wl_42" })], rooms, now);
+  assert.equal(att.gifts.length, 1);
+  assert.equal(att.gifts[0].supporter, "Watchlist #42");
+});
+
+test("Platzhalter-IDs sind keine stabile Creator-ID", () => {
+  assert.equal(S.isStableCreatorId("open:DE:abc"), false);
+  assert.equal(S.isStableCreatorId("bs:DE:abc"), false);
+  assert.equal(S.isStableCreatorId(HOST_A), true);
+});
+
+// ── Filter im Modell ───────────────────────────────────────────────────────
+function prof(id, extra = {}) {
+  return {
+    id, version: 0, handle: "h_" + id, market: "DE", own: false, live: true, status: "active", eligible: "free",
+    diamonds: 1, eyes: 1, minutes: 1, days: null, sessions: null, likes: null, views: null, history: [], ...extra,
+  };
+}
+const req = (extra) => ({ market: "DE", view: "live", search: "", only: false, order: "diamonds", offset: 0, limit: 24, ...extra });
+
+test("Filter gift/visit/all und only", () => {
+  const att = S.attributeEvents(rows, rooms, now);
+  const sA = S.supportFor(HOST_A, "DE", att, ["7001"], now);
+  const visitOnly = { ...S.supportFor("X", "DE", att, [], now), visitTotal: 1, visits: [{ at: iso(1), supporter: "Markiert s2" }] };
+  const list = [prof("A", { watch: "Markiert s1", supporter: sA }), prof("B", { supporter: visitOnly }), prof("C")];
+  const ids = (r) => M.queryProfiles(list, r).items.map((p) => p.id).sort();
+  assert.deepEqual(ids(req({})), ["A", "B", "C"]);
+  assert.deepEqual(ids(req({ support: "gift" })), ["A"]);
+  assert.deepEqual(ids(req({ only: true })), ["A"]);
+  assert.deepEqual(ids(req({ support: "visit" })), ["A", "B"]);
+  // Quelle fehlt: kein Treffer im Geschenkfilter
+  assert.deepEqual(ids({ ...req({ support: "gift" }) }).length, 1);
+  assert.equal(M.supportMatches(prof("D", { watch: "x", supporter: S.missingSupport(now) }), req({ support: "gift" })), false);
+  // Codex P2: beendetes Live (watch leer) mit zugeordnetem Geschenk bleibt im Geschenkfilter
+  assert.equal(M.supportMatches(prof("E", { live: false, watch: null, supporter: sA }), req({ view: "master", support: "gift" })), true);
+});
+
+test("buildCandidates haengt Supporter-Block und Kurzform an", () => {
+  const att = S.attributeEvents(rows, rooms, now);
+  const sA = S.supportFor(HOST_A, "DE", att, ["7001"], now);
+  const out = M.buildCandidates({
+    now,
+    rooms: [{ id: HOST_A, market: "DE", room: "7001", handle: "test_host_a", status: "live", at: now - 1000,
+      start: now - 3600_000, startKnown: true, inMaster: true, isTeam: false, diamonds: 1, viewersNow: 1, viewersTotal: 1, likes: 1 }],
+    checks: [], freeIds: { DE: new Set([HOST_A]), FR: new Set() }, decisions: [],
+    watch: new Map([[HOST_A, "Markiert s1"]]), support: new Map([[HOST_A, sA]]),
+    own: [], ownStale: { DE: false, FR: false }, roomTTL: 7 * 60_000, checkTTL: 5 * 60_000,
+  });
+  assert.equal(out[0].supporter, sA);
+  assert.deepEqual(out[0].gift, { name: sA.gifts[0].gift, amount: sA.gifts[0].count, unit: "×" });
+});
+
+// ── Anzeige ────────────────────────────────────────────────────────────────
+test("Profilblock: Zuordnung sichtbar, Gast nicht dem Host zugerechnet, Daten fehlen bei Ausfall", () => {
+  const att = S.attributeEvents(rows, rooms, now);
+  const html = UI.supportBlock({ handle: "test_host_a", supporter: S.supportFor(HOST_A, "DE", att, ["7001"], now) }, "ok");
+  assert.match(html, /Markiert s1 → @test_host_a/);
+  assert.match(html, /Rose · 5× ·/);
+  assert.match(html, /5 Diamanten Katalogwert/);
+  assert.match(html, /kein belastbares Feld/);
+  assert.match(html, /1 an Gäste ohne ID/);
+  assert.match(html, /Nicht @test_host_a zugerechnet/);
+  assert.match(html, /Anwesenheit \(kein Geschenk\)/);
+  assert.match(html, /Wird nie aus Geschenken abgeleitet/);
+  assert.match(UI.supportBlock({ handle: "x", supporter: null }, "missing"), /Daten fehlen/);
+  // HTML wird escaped
+  const evil = S.supportFor(HOST_A, "DE", S.attributeEvents([ev("99", { gift_name: "<img src=x>" })], rooms, now), ["7001"], now);
+  assert.doesNotMatch(UI.supportBlock({ handle: "a", supporter: evil }, "ok"), /<img/);
+});
+
+test("Filterdialog: drei Filter, Markierungen, Hinweis auf fehlende Vollstaendigkeit", () => {
+  const html = UI.supportSheet({ markings: S.markingsFor(S.attributeEvents(rows, rooms, now), "DE"), supportState: "ok" }, "gift");
+  assert.match(html, /data-a="sup-all"/);
+  assert.match(html, /data-a="sup-gift" class="supopt on"/);
+  assert.match(html, /data-a="sup-visit"/);
+  assert.match(html, /Markiert s2.*0 Ereignisse · 1× anwesend/s);
+  assert.match(html, /keine Vollständigkeit für fremde Räume/);
+  assert.match(UI.supportSheet({ markings: [], supportState: "ok" }, "all"), /Watchlist leer/);
+});

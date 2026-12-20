@@ -1,0 +1,668 @@
+// LIVE-Raster · Datenzugriff (nur Server).
+//
+// Liest die Tabellen aus Migration 0068 und baut daraus die Eingaben fuer
+// lib/live/selection.ts sowie das Anzeigemodell fuer die Seite
+// /portal/admin/scouting/live. Die Seite liest mit der Sitzung des Admins
+// (RLS: nur portal_is_allowed_admin), der Sync-Dienst mit service_role.
+
+import type { SupabaseClient } from "@supabase/supabase-js";
+import {
+  BOARD_ROOM_TTL_MS,
+  CHECK_TTL_MS,
+  MARKETS,
+  select,
+  signals,
+  type CheckRecord,
+  type DecisionState,
+  type LiveEvent,
+  type Market,
+  type RoomRecord,
+  type SelectInput,
+} from "./selection";
+import { sourceLabel, sourceState, teamFreshness, TEAM_STALE_MS, tiktokLiveUrl, type HealthRow, type SourceState } from "./view";
+import { scoutEmptyText, todayOnly } from "@/lib/zoe-ui/model";
+
+// ── Rohzeilen ──────────────────────────────────────────────────────────────
+
+export interface RoomRow {
+  market: Market;
+  room_id: string;
+  handle: string;
+  creator_id: string | null; // sec_uid = einzige stabile Identitaet; null = Identitaet offen
+  started_at: string | null;
+  first_seen_at: string;
+  status: "live" | "ended" | "unknown" | "error";
+  status_at: string;
+  in_master: boolean;
+  is_team: boolean;
+  viewers_now: number | null;
+  viewers_total: number | null;
+  likes_total: number | null;
+  diamonds_session: number | null;
+  gifters_count: number | null;
+  followers_new: number | null;
+  comments_count: number | null;
+  follower_count: number | null;
+  guest_count: number | null;
+  observed_since: string | null;
+  measured_at: string | null;
+  source: string;
+  labels: string[] | null;
+  check_requested_at: string | null;
+}
+
+const ROOM_COLUMNS =
+  "market,room_id,handle,creator_id,started_at,first_seen_at,status,status_at," +
+  "in_master,is_team,viewers_now,viewers_total,likes_total,diamonds_session,gifters_count," +
+  "followers_new,comments_count,follower_count,guest_count,observed_since,measured_at,source," +
+  "labels,check_requested_at";
+
+export interface EventRow {
+  market: Market;
+  room_id: string;
+  event_id: string;
+  kind: string;
+  occurred_at: string;
+  recipient_role: "host" | "guest" | "unknown";
+  gift_name: string | null;
+  gift_count: number | null;
+  diamonds: number | null; // Anzahl x Katalogpreis (Haupt-PC), keine bestaetigte Gutschrift
+  final: boolean;
+  realtime: boolean;
+  supporter_ref: string | null;
+}
+
+interface DecisionRowDb {
+  creator_id: string;
+  handle: string;
+  market: Market;
+  room_id: string | null;
+  state: DecisionState;
+  version: number;
+  decided_at: string;
+  // ZOE 1.1: Besitzer (auth.uid beim Setzen), fuer Gruen = Reservierung
+  decided_by: string | null;
+}
+
+export type LiveRoom = RoomRecord & { row: RoomRow };
+
+export interface LiveData {
+  connected: boolean;
+  problem: string | null;
+  rooms: LiveRoom[];
+  checks: CheckRecord[];
+  master: Set<string>;
+  roster: Map<string, Market>;
+  decided: Set<string>;
+  blocked: Set<string>;
+  decisions: DecisionRowDb[];
+  health: HealthRow[];
+  healthNotes: { service: string; market: string; roomsSeen: number | null; note: string | null }[];
+  events: EventRow[];
+  armedAt: number | null;
+  alertsOpen: number;
+  teamBackstage: TeamSnapshot[];
+}
+
+export interface TeamSnapshot {
+  market: Market;
+  scrapedAt: number | null;
+  liveCount: number | null;
+  liveTotal: number | null;
+  // roomId: aktuelle Raum-ID als Text, nur wenn die Backstage-Liste sie liefert (Meine Creator 1.4)
+  liveNow: { handle: string; diamonds: number | null; roomId: string | null }[];
+}
+
+const ms = (v: string | null | undefined): number | null => {
+  if (!v) return null;
+  const t = Date.parse(v);
+  return Number.isFinite(t) ? t : null;
+};
+const num = (v: unknown): number | null => (v === null || v === undefined ? null : Number(v));
+const iso = (t: number) => new Date(t).toISOString();
+
+// Fehlende Tabelle/Funktion = Migration 0068 noch nicht eingespielt.
+export function isMissingRelation(err: { code?: string; message?: string } | null | undefined): boolean {
+  if (!err) return false;
+  return (
+    err.code === "42P01" ||
+    err.code === "PGRST205" ||
+    err.code === "PGRST202" ||
+    /does not exist|could not find the (table|function)/i.test(err.message ?? "")
+  );
+}
+
+export async function hasLiveAccess(sb: SupabaseClient): Promise<boolean> {
+  const { data, error } = await sb.rpc("portal_is_allowed_admin");
+  return !error && data === true;
+}
+
+function toRoom(row: RoomRow): LiveRoom | null {
+  const at = ms(row.status_at);
+  const start = ms(row.started_at) ?? ms(row.first_seen_at);
+  if (at === null || start === null) return null;
+  return {
+    // ohne sec_uid: nur Anzeige-ID, nie Pruefung/Entscheidung/Alarm
+    id: row.creator_id ?? `open:${row.market}:${row.room_id}`,
+    market: row.market,
+    room: row.room_id,
+    live: row.status === "live" ? true : row.status === "ended" ? false : null,
+    at,
+    start,
+    diamonds: num(row.diamonds_session),
+    row,
+  };
+}
+
+function emptyData(problem: string | null, connected = false): LiveData {
+  return {
+    connected,
+    problem,
+    rooms: [],
+    checks: [],
+    master: new Set(),
+    roster: new Map(),
+    decided: new Set(),
+    blocked: new Set(),
+    decisions: [],
+    health: [],
+    healthNotes: [],
+    events: [],
+    armedAt: null,
+    alertsOpen: 0,
+    teamBackstage: [],
+  };
+}
+
+// Das Raster benötigt die Alarmzahl und beide Teamlisten. ZOE zeigt eigene
+// Supporterhinweise und braucht nur auf Heute/Creator eine aktuelle Teamliste.
+// Leere Abfragen behalten die Prüfung auf fehlende Tabellen und Lesefehler.
+export async function loadLiveData(sb: SupabaseClient, now: number, zoe?: { teamMarket: Market | null }): Promise<LiveData> {
+  const since = iso(now - 6 * 3600_000);
+  const teamQuery = sb.from("live_team_backstage").select("market,scraped_at,live_count,live_total,live_now");
+  const [rooms, checks, decisions, health, settings, alerts, events, teamBs, teamRows] = await Promise.all([
+    sb.from("live_rooms").select(ROOM_COLUMNS).in("source", ["scout_feed","room_ws"]).gte("status_at", since).order("status_at", { ascending: false }).limit(1000),
+    sb
+      .from("live_eligibility_checks")
+      .select("market,creator_id,room_id,result,checked_at")
+      .gte("checked_at", iso(now - 2 * 3600_000))
+      .order("checked_at", { ascending: false })
+      .limit(3000),
+    sb.from("live_decisions").select("creator_id,handle,market,room_id,state,version,decided_at,decided_by").limit(5000),
+    sb.from("live_source_health").select("service,market,state,last_success_at,last_error_at,last_error_kind,rooms_seen,coverage_note,reported_at"),
+    sb.from("live_alert_settings").select("armed_at").maybeSingle(),
+    zoe ? sb.from("live_alerts").select("id", { head: true }).limit(0) : sb
+      .from("live_alerts")
+      .select("id", { count: "exact", head: true })
+      .is("seen_at", null)
+      .gte("created_at", iso(now - 24 * 3600_000)),
+    sb
+      .from("live_room_events")
+      .select("market,room_id,event_id,kind,occurred_at,recipient_role,gift_name,gift_count,diamonds,final,realtime,supporter_ref")
+      .eq("supporter_marked", true)
+      .gte("occurred_at", since)
+      .order("occurred_at", { ascending: false })
+      .limit(2000),
+    !zoe ? teamQuery : zoe.teamMarket ? teamQuery.eq("market", zoe.teamMarket) : teamQuery.limit(0),
+    // GELB 1 (Codex P2): Team-Identitaeten getrennt und ohne Quellenfilter laden, damit
+    // eigene Creator (z. B. Backstage-Zeile im anderen Markt) nie als Scout-Treffer erscheinen.
+    // Gleiches 6-h-Fenster wie bisher, nur Testzeilen bleiben aussen vor.
+    sb.from("live_rooms").select("market,creator_id").eq("is_team", true).neq("source", "test").gte("status_at", since).order("status_at", { ascending: false }).limit(1000),
+  ]);
+
+  const errs = [rooms.error, checks.error, decisions.error, health.error, settings.error, alerts.error, events.error, teamBs.error, teamRows.error];
+  if (errs.some(isMissingRelation)) return emptyData("migration_missing");
+  const firstErr = errs.find(Boolean);
+  if (firstErr) return emptyData("read_failed", true);
+
+  const data = emptyData(null, true);
+  for (const row of (rooms.data ?? []) as unknown as RoomRow[]) {
+    if (row.source !== "scout_feed" && row.source !== "room_ws") continue;
+    const r = toRoom(row);
+    if (!r) continue;
+    data.rooms.push(r);
+    if (row.in_master && row.creator_id) data.master.add(r.id);
+    if (row.is_team && !data.roster.has(r.id)) data.roster.set(r.id, row.market);
+  }
+  for (const t of (teamRows.data ?? []) as { market: Market; creator_id: string | null }[]) {
+    if (t.creator_id && !data.roster.has(t.creator_id)) data.roster.set(t.creator_id, t.market);
+  }
+  for (const c of (checks.data ?? []) as {
+    market: Market;
+    creator_id: string;
+    room_id: string | null;
+    result: string;
+    checked_at: string;
+  }[]) {
+    const at = ms(c.checked_at);
+    if (at === null) continue;
+    data.checks.push({
+      id: c.creator_id,
+      market: c.market,
+      room: c.room_id,
+      eligible: c.result === "eligible" ? true : c.result === "not_eligible" ? false : null,
+      at,
+    });
+  }
+  data.decisions = (decisions.data ?? []) as DecisionRowDb[];
+  for (const d of data.decisions) {
+    if (d.state === "green") data.decided.add(d.creator_id);
+    if (d.state === "red") data.blocked.add(d.creator_id);
+  }
+  for (const h of (health.data ?? []) as {
+    service: string;
+    market: string;
+    state: string;
+    last_success_at: string | null;
+    last_error_at: string | null;
+    last_error_kind: string | null;
+    rooms_seen: number | null;
+    coverage_note: string | null;
+    reported_at: string | null;
+  }[]) {
+    data.health.push({
+      service: h.service,
+      market: h.market,
+      state: h.state,
+      lastSuccessAt: ms(h.last_success_at),
+      lastErrorAt: ms(h.last_error_at),
+      lastErrorKind: h.last_error_kind,
+      reportedAt: ms(h.reported_at),
+    });
+    data.healthNotes.push({ service: h.service, market: h.market, roomsSeen: h.rooms_seen, note: h.coverage_note });
+  }
+  data.armedAt = ms((settings.data as { armed_at: string | null } | null)?.armed_at ?? null);
+  data.alertsOpen = alerts.count ?? 0;
+  data.events = (events.data ?? []) as EventRow[];
+  for (const t of (teamBs.data ?? []) as { market: Market; scraped_at: string; live_count: number | null; live_total: number | null; live_now: unknown }[]) {
+    const list = Array.isArray(t.live_now) ? (t.live_now as { handle?: unknown; diamonds?: unknown; room_id?: unknown }[]) : [];
+    data.teamBackstage.push({
+      market: t.market,
+      scrapedAt: ms(t.scraped_at),
+      liveCount: num(t.live_count),
+      liveTotal: num(t.live_total),
+      liveNow: list
+        .filter((e) => typeof e.handle === "string")
+        .map((e) => ({
+          handle: e.handle as string,
+          diamonds: typeof e.diamonds === "number" ? e.diamonds : null,
+          // Raum-ID nie als Number: nur ein String mit reinen Ziffern zaehlt
+          roomId: typeof e.room_id === "string" && /^[1-9][0-9]{0,19}$/.test(e.room_id) ? e.room_id : null,
+        })),
+    });
+  }
+  return data;
+}
+
+// Eingabe fuer select() in einem Markt. Anzeige-Fristen: Raum unter 6 min
+// (Feed-Takt 5 min), Pruefung 5 min.
+export function selectInput(data: LiveData, market: Market, now: number): SelectInput<LiveRoom> {
+  return {
+    market,
+    // ZOE 1.6: Raeume vom Vortag ohne neue Meldung zaehlen nirgends (gemeinsame Tagesregel)
+    rooms: todayOnly(data.rooms, now, (r) => r.at),
+    checks: data.checks,
+    master: data.master,
+    roster: data.roster,
+    decided: data.decided,
+    blocked: data.blocked,
+    now,
+    roomTTL: BOARD_ROOM_TTL_MS,
+    checkTTL: CHECK_TTL_MS,
+  };
+}
+
+export function toLiveEvents(rows: EventRow[], hostKeyByRoom: Map<string, string>): LiveEvent[] {
+  const out: LiveEvent[] = [];
+  for (const e of rows) {
+    const at = ms(e.occurred_at);
+    if (at === null || !e.supporter_ref) continue;
+    const host = hostKeyByRoom.get(`${e.market}:${e.room_id}`) ?? null;
+    out.push({
+      eventId: e.event_id,
+      market: e.market,
+      room: e.room_id,
+      at,
+      sender: e.supporter_ref,
+      // Empfaenger nur als Rolle gespeichert: host → Creator-ID des Raums,
+      // guest → Platzhalter, unknown → null (nie automatisch Host)
+      recipient: e.recipient_role === "host" ? host : e.recipient_role === "guest" ? "guest" : null,
+      kind: e.kind,
+      final: e.final,
+      count: e.gift_count ?? undefined,
+      realtime: e.realtime,
+      giftName: e.gift_name,
+    });
+  }
+  return out;
+}
+
+export function buildEventsByRoom(events: LiveEvent[]): Map<string, LiveEvent[]> {
+  const out = new Map<string, LiveEvent[]>();
+  for (const e of events) {
+    const k = `${e.market}:${e.room}`;
+    const list = out.get(k) ?? [];
+    list.push(e);
+    out.set(k, list);
+  }
+  return out;
+}
+
+// ── Anzeigemodell ──────────────────────────────────────────────────────────
+
+export interface HintView {
+  at: number;
+  role: "visit" | "host" | "guest" | "unknown";
+  supporter: string;
+  giftName: string | null;
+  count: number | null;
+}
+
+export interface CardView {
+  key: string;
+  markets: Market[];
+  market: Market;
+  handle: string;
+  creatorKey: string; // sec_uid oder open:... (Identitaet offen)
+  identityOpen: boolean;
+  roomId: string;
+  startKnown: boolean;
+  durationMs: number;
+  diamonds: number | null;
+  diamondsPartial: boolean;
+  gifters: number | null;
+  viewersTotal: number | null;
+  viewersNow: number | null;
+  followersNew: number | null;
+  likes: number | null;
+  followerCount: number | null;
+  measuredAt: number | null;
+  statusAt: number;
+  observedSince: number | null;
+  checkedAt: number | null;
+  checkRequestedAt: number | null;
+  marked: number;
+  hints: HintView[];
+  tiktokUrl: string | null;
+  expectedVersion: number;
+  labels: string[];
+  // Team: "room" = Raumdaten, "backstage" = nur Backstage-Uebersicht
+  origin: "room" | "backstage";
+  backstageAt: number | null;
+  backstageFresh: "live" | "stale" | "none";
+}
+
+export interface DecisionView {
+  creatorKey: string;
+  handle: string;
+  market: Market;
+  roomId: string | null;
+  state: DecisionState;
+  version: number;
+  decidedAt: number | null;
+  tiktokUrl: string | null;
+}
+
+export interface MarketStatus {
+  feed: SourceState;
+  roomWs: SourceState;
+  lastSuccessAt: number | null;
+  roomsSeen: number | null;
+  note: string | null;
+  pending: number;
+  unclear: number;
+  team: SourceState;
+  teamScrapedAt: number | null;
+  teamLiveCount: number | null;
+  teamLiveTotal: number | null;
+  // ZOE 1.6: gleicher Text fuer ein leeres Scouting wie in der ZOE-Ansicht
+  scoutEmpty: string;
+}
+
+export interface BoardView {
+  connected: boolean;
+  problem: string | null;
+  generatedAt: number;
+  scout: CardView[];
+  team: CardView[];
+  mine: DecisionView[];
+  out: DecisionView[];
+  markets: Record<Market, MarketStatus>;
+  alertsArmed: boolean;
+  alertsOpen: number;
+}
+
+function supporterLabel(ref: string): string {
+  // "m:<label>" = intern markiert (Label aus der lokalen Liste), sonst Hash
+  if (/^wl:[0-9]{1,18}$/.test(ref)) return "Watchlist #" + ref.slice(3); // Supporter 1.4
+  if (ref.startsWith("m:")) return "Markiert " + ref.slice(2, 22);
+  return "Markiert #" + ref.replace(/^[a-z]+:/, "").slice(0, 6);
+}
+
+function card(
+  r: LiveRoom,
+  now: number,
+  checkedAt: number | null,
+  data: LiveData,
+  eventsByRoom: Map<string, LiveEvent[]>,
+  watch: Set<string>,
+): CardView {
+  const row = r.row;
+  const startKnown = row.started_at !== null;
+  const observedSince = ms(row.observed_since);
+  const sig = signals(
+    { id: r.id, market: r.market, room: r.room, start: r.start, checked: checkedAt ?? undefined },
+    eventsByRoom.get(`${r.market}:${r.room}`) ?? [],
+    watch,
+    now,
+    data.armedAt ?? Number.POSITIVE_INFINITY,
+  );
+  const hints: HintView[] = sig.hints
+    .sort((a, b) => b.at - a.at)
+    .slice(0, 30)
+    .map((h) => ({
+      at: h.at,
+      role: h.role,
+      supporter: supporterLabel(h.sender),
+      giftName: typeof h.giftName === "string" ? h.giftName : null,
+      count: typeof h.count === "number" ? h.count : null,
+    }));
+  // Supporter 1.4: nur Geschenke an den Host zaehlen als Markierung dieses Creators.
+  // Gast- und unbekannte Empfaenger nie dem Host zurechnen, Anwesenheit getrennt.
+  const marked = new Set(sig.hints.filter((h) => h.role === "host").map((h) => h.sender)).size;
+  const decision = data.decisions.find((d) => d.creator_id === r.id);
+  return {
+    key: `${r.market}:${r.room}`,
+    markets: [r.market],
+    market: r.market,
+    handle: row.handle,
+    creatorKey: r.id,
+    identityOpen: !row.creator_id,
+    roomId: r.room,
+    startKnown,
+    durationMs: Math.max(0, now - r.start),
+    diamonds: num(row.diamonds_session),
+    // Diamanten nur ab Beginn der Raumverbindung beobachtet
+    diamondsPartial:
+      row.diamonds_session !== null && (observedSince === null || !startKnown || observedSince - r.start > 60_000),
+    gifters: num(row.gifters_count),
+    viewersTotal: num(row.viewers_total),
+    viewersNow: num(row.viewers_now),
+    followersNew: num(row.followers_new),
+    likes: num(row.likes_total),
+    followerCount: num(row.follower_count),
+    measuredAt: ms(row.measured_at),
+    statusAt: r.at,
+    observedSince,
+    checkedAt,
+    checkRequestedAt: ms(row.check_requested_at),
+    marked,
+    hints,
+    tiktokUrl: tiktokLiveUrl(row.handle),
+    expectedVersion: decision && decision.state === "withdrawn" ? decision.version : 0,
+    labels: (row.labels ?? []).slice(0, 5),
+    origin: "room",
+    backstageAt: null,
+    backstageFresh: "none",
+  };
+}
+
+// Team eines Marktes: Backstage-Uebersicht ist die Hauptquelle (Entscheidung
+// Nesip 19.12.2026). Gibt es fuer denselben Handle zusaetzlich Raumdaten
+// (Ausnahme: eigener Creator im Scout-Feed), bekommt die Karte deren Messwerte;
+// die Diamanten kommen aus Backstage. Ist der Backstage-Stand aelter als
+// 75 Minuten (TEAM_STALE_MS), gilt die Karte als "Stand veraltet".
+function teamCards(market: Market, roomCards: CardView[], data: LiveData, now: number): CardView[] {
+  const snap = data.teamBackstage.find((t) => t.market === market);
+  const fresh = teamFreshness(snap?.scrapedAt ?? null, now);
+  const byHandle = new Map(roomCards.map((c) => [c.handle, c]));
+  const out: CardView[] = [];
+  for (const e of snap?.liveNow ?? []) {
+    const room = byHandle.get(e.handle);
+    if (room) {
+      byHandle.delete(e.handle);
+      out.push({
+        ...room,
+        diamonds: e.diamonds ?? room.diamonds,
+        diamondsPartial: e.diamonds === null ? room.diamondsPartial : false,
+        backstageAt: snap?.scrapedAt ?? null,
+        backstageFresh: fresh,
+      });
+      continue;
+    }
+    out.push({
+      key: `${market}:bs:${e.handle}`,
+      markets: [market],
+      market,
+      handle: e.handle,
+      creatorKey: `open:${market}:bs:${e.handle}`,
+      identityOpen: true,
+      roomId: "",
+      startKnown: false,
+      durationMs: -1,
+      diamonds: e.diamonds,
+      diamondsPartial: false,
+      gifters: null,
+      viewersTotal: null,
+      viewersNow: null,
+      followersNew: null,
+      likes: null,
+      followerCount: null,
+      measuredAt: snap?.scrapedAt ?? null,
+      statusAt: snap?.scrapedAt ?? now,
+      observedSince: null,
+      checkedAt: null,
+      checkRequestedAt: null,
+      marked: 0,
+      hints: [],
+      tiktokUrl: tiktokLiveUrl(e.handle),
+      expectedVersion: 0,
+      labels: [],
+      origin: "backstage",
+      backstageAt: snap?.scrapedAt ?? null,
+      backstageFresh: fresh,
+    });
+  }
+  // eigene Raeume ohne Backstage-Eintrag bleiben sichtbar (Raumdaten)
+  out.push(...byHandle.values());
+  return out;
+}
+
+// Pro Raum nur eine Karte; bei mehreren Maerkten bleibt jede Kennzeichnung.
+function mergeByRoom(cards: CardView[]): CardView[] {
+  const byRoom = new Map<string, CardView>();
+  for (const c of cards) {
+    const k = c.roomId || c.key;
+    const prev = byRoom.get(k);
+    if (!prev) byRoom.set(k, c);
+    else if (!prev.markets.includes(c.market)) prev.markets.push(c.market);
+  }
+  return [...byRoom.values()].sort((a, b) => (b.diamonds ?? -1) - (a.diamonds ?? -1));
+}
+
+// Für Hinweise im ZOE-Portal reicht der Status eines Markts. Dort keine
+// Rasterkarten, Geschenklisten und sortierten Entscheidungen beider Märkte bauen.
+export function feedStatus(
+  data: LiveData, m: Market, now: number,
+  result: { pending: readonly unknown[]; unclear: readonly unknown[] } = select(selectInput(data, m, now)),
+) {
+  const notes = data.healthNotes.filter((h) => h.service === "scout_feed" && (h.market === m || h.market === "ALL"));
+  const feedRows = data.health.filter((h) => h.service === "scout_feed" && (h.market === m || h.market === "ALL"));
+  const last = Math.max(...feedRows.map((h) => h.lastSuccessAt ?? -Infinity));
+  return {
+    feed: sourceState(data.health, "scout_feed", m, now, BOARD_ROOM_TTL_MS),
+    lastSuccessAt: Number.isFinite(last) ? last : null,
+    roomsSeen: notes.find((n) => n.market === m)?.roomsSeen ?? notes[0]?.roomsSeen ?? null,
+    note: notes.find((n) => n.market === m)?.note ?? notes[0]?.note ?? null,
+    pending: result.pending.length,
+    unclear: result.unclear.length,
+  };
+}
+
+export function buildBoard(data: LiveData, now: number): BoardView {
+  const markets = {} as Record<Market, MarketStatus>;
+  const scout: CardView[] = [];
+  const team: CardView[] = [];
+  // Codex P2 (Supporter 1.4): nur Raeume mit sec_uid liefern einen Host-Empfaenger.
+  // "open:..." ist eine Anzeige-ID; Geschenke dort bleiben "unbekannt", nie Host.
+  const hostKeyByRoom = new Map(
+    data.rooms.filter((r) => !!r.row.creator_id).map((r) => [`${r.market}:${r.room}`, r.id]),
+  );
+  const events = toLiveEvents(data.events, hostKeyByRoom);
+  const watch = new Set(events.map((e) => e.sender));
+  const eventsByRoom = buildEventsByRoom(events);
+
+  for (const m of MARKETS) {
+    const res = data.connected
+      ? select(selectInput(data, m, now))
+      : { scout: [], team: [], pending: [], unclear: [] };
+    for (const s of res.scout) scout.push(card(s, now, s.checked, data, eventsByRoom, watch));
+    // ZOE 1.6: Master-Kandidaten heute (eindeutige sec_uid, ohne Team) fuer den Leertext
+    const masterToday = new Set(
+      todayOnly(data.rooms, now, (r) => r.at)
+        .filter((r) => r.market === m && data.master.has(r.id) && !data.roster.has(r.id))
+        .map((r) => r.id),
+    ).size;
+    const feedNow = sourceState(data.health, "scout_feed", m, now, BOARD_ROOM_TTL_MS);
+    const scoutEmpty = scoutEmptyText(
+      { liveFresh: res.scout.length + res.pending.length, master: masterToday },
+      { ok: feedNow === "ok", label: sourceLabel(feedNow, now) },
+      res.pending.length,
+    );
+    team.push(...teamCards(m, res.team.map((t) => card(t, now, null, data, eventsByRoom, watch)), data, now));
+    markets[m] = {
+      ...feedStatus(data, m, now, res),
+      scoutEmpty,
+      roomWs: sourceState(data.health, "room_ws", m, now),
+      team: sourceState(data.health, "backstage_overview", m, now, TEAM_STALE_MS),
+      teamScrapedAt: data.teamBackstage.find((t) => t.market === m)?.scrapedAt ?? null,
+      teamLiveCount: data.teamBackstage.find((t) => t.market === m)?.liveCount ?? null,
+      teamLiveTotal: data.teamBackstage.find((t) => t.market === m)?.liveTotal ?? null,
+    };
+  }
+
+  const decisionView = (d: DecisionRowDb): DecisionView => ({
+    creatorKey: d.creator_id,
+    handle: d.handle,
+    market: d.market,
+    roomId: d.room_id,
+    state: d.state,
+    version: d.version,
+    decidedAt: ms(d.decided_at),
+    tiktokUrl: tiktokLiveUrl(d.handle),
+  });
+  const byTime = (a: DecisionView, b: DecisionView) => (b.decidedAt ?? 0) - (a.decidedAt ?? 0);
+
+  return {
+    connected: data.connected,
+    problem: data.problem,
+    generatedAt: now,
+    scout: mergeByRoom(scout),
+    team: mergeByRoom(team),
+    mine: data.decisions.filter((d) => d.state === "green").map(decisionView).sort(byTime),
+    out: data.decisions.filter((d) => d.state === "red").map(decisionView).sort(byTime),
+    markets,
+    alertsArmed: data.armedAt !== null,
+    alertsOpen: data.alertsOpen,
+  };
+}

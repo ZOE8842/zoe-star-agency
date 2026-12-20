@@ -1,6 +1,8 @@
 import { redirect } from "next/navigation";
 import Link from "next/link";
 import { getAuthedProfile } from "@/lib/supabase/auth-helpers";
+import { hasLiveAccess } from "@/lib/live/data";
+import { adminLanding } from "@/lib/zoe-ui/entry";
 import { PortalNav } from "@/components/PortalNav";
 import { AvatarStack } from "@/components/AvatarStack";
 import { MonthlyMetricsBlock } from "@/components/dashboard/MonthlyMetricsBlock";
@@ -24,7 +26,11 @@ export default async function DashboardPage() {
   const { t } = await loadLocale();
   const greeting = () => t(greetingKey(new Date().getHours()));
 
-  if (profile.role === "admin") redirect("/portal/admin");
+  // GELB 1: freigegebener Admin startet in "Heute" der ZOE-Oberflaeche,
+  // alle anderen Admins wie bisher in der Adminuebersicht
+  if (profile.role === "admin") {
+    redirect(adminLanding(await hasLiveAccess(supabase)) ?? "/portal/admin");
+  }
 
   const now = new Date();
 
@@ -178,13 +184,7 @@ export default async function DashboardPage() {
         {/* HERO — kompakter, klar, mit Trust */}
         <section className="relative mb-12 md:mb-16">
           {/* Z-Watermark dezent rechts */}
-          {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img
-            src="/brand/zoe_monogram_v3.svg"
-            alt=""
-            className="absolute pointer-events-none select-none opacity-[0.045] hidden md:block"
-            style={{ top: "-30px", right: "-60px", width: "360px" }}
-          />
+      {/* ZOE 1.4: altes Monogramm-Wasserzeichen entfernt (nur Originalmarke, ohne Transparenz-Filter) */}
 
           <p className="eyebrow mb-4 stagger-1">Dashboard · {greeting()}</p>
 

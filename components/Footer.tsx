@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { Logo } from "./Logo";
 import { loadPublicLocale } from "@/lib/i18n";
+import { portalPaused } from "@/lib/portal-window";
 
 const SOCIAL = {
   email: "info@zoe-star.de",
@@ -76,7 +77,10 @@ export async function Footer() {
               <li><Link href="/legal/impressum" className="hover:text-champagne transition-colors">Impressum</Link></li>
               <li><Link href="/legal/datenschutz" className="hover:text-champagne transition-colors">Datenschutz</Link></li>
               <li><Link href="/legal/agb" className="hover:text-champagne transition-colors">AGB</Link></li>
-              <li><Link href="/portal/login" className="text-cream/45 hover:text-cream/70 transition-colors text-xs">Portal</Link></li>
+              {/* Waehrend der Portalpause (ZOE_ADMIN_ONLY) kein Portal-Link. */}
+              {!portalPaused() && (
+                <li><Link href="/portal/login" className="text-cream/45 hover:text-cream/70 transition-colors text-xs">Portal</Link></li>
+              )}
             </ul>
           </div>
         </div>

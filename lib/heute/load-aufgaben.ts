@@ -1,0 +1,80 @@
+// ZOE Heute 1.6 · Daten für "Offene Aufgaben" laden (nur Server, nur lesen über die Admin-Sitzung).
+// Quellen: push_admin_week (0070), Akademie-Datenstand (lib/akademie), live_room_events + live_rooms
+// über loadLiveData (0068) mit der Zuordnung aus lib/supporter/events.ts, events (0001).
+// Jede Quelle einzeln abgesichert: ein Ausfall macht nur die eigene Karte leer.
+
+import type { SupabaseClient } from "@supabase/supabase-js";
+import { loadWeekOverview } from "@/lib/push/admin";
+import { pushDates } from "@/lib/push/dates";
+import { pushDeadline, testWeek, berlinDate } from "@/lib/push/time";
+import { loadAkademie } from "@/lib/akademie/snapshot";
+import { academyPreview } from "@/lib/planung/akademie";
+import { buildFoldOrder } from "@/lib/akademie/fold";
+import { loadLiveData } from "@/lib/live/data";
+import { attributeEvents } from "@/lib/supporter/events";
+import { countSupport, eventTask, pushTask, supporterTask, trainingTask, type TaskCard } from "./aufgaben";
+
+const LIVE_WINDOW_HOURS = 6; // loadLiveData liest Räume und Ereignisse der letzten 6 Stunden
+
+async function pushCard(sb: SupabaseClient, now: Date): Promise<TaskCard> {
+  const week = testWeek(now);
+  const label = pushDates(week, "DE").range;
+  const ov = await loadWeekOverview(sb, week).catch(() => null);
+  return pushTask(ov, label, pushDeadline(week).getTime(), now.getTime());
+}
+
+async function trainingCard(now: Date): Promise<TaskCard> {
+  const st = await loadAkademie(now.getTime()).catch(() => ({ kind: "failed" as const, message: "Akademie-Datenstand nicht lesbar." }));
+  if (st.kind !== "ok") return trainingTask(st);
+  const today = berlinDate(now);
+  let due = 0, held = 0, blockedDE: string | undefined;
+  const notes: string[] = [];
+  for (const m of ["DE", "FR"] as const) {
+    const pv = academyPreview(st.data, m);
+    if (!pv.ok) {
+      if (m === "DE") blockedDE = pv.reason;
+      else notes.push(`FR: ${pv.reason}`);
+      continue;
+    }
+    const o = buildFoldOrder(pv.batches, st.facts, m, today);
+    due += o.jobs.length;
+    held += pv.held + o.held;
+  }
+  return trainingTask({ kind: "ok", stale: st.meta.stale, dueToday: due, held: held + st.meta.unresolved, rosterAt: st.meta.rosterAt, blockedDE, notes });
+}
+
+async function supporterCard(sb: SupabaseClient, now: number, market: "DE" | "FR"): Promise<TaskCard> {
+  try {
+    const data = await loadLiveData(sb, now);
+    if (!data.connected || data.problem) return supporterTask(null);
+    const att = attributeEvents(
+      data.events,
+      data.rooms.map((r) => ({ market: r.market, room: r.room, creatorId: r.row.creator_id, handle: r.row.handle, start: r.row.started_at !== null ? r.start : null })),
+      now,
+    );
+    return supporterTask(countSupport(att, market, LIVE_WINDOW_HOURS));
+  } catch {
+    return supporterTask(null);
+  }
+}
+
+async function eventCard(sb: SupabaseClient, now: Date): Promise<TaskCard> {
+  try {
+    const { data, error } = await sb
+      .from("events")
+      .select("title, start_at")
+      .eq("status", "open")
+      .gte("start_at", now.toISOString())
+      .order("start_at", { ascending: true })
+      .limit(1);
+    if (error) return eventTask(null, false);
+    const r = (data ?? [])[0] as { title?: unknown; start_at?: unknown } | undefined;
+    return eventTask(r && typeof r.title === "string" && typeof r.start_at === "string" ? { title: r.title, startAt: r.start_at } : null, true);
+  } catch {
+    return eventTask(null, false);
+  }
+}
+
+export async function loadAufgaben(sb: SupabaseClient, market: "DE" | "FR", now = new Date()): Promise<TaskCard[]> {
+  return Promise.all([pushCard(sb, now), trainingCard(now), supporterCard(sb, now.getTime(), market), eventCard(sb, now)]);
+}

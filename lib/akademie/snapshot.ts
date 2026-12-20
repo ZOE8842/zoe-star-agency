@@ -1,0 +1,115 @@
+// ZOE Akademie 1.4 · echter Datenstand für die Akademie (nur Server, nur lesen).
+//
+// Quelle: Datei aus akademie_snapshot.py (Ordner 07_Akademie), Pfad in ZOE_AKADEMIE_SNAPSHOT.
+// Die Datei liegt lokal außerhalb von Repo und Drive (C:\ZOE_RUNTIME\akademie), weil sie
+// Creator-Handles enthält. Fehlt sie: Zustand "nicht verbunden", nie Beispieldaten.
+// Inhalt: aktueller Gruppenabgleich (4 Gruppen), bestätigte Einzelpersonen (Luana),
+// gesperrte Personen und bestätigte Versandhistorie aus Schulung_Streamer_Versand.xlsx.
+// Ergebnis ist ein PlanInput (lib/planung/core.ts) plus Fakten für die Z-Fold-Simulation.
+
+import { readFile } from "node:fs/promises";
+import { z } from "zod";
+import { HANDLE_RE, isIsoDate, type PlanInput, type PlanPerson } from "@/lib/planung/core";
+import { ROSTER_MAX_AGE_MS } from "@/lib/push/admin";
+import type { FoldFacts } from "./fold";
+
+const Market = z.enum(["DE", "FR"]);
+const LessonId = z.string().min(1).max(20).regex(/^[A-Za-z0-9]+$/);
+const Snapshot = z.object({
+  kind: z.literal("akademie_snapshot"),
+  today: z.string().refine(isIsoDate),
+  asOf: z.string().max(200),
+  rosterAt: z.string().datetime({ offset: true }).nullable(),
+  rosterComplete: z.boolean(),
+  listAt: z.string().datetime({ offset: true }),
+  groups: z.array(z.object({ market: Market, label: z.string().max(80), current: z.boolean(), ids: z.array(z.string().min(1).max(40)) })).max(20),
+  people: z.array(z.object({
+    market: Market,
+    id: z.string().regex(/^([0-9]{5,25}|@[a-z0-9._]{1,24})$/), // Backstage-ID oder @Username der Versandliste
+    idSource: z.enum(["backstage", "versandliste"]),
+    handle: z.string().regex(HANDLE_RE),
+    active: z.boolean(),
+    extra: z.boolean(),
+    blocked: z.boolean(),
+    reason: z.string().max(120).optional(),
+    sent: z.array(LessonId).nullable(),
+    sentAt: z.record(LessonId, z.string().regex(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2})?[+-]\d{2}:\d{2}$/)),
+    history: z.enum(["confirmed", "unknown"]),
+    groups: z.array(z.string().max(40)),
+    multiMarket: z.boolean().optional(),
+    aliases: z.array(z.string().max(80)).max(10).optional(),
+  })).max(500),
+  lessons: z.array(z.object({ id: LessonId, title: z.string().max(120) })).max(50),
+  lessonDays: z.record(LessonId, z.number().int().min(0).max(365)),
+  unresolved: z.array(z.object({ group: z.string().max(40), market: Market, reason: z.string().max(80) })).max(200),
+});
+
+export interface AkademieMeta {
+  rosterAt: string | null;
+  listAt: string;
+  stale: boolean; // Gruppenabgleich älter als 48 h oder unvollständig -> keine Aufträge
+  blocked: number;
+  unresolved: number;
+  unknownHistory: number;
+  renamed: number;
+  multiMarket: number;
+}
+
+export type AkademieState =
+  | { kind: "ok"; data: PlanInput; facts: FoldFacts; meta: AkademieMeta }
+  | { kind: "not_connected"; message: string }
+  | { kind: "failed"; message: string };
+
+export function parseAkademie(raw: unknown, now = Date.now()): AkademieState {
+  const parsed = Snapshot.safeParse(raw);
+  if (!parsed.success) return { kind: "failed", message: "Akademie-Datenstand unvollständig." };
+  const s = parsed.data;
+  // Verlauf und Liste müssen zusammenpassen: bestätigt <=> sent gesetzt, sentAt nur für gesendete Lektionen
+  // Codex P2: jede ID genau einmal, sonst könnten sich zwei Verläufe gegenseitig überschreiben
+  if (new Set(s.people.map((p) => p.id)).size !== s.people.length) {
+    return { kind: "failed", message: "Doppelte ID im Akademie-Datenstand. Zuordnung prüfen." };
+  }
+  const lessonIds = new Set(s.lessons.map((l) => l.id));
+  for (const p of s.people) {
+    const ok = p.history === "confirmed"
+      ? Array.isArray(p.sent) && p.sent.every((id) => lessonIds.has(id)) && Object.keys(p.sentAt).sort().join() === [...p.sent].sort().join()
+      : p.sent === null && Object.keys(p.sentAt).length === 0;
+    if (!ok) return { kind: "failed", message: "Akademie-Datenstand widersprüchlich. Verlauf prüfen." };
+  }
+  if (s.lessons.some((l) => !(l.id in s.lessonDays))) return { kind: "failed", message: "Abstände der Lektionen fehlen." };
+
+  const people: PlanPerson[] = s.people.map((p) => ({
+    market: p.market, id: p.id, handle: p.handle, active: p.active, extra: p.extra, blocked: p.blocked,
+    tier: "Creator", days: null, minutes: null, diamonds: null, agency: null,
+    sent: p.history === "confirmed" ? p.sent : null, // unbekannte Historie bleibt null -> academyPreview stellt zurück
+  }));
+  const data: PlanInput = { today: s.today, asOf: s.asOf, market: "DE", groups: s.groups, people, lessons: s.lessons, plans: {} };
+  const facts: FoldFacts = {
+    sentAt: Object.fromEntries(s.people.filter((p) => p.history === "confirmed").map((p) => [p.id, p.sentAt])),
+    lessonDays: s.lessonDays,
+  };
+  const age = s.rosterAt ? now - Date.parse(s.rosterAt) : Infinity;
+  const meta: AkademieMeta = {
+    rosterAt: s.rosterAt,
+    listAt: s.listAt,
+    stale: !s.rosterComplete || !(age <= ROSTER_MAX_AGE_MS),
+    blocked: s.people.filter((p) => p.blocked).length,
+    unresolved: s.unresolved.length,
+    unknownHistory: s.people.filter((p) => !p.blocked && p.history === "unknown").length,
+    renamed: s.people.filter((p) => p.aliases?.length).length,
+    multiMarket: s.people.filter((p) => p.multiMarket).length,
+  };
+  return { kind: "ok", data, facts, meta };
+}
+
+export async function loadAkademie(now = Date.now()): Promise<AkademieState> {
+  const file = process.env.ZOE_AKADEMIE_SNAPSHOT;
+  if (!file) return { kind: "not_connected", message: "Akademie-Datenstand nicht verbunden." };
+  let raw: unknown;
+  try {
+    raw = JSON.parse(await readFile(file, "utf8"));
+  } catch {
+    return { kind: "failed", message: "Akademie-Datenstand konnte nicht gelesen werden." };
+  }
+  return parseAkademie(raw, now);
+}

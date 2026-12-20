@@ -1,3 +1,5 @@
+import { hasLiveAccess } from "@/lib/live/data";
+import { adminLanding } from "@/lib/zoe-ui/entry";
 import { redirect } from "next/navigation";
 import Link from "next/link";
 import { createClient } from "@/lib/supabase/server";
@@ -61,7 +63,11 @@ function threadKey(a: string | null, b: string | null, subject: string | null): 
   return `${pair}::${subj}`;
 }
 
-export default async function AdminPage() {
+export default async function AdminPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ ansicht?: string | string[] }>;
+}) {
   const supabase = await createClient();
   const { data: { user } } = await supabase.auth.getUser();
   if (!user) redirect("/portal/login");
@@ -71,6 +77,12 @@ export default async function AdminPage() {
 
   if (!profile || !["manager", "admin"].includes(profile.role)) redirect("/portal");
   const isAdmin = profile.role === "admin";
+  const showZoe = isAdmin && await hasLiveAccess(supabase);
+  // GELB 1: Standardseite des freigegebenen Admins ist "Heute" der ZOE-Oberflaeche.
+  // Die klassische Uebersicht bleibt ueber ?ansicht=klassisch (Leiste "Admin").
+  const klassisch = (await searchParams).ansicht === "klassisch";
+  const landing = adminLanding(showZoe, klassisch);
+  if (landing) redirect(landing);
 
   // i18n: Greeting locale-aware via profile.language
   const { t } = await loadLocale();
@@ -383,6 +395,35 @@ export default async function AdminPage() {
       />
 
       <main className="container-luxe py-12 md:py-20">
+        {showZoe && (
+          <nav aria-label="ZOE Schnellzugriff" className="mb-5 grid grid-cols-3 gap-2 text-sm font-semibold">
+            {([
+              ["/portal/admin/zoe/heute","Heute"],
+              ["/portal/admin/zoe","LIVE"],
+              ["/portal/admin/scout","Scout"],
+            ] as const).map(([href, label], i) => (
+              <Link key={href} href={href} prefetch={false}
+                className={"rounded-xl py-3.5 text-center focus-visible:outline focus-visible:outline-offset-2 " +
+                  (i === 0 ? "bg-champagne text-black" : "border border-champagne/40 text-champagne hover:border-champagne")}>
+                {label}
+              </Link>
+            ))}
+            <Link href="/portal/admin/heute" className="col-span-3 py-2 text-center text-xs text-champagne">
+              Backstage-Details für DE und FR →
+            </Link>
+          </nav>
+        )}
+        {/* GELB 1: Admin ohne ZOE-Freigabe behaelt den bisherigen Einstieg in die
+            Tagesansicht (die Seite prueft nur requireAdmin) */}
+        {isAdmin && !showZoe && (
+          <Link
+            href="/portal/admin/heute"
+            className="mb-8 flex items-center justify-between rounded-xl border border-champagne/30 px-4 py-3 text-sm text-champagne hover:border-champagne/60"
+          >
+            <span>Heute · DE / FR · Backstage-Stand</span>
+            <span aria-hidden>→</span>
+          </Link>
+        )}
         {/* ═══ V2-A · TOP-BLOCK · HEUTE WICHTIG + NETWORK OVERVIEW ═══ */}
         {isAdmin && topBlockRows.length > 0 && (() => {
           // ──────────────────────────────────────────────────────────
@@ -786,6 +827,8 @@ export default async function AdminPage() {
                 <AdminTile href="/portal/admin/audit-logs" title="Audit-Logs" hint="Trail aller Admin-Mutations" />
                 <AdminTile href="/portal/admin/umsatz" title="Umsatz" hint="Current · Forecast · Missing · Admin-only" />
                 <AdminTile href="/portal/admin/ranking" title="LIVE-Analyse" hint="7 Tabs · 52 Creator · Admin-only" />
+                <AdminTile href="/portal/admin/scouting" title="Recruiting" hint="Treffer · Prüfungen · Akten · Watchlist" />
+                <AdminTile href="/portal/admin/scouting/live" title="LIVE-Raster" hint="Recruiting · Masterliste · Team" />
               </>
             )}
             <AdminTile href="/portal/admin/events" title="Events" hint="CRUD + Anmeldungen" />

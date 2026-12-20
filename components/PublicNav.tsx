@@ -5,6 +5,7 @@ import Link from "next/link";
 import { Logo } from "./Logo";
 import { ThemeToggle } from "./ThemeToggle";
 import { LanguageSwitch } from "./LanguageSwitch";
+import { portalPaused } from "@/lib/portal-window";
 
 // "Creator" zeigte bis 06.09.2026 auf /agency — das ist die Leistungsseite
 // und enthaelt keinen einzigen Creator. Die Roster-Seite /creator war dadurch
@@ -22,6 +23,8 @@ const NAV_ITEMS = [
 export function PublicNav() {
   const [open, setOpen] = useState(false);
   const [scrolled, setScrolled] = useState(false);
+  // Portalpause: Portal-Links ausblenden (Schalter ZOE_ADMIN_ONLY).
+  const paused = portalPaused();
 
   useEffect(() => {
     const onScroll = () => setScrolled(window.scrollY > 24);
@@ -67,12 +70,14 @@ export function PublicNav() {
           <div className="flex items-center gap-2 md:gap-3">
             <LanguageSwitch className="hidden md:block" />
             <ThemeToggle className="hidden md:inline-flex" />
-            <Link
-              href="/portal/login"
-              className="hidden md:inline-flex text-champagne text-[11px] uppercase tracking-[0.3em] hover:text-champagne-300 transition px-3 py-3 items-center min-h-[40px]"
-            >
-              Portal
-            </Link>
+            {!paused && (
+              <Link
+                href="/portal/login"
+                className="hidden md:inline-flex text-champagne text-[11px] uppercase tracking-[0.3em] hover:text-champagne-300 transition px-3 py-3 items-center min-h-[40px]"
+              >
+                Portal
+              </Link>
+            )}
 
             {/* Mobile Hamburger */}
             <button
@@ -147,13 +152,15 @@ export function PublicNav() {
             >
               Creator werden
             </Link>
-            <Link
-              href="/portal/login"
-              onClick={() => setOpen(false)}
-              className="btn-outline w-full justify-center"
-            >
-              Portal
-            </Link>
+            {!paused && (
+              <Link
+                href="/portal/login"
+                onClick={() => setOpen(false)}
+                className="btn-outline w-full justify-center"
+              >
+                Portal
+              </Link>
+            )}
           </div>
 
           <div

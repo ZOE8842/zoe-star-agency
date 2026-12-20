@@ -1,0 +1,263 @@
+// LIVE-Raster-Sync · Team-Kennzeichnung + Ingest + Alarme.
+// Wird von POST /api/sync/live-rooms aufgerufen (service_role).
+//
+// Ablauf
+//   1. is_team serverseitig bestimmen (Portal-Creator + Backstage-Pool), der
+//      Wert des Dienstes wird ignoriert.
+//   2. public.live_ingest(p) schreibt alles in EINER Transaktion, idempotent,
+//      aeltere Meldungen ueberschreiben neuere nicht (Migration 0068).
+//   3. Alarme: nur wenn Nesip sie aktiviert hat (live_alert_settings.armed_at),
+//      nur frisch als einladbar gepruefte Masterlisten-Creator, nur bestaetigte
+//      Geschenke markierter Supporter direkt an den Host ab Aktivierung.
+//      Eindeutiger Schluessel Markt+Creator+Raum+Start (Datenbank-Constraint).
+//      Neuer Support ohne frische Pruefung → Pruef-Anforderung statt Alarm.
+//   4. Antwort enthaelt offene Pruef-Anforderungen fuer den Dienst.
+// Keine Nachrichten, keine Einladungen.
+
+import { createClient as createSrClient, type SupabaseClient } from "@supabase/supabase-js";
+import { writeAudit } from "@/lib/audit/log";
+import { buildEventsByRoom, loadLiveData, selectInput, toLiveEvents, isMissingRelation } from "@/lib/live/data";
+import { BOARD_ROOM_TTL_MS, CHECK_TTL_MS, MARKETS, planCheckRequests, select, signals, type CheckCandidate } from "@/lib/live/selection";
+import { normalizeLiveHandle, sourceState } from "@/lib/live/view";
+
+import { collectStarts, type StartReply } from "@/lib/scout/start-sync";
+
+export interface LivePayload {
+  rooms: Record<string, unknown>[];
+  metrics: Record<string, unknown>[];
+  events: Record<string, unknown>[];
+  checks: Record<string, unknown>[];
+  health: Record<string, unknown>[];
+  team: {
+    market: string;
+    scraped_at: string;
+    live_count?: number | null;
+    live_total?: number | null;
+    live_now: { handle: string; diamonds?: number | null; room_id?: string }[];
+  }[];
+}
+
+const TEAM_HANDLE_RE = /^[a-z0-9._]{1,64}$/;
+
+// Backstage-Handles normalisieren, ungueltige verwerfen, Dubletten zusammenfassen.
+function cleanTeam(team: LivePayload["team"]): { rows: LivePayload["team"]; dropped: number } {
+  let dropped = 0;
+  const rows = team.map((t) => {
+    const seen = new Map<string, { handle: string; diamonds: number | null; room_id?: string }>();
+    for (const e of t.live_now) {
+      const h = normalizeLiveHandle(e.handle);
+      if (!TEAM_HANDLE_RE.test(h)) {
+        dropped++;
+        continue;
+      }
+      // Meine Creator 1.4: Raum-ID unveraendert als Text weitergeben
+      if (!seen.has(h)) seen.set(h, { handle: h, diamonds: e.diamonds ?? null, ...(e.room_id ? { room_id: e.room_id } : {}) });
+    }
+    return { ...t, live_now: [...seen.values()] };
+  });
+  return { rows, dropped };
+}
+
+export interface LiveSyncResult {
+  ok: boolean;
+  written: Record<string, number>;
+  alerts_armed: boolean;
+  alerts_created: number;
+  checks_requested: number;
+  live_start_de?: StartReply;
+  pending_checks: { market: string; room_id: string; handle: string; sec_uid: string | null; requested_at: string }[];
+}
+
+export class LiveMigrationMissing extends Error {}
+
+function srClient(): SupabaseClient {
+  return createSrClient(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.SUPABASE_SERVICE_ROLE_KEY!, {
+    auth: { autoRefreshToken: false, persistSession: false },
+  });
+}
+
+// Eigene Creator: Portal-Profile mit Rolle creator und Handles aus dem
+// Backstage-Pool der letzten zwei Monate (creator_monthly_metrics).
+async function teamHandles(sb: SupabaseClient, handles: string[], now: number): Promise<Set<string>> {
+  const team = new Set<string>();
+  if (handles.length === 0) return team;
+  const d = new Date(now);
+  const from = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() - 1, 1)).toISOString().slice(0, 10);
+  const [profiles, pool] = await Promise.all([
+    sb.from("profiles").select("tiktok_handle_normalized").eq("role", "creator").in("tiktok_handle_normalized", handles),
+    sb.from("creator_monthly_metrics").select("tiktok_handle_normalized").gte("month", from).in("tiktok_handle_normalized", handles),
+  ]);
+  if (profiles.error || pool.error) {
+    // Ohne sichere Team-Zuordnung lieber abbrechen, als eigene Creator im
+    // Scouting zu zeigen.
+    throw new Error("team lookup failed");
+  }
+  for (const r of [...(profiles.data ?? []), ...(pool.data ?? [])] as { tiktok_handle_normalized: string | null }[]) {
+    if (r.tiktok_handle_normalized) team.add(r.tiktok_handle_normalized);
+  }
+  return team;
+}
+
+async function computeAlerts(sb: SupabaseClient, now: number): Promise<{ armed: boolean; created: number; requested: number }> {
+  const data = await loadLiveData(sb, now);
+  if (!data.connected || data.armedAt === null) return { armed: data.armedAt !== null, created: 0, requested: 0 };
+  const hostKeyByRoom = new Map(data.rooms.map((r) => [`${r.market}:${r.room}`, r.id]));
+  const events = toLiveEvents(data.events, hostKeyByRoom);
+  const watch = new Set(events.map((e) => e.sender));
+  const byRoom = buildEventsByRoom(events);
+  let created = 0;
+  let requested = 0;
+  for (const m of MARKETS) {
+    const res = select(selectInput(data, m, now));
+    // nur Raeume mit sec_uid: ohne stabile Identitaet keine Pruefung, kein Alarm
+    const candidates = [...res.scout, ...res.pending].filter((s) => s.row.creator_id);
+    for (const s of candidates) {
+      const roomEvents = byRoom.get(`${s.market}:${s.room}`);
+      if (!roomEvents) continue;
+      const checked = "checked" in s && typeof s.checked === "number" ? s.checked : undefined;
+      const sig = signals({ id: s.id, market: s.market, room: s.room, start: s.start, checked }, roomEvents, watch, now, data.armedAt);
+      if (sig.alertKey) {
+        // Trigger exakt wie signals(): nur Echtzeit-Geschenke an den Host ab Aktivierung
+        // Alarm schreibt nur die Datenbank-Funktion unter der sec_uid-Sperre;
+        // sie prueft alle Bedingungen erneut, Schluessel Markt+sec_uid+Raum.
+        if (!sig.triggerEventId) continue;
+        const { data: ok, error } = await sb.rpc("live_raise_alert", {
+          p_market: s.market,
+          p_creator_id: s.row.creator_id,
+          p_room_id: s.room,
+          p_event_id: sig.triggerEventId,
+        });
+        if (!error && ok === true) created++;
+      } else if (sig.needsCheck) {
+        const reqAt = s.row.check_requested_at ? Date.parse(s.row.check_requested_at) : null;
+        if (reqAt === null || now - reqAt > CHECK_TTL_MS) {
+          const { error } = await sb
+            .from("live_rooms")
+            .update({ check_requested_at: new Date(now).toISOString() })
+            .eq("market", s.market)
+            .eq("room_id", s.room);
+          if (!error) requested++;
+        }
+      }
+    }
+  }
+  return { armed: true, created, requested };
+}
+
+// ZOE 1.6 (PRIORITAET_START 2): Pruefauftraege fuer Masterlisten-Profile, die frisch
+// LIVE sind, aber keine frische Pruefung haben. Einmal je Raum (nur solange
+// check_requested_at leer ist, atomar per Filter im UPDATE), nur DE, Durchsatz des
+// Pruefdienstes (planCheckRequests). Abschalten ohne Deploy: ZOE_AUTO_CHECK_DE=0.
+// Bekannte Grenzen (Codex 20.12.): Zaehlen und Setzen sind getrennt; bei zwei
+// gleichzeitigen Syncs kann das Stundenbudget einmalig um bis zu einen Block
+// ueberschritten werden (es gibt nur einen Dienst im 5-min-Takt; der Pruefdienst
+// begrenzt zusaetzlich selbst). Alarm-Pruefanforderungen (computeAlerts, nur bei
+// scharfen Alarmen) laufen wie bisher getrennt, zaehlen aber ins Stundenbudget.
+async function autoRequestChecks(sb: SupabaseClient, now: number): Promise<number> {
+  if (process.env.ZOE_AUTO_CHECK_DE === "0") return 0;
+  const data = await loadLiveData(sb, now);
+  if (!data.connected || data.problem) return 0;
+  // Paket 1.7 (Abgleich): keine Auftraege, solange die Quelle nicht "ok" ist
+  // (ausserhalb Fenster, blockiert, veraltet) - keine automatische Wiederholung
+  if (sourceState(data.health, "scout_feed", "DE", now, BOARD_ROOM_TTL_MS) !== "ok") return 0;
+  const res = select(selectInput(data, "DE", now));
+  const pending: CheckCandidate[] = res.pending
+    .filter((s) => s.row.creator_id)
+    .map((s) => ({
+      id: s.id, market: s.market, room: s.room, handle: s.row.handle, at: s.at,
+      requestedAt: s.row.check_requested_at ? Date.parse(s.row.check_requested_at) : null,
+    }));
+  const hourAgo = new Date(now - 3600_000).toISOString();
+  const { count, error: countError } = await sb
+    .from("live_rooms")
+    .select("room_id", { count: "exact", head: true })
+    .eq("market", "DE")
+    .gte("check_requested_at", hourAgo);
+  if (countError || typeof count !== "number") return 0; // ohne sicheren Zaehler keine neuen Auftraege
+  let requested = 0;
+  for (const c of planCheckRequests(pending, count)) {
+    const { data: upd, error } = await sb
+      .from("live_rooms")
+      .update({ check_requested_at: new Date(now).toISOString() })
+      .eq("market", "DE")
+      .eq("room_id", c.room)
+      .eq("creator_id", c.id)
+      .is("check_requested_at", null)
+      .select("room_id");
+    if (!error && Array.isArray(upd) && upd.length === 1) requested++;
+  }
+  return requested;
+}
+
+export async function syncLiveRooms(payload: LivePayload): Promise<LiveSyncResult> {
+  const sb = srClient();
+  const now = Date.now();
+
+  const handles = [...new Set(payload.rooms.map((r) => String(r.handle)))];
+  const team = await teamHandles(sb, handles, now);
+  const team2 = cleanTeam(payload.team);
+  // Wer laut Backstage gerade als eigener Creator LIVE ist, gehoert ebenfalls zum Team
+  for (const t of team2.rows) for (const e of t.live_now) team.add(e.handle);
+  const rooms = payload.rooms.map((r) => ({ ...r, is_team: team.has(String(r.handle)) }));
+
+  const { data: written, error } = await sb.rpc("live_ingest", { p: { ...payload, rooms, team: team2.rows } });
+  if (error) {
+    if (isMissingRelation(error)) throw new LiveMigrationMissing("migration 0068 missing");
+    throw new Error(`live_ingest failed: ${error.message}`);
+  }
+
+  const alerts = await computeAlerts(sb, now);
+  const autoRequested = await autoRequestChecks(sb, now);
+
+  const { data: pending } = await sb
+    .from("live_rooms")
+    .select("market,room_id,handle,creator_id,check_requested_at")
+    .gte("check_requested_at", new Date(now - CHECK_TTL_MS).toISOString())
+    .in("status", ["live", "unknown", "error"])
+    .order("check_requested_at", { ascending: false })
+    .limit(50);
+
+  const result: LiveSyncResult = {
+    ok: true,
+    written: (written ?? {}) as Record<string, number>,
+    alerts_armed: alerts.armed,
+    alerts_created: alerts.created,
+    checks_requested: alerts.requested + autoRequested,
+    // sec_uid fuer den Pruefdienst (Konzept 6.7): Ergebnis eindeutig der stabilen ID zuordnen
+    pending_checks: ((pending ?? []) as { market: string; room_id: string; handle: string; creator_id: string | null; check_requested_at: string }[]).map(
+      (p) => ({ market: p.market, room_id: p.room_id, handle: p.handle, sec_uid: p.creator_id, requested_at: p.check_requested_at }),
+    ),
+  };
+
+  // Separate from manual requests. Never send IDs via the older fallback key.
+  if (process.env.ZOE_START_DE === "1" && process.env.LIVE_SYNC_BEARER &&
+      process.env.LIVE_SYNC_BEARER !== process.env.BACKSTAGE_SYNC_BEARER) {
+    try { result.live_start_de = await collectStarts(sb); }
+    catch { result.live_start_de = {state:"unavailable",jobs:[]}; }
+  }
+
+  await writeAudit({
+    actorId: null,
+    actorRole: "system",
+    action: "live.sync.run",
+    targetTable: "live_rooms",
+    targetId: null,
+    payload: {
+      received: {
+        rooms: payload.rooms.length,
+        metrics: payload.metrics.length,
+        events: payload.events.length,
+        checks: payload.checks.length,
+        health: payload.health.length,
+        team: payload.team.length,
+        team_entries_dropped: team2.dropped,
+      },
+      written: result.written,
+      alerts_created: result.alerts_created,
+      checks_requested: result.checks_requested,
+    },
+    ok: true,
+  });
+
+  return result;
+}

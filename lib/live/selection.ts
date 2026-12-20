@@ -1,0 +1,342 @@
+// LIVE-Raster · reine Auswahl-Logik (Port von ZOE-LIVE/selection.mjs, 19.12.2026)
+//
+// Nur serverseitig verwenden. Die Eingaben kommen aus vertrauenswuerdigen
+// Server-Adaptern (Datenbank, Sync-Dienst), nie aus dem Browser.
+// Alle Zeitstempel sind UTC-Millisekunden. Diese Datei hat bewusst KEINE
+// Imports, damit Tests sie ohne Build direkt laden koennen
+// (tests/live-selection.test.cjs, wie tests/portal-pause.test.cjs).
+//
+// Abweichungen gegenueber der Referenz (alle zusaetzlich, Referenzfaelle
+// bleiben unveraendert gueltig):
+//   * live kann null sein = Abfrage fehlgeschlagen oder Zustand unbekannt.
+//     Solche Raeume landen in result.unclear und zaehlen NIE als offline.
+//   * validateTake wirft TakeError mit einem Grund-Code statt Error.
+//   * nextDecision bildet Gruen/Rot/Rueckgaengig mit Versionspruefung ab
+//     (dieselbe Regel prueft die Datenbank-Funktion live_decide, 0068).
+
+export type Market = "DE" | "FR";
+export const MARKETS: readonly Market[] = ["DE", "FR"];
+
+// Testwerte aus der Vorgabe (04-Scouting-LIVE.md): 90 s fuer den Raum,
+// 5 min fuer die Einladbarkeitspruefung. Die Anzeige nutzt laengere Fristen,
+// weil der Scout-Feed nur etwa alle 5 Minuten einen Stapel liefert.
+export const REF_ROOM_TTL_MS = 90_000;
+export const REF_CHECK_TTL_MS = 300_000;
+export const BOARD_ROOM_TTL_MS = 360_000 - 1;
+export const TAKE_ROOM_TTL_MS = 3 * 60_000;
+export const CHECK_TTL_MS = 5 * 60_000;
+// ZOE 1.4 (Update 1.1 Abschnitt 3): bei der Zuordnung (Gruen) hoechstens 3 min
+// alte Bestaetigung; dieselbe Frist erzwingt live_decide ab Entwurf 0071 v1.1.
+export const TAKE_CHECK_TTL_MS = 3 * 60_000;
+
+export interface RoomRecord {
+  id: string; // interne, unveraenderliche Creator-ID (live_creators.id)
+  market: Market;
+  room: string; // Raum-ID
+  live: boolean | null; // true = laeuft, false = beendet, null = unbekannt/Fehler
+  at: number; // Zeit der Statusmeldung
+  start: number; // Sitzungsstart (oder erste Sichtung, falls Start unbekannt)
+  diamonds?: number | null;
+  ambiguous?: boolean;
+  [extra: string]: unknown;
+}
+
+export interface CheckRecord {
+  id: string;
+  market: Market;
+  room: string | null;
+  eligible: boolean | null; // null = unbekannt oder Fehler
+  at: number;
+  ambiguous?: boolean;
+}
+
+export interface SelectInput<R extends RoomRecord = RoomRecord> {
+  market: Market;
+  rooms: R[];
+  checks: CheckRecord[];
+  master: Set<string>;
+  roster: Map<string, Market>;
+  decided: Set<string>;
+  blocked: Set<string>;
+  now: number;
+  roomTTL?: number;
+  checkTTL?: number;
+}
+
+export type ScoutRow<R extends RoomRecord = RoomRecord> = R & { checked: number };
+
+export interface SelectResult<R extends RoomRecord = RoomRecord> {
+  scout: ScoutRow<R>[]; // frisch als einladbar geprueft
+  team: R[]; // eigene Creator in diesem Markt, ohne Verfuegbarkeitsfilter
+  pending: R[]; // Masterliste, Pruefung offen/alt/unklar
+  unclear: R[]; // Status unbekannt oder Abfrage fehlgeschlagen
+}
+
+const key = (...parts: unknown[]) => JSON.stringify(parts);
+
+function recent(at: unknown, now: number, ms: number): boolean {
+  return typeof at === "number" && Number.isSafeInteger(at) && at <= now && now - at <= ms;
+}
+
+function required(x: unknown): x is string {
+  return typeof x === "string" && x.trim().length > 0;
+}
+
+// Neueste Zeile je Schluessel. Zwei verschiedene Zeilen mit gleicher Zeit
+// gelten als widerspruechlich und werden gesperrt (fail-closed).
+function latest<T extends { at: number }>(records: T[], getKey: (row: T) => string): Map<string, T> {
+  const out = new Map<string, T>();
+  for (const row of records) {
+    if (!Number.isSafeInteger(row.at)) throw new Error("Invalid timestamp");
+    const k = getKey(row);
+    const prev = out.get(k);
+    if (!prev || prev.at < row.at) out.set(k, row);
+    else if (prev.at === row.at && JSON.stringify(prev) !== JSON.stringify(row)) {
+      out.set(k, { at: row.at, ambiguous: true } as unknown as T);
+    }
+  }
+  return out;
+}
+
+export function select<R extends RoomRecord>(input: SelectInput<R>): SelectResult<R> {
+  const { market, rooms, checks, master, roster, decided, blocked, now } = input;
+  const roomTTL = input.roomTTL ?? REF_ROOM_TTL_MS;
+  const checkTTL = input.checkTTL ?? REF_CHECK_TTL_MS;
+  if (!MARKETS.includes(market) || !Number.isSafeInteger(now)) throw new Error("market or time");
+  const free = latest(checks.filter((c) => c.market === market), (c) => c.id);
+  const active = latest(rooms.filter((s) => s.market === market), (r) => r.id);
+  const result: SelectResult<R> = { scout: [], team: [], pending: [], unclear: [] };
+  for (const s of active.values()) {
+    if (s.ambiguous || !required(s.id) || !required(s.room) || !recent(s.at, now, roomTTL)) continue;
+    if (!Number.isSafeInteger(s.start) || s.start > s.at) continue;
+    if (s.live === null) {
+      // Fehler oder unbekannt: weder LIVE noch beendet. Sichtbar halten.
+      if (roster.has(s.id) || master.has(s.id)) result.unclear.push(s);
+      continue;
+    }
+    if (s.live !== true) continue;
+    if (roster.has(s.id)) {
+      if (roster.get(s.id) === market) result.team.push(s);
+      continue; // eigene Creator nie im Scouting, auch nicht im anderen Markt
+    }
+    if (!master.has(s.id) || decided.has(s.id) || blocked.has(s.id)) continue;
+    const c = free.get(s.id);
+    if (
+      !c ||
+      c.ambiguous ||
+      !recent(c.at, now, checkTTL) ||
+      c.at < s.start ||
+      c.room !== s.room ||
+      !(c.eligible === true || c.eligible === false)
+    ) {
+      result.pending.push(s);
+      continue;
+    }
+    if (c.eligible) result.scout.push({ ...s, checked: c.at });
+  }
+  for (const list of [result.scout, result.team, result.pending, result.unclear] as RoomRecord[][]) {
+    // fehlende Diamanten ans Ende, echte 0 davor
+    list.sort((x, y) => (y.diamonds ?? -1) - (x.diamonds ?? -1));
+  }
+  return result;
+}
+
+// ── Hinweise und Alarme ────────────────────────────────────────────────────
+// Eingabevertrag: normalisierte Ereignisse mit finalen Zaehlwerten, genau eine
+// kanonische Ereignis-ID je Geschenkserie. Anwesenheit ist nur Historie.
+// Gast-Geschenke, unklare Empfaenger und Besuche loesen keinen Host-Alarm aus.
+
+export interface LiveEvent {
+  eventId: string;
+  market: Market;
+  room: string;
+  at: number;
+  sender: string; // gehashte bzw. intern markierte Supporter-ID, nie Klarname
+  recipient: string | null; // Creator-ID des Empfaengers, null = unbekannt
+  kind: "gift" | "visit" | string;
+  final?: boolean;
+  count?: number;
+  realtime?: boolean;
+  [extra: string]: unknown;
+}
+
+export type HintRole = "visit" | "host" | "guest" | "unknown";
+export type Hint = LiveEvent & { role: HintRole };
+
+export interface SignalResult {
+  hints: Hint[];
+  needsCheck: boolean;
+  alertKey: string | null;
+  // neuestes Geschenk, das den Alarm ausloesen darf (exakt die supports-Menge)
+  triggerEventId: string | null;
+}
+
+export function signals(
+  s: { id: string; market: Market; room: string; start: number; checked?: number },
+  events: LiveEvent[],
+  watch: Set<string>,
+  now: number,
+  armedAt: number,
+): SignalResult {
+  const seen = new Set<string>();
+  const hints: Hint[] = [];
+  const supports: LiveEvent[] = [];
+  for (const e of events) {
+    if (
+      e.market !== s.market ||
+      e.room !== s.room ||
+      !required(e.eventId) ||
+      seen.has(e.eventId) ||
+      !Number.isSafeInteger(e.at) ||
+      e.at < s.start ||
+      e.at > now ||
+      !required(e.sender) ||
+      !watch.has(e.sender)
+    ) continue;
+    if (e.kind === "visit") {
+      hints.push({ ...e, role: "visit" });
+      seen.add(e.eventId);
+      continue;
+    }
+    if (e.kind !== "gift" || e.final !== true || !Number.isSafeInteger(e.count) || (e.count as number) <= 0) continue;
+    seen.add(e.eventId);
+    const role: HintRole = !required(e.recipient) ? "unknown" : e.recipient === s.id ? "host" : "guest";
+    hints.push({ ...e, role });
+    if (role === "host" && e.at >= armedAt && e.realtime === true) supports.push(e);
+  }
+  const newest = supports.reduce((x, e) => Math.max(x, e.at), -Infinity);
+  const trigger = supports.reduce<LiveEvent | null>((x, e) => (!x || e.at > x.at ? e : x), null);
+  const checked = typeof s.checked === "number" ? s.checked : -Infinity;
+  return {
+    hints,
+    needsCheck: supports.length > 0 && !(checked >= newest),
+    alertKey: supports.length > 0 && checked >= newest ? key(s.market, s.id, s.room, s.start) : null,
+    triggerEventId: trigger ? trigger.eventId : null,
+  };
+}
+
+// ── Uebernehmen (Gruen) ────────────────────────────────────────────────────
+
+export type TakeReason = "bad_request_time" | "not_fresh";
+
+export class TakeError extends Error {
+  reason: TakeReason;
+  constructor(reason: TakeReason, message: string) {
+    super(message);
+    this.reason = reason;
+  }
+}
+
+export interface TakeRequest {
+  id: string;
+  market: Market;
+  room: string;
+  start: number;
+}
+
+// Innerhalb der Server-Aktion erneut ausfuehren. requestTime ist der
+// serverseitige Zeitpunkt der Pruef-Anforderung, nie ein Wert aus dem Browser.
+// Gespeichert wird danach exklusiv unter der stabilen Creator-ID (live_decide).
+export function validateTake<R extends RoomRecord>(
+  ctx: SelectInput<R>,
+  requested: TakeRequest,
+  requestTime: number,
+): { creator: string; room: string; market: Market; checked: number } {
+  if (!Number.isSafeInteger(requestTime) || requestTime > ctx.now) {
+    throw new TakeError("bad_request_time", "Bad request time");
+  }
+  const live = select(ctx).scout.find(
+    (s) =>
+      s.id === requested.id &&
+      s.room === requested.room &&
+      s.start === requested.start &&
+      s.market === requested.market,
+  );
+  if (!live || live.checked < requestTime || live.at < requestTime) {
+    throw new TakeError("not_fresh", "Fresh LIVE and eligibility checks required");
+  }
+  return { creator: live.id, room: live.room, market: live.market, checked: live.checked };
+}
+
+// ── Entscheidungen mit Versionspruefung ────────────────────────────────────
+
+export type DecisionState = "green" | "red" | "withdrawn";
+export type DecisionAction = "green" | "red" | "undo";
+export interface DecisionRow {
+  state: DecisionState;
+  version: number;
+}
+
+export class DecisionConflict extends Error {
+  code: "already_decided" | "version_conflict" | "nothing_to_undo";
+  constructor(code: "already_decided" | "version_conflict" | "nothing_to_undo") {
+    super(code);
+    this.code = code;
+  }
+}
+
+// Gleiche Regel wie public.live_decide (Migration 0068). expectedVersion ist
+// die Version, die das Geraet zuletzt gesehen hat (0 = noch keine Entscheidung).
+// Doppelklick und veraltete Ruecknahme scheitern an der Version.
+export function nextDecision(
+  current: DecisionRow | null,
+  action: DecisionAction,
+  expectedVersion: number,
+): DecisionRow {
+  const version = current ? current.version : 0;
+  if (action === "undo") {
+    if (!current || current.state === "withdrawn") throw new DecisionConflict("nothing_to_undo");
+    if (version !== expectedVersion) throw new DecisionConflict("version_conflict");
+    return { state: "withdrawn", version: version + 1 };
+  }
+  if (current && current.state !== "withdrawn") throw new DecisionConflict("already_decided");
+  if (version !== expectedVersion) throw new DecisionConflict("version_conflict");
+  return { state: action, version: version + 1 };
+}
+
+// ── Pruefauftraege an den DE-Pruefdienst (ZOE 1.6, PRIORITAET_START 2) ─────────
+// Erscheint ein Masterlisten-Profil frisch LIVE ohne frische Pruefung (select():
+// pending), entsteht genau EIN Pruefauftrag je Raum: live_rooms.check_requested_at
+// wird gesetzt, solange es noch leer ist. Der Pruefdienst von ZOE_Admin liest die
+// Auftraege aus pending_checks (Antwort von /api/sync/live-rooms) und arbeitet sie
+// mit seinen eigenen Grenzen ab. Diese Funktion haelt sich zusaetzlich an seinen
+// Durchsatz, damit keine Auftraege verfallen:
+//   * nur DE (der Pruefdienst prueft nur DE)
+//   * je Aufruf hoechstens ein Block (CHECK_BLOCK = 30 Handles)
+//   * offene Auftraege der letzten Stunde hoechstens 4 Bloecke (CHECK_HOUR_CAP = 120)
+// Reihenfolge: juengste LIVE-Meldung zuerst, bei Gleichstand ID (stabil).
+export const CHECK_BLOCK = 30;
+export const CHECK_HOUR_CAP = 120;
+
+export interface CheckCandidate {
+  id: string; // sec_uid
+  market: Market;
+  room: string;
+  handle: string;
+  at: number; // LIVE-Meldung
+  requestedAt: number | null; // live_rooms.check_requested_at
+}
+
+export function planCheckRequests(
+  pending: readonly CheckCandidate[],
+  openLastHour: number,
+  opts: { block?: number; hourCap?: number } = {},
+): CheckCandidate[] {
+  const block = Math.min(opts.block ?? CHECK_BLOCK, CHECK_BLOCK);
+  const cap = Math.min(opts.hourCap ?? CHECK_HOUR_CAP, CHECK_HOUR_CAP);
+  const budget = Math.max(0, Math.min(block, cap - Math.max(0, openLastHour)));
+  if (!budget) return [];
+  const seenRoom = new Set<string>();
+  const seenId = new Set<string>();
+  return pending
+    .filter((c) => c.market === "DE" && c.requestedAt === null && typeof c.id === "string" && c.id && c.room)
+    .sort((a, b) => b.at - a.at || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
+    .filter((c) => {
+      // einmal je Raum und je Creator pro Aufruf
+      if (seenRoom.has(c.room) || seenId.has(c.id)) return false;
+      seenRoom.add(c.room);
+      seenId.add(c.id);
+      return true;
+    })
+    .slice(0, budget);
+}

@@ -1,0 +1,110 @@
+/* Pro Wrapper, im Shadow DOM am inneren Wurzelelement einbinden. */
+[data-zoe-theme]{--bg:#f6f7fa;--surface:#fff;--ink:#151619;--sub:#565b68;--line:#d8dce4;--hot:#b9233e;--positive:#087257;color:var(--ink);background:var(--bg);color-scheme:light}
+[data-zoe-market="DE"]{--accent:#875608;--fill:#f1c35b;--onfill:#231909;--tint:#fff6df;--detail:#a96906}
+[data-zoe-market="FR"]{--accent:#184fc0;--fill:#154abf;--onfill:#fff;--tint:#eef4ff;--detail:#c6273d}
+[data-zoe-theme="black"]{--bg:#090a0d;--surface:#15161b;--ink:#f7f8fb;--sub:#babfcb;--line:#363943;--hot:#ff8195;--positive:#58dbb8;color-scheme:dark}
+[data-zoe-theme="black"][data-zoe-market="DE"]{--accent:#ffd479;--tint:#302718;--detail:#eeb851}
+[data-zoe-theme="black"][data-zoe-market="FR"]{--accent:#91b9ff;--fill:#8fb7ff;--onfill:#0a1a39;--tint:#152743;--detail:#ff7788}
+[data-zoe-theme] .zoe-brand{object-fit:contain;display:block;width:60px;height:60px;background:transparent;flex:none;filter:none;opacity:1;mix-blend-mode:normal}
+[data-zoe-theme] :focus-visible{outline:3px solid var(--accent);outline-offset:3px}
+
+/* Original-WebP vollständig auf dem Hintergrund des Motivs. Keine Bildmaske. */
+.shell .brand.zoe {
+  color:#fff; background:linear-gradient(100deg,#000 43%,#16161a);
+  border-radius:14px; padding:5px 9px 5px 5px; gap:9px;
+  justify-content:flex-start; text-align:left; flex-shrink:0;
+}
+.shell aside .brand.zoe{margin:0 0 22px; min-height:84px}
+.shell .brand.zoe .zoe-brand{width:72px;height:72px;object-fit:contain;flex:none}
+.shell .brand.zoe strong{display:flex;align-items:center;color:#fff;line-height:1.15;font-size:21px;letter-spacing:.01em}
+.shell .brand.zoe small{color:#e5e5ea;letter-spacing:0;font-size:13px;font-weight:500;line-height:1.45}
+.shell .brand.zoe .gold-star{display:block;width:.88em;height:.88em;margin:0 0 0 .16em;color:#edb938;fill:#edb938}
+.shell header .appearance,.shell header .menu-open{width:44px;height:44px;flex:none;border-radius:12px;border:1px solid var(--line);background:var(--surface);color:var(--ink)}
+.shell header .appearance svg{width:21px;height:21px}
+.shell .appearance[aria-pressed=false] .sun,.shell .appearance[aria-pressed=true] .moon{display:none}
+.shell header .appearance:hover,.shell header .menu-open:hover{background:var(--tint)}
+.shell header .menu-open{display:none}
+.shell header .right{gap:8px;margin-left:auto}
+@media(max-width:995px){
+ .shell header{gap:8px;padding:8px 10px;justify-content:flex-start}
+ .shell header .menu-open{display:flex}
+ .shell header .brand.zoe{flex:0 1 auto;padding:3px 9px 3px 3px;gap:6px;border-radius:11px}
+ .shell header .brand.zoe .zoe-brand{width:52px;height:52px}
+ .shell header .brand.zoe strong{font-size:16px}
+ .shell header .brand.zoe small{font-size:11px}
+ .shell header .right{gap:4px}
+}
+@media(max-width:429px){
+ .shell header{padding:7px 6px;gap:4px;min-height:68px}
+ .shell header .brand.zoe{padding:0}
+ .shell header .brand.zoe span{display:none}
+ .shell header .brand.zoe .zoe-brand{width:50px;height:50px;border-radius:8px}
+ .shell header .right{gap:2px}
+ .shell header .right .demo{display:none}
+ .shell header .market.flags{padding:0;gap:2px}
+ .shell header .market .flag{width:44px;min-width:44px;padding:0}
+ .shell header .bell{width:44px}
+}
+@media(max-width:319px){.shell header{flex-wrap:wrap}}
+@media(min-width:359px) and (max-width:429px){
+ .shell header .brand.zoe span{display:flex;padding-right:6px}
+ .shell header .brand.zoe strong{font-size:14px}
+ .shell header .brand.zoe small{display:none}
+}
+
+@media(max-width:740px){.shell .tools{flex-wrap:wrap}.shell .tools .switch{display:flex}.shell .tools .switch button{min-width:44px;min-height:44px}}
+
+/* 1.6.2 · Mobile Navigation, iPhone mit und ohne Homescreen-Installation */
+:host{min-width:0;max-width:100%}
+.shell{--safe-t:env(safe-area-inset-top,0px);--safe-b:env(safe-area-inset-bottom,0px);--safe-l:env(safe-area-inset-left,0px);--safe-r:env(safe-area-inset-right,0px)}
+.shell .main,.shell .right,.shell .line div,.shell .navitem,.shell .navset,.shell .heading,.shell .person div{min-width:0}
+.shell .line div,.shell .navitem,.shell .heading h1,.shell .bigperson h2,.shell .person strong{overflow-wrap:anywhere;white-space:normal}
+.shell .navitem{height:auto;min-height:46px;line-height:1.2}
+.shell .navitem svg,.shell .line svg{flex:none}
+.shell .navitem .num{flex-shrink:0}
+.shell .heading{flex-wrap:wrap}
+.shell dialog{padding-top:calc(20px + var(--safe-t));padding-left:calc(18px + var(--safe-l));padding-right:calc(18px + var(--safe-r));padding-bottom:calc(18px + var(--safe-b));overflow-y:auto}
+.shell dialog .modalbar{position:sticky;top:calc(-20px - var(--safe-t));padding-top:var(--safe-t);margin-top:calc(0px - var(--safe-t));z-index:3;background:var(--surface)}
+.shell dialog .modalbar .square{width:44px;min-height:44px;flex-shrink:0}
+.shell dialog .foot{bottom:calc(-18px - var(--safe-b))}
+@media(max-width:995px){
+ .shell .main{padding-left:var(--safe-l);padding-right:var(--safe-r)}
+ .shell header{position:sticky;top:0;z-index:5;height:auto;padding-top:calc(8px + var(--safe-t));background:var(--surface)}
+ .shell nav{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));align-items:stretch;padding-left:var(--safe-l);padding-right:var(--safe-r)}
+ .shell nav button{min-width:0;width:100%;padding:0 1px;line-height:1.15;letter-spacing:-.02em;font-size:clamp(10px,2.95vw,12px);white-space:normal;overflow-wrap:anywhere}
+ .shell .tools .filter,.shell .tools .search,.shell .tools .sort{min-height:44px}
+ .shell .tools .sort select{min-width:44px;font-size:16px}
+ .shell .tools .switch button{padding-inline:7px;min-width:44px}
+ .shell .tools .search input,.shell dialog input,.shell dialog textarea{font-size:16px}
+ .shell .tabs{flex-wrap:wrap}
+ .shell .tabs button{min-height:44px}
+ .shell #body{scroll-margin-top:calc(84px + var(--safe-t))}
+}
+@media(max-width:440px){
+ .shell .tools{display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:7px}
+ .shell .tools .grow{display:none}
+ .shell .tools .search{grid-column:1/-1;width:100%;min-width:0}
+ .shell .tools .filter{justify-self:start;max-width:100%}
+ .shell .tools .sort{justify-self:end}
+ .shell .tools .switch{justify-self:end}
+ .shell .tools .switch button{padding-inline:4px}
+ .shell .tools .filter b{display:none}
+ .shell .section{flex-wrap:wrap}
+}
+@media(max-width:359px){
+ .shell .tools .filter{font-size:12px;padding:0 5px}
+ .shell nav button{font-size:10px}
+ .shell .grid{grid-template-columns:minmax(0,1fr)}
+}
+@media(max-height:500px) and (orientation:landscape){
+ .shell header{position:relative}
+}
+
+/* ZOE LIVE: primary link outside profile and decision buttons. */
+.shell .zoe-live-link{display:flex;align-items:center;justify-content:center;gap:6px;min-height:44px;background:var(--tint);color:var(--accent);font-weight:650;font-size:14px;text-decoration:none;padding:6px 4px;line-height:1.2}
+.shell .zoe-live-link:hover{text-decoration:underline}
+.shell dialog .zoe-live-link{border-radius:12px;margin:10px 0}
+.shell dialog.room-test-dialog{width:min(100%,760px)}
+.shell .room-test iframe{display:block;width:100%;height:62dvh;border:1px solid var(--line);border-radius:12px}
+.shell .room-test p{overflow-wrap:anywhere}
+.shell .room-help{font-size:14px;color:var(--sub)}

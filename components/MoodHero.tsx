@@ -34,13 +34,7 @@ export function MoodHero({
       />
 
       {/* Z-Watermark dezent */}
-      {/* eslint-disable-next-line @next/next/no-img-element */}
-      <img
-        src="/brand/zoe_monogram_v3.svg"
-        alt=""
-        className="absolute pointer-events-none select-none opacity-[0.04] hidden md:block"
-        style={{ top: "-80px", right: "-100px", width: "520px" }}
-      />
+      {/* ZOE 1.4: altes Monogramm-Wasserzeichen entfernt (nur Originalmarke, ohne Transparenz-Filter) */}
 
       <div className="relative z-10 grid md:grid-cols-[1fr_auto] gap-8 md:gap-12 items-center">
         <div className="min-w-0">
