@@ -38,6 +38,9 @@ export function verbindung(hb, jetzt = new Date()) {
   }
   const warnungen = [];
   if (hb.bedienungshilfe === false) warnungen.push("Bedienungshilfe aus");
+  // Aus Logzeilen abgeleitete Heartbeats kennen beides nicht: nicht raten, Aufträge bleiben blockiert
+  if (hb.bedienungshilfe === "unbekannt") warnungen.push("Bedienungshilfe unbekannt");
+  if (hb.zen_mode === "unbekannt") warnungen.push("Nicht-stören-Stand unbekannt");
   if (hb.zen_mode === 2) warnungen.push("Nicht stören (totale Stille): TikTok-Ton fehlt");
   return { zustand: "verbunden", grund: "ok", alterS: Math.max(0, Math.round(alter)), warnungen };
 }

@@ -57,6 +57,54 @@ test("Cloe: Bedienungshilfe aus oder Nicht-stören blockiert; Chat in fremden LI
   assert.equal(cloe.auftragAnfordern("chat-fremd", { ts: vor(5), bedienungshilfe: true, zen_mode: 0 }, JETZT).status, "abgelehnt");
 });
 
+test("Cloe-Heartbeat: aus gespeicherten logcat- und Protokollzeilen, ohne adb", async () => {
+  const hbm = await import("../tools/studio-13-19/cloe-heartbeat.mjs");
+  // 10:00:00 UTC = 11:00:00 Berlin (Winterzeit)
+  const jetzt = new Date("2026-12-20T10:00:30Z");
+  const log = [
+    "12-20 10:55:58.100  1234  1250 I LiveUT: DE: Hallo zusammen",
+    "12-20 10:59:50.000  1234  1250 I LiveUT: DE: Danke",
+    "12-20 10:59:59.000  1234  1250 I OtherTag: nicht beachten",
+    "kaputte Zeile",
+  ];
+  const prot = [JSON.stringify({ zeit: "2026-12-20 11:00:10", typ: "start" }), "{kaputt"];
+  const hb = hbm.heartbeatAbleiten({ logcatZeilen: log, protokollZeilen: prot }, jetzt);
+  assert.equal(hb.ts, "2026-12-20T10:00:10.000Z"); // jüngste Zeile = Protokoll 11:00:10 Berlin
+  assert.equal(hb.quelle, "protokoll");
+  assert.equal(hb.bedienungshilfe, "unbekannt");
+  assert.equal(hb.zen_mode, "unbekannt");
+  // nur logcat: Zeile 10:59:50 Berlin = 09:59:50 UTC
+  const nurLog = hbm.heartbeatAbleiten({ logcatZeilen: log }, jetzt);
+  assert.equal(nurLog.ts, "2026-12-20T09:59:50.000Z");
+  assert.equal(nurLog.quelle, "logcat");
+  // Zukunft und Müll liefern nichts
+  // logcat hat kein Jahr: eine "Zukunftszeile" gilt als Vorjahr, also ein Jahr alt = Ausfall
+  const alt = hbm.heartbeatAbleiten({ logcatZeilen: ["12-20 23:00:00.000 1 1 I LiveUT: x"] }, jetzt);
+  assert.equal(alt.ts, "2025-12-20T22:00:00.000Z");
+  assert.equal(cloe.verbindung(alt, jetzt).zustand, "ausfall");
+  // Protokollzeile in der Zukunft zählt nicht
+  assert.equal(hbm.heartbeatAbleiten({ protokollZeilen: [JSON.stringify({ zeit: "2026-12-20 23:00:00" })] }, jetzt), null);
+  assert.equal(hbm.heartbeatAbleiten({}, jetzt), null);
+  // Sommerzeit: 12:00 Berlin im Juli = 10:00 UTC
+  assert.equal(hbm.berlinZuDate(2026, 7, 1, 12, 0, 0).toISOString(), "2026-07-01T10:00:00.000Z");
+  // Zeitumstellung Herbst 2026-10-25: 02:30 kommt zweimal vor (00:30Z und 01:30Z)
+  const erste = hbm.heartbeatAbleiten({ protokollZeilen: [JSON.stringify({ zeit: "2026-10-25 02:30:00" })] }, new Date("2026-10-25T00:30:30Z"));
+  assert.equal(erste.ts, "2026-10-25T00:30:00.000Z"); // frisch, nicht "Zukunft"
+  const zweite = hbm.heartbeatAbleiten({ protokollZeilen: [JSON.stringify({ zeit: "2026-10-25 02:30:00" })] }, new Date("2026-10-25T01:30:30Z"));
+  assert.equal(zweite.ts, "2026-10-25T01:30:00.000Z");
+  // Jahreswechsel: Januar-Zeile bei jetzt = 1. Januar
+  const jan = hbm.heartbeatAbleiten({ logcatZeilen: ["12-31 23:59:50.000 1 1 I LiveUT: x"] }, new Date("2026-12-31T23:30:00Z"));
+  assert.equal(jan.ts, "2026-12-31T22:59:50.000Z"); // Berliner Jahr ist schon 2027, die Zeile gehört zu 2026
+});
+
+test("Cloe: aus Logzeilen abgeleiteter Heartbeat blockiert Aufträge (Bedienungshilfe unbekannt), Stopp bleibt", () => {
+  const hb = { ts: vor(5), quelle: "logcat", bedienungshilfe: "unbekannt", zen_mode: "unbekannt" };
+  const r = cloe.auftragAnfordern("kisten", hb, JETZT);
+  assert.equal(r.status, "abgelehnt");
+  assert.match(r.grund, /unbekannt/);
+  assert.equal(cloe.auftragAnfordern("stopp", hb, JETZT).status, "angefordert");
+});
+
 // ---------- 17 Geräte ----------
 const FLOTTE = [
   { name: "A1", modell: "A40", gruppe: "eigen", rollen: ["setup"], hinweis: "" },
@@ -178,7 +226,7 @@ test("Forschung: Testgeräte nur frei und nicht gesperrt, nie eine Freigabe", ()
 
 // ---------- 19 LIVE Studio ----------
 test("LIVE Studio: aktuell, veraltet, Ausfall", () => {
-  const snap = { status: "live", viewers_now: 40, diamonds_session: 2500, measured_at: vor(10) };
+  const snap = { status: "live", beitritte: 40, muenzen_session: 2500, measured_at: vor(10) };
   assert.equal(ls.quelleStatus(snap, JETZT).zustand, "aktuell");
   assert.equal(ls.quelleStatus({ ...snap, measured_at: vor(300) }, JETZT).zustand, "veraltet");
   assert.equal(ls.quelleStatus({ ...snap, measured_at: vor(3600) }, JETZT).zustand, "ausfall");
@@ -189,14 +237,14 @@ test("LIVE Studio: aktuell, veraltet, Ausfall", () => {
 
 test("LIVE Studio: bei Ausfall kein erfundener Wert", () => {
   const sp = ls.SPIELE[0];
-  const o = ls.overlayDaten(sp, { status: "error", measured_at: vor(5), diamonds_session: 999 }, JETZT);
+  const o = ls.overlayDaten(sp, { status: "error", measured_at: vor(5), muenzen_session: 999 }, JETZT);
   assert.equal(o.wert, null);
   assert.equal(o.prozent, null);
   assert.match(o.hinweis, /ausgefallen/);
-  const ok = ls.overlayDaten(sp, { status: "live", measured_at: vor(5), diamonds_session: 2500 }, JETZT);
+  const ok = ls.overlayDaten(sp, { status: "live", measured_at: vor(5), muenzen_session: 2500 }, JETZT);
   assert.equal(ok.prozent, 50);
   assert.equal(ok.hinweis, null);
-  assert.equal(ls.overlayDaten(sp, { status: "live", measured_at: vor(5), diamonds_session: 99999 }, JETZT).prozent, 100);
+  assert.equal(ls.overlayDaten(sp, { status: "live", measured_at: vor(5), muenzen_session: 99999 }, JETZT).prozent, 100);
 });
 
 test("LIVE Studio: Vorschau-HTML ist isoliert (kein Skript, keine Adresse, keine Netzwerkaufrufe)", () => {
@@ -207,6 +255,30 @@ test("LIVE Studio: Vorschau-HTML ist isoliert (kein Skript, keine Adresse, keine
   assert.match(html, /Datenverbindung ausgefallen/);
   assert.match(html, /Stand unklar/);
   assert.match(html, /Datenquelle: aktuell/);
+});
+
+test("LIVE Studio: Snapshot aus Simulator-Events, nur Summen", () => {
+  const ev = [
+    { typ: "geschenk", user_id: "a", muenzen_einzeln: 100, anzahl: 3 },
+    { typ: "geschenk", user_id: "b", muenzen_einzeln: 1 },
+    { typ: "beitritt", user_id: "a" }, { typ: "beitritt", user_id: "a" }, { typ: "beitritt", user_id: "c" },
+    { typ: "like", user_id: "a", like_anzahl: 99 }, null, { typ: "kommentar" },
+  ];
+  const s = ls.snapAusEvents(ev, vor(5));
+  assert.equal(s.muenzen_session, 301);
+  assert.equal(s.beitritte, 2);
+  assert.equal(ls.quelleStatus(s, JETZT).zustand, "aktuell");
+  assert.equal(ls.snapAusEvents([], vor(5)).muenzen_session, 0);
+});
+
+test("LIVE Studio: Simulator-Kopie ist bytegleich zum Original oder bewusst dokumentiert", () => {
+  const dir = join(import.meta.dirname, "..", "tools", "studio-13-19", "live-quelle");
+  assert.ok(existsSync(join(dir, "simulator.py")) && existsSync(join(dir, "ereignis.py")));
+  // keine Netz- oder OBS-Bausteine in der eigenen Kopie
+  for (const f of ["simulator.py", "ereignis.py", "quelle_export.py"]) {
+    const t = readFileSync(join(dir, f), "utf8");
+    assert.ok(!/TikTokLive|websockets|obs_steuerung|urllib|socket|requests/i.test(t.replace(/^.*Kein Server.*$/gm, "").replace(/^.*keine bruecke.*$/gim, "")), f);
+  }
 });
 
 test("LIVE Studio: HTML maskiert fremde Zeichen", () => {

@@ -21,9 +21,21 @@ export function quelleStatus(snap, jetzt = new Date()) {
 
 // Beispiel-Spiele (eigene, rein anzeigend). Jedes liest nur Felder aus snap.
 export const SPIELE = [
-  { id: "ziel", name: "Diamanten-Ziel", feld: "diamonds_session", ziel: 5000, einheit: "Diamanten" },
-  { id: "zuschauer", name: "Zuschauer-Marke", feld: "viewers_now", ziel: 100, einheit: "Zuschauer" },
+  { id: "ziel", name: "Münzen-Ziel", feld: "muenzen_session", ziel: 5000, einheit: "Münzen" },
+  { id: "zuschauer", name: "Gäste-Marke", feld: "beitritte", ziel: 100, einheit: "Beitritte" },
 ];
+
+// Snapshot aus Events im Format von ereignis.py (simulator.py). Nur Summen, nichts wird erfunden.
+// geschenk: muenzen_einzeln * anzahl; beitritt: verschiedene user_id.
+export function snapAusEvents(events, measuredAt) {
+  let muenzen = 0;
+  const gaeste = new Set();
+  for (const e of events ?? []) {
+    if (e?.typ === "geschenk") muenzen += (Number(e.muenzen_einzeln) || 0) * (Number(e.anzahl) || 1);
+    else if (e?.typ === "beitritt" && e.user_id) gaeste.add(String(e.user_id));
+  }
+  return { status: "live", measured_at: measuredAt, muenzen_session: muenzen, beitritte: gaeste.size };
+}
 
 // Was das Overlay zeigt. Bei Ausfall/veraltet: kein erfundener Wert, klarer Hinweis.
 export function overlayDaten(spiel, snap, jetzt = new Date()) {
@@ -73,9 +85,10 @@ body{font-family:system-ui,sans-serif;background:#111;color:#fff;margin:0;paddin
 }
 
 // Standard-Szenarien (fiktive Zahlen), relativ zu "jetzt".
-export function beispielSzenarien(jetzt = new Date()) {
+// events: optional, Beispiel-Events aus live-quelle/beispiel_events.json (Simulator). Ohne Events feste Zahlen.
+export function beispielSzenarien(jetzt = new Date(), events = null) {
   const vor = (s) => new Date(jetzt.getTime() - s * 1000).toISOString();
-  const basis = { status: "live", viewers_now: 42, diamonds_session: 3100 };
+  const basis = events ? snapAusEvents(events, null) : { status: "live", beitritte: 42, muenzen_session: 3100 };
   return [
     { name: "Aktuell", snap: { ...basis, measured_at: vor(20) } },
     { name: "Veraltet (4 min)", snap: { ...basis, measured_at: vor(240) } },
