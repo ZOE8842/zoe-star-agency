@@ -517,7 +517,13 @@ export async function zoeQueryData(
           handle: r.row.handle,
           start: r.row.started_at !== null ? r.start : null,
           // Abgleich 1.7: Bestand nur als Kennzeichnung, Zuordnung haengt nicht davon ab
-          known: r.row.is_team ? ("team" as const) : r.row.in_master ? ("master" as const) : null,
+          // Codex P2: Bestand ueber die stabile ID (Teamliste zuerst, dann Masterliste),
+          // nicht ueber die einzelne Raumzeile
+          known: (r.row.creator_id && data.roster.has(r.row.creator_id)) || r.row.is_team
+            ? ("team" as const)
+            : (r.row.creator_id && data.master.has(r.row.creator_id)) || r.row.in_master
+              ? ("master" as const)
+              : null,
         })),
         now,
       )
