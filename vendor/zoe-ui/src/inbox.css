@@ -1,0 +1,27 @@
+.shell dialog.ib-dialog{width:min(100%,520px)}
+.ib [hidden]{display:none!important}
+.ib{color:var(--ink);font-size:15px;line-height:1.45}
+.ib button,.ib input[type=search],.ib textarea{border:1px solid var(--line);border-radius:11px;padding:9px 10px;min-height:44px;background:var(--surface);color:var(--ink);font-weight:550;min-width:0;font-size:14px}
+.ib button:disabled{opacity:.55;cursor:default}
+.ib button:not(:disabled):hover{border-color:var(--accent)}
+.ib .ib-cards,.ib .ib-download,.ib [aria-pressed=true]{background:var(--fill);color:var(--onfill);border-color:var(--fill)}
+.ib .ib-note{background:var(--tint);padding:12px 14px;border-radius:12px;font-size:13px}
+.ib-note b{display:block;color:var(--accent);margin-bottom:2px}
+.ib-totals{display:grid;grid-template-columns:repeat(4,1fr);margin:18px 0;text-align:center;font-size:12px;color:var(--sub)}
+.ib-totals div+div{border-left:1px solid var(--line)}
+.ib-totals strong{color:var(--ink);font-size:23px;display:block;font-variant-numeric:tabular-nums}
+.ib-import,.ib-source,.ib-actions,.ib-controls{display:flex;gap:8px}
+.ib-import button,.ib-source button,.ib-download,.ib-controls input{flex:1}
+.ib input[type=search],.ib textarea{font-size:16px;font-weight:400}
+.ib textarea{width:100%;margin:8px 0;min-height:68px;height:68px}
+.ib summary{cursor:pointer;font-weight:600;min-height:44px;color:var(--accent);padding-block:10px}
+.ib .ib-caption,.ib .ib-foot,.ib-row small,.ib-list p{font-size:13px;color:var(--sub);margin:6px 0}
+.ib-controls,.ib-actions{margin-top:16px}
+.ib-info{font-size:14px;font-weight:600;margin-top:8px}
+.ib-list p{padding:22px 0;text-align:center}
+.ib-row{display:flex;align-items:center;justify-content:space-between;padding:14px 0;border-bottom:1px solid var(--line);gap:10px;overflow-wrap:anywhere}
+.ib-row small{display:block;margin:2px 0 0}
+.ib-row span{font-size:12px;flex-shrink:0;background:var(--bg);color:var(--sub);padding:5px 8px;border-radius:9px;max-width:42%;text-align:center}
+.ib-row .ib-ok{color:var(--positive);font-weight:700}
+.ib-next{width:100%;margin-top:10px}
+@media(max-width:390px){.ib-totals{font-size:11px}.ib button{padding-inline:6px;font-size:13px}.ib-totals strong{font-size:20px}}

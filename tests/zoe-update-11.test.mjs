@@ -118,8 +118,8 @@ test('Bundles entsprechen den Quellen', () => {
   const css = (u) => u + '\n' + z('design-1.1.css') + '\n' + z('theme.css')
   // ZOE 1.4: zoe.js enthaelt zusaetzlich dashboard-1.4.css (nach design-1.1.css, vor theme.css)
   // Integration 1.4: supporter.css direkt nach ui.css, supporter.js nach ui.js (Supporter 1.4)
-  const zoeCss = z('ui.css') + '\n' + z('supporter.css') + '\n' + z('design-1.1.css') + '\n' + z('dashboard-1.4.css') + '\n' + z('creator-detail.css') + '\n' + z('meine-creator.css') + '\n' + z('theme.css') // Meine Creator 1.4
-  const zoe = '(()=>{\n"use strict";\n' + z('icons.js') + z('brand.js') + z('live-links.js') + 'const styles=' + JSON.stringify(zoeCss) + ';\n' + z('creator-detail.js') + '\n' + z('ui.js') + '\n' + z('supporter.js') + '\n' + z('meine-creator.js') + '\n})();\n'
+  const zoeCss = z('ui.css') + '\n' + z('supporter.css') + '\n' + z('design-1.1.css') + '\n' + z('dashboard-1.4.css') + '\n' + z('creator-detail.css') + '\n' + z('meine-creator.css') + '\n' + z('theme.css') + '\n' + z('inbox.css') // Meine Creator 1.4, Inbox 12 (1.8)
+  const zoe = '(()=>{\n"use strict";\n' + z('icons.js') + z('brand.js') + z('live-links.js') + 'const styles=' + JSON.stringify(zoeCss) + ';\n' + z('inbox-core.js') + '\n' + z('inbox.js') + '\n' + z('creator-detail.js') + '\n' + z('ui.js') + '\n' + z('supporter.js') + '\n' + z('meine-creator.js') + '\n})();\n'
   const scout = '(()=>{\n"use strict";\n' + s('icons.js') + z('brand.js') + z('live-links.js') + 'const styles=' + JSON.stringify(css(s('ui.css'))) + ';\n' + s('ui.js') + '\n})();\n'
   assert.equal(readRaw('public/zoe-ui/zoe.js'), zoe)
   assert.equal(readRaw('public/zoe-ui/scout-1.1.js'), scout)
