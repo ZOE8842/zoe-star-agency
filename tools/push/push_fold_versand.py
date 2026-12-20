@@ -398,6 +398,7 @@ def alle_versenden(api, konf, a, plan, absender) -> int:
     geraet = FoldGeraet(konf["skripte"], a.freigabe or "")
     zahl = {"gesendet": 0, "fehlgeschlagen": 0, "übersprungen": 0, "unklar": 0}
     folge = 0
+    zurueckgestellt, in_folge_zurueck = [], 0
     for n, row in enumerate(offen, 1):
         if a.max and zahl["gesendet"] >= a.max:
             break
@@ -405,7 +406,20 @@ def alle_versenden(api, konf, a, plan, absender) -> int:
         if w:
             raise Stopp(f"Warnhinweis vor Person {n}: {w}")
         aktuell = auswaehlen(api.plan(), row["handle"])          # frischer Stand (Antwort/Zustand) je Person
-        ergebnis = person_versenden(api, geraet, aktuell, absender)
+        try:
+            ergebnis = person_versenden(api, geraet, aktuell, absender)
+        except Stopp as e:
+            # 20.12.: Chat nicht eindeutig (z. B. Profil gerade LIVE) -> NUR diese Person zurückstellen.
+            # Sicher, weil vor claim/issue: kein Link, keine Nachricht. Andere Stopps beenden weiterhin den Lauf.
+            if not str(e).startswith("Chat nicht eindeutig geöffnet"):
+                raise
+            zurueckgestellt.append(aktuell["handle"]); in_folge_zurueck += 1
+            log(f"{n}/{len(offen)} {aktuell['handle']}: zurückgestellt ({sicher(e)})")
+            if in_folge_zurueck >= 4:
+                raise Stopp("4 Personen in Folge nicht eindeutig geöffnet – Lauf angehalten") from None
+            time.sleep(5)
+            continue
+        in_folge_zurueck = 0
         log(f"{n}/{len(offen)} {aktuell['handle']}: {ergebnis}")
         if ergebnis.startswith("gesendet"):
             zahl["gesendet"] += 1; folge = 0
@@ -427,7 +441,9 @@ def alle_versenden(api, konf, a, plan, absender) -> int:
         if n % 20 == 0:
             log(f"FORTSCHRITT {n}/{len(offen)}: " + ", ".join(f"{k} {v}" for k, v in zahl.items()))
         time.sleep(random.uniform(45, 60))
-    log("ENDE: " + ", ".join(f"{k} {v}" for k, v in zahl.items()))
+    log("ENDE: " + ", ".join(f"{k} {v}" for k, v in zahl.items()) + f", zurückgestellt {len(zurueckgestellt)}")
+    if zurueckgestellt:
+        log("ZURÜCKGESTELLT: " + " ".join(zurueckgestellt))
     return 0
 
 
