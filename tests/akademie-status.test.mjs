@@ -42,3 +42,36 @@ test('Status je Person: Quelle und Stand, LIVE PRO nie geschätzt, Doppelungen n
   assert.deepEqual([noDb[0].star.text, noDb[0].star.why], ['–', 'Wochenvergleich für diesen Markt fehlt']) // ohne Quelle kein Status
   assert.equal(by.fr_one.star.why, 'Wochenvergleich für diesen Markt fehlt') // FR-Quelle fehlt hier
 })
+
+test('Codex P2 Update 3: Graduierung nur bei passendem Markt und passender ID, nie per Handle allein', () => {
+  const g = (h, o) => ({tiktok_handle_normalized: h, graduation_status_label: 'Graduiert', management_period_start: '2026-10-01', is_new_creator: false, synced_at: null, ...o})
+  const profiles = [
+    {id: '@gleich', handle: 'gleich', market: 'FR', star: null}, // FR-Profil, gleicher Handle wie ein DE-Eintrag ohne Markt
+    {id: '7000000000000000001', handle: 'de_ok', market: 'DE', star: null},
+    {id: '7000000000000000002', handle: 'id_falsch', market: 'DE', star: null},
+    {id: '@fr_ok', handle: 'fr_ok', market: 'FR', star: null},
+    {id: '7000000000000000003', handle: 'markt_falsch', market: 'DE', star: null},
+    {id: '7000000000000000004', handle: 'per_id', market: 'DE', star: null},
+  ]
+  const rows = S.buildStatusRows(profiles, [
+    g('gleich', {markt: null}), g('de_ok', {markt: null}), g('id_falsch', {creator_id: '7999999999999999999'}),
+    g('fr_ok', {markt: 'FR'}), g('markt_falsch', {markt: 'FR'}), g('per_id', {creator_id: '7000000000000000004', markt: 'DE'}),
+  ], {})
+  const by = Object.fromEntries(rows.map((r) => [r.handle, r]))
+  assert.deepEqual([by.gleich.graduation.text, by.gleich.graduation.why, by.gleich.months], ['–', 'Markt des Backstage-Eintrags unbekannt', []])
+  assert.equal(by.de_ok.graduation.text, 'Graduiert')
+  assert.match(by.de_ok.graduation.source, /ohne Marktfeld, nur DE/)
+  assert.equal(by.de_ok.months.length, 3)
+  assert.deepEqual([by.id_falsch.graduation.why, by.id_falsch.months], ['Backstage-ID passt nicht zur Person', []])
+  assert.match(by.fr_ok.graduation.source, /Markt FR/)
+  assert.deepEqual([by.markt_falsch.graduation.why, by.markt_falsch.months], ['Backstage-Eintrag gehört zu Markt FR', []])
+  assert.match(by.per_id.graduation.source, /per ID/)
+  const fremd = S.buildStatusRows([{id: '@fr_x', handle: 'fr_x', market: 'FR', star: null}], [g('fr_x', {markt: 'FR', creator_id: '7111111111111111111'})], {})
+  assert.deepEqual([fremd[0].graduation.why, fremd[0].months], ['Backstage-ID vorhanden, Person ohne ID: Zuordnung nicht belegbar', []])
+})
+
+test('Loader der Seite liest Quellmarkt und Backstage-ID mit', () => {
+  const page = read('app/portal/admin/akademie/page.tsx')
+  assert.ok(page.includes('markt:raw_snapshot->>market') && page.includes('creator_id:raw_snapshot->>creator_id'))
+  assert.ok(page.includes('[${r.graduation.source}]')) // Herkunft sichtbar
+})

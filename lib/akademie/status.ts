@@ -18,6 +18,24 @@ export interface GradRow {
   management_period_start: string | null;
   is_new_creator: boolean | null;
   synced_at: string | null;
+  // Codex P2 (Update 3): Quellmarkt und Backstage-ID aus raw_snapshot, nur zur Prüfung der Zuordnung
+  markt?: string | null;
+  creator_id?: string | null;
+}
+
+// Passt der Backstage-Eintrag zur Person? Handle allein reicht nicht:
+//   * vorhandene Backstage-ID muss zur ID der Person passen (Person-ID = Backstage creator_id oder @Handle)
+//   * vorhandener Quellmarkt muss zum Markt der Person passen
+//   * ohne Marktangabe nur für DE-Profile (FR-Einträge tragen seit 20.12. ausdrücklich FR), gekennzeichnet
+export function gradMatch(p: { id: string; market: Market }, g: GradRow): { ok: true; note: string } | { ok: false; why: string } {
+  const id = g.creator_id ? String(g.creator_id) : "";
+  if (id && /^[0-9]{5,25}$/.test(p.id) && id !== p.id) return { ok: false, why: "Backstage-ID passt nicht zur Person" };
+  // Codex P2: Eintrag mit ID, Person nur mit @Handle -> Gleichheit nicht belegbar, ablehnen
+  if (id && !/^[0-9]{5,25}$/.test(p.id)) return { ok: false, why: "Backstage-ID vorhanden, Person ohne ID: Zuordnung nicht belegbar" };
+  const m = g.markt === "DE" || g.markt === "FR" ? g.markt : null;
+  if (m && m !== p.market) return { ok: false, why: `Backstage-Eintrag gehört zu Markt ${m}` };
+  if (!m && p.market !== "DE") return { ok: false, why: "Markt des Backstage-Eintrags unbekannt" };
+  return { ok: true, note: id && id === p.id ? "per ID" : m ? `Markt ${m}` : "ohne Marktfeld, nur DE" };
 }
 
 export interface Cell { text: string; source: string; why?: string }
@@ -77,8 +95,15 @@ export function buildStatusRows(
   return profiles
     .map((p) => {
       const h = p.handle.toLowerCase();
-      const g = byHandle.get(h);
-      const graduation = g === null ? { text: "–", source: "Backstage (creator_backstage_meta)", why: "mehrere Einträge, nicht eindeutig" } : gradCell(g, grad !== null);
+      const raw = byHandle.get(h);
+      // Codex P2: Zuordnung erst nach ID- und Marktprüfung, sonst kein Status und keine Monate
+      const check = raw ? gradMatch(p, raw) : null;
+      const g = raw && check && check.ok ? raw : raw === null ? null : undefined;
+      const graduation = raw === null
+        ? { text: "–", source: "Backstage (creator_backstage_meta)", why: "mehrere Einträge, nicht eindeutig" }
+        : check && !check.ok
+          ? { text: "–", source: "Backstage (creator_backstage_meta)", why: check.why }
+          : { ...gradCell(g ?? undefined, grad !== null), ...(check && check.ok ? { source: `Backstage (creator_backstage_meta, ${check.note})` } : {}) };
       return {
         handle: p.handle, market: p.market,
         star: starCell(p.star, starSource[p.market]?.file ?? null),

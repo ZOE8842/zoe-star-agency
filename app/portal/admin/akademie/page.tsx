@@ -25,7 +25,7 @@ async function loadGrad(sb: SupabaseClient, handles: string[]): Promise<GradRow[
     for (let i = 0; i < handles.length; i += 200) {
       const { data, error } = await sb
         .from("creator_backstage_meta")
-        .select("tiktok_handle_normalized, graduation_status_label, management_period_start, is_new_creator, synced_at")
+        .select("tiktok_handle_normalized, graduation_status_label, management_period_start, is_new_creator, synced_at, markt:raw_snapshot->>market, creator_id:raw_snapshot->>creator_id")
         .in("tiktok_handle_normalized", handles.slice(i, i + 200));
       if (error) return null;
       out.push(...((data ?? []) as GradRow[]));
@@ -167,6 +167,8 @@ export default async function AkademiePage() {
               <li key={r.market + r.handle}>
                 <b>@{r.handle}</b> · {r.market} · Star: {r.star.text}{r.star.why ? ` (${r.star.why})` : ""} ·
                 LIVE PRO: {r.livePro.text} · Graduierung: {r.graduation.text}{r.graduation.why ? ` (${r.graduation.why})` : ""}
+                {/* Codex P2: Herkunft der Zuordnung sichtbar (z. B. "ohne Marktfeld, nur DE") */}
+                {r.graduation.text !== "–" || r.months.length ? ` [${r.graduation.source}]` : ""}
                 {r.months.length ? ` · Monate ${r.months.map((m) => monthName(m.month)).join(", ")} (abgeleitet)` : ""}
               </li>
             ))}
