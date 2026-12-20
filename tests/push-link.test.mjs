@@ -102,3 +102,14 @@ test('Codex P2 (1.3): "kein Push" umschalten behält die Zeiten, gesendet werden
   assert.match(f, /change\(\{ skip: e\.target\.checked, times: value\.times \}\)/)
   assert.match(read('app/push/PushLink.tsx'), /const slots: Slots = skip \? EMPTY : times/)
 })
+
+test('Push 1.5: nach dem Absenden nur Bestätigung, Hinweis vorher, Testmodus gleiche Regel, Texte ohne Änderung', async () => {
+  const comp = read('app/push/PushLink.tsx')
+  assert.doesNotMatch(comp, /T\.edit/)
+  assert.match(comp, /\{T\.final\}/)
+  assert.match(comp, /r\.reason === "already_submitted"/)
+  assert.match(read('lib/push/store.ts'), /if \(st\.decision\) return \{ ok: false, reason: "already_submitted"/)
+  const dates = read('lib/push/dates.ts') + read('lib/planung/core.ts')
+  assert.doesNotMatch(dates, /kannst du deine Zeiten über deinen persönlichen Link ändern|Du kannst sie bis dahin ändern|Tu peux modifier|değiştirebilirsin/)
+  assert.match(read('supabase/migrations/0070_push_planung.sql'), /create trigger push_plan_slots_immutable before update or delete/)
+})

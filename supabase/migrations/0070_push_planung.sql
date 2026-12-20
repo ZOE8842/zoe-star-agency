@@ -18,8 +18,10 @@
 --     ((Mittwoch - 2 Tage)::timestamp AT TIME ZONE 'Europe/Berlin'), keine festen Offsets.
 --     Mo 00:00:00 ist die erste geschlossene Sekunde. Nachfrist nur gezielt (grace_until).
 --   * Eingabe = Push-Zeit (HH:MM, Berliner Zeit), höchstens eine pro Tag. Yang bekommt die Push-Zeit.
---   * Jede Speicherung ersetzt den Wochenstand vollständig. Erwartete Version ist Pflicht (NULL = abgelehnt),
---     parallele Erstabgaben ergeben einen Versionskonflikt. Speichern, Version und Protokoll atomar.
+--   * Push 1.5 (Nesip 20.12.2026, Vorrang vor 1.2/1.4): Die ERSTE Einreichung je Markt, Person und Mittwoch
+--     ist endgültig, auch ein Verzicht. Kein UPDATE, kein Löschen/Neuanlegen (Trigger), neue Links, Neuladen,
+--     zwei Geräte und Nachfrist ergeben keine zweite Antwort (reason 'already_submitted').
+--     Erwartete Version ist Pflicht und muss 0 sein (NULL = abgelehnt). Speichern und Protokoll atomar.
 --   * "offen" = Empfänger ohne Antwort; "gemeldet" / "verzichtet" / "verspätet" aus der Antwort.
 --   * Schreiben nur bei vollständigem, frischem Empfängerabgleich und aktueller Berechtigung.
 --   * Austritt beim Abgleich = Berechtigung weg und Link widerrufen.
@@ -31,7 +33,7 @@
 
 -- Uhr der Push-Funktionen (eigene Funktion, damit isolierte Tests die Fristgrenze prüfen können)
 create or replace function public.push_clock()
-returns timestamptz language sql stable as $$ select now() $$;
+returns timestamptz language sql volatile as $$ select clock_timestamp() $$; -- 1.5: Zeit NACH dem Warten auf Sperren
 
 create or replace function public.push_deadline(p_week_start date)
 returns timestamptz language sql stable as $$
@@ -85,6 +87,7 @@ create table if not exists public.push_recipients (
   token_hash   text        unique check (token_hash ~ '^[0-9a-f]{64}$'),           -- nur Prüfsumme der Linkkennung
   link_created_at timestamptz,
   link_revoked_at timestamptz,
+  link_revision integer not null default 0,           -- 1.5: Ersatz eines Links nur mit der gelesenen Revision
   primary key (campaign_id, creator_id)
 );
 
@@ -100,7 +103,7 @@ create table if not exists public.push_plan_slots (
   sent_to_yang_at timestamptz,                    -- nur per push_admin_mark_sent, bei Änderung wieder null
   sent_version    integer,
   primary key (campaign_id, creator_id),
-  foreign key (campaign_id, creator_id) references public.push_recipients(campaign_id, creator_id) on delete cascade,
+  foreign key (campaign_id, creator_id) references public.push_recipients(campaign_id, creator_id) on delete restrict,
   constraint push_plan_slots_valid check (public.push_slots_ok(decision, slots))
 );
 
@@ -119,6 +122,26 @@ create table if not exists public.push_plan_log (
   changed_at   timestamptz not null,
   changed_by   uuid
 );
+
+-- Push 1.5: abgesendete Antworten unveränderlich (kein UPDATE der Antwort, kein DELETE).
+-- Erlaubt ist nur der separate Versandvermerk sent_to_yang_at / sent_version.
+create or replace function public.push__immutable()
+returns trigger language plpgsql as $$
+begin
+  if tg_op = 'DELETE' then
+    raise exception 'push_plan_slots: abgesendete Antworten dürfen nicht gelöscht werden';
+  end if;
+  if new.campaign_id is distinct from old.campaign_id or new.creator_id is distinct from old.creator_id
+     or new.decision is distinct from old.decision or new.slots is distinct from old.slots
+     or new.version is distinct from old.version or new.late is distinct from old.late
+     or new.source is distinct from old.source or new.updated_at is distinct from old.updated_at then
+    raise exception 'push_plan_slots: abgesendete Antworten sind unveränderlich';
+  end if;
+  return new;
+end $$;
+drop trigger if exists push_plan_slots_immutable on public.push_plan_slots;
+create trigger push_plan_slots_immutable before update or delete on public.push_plan_slots
+  for each row execute function public.push__immutable();
 
 alter table public.push_campaigns  enable row level security;
 alter table public.push_recipients enable row level security;
@@ -149,16 +172,19 @@ begin
   select * into c from public.push_campaigns where id = p_campaign_id for share;
   if not found then return jsonb_build_object('ok', false, 'reason', 'invalid'); end if;
   if c.market <> 'DE' then return jsonb_build_object('ok', false, 'reason', 'market_locked'); end if;
-  -- Abgleich muss vollständig, endlich, nicht in der Zukunft und nicht zu alt sein (Codex P2)
-  if c.roster_complete is not true or c.roster_synced_at is null or not isfinite(c.roster_synced_at)
-     or c.roster_synced_at > v_now or v_now - c.roster_synced_at > public.push_roster_max_age() then
-    return jsonb_build_object('ok', false, 'reason', 'roster_stale');
-  end if;
   -- Empfängerzeile sperren: Widerruf/Neuausstellung und Speichern laufen nacheinander (Codex P2)
   select * into r from public.push_recipients where campaign_id = p_campaign_id and creator_id = p_creator_id for update;
   if not found or r.eligible is not true then return jsonb_build_object('ok', false, 'reason', 'not_eligible'); end if;
   if p_token_hash is not null and (r.token_hash is distinct from p_token_hash or r.link_revoked_at is not null) then
     return jsonb_build_object('ok', false, 'reason', 'invalid');
+  end if;
+  -- Codex P2 (1.5): Zeit erst NACH dem Warten auf beide Sperren bestimmen, Runde frisch lesen
+  v_now := public.push_clock();
+  select * into c from public.push_campaigns where id = p_campaign_id;
+  -- Abgleich muss vollständig, endlich, nicht in der Zukunft und nicht zu alt sein (Codex P2)
+  if c.roster_complete is not true or c.roster_synced_at is null or not isfinite(c.roster_synced_at)
+     or c.roster_synced_at > v_now or v_now - c.roster_synced_at > public.push_roster_max_age() then
+    return jsonb_build_object('ok', false, 'reason', 'roster_stale');
   end if;
   if v_now >= greatest(c.deadline, coalesce(c.grace_until, c.deadline)) then
     return jsonb_build_object('ok', false, 'reason', 'closed');
@@ -169,33 +195,23 @@ begin
   end if;
   v_status := case when v_late then 'verspaetet' when p_decision = 'no_push' then 'verzichtet' else 'gemeldet' end;
 
+  -- Push 1.5: Es gibt nur die erste Einreichung. Liegt schon eine Antwort vor, wird nichts geändert.
   select * into s from public.push_plan_slots
-   where campaign_id = p_campaign_id and creator_id = p_creator_id for update;
+   where campaign_id = p_campaign_id and creator_id = p_creator_id;
   if found then
-    if s.version <> p_expected_version then
-      return jsonb_build_object('ok', false, 'reason', 'conflict', 'version', s.version);
-    end if;
-    v_version := s.version + 1;
-    update public.push_plan_slots
-       set decision = p_decision, slots = p_slots, version = v_version, late = v_late, source = p_source,
-           updated_at = v_now,
-           -- geänderter Inhalt erscheint wieder als ungesendet (alte Bestätigung bleibt im Protokoll)
-           sent_to_yang_at = case when s.decision = p_decision and s.slots = p_slots then s.sent_to_yang_at end,
-           sent_version    = case when s.decision = p_decision and s.slots = p_slots then s.sent_version end
-     where campaign_id = p_campaign_id and creator_id = p_creator_id;
-  else
-    if p_expected_version <> 0 then
-      return jsonb_build_object('ok', false, 'reason', 'conflict', 'version', 0);
-    end if;
-    v_version := 1;
-    begin
-      insert into public.push_plan_slots (campaign_id, creator_id, decision, slots, version, late, source, updated_at)
-      values (p_campaign_id, p_creator_id, p_decision, p_slots, 1, v_late, p_source, v_now);
-    exception when unique_violation then
-      -- parallele Erstabgabe: als Versionskonflikt melden
-      return jsonb_build_object('ok', false, 'reason', 'conflict', 'version', 1);
-    end;
+    return jsonb_build_object('ok', false, 'reason', 'already_submitted', 'version', s.version);
   end if;
+  if p_expected_version <> 0 then
+    return jsonb_build_object('ok', false, 'reason', 'conflict', 'version', 0);
+  end if;
+  v_version := 1;
+  begin
+    insert into public.push_plan_slots (campaign_id, creator_id, decision, slots, version, late, source, updated_at)
+    values (p_campaign_id, p_creator_id, p_decision, p_slots, 1, v_late, p_source, v_now);
+  exception when unique_violation then
+    -- parallele Erstabgabe (zwei Geräte/Anfragen): die zweite gilt als bereits eingereicht
+    return jsonb_build_object('ok', false, 'reason', 'already_submitted', 'version', 1);
+  end;
 
   insert into public.push_plan_log (campaign_id, creator_id, action, status, source, old_decision, old_slots,
                                     new_decision, new_slots, version, changed_at, changed_by)
@@ -316,18 +332,28 @@ begin
 end $$;
 
 -- Link ausstellen oder neu ausstellen (alter Link wird ungültig). Linkkennung erzeugt der App-Server.
-create or replace function public.push_admin_link(p_campaign_id uuid, p_creator_id text, p_token_hash text)
-returns jsonb language plpgsql volatile security definer set search_path = public as $$
+-- 1.5: Erstausstellung ohne Revision. Ersatz eines vorhandenen Links nur mit der zuvor gelesenen Revision
+-- (zwei parallele Anforderungen -> genau eine gewinnt). Nach einer Abgabe wird kein Link mehr ersetzt.
+create or replace function public.push_admin_link(
+  p_campaign_id uuid, p_creator_id text, p_token_hash text, p_expected_revision integer default null
+) returns jsonb language plpgsql volatile security definer set search_path = public as $$
 declare r public.push_recipients%rowtype;
 begin
   if public.portal_is_allowed_admin() is not true then return jsonb_build_object('ok', false, 'reason', 'forbidden'); end if;
   if p_token_hash is null or p_token_hash !~ '^[0-9a-f]{64}$' then return jsonb_build_object('ok', false, 'reason', 'bad_request'); end if;
   select * into r from public.push_recipients where campaign_id = p_campaign_id and creator_id = p_creator_id for update;
   if not found or r.eligible is not true then return jsonb_build_object('ok', false, 'reason', 'not_eligible'); end if;
+  if exists (select 1 from public.push_plan_slots where campaign_id = p_campaign_id and creator_id = p_creator_id) then
+    return jsonb_build_object('ok', false, 'reason', 'already_submitted');
+  end if;
+  if r.token_hash is not null and p_expected_revision is distinct from r.link_revision then
+    return jsonb_build_object('ok', false, 'reason', 'stale_revision', 'revision', r.link_revision);
+  end if;
   update public.push_recipients
-     set token_hash = p_token_hash, link_created_at = public.push_clock(), link_revoked_at = null
+     set token_hash = p_token_hash, link_created_at = public.push_clock(), link_revoked_at = null,
+         link_revision = r.link_revision + 1
    where campaign_id = p_campaign_id and creator_id = p_creator_id;
-  return jsonb_build_object('ok', true);
+  return jsonb_build_object('ok', true, 'revision', r.link_revision + 1);
 end $$;
 
 create or replace function public.push_admin_revoke(p_campaign_id uuid, p_creator_id text)
@@ -391,6 +417,7 @@ begin
         'creator_id', r.creator_id, 'handle', r.handle, 'language', r.language, 'origin', r.origin,
         'eligible', r.eligible, 'blocked_reason', r.blocked_reason,
         'link', case when r.token_hash is null then 'keiner' when r.link_revoked_at is not null then 'widerrufen' else 'aktiv' end,
+        'link_revision', r.link_revision,
         'status', case when s.creator_id is null then 'offen'
                        when s.late then 'verspaetet'
                        when s.decision = 'no_push' then 'verzichtet'
@@ -424,7 +451,7 @@ grant execute on function public.push_link_save(text, text, text[], integer) to 
 
 revoke all on function public.push_admin_campaign(text, date) from public, anon;
 revoke all on function public.push_admin_roster(uuid, jsonb, timestamptz, boolean, text) from public, anon;
-revoke all on function public.push_admin_link(uuid, text, text) from public, anon;
+revoke all on function public.push_admin_link(uuid, text, text, integer) from public, anon;
 revoke all on function public.push_admin_revoke(uuid, text) from public, anon;
 revoke all on function public.push_admin_grace(uuid, timestamptz) from public, anon;
 revoke all on function public.push_admin_save(uuid, text, text, text[], integer) from public, anon;
@@ -432,7 +459,7 @@ revoke all on function public.push_admin_mark_sent(uuid, text, integer) from pub
 revoke all on function public.push_admin_overview(uuid) from public, anon;
 grant execute on function public.push_admin_campaign(text, date) to authenticated;
 grant execute on function public.push_admin_roster(uuid, jsonb, timestamptz, boolean, text) to authenticated;
-grant execute on function public.push_admin_link(uuid, text, text) to authenticated;
+grant execute on function public.push_admin_link(uuid, text, text, integer) to authenticated;
 grant execute on function public.push_admin_revoke(uuid, text) to authenticated;
 grant execute on function public.push_admin_grace(uuid, timestamptz) to authenticated;
 grant execute on function public.push_admin_save(uuid, text, text, text[], integer) to authenticated;
