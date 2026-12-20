@@ -5,7 +5,7 @@
 
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { readAllPages, readMonthlyMetrics } from "@/lib/planung/snapshot";
-import { buildFinanceMonth, pickOfficial, type FinanceMonth, type MonthlyFacts, type Official, type OfficialRow, type SummaryRow } from "./core";
+import { buildFinanceMonth, pickOfficial, type FinanceMonth, type MarketOf, type MonthlyFacts, type Official, type OfficialRow, type SummaryRow } from "./core";
 
 export interface FinanceLoad {
   data: FinanceMonth;
@@ -36,11 +36,23 @@ export async function loadFinanceMonth(sb: SupabaseClient, month: string, curren
   ]);
   const rows = (summary.error ? [] : summary.data) as unknown as SummaryRow[];
   const monthly = new Map<string, MonthlyFacts>();
-  for (const [h, m] of metrics?.monthly ?? []) monthly.set(h, { diamonds_month: m.diamonds_month, valid_live_days: m.valid_live_days });
+  for (const [h, m] of metrics?.monthly ?? []) monthly.set(h, { diamonds_month: m.diamonds_month, valid_live_days: m.valid_live_days, synced_at: m.synced_at });
+  // R2: Markt je Creator nur aus Backstage-Meta (raw_snapshot.market), seitenweise, nur lesen
+  const markets: MarketOf = new Map();
+  const meta = await readAllPages((from, to) => sb.from("creator_backstage_meta")
+    .select("tiktok_handle_normalized, markt:raw_snapshot->>market")
+    .order("tiktok_handle_normalized")
+    .range(from, to)).catch(() => ({ data: [], error: true }));
+  if (!meta.error) {
+    for (const r of meta.data as { tiktok_handle_normalized?: unknown; markt?: unknown }[]) {
+      const h = String(r.tiktok_handle_normalized ?? "").toLowerCase();
+      if (h && (r.markt === "DE" || r.markt === "FR")) markets.set(h, r.markt);
+    }
+  }
   const data = buildFinanceMonth(month, current, rows, monthly, {
     summaryError: !!summary.error,
     monthlyError: !metrics || metrics.monthlyError,
-  });
+  }, markets);
   const stamps = [
     ...((summary.error ? [] : summary.data) as { revenue_synced_at?: string | null }[]).map((r) => r.revenue_synced_at ?? ""),
     metrics?.lastSyncedAt ?? "",

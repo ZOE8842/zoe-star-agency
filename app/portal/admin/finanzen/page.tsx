@@ -63,7 +63,7 @@ export default async function FinanzenPage({ searchParams }: { searchParams: Pro
       </header>
 
       <section className={styles.metrics} aria-label="Summen">
-        <T label="Agenturumsatz (Ist)" t={data.totals.agency} />
+        <T label="Agenturanteil (Backstage-Bonus, Ist)" t={data.totals.agency} />
         <T label="Topf Aktivität" t={data.totals.activity} />
         <T label="Topf Stufe" t={data.totals.tier} />
         <T label="Topf Inkrementell" t={data.totals.incremental} />
@@ -72,6 +72,18 @@ export default async function FinanzenPage({ searchParams }: { searchParams: Pro
       {data.notes.map((n) => <p key={n} className={styles.note}>{n}</p>)}
 
       <section aria-label="Offizieller Stand Backstage">
+        {/* R2: Creator-Erlös getrennt vom Agenturanteil; es gibt dafür keine Quelle */}
+        <p className={styles.note}>Creator-Erlös: – ({data.creatorRevenue.why})</p>
+        {/* R2: Summen je Marktangabe aus Backstage-Meta; ohne Angabe wird kein Markt angenommen */}
+        <div className={styles.metrics} aria-label="Summe je Marktangabe">
+          {data.byMarket.map((m) => (
+            <div key={m.market ?? "ohne"} className={styles.metric}>
+              <b>{m.agency.sum === null ? "–" : usd(m.agency.sum)}</b>
+              <small>Creator-Summe {m.market ?? "ohne Marktangabe"} · {m.agency.known} belegt{m.agency.missing ? `, ${m.agency.missing} fehlen` : ""}</small>
+              <small>Stufe {m.tier.sum === null ? "–" : usd(m.tier.sum)} · Aktivität {m.activity.sum === null ? "–" : usd(m.activity.sum)} · Inkrementell {m.incremental.sum === null ? "–" : usd(m.incremental.sum)}</small>
+            </div>
+          ))}
+        </div>
         <h2 className={styles.h2}>Offizieller Agenturstand (Backstage)</h2>
         {official.length === 0 ? (
           <p className={styles.note}>– {officialError ? "Backstage-Übersicht nicht lesbar" : "kein offizieller Stand für diesen Monat in der Datenbank"}</p>
@@ -104,11 +116,11 @@ export default async function FinanzenPage({ searchParams }: { searchParams: Pro
           {data.creators.map((c) => (
             <li key={c.handle}>
               <div className={styles.who}>
-                <b>@{c.handle}</b>
+                <b>@{c.handle}</b> <small>{c.market ?? "Markt –"}</small>
                 <span>{c.share === null ? "–" : c.share.toLocaleString("de-DE") + " %"}</span>
               </div>
               <dl>
-                <div><dt>Agenturumsatz</dt><dd><V c={c.agency} />{c.agencySource === "toepfe" && <small> (Summe der Töpfe)</small>}</dd></div>
+                <div><dt>Agenturanteil (Ist)</dt><dd><V c={c.agency} />{c.agencySource === "toepfe" && <small> (Summe der Töpfe)</small>}</dd></div>
                 <div><dt>Aktivität</dt><dd><V c={c.activity} /></dd></div>
                 <div><dt>Stufe</dt><dd><V c={c.tier} /></dd></div>
                 <div><dt>Inkrementell</dt><dd><V c={c.incremental} /></dd></div>

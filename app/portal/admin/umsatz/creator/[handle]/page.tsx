@@ -11,6 +11,7 @@ import { requireAdmin } from "@/lib/supabase/auth-helpers";
 import { PortalNav } from "@/components/PortalNav";
 import { MobileBackWrapper } from "@/components/mobile/MobileBackWrapper";
 import { CopyButton } from "@/components/admin/CopyButton";
+import { berlinMonthStart } from "@/lib/zeit/berlin-monat";
 
 export const dynamic = "force-dynamic";
 
@@ -271,7 +272,7 @@ export default async function CreatorRevenueHistoryPage({ params }: PageProps) {
   const db = sr();
   const currentMonthIso = (() => {
     const d = new Date();
-    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-01`;
+    return berlinMonthStart(d); // R2: Berliner Kalender statt Serverzeit (UTC)
   })();
 
   const [
@@ -335,7 +336,7 @@ export default async function CreatorRevenueHistoryPage({ params }: PageProps) {
   // Aktueller Monat (fuer Stat-Cards "aktueller Monat")
   const currentIso = (() => {
     const d = new Date();
-    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-01`;
+    return berlinMonthStart(d); // R2: Berliner Kalender statt Serverzeit (UTC)
   })();
   const currentRow = rows.find((r) => r.period_month === currentIso) ?? null;
   const forecastCurrent = currentRow?.forecast_revenue_usd ?? null;

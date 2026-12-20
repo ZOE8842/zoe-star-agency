@@ -14,6 +14,7 @@ import { redirect } from "next/navigation";
 import { createClient } from "@supabase/supabase-js";
 import { getAuthedProfile } from "@/lib/supabase/auth-helpers";
 import { PortalNav } from "@/components/PortalNav";
+import { berlinMonthStart } from "@/lib/zeit/berlin-monat";
 
 export const dynamic = "force-dynamic";
 
@@ -34,7 +35,7 @@ function sr() {
 
 function currentMonthIso(): string {
   const d = new Date();
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-01`;
+  return berlinMonthStart(d); // R2: Berliner Kalender statt Serverzeit (UTC)
 }
 
 // Robust statt fixer -1/-2-Tage-Rechnung: nimm den letzten Tag der

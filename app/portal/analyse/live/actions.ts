@@ -2,6 +2,7 @@
 
 import { revalidatePath } from "next/cache";
 import { createClient } from "@/lib/supabase/server";
+import { berlinMonthEnd, berlinMonthStart } from "@/lib/zeit/berlin-monat";
 
 interface SubmitInput {
   period_label?: string;
@@ -30,8 +31,9 @@ export async function requestLiveReport(
 
   // Default-Period: aktueller Monat
   const now = new Date();
-  const start = new Date(now.getFullYear(), now.getMonth(), 1).toISOString().slice(0, 10);
-  const end = new Date(now.getFullYear(), now.getMonth() + 1, 0).toISOString().slice(0, 10);
+  // R2: Monatsgrenzen nach Berliner Kalender (vorher lokale Zeit + toISOString, an Monatsgrenzen um einen Tag versetzt)
+  const start = berlinMonthStart(now);
+  const end = berlinMonthEnd(now);
 
   const { data, error } = await supabase
     .from("live_performance_reports")
