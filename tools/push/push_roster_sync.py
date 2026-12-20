@@ -36,39 +36,85 @@ def push_woche(heute: date) -> date:
     return heute + timedelta(days=3 - dow + extra)
 
 
-def gruppen_vollstaendig() -> tuple[bool, list[str]]:
-    """Abgleich gilt nur als vollständig, wenn jede Gruppe ganz gelesen wurde (gelesen == laut TikTok)."""
+def gruppen_vollstaendig(snap: dict) -> tuple[bool, list[str]]:
+    """Vollständig nur, wenn JEDE aktuelle DE-Gruppe des Datenstands eine Lesung hat und dort
+    gelesen == laut TikTok gilt (beides ganze Zahlen). Fehlt etwas: unvollständig (fail-closed)."""
     hinweise = []
-    dateien = sorted(MITGLIEDER.glob("mitglieder_*.json"))
-    if not dateien:
-        return False, ["keine Gruppen-Lesung gefunden"]
-    for f in dateien:
+    lesungen = {}
+    for f in sorted(MITGLIEDER.glob("mitglieder_*.json")):
         d = json.loads(f.read_text(encoding="utf-8"))
-        if d.get("gelesen") != d.get("gesamt_laut_tiktok"):
-            hinweise.append(f"{d.get('gruppe')}: {d.get('gelesen')} von {d.get('gesamt_laut_tiktok')} gelesen")
+        lesungen[d.get("gruppe")] = d
+    gruppen = [g["label"] for g in snap["groups"] if g["market"] == "DE" and g["current"]]
+    if not gruppen:
+        return False, ["keine aktuelle DE-Gruppe im Datenstand"]
+    for name in gruppen:
+        d = lesungen.get(name)
+        if d is None:
+            hinweise.append(f"{name}: keine Lesung")
+            continue
+        g, t = d.get("gelesen"), d.get("gesamt_laut_tiktok")
+        if not isinstance(g, int) or not isinstance(t, int) or g != t or t <= 0:
+            hinweise.append(f"{name}: {g} von {t} gelesen")
     return not hinweise, hinweise
 
 
 def zeilen(snap: dict) -> list[dict]:
     gruppen = [g for g in snap["groups"] if g["market"] == "DE" and g["current"]]
     in_gruppe = {i for g in gruppen for i in g["ids"]}
-    rows, gesehen = [], set()
+    rows, nach_id = [], {}
     for p in snap["people"]:
-        if p["market"] != "DE" or p["id"] in gesehen:
+        if p["market"] != "DE":
             continue
         mitglied = p["id"] in in_gruppe
         if not mitglied and not p.get("extra"):
             continue
-        gesehen.add(p["id"])
         gesperrt = p.get("blocked") is True or p.get("active") is not True
-        rows.append({
+        alt = nach_id.get(p["id"])
+        if alt is not None:
+            # gleiche ID mehrfach: Sperre gewinnt, abweichender Handle = widersprüchlich -> nicht berechtigt
+            if gesperrt or alt["handle"] != p["handle"]:
+                alt["eligible"] = False
+                alt["blocked_reason"] = "widersprüchlich" if alt["handle"] != p["handle"] else ("gesperrt" if p.get("blocked") else "inaktiv")
+            if mitglied:
+                alt["origin"] = "gruppe"
+            continue
+        row = {
             "creator_id": p["id"], "handle": p["handle"],
             "language": p.get("language") if p.get("language") in ("DE", "FR", "TR", "EN") else "DE",
             "origin": "gruppe" if mitglied else "einzeln",
             "eligible": not gesperrt,
             "blocked_reason": ("gesperrt" if p.get("blocked") else "inaktiv") if gesperrt else None,
-        })
+        }
+        nach_id[p["id"]] = row
+        rows.append(row)
     return rows
+
+
+class KeineWeiterleitung(urllib.request.HTTPRedirectHandler):
+    """Codex P1: keine Weiterleitung folgen, sonst könnte der Bearer an eine andere Adresse gehen."""
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        raise urllib.error.HTTPError(req.full_url, code, "Weiterleitung abgelehnt", headers, fp)
+
+
+ERLAUBT = {"ok", "rows", "removed", "reason", "unchanged"}
+GRUENDE = {"bad_request", "bad_json", "too_large", "store_unavailable", "stale_sync", "duplicate_id",
+           "duplicate_handle", "market_locked", "bad_week", "invalid", "rejected", "Unauthorized"}
+
+
+def kurz(body: bytes) -> str:
+    """Codex P2: nur geprüfte Zähler und bekannte Gründe ausgeben, nie den Rohtext."""
+    try:
+        d = json.loads(body.decode("utf-8"))
+    except Exception:
+        return "(Antwort nicht lesbar)"
+    if not isinstance(d, dict):
+        return "(unerwartete Antwort)"
+    out = {k: d[k] for k in ERLAUBT if k in d and isinstance(d[k], (bool, int))}
+    if isinstance(d.get("reason"), str) and d["reason"] in GRUENDE:
+        out["reason"] = d["reason"]
+    if isinstance(d.get("error"), str) and d["error"] in GRUENDE:
+        out["reason"] = d["error"]
+    return json.dumps(out, ensure_ascii=False)
 
 
 def main():
@@ -80,7 +126,7 @@ def main():
     snap = json.loads(SNAPSHOT.read_text(encoding="utf-8"))
     if not snap.get("rosterAt"):
         sys.exit("Datenstand ohne rosterAt (Zeitpunkt des Gruppenabgleichs) - erst push_woche_entwurf.py laufen lassen")
-    voll, hinweise = gruppen_vollstaendig()
+    voll, hinweise = gruppen_vollstaendig(snap)
     woche = push_woche(datetime.now(BERLIN).date())
     payload = {
         "market": "DE", "week_start": woche.isoformat(), "synced_at": snap["rosterAt"],
@@ -102,12 +148,12 @@ def main():
         sys.exit("PUSH_SYNC_BEARER fehlt in der Umgebung")
     req = urllib.request.Request(a.url, data=json.dumps(payload).encode("utf-8"), method="POST",
                                  headers={"Content-Type": "application/json", "Authorization": f"Bearer {key}"})
+    opener = urllib.request.build_opener(KeineWeiterleitung)
     try:
-        with urllib.request.urlopen(req, timeout=30) as r:
-            antwort = json.loads(r.read().decode("utf-8"))
-            print(f"HTTP {r.status} · {json.dumps(antwort, ensure_ascii=False)}")
+        with opener.open(req, timeout=30) as r:
+            print(f"HTTP {r.status} · {kurz(r.read())}")
     except urllib.error.HTTPError as e:
-        print(f"HTTP {e.code} · {e.read().decode('utf-8', 'replace')[:300]}")
+        print(f"HTTP {e.code} · {kurz(e.read())}")
         sys.exit(1)
 
 
