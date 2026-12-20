@@ -42,6 +42,8 @@ import {
   type ZoeRequest,
   type ZoeResponse,
   type ZoeSummary,
+  rosterFromRows,
+  type RosterRow,
 } from "./model";
 import { buildDashboard, type DashBoard } from "./dashboard";
 
@@ -176,6 +178,28 @@ const EMPTY_SUMMARY: ZoeSummary = {
   bonus: null,
   forecast: null,
 };
+
+// Hotfix start-1 (Nesip 04:55 "Alle Creator geht nicht"): Bestand der eigenen Creator.
+// Quelle: creator_backstage_meta (Backstage-Creator-Karten, taeglicher Abgleich, nur DE,
+// Lesen nur fuer Admins per RLS). Aktuell = Teil des neuesten Abgleichs (bis 36 h davor)
+// und Betreuung nicht beendet. FR hat keine solche Quelle.
+type RosterState = { kind: "ok"; handles: string[]; at: string } | { kind: "none"; reason: string };
+
+export async function loadRoster(sb: SupabaseClient, market: ZoeMarket, now: number): Promise<RosterState> {
+  if (market !== "DE") return { kind: "none", reason: "Für FR ist kein Creator-Bestand angebunden." };
+  try {
+    const { data, error } = await sb
+      .from("creator_backstage_meta")
+      .select("tiktok_handle_normalized,synced_at,management_period_end")
+      .order("synced_at", { ascending: false })
+      .limit(1000);
+    if (error) return { kind: "none", reason: "Creator-Bestand nicht lesbar." };
+    const r = rosterFromRows((data ?? []) as RosterRow[], now, normalizeLiveHandle);
+    return r ? { kind: "ok", ...r } : { kind: "none", reason: "Creator-Bestand leer." };
+  } catch {
+    return { kind: "none", reason: "Creator-Bestand nicht lesbar." };
+  }
+}
 
 function ownInfo(state: SnapState, market: ZoeMarket, now: number): OwnInfo {
   if (state.kind !== "ok") {
@@ -448,10 +472,12 @@ export async function zoeQueryData(
   viewer: string,
 ): Promise<QueryOutcome> {
   const recruiting = RECRUITING.has(req.view);
-  const [data, snaps, hides] = await Promise.all([
+  const [data, snaps, hides, roster] = await Promise.all([
     loadLiveData(sb, now),
     loadSnapshots(sb, req.market, now),
     loadHides(sb, viewer),
+    // Hotfix start-1: "Alle Creator" braucht den Bestand, nicht nur LIVE-Sichtungen
+    req.view === "own" ? loadRoster(sb, req.market, now) : Promise.resolve(null),
   ]);
 
   if (recruiting) {
@@ -490,7 +516,14 @@ export async function zoeQueryData(
       },
     },
   };
-  if (!recruiting && own === base && (snaps.kind === "failed" || snaps.kind === "missing")) {
+  // Hotfix start-1: Bestand ergaenzt die Liste (nicht LIVE, ohne Diamanten); LIVE-Status
+  // und Zaehler kommen weiter nur aus der Backstage-Liste.
+  const known = new Set(own.own.filter((o) => o.market === req.market).map((o) => o.handle));
+  const rosterExtra: CandOwn[] = roster && roster.kind === "ok"
+    ? roster.handles.filter((h) => !known.has(h)).map((h) => ({ handle: h, market: req.market, listed: false, diamonds: null }))
+    : [];
+  const ownAll: CandOwn[] = [...own.own, ...rosterExtra];
+  if (!recruiting && own === base && (snaps.kind === "failed" || snaps.kind === "missing") && !rosterExtra.length) {
     return { ok: false, message: base.text };
   }
   const freeIds = Object.fromEntries(
@@ -561,7 +594,7 @@ export async function zoeQueryData(
     hiddenInfo: hides.info,
     watch,
     support,
-    own: own.own,
+    own: ownAll,
     ownStale: { DE: req.market === "DE" ? own.stale : true, FR: req.market === "FR" ? own.stale : true },
     roomTTL: BOARD_ROOM_TTL_MS,
     checkTTL: CHECK_TTL_MS,
@@ -619,7 +652,10 @@ export async function zoeQueryData(
     notice =
       own.text +
       (req.view === "own"
-        ? ` Weitere Creator = in den letzten ${OWN_HISTORY_DAYS} Tagen laut Backstage LIVE gelistet, keine vollständige Creator-Liste.`
+        ? roster && roster.kind === "ok"
+          ? ` Alle Creator: ${new Set([...known, ...roster.handles]).size} Profile aus dem Backstage-Creator-Bestand (Abgleich ${formatLocal(roster.at, TZ)}) und den LIVE-Listen der letzten ${OWN_HISTORY_DAYS} Tage` +
+            (snaps.kind === "ok" && snaps.rows[0].live_total != null ? `, Backstage meldet ${snaps.rows[0].live_total} im Bestand.` : ".")
+          : ` Weitere Creator = in den letzten ${OWN_HISTORY_DAYS} Tagen laut Backstage LIVE gelistet, keine vollständige Creator-Liste. ${roster && roster.kind === "none" ? roster.reason : ""}`
         : "");
   }
 

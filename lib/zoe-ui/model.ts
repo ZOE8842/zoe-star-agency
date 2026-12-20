@@ -1000,3 +1000,31 @@ export function cleanSlots(raw: unknown): string[] {
   }
   return out.slice(0, 5);
 }
+
+// Hotfix start-1 · Bestand fuer "Alle Creator" aus creator_backstage_meta (Backstage-Creator-Karten).
+// Aktuell = Teil des neuesten Abgleichs (bis 36 h davor) und Betreuung nicht beendet.
+export interface RosterRow {
+  tiktok_handle_normalized: string | null;
+  synced_at: string | null;
+  management_period_end: string | null;
+}
+
+export function rosterFromRows(
+  rows: RosterRow[],
+  now: number,
+  normalize: (h: string) => string | null,
+): { handles: string[]; at: string } | null {
+  const times = rows.map((r) => (r.synced_at ? Date.parse(r.synced_at) : NaN)).filter((t) => Number.isFinite(t));
+  if (!times.length) return null;
+  const newest = Math.max(...times);
+  const today = new Date(now).toISOString().slice(0, 10);
+  const seen = new Set<string>();
+  for (const r of rows) {
+    const t = r.synced_at ? Date.parse(r.synced_at) : NaN;
+    if (!Number.isFinite(t) || t < newest - 36 * 3_600_000) continue;
+    if (r.management_period_end && r.management_period_end < today) continue;
+    const h = normalize(r.tiktok_handle_normalized ?? "");
+    if (h) seen.add(h);
+  }
+  return { handles: [...seen], at: new Date(newest).toISOString() };
+}
