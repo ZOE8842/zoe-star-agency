@@ -108,6 +108,83 @@ class Api:
     def mark(self, cid, status, note=None): return self._post({"op": "mark", "creator_id": cid, "status": status, **({"note": note} if note else {})})
 
 
+class DbApi:
+    """Direkt gegen die Datenbankfunktionen aus 0077 (Supabase RPC mit Service-Schlüssel vom PC), ohne Deploy.
+    Gleiche Schnittstelle wie Api. Kennung entsteht hier (secrets), in die DB geht nur die Prüfsumme.
+    Nachrichtentext über tools/push/push_nachricht.mjs (gleicher Code wie die App), Link nur über stdin."""
+
+    def __init__(self, supabase_url: str, origin: str, woche: str):
+        if not supabase_url.startswith("https://") or not origin.startswith("https://"):
+            raise Stopp("Supabase-Adresse und Linkursprung müssen https sein")
+        self.rpc = supabase_url.rstrip("/") + "/rest/v1/rpc/"
+        self.origin = origin.rstrip("/")
+        self.woche = woche
+        self.key = os.environ.get("SUPABASE_SERVICE_ROLE_KEY") or self._aus_datei()
+        if not self.key:
+            raise Stopp("Service-Schlüssel fehlt")
+        self.opener = urllib.request.build_opener(KeineWeiterleitung)
+        self.campaign_id = None
+
+    @staticmethod
+    def _aus_datei():
+        try:
+            for z in Path(r"C:\Users\Intel\.claude\secrets.env").read_text(encoding="utf-8").splitlines():
+                if z.strip().startswith("SUPABASE_SERVICE_ROLE_KEY="):
+                    return z.split("=", 1)[1].strip().strip('"').strip("'") or None
+        except OSError:
+            return None
+        return None
+
+    def _rpc(self, fn: str, args: dict) -> dict:
+        req = urllib.request.Request(self.rpc + fn, data=json.dumps(args).encode(), method="POST",
+                                     headers={"Content-Type": "application/json", "apikey": self.key,
+                                              "Authorization": f"Bearer {self.key}"})
+        try:
+            with self.opener.open(req, timeout=30) as r:
+                return json.loads(r.read().decode("utf-8"))
+        except urllib.error.HTTPError as e:
+            return {"ok": False, "reason": f"http_{e.code}"}
+        except Exception as e:  # noqa: BLE001
+            return {"ok": False, "reason": type(e).__name__}
+
+    def plan(self):
+        p = self._rpc("push_device_plan", {"p_market": "DE", "p_week_start": self.woche})
+        if p.get("ok"):
+            self.campaign_id = p.get("campaign_id")
+        return p
+
+    def _c(self):
+        if not self.campaign_id:
+            raise Stopp("Plan zuerst lesen")
+        return self.campaign_id
+
+    def claim(self, cid, absender, chat):
+        return self._rpc("push_device_claim", {"p_campaign_id": self._c(), "p_creator_id": cid,
+                                               "p_sender_handle": absender, "p_chat_handle": chat})
+
+    def issue(self, cid, rev):
+        import hashlib, secrets, subprocess
+        token = secrets.token_urlsafe(32)
+        r = self._rpc("push_device_issue", {"p_campaign_id": self._c(), "p_creator_id": cid,
+                                            "p_token_hash": hashlib.sha256(token.encode()).hexdigest(), "p_expected_revision": rev})
+        if not r.get("ok"):
+            return r
+        lang = r.get("language") if r.get("language") in ("DE", "FR", "TR") else "DE"
+        try:
+            out = subprocess.run(["node", "--no-warnings", str(Path(__file__).with_name("push_nachricht.mjs"))],
+                                 input=json.dumps({"week": self.woche, "lang": lang, "link": f"{self.origin}/push#{token}"}),
+                                 capture_output=True, text=True, encoding="utf-8", timeout=30)
+            text = out.stdout if out.returncode == 0 else ""
+        except Exception:  # noqa: BLE001
+            text = ""
+        token = None  # noqa: F841
+        return {"ok": bool(text), "reason": None if text else "nachricht", "revision": r.get("revision"),
+                "handle": r.get("handle"), "message": text}
+
+    def mark(self, cid, status, note=None):
+        return self._rpc("push_device_mark", {"p_campaign_id": self._c(), "p_creator_id": cid, "p_status": status, "p_note": note})
+
+
 # ---------------------------------------------------------------- Kernlogik (gerätefrei testbar)
 def auswaehlen(plan: dict, handle: str) -> dict:
     """Genau eine Zeile per exaktem Handle (Groß/Klein egal). Mehrdeutig oder fehlend -> Stopp."""
@@ -244,7 +321,9 @@ def main(argv=None) -> int:
     except Exception:
         log(f"Konfiguration fehlt oder ungültig: {KONFIG}"); return 2
     try:
-        api = Api(konf.get("basis", "https://www.zoe-star.de"), a.woche)
+        # 20.12.: direkt gegen 0077 (kein Deploy der Route nötig); Api (Route) bleibt für später
+        api = DbApi(konf.get("supabase_url", "https://vvmsftyyijeyshikshsi.supabase.co"),
+                    konf.get("origin", "https://www.zoe-star.de"), a.woche)
         plan = api.plan()
         if a.plan:
             rows = plan.get("rows", []) if plan.get("ok") else []
