@@ -11,7 +11,8 @@ Nur lesen: Es wird nichts in Backstage geöffnet, kein Fold, kein Versand.
 Vollständig nur, wenn die Anzahl der Liste der Teamgesamtzahl aus einer Übersicht entspricht,
 die höchstens 24 h neben dem Listenabruf liegt. Alter des Abgleichs = Zeitpunkt des Listenabrufs.
 
-Ausgabe: Planung_Snapshot_Backstage.json (für push_roster_sync.py --datenstand ...), nur Zähler auf dem Bildschirm.
+Ausgabe: C:\ZOE_RUNTIME\push\Planung_Snapshot_Backstage.json (Standard-Datenstand von push_roster_sync.py),
+nur Zähler auf dem Bildschirm. Enthält Creator-Handles -> nie nach Drive, nie ins Repo (Hinweis 00, 20.12.).
 Aufruf: python push_roster_backstage.py
 """
 import json, sys
@@ -22,7 +23,7 @@ HIER = Path(__file__).parent
 LISTEN = Path(r"C:\ZOE_RUNTIME\creator81")
 UEBERSICHT = Path(r"G:\Meine Ablage\TikTok Agency\04_Assets\overview_snapshots")
 VERSAND = Path(r"G:\Meine Ablage\Onboarding Streamer\03_Skripte")
-ZIEL = Path(r"G:\Meine Ablage\ZOE_STAR_AGENCY_WEBAPP\2026-12-19_ZOE_Admin\Push-Woche\Planung_Snapshot_Backstage.json")  # nie ins Repo
+ZIEL = Path(r"C:\ZOE_RUNTIME\push\Planung_Snapshot_Backstage.json")  # lokal am Haupt-PC, nie Drive, nie Repo
 QUELLE = "backstage-teamliste"
 LABEL = "Gruppenstand aus Backstage"
 HANDLE_OK = __import__("re").compile(r"^[a-zA-Z0-9._]{1,24}$")

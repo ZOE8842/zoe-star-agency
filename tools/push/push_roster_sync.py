@@ -23,7 +23,9 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 HIER = Path(__file__).parent
-SNAPSHOT = Path(r"G:\Meine Ablage\ZOE_STAR_AGENCY_WEBAPP\2026-12-19_ZOE_Admin\Push-Woche\Planung_Snapshot_2026-12-23.json")
+# Standard seit 20.12.: Gruppenstand aus Backstage (ohne Fold), lokal am Haupt-PC (nie Drive, nie Repo)
+SNAPSHOT = Path(r"C:\ZOE_RUNTIME\push\Planung_Snapshot_Backstage.json")
+# Alternative: Gruppen-Lesung am Fold -> --datenstand <Planung_Snapshot_2026-12-23.json aus Push-Woche>
 MITGLIEDER = Path(r"G:\Meine Ablage\Onboarding Streamer\04_Assets\Versand_Protokoll")
 STANDARD_URL = "http://127.0.0.1:3917/api/sync/push-roster"
 BERLIN = ZoneInfo("Europe/Berlin")
@@ -145,7 +147,7 @@ def main():
     ap.add_argument("--senden", action="store_true")
     ap.add_argument("--url", default=STANDARD_URL)
     ap.add_argument("--datenstand", default=str(SNAPSHOT),
-                    help="z. B. Planung_Snapshot_Backstage.json (Gruppenstand aus Backstage, ohne Fold)")
+                    help="Standard: C:\\ZOE_RUNTIME\\push\\Planung_Snapshot_Backstage.json (Gruppenstand aus Backstage)")
     a = ap.parse_args()
 
     snap = json.loads(Path(a.datenstand).read_text(encoding="utf-8"))
