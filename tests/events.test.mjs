@@ -70,3 +70,12 @@ test('Zwei Nummernkreise: Wertungsschlüssel 20 ist NICHT "gültige Tage" (nur b
   assert.deepEqual(k.wertung.map((w) => [w.art, w.metrik]), [['unbekannt', 20]])
   assert.deepEqual(k.regeln.map((r) => [r.art, r.ziel]), [['gueltige_tage', 8]])
 })
+
+test('Codex P2: Abstand vorne nur aus sichtbarem Nachbarn, Stand ohne Offset = Berliner Zeit', () => {
+  const ohneVorne = ev.liveFestAus({...LF, umgebung: LF.umgebung.filter((z) => z.platz !== 160)}, JETZT)
+  assert.equal(ohneVorne.abstandVorne, null)
+  assert.equal(ev.liveFestAus(LF, JETZT).abstandVorne, 2127961 - 2116389)
+  assert.equal(new Date(ev.berlinZeit('2026-12-20T03:22')).toISOString(), '2026-12-20T02:22:00.000Z')
+  assert.equal(new Date(ev.berlinZeit('2026-07-20T03:22')).toISOString(), '2026-07-20T01:22:00.000Z')
+  assert.equal(new Date(ev.berlinZeit('2026-12-20T03:22:00Z')).toISOString(), '2026-12-20T03:22:00.000Z')
+})

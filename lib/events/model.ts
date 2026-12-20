@@ -125,6 +125,24 @@ export function kampagnenAus(antworten: unknown, jetztMs: number): { tiktok: Kam
 
 // ---------- LIVE Fest (TikTok): Agenturrangliste und Meilenstein ----------
 
+// Zeitstempel der Quelle: mit Offset direkt, ohne Offset als Berliner Ortszeit (so schreibt livefest_stand.py),
+// unabhängig von der Zeitzone des Servers (Codex P2).
+const BERLIN = new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Berlin", year: "numeric", month: "2-digit",
+  day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23" });
+export function berlinZeit(iso: string): number {
+  if (/[zZ]|[+-]\d\d:?\d\d$/.test(iso)) return Date.parse(iso);
+  const m = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2}))?/.exec(iso);
+  if (!m) return NaN;
+  const ziel = Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +(m[6] ?? 0));
+  const wand = (t: number) => {
+    const p = Object.fromEntries(BERLIN.formatToParts(new Date(t)).map((x) => [x.type, x.value]));
+    return Date.UTC(+p.year, +p.month - 1, +p.day, +p.hour, +p.minute, +p.second);
+  };
+  let t = ziel;
+  for (let i = 0; i < 3; i++) t += ziel - wand(t);
+  return t;
+}
+
 export interface RangZeile { platz: number; name: string; punkte: number }
 export interface LiveFestStand {
   standMs: number | null;
@@ -150,6 +168,7 @@ export function liveFestAus(d: Record<string, unknown>, jetztMs: number): LiveFe
   }
   sichtbar.sort((a, b) => a.platz - b.platz);
   const hinter = ep !== null ? sichtbar.find((s) => s.platz === ep + 1) : undefined;
+  const vorne = ep !== null ? sichtbar.find((s) => s.platz === ep - 1) : undefined; // Codex P2: nur sichtbarer Nachbar
   const m = Array.isArray(d.meilensteine) ? (d.meilensteine as Record<string, unknown>[])[0] : undefined;
   const dia = num(d.meilenstein_diamanten);
   let meilenstein: LiveFestStand["meilenstein"] = null;
@@ -164,11 +183,11 @@ export function liveFestAus(d: Record<string, unknown>, jetztMs: number): LiveFe
       proStundeNoetig: stunden !== null && stunden > 0 && rest > 0 ? Math.ceil(rest / stunden) : null,
     };
   }
-  const stand = typeof d.stand === "string" ? Date.parse(d.stand) : NaN;
+  const stand = typeof d.stand === "string" ? berlinZeit(d.stand) : NaN;
   return {
     standMs: Number.isFinite(stand) ? stand : null,
     eigen: ep !== null && epunkte !== null ? { platz: ep, punkte: epunkte, platzGestern: num(eigen!.platz_gestern) } : null,
-    abstandVorne: eigen ? num(eigen.abstand_vorne) : null,
+    abstandVorne: vorne && epunkte !== null ? vorne.punkte - epunkte : null,
     abstandHinten: hinter && epunkte !== null ? epunkte - hinter.punkte : null,
     meilenstein, sichtbar,
   };
