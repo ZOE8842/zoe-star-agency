@@ -28,6 +28,7 @@ import {
   type DbTeamRow,
 } from "./db-snapshot";
 import { LIVE_MS } from "./config";
+import { todayOnly } from "@/lib/zoe-ui/model";
 
 // Beschriftung des Masterlisten-Umfangs (Codex-Gate P2): nur im Raumfenster gesichtete Profile
 export const SCOPE_LABEL = "gesichtet in den letzten 6 h";
@@ -113,7 +114,9 @@ export async function loadScoutSnapshot({ actor, market }: { actor: string; mark
 
   return buildDbSnapshot(market, {
     teamIds: rowsOf("live_rooms (Team)", teamIds as unknown as Result<DbTeamIdRow>, LIMIT.rooms),
-    rooms: rowsOf("live_rooms", rooms as unknown as Result<DbRoomRow>, LIMIT.rooms),
+    // ZOE 1.6: gleiche Tagesregel wie ZOE-Ansicht und LIVE-Raster (Vortag ohne neue Meldung raus).
+    // Vollstaendigkeit wird vorher an der ungefilterten Menge geprueft.
+    rooms: todayOnly(rowsOf("live_rooms", rooms as unknown as Result<DbRoomRow>, LIMIT.rooms), now, (r) => Date.parse(r.status_at)),
     metrics: rowsOf("live_room_metrics", metrics as unknown as Result<DbMetricRow>, LIMIT.metrics),
     checks: rowsOf("live_eligibility_checks", checks as unknown as Result<DbCheckRow>, LIMIT.checks),
     decisions: rowsOf("live_decisions", decisions as unknown as Result<DbDecisionRow>, LIMIT.decisions),

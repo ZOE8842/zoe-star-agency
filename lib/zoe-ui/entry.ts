@@ -25,6 +25,8 @@ export function zoeAreaOf(pathname: string): ZoeArea {
   const p = pathname.replace(/\/+$/, "");
   if (p === "/portal/admin/zoe/heute") return "today";
   if (p === "/portal/admin/zoe") return "live";
+  // ZOE 1.6: Ziel der Weiterleitung der alten Scouting-Seiten
+  if (p === "/portal/admin/zoe/scouting") return "live";
   if (p === "/portal/admin/scout") return "scout";
   if (p === "/portal/admin/planung") return "planung";
   if (p === "/portal/admin/akademie") return "akademie";

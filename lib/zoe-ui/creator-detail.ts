@@ -16,6 +16,10 @@ export interface OfficialCreator {
   starCreator?: boolean | null;
   livePro?: boolean | null;
   graduations?: number | null;
+  // ZOE 1.5 (03/09): Monatswerte aus creator_monthly_metrics / creator_revenue_metrics
+  // (dieselbe Abfrage wie Planung, lib/planung/snapshot.ts readMonthlyMetrics)
+  diamonds?: number | null;
+  revenueUsd?: number | null;
 }
 
 interface Session {
@@ -59,6 +63,9 @@ function confirmed(p: Profile, now: number, entry?: OfficialCreator): CreatorDet
     league: typeof entry.league === "string" ? entry.league.trim().slice(0, 36) || null : null,
     starCreator: yesNo(entry.starCreator), livePro: yesNo(entry.livePro),
     graduations: count(entry.graduations),
+    diamonds: count(entry.diamonds),
+    // USD mit Nachkommastellen, nie negativ
+    revenueUsd: typeof entry.revenueUsd === "number" && Number.isFinite(entry.revenueUsd) && entry.revenueUsd >= 0 ? entry.revenueUsd : null,
   };
 }
 

@@ -146,7 +146,16 @@ export default function LiveBoard({ board }: { board: BoardView }) {
           cards={tab === "scout" ? scout : team}
           kind={tab}
           now={board.generatedAt}
-          empty={tab === "team" ? emptyText(teamState, "team") : emptyText(feedState, "scout")}
+          empty={
+            tab === "team"
+              ? emptyText(teamState, "team")
+              : !board.connected
+                ? emptyText(feedState, "scout")
+                : // ZOE 1.6: derselbe Leertext wie in der ZOE-Ansicht (lib/zoe-ui/model.ts scoutEmptyText)
+                  market === "ALL"
+                  ? `DE: ${board.markets.DE.scoutEmpty} FR: ${board.markets.FR.scoutEmpty}`
+                  : board.markets[market].scoutEmpty
+          }
           open={open}
           setOpen={setOpen}
           notes={notes}
