@@ -540,6 +540,14 @@ export async function zoeQueryData(
           creatorId: r.row.creator_id,
           handle: r.row.handle,
           start: r.row.started_at !== null ? r.start : null,
+          // Abgleich 1.7: Bestand nur als Kennzeichnung, Zuordnung haengt nicht davon ab
+          // Codex P2: Bestand ueber die stabile ID (Teamliste zuerst, dann Masterliste),
+          // nicht ueber die einzelne Raumzeile
+          known: (r.row.creator_id && data.roster.has(r.row.creator_id)) || r.row.is_team
+            ? ("team" as const)
+            : (r.row.creator_id && data.master.has(r.row.creator_id)) || r.row.in_master
+              ? ("master" as const)
+              : null,
         })),
         now,
       )
@@ -615,12 +623,22 @@ export async function zoeQueryData(
     (p) => p.market === req.market && !p.own && p.live === true && p.eligible === "unknown" && p.status === "active" && p.hidden !== true,
   ).length;
   let notice: string;
+  let noticeMore: string | undefined;
   let summary: ZoeSummary;
   if (recruiting) {
     summary = { ...own.summary, asOf: feed.asOf };
+    // B3 (20.12.): kurzer Hinweis sichtbar, lange Diagnose einklappbar (noticeMore)
+    const quelle = feedState === "ok" ? "Quelle aktuell" : `Stand unklar: ${sourceLabel(feedState, now)}`;
+    // Abgleich 00-21 (02/03/04): Alter des Abgleichs und Abdeckung immer sichtbar, Details eingeklappt
+    const lastAt = board ? board.markets[req.market].lastSuccessAt : null;
+    const alter = lastAt ? ` · letzter Abgleich vor ${Math.max(0, Math.floor((now - lastAt) / 60_000))} min` : " · noch kein Abgleich";
+    const cov = diag?.coverage;
+    const abdeckung = cov
+      ? ` · heute gesichtet ${cov.seenToday}${cov.masterTotal !== null ? " von " + cov.masterTotal.toLocaleString("de-DE") + " (Masterliste)" : " (Masterliste unbekannt)"} · Stichprobe, keine vollständige Abdeckung`
+      : "";
+    noticeMore = feed.text + (diag ? " " + funnelText(diag) : "");
     notice =
-      feed.text +
-      (diag ? " " + funnelText(diag) : "") +
+      `Scout-Feed ${req.market}: ${quelle}${alter}${abdeckung}.` +
       (req.view === "master"
         ? " Masterliste hier = Kandidaten, die in diesem Fenster in Räumen gesichtet wurden, nicht die vollständige Liste vom Haupt-PC."
         : "") +
@@ -654,7 +672,11 @@ export async function zoeQueryData(
     data: {
       total: page.total,
       items: page.items,
-      counts: countsFor(all, req.market, own.liveCount),
+      // B3 (20.12.): ohne aktuelle Quelle keine 0, sondern "Stand unklar" (null)
+      counts: (() => {
+        const c = countsFor(all, req.market, own.liveCount);
+        return recruiting && feedState !== "ok" ? { ...c, live: null } : c;
+      })(),
       // Meine Creator 1.4: Listenzustand (unvollstaendig deutlich, 0 nur bestaetigt leer)
       // Codex P2: dieselbe Zaehlung wie die Ausgabe (je Handle einmal), Dubletten melden
       ownList: (() => {
@@ -664,10 +686,15 @@ export async function zoeQueryData(
       })(),
       summary,
       notice,
+      ...(noticeMore ? { noticeMore } : {}),
       markings: att ? markingsFor(att, req.market) : [],
       // Glocke: nur bestaetigte, live empfangene Host-Geschenke in geprueft freien Raeumen ab Scharfschaltung
-      alerts: board ? supporterAlerts(data, select(selectInput(data, req.market, now)).scout, req.market, now) : null,
-      supportState: supportOk ? "ok" : "missing",
+      alerts:
+        board && feedState === "ok" && data.armedAt !== null
+          ? supporterAlerts(data, select(selectInput(data, req.market, now)).scout, req.market, now)
+          : null,
+      // Abgleich 1.7: inaktive Erfassung klar ausweisen (Raumverbindung nicht "ok")
+      supportState: !supportOk ? "missing" : board.markets[req.market].roomWs === "ok" ? "ok" : "inactive",
       // ZOE 1.4: Zaehlerfolge nur fuer die Scouting-Ansichten (Admin-Diagnose)
       ...(diag
         ? {
