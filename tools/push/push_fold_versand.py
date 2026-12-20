@@ -34,6 +34,8 @@ KONFIG = LAUFZEIT / "konfig.json"
 PROTOKOLL = LAUFZEIT / "versand.log"
 HANDLE_RE = re.compile(r"^[a-zA-Z0-9._]{1,24}$")
 FREIGABE_RE = re.compile(r"^\d{4}-\d{2}-\d{2} .{5,}$")
+# Link am Nachrichtenende: nur feste Herkunft + Kennung (sicher für "input text", keine Shell-Sonderzeichen)
+LINK_RE = re.compile(r"^https://[a-z0-9.-]+/push#[A-Za-z0-9_-]{20,100}$")
 
 
 class Stopp(Exception):
@@ -259,6 +261,10 @@ class FoldGeraet:
         import schulung_senden as ss  # noqa: E402
         import tiktok_ui as ui  # noqa: E402
         self.ss, self.ui = ss, ui
+        # 20.12.: chat_oeffnen trägt sonst den Benutzernamen in die SCHULUNGS-Liste (Drive-Excel) ein bzw. beendet
+        # bei unbekanntem Namen das Programm (sys.exit). Für den Push-Versand abschalten; die Identität sichert der
+        # @Benutzername-Abgleich in chat_oeffnen und der Server-Abgleich in claim.
+        ss.vl.username_setzen = lambda *a, **k: None
         self._sperre = fold_sperre.holen("Push-Linkversand")   # gerätweite Sperre (kein zweites Sende-Programm)
         log(f"Freigabe: {freigabe}")
 
@@ -282,17 +288,56 @@ class FoldGeraet:
         if not self.ss.chat_pruefen(self._profilname or handle, self._profilname):
             raise VorDemSenden("Kopfzeile passt vor dem Einfügen nicht mehr")
 
+    def _feld(self):
+        f = [e for e in self.ui.knoten() if e["cls"] == "EditText"]
+        if not f:
+            raise VorDemSenden("Eingabefeld nicht gefunden")
+        return f[0]
+
     def text_senden(self, text: str) -> None:
+        """20.12.: Der Link geht NICHT über die Kopier-Seite (die stünde mit #Text im Chrome-Verlauf des Handys).
+        Ablauf: Textkörper (ohne Link) per Kopier-Seite einfügen, Link per 'input text' anhängen, GANZEN Feldinhalt
+        gegen die erwartete Nachricht prüfen, erst dann den Senden-Pfeil tippen."""
+        ui = self.ui
+        koerper, sep, link = text.rpartition("\n\n")
+        if not sep or not LINK_RE.match(link):
+            raise VorDemSenden("Nachricht ohne gültigen Link am Ende")
         try:
-            self.ss.text_senden(text)
-        except RuntimeError as e:
-            if any(s in str(e) for s in VOR_DEM_SENDEN):
-                try:
-                    self.ui.feld_leeren()           # Link nicht als Entwurf im Feld stehen lassen
-                except Exception:
-                    raise RuntimeError("Feld nach Fehler nicht geleert: " + str(e)) from None  # -> unklar
-                raise VorDemSenden(str(e)) from None
-            raise
+            ui.text_kopieren(koerper + "\n\n", erzwingen=True)
+            ui.tiktok_vorne()
+            f = self._feld()
+            ui.tippe_b(f["b"], 1)
+            if f["text"].strip() not in ("", "Schreib etwas"):          # Reste löschen (Strg+A, Entf)
+                ui.adb("shell", "input keycombination 113 29"); ui.adb("shell", "input keyevent 67"); time.sleep(0.8)
+            ui.adb("shell", "input keycombination 113 50"); time.sleep(1.5)   # Strg+V: Textkörper
+            ui.adb("shell", "input keyevent 123")                              # Cursor ans Ende
+            ui.adb("shell", f"input text '{link}'"); time.sleep(1.5)         # Link nur ASCII, keine Shell-Sonderzeichen
+            f = self._feld()
+            if f["text"].strip() != text.strip():
+                raise VorDemSenden("eingefügter Text stimmt nicht")
+        except Exception as e:  # noqa: BLE001 - Codex P2: JEDER Fehler vor dem Senden-Tipp = nicht gesendet
+            try:
+                ui.feld_leeren()                     # Link nicht als Entwurf im Feld stehen lassen
+            except Exception:
+                raise RuntimeError("Feld nach Fehler nicht geleert: " + str(e)) from None  # -> unklar
+            if isinstance(e, VorDemSenden):
+                raise
+            raise VorDemSenden(type(e).__name__ + ": " + str(e)) from None
+        try:
+            k = ui.knoten()
+            send = [e for e in k if e["cls"] == "ImageView" and e["b"][0] >= f["b"][2] + 100
+                    and abs(ui.mitte(e["b"])[1] - ui.mitte(f["b"])[1]) < 200]
+        except Exception:  # noqa: BLE001 - noch vor dem Tipp
+            send = []
+        if not send:
+            try:
+                ui.feld_leeren()
+            except Exception:
+                raise RuntimeError("Senden-Pfeil fehlt, Feld nicht geleert") from None
+            raise VorDemSenden("Senden-Pfeil nicht gefunden")
+        ui.tippe_b(send[-1]["b"], 2.5)               # ab hier: Fehler = unklar
+        if [e["text"] for e in ui.knoten() if e["cls"] == "EditText"] != ["Schreib etwas"]:
+            raise RuntimeError("Text wurde nicht abgeschickt")
 
     def zwischenablage_ueberschreiben(self) -> None:
         try:
