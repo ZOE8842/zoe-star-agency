@@ -373,6 +373,9 @@ class FoldGeraet:
             return "Bildschirm nicht lesbar"
         for e in k:
             t = ((e.get("text") or "") + " " + (e.get("desc") or "")).strip()
+            # 20.12.: lange Texte sind Chatnachrichten (auch die eigene im Eingabefeld), keine TikTok-Hinweise
+            if len(t) > 140 or e.get("cls") == "EditText":
+                continue
             if WARN_RE.search(t):
                 return sicher(t)[:120]
         return ""
