@@ -110,9 +110,5 @@
 
 /* ZOE 1.6.3 · Seiteninhalt folgt Hell/Dunkel (html[data-zoe-theme] aus ZoeSwitch).
    Nur Flaechen mit data-zoe-surface (Akademie, Finanzen, Planung-Huelle). */
-:global(html[data-zoe-theme="white"]) :global([data-zoe-surface]) { background: #f6f6f8; color: #17171c; color-scheme: light; min-height: 100dvh; }
-:global(html[data-zoe-theme="black"]) :global([data-zoe-surface]) { background: #0c0c10; color: #f1f1f5; color-scheme: dark; min-height: 100dvh; }
-:global([data-zoe-surface]) { padding-bottom: 1px; }
 
 /* ZOE 1.6.3 · Farbvariablen fuer Huellen mit Inline-Stilen (Planung 05): hell = bisherige Werte */
-:global(html[data-zoe-theme="black"]) :global([data-zoe-surface]) { --zoe-surface: #16161d; --zoe-ink: #f1f1f5; --zoe-sub: #a6a6b5; --zoe-soft: #1d1d26; --zoe-line: #2c2c36; }

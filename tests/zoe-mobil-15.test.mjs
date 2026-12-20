@@ -68,8 +68,8 @@ test('1.6.3: Leiste von Admin/Planung/Akademie/Finanzen mit Länderlogo -> Dashb
 test('1.6.3: Inhalt von Akademie, Finanzen, Planung folgt Hell/Dunkel', () => {
   for (const p of ['app/portal/admin/akademie/page.tsx', 'app/portal/admin/finanzen/page.tsx', 'app/portal/admin/planung/page.tsx'])
     assert.match(read(p), /data-zoe-surface=""/, p)
-  const css = read('components/zoe-ui/ZoeSwitch.module.css')
-  assert.match(css, /:global\(html\[data-zoe-theme="black"\]\) :global\(\[data-zoe-surface\]\)/)
+  const css = read('styles/globals.css')
+  assert.match(css, /html\[data-zoe-theme="black"\] \[data-zoe-surface\]/)
   assert.match(read('components/planung/ZoePlanung.tsx'), /data-zoe-theme=\{theme\}/)
   assert.match(read('vendor/zoe-planung-1.0/src/ui.css'), /:host\(\[data-zoe-theme="black"\]\) \.page\{background:#0c0c10/)
 })
