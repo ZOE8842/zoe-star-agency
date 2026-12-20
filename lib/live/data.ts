@@ -109,7 +109,8 @@ export interface TeamSnapshot {
   scrapedAt: number | null;
   liveCount: number | null;
   liveTotal: number | null;
-  liveNow: { handle: string; diamonds: number | null }[];
+  // roomId: aktuelle Raum-ID als Text, nur wenn die Backstage-Liste sie liefert (Meine Creator 1.4)
+  liveNow: { handle: string; diamonds: number | null; roomId: string | null }[];
 }
 
 const ms = (v: string | null | undefined): number | null => {
@@ -274,7 +275,7 @@ export async function loadLiveData(sb: SupabaseClient, now: number, zoe?: { team
   data.alertsOpen = alerts.count ?? 0;
   data.events = (events.data ?? []) as EventRow[];
   for (const t of (teamBs.data ?? []) as { market: Market; scraped_at: string; live_count: number | null; live_total: number | null; live_now: unknown }[]) {
-    const list = Array.isArray(t.live_now) ? (t.live_now as { handle?: unknown; diamonds?: unknown }[]) : [];
+    const list = Array.isArray(t.live_now) ? (t.live_now as { handle?: unknown; diamonds?: unknown; room_id?: unknown }[]) : [];
     data.teamBackstage.push({
       market: t.market,
       scrapedAt: ms(t.scraped_at),
@@ -282,7 +283,12 @@ export async function loadLiveData(sb: SupabaseClient, now: number, zoe?: { team
       liveTotal: num(t.live_total),
       liveNow: list
         .filter((e) => typeof e.handle === "string")
-        .map((e) => ({ handle: e.handle as string, diamonds: typeof e.diamonds === "number" ? e.diamonds : null })),
+        .map((e) => ({
+          handle: e.handle as string,
+          diamonds: typeof e.diamonds === "number" ? e.diamonds : null,
+          // Raum-ID nie als Number: nur ein String mit reinen Ziffern zaehlt
+          roomId: typeof e.room_id === "string" && /^[1-9][0-9]{0,19}$/.test(e.room_id) ? e.room_id : null,
+        })),
     });
   }
   return data;

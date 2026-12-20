@@ -122,7 +122,8 @@ const TeamSchema = z.object({
   live_count: optCount,
   live_total: optCount,
   live_now: z
-    .array(z.object({ handle: z.string().max(80), diamonds: optCount }))
+    // Meine Creator 1.4: room_id optional, nur als Ziffern-Text (nie Number, Praezision)
+    .array(z.object({ handle: z.string().max(80), diamonds: optCount, room_id: z.string().regex(/^[1-9][0-9]{0,19}$/).optional() }))
     .max(300),
 });
 
