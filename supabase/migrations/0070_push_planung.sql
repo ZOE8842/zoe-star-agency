@@ -291,18 +291,21 @@ end $$;
 -- Empfängerabgleich aus serverseitiger Quelle (Gruppen + bestätigte Einzelpersonen).
 -- p_rows: [{creator_id, handle, language, origin, eligible, blocked_reason}], p_complete = Abgleich vollständig.
 -- Wer nicht mehr in der Liste ist oder gesperrt ist: Berechtigung weg, Link widerrufen. Antworten bleiben erhalten.
-create or replace function public.push_admin_roster(
+-- Gemeinsame Abgleichlogik (intern). Älterer Stand überschreibt keinen neueren.
+create or replace function public.push__roster(
   p_campaign_id uuid, p_rows jsonb, p_synced_at timestamptz, p_complete boolean, p_source text
 ) returns jsonb language plpgsql volatile security definer set search_path = public as $$
 declare c public.push_campaigns%rowtype; v_n integer; v_removed integer;
 begin
-  if public.portal_is_allowed_admin() is not true then return jsonb_build_object('ok', false, 'reason', 'forbidden'); end if;
   select * into c from public.push_campaigns where id = p_campaign_id for update;
   if not found then return jsonb_build_object('ok', false, 'reason', 'invalid'); end if;
   if c.market <> 'DE' then return jsonb_build_object('ok', false, 'reason', 'market_locked'); end if;
   if p_rows is null or p_synced_at is null or p_complete is null or jsonb_typeof(p_rows) is distinct from 'array'
      or not isfinite(p_synced_at) or p_synced_at > public.push_clock() + interval '5 minutes' then
     return jsonb_build_object('ok', false, 'reason', 'bad_request');
+  end if;
+  if c.roster_synced_at is not null and p_synced_at < c.roster_synced_at then
+    return jsonb_build_object('ok', false, 'reason', 'stale_sync', 'roster_synced_at', c.roster_synced_at);
   end if;
   if exists (select 1 from jsonb_array_elements(p_rows) e
               group by e->>'creator_id' having count(*) > 1) then
@@ -328,8 +331,37 @@ begin
   update public.push_campaigns
      set roster_synced_at = p_synced_at, roster_complete = p_complete, roster_source = p_source
    where id = p_campaign_id;
-  return jsonb_build_object('ok', true, 'rows', v_n, 'removed', v_removed);
+  return jsonb_build_object('ok', true, 'campaign_id', p_campaign_id, 'rows', v_n, 'removed', v_removed);
 end $$;
+revoke all on function public.push__roster(uuid, jsonb, timestamptz, boolean, text) from public, anon, authenticated;
+
+create or replace function public.push_admin_roster(
+  p_campaign_id uuid, p_rows jsonb, p_synced_at timestamptz, p_complete boolean, p_source text
+) returns jsonb language plpgsql volatile security definer set search_path = public as $$
+begin
+  if public.portal_is_allowed_admin() is not true then return jsonb_build_object('ok', false, 'reason', 'forbidden'); end if;
+  return public.push__roster(p_campaign_id, p_rows, p_synced_at, p_complete, p_source);
+end $$;
+
+-- Dienstweg vom Haupt-PC (POST /api/sync/push-roster, Bearer PUSH_SYNC_BEARER): nur service_role.
+-- Legt die Runde bei Bedarf an (nur DE, nur Mittwoch) und übernimmt den Empfängerabgleich.
+create or replace function public.push_sync_roster(
+  p_market text, p_week_start date, p_rows jsonb, p_synced_at timestamptz, p_complete boolean, p_source text
+) returns jsonb language plpgsql volatile security definer set search_path = public as $$
+declare v_id uuid;
+begin
+  if p_market is distinct from 'DE' then return jsonb_build_object('ok', false, 'reason', 'market_locked'); end if;
+  if p_week_start is null or extract(isodow from p_week_start) <> 3 then
+    return jsonb_build_object('ok', false, 'reason', 'bad_week');
+  end if;
+  insert into public.push_campaigns (market, week_start, deadline)
+  values (p_market, p_week_start, public.push_deadline(p_week_start))
+  on conflict (market, week_start) do nothing;
+  select id into v_id from public.push_campaigns where market = p_market and week_start = p_week_start;
+  return public.push__roster(v_id, p_rows, p_synced_at, p_complete, coalesce(p_source, 'haupt-pc'));
+end $$;
+revoke all on function public.push_sync_roster(text, date, jsonb, timestamptz, boolean, text) from public, anon, authenticated;
+grant execute on function public.push_sync_roster(text, date, jsonb, timestamptz, boolean, text) to service_role;
 
 -- Link ausstellen oder neu ausstellen (alter Link wird ungültig). Linkkennung erzeugt der App-Server.
 -- 1.5: Erstausstellung ohne Revision. Ersatz eines vorhandenen Links nur mit der zuvor gelesenen Revision
