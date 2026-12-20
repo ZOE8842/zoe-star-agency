@@ -82,21 +82,15 @@ for(const file of ['zoe.js','scout-1.1.js']){
   assert.match(nodes.dialog.innerHTML,/noopener noreferrer/)
   app.destroy()
  })
- test(file+' Scout-Test nur auf Klick, bleibt bei Punktewechsel, stoppt bei Sitzungswechsel',async()=>{
+ test(file+' Scout: kein Einbettungsversuch, nur Direktlink',async()=>{
   const {app,click,nodes,profile,resolve}=mount(file,true)
   await resolve()
   click('profile',profile.id)
-  assert.match(nodes.dialog.innerHTML,/room-test/)
-  assert.doesNotMatch(nodes.dialog.innerHTML,/iframe/)
+  // Agent 04 (Hinweis 00): fremdes Profil -> kein Einbettungsversuch, nur Direktlink
+  assert.doesNotMatch(nodes.dialog.innerHTML,/room-test|iframe/)
+  assert.match(nodes.dialog.innerHTML,/https:\/\/www.tiktok.com\/@probe_de\/live"[^>]*target="_blank" rel="noopener noreferrer"/)
   click('room-test',profile.id)
-  assert.match(nodes.dialog.innerHTML,/<iframe[^>]+src="https:\/\/www.tiktok.com\/@probe_de\/live"/)
-  nodes['[data-id]']={dataset:{id:profile.id}}
-  nodes.dialog.innerHTML+='KEEP'
-  app.refresh();await resolve({...profile,diamonds:42})
-  assert.match(nodes.dialog.innerHTML,/KEEP/)
-  app.refresh();await resolve({...profile,session:1010})
-  assert.equal(nodes.dialog.open,false)
-  assert.doesNotMatch(nodes.dialog.innerHTML,/iframe/)
+  assert.doesNotMatch(nodes.dialog.innerHTML,/iframe|www.tiktok.com\/@probe_de\/live" title/)
   app.destroy()
  })
  test(file+' keine offenen Prüfungen, unsicheren Handles oder veralteten Links',async()=>{

@@ -103,7 +103,9 @@ function liveLink(url,handle){
 }
 function roomTestURL(p,publicURL){
  if(!publicURL)return '';
- if(!p.own)return publicURL;
+ // Agent 04 (Hinweis 00): fremde Profile (Scout) nie einbetten. www.tiktok.com ist per CSP
+ // ueberall gesperrt; dort bleibt nur "LIVE auf TikTok oeffnen".
+ if(!p.own)return '';
  // Only supplied by an authorized server-side adapter for the selected team.
  return typeof p.backstageRoomId==='string' && /^[1-9][0-9]{0,19}$/.test(p.backstageRoomId)
   ? 'https://live-backstage.tiktok.com/portal/anchor/live/room?id='+p.backstageRoomId+'&enter_from=live_list':'';
