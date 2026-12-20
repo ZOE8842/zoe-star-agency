@@ -34,10 +34,11 @@ test('leere Quelle: kein Bestand (keine erfundene Liste)', async () => {
   assert.equal(rosterFromRows([{tiktok_handle_normalized: 'x', synced_at: null, management_period_end: null}], now, norm), null)
 })
 
-test('Server: Bestand nur für "Alle Creator", nur DE, ergänzt ohne LIVE-Status', () => {
+test('Server: Bestand nur für "Alle Creator", je Markt, ergänzt ohne LIVE-Status', () => {
   const s = read('lib/zoe-ui/server.ts')
   assert.match(s, /req\.view === "own" \? loadRoster\(sb, req\.market, now\) : Promise\.resolve\(null\)/)
-  assert.match(s, /if \(market !== "DE"\) return \{ kind: "none", reason: "Für FR ist kein Creator-Bestand angebunden\." \};/)
+  // Update 2: FR nicht mehr pauschal ausgeschlossen, Hinweis nur ohne FR-Bestand
+  assert.match(s, /market === "FR" \? "Für FR ist kein Creator-Bestand angebunden\."/)
   assert.match(s, /\.map\(\(h\) => \(\{ handle: h, market: req\.market, listed: false, diamonds: null \}\)\)/)
   assert.match(s, /own: ownAll,/)
 })
@@ -54,4 +55,19 @@ test('Adapter: Bestand erscheint unter Meine Creator → Alle Creator, nie als L
   assert.equal(page.total, 3)
   const live = page.items.filter((p) => p.live).map((p) => p.handle)
   assert.deepEqual(live, ['live1'])
+})
+
+test('Update 2: Bestand je Markt, Zeilen ohne Markt gelten als DE', async () => {
+  const {rosterFromRows} = await model()
+  const rows = [
+    {tiktok_handle_normalized: 'anna', synced_at: '2026-12-20T00:00:43Z', management_period_end: null},
+    {tiktok_handle_normalized: 'bert', synced_at: '2026-12-20T00:00:40Z', management_period_end: null, market: 'DE'},
+    {tiktok_handle_normalized: 'chloe', synced_at: '2026-12-20T00:01:00Z', management_period_end: null, market: 'FR'},
+  ]
+  assert.deepEqual(rosterFromRows(rows, now, norm, 'DE').handles.sort(), ['anna', 'bert'])
+  assert.deepEqual(rosterFromRows(rows, now, norm, 'FR').handles, ['chloe'])
+  assert.equal(rosterFromRows(rows.slice(0, 2), now, norm, 'FR'), null)
+  const s = read('lib/zoe-ui/server.ts')
+  assert.match(s, /market:raw_snapshot->>market/)
+  assert.match(s, /rosterFromRows\(\(data \?\? \[\]\) as RosterRow\[\], now, normalizeLiveHandle, market\)/)
 })

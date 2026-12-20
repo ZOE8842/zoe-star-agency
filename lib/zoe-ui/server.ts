@@ -186,16 +186,16 @@ const EMPTY_SUMMARY: ZoeSummary = {
 type RosterState = { kind: "ok"; handles: string[]; at: string } | { kind: "none"; reason: string };
 
 export async function loadRoster(sb: SupabaseClient, market: ZoeMarket, now: number): Promise<RosterState> {
-  if (market !== "DE") return { kind: "none", reason: "Für FR ist kein Creator-Bestand angebunden." };
   try {
     const { data, error } = await sb
       .from("creator_backstage_meta")
-      .select("tiktok_handle_normalized,synced_at,management_period_end")
+      .select("tiktok_handle_normalized,synced_at,management_period_end,market:raw_snapshot->>market")
       .order("synced_at", { ascending: false })
       .limit(1000);
     if (error) return { kind: "none", reason: "Creator-Bestand nicht lesbar." };
-    const r = rosterFromRows((data ?? []) as RosterRow[], now, normalizeLiveHandle);
-    return r ? { kind: "ok", ...r } : { kind: "none", reason: "Creator-Bestand leer." };
+    const r = rosterFromRows((data ?? []) as RosterRow[], now, normalizeLiveHandle, market);
+    if (r) return { kind: "ok", ...r };
+    return { kind: "none", reason: market === "FR" ? "Für FR ist kein Creator-Bestand angebunden." : "Creator-Bestand leer." };
   } catch {
     return { kind: "none", reason: "Creator-Bestand nicht lesbar." };
   }

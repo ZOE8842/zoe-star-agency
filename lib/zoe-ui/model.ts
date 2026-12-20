@@ -1007,13 +1007,18 @@ export interface RosterRow {
   tiktok_handle_normalized: string | null;
   synced_at: string | null;
   management_period_end: string | null;
+  market?: string | null; // raw_snapshot->>market, fehlt bei aelteren Zeilen (= DE)
 }
 
 export function rosterFromRows(
   rows: RosterRow[],
   now: number,
   normalize: (h: string) => string | null,
+  market: "DE" | "FR" = "DE",
 ): { handles: string[]; at: string } | null {
+  // Update 2: Bestand je Markt. raw_snapshot.market kommt ab 20.12.2026 vom Haupt-PC,
+  // aeltere Zeilen ohne Markt gelten als DE.
+  rows = rows.filter((r) => ((r.market ?? "").toUpperCase() || "DE") === market);
   const times = rows.map((r) => (r.synced_at ? Date.parse(r.synced_at) : NaN)).filter((t) => Number.isFinite(t));
   if (!times.length) return null;
   const newest = Math.max(...times);
@@ -1026,5 +1031,5 @@ export function rosterFromRows(
     const h = normalize(r.tiktok_handle_normalized ?? "");
     if (h) seen.add(h);
   }
-  return { handles: [...seen], at: new Date(newest).toISOString() };
+  return seen.size ? { handles: [...seen], at: new Date(newest).toISOString() } : null;
 }
