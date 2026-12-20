@@ -152,18 +152,23 @@ export interface LiveFestStand {
   meilenstein: { spur: string; ziel: number; rest: number; fristMs: number | null; bonus: number | null;
     proStundeNoetig: number | null } | null;
   sichtbar: RangZeile[];
+  // Widersprüche der Quelle (Paket 1.8): Werte bleiben nebeneinander stehen, nichts wird verrechnet oder geglättet
+  widersprueche: string[];
 }
 
 export function liveFestAus(d: Record<string, unknown>, jetztMs: number): LiveFestStand {
   const eigen = d.eigen as Record<string, unknown> | undefined;
   const ep = eigen ? num(eigen.platz) : null, epunkte = eigen ? num(eigen.punkte) : null;
   const sichtbar: RangZeile[] = [];
+  const gemeldetVorne = new Map<number, number>(); // Platz -> von der Quelle gemeldeter Abstand nach vorne
   for (const k of ["top", "umgebung"]) {
     for (const z of Array.isArray(d[k]) ? (d[k] as Record<string, unknown>[]) : []) {
       const platz = num(z.platz), punkte = num(z.punkte);
       if (platz !== null && punkte !== null && !sichtbar.some((s) => s.platz === platz)) {
         sichtbar.push({ platz, name: String(z.name ?? ""), punkte });
       }
+      const g = num(z.abstand_vorne);
+      if (platz !== null && g !== null && !gemeldetVorne.has(platz)) gemeldetVorne.set(platz, g);
     }
   }
   sichtbar.sort((a, b) => a.platz - b.platz);
@@ -184,11 +189,35 @@ export function liveFestAus(d: Record<string, unknown>, jetztMs: number): LiveFe
     };
   }
   const stand = typeof d.stand === "string" ? berlinZeit(d.stand) : NaN;
+
+  // Widerspruchsprüfung wie Paket 1.8 (Fall 18.12.: 1.242.863 Gesamtpunkte, aber 1.243.338 Diamantenpunkte = 475 Abweichung).
+  // Gesamtpunkte = Diamantenpunkte + Meilensteinpunkte (>= 0); Diamanten über der Gesamtpunktzahl sind daher ein Quellfehler.
+  const widersprueche: string[] = [];
+  let vorneAbstand = vorne && epunkte !== null ? vorne.punkte - epunkte : null;
+  let hintenAbstand = hinter && epunkte !== null ? epunkte - hinter.punkte : null;
+  if (dia !== null && epunkte !== null && dia > epunkte) {
+    widersprueche.push(`Diamantenstand ${dia} liegt ${dia - epunkte} Punkte über der Gesamtpunktzahl ${epunkte}. Quellstand prüfen.`);
+  }
+  if (vorneAbstand !== null && vorneAbstand < 0) {
+    widersprueche.push("Platz davor hat weniger Punkte als der eigene Platz."); vorneAbstand = null;
+  }
+  if (hintenAbstand !== null && hintenAbstand < 0) {
+    widersprueche.push("Platz dahinter hat mehr Punkte als der eigene Platz."); hintenAbstand = null;
+  }
+  const gemeldet = eigen ? num(eigen.abstand_vorne) : null;
+  if (gemeldet !== null && vorneAbstand !== null && gemeldet !== vorneAbstand) {
+    widersprueche.push(`Gemeldeter Abstand nach vorne ${gemeldet} weicht vom Nachbarn ab (${vorneAbstand}).`); vorneAbstand = null;
+  }
+  // Codex P2: auch der Platz dahinter meldet seinen Abstand nach vorne (= unser Vorsprung)
+  const gemeldetHinten = ep !== null ? gemeldetVorne.get(ep + 1) ?? null : null;
+  if (gemeldetHinten !== null && hintenAbstand !== null && gemeldetHinten !== hintenAbstand) {
+    widersprueche.push(`Gemeldeter Abstand des Platzes dahinter ${gemeldetHinten} weicht ab (${hintenAbstand}).`); hintenAbstand = null;
+  }
   return {
     standMs: Number.isFinite(stand) ? stand : null,
     eigen: ep !== null && epunkte !== null ? { platz: ep, punkte: epunkte, platzGestern: num(eigen!.platz_gestern) } : null,
-    abstandVorne: vorne && epunkte !== null ? vorne.punkte - epunkte : null,
-    abstandHinten: hinter && epunkte !== null ? epunkte - hinter.punkte : null,
-    meilenstein, sichtbar,
+    abstandVorne: vorneAbstand,
+    abstandHinten: hintenAbstand,
+    meilenstein, sichtbar, widersprueche,
   };
 }

@@ -79,3 +79,18 @@ test('Codex P2: Abstand vorne nur aus sichtbarem Nachbarn, Stand ohne Offset = B
   assert.equal(new Date(ev.berlinZeit('2026-07-20T03:22')).toISOString(), '2026-07-20T01:22:00.000Z')
   assert.equal(new Date(ev.berlinZeit('2026-12-20T03:22:00Z')).toISOString(), '2026-12-20T03:22:00.000Z')
 })
+
+test('Paket 1.8: Widersprüche der Quelle sichtbar (475-Punkte-Fall vom 18.12.), echte Probe ohne Widerspruch', () => {
+  assert.deepEqual(ev.liveFestAus(LF, JETZT).widersprueche, [])
+  const fall = {...LF, eigen: {...LF.eigen, punkte: 1242863, abstand_vorne: undefined}, meilenstein_diamanten: 1243338}
+  const s = ev.liveFestAus(fall, JETZT)
+  assert.ok(s.widersprueche.some((w) => w.includes('475')))
+  // gemeldeter Abstand passt nicht zum sichtbaren Nachbarn: Abstand wird nicht angezeigt
+  const falsch = ev.liveFestAus({...LF, eigen: {...LF.eigen, abstand_vorne: 999}}, JETZT)
+  assert.equal(falsch.abstandVorne, null)
+  assert.ok(falsch.widersprueche.some((w) => w.includes('999')))
+  // Codex P2: Platz dahinter meldet einen falschen Abstand -> Vorsprung nicht anzeigen
+  const hinten = ev.liveFestAus({...LF, umgebung: LF.umgebung.map((z) => z.platz === 162 ? {...z, abstand_vorne: 999} : z)}, JETZT)
+  assert.equal(hinten.abstandHinten, null)
+  assert.ok(hinten.widersprueche.some((w) => w.includes('dahinter')))
+})

@@ -70,6 +70,12 @@ export default async function EventsStandPage() {
         {!lf ? <p>Datenstand nicht verbunden.</p> : (
           <>
             <p style={sub}>Stand {zeit(lf.standMs)}</p>
+            {lf.widersprueche.length > 0 && (
+              <div style={{ ...box, borderLeft: "4px solid #b42318", margin: "6px 0" }}>
+                <strong>Quelle widersprüchlich, Werte nicht verwenden bis geprüft</strong>
+                {lf.widersprueche.map((w) => <div key={w} style={sub}>{w}</div>)}
+              </div>
+            )}
             {lf.eigen && <p style={{ fontSize: 20, fontWeight: 700 }}>Platz {lf.eigen.platz}{lf.eigen.platzGestern !== null ? ` (gestern ${lf.eigen.platzGestern})` : ""} · {zahl(lf.eigen.punkte)} Punkte</p>}
             <p>Abstand nach vorne: {zahl(lf.abstandVorne)} · Vorsprung nach hinten: {lf.abstandHinten === null ? "nicht sichtbar" : zahl(lf.abstandHinten)}</p>
             {lf.meilenstein && (
