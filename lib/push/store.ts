@@ -38,6 +38,9 @@ const TOKEN_RE = /^[A-Za-z0-9_-]{20,100}$/;
 export const hashToken = (t: string) => createHash("sha256").update(t).digest("hex");
 
 // ---------- Testmodus (Vorschau) ----------
+// Grenze (Codex P2, 20.12.): Der Testspeicher liegt im Cookie dieses Browsers und ist NICHT atomar.
+// Zwei gleichzeitige Anfragen desselben Browsers können sich überschreiben. Die verbindliche Regel
+// "erste Einreichung endgültig" setzt nur die Datenbank (0070) durch. Testmodus = Anschauung.
 // Codex P2: nur ausdrücklich erlaubt (Vercel-Vorschau oder ZOE_PUSH_TESTMODE=1), nie in Produktion
 export const TEST_ALLOWED = () =>
   process.env.VERCEL_ENV !== "production" &&
@@ -68,7 +71,7 @@ function testState(token: string, store: Record<string, TestEntry>, now: Date): 
   if (p.market !== "DE") return { ok: false, reason: "market_locked" };
   const weekStart = testWeek(now);
   const deadline = pushDeadline(weekStart).toISOString();
-  const e = store[token];
+  const e = store[`${token}|${weekStart}`]; // Codex P2: je Link UND Woche, alte Woche blockiert nicht
   return {
     ok: true, market: "DE", weekStart, deadline, graceUntil: null,
     open: now < new Date(deadline), lateNow: now >= new Date(deadline),
@@ -118,7 +121,7 @@ export async function saveLink(token: unknown, decision: unknown, slots: unknown
     if (st.decision) return { ok: false, reason: "already_submitted", version: st.version }; // Push 1.5
     if (!st.open) return { ok: false, reason: "closed" };
     if (st.version !== v) return { ok: false, reason: "conflict", version: st.version };
-    store[token] = { decision: dec, slots: sl, version: st.version + 1, late: false, updatedAt: now.toISOString() };
+    store[`${token}|${st.weekStart}`] = { decision: dec, slots: sl, version: st.version + 1, late: false, updatedAt: now.toISOString() };
     (await cookies()).set(TEST_COOKIE, Buffer.from(JSON.stringify(store)).toString("base64url"), {
       httpOnly: true, sameSite: "strict", secure: !!process.env.VERCEL /* auf Vercel immer https; lokal http */, path: "/", maxAge: 60 * 60 * 24 * 7,
     });
@@ -144,7 +147,7 @@ export async function testOverview(now = new Date()) {
   if (!TEST_ALLOWED()) return null;
   const store = await readTest();
   return TEST_TOKENS.filter((t) => TEST_PROFILES[t].market === "DE").map((t) => {
-    const p = TEST_PROFILES[t], e = store[t];
+    const p = TEST_PROFILES[t], e = store[`${t}|${testWeek(now)}`];
     return { handle: p.handle, language: p.language, decision: e?.decision ?? null, slots: e?.slots ?? null,
       version: e?.version ?? 0, status: !e ? "offen" : e.decision === "no_push" ? "verzichtet" : "gemeldet", weekStart: testWeek(now) };
   });

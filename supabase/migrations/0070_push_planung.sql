@@ -33,7 +33,7 @@
 
 -- Uhr der Push-Funktionen (eigene Funktion, damit isolierte Tests die Fristgrenze prüfen können)
 create or replace function public.push_clock()
-returns timestamptz language sql stable as $$ select now() $$;
+returns timestamptz language sql volatile as $$ select clock_timestamp() $$; -- 1.5: Zeit NACH dem Warten auf Sperren
 
 create or replace function public.push_deadline(p_week_start date)
 returns timestamptz language sql stable as $$
@@ -87,6 +87,7 @@ create table if not exists public.push_recipients (
   token_hash   text        unique check (token_hash ~ '^[0-9a-f]{64}$'),           -- nur Prüfsumme der Linkkennung
   link_created_at timestamptz,
   link_revoked_at timestamptz,
+  link_revision integer not null default 0,           -- 1.5: Ersatz eines Links nur mit der gelesenen Revision
   primary key (campaign_id, creator_id)
 );
 
@@ -171,16 +172,19 @@ begin
   select * into c from public.push_campaigns where id = p_campaign_id for share;
   if not found then return jsonb_build_object('ok', false, 'reason', 'invalid'); end if;
   if c.market <> 'DE' then return jsonb_build_object('ok', false, 'reason', 'market_locked'); end if;
-  -- Abgleich muss vollständig, endlich, nicht in der Zukunft und nicht zu alt sein (Codex P2)
-  if c.roster_complete is not true or c.roster_synced_at is null or not isfinite(c.roster_synced_at)
-     or c.roster_synced_at > v_now or v_now - c.roster_synced_at > public.push_roster_max_age() then
-    return jsonb_build_object('ok', false, 'reason', 'roster_stale');
-  end if;
   -- Empfängerzeile sperren: Widerruf/Neuausstellung und Speichern laufen nacheinander (Codex P2)
   select * into r from public.push_recipients where campaign_id = p_campaign_id and creator_id = p_creator_id for update;
   if not found or r.eligible is not true then return jsonb_build_object('ok', false, 'reason', 'not_eligible'); end if;
   if p_token_hash is not null and (r.token_hash is distinct from p_token_hash or r.link_revoked_at is not null) then
     return jsonb_build_object('ok', false, 'reason', 'invalid');
+  end if;
+  -- Codex P2 (1.5): Zeit erst NACH dem Warten auf beide Sperren bestimmen, Runde frisch lesen
+  v_now := public.push_clock();
+  select * into c from public.push_campaigns where id = p_campaign_id;
+  -- Abgleich muss vollständig, endlich, nicht in der Zukunft und nicht zu alt sein (Codex P2)
+  if c.roster_complete is not true or c.roster_synced_at is null or not isfinite(c.roster_synced_at)
+     or c.roster_synced_at > v_now or v_now - c.roster_synced_at > public.push_roster_max_age() then
+    return jsonb_build_object('ok', false, 'reason', 'roster_stale');
   end if;
   if v_now >= greatest(c.deadline, coalesce(c.grace_until, c.deadline)) then
     return jsonb_build_object('ok', false, 'reason', 'closed');
@@ -328,18 +332,28 @@ begin
 end $$;
 
 -- Link ausstellen oder neu ausstellen (alter Link wird ungültig). Linkkennung erzeugt der App-Server.
-create or replace function public.push_admin_link(p_campaign_id uuid, p_creator_id text, p_token_hash text)
-returns jsonb language plpgsql volatile security definer set search_path = public as $$
+-- 1.5: Erstausstellung ohne Revision. Ersatz eines vorhandenen Links nur mit der zuvor gelesenen Revision
+-- (zwei parallele Anforderungen -> genau eine gewinnt). Nach einer Abgabe wird kein Link mehr ersetzt.
+create or replace function public.push_admin_link(
+  p_campaign_id uuid, p_creator_id text, p_token_hash text, p_expected_revision integer default null
+) returns jsonb language plpgsql volatile security definer set search_path = public as $$
 declare r public.push_recipients%rowtype;
 begin
   if public.portal_is_allowed_admin() is not true then return jsonb_build_object('ok', false, 'reason', 'forbidden'); end if;
   if p_token_hash is null or p_token_hash !~ '^[0-9a-f]{64}$' then return jsonb_build_object('ok', false, 'reason', 'bad_request'); end if;
   select * into r from public.push_recipients where campaign_id = p_campaign_id and creator_id = p_creator_id for update;
   if not found or r.eligible is not true then return jsonb_build_object('ok', false, 'reason', 'not_eligible'); end if;
+  if exists (select 1 from public.push_plan_slots where campaign_id = p_campaign_id and creator_id = p_creator_id) then
+    return jsonb_build_object('ok', false, 'reason', 'already_submitted');
+  end if;
+  if r.token_hash is not null and p_expected_revision is distinct from r.link_revision then
+    return jsonb_build_object('ok', false, 'reason', 'stale_revision', 'revision', r.link_revision);
+  end if;
   update public.push_recipients
-     set token_hash = p_token_hash, link_created_at = public.push_clock(), link_revoked_at = null
+     set token_hash = p_token_hash, link_created_at = public.push_clock(), link_revoked_at = null,
+         link_revision = r.link_revision + 1
    where campaign_id = p_campaign_id and creator_id = p_creator_id;
-  return jsonb_build_object('ok', true);
+  return jsonb_build_object('ok', true, 'revision', r.link_revision + 1);
 end $$;
 
 create or replace function public.push_admin_revoke(p_campaign_id uuid, p_creator_id text)
@@ -403,6 +417,7 @@ begin
         'creator_id', r.creator_id, 'handle', r.handle, 'language', r.language, 'origin', r.origin,
         'eligible', r.eligible, 'blocked_reason', r.blocked_reason,
         'link', case when r.token_hash is null then 'keiner' when r.link_revoked_at is not null then 'widerrufen' else 'aktiv' end,
+        'link_revision', r.link_revision,
         'status', case when s.creator_id is null then 'offen'
                        when s.late then 'verspaetet'
                        when s.decision = 'no_push' then 'verzichtet'
@@ -436,7 +451,7 @@ grant execute on function public.push_link_save(text, text, text[], integer) to 
 
 revoke all on function public.push_admin_campaign(text, date) from public, anon;
 revoke all on function public.push_admin_roster(uuid, jsonb, timestamptz, boolean, text) from public, anon;
-revoke all on function public.push_admin_link(uuid, text, text) from public, anon;
+revoke all on function public.push_admin_link(uuid, text, text, integer) from public, anon;
 revoke all on function public.push_admin_revoke(uuid, text) from public, anon;
 revoke all on function public.push_admin_grace(uuid, timestamptz) from public, anon;
 revoke all on function public.push_admin_save(uuid, text, text, text[], integer) from public, anon;
@@ -444,7 +459,7 @@ revoke all on function public.push_admin_mark_sent(uuid, text, integer) from pub
 revoke all on function public.push_admin_overview(uuid) from public, anon;
 grant execute on function public.push_admin_campaign(text, date) to authenticated;
 grant execute on function public.push_admin_roster(uuid, jsonb, timestamptz, boolean, text) to authenticated;
-grant execute on function public.push_admin_link(uuid, text, text) to authenticated;
+grant execute on function public.push_admin_link(uuid, text, text, integer) to authenticated;
 grant execute on function public.push_admin_revoke(uuid, text) to authenticated;
 grant execute on function public.push_admin_grace(uuid, timestamptz) to authenticated;
 grant execute on function public.push_admin_save(uuid, text, text, text[], integer) to authenticated;
