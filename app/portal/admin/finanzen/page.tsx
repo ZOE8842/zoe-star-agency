@@ -9,7 +9,7 @@ import Link from "next/link";
 import { requireAdmin } from "@/lib/supabase/auth-helpers";
 import { hasLiveAccess } from "@/lib/live/data";
 import { berlinDate } from "@/lib/push/time";
-import { pickMonth, shiftMonth, type Cell, type Total } from "@/lib/finanzen/core";
+import { officialGap, pickMonth, shiftMonth, type Cell, type Total } from "@/lib/finanzen/core";
 import { loadFinanceMonth } from "@/lib/finanzen/load";
 import styles from "./finanzen.module.css";
 
@@ -40,7 +40,9 @@ export default async function FinanzenPage({ searchParams }: { searchParams: Pro
   }
   const current = berlinDate(new Date()).slice(0, 8) + "01";
   const month = pickMonth((await searchParams).monat, current);
-  const { data, lastSyncedAt } = await loadFinanceMonth(supabase, month, current);
+  const { data, lastSyncedAt, official, officialError } = await loadFinanceMonth(supabase, month, current);
+  const gap = officialGap(official, data.totals.agency.sum);
+  const at = (s: string | null) => (s ? new Date(s).toLocaleString("de-DE", { timeZone: "Europe/Berlin", dateStyle: "short", timeStyle: "short" }) : "–");
   const prev = shiftMonth(month, -1), next = shiftMonth(month, 1);
 
   return (
@@ -67,6 +69,30 @@ export default async function FinanzenPage({ searchParams }: { searchParams: Pro
         <T label="Prognose Backstage (kein Ist)" t={data.totals.forecast} />
       </section>
       {data.notes.map((n) => <p key={n} className={styles.note}>{n}</p>)}
+
+      <section aria-label="Offizieller Stand Backstage">
+        <h2 className={styles.h2}>Offizieller Agenturstand (Backstage)</h2>
+        {official.length === 0 ? (
+          <p className={styles.note}>– {officialError ? "Backstage-Übersicht nicht lesbar" : "kein offizieller Stand für diesen Monat in der Datenbank"}</p>
+        ) : (
+          <div className={styles.metrics}>
+            {official.map((o) => (
+              <div key={o.region} className={styles.metric}>
+                <b>{o.bonus === null ? "–" : usd(o.bonus)}</b>
+                <small>Markt {o.region} · Stand {at(o.updateAt)}</small>
+                <small>
+                  Stufe {o.pots.stufen === null ? "–" : usd(o.pots.stufen)} · Aktivität {o.pots.aktivitaet === null ? "–" : usd(o.pots.aktivitaet)} ·
+                  Inkrementell {o.pots.inkrementell === null ? "–" : usd(o.pots.inkrementell)} · Regional {o.pots.regional === null ? "–" : usd(o.pots.regional)}
+                </small>
+                <small>Prognose (kein Ist) {o.prognose === null ? "–" : usd(o.prognose)}</small>
+              </div>
+            ))}
+          </div>
+        )}
+        <p className={styles.note}>
+          Abweichung offiziell minus Summe je Creator: {gap.v === null ? "– (" + gap.why + ")" : usd(gap.v)}
+        </p>
+      </section>
 
       {data.creators.length === 0 ? (
         <p>Für {monthLabel(month)} liegen keine Umsatz- oder Monatswerte vor.</p>
