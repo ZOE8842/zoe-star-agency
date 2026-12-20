@@ -123,3 +123,17 @@ for(const file of ['zoe.js','scout-1.1.js']){
   }
  })
 }
+// Agent 04 (Codex P2, Abgleich 1.7): Profil-Link folgt dem Abrufzustand
+test('zoe.js offenes Profil: Link weg nach misslungenem Abruf, sofort zurueck nach Erfolg',async()=>{
+ const {app,click,nodes,loads,profile,resolve}=mount('zoe.js')
+ await resolve()
+ click('profile',profile.id)
+ assert.match(nodes.dialog.innerHTML,/tiktok.com\/@probe_de\/live/)
+ nodes['[data-id]']={dataset:{id:profile.id}}
+ nodes['.bigperson']={}
+ app.refresh();loads.at(-1).reject(new Error('netz'));await tick()
+ assert.doesNotMatch(nodes.dialog.innerHTML,/tiktok.com\/@probe_de\/live/)
+ app.refresh();await resolve()
+ assert.match(nodes.dialog.innerHTML,/tiktok.com\/@probe_de\/live/)
+ app.destroy()
+})

@@ -402,6 +402,7 @@ function mount(el,api,opts={}){
  const dialogId=dialog.open&&dialog.querySelector('[data-id]')?.dataset.id;
  const prior=dialogId&&result?.items.find(i=>i.id===dialogId);
  result=res;
+ lastOk=Date.now();stale=false;bgFailed=false;/* Codex P2 (Abgleich 1.7): vor dem Profil-Neuaufbau */
  if(prior){
    const next=res.items.find(i=>i.id===dialogId);
    if(!next||['session','live','version','eligible','status','hidden','market','handle','own','backstageRoomId'].some(k=>next[k]!==prior[k])){
@@ -412,10 +413,14 @@ function mount(el,api,opts={}){
      const y=dialog.scrollTop;profile(next);dialog.scrollTop=y
    }
  }
- lastOk=Date.now();stale=false;bgFailed=false;paint(quiet);
+ paint(quiet);
  }catch(e){if(token!==now)return;
  /* ZOE-Patch P6: misslungener Hintergrund-Refresh laesst den letzten Stand stehen und meldet es */
- if(quiet&&result){if(dialog.className==='room-test-dialog')close();bgFailed=true;checkStale(true);return}
+ if(quiet&&result){if(dialog.className==='room-test-dialog')close();bgFailed=true;
+   /* Codex P2 (Abgleich 1.7): offenes Profil ohne veralteten LIVE-Link neu zeichnen */
+   const oid=dialog.open&&dialog.querySelector('.bigperson')&&!api.demo&&dialog.querySelector('[data-id]')?.dataset.id;
+   const op=oid&&result.items.find(i=>i.id===oid);if(op){const y=dialog.scrollTop;profile(op);dialog.scrollTop=y}
+   checkStale(true);return}
  resetView();$('#body').innerHTML='<p>'+(typeof e?.zoe==='string'?esc(e.zoe):'Daten konnten nicht geladen werden.')+'</p>'+btn('retry','Erneut versuchen','primary')}/* ZOE-Patch P4 */
  }
  function paint(quiet){
