@@ -92,6 +92,23 @@ export default async function AkademiePage() {
           {meta.blocked} gesperrt · {meta.unresolved} Gruppenname ohne Zuordnung · {meta.unknownHistory} Verlauf unklar · {meta.renamed} umbenannt
           {meta.multiMarket ? ` · ${meta.multiMarket} in DE und FR` : ""}
         </p>
+        {/* 1.7: Backstage-Berechtigung und Gruppenmitgliedschaft getrennt, je Handle (nicht nach Anzahl) */}
+        {meta.backstage ? (
+          <details>
+            <summary>
+              Backstage DE {meta.backstage.listed}{meta.backstage.complete ? "" : " (unvollständig)"} · Stand {meta.backstage.at ?? "–"} ·
+              in DE-Gruppen {meta.backstage.inGroups} · Backstage ohne Gruppe {meta.backstage.backstageNotInGroups.length} ·
+              DE-Gruppe ohne Backstage {meta.backstage.groupNotInBackstage.length}
+              {meta.backstage.withoutHandle ? ` · ${meta.backstage.withoutHandle} ohne Benutzername` : ""}
+              {meta.backstage.idChanged.length ? ` · ${meta.backstage.idChanged.length} mit geänderter ID (zurückgestellt)` : ""}
+            </summary>
+            <p>Backstage ohne Gruppe (keine Schulung, außer Ausnahme): {meta.backstage.backstageNotInGroups.map((h) => "@" + h).join(", ") || "–"}</p>
+            <p>DE-Gruppe ohne Backstage-Eintrag: {meta.backstage.groupNotInBackstage.map((h) => "@" + h).join(", ") || "–"}</p>
+            <p>Dauerhafte Ausnahmen: {meta.backstage.exceptions.map((h) => "@" + h).join(", ") || "–"}</p>
+          </details>
+        ) : (
+          <p>Backstage-Abgleich: – (nicht im Datenstand)</p>
+        )}
         {meta.stale ? (
           <p><strong>Gruppenabgleich älter als 48 Stunden oder unvollständig.</strong> Vor einem Auftrag die Gruppen neu lesen.</p>
         ) : (

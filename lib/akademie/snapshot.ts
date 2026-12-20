@@ -42,6 +42,19 @@ const Snapshot = z.object({
   lessons: z.array(z.object({ id: LessonId, title: z.string().max(120) })).max(50),
   lessonDays: z.record(LessonId, z.number().int().min(0).max(365)),
   unresolved: z.array(z.object({ group: z.string().max(40), market: Market, reason: z.string().max(80) })).max(200),
+  // 1.7: Backstage-Berechtigung (Teamliste DE) getrennt von der Gruppenmitgliedschaft, je Handle abgeglichen
+  backstage: z.object({
+    at: z.string().max(40).nullable(),
+    complete: z.boolean(),
+    listed: z.number().int().min(0).max(1000),
+    withoutHandle: z.number().int().min(0).max(1000),
+    inGroups: z.number().int().min(0).max(1000),
+    backstageNotInGroups: z.array(z.string().regex(HANDLE_RE)).max(500),
+    backstageOnlyInFrGroup: z.array(z.string().regex(HANDLE_RE)).max(500),
+    groupNotInBackstage: z.array(z.string().regex(HANDLE_RE)).max(500),
+    exceptions: z.array(z.string().regex(HANDLE_RE)).max(20),
+    idChanged: z.array(z.string().regex(HANDLE_RE)).max(500),
+  }).optional(),
 });
 
 export interface AkademieMeta {
@@ -53,6 +66,7 @@ export interface AkademieMeta {
   unknownHistory: number;
   renamed: number;
   multiMarket: number;
+  backstage: NonNullable<z.infer<typeof Snapshot>["backstage"]> | null; // null = kein Backstage-Abgleich im Datenstand
 }
 
 export type AkademieState =
@@ -98,6 +112,7 @@ export function parseAkademie(raw: unknown, now = Date.now()): AkademieState {
     unknownHistory: s.people.filter((p) => !p.blocked && p.history === "unknown").length,
     renamed: s.people.filter((p) => p.aliases?.length).length,
     multiMarket: s.people.filter((p) => p.multiMarket).length,
+    backstage: s.backstage ?? null,
   };
   return { kind: "ok", data, facts, meta };
 }

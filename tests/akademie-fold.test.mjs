@@ -42,7 +42,8 @@ const snap = () => ({
     p('7000000000000000009', 'gesperrt', null, {blocked: true, reason: 'Versandliste Aktiv=nein'}),
     p('@fr_one', 'fr_one', {}, {market: 'FR', idSource: 'versandliste', groups: ['France']}),
   ],
-  lessons: LESSONS, lessonDays: DAYS, unresolved: [{group: 'Agency 1', market: 'DE', reason: 'Listenzeile ohne @Username'}], plans: {},
+  // lessonDays als eigene Kopie: ein Test löscht T2 daraus
+  lessons: LESSONS, lessonDays: {...DAYS}, unresolved: [{group: 'Agency 1', market: 'DE', reason: 'Listenzeile ohne @Username'}], plans: {},
 })
 
 function order(s, market, planned) {
@@ -144,4 +145,16 @@ test('Kein Versandweg im Code: keine Netz-, Geräte- oder Schreibaufrufe', () =>
     for (const bad of ['fetch(', 'adb', 'child_process', 'writeFile', '.insert(', '.update(', '.rpc(', 'sendMessage'])
       assert.equal(src.includes(bad), false, f + ' enthält ' + bad)
   }
+})
+
+test('1.7: Backstage-Abgleich getrennt von Gruppen, optional und streng geprüft', () => {
+  const s = snap()
+  assert.equal(parseAkademie(s, NOW).meta.backstage, null) // ohne Abgleich: null, kein Fehler
+  s.backstage = {at: '2026-12-20 02:18:11', complete: true, listed: 81, withoutHandle: 1, inGroups: 72,
+    backstageNotInGroups: ['luanaqueeen', 'stiive42'], backstageOnlyInFrGroup: [], groupNotInBackstage: ['marijapinjuh'],
+    exceptions: ['luanaqueeen'], idChanged: []}
+  const b = parseAkademie(s, NOW).meta.backstage
+  assert.deepEqual([b.listed, b.inGroups, b.backstageNotInGroups.length, b.groupNotInBackstage[0], b.exceptions[0]], [81, 72, 2, 'marijapinjuh', 'luanaqueeen'])
+  s.backstage.groupNotInBackstage = ['kein gültiger Handle!']
+  assert.equal(parseAkademie(s, NOW).kind, 'failed')
 })
