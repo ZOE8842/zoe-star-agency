@@ -159,6 +159,9 @@ async function computeAlerts(sb: SupabaseClient, now: number): Promise<{ armed: 
 // FR (Update 3, Freigabe Nesip 20.12.2026: FR-Pruefer ueber fr_check): gleiche Regeln je Markt,
 // Block 30, zusaetzlich hoechstens ein FR-Block je 10 Minuten (= hoechstens 6 Bloecke je Stunde).
 // Abschalten ohne Deploy: ZOE_AUTO_CHECK_FR=0 (DE weiter ZOE_AUTO_CHECK_DE=0).
+// Bekannte Grenze (Codex-P2, wie bei DE): Abstandspruefung, Zaehlen und Setzen sind getrennt.
+// Es gibt nur einen Sync-Dienst; bei zwei gleichzeitigen Syncs kann einmalig ein Block mehr
+// entstehen. Der Pruefer am Haupt-PC (fr_check) begrenzt zusaetzlich selbst.
 export const FR_BLOCK_GAP_MS = 10 * 60_000;
 // ZOE 1.6 (PRIORITAET_START 2): Pruefauftraege fuer Masterlisten-Profile, die frisch
 // LIVE sind, aber keine frische Pruefung haben. Einmal je Raum (nur solange
@@ -200,7 +203,9 @@ async function autoRequestChecksMarket(
   }
   const res = select(selectInput(data, market, now));
   const pending: CheckCandidate[] = res.pending
-    .filter((s) => s.row.creator_id)
+    // Codex-P2 (Update 3): Masterzugehoerigkeit am Raum im Zielmarkt pruefen. data.master ist
+    // marktuebergreifend; eine DE-Masterkennung darf keinen FR-Raum ohne in_master freischalten.
+    .filter((s) => s.row.creator_id && s.row.in_master === true && s.row.market === market)
     .map((s) => ({
       id: s.id, market: s.market, room: s.room, handle: s.row.handle, at: s.at,
       requestedAt: s.row.check_requested_at ? Date.parse(s.row.check_requested_at) : null,
