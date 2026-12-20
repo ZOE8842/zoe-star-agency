@@ -1,0 +1,103 @@
+// /portal/admin/events-stand · 16 Events: TikTok-Events (LIVE Fest) und eigene Challenges GETRENNT (lokal, 20.12.2026).
+//
+// Zugriff: requireAdmin() + portal_is_allowed_admin(). Nur lesen.
+// Quellen (nur lokal am Haupt-PC, Pfade per Umgebung, nie Daten in Vercel):
+//   ZOE_EVENTS_LIVEFEST  -> Live Fest 2026\04_Assets\livefest_stand_latest.json (Agenturrangliste, Meilenstein)
+//   ZOE_EVENTS_KAMPAGNEN -> %LOCALAPPDATA%\aura_backstage_market\campaigns\zoeapp\api_all.json (Kampagnenliste)
+// Fristen nur aus der Quelle; fehlt sie: "Frist unbekannt". Keine Veröffentlichung, keine Ausschüttung.
+
+import type { Metadata } from "next";
+import { readFile } from "node:fs/promises";
+import { requireAdmin } from "@/lib/supabase/auth-helpers";
+import { hasLiveAccess } from "@/lib/live/data";
+import { kampagnenAus, liveFestAus, type Kampagne } from "@/lib/events/model";
+
+export const dynamic = "force-dynamic";
+export const metadata: Metadata = { title: "ZOE · Events", robots: { index: false, follow: false } };
+
+async function lese(pfad: string | undefined): Promise<unknown | null> {
+  if (!pfad) return null;
+  try {
+    return JSON.parse(await readFile(pfad, "utf8"));
+  } catch {
+    return null;
+  }
+}
+
+const zeit = (ms: number | null) =>
+  ms === null ? "Frist unbekannt"
+    : new Intl.DateTimeFormat("de-DE", { timeZone: "Europe/Berlin", dateStyle: "short", timeStyle: "short" }).format(new Date(ms)) + " Uhr";
+const zahl = (n: number | null) => (n === null ? "–" : n.toLocaleString("de-DE"));
+const STATUS: Record<Kampagne["status"], string> = { geplant: "geplant", laeuft: "läuft", beendet: "beendet", unbekannt: "Zeitraum unbekannt" };
+const REGEL: Record<string, string> = { live_minuten: "LIVE-Minuten", gueltige_tage: "gültige LIVE-Tage", diamanten: "Diamanten", unbekannt: "Kennzahl" };
+
+function Liste({ titel, hinweis, items }: { titel: string; hinweis: string; items: Kampagne[] }) {
+  return (
+    <section style={box}>
+      <h2 style={h2}>{titel}</h2>
+      <p style={sub}>{hinweis}</p>
+      {items.length === 0 ? <p>Keine Kampagnen im Datenstand.</p> : items.map((k) => (
+        <div key={k.id} style={row}>
+          <strong>{k.name}</strong>
+          <div style={sub}>{STATUS[k.status]} · {zeit(k.startMs)} bis {zeit(k.endeMs)}{k.teilnehmer !== null ? ` · ${k.teilnehmer} Teilnehmer` : ""}</div>
+          {k.regeln.length > 0 && <div>Ziel: {k.regeln.map((r) => `${zahl(r.ziel)} ${REGEL[r.art]}${r.art === "unbekannt" ? ` (${r.metrik})` : ""}`).join(" + ")}</div>}
+          {k.wertung.length > 0 && <div>Wertung: {k.wertung.map((w) => `${REGEL[w.art]}${w.art === "unbekannt" ? ` ${w.metrik}` : ""} × ${zahl(w.faktor)}`).join(" · ")}</div>}
+          {k.vorlage && <div style={sub}>TikTok-Vorlage: {k.vorlage}</div>}
+        </div>
+      ))}
+    </section>
+  );
+}
+
+export default async function EventsStandPage() {
+  const { supabase } = await requireAdmin();
+  if (!(await hasLiveAccess(supabase))) {
+    return <main style={{ padding: 24, fontFamily: "system-ui, sans-serif" }}>Kein Zugriff.</main>;
+  }
+  const jetzt = Date.now();
+  const lfRoh = await lese(process.env.ZOE_EVENTS_LIVEFEST);
+  const kRoh = await lese(process.env.ZOE_EVENTS_KAMPAGNEN);
+  const lf = lfRoh && typeof lfRoh === "object" ? liveFestAus(lfRoh as Record<string, unknown>, jetzt) : null;
+  const k = kRoh ? kampagnenAus(kRoh, jetzt) : null;
+
+  return (
+    <main style={{ fontFamily: "DM, system-ui, sans-serif", padding: 14, maxWidth: 1100, margin: "0 auto", color: "#151619" }}>
+      <h1 style={{ fontSize: 26, margin: "8px 0" }}>Events</h1>
+      <p style={sub}>Nur lesen · keine Veröffentlichung · keine Ausschüttung</p>
+
+      <section style={{ ...box, borderLeft: "4px solid #875608" }}>
+        <h2 style={h2}>TikTok · LIVE Fest (Agenturrangliste)</h2>
+        {!lf ? <p>Datenstand nicht verbunden.</p> : (
+          <>
+            <p style={sub}>Stand {zeit(lf.standMs)}</p>
+            {lf.eigen && <p style={{ fontSize: 20, fontWeight: 700 }}>Platz {lf.eigen.platz}{lf.eigen.platzGestern !== null ? ` (gestern ${lf.eigen.platzGestern})` : ""} · {zahl(lf.eigen.punkte)} Punkte</p>}
+            <p>Abstand nach vorne: {zahl(lf.abstandVorne)} · Vorsprung nach hinten: {lf.abstandHinten === null ? "nicht sichtbar" : zahl(lf.abstandHinten)}</p>
+            {lf.meilenstein && (
+              <p>Meilenstein {lf.meilenstein.spur}: Ziel {zahl(lf.meilenstein.ziel)}, noch {zahl(lf.meilenstein.rest)} · Frist {zeit(lf.meilenstein.fristMs)}
+                {lf.meilenstein.proStundeNoetig !== null ? ` · nötig ${zahl(lf.meilenstein.proStundeNoetig)} je Stunde` : ""}</p>
+            )}
+            <table style={{ borderCollapse: "collapse", fontSize: 14 }}><tbody>
+              {lf.sichtbar.map((z) => (
+                <tr key={z.platz} style={lf.eigen?.platz === z.platz ? { fontWeight: 700 } : undefined}>
+                  <td style={td}>{z.platz}</td><td style={td}>{z.name}</td><td style={{ ...td, textAlign: "right" }}>{zahl(z.punkte)}</td>
+                </tr>))}
+            </tbody></table>
+          </>
+        )}
+      </section>
+
+      {!k ? <section style={box}><h2 style={h2}>Kampagnen</h2><p>Datenstand nicht verbunden.</p></section> : (
+        <>
+          <Liste titel="TikTok-Kampagnen (Vorlagen, z. B. LIVE Fest)" hinweis="Regeln und Fristen von TikTok" items={k.tiktok} />
+          <Liste titel="Eigene Challenges (z. B. Short Challenge, Winterfinale)" hinweis="Von ZOE Star angelegt, eigene Preise" items={k.eigen} />
+        </>
+      )}
+    </main>
+  );
+}
+
+const box: React.CSSProperties = { background: "#fff", border: "1px solid #e4e6ed", borderRadius: 16, padding: 14, margin: "12px 0" };
+const h2: React.CSSProperties = { fontSize: 18, margin: "0 0 6px" };
+const sub: React.CSSProperties = { color: "#565b68", fontSize: 13, margin: "2px 0" };
+const row: React.CSSProperties = { borderTop: "1px solid #e4e6ed", padding: "8px 0" };
+const td: React.CSSProperties = { padding: "3px 10px", borderBottom: "1px solid #f0f1f5" };
