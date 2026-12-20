@@ -700,6 +700,8 @@ export async function zoeQueryData(
     data: {
       feedOK: feedState === "ok" && hides.ready,
       ...(own.teamAt ? { teamAsOf: formatLocal(new Date(own.teamAt).toISOString(), TZ) } : {}),
+      // R2 (03): aktiver Bestand getrennt vom 6-h-Ausschnitt (nur Zahl und Stand, keine Liste)
+      ...(recruiting ? { masterActive: masterListOf(data, req.market) } : {}),
       teamOK: !own.stale && own.liveCount !== null,
       total: page.total,
       items: page.items,

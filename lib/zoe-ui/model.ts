@@ -142,6 +142,9 @@ export interface ZoeResponse {
   total: number;
   items: ZoeProfile[];
   counts: ZoeCounts;
+  // R2 (03): aktiver Bestand der Masterliste (Haupt-PC, Health master_list) getrennt vom
+  // 6-h-Ausschnitt (counts.master). total null = unbekannt; at = Stand der Datei.
+  masterActive?: { total: number | null; at: number | null };
   summary: ZoeSummary;
   notice?: string; // ZOE-Patch P3: Datenstand, Abdeckung, Entwurfshinweis
   noticeMore?: string; // B3: ausfuehrliche Diagnose, in der Oberflaeche einklappbar

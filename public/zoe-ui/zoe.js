@@ -260,7 +260,7 @@ function mount(el,api,opts={}){
  /* ZOE-1.1 U4: von jemand anderem reserviert → keine Aktion, nur Hinweis */
  if(p.status==='taken')return '<div class="blocked">Reserviert</div>';
  /* ZOE-1.1 U4: Rot blendet nur für mich aus (keine globale Deaktivierung) */
- return `<div class="decisions ${wide?'wide':''}" data-id="${id}"><button data-a="off" class="no" aria-label="@${esc(p.handle)} für mich ausblenden" title="Für mich ausblenden">${ic('X',21)}<span>Ausblenden</span></button>${wide?'':icon('profile','Info','Profil von @'+p.handle,'info',19)}${mine||p.eligible==='free'?`<button data-a="${mine?'active':'mine'}" class="yes" title="${mine?'Freigeben':'Mir zuordnen'}" aria-label="@${esc(p.handle)} ${mine?'freigeben':'mir zuordnen'}">${ic(mine?'RotateCcw':'Check',21)}<span>${mine?'Zurück':'Zu mir'}</span></button>`:'<div class="blocked">Prüfung offen</div>'}</div>`;
+ return `<div class="decisions ${wide?'wide':''}" data-id="${id}">${/* R2: bei eigener Reservierung kein Ausblenden, nur Zurück */mine?'':`<button data-a="off" class="no" aria-label="@${esc(p.handle)} für mich ausblenden" title="Für mich ausblenden">${ic('X',21)}<span>Ausblenden</span></button>`}${wide?'':icon('profile','Info','Profil von @'+p.handle,'info',19)}${mine||p.eligible==='free'?`<button data-a="${mine?'active':'mine'}" class="yes" title="${mine?'Freigeben':'Mir zuordnen'}" aria-label="@${esc(p.handle)} ${mine?'freigeben':'mir zuordnen'}">${ic(mine?'RotateCcw':'Check',21)}<span>${mine?'Zurück':'Zu mir'}</span></button>`:'<div class="blocked">Prüfung offen</div>'}</div>`;
  }
  const watch=p=>p.watch?`<span class="watch">${ic('Star',14)} ${esc(p.watch)}</span>`:'';
  function liveURL(p){
@@ -289,7 +289,7 @@ function mount(el,api,opts={}){
  function top(){
  const c=result.counts,live=view==='live',master=view==='master';
  let extras=live?(stale||bgFailed||result.feedOK===false&&c.live!=null?'<span class="pill">Stand veraltet</span>':(c.live==null?`<span class="pill" title="${esc(result.liveReason||'')}">Stand unklar${result.liveReason?' · '+esc(result.liveReason):''}</span>`/* B3: keine 0 ohne aktuelle Quelle */:`<span class="pill"><i class="red"></i>${fmt(c.live)} live</span>`))/* ZOE-Patch P1/P6 */:master&&api.demo?btn('reimport',ic('RefreshCw',15)+'Import testen','filter'):'';
- return head(extras)+`<div class="sub">${/* ZOE-1.1: c.master ist KEINE Masterlisten-Groesse, sondern Masterprofile, die im 6-h-Fenster in Raeumen gesichtet wurden ("52") */''}${live?'Nur freie Lives · '+fmt(c.master)+' Master-Kandidaten im Datenstand (6 h)':master?'Kandidaten (6 h) inkl. Entscheidungen · '+fmt(c.master)+(c.master&&result.diagnose?.coverage?.masterTotal!=null?' · Aktive Masterliste · '+fmt(result.diagnose.coverage.masterTotal):''):view==='mine'?'Nur deine Reservierungen':view==='off'?'Globale Ausschlüsse (alter roter Knopf), bleiben bis zum bestätigten Aktivieren.':view==='hidden'?'Nur für dich ausgeblendet. Alle anderen sehen diese Profile weiter.':ownStatus()}${live?' · '+esc(result.summary.asOf):view==='own'&&result.teamOK!==false?' · '+esc(result.teamAsOf||result.summary.asOf):''}</div>`+
+ return head(extras)+`<div class="sub">${/* ZOE-1.1: c.master ist KEINE Masterlisten-Groesse, sondern Masterprofile, die im 6-h-Fenster in Raeumen gesichtet wurden ("52") */''}${live?'Nur freie Lives · '+fmt(c.master)+' Master-Kandidaten im Datenstand (6 h)':master?masterSub():view==='mine'?'Nur deine Reservierungen':view==='off'?'Globale Ausschlüsse (alter roter Knopf), bleiben bis zum bestätigten Aktivieren.':view==='hidden'?'Nur für dich ausgeblendet. Alle anderen sehen diese Profile weiter.':ownStatus()}${live?' · '+esc(result.summary.asOf):view==='own'&&result.teamOK!==false?' · '+esc(result.teamAsOf||result.summary.asOf):''}</div>`+
  (view==='own'&&!api.demo?'<div class="tabs">'+btn('own-now','Jetzt LIVE',liveOnly?'on':'')+btn('own-all','Alle Creator',liveOnly?'':'on')+'</div>':'')+
  (master||view==='off'||view==='hidden'?`<div class="tabs">${btn('go-master',tag('Kandidaten',c.master),on(view,'master'))}${btn('go-hidden',tag('Ausgeblendet',c.hidden),on(view,'hidden'))}${btn('go-off',tag('Global aus',c.off),on(view,'off'))}</div>`:'');
  }
@@ -303,12 +303,13 @@ function mount(el,api,opts={}){
    v.playsInline=true;v.muted=true;v.autoplay=true;v.controls=detail;
    v.setAttribute('aria-label','LIVE @'+p.handle);
    if(detail)v.style.maxHeight='48vh';
-   let lease,closed=false;
+   let lease,closed=false,played=false;
    const timer=setTimeout(stop,left);
    function stop(){
      if(closed)return;
      closed=true;clearTimeout(timer);ctl.abort();v.pause();v.srcObject=null;v.remove();
      lease?.release();
+     if(detail&&!played)noVideo(host);   /* R2: Abbruch ohne Bild ehrlich melden */
    }
    Promise.resolve().then(()=>closed?null:api.openScoutStream({market:p.market,creator:p.id,room,signal:ctl.signal})).then(x=>{
      if(closed){x?.release();return}
@@ -316,11 +317,24 @@ function mount(el,api,opts={}){
      if(!x||!host.isConnected||Date.now()>=until||!x.stream?.getVideoTracks().some(t=>t.readyState==='live'))return stop();
      x.stream.addEventListener('inactive',stop,{once:true,signal:ctl.signal});
      v.addEventListener('error',stop,{once:true,signal:ctl.signal});
-     v.addEventListener('playing',()=>{if(!closed&&host.isConnected&&Date.now()<until)host.append(v);else stop()},{once:true,signal:ctl.signal});
+     v.addEventListener('playing',()=>{if(!closed&&host.isConnected&&Date.now()<until){played=true;host.append(v)}else stop()},{once:true,signal:ctl.signal});
      v.srcObject=x.stream;
      v.play().catch(stop);
    }).catch(stop);
    return stop;
+ }
+ // R2 (03): Für fremde LIVEs gibt es keine zugelassene Bildquelle im Portal (keine Tab-Aufnahme,
+ // keine Weiterleitung, Einbettung von TikTok gesperrt). Ehrlich sagen und auf den externen Link verweisen.
+ function noVideo(host){
+   if(!host||!host.isConnected||host.querySelector('.no-video'))return;
+   const n=document.createElement('small');n.className='no-video';n.setAttribute('role','status');
+   n.textContent='Kein Videobild im Portal: Für fremde LIVEs gibt es keine zugelassene Bildquelle. Bitte „LIVE auf TikTok öffnen · extern“ nutzen.';
+   host.append(n);
+ }
+ function masterSub(){
+   const a=result.masterActive,t=a&&Number.isSafeInteger(a.total)?fmt(a.total):'unbekannt';
+   const st=a&&Number.isSafeInteger(a.at)?' · Stand '+new Date(a.at).toLocaleString('de-DE',{timeZone:'Europe/Berlin',day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'}):'';
+   return 'Aktiver Bestand (Haupt-PC): '+t+st+' · Hier nur der 6-h-Ausschnitt: '+fmt(result.counts.master)+' Kandidaten (Sichtungen und Entscheidungen). Suche, Sortierung und Seiten gelten nur für diesen Ausschnitt.';
  }
  function bindTiles(){
  if((!api.attachTile&&!api.openScoutStream)||!window.IntersectionObserver)return;
@@ -373,10 +387,11 @@ function mount(el,api,opts={}){
  <div class="stats">${stats.map(([txt,val])=>`<div><small>${txt}</small><strong>${val}</strong></div>`).join('')}</div>
  ${p.watch?`<div class="highlight">${ic('Star')}<div><strong>${esc(p.watch)}</strong><small>${p.gift?esc(p.gift.name)+' · '+fmt(p.gift.amount)+' '+esc(p.gift.unit):'Markierter Supporter · Geschenk unbestätigt'}</small></div></div>`:''}
  ${api.demo?'':supportBlock(p,result?.supportState)}
- ${/* ZOE 1.5 (03/09): Profilindex eigener Creator aus creator-detail.js, sonst bisherige Historie */p.detail?creatorDetailPanel(p.detail):`<h3>Letzte Lives</h3><small>${fmt(p.sessions)} Streams an ${fmt(p.days)} Tagen · letzte 30 Tage</small>
+ ${/* ZOE 1.5 (03/09): Profilindex eigener Creator aus creator-detail.js, sonst bisherige Historie */p.detail?creatorDetailPanel(p.detail):!p.own&&p.sessions==null&&!(p.history||[]).length?`<h3>Frühere LIVEs</h3><small>Nicht belegt: Für fremde Creator liegen im Portal keine früheren LIVE-Termine, Häufigkeit, Diamanten oder Einladungsart vor. Grundlage wäre die Masterliste am Haupt-PC.</small>`:`<h3>Letzte Lives</h3><small>${fmt(p.sessions)} Streams an ${fmt(p.days)} Tagen · letzte 30 Tage</small>
  ${(p.history||[]).map(h=>`<div class="history"><span>${esc(h.date)}</span><span>${time(h.minutes)}</span><b>${stone()}${fmt(h.diamonds)}</b></div>`).join('')}`}
  ${!p.own?`<div class="foot">${decisions(p,true)}${/* ZOE 1.4: globales Deaktivieren nur in der Masterliste, eigene Admin-Aktion mit Begründung */view==='master'&&api.global&&p.status==='active'&&!p.hidden?btn('confirm-off',ic('X',16)+'Global deaktivieren …','restore'):''}<small>${p.status==='off'?'Globaler Ausschluss. Nur manuelles Aktivieren hebt ihn auf.':p.status==='mine'?'Gib das Profil zuerst frei, bevor du es persönlich ausblendest.':p.status==='taken'?'Von jemand anderem reserviert.':'„Ausblenden“ gilt nur für dich. Alle anderen sehen das Profil weiter. „Zu mir“ reserviert es für dich allein.'}</small></div>`:''}</div>`);
  if(p.live)cleanVideo=api.openScoutStream&&!p.own?scoutPlayer($('#preview'),p,true):api.attachPreview?.($('#preview'),p);
+ if(p.live&&!p.own&&!cleanVideo)noVideo($('#preview'));
  }
  const line=(a,k,title,sub)=>btn(a,`${ic(k,21)}<div><strong>${title}</strong><small>${sub}</small></div>${ic('ChevronRight',18)}`,'line');
  /* ZOE-1.4 D1: Dashboard aus summary.board (lib/zoe-ui/dashboard.ts). Jede Zahl mit Art (Ist/Prognose/Vergleich),
