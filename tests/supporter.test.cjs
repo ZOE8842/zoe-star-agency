@@ -296,3 +296,15 @@ test("1.7: Anwesenheit ist kein Geschenk, keine Agenturbindung daraus", () => {
   assert.match(html, /Anwesenheit \(kein Geschenk\)/);
   assert.match(html, /Wird nie aus Geschenken abgeleitet/);
 });
+
+test("Vorgabe Nesip: zwei Konten derselben Agentur bleiben getrennt (je eigene Geschenke und Empfaenger)", () => {
+  const att = S.attributeEvents([
+    ev("a1", { supporter_ref: "wl:21", event_id: "g:7001:a1:wl_21" }),
+    ev("b1", { supporter_ref: "wl:22", event_id: "g:7009:b1:wl_22", room_id: "7009", occurred_at: iso(2) }),
+  ], roomsKnown, now);
+  const m = S.markingsFor(att, "DE");
+  assert.deepEqual(m.map((x) => [x.supporter, x.gifts, x.recipients.map((r) => r.handle)]).sort(),
+    [["Watchlist #21", 1, ["@test_host_a"]], ["Watchlist #22", 1, ["@fremd_host"]]]);
+  // keine Agentur-Buendelung im Ergebnis
+  assert.doesNotMatch(JSON.stringify(m), /agentur|agency|compass/i);
+});
