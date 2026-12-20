@@ -509,7 +509,14 @@ export async function zoeQueryData(
   for (const p of page.items) if (p.own) p.detail = getCreatorDetail(p, official.get(p.handle.toLowerCase()));
   const feed = feedText(board, req.market, now);
   // ZOE 1.4 (ABNAHME_SCOUT_0003): Zaehlerfolge je Markt und Grund fuer ein leeres Scouting
-  const diag = recruiting ? funnelFor(candInput, all, req.market) : null;
+  const diag = recruiting
+    ? {
+        ...funnelFor(candInput, all, req.market),
+        // ZOE 1.6: Alarmstatus wie im alten LIVE-Raster (live_alert_settings / live_alerts)
+        alertsArmed: data.connected && !data.problem ? data.armedAt !== null : null,
+        alertsOpen: data.connected && !data.problem ? data.alertsOpen : null,
+      }
+    : null;
   const feedState = board ? board.markets[req.market].feed : "not_connected";
   const unchecked = all.filter(
     (p) => p.market === req.market && !p.own && p.live === true && p.eligible === "unknown" && p.status === "active" && p.hidden !== true,
