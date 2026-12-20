@@ -36,6 +36,8 @@ HANDLE_RE = re.compile(r"^[a-zA-Z0-9._]{1,24}$")
 FREIGABE_RE = re.compile(r"^\d{4}-\d{2}-\d{2} .{5,}$")
 # Warn-/Sperrhinweise von TikTok (Stopp des ganzen Laufs)
 WARN_RE = re.compile(r"captcha|schieberegler|drag the slider|zu schnell|zu viele|vorübergehend|eingeschränkt|gesperrt|spam|verifizier|nachrichtenlimit|kannst (derzeit|keine) nachrichten|limit erreicht|ungewöhnliche aktivität", re.I)
+# Harte TikTok-Sperrtexte (Oberchat 20.12.): immer erkennen, unabhängig von der Länge (außer in Chatblasen)
+SPERR_RE = re.compile(r"vorübergehend eingeschränkt|zu schnell|verifizierung|verifiziere|captcha|konto gesperrt|account (is )?(suspended|banned)|temporarily (restricted|limited)|too fast", re.I)
 # Link am Nachrichtenende: nur feste Herkunft + Kennung (sicher für "input text", keine Shell-Sonderzeichen)
 LINK_RE = re.compile(r"^https://[a-z0-9.-]+/push#[A-Za-z0-9_-]{20,100}$")
 
@@ -365,16 +367,30 @@ class FoldGeraet:
         if felder != ["Schreib etwas"]:
             raise RuntimeError("Text wurde nicht abgeschickt")
 
-    def warnung(self) -> str:
-        """Warn-/Sperrhinweise auf dem Bildschirm (Captcha, Limit, Einschränkung). Leer = nichts gefunden."""
+    def zur_uebersicht(self) -> None:
+        """Oberchat 20.12.: vor jedem Empfänger Chat sicher verlassen (Zurück bis zur unteren Leiste)."""
+        self.ui.tiktok_vorne()
+        for _ in range(6):
+            if self.ui.finde("Profil"):
+                return
+            self.ui.zurueck(1.5)
+        raise Stopp("Übersicht nicht erreichbar (fremder Chat könnte offen sein)")
+
+    def warnung(self, voll: bool = False) -> str:
+        """Warn-/Sperrhinweise auf dem Bildschirm (Captcha, Limit, Einschränkung). Leer = nichts gefunden.
+        voll=True (Übersicht, keine Chatblasen): jede Länge. Im Chat: kurze Texte allgemein, lange nur harte Sperrtexte."""
         try:
             k = self.ui.knoten()
         except Exception:  # noqa: BLE001
             return "Bildschirm nicht lesbar"
         for e in k:
             t = ((e.get("text") or "") + " " + (e.get("desc") or "")).strip()
-            # 20.12.: lange Texte sind Chatnachrichten (auch die eigene im Eingabefeld), keine TikTok-Hinweise
-            if len(t) > 140 or e.get("cls") == "EditText":
+            if e.get("cls") == "EditText":
+                continue
+            if SPERR_RE.search(t) and (voll or len(t) <= 400):
+                return sicher(t)[:120]
+            # 20.12.: lange Texte im Chat sind Chatnachrichten, keine TikTok-Hinweise
+            if not voll and len(t) > 140:
                 continue
             if WARN_RE.search(t):
                 return sicher(t)[:120]
@@ -405,7 +421,8 @@ def alle_versenden(api, konf, a, plan, absender) -> int:
     for n, row in enumerate(offen, 1):
         if a.max and zahl["gesendet"] >= a.max:
             break
-        w = geraet.warnung()
+        geraet.zur_uebersicht()                                   # nie ein fremder Chat offen
+        w = geraet.warnung(voll=True)
         if w:
             raise Stopp(f"Warnhinweis vor Person {n}: {w}")
         aktuell = auswaehlen(api.plan(), row["handle"])          # frischer Stand (Antwort/Zustand) je Person
