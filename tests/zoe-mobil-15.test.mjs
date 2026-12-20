@@ -3,7 +3,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {readFileSync} from 'node:fs'
-const read = (p) => readFileSync(new URL('../' + p, import.meta.url), 'utf8')
+// Integration 1.4: Zeilenenden vereinheitlichen (Windows-Checkout mit CRLF)
+const read = (p) => readFileSync(new URL('../' + p, import.meta.url), 'utf8').replaceAll(String.fromCharCode(13) + String.fromCharCode(10), String.fromCharCode(10))
 
 test('zoe.js: Kopf und Menue vor dem ersten Abruf und im Fehlerfall', () => {
   const ui = read('vendor/zoe-ui/src/ui.js')

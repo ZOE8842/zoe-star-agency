@@ -7,7 +7,8 @@ import {readFileSync} from 'node:fs'
 import {createHash} from 'node:crypto'
 import vm from 'node:vm'
 
-const read = (p) => readFileSync(new URL('../' + p, import.meta.url), 'utf8')
+// Integration 1.4: Zeilenenden vereinheitlichen (Windows-Checkout mit CRLF)
+const read = (p) => readFileSync(new URL('../' + p, import.meta.url), 'utf8').replaceAll(String.fromCharCode(13) + String.fromCharCode(10), String.fromCharCode(10))
 const bytes = (p) => readFileSync(new URL('../' + p, import.meta.url))
 const sha = (b) => createHash('sha256').update(b).digest('hex').toUpperCase()
 
