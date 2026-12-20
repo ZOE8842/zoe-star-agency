@@ -192,7 +192,7 @@ function hasOpenRealError(own: HealthRow[]): boolean {
 function healthBase(own: HealthRow[], now: number, staleMs: number): SourceState {
   const success = Math.max(...own.map((r) => r.lastSuccessAt ?? -Infinity));
   const error = Math.max(...own.map(activeErrorAt));
-  if (!Number.isFinite(success)) return "unreachable";
+  if (!Number.isFinite(success) || success > now) return "unreachable";
   if (error > success) return "unreachable";
   if (own.some((r) => r.state === "error")) return "unreachable";
   if (now - success > staleMs) return "stale";

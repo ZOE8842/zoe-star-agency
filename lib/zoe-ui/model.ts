@@ -48,6 +48,10 @@ export interface ZoeHistory {
 }
 
 export interface ZoeProfile {
+  scoutSession?: string;
+  invitation?: "regular" | "premium";
+  eligibilityAt?: number;
+  sightings?: { at: number; diamonds: number | null }[];
   id: string; // sec_uid oder (eigene Creator ohne sec_uid) "bs:<Markt>:<handle>"
   version: number; // Version der Entscheidung in live_decisions, 0 = keine
   handle: string;
@@ -100,6 +104,7 @@ export interface ZoeOwnList {
 }
 
 export interface ZoeRequest {
+  invitation?: "all" | "regular" | "premium";
   market: ZoeMarket;
   view: ZoeView;
   search: string;
@@ -137,7 +142,28 @@ export interface ZoeSummary {
   board?: import("./dashboard").DashBoard | null;
 }
 
+export interface ScoutCoverage {
+  active: number;
+  checked: number;
+  live: number;
+  unknown: number;
+  sampled: number;
+  attempted: number;
+}
+
+export function readScoutCoverage(note: string | null | undefined, at: number | null | undefined, now: number): ScoutCoverage | null {
+  if (!note || !at || !Number.isSafeInteger(at) || at > now || now - at >= 360000 || at < berlinDayStart(now)) return null;
+  try {
+    const { active, checked, live, unknown, sampled, attempted } = JSON.parse(note);
+    if (![active, checked, live, unknown, sampled, attempted].every(n => Number.isSafeInteger(n) && n >= 0)) return null;
+    if (checked + unknown !== active || live > checked || sampled > active || attempted > active) return null;
+    return { active, checked, live, unknown, sampled, attempted };
+  } catch { return null; }
+}
+
 export interface ZoeResponse {
+  feedOK?: boolean;
+  scoutInfo?: ScoutCoverage | null;
   total: number;
   items: ZoeProfile[];
   counts: ZoeCounts;
@@ -241,10 +267,11 @@ export function coverageFor(
   const teamIds = new Set(input.rooms.filter((r) => r.isTeam && r.id).map((r) => r.id as string));
   const latest = new Map<string, CandRoom>();
   for (const r of todayOnly(input.rooms, input.now, (x) => x.at)) {
-    if (r.market !== market || !r.inMaster || !hasStableId(r.id) || teamIds.has(r.id)) continue;
+    if (r.market !== market || r.at > input.now || !hasStableId(r.id) || teamIds.has(r.id)) continue;
     const prev = latest.get(r.id);
-    if (!prev || prev.at < r.at) latest.set(r.id, r);
+    if (!prev || prev.at < r.at || (prev.at === r.at && !r.inMaster)) latest.set(r.id, r);
   }
+  for (const [id, r] of latest) if (!r.inMaster) latest.delete(id);
   let last: number | null = null;
   const any = new Set<string>();
   // Codex P2: je Creator zaehlt nur die juengste Pruefung, und nur ein eindeutiges
@@ -495,6 +522,7 @@ export function queryProfiles(all: ZoeProfile[], req: ZoeRequest): PageResult {
   const q = normalizeSearch(req.search);
   const hits = all
     .filter((p) => p.market === req.market && inView(p, req.view))
+    .filter((p) => req.view !== "live" || !req.invitation || req.invitation === "all" || p.invitation === req.invitation)
     .filter((p) => supportMatches(p, req) && (!q || p.handle.toLowerCase().includes(q)))
     .sort(compareProfiles(req.order));
   // Alle aktuell eigenen Lives aus einem Stand. Keine zweite Abfrage mit
@@ -732,7 +760,7 @@ export function buildCandidates(input: CandInput): ZoeProfile[] {
       const live = liveState(r, now, input.roomTTL);
       let eligible: ZoeEligible = "unknown";
       // Paket 1.7 (Abgleich): ohne gueltigen TikTok-Handle (Regel scoutLiveUrl) keine Karte
-      if (live === true && input.freeIds[market].has(id) && liveHandleOk(r.handle)) eligible = "free";
+      if (live === true && r.inMaster && input.freeIds[market].has(id) && liveHandleOk(r.handle)) eligible = "free";
       else {
         const c = checkById.get(id);
         if (
@@ -949,7 +977,7 @@ export const DECIDE_MESSAGES: Record<string, string> = {
 
 export type DecideOutcome =
   | { ok: true; revision: number; previous: ZoeStatus }
-  | { ok: false; message: string };
+  | { ok: false; message: string; retryCheck?: boolean; ticket?: string };
 
 // Antwort von live_decide in das ZOE-Format uebersetzen.
 export function mapDecideResult(

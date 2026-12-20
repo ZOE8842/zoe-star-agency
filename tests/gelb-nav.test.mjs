@@ -73,13 +73,15 @@ test('Teamzeile aus Backstage (anderer Markt) bleibt im Roster', async () => {
   const js = stripTypeScriptTypes(readFileSync(src, 'utf8'))
     .replace('"./selection"', JSON.stringify(new URL('./selection.ts', src).href))
     .replace('"./view"', JSON.stringify(new URL('./view.ts', src).href))
+    // Scout 1.9: paginiertes Lesen aller Seiten
+    .replace('"./paged"', JSON.stringify(new URL('./paged.ts', src).href))
     // ZOE 1.6: gemeinsame Tagesregel/Leertext aus dem Modell
     .replace('"@/lib/zoe-ui/model"', JSON.stringify(new URL('../zoe-ui/model.ts', src).href))
   const {loadLiveData} = await import('data:text/javascript;base64,' + Buffer.from(js).toString('base64'))
   const now = Date.now(), ts = (age) => new Date(now - age).toISOString()
   const feed = {market: 'DE', room_id: '3000', creator_id: 'uid1', handle: 'demo', source: 'scout_feed', in_master: true, is_team: false,
     status: 'live', status_at: ts(30000), started_at: ts(60000)}
-  const team = {market: 'FR', creator_id: 'uid1'}
+  const team = {market: 'FR', creator_id: 'uid1', room_id: '3001'} // Scout 1.9: Seitenleser braucht den Schluessel market+room_id
   const sb = {
     rpc: async () => ({data: true, error: null}),
     from(table) {
@@ -90,7 +92,8 @@ test('Teamzeile aus Backstage (anderer Markt) bleibt im Roster', async () => {
             let data = []
             if (table === 'live_rooms') data = q.filters.some(([f, c]) => f === 'eq' && c === 'is_team') ? [team] : [feed]
             if (table === 'live_alert_settings') data = null
-            return (ok) => ok({data, error: null, count: 0})
+            // Scout 1.9: readPages verlangt einen exakten count je Abfrage
+            return (ok) => ok({data, error: null, count: Array.isArray(data) ? data.length : 0})
           }
           return (...args) => { q.filters.push([k, ...args]); return chain }
         },

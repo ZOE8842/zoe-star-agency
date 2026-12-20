@@ -50,7 +50,7 @@ function fail(message: string): Error {
 export type ZoeInitial = { req: ZoeRequest; data: ZoeResponse; at: number } | null;
 const INITIAL_MAX_AGE_MS = 15_000;
 const sameRequest = (a: ZoeRequest, b: Partial<ZoeRequest>) =>
-  a.view === b.view && a.market === b.market && a.search === (b.search ?? "") && a.order === b.order &&
+  (a.invitation ?? "all") === (b.invitation ?? "all") && a.view === b.view && a.market === b.market && a.search === (b.search ?? "") && a.order === b.order &&
   a.only === (b.only ?? false) && (a.support ?? "all") === (b.support ?? "all") && a.offset === b.offset && a.limit === b.limit;
 
 export function ZoeAdmin({ start, market, initial = null }: { start: ZoeView; market: ZoeMarket; initial?: ZoeInitial }) {
@@ -71,10 +71,10 @@ export function ZoeAdmin({ start, market, initial = null }: { start: ZoeView; ma
         if (!res.ok) throw fail(res.message);
         return res.data;
       },
-      async decide({ id, state, version, confirm }) {
+      async decide({ id, state, version, confirm, scoutSession }, ticket) {
         // ZOE 1.4: confirm nur nach dem Dialog "Ja, global aktivieren"
-        const res = await zoeDecide({ id, state, version, market: currentMarket, ...(confirm ? { confirm } : {}) });
-        if (!res.ok) throw fail(res.message);
+        const res = await zoeDecide({ id, state, version, scoutSession, ticket, market: currentMarket, ...(confirm ? { confirm } : {}) });
+        if (!res.ok) throw Object.assign(fail(res.message), { retryCheck: res.retryCheck === true, ticket: res.ticket ?? ticket });
         return { revision: res.revision, previous: res.previous };
       },
       // ZOE 1.4: globales Deaktivieren (Masterliste, Dialog mit Begruendung)

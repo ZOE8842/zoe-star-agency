@@ -26,3 +26,17 @@ dialog{position:fixed;inset:0 0 0 auto;margin:0;padding:24px;width:min(100%,440p
 /* Integration 1.4: klickbarer Zaehler "Jetzt LIVE" aus Paket 1.3. Farben und Modus kommen aus theme.css/design-1.1.css (ZOE 1.1). */
 .shell .open-team{display:block;width:100%;text-align:left;color:inherit}
 .shell .open-team small,.shell .open-team strong{display:block}
+
+/* LIVE-Scouting 1.9 */
+#notice summary{cursor:pointer;font-weight:600}
+.scope{display:flex;align-items:center;gap:12px 30px;flex-wrap:wrap;margin:15px 0 7px}
+.scope strong,.scope small{display:block;font-variant-numeric:tabular-nums}
+.scope strong{font-size:20px;line-height:1.45}
+.scope .square{margin-left:auto}
+.scope-note{display:block;line-height:1.45}
+.side-live{display:block;margin:0 auto 9px;color:var(--ink);font-size:13px;min-height:36px;text-decoration:underline}
+@media(max-width:740px){.scope{gap:7px 14px}.scope small{font-size:12px}.scope strong{font-size:17px}.side-live{display:none}.grid .ttlink{min-height:44px;text-align:center}}
+.invite-tag{display:inline-flex;align-items:center;margin:2px 0 5px;padding:3px 8px;border-radius:20px;font-size:12px;line-height:1.3;font-weight:700;color:#17233a;background:#e8eef6;letter-spacing:0}
+.invite-tag.premium{color:#4a3104;background:#ffe1a0}
+.invite-info{display:flex;align-items:center;justify-content:space-between;margin:15px 0 3px;gap:8px;font-size:14px;font-weight:600}
+.cardtext .invite-tag{margin-right:5px}

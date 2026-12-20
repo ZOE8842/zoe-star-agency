@@ -7,9 +7,11 @@
 //   * 0067 backstage_overview_snapshots (Heute, eigene Creator)
 // Kein Service-Role-Schluessel, keine Schreibzugriffe, keine Demo-Daten.
 
+import { readPages } from "@/lib/live/paged";
+import { scoutSession } from "./scout-session";
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { buildBoard, isMissingRelation, loadLiveData, selectInput, type BoardView, type LiveData } from "@/lib/live/data";
-import { BOARD_ROOM_TTL_MS, CHECK_TTL_MS, MARKETS, select } from "@/lib/live/selection";
+import { feedStatus, isMissingRelation, loadLiveData, selectInput, type LiveData } from "@/lib/live/data";
+import { BOARD_ROOM_TTL_MS, CHECK_TTL_MS, select } from "@/lib/live/selection";
 import { normalizeLiveHandle, sourceLabel, sourceState, tiktokLiveUrl } from "@/lib/live/view";
 import { prepareCreatorDetails, type OfficialCreator } from "./creator-detail";
 import { readMonthlyMetrics } from "@/lib/planung/snapshot";
@@ -33,6 +35,7 @@ import {
   coverageFor,
   funnelFor,
   funnelText,
+  readScoutCoverage,
   scoutEmptyText,
   planWeek,
   queryProfiles,
@@ -270,9 +273,8 @@ function ownInfo(state: SnapState, market: ZoeMarket, now: number): OwnInfo {
 
 // ── LIVE-Tabellen (0068) ───────────────────────────────────────────────────
 
-function feedText(full: BoardView | null, market: ZoeMarket, now: number): { text: string; asOf: string } {
-  if (!full) return { text: `Scout-Feed ${market}: noch nicht verbunden.`, asOf: "nicht verbunden" };
-  const board = full.markets[market];
+function feedText(board: ReturnType<typeof feedStatus> | null, market: ZoeMarket, now: number): { text: string; asOf: string } {
+  if (!board) return { text: `Scout-Feed ${market}: noch nicht verbunden.`, asOf: "nicht verbunden" };
   const at = board.lastSuccessAt;
   const asOf = at ? `Feed ${formatLocal(new Date(at).toISOString(), TZ, false)}` : "Feed: kein Stand";
   const parts = [
@@ -377,11 +379,11 @@ export type HideState = {
 export async function loadHides(sb: SupabaseClient, viewer: string): Promise<HideState> {
   const none: HideState = { ready: false, ids: new Set(), info: new Map() };
   try {
-    const { data, error } = await sb
+    const { data, error } = await readPages((from, to) => sb
       .from("live_personal_hides")
-      .select("creator_id,market,handle")
+      .select("creator_id,market,handle", { count: "exact" })
       .eq("user_id", viewer)
-      .limit(10_000);
+      .order("creator_id").range(from, to), ["creator_id"]);
     if (error) return none;
     const rows = (data ?? []) as { creator_id: string; market: ZoeMarket; handle: string | null }[];
     return {
@@ -457,6 +459,9 @@ export async function zoeQueryData(
     }
   }
 
+  if (recruiting && !hides.ready) {
+    return { ok: false, message: "Persönliche Ausschlüsse nicht lesbar. Bitte erneut laden." };
+  }
   const base = ownInfo(snaps, req.market, now);
   const teamed = (req.view === "today" || req.view === "own") && data.connected && !data.problem
     ? teamNow(base, snaps, data.teamBackstage, req.market, now) : base;
@@ -487,25 +492,19 @@ export async function zoeQueryData(
   if (!recruiting && own === base && (snaps.kind === "failed" || snaps.kind === "missing")) {
     return { ok: false, message: base.text };
   }
-  const freeIds = Object.fromEntries(
-    MARKETS.map((m) => [
-      m,
-      // Paket 1.7 (Abgleich): frei nur bei Quellzustand "ok" des Marktes; sonst keine
-      // Karten und die Anzeige nennt den Quellzustand (nie eine stille Null)
-      new Set(
-        data.connected && !data.problem && sourceState(data.health, "scout_feed", m, now, BOARD_ROOM_TTL_MS) === "ok"
-          ? select(selectInput(data, m, now)).scout.map((s) => s.id)
-          : [],
-      ),
-    ]),
-  ) as Record<ZoeMarket, Set<string>>;
+  // One market, one consistent selection for tiles, status and alerts.
+  const selected = select(selectInput(data, req.market, now));
+  const board = data.connected && !data.problem ? feedStatus(data, req.market, now, selected) : null;
+  const eligible = board?.feed === "ok" && hides.ready ? selected.scout.filter(s => !hides.ids.has(s.id)) : [];
+  const sessions = new Map(eligible.map(s => [s.id, s]));
+  const freeIds = { DE: new Set<string>(), FR: new Set<string>() };
+  for (const s of eligible) freeIds[req.market].add(s.id);
 
   // Supporter 1.4: markierte Geschenke je sec_uid. Zugeordnet wird nur ein
   // Geschenk an den Host eines Raums mit stabiler ID. Gast/unbekannt nie dem
   // Host zurechnen, Anwesenheit getrennt (lib/supporter/events.ts).
   const watch = new Map<string, string>();
   const support = new Map<string, ZoeSupport>();
-  const board = data.connected && !data.problem ? buildBoard(data, now) : null;
   const supportOk = !!board;
   const att = supportOk
     ? attributeEvents(
@@ -570,17 +569,39 @@ export async function zoeQueryData(
   };
   const all = buildCandidates(candInput);
 
+  for (const p of all) {
+    if (!p.own && p.market === req.market && !p.hidden && p.eligible === "free") p.invitation = sessions.get(p.id)?.invitation;
+  }
   const page = queryProfiles(all, req);
   // ZOE 1.5 (03/09): Profilindex eigener Creator, ein Index je Anfrage, nur die
   // ausgelieferte Seite. Mehrdeutige Handles werden nie zusammengefuehrt.
-  const getCreatorDetail = prepareCreatorDetails(data, now);
+  const getCreatorDetail = page.items.some(p => p.own) ? prepareCreatorDetails(data, now) : null;
   const official = await monthlyFor(sb, page.items, now);
-  for (const p of page.items) if (p.own) p.detail = getCreatorDetail(p, official.get(p.handle.toLowerCase()));
+  for (const p of page.items) if (p.own && getCreatorDetail) p.detail = getCreatorDetail(p, official.get(p.handle.toLowerCase()));
   // ZOE 1.6 (Raumtest 20.12.): Link auf die oeffentliche LIVE-Seite nur fuer frisch LIVE
   // gemeldete Profile der ausgelieferten Seite. Handle = juengste Raumzeile der stabilen
   // ID (Namenswechsel folgt automatisch). Einbetten ist blockiert (X-Frame-Options,
   // Test 20.12.), deshalb nur Link in neuem Tab: Scroll und Filter bleiben erhalten.
-  for (const p of page.items) p.liveUrl = p.live === true ? tiktokLiveUrl(p.handle) : null;
+  const seen = new Map<string, Map<string, { at: number; diamonds: number | null }>>();
+  for (const p of page.items) {
+    p.liveUrl = p.live === true ? tiktokLiveUrl(p.handle) : null;
+    const s = sessions.get(p.id);
+    if (!p.own && p.eligible === "free" && !p.hidden && s && p.market === req.market) {
+      p.eligibilityAt = s.checked;
+      p.scoutSession = scoutSession(req.market, p.id, s.room, s.start, s.invitation);
+      seen.set(p.id, new Map());
+    }
+  }
+  for (const r of candInput.rooms) {
+    if (!r.id || r.market !== req.market || r.isTeam || !r.inMaster || r.at > now || r.at < now - 21600000 ||
+        (r.status !== "ended" && r.status !== "live") || sessions.get(r.id)?.room === r.room) continue;
+    const byRoom = seen.get(r.id);
+    if (byRoom && (byRoom.get(r.room)?.at ?? 0) < r.at) byRoom.set(r.room, { at: r.at, diamonds: r.diamonds });
+  }
+  for (const p of page.items) {
+    const earlier = seen.get(p.id);
+    if (earlier) p.sightings = [...earlier.values()].sort((a, b) => b.at - a.at);
+  }
   const feed = feedText(board, req.market, now);
   // ZOE 1.4 (ABNAHME_SCOUT_0003): Zaehlerfolge je Markt und Grund fuer ein leeres Scouting
   const diag = recruiting
@@ -594,7 +615,11 @@ export async function zoeQueryData(
         coverageNow: now,
       }
     : null;
-  const feedState = board ? board.markets[req.market].feed : "not_connected";
+  const feedState = board ? board.feed : "not_connected";
+  const coverage = data.health.filter(h => h.service === "scout_coverage" && h.market === req.market);
+  const notes = data.healthNotes.filter(h => h.service === "scout_coverage" && h.market === req.market);
+  const scoutInfo = coverage.length === 1 && notes.length === 1 && ["ok", "degraded"].includes(coverage[0].state)
+    ? readScoutCoverage(notes[0].note, coverage[0].reportedAt, now) : null;
   const unchecked = all.filter(
     (p) => p.market === req.market && !p.own && p.live === true && p.eligible === "unknown" && p.status === "active" && p.hidden !== true,
   ).length;
@@ -606,7 +631,7 @@ export async function zoeQueryData(
     // B3 (20.12.): kurzer Hinweis sichtbar, lange Diagnose einklappbar (noticeMore)
     const quelle = feedState === "ok" ? "Quelle aktuell" : `Stand unklar: ${sourceLabel(feedState, now)}`;
     // Abgleich 00-21 (02/03/04): Alter des Abgleichs und Abdeckung immer sichtbar, Details eingeklappt
-    const lastAt = board ? board.markets[req.market].lastSuccessAt : null;
+    const lastAt = board ? board.lastSuccessAt : null;
     const alter = lastAt ? ` · letzter Abgleich vor ${Math.max(0, Math.floor((now - lastAt) / 60_000))} min` : " · noch kein Abgleich";
     const cov = diag?.coverage;
     const abdeckung = cov
@@ -638,6 +663,8 @@ export async function zoeQueryData(
   return {
     ok: true,
     data: {
+      feedOK: feedState === "ok" && hides.ready,
+      scoutInfo,
       total: page.total,
       items: page.items,
       // B3 (20.12.): ohne aktuelle Quelle keine 0, sondern "Stand unklar" (null)
@@ -657,12 +684,13 @@ export async function zoeQueryData(
       ...(noticeMore ? { noticeMore } : {}),
       markings: att ? markingsFor(att, req.market) : [],
       // Glocke: nur bestaetigte, live empfangene Host-Geschenke in geprueft freien Raeumen ab Scharfschaltung
-      alerts:
-        board && feedState === "ok" && data.armedAt !== null
-          ? supporterAlerts(data, select(selectInput(data, req.market, now)).scout, req.market, now)
-          : null,
-      // Abgleich 1.7: inaktive Erfassung klar ausweisen (Raumverbindung nicht "ok")
-      supportState: !supportOk ? "missing" : board.markets[req.market].roomWs === "ok" ? "ok" : "inactive",
+      // Scout 1.9: Alarm nur fuer frei gepruefte Raeume nach persoenlichem Ausblenden
+      // (eligible), nur mit geladener Ausblendliste; armedAt bleibt als Doppelschutz
+      alerts: board && hides.ready && feedState === "ok" && data.armedAt !== null
+        ? supporterAlerts(data, eligible, req.market, now)
+        : null,
+      // Abgleich 1.7 (04): inaktive Erfassung klar ausweisen (Raumverbindung nicht "ok")
+      supportState: !supportOk ? "missing" : board.roomWs === "ok" ? "ok" : "inactive",
       // ZOE 1.4: Zaehlerfolge nur fuer die Scouting-Ansichten (Admin-Diagnose)
       ...(diag
         ? {

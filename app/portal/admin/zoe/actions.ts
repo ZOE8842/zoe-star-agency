@@ -5,8 +5,8 @@
 // * Jede Aktion: requireAdmin() (inkl. Portalpause) UND
 //   portal_is_allowed_admin() (hasLiveAccess). Die Oberflaeche selbst ist
 //   keine Zugriffskontrolle.
-// * Eingaben werden mit zod geprueft; der Browser liefert nie Zeitstempel,
-//   Raum-IDs oder Pruefergebnisse, nur ID, Zielzustand und gesehene Version.
+// * Eingaben werden mit zod geprueft; Zeitgrenze nur aus dem signierten Auftrag.
+//   Raum und Einladbarkeit werden neu vom Server gelesen.
 // * Lesen und Entscheiden mit der Sitzung des Admins (RLS, live_decide ist
 //   SECURITY DEFINER mit eigener Admin-Pruefung, Sperre und Versionspruefung).
 // * Keine Nachricht, keine Einladung, kein Alarm, keine Aenderung an der
@@ -17,7 +17,9 @@ import { z } from "zod";
 import { revalidatePath } from "next/cache";
 import { requireAdmin } from "@/lib/supabase/auth-helpers";
 import { hasLiveAccess, isMissingRelation, loadLiveData, selectInput } from "@/lib/live/data";
-import { CHECK_TTL_MS, TAKE_CHECK_TTL_MS, TAKE_ROOM_TTL_MS, TakeError, validateTake } from "@/lib/live/selection";
+import { scoutSession, issueTake, readTake } from "@/lib/zoe-ui/scout-session";
+import { sourceState, tiktokLiveUrl } from "@/lib/live/view";
+import { BOARD_ROOM_TTL_MS, select, CHECK_TTL_MS, TAKE_CHECK_TTL_MS, TAKE_ROOM_TTL_MS, TakeError, validateTake } from "@/lib/live/selection";
 import { loadHides, zoeQueryData, type QueryOutcome } from "@/lib/zoe-ui/server";
 import {
   DECIDE_MESSAGES,
@@ -34,6 +36,7 @@ import {
 const NO_ACCESS = "Kein Zugriff: Konto ist nicht als Admin freigegeben.";
 
 const QueryInput = z.object({
+  invitation: z.enum(["all", "regular", "premium"]).default("all"),
   market: z.enum(ZOE_MARKETS as unknown as ["DE", "FR"]),
   view: z.enum(ZOE_VIEWS as unknown as ["live", "master", "mine", "off", "hidden", "today", "own", "push"]),
   search: z.string().max(200).default(""),
@@ -63,6 +66,8 @@ export async function zoeQuery(raw: unknown): Promise<QueryOutcome> {
 }
 
 const DecideInput = z.object({
+  ticket: z.string().regex(/^[0-9]{13}\.[a-f0-9]{64}$/).optional(),
+  scoutSession: z.string().regex(/^[0-9a-f]{64}$/).optional(),
   id: z.string().max(200),
   state: z.enum(["active", "off", "mine"]),
   version: z.number().int().min(0).max(1_000_000),
@@ -115,6 +120,7 @@ export async function zoeDecide(raw: unknown): Promise<DecideOutcome> {
         .from("live_rooms")
         .select("handle")
         .eq("creator_id", id)
+        .eq("market", market)
         .order("status_at", { ascending: false })
         .limit(1)
         .maybeSingle();
@@ -173,36 +179,54 @@ export async function zoeDecide(raw: unknown): Promise<DecideOutcome> {
   } else {
     // Gruen: wie decideLive (scouting/live/actions.ts) frische LIVE- und
     // Einladbarkeitspruefung NACH der serverseitigen Anforderung verlangen.
+    if (!hides.ready || hides.ids.has(id)) return { ok: false, message: "Persönliche Auswahl bitte neu laden." };
+    const data = await loadLiveData(supabase, Date.now(), { teamMarket: null, recruiting: false });
     const now = Date.now();
-    const data = await loadLiveData(supabase, now);
     if (!data.connected || data.problem) return { ok: false, message: "Noch nicht verbunden." };
     const room = data.rooms
       .filter((r) => r.market === market && r.id === id)
       .sort((a, b) => b.at - a.at)[0];
     if (!room) return { ok: false, message: DECIDE_MESSAGES.room_unknown };
+    const candidate = select(selectInput(data, market, now)).scout.find(s => s.id === id && s.room === room.room && s.start === room.start);
+    if (!candidate || sourceState(data.health, "scout_feed", market, now, BOARD_ROOM_TTL_MS) !== "ok" ||
+        !tiktokLiveUrl(room.row.handle) ||
+        parsed.data.scoutSession !== scoutSession(market, id, room.room, room.start, candidate.invitation)) {
+      return { ok: false, message: "LIVE, Verfügbarkeit oder Einladungsart geändert. Bitte Profil neu prüfen." };
+    }
     roomId = room.room;
     const requestedAt = room.row.check_requested_at ? Date.parse(room.row.check_requested_at) : null;
-    if (requestedAt === null || !Number.isFinite(requestedAt) || now - requestedAt > CHECK_TTL_MS) {
-      const { error } = await supabase.rpc("live_request_check", { p_market: market, p_room_id: roomId });
-      if (error) return { ok: false, message: "Prüfung konnte nicht angefordert werden." };
-      return {
-        ok: false,
-        message: "Frische Prüfung angefordert. „Zu mir“ klappt, sobald LIVE-Status und Einladbarkeit danach neu gemeldet sind.",
-      };
+    const scope = [user.id, market, id, String(version), parsed.data.scoutSession];
+    if (!parsed.data.ticket) {
+      const ticket = issueTake(scope, now + 1);
+      if (!ticket) return { ok: false, message: "Abschlussprüfung nicht eingerichtet. Keine Reservierung." };
+      // The existing RPC deduplicates requests for five minutes. Its old
+      // timestamp is never enough to confirm the new click.
+      const { error, data: stamp } = await supabase.rpc("live_request_check", { p_market: market, p_room_id: roomId });
+      if (error || typeof stamp !== "string" || !Number.isFinite(Date.parse(stamp))) {
+        return { ok: false, message: "Prüfung konnte nicht angefordert werden." };
+      }
+      return { ok: false, retryCheck: true, ticket, message: "Abschlussprüfung läuft. Noch keine Reservierung." };
+    }
+    const after = readTake(scope, parsed.data.ticket, now);
+    if (!after) return { ok: false, message: "Abschlussprüfung ungültig oder abgelaufen. Keine Reservierung." };
+    if (requestedAt === null || !Number.isFinite(requestedAt) || requestedAt > now ||
+        now - requestedAt > CHECK_TTL_MS) {
+      return { ok: false, message: "Prüfauftrag abgelaufen. Keine Reservierung." };
     }
     try {
       validateTake(
         { ...selectInput(data, market, now), roomTTL: TAKE_ROOM_TTL_MS, checkTTL: TAKE_CHECK_TTL_MS },
         { id, market, room: roomId, start: room.start },
-        requestedAt,
+        Math.max(after, requestedAt),
       );
     } catch (e) {
       if (e instanceof TakeError) {
         return {
           ok: false,
+          retryCheck: e.reason === "not_fresh",
           message:
             e.reason === "not_fresh"
-              ? `Noch keine frische LIVE- und Einladbarkeitsprüfung nach der Anforderung um ${hhmm(requestedAt)} Uhr.`
+              ? `Noch keine frische LIVE- und Einladbarkeitsprüfung nach der Anforderung um ${hhmm(after)} Uhr.`
               : DECIDE_MESSAGES.bad_request,
         };
       }
@@ -230,6 +254,7 @@ export async function zoeDecide(raw: unknown): Promise<DecideOutcome> {
 // der Masterliste. Bestaetigungstext und Begruendung kommen vom Nutzer; die
 // Datenbank (live_admin_global, Entwurf 0071 v1.2) prueft beides erneut,
 // dazu Sperre, Version und dass keine Reservierung ueberschrieben wird.
+
 const GlobalInput = z.object({
   id: z.string().max(200),
   action: z.literal("deactivate"),
