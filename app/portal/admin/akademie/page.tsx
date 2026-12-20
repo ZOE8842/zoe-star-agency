@@ -15,6 +15,27 @@ import { loadAkademie } from "@/lib/akademie/snapshot";
 import { buildFoldOrder, FOLD_MODE, type FoldOrder } from "@/lib/akademie/fold";
 import { berlinDate } from "@/lib/push/time";
 import styles from "@/components/planung/Akademie.module.css";
+import { buildStatusRows, type GradRow } from "@/lib/akademie/status";
+import type { SupabaseClient } from "@supabase/supabase-js";
+
+// 1.7: Graduierung je Handle aus creator_backstage_meta (0059), nur lesen über die Admin-Sitzung (RLS)
+async function loadGrad(sb: SupabaseClient, handles: string[]): Promise<GradRow[] | null> {
+  const out: GradRow[] = [];
+  try {
+    for (let i = 0; i < handles.length; i += 200) {
+      const { data, error } = await sb
+        .from("creator_backstage_meta")
+        .select("tiktok_handle_normalized, graduation_status_label, management_period_start, is_new_creator, synced_at")
+        .in("tiktok_handle_normalized", handles.slice(i, i + 200));
+      if (error) return null;
+      out.push(...((data ?? []) as GradRow[]));
+    }
+    return out;
+  } catch {
+    return null;
+  }
+}
+const monthName = (m: string) => new Date(m + "-01T12:00Z").toLocaleDateString("de-DE", { month: "short", year: "2-digit", timeZone: "UTC" });
 
 export const dynamic = "force-dynamic";
 export const metadata: Metadata = { title: "ZOE · Akademie", robots: { index: false, follow: false } };
@@ -60,20 +81,31 @@ export default async function AkademiePage() {
   if (!(await hasLiveAccess(supabase))) {
     return <main style={{ padding: 24, fontFamily: "system-ui, sans-serif" }}>Kein Zugriff. Dieses Konto ist nicht als Admin freigegeben.</main>;
   }
-  const state = await loadAkademie();
+  const state = await loadAkademie(Date.now(), supabase);
   if (state.kind !== "ok") {
     if (state.kind === "failed") console.info("[akademie]", state.message);
     return (
       <div data-zoe-surface="">
       <main className={styles.panel}>
         <h2>Akademie</h2>
-        <p>{state.kind === "not_connected" ? "Schulungsliste noch nicht verbunden." : state.message}</p>
-        <small>Keine Lektionen und keine Aufträge, solange der Datenstand fehlt.</small>
+        {/* B3 20.12.: klarer Hinweis statt leerer Seite */}
+        <section role="status" aria-live="polite" style={{ border: "1px solid currentColor", borderRadius: 12, padding: 16, marginTop: 12 }}>
+          <p><strong>{state.kind === "not_connected" ? "Schulungsliste nicht verbunden" : "Schulungsliste nicht lesbar"}</strong></p>
+          <p>
+            {state.kind === "not_connected"
+              ? "Der Schulungsstand (Gruppen, Versandliste, Backstage-Abgleich) kommt vom Haupt-PC und ist in dieser Umgebung noch nicht angekommen."
+              : state.message}
+          </p>
+          <p>Deshalb gibt es hier gerade keine Lektionen und keine Aufträge. Es wird nichts gesendet, der Z Fold bleibt gesperrt.</p>
+          <small>Weg: Haupt-PC liefert den Datenstand an die Datenbank (Tabelle academy_snapshots, Entwurf 0074). Creator-Listen liegen nie in Vercel-Variablen.</small>
+        </section>
       </main>
       </div>
     );
   }
   const { data, facts, meta } = state;
+  const grad = await loadGrad(supabase, state.profiles.map((p) => p.handle.toLowerCase()));
+  const statusRows = buildStatusRows(state.profiles, grad, state.starSource);
   const today = berlinDate(new Date());
   const orders = (["DE", "FR"] as const).flatMap((m) => {
     const pv = academyPreview(data, m);
@@ -87,11 +119,29 @@ export default async function AkademiePage() {
         <h2>Z-Fold-Auftrag</h2>
         <small>
           Modus {FOLD_MODE === "simulation" ? "Simulation" : "–"} · Z Folds gesperrt · kein Versand · Gruppen {when(meta.rosterAt)} · Versandliste {when(meta.listAt)}
+          {" "}· Quelle {meta.source === "datenbank" ? `Datenbank (geliefert ${when(meta.receivedAt ?? null)})` : meta.source === "datei" ? "lokale Datei" : "–"}
         </small>
         <p>
           {meta.blocked} gesperrt · {meta.unresolved} Gruppenname ohne Zuordnung · {meta.unknownHistory} Verlauf unklar · {meta.renamed} umbenannt
           {meta.multiMarket ? ` · ${meta.multiMarket} in DE und FR` : ""}
         </p>
+        {/* 1.7: Backstage-Berechtigung und Gruppenmitgliedschaft getrennt, je Handle (nicht nach Anzahl) */}
+        {meta.backstage ? (
+          <details>
+            <summary>
+              Backstage DE {meta.backstage.listed}{meta.backstage.complete ? "" : " (unvollständig)"} · Stand {meta.backstage.at ?? "–"} ·
+              in DE-Gruppen {meta.backstage.inGroups} · Backstage ohne Gruppe {meta.backstage.backstageNotInGroups.length} ·
+              DE-Gruppe ohne Backstage {meta.backstage.groupNotInBackstage.length}
+              {meta.backstage.withoutHandle ? ` · ${meta.backstage.withoutHandle} ohne Benutzername` : ""}
+              {meta.backstage.idChanged.length ? ` · ${meta.backstage.idChanged.length} mit geänderter ID (zurückgestellt)` : ""}
+            </summary>
+            <p>Backstage ohne Gruppe (keine Schulung, außer Ausnahme): {meta.backstage.backstageNotInGroups.map((h) => "@" + h).join(", ") || "–"}</p>
+            <p>DE-Gruppe ohne Backstage-Eintrag: {meta.backstage.groupNotInBackstage.map((h) => "@" + h).join(", ") || "–"}</p>
+            <p>Dauerhafte Ausnahmen: {meta.backstage.exceptions.map((h) => "@" + h).join(", ") || "–"}</p>
+          </details>
+        ) : (
+          <p>Backstage-Abgleich: – (nicht im Datenstand)</p>
+        )}
         {meta.stale ? (
           <p><strong>Gruppenabgleich älter als 48 Stunden oder unvollständig.</strong> Vor einem Auftrag die Gruppen neu lesen.</p>
         ) : (
@@ -101,6 +151,27 @@ export default async function AkademiePage() {
             ))}
           </div>
         )}
+      </section>
+
+      {/* 1.7: Status je Person und Markt, jede Angabe mit Quelle und Stand */}
+      <section className={styles.panel} aria-label="Status je Person">
+        <h2>Star Creator · LIVE PRO · Graduierung</h2>
+        <small>
+          Star: Wochenvergleich {state.starSource.DE?.file ?? "–"} / {state.starSource.FR?.file ?? "–"} · LIVE PRO: {"–"} (keine belegte Quelle je Person) ·
+          Graduierung: Backstage-Text, Monate aus dem Betreuungsbeginn abgeleitet
+        </small>
+        <details>
+          <summary>{statusRows.length} Personen anzeigen</summary>
+          <ul>
+            {statusRows.map((r) => (
+              <li key={r.market + r.handle}>
+                <b>@{r.handle}</b> · {r.market} · Star: {r.star.text}{r.star.why ? ` (${r.star.why})` : ""} ·
+                LIVE PRO: {r.livePro.text} · Graduierung: {r.graduation.text}{r.graduation.why ? ` (${r.graduation.why})` : ""}
+                {r.months.length ? ` · Monate ${r.months.map((m) => monthName(m.month)).join(", ")} (abgeleitet)` : ""}
+              </li>
+            ))}
+          </ul>
+        </details>
       </section>
     </main>
   );

@@ -8,6 +8,7 @@ import { NewsFeed } from "@/components/dashboard/NewsFeed";
 import { PortalActivityBlock } from "@/components/dashboard/PortalActivityBlock";
 import { WebsiteAnalyticsBlock } from "@/components/dashboard/WebsiteAnalyticsBlock";
 import { loadLocale, greetingKey } from "@/lib/i18n";
+import { berlinMonthStart } from "@/lib/zeit/berlin-monat";
 
 // V2-A · Format-Helpers für Top-Block (USD + BigInt)
 function fmtUsdNum(n: number | null | undefined): string {
@@ -213,7 +214,7 @@ export default async function AdminPage({
   // V2-A · Top-Block-Daten · v_creator_incentive_compute (admin-only, aktueller Monat)
   const currentMonthIso = (() => {
     const d = new Date();
-    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-01`;
+    return berlinMonthStart(d); // R2: Berliner Kalender statt Serverzeit (UTC)
   })();
   let topBlockRows: AdminComputeRow[] = [];
   if (isAdmin) {

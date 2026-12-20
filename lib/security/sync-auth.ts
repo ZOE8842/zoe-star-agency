@@ -33,6 +33,12 @@ export function checkPushSyncAuth(request: NextRequest): NextResponse | null {
   return checkBearerSecret(request, process.env.PUSH_SYNC_BEARER, "PUSH_SYNC_BEARER");
 }
 
+// Akademie-Datenstand (POST /api/sync/akademie, 0074 Entwurf): eigener Schlüssel AKADEMIE_SYNC_BEARER,
+// kein Rückfall (enthält Creator-Handles und Schulungsverlauf). Ohne Schlüssel: 503 (fail-closed).
+export function checkAkademieSyncAuth(request: NextRequest): NextResponse | null {
+  return checkBearerSecret(request, process.env.AKADEMIE_SYNC_BEARER, "AKADEMIE_SYNC_BEARER");
+}
+
 function checkBearerSecret(
   request: NextRequest,
   secret: string | undefined,

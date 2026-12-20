@@ -36,7 +36,8 @@ test('Fehlende Werte bleiben "–" mit Grund, nie 0, Summe nennt die Lücken', (
   assert.equal(cora.agency.v, null)
   assert.equal(cora.agency.why, 'Backstage-Bonus fehlt, Töpfe unvollständig')
   assert.equal(cora.tier.why, 'Topf nicht gemeldet')
-  assert.equal(dino.agency.why, 'kein Backstage-Umsatz für diesen Monat')
+  // R2: Grund jetzt konkret aus den Monatswerten (Diamanten vorhanden, keine Umsatzzeile)
+  assert.equal(dino.agency.why, 'Monatswerte unvollständig, keine Umsatzzeile') // Tage unbekannt -> neutral
   assert.equal(dino.days.why, 'nicht gemeldet')
   assert.deepEqual(d.totals.agency, {sum: null, known: 0, missing: 2})
   assert.equal(cora.share, null)
@@ -144,4 +145,32 @@ test('Offizieller Backstage-Stand je Region: jüngster gültiger Stand, Prognose
   assert.equal(f.officialGap(both, 56536.36).v, 12402.66)
   assert.equal(f.officialGap([], 10).why, 'kein offizieller Stand für diesen Monat')
   assert.equal(f.officialGap(both, null).why, 'keine Creator-Werte')
+})
+
+test('R2: Grund je fehlender Umsatzzeile, Markt nur aus Backstage-Meta, Creator-Erlös ohne Quelle', () => {
+  const mon = new Map([
+    ['ruhe', {diamonds_month: 0, valid_live_days: 0, synced_at: '2026-12-20T04:00:00Z'}],
+    ['aktiv', {diamonds_month: 25000, valid_live_days: 5, synced_at: '2026-12-20T04:00:00Z'}],
+    ['alt', {diamonds_month: 215703, valid_live_days: 20, synced_at: '2026-12-01T10:00:00Z'}],
+    ['fr1', {diamonds_month: 1000, valid_live_days: 1, synced_at: '2026-12-20T04:00:00Z'}],
+  ])
+  mon.set('tage', {diamonds_month: 0, valid_live_days: 2, synced_at: '2026-12-20T04:00:00Z'})
+  mon.set('leer', {diamonds_month: null, valid_live_days: null, synced_at: '2026-12-20T04:00:00Z'})
+  const NOWR2 = Date.parse('2026-12-20T06:00:00Z')
+  const d = f.buildFinanceMonth('2026-12-01', '2026-12-01', [row('fr1', {ist_estimated_bonus_usd: 12, ist_tier_usd: 12, ist_activity_usd: 0, ist_incremental_usd: 0}), row('de1', {ist_estimated_bonus_usd: 30, ist_tier_usd: 10, ist_activity_usd: 20, ist_incremental_usd: 0})], mon, ok, new Map([['fr1', 'FR']]), NOWR2)
+  const by = Object.fromEntries(d.creators.map((c) => [c.handle, c]))
+  assert.equal(by.ruhe.agency.why, 'keine Diamanten und keine gültigen LIVE-Tage im Monat, Backstage führt keine Bonuszeile')
+  assert.equal(by.tage.agency.why, 'gültige LIVE-Tage ohne Diamanten, keine Backstage-Umsatzzeile')
+  assert.equal(by.leer.agency.why, 'Monatswerte unvollständig, keine Umsatzzeile')
+  // ganzer Abgleich alt: gegen die aktuelle Zeit geprüft, nicht gegen den neuesten Datensatz
+  const spaet = f.buildFinanceMonth('2026-12-01', '2026-12-01', [], new Map([['x', {diamonds_month: 5, valid_live_days: 1, synced_at: '2026-12-20T04:00:00Z'}]]), ok, new Map(), Date.parse('2026-12-23T06:00:00Z'))
+  assert.match(spaet.creators[0].agency.why, /Monatswerte veraltet \(Stand 20\.12\.\)/)
+  assert.match(by.aktiv.agency.why, /Diamanten vorhanden, aber keine Backstage-Umsatzzeile/)
+  assert.match(by.alt.agency.why, /Monatswerte veraltet \(Stand 01\.12\.\)/)
+  assert.deepEqual([by.fr1.market, by.de1.market], ['FR', null]) // ohne Angabe nie DE angenommen
+  const fr = d.byMarket.find((m) => m.market === 'FR'), ohne = d.byMarket.find((m) => m.market === null)
+  assert.deepEqual([fr.agency.sum, fr.tier.sum, ohne.agency.sum, ohne.agency.missing], [12, 12, 30, 5])
+  assert.equal(d.byMarket.some((m) => m.market === 'DE'), false)
+  assert.equal(d.creatorRevenue.v, null)
+  assert.match(d.creatorRevenue.why, /keine Quelle/)
 })

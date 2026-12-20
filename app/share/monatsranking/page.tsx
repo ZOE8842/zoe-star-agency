@@ -16,6 +16,7 @@
 //   - Layout: 6 Cards 2-Spalten-Grid + Karte 7 in voller Breite
 
 import { createClient } from "@supabase/supabase-js";
+import { berlinMonthStart } from "@/lib/zeit/berlin-monat";
 
 export const dynamic = "force-dynamic";
 
@@ -43,7 +44,7 @@ function srClient() {
 
 function currentMonthIso(): string {
   const d = new Date();
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-01`;
+  return berlinMonthStart(d); // R2: Berliner Kalender statt Serverzeit (UTC)
 }
 
 function fmtInt(n: number | null | undefined): string {

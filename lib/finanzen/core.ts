@@ -27,10 +27,15 @@ export interface SummaryRow {
 export interface MonthlyFacts {
   diamonds_month: number | null;
   valid_live_days: number | null;
+  synced_at?: string | null; // R2: Stand der Monatswerte, für den Grund "veraltet"
 }
+
+// R2 (P0-1133 §6): Markt je Creator nur aus creator_backstage_meta.raw_snapshot.market; fehlt er -> null
+export type MarketOf = Map<string, "DE" | "FR">;
 
 export interface FinanceCreator {
   handle: string;
+  market: "DE" | "FR" | null; // null = keine Marktangabe in Backstage-Meta (nie angenommen)
   agency: Cell;
   agencySource: "backstage" | "toepfe" | null;
   activity: Cell;
@@ -54,6 +59,9 @@ export interface FinanceMonth {
   running: boolean; // laufender Monat: Werte sind Zwischenstand
   creators: FinanceCreator[];
   totals: { agency: Total; activity: Total; tier: Total; incremental: Total; forecast: Total };
+  // R2: Summen des Agenturanteils je Marktangabe (FR, DE, ohne Angabe), getrennt
+  byMarket: { market: "DE" | "FR" | null; agency: Total; tier: Total; activity: Total; incremental: Total }[];
+  creatorRevenue: Cell; // Creator-Erlös: keine Quelle (Diamanten sind keine Auszahlung)
   market: Cell;
   notes: string[];
 }
@@ -104,6 +112,8 @@ export function buildFinanceMonth(
   summary: SummaryRow[],
   monthly: Map<string, MonthlyFacts>,
   sources: { summaryError: boolean; monthlyError: boolean },
+  markets: MarketOf = new Map(),
+  nowMs: number = Date.now(),
 ): FinanceMonth {
   const notes: string[] = [];
   if (!isMonth(month)) throw new Error("Monat ungültig");
@@ -119,19 +129,35 @@ export function buildFinanceMonth(
   }
   const handles = new Set<string>([...byHandle.keys(), ...monthly.keys()]);
   const noRevenue = sources.summaryError ? "Umsatz-Ansicht nicht lesbar" : "kein Backstage-Umsatz für diesen Monat";
+  // R2: Grund je fehlender Umsatzzeile aus den Monatswerten (belegt, nicht geschätzt).
+  // Codex P2: Alter gegen die aktuelle Zeit, unbekannte Werte neutral, "Diamanten vorhanden" nur bei > 0.
+  const missingWhy = (mf: MonthlyFacts | undefined): string => {
+    if (sources.summaryError || !mf) return noRevenue;
+    const t = mf.synced_at ? Date.parse(mf.synced_at) : NaN;
+    if (Number.isFinite(t) && nowMs - t > 48 * 3600 * 1000) {
+      const iso = new Date(t).toISOString();
+      return `Monatswerte veraltet (Stand ${iso.slice(8, 10)}.${iso.slice(5, 7)}.), keine Umsatzzeile`;
+    }
+    const d = mf.diamonds_month, tage = mf.valid_live_days;
+    if (d === null || d === undefined || tage === null || tage === undefined) return "Monatswerte unvollständig, keine Umsatzzeile";
+    if (d > 0) return "Diamanten vorhanden, aber keine Backstage-Umsatzzeile (Abdeckung des Umsatz-Abgleichs prüfen)";
+    if (tage > 0) return "gültige LIVE-Tage ohne Diamanten, keine Backstage-Umsatzzeile";
+    return "keine Diamanten und keine gültigen LIVE-Tage im Monat, Backstage führt keine Bonuszeile";
+  };
 
   const creators: FinanceCreator[] = [...handles].sort().map((h) => {
     const r = byHandle.get(h);
     const mf = monthly.get(h);
     const diamonds = mf ? cell(mf.diamonds_month, "nicht gemeldet") : { v: null, why: sources.monthlyError ? "Monatswerte nicht lesbar" : "keine Monatswerte" };
     const days = mf ? cell(mf.valid_live_days, "nicht gemeldet") : { v: null, why: diamonds.why };
+    const market = markets.get(h) ?? null;
     if (r === null) {
       const why = "mehrere Umsatzzeilen, nicht eindeutig";
-      return { handle: h, agency: { v: null, why }, agencySource: null, activity: { v: null, why }, tier: { v: null, why }, incremental: { v: null, why }, forecast: { v: null, why }, share: null, diamonds, days, drift: null };
+      return { handle: h, market, agency: { v: null, why }, agencySource: null, activity: { v: null, why }, tier: { v: null, why }, incremental: { v: null, why }, forecast: { v: null, why }, share: null, diamonds, days, drift: null };
     }
     if (!r) {
-      const why = noRevenue;
-      return { handle: h, agency: { v: null, why }, agencySource: null, activity: { v: null, why }, tier: { v: null, why }, incremental: { v: null, why }, forecast: { v: null, why }, share: null, diamonds, days, drift: null };
+      const why = missingWhy(mf);
+      return { handle: h, market, agency: { v: null, why }, agencySource: null, activity: { v: null, why }, tier: { v: null, why }, incremental: { v: null, why }, forecast: { v: null, why }, share: null, diamonds, days, drift: null };
     }
     const activity = cell(r.ist_activity_usd, "Topf nicht gemeldet");
     const tier = cell(r.ist_tier_usd, "Topf nicht gemeldet");
@@ -148,7 +174,7 @@ export function buildFinanceMonth(
       agency = { v: null, why: "Backstage-Bonus fehlt, Töpfe unvollständig" };
     }
     return {
-      handle: h, agency, agencySource, activity, tier, incremental,
+      handle: h, market, agency, agencySource, activity, tier, incremental,
       forecast: cell(r.ist_forecast_revenue_usd, "keine Backstage-Prognose"),
       share: null, diamonds, days, drift: num(r.drift_pct),
     };
@@ -173,7 +199,14 @@ export function buildFinanceMonth(
       incremental: total(creators.map((c) => c.incremental)),
       forecast: total(creators.map((c) => c.forecast)),
     },
-    market: { v: null, why: "keine Markt-Spalte in den Quellen" },
+    byMarket: (["FR", "DE", null] as const)
+      .map((m) => {
+        const cs = creators.filter((c) => c.market === m);
+        return { market: m, agency: total(cs.map((c) => c.agency)), tier: total(cs.map((c) => c.tier)), activity: total(cs.map((c) => c.activity)), incremental: total(cs.map((c) => c.incremental)) };
+      })
+      .filter((x) => x.agency.known + x.agency.missing > 0),
+    creatorRevenue: { v: null, why: "keine Quelle: Diamanten sind keine Auszahlung, Creator-Erlös wird nicht gemeldet" },
+    market: markets.size ? { v: null, why: "Markt je Creator nur teilweise in Backstage-Meta" } : { v: null, why: "keine Markt-Spalte in den Quellen" },
     notes,
   };
 }

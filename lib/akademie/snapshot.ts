@@ -12,6 +12,7 @@ import { z } from "zod";
 import { HANDLE_RE, isIsoDate, type PlanInput, type PlanPerson } from "@/lib/planung/core";
 import { ROSTER_MAX_AGE_MS } from "@/lib/push/admin";
 import type { FoldFacts } from "./fold";
+import type { SupabaseClient } from "@supabase/supabase-js";
 
 const Market = z.enum(["DE", "FR"]);
 const LessonId = z.string().min(1).max(20).regex(/^[A-Za-z0-9]+$/);
@@ -38,10 +39,28 @@ const Snapshot = z.object({
     groups: z.array(z.string().max(40)),
     multiMarket: z.boolean().optional(),
     aliases: z.array(z.string().max(80)).max(10).optional(),
+    // 1.7: Star-Status aus dem Wochenvergleich (Stand am Wert), Backstage-Berechtigung (nur DE)
+    star: z.object({ reached: z.boolean().nullable(), days: z.number().min(0).max(31).nullable(), at: z.string().regex(/^\d{4}-\d{2}-\d{2}$/) }).nullable().optional(),
+    backstage: z.boolean().nullable().optional(),
   })).max(500),
   lessons: z.array(z.object({ id: LessonId, title: z.string().max(120) })).max(50),
   lessonDays: z.record(LessonId, z.number().int().min(0).max(365)),
   unresolved: z.array(z.object({ group: z.string().max(40), market: Market, reason: z.string().max(80) })).max(200),
+  // 1.7: Backstage-Berechtigung (Teamliste DE) getrennt von der Gruppenmitgliedschaft, je Handle abgeglichen
+  // Codex P2: partialRecord, damit ein Datenstand mit nur einem Markt nicht abgelehnt wird
+  starSource: z.partialRecord(Market, z.object({ file: z.string().max(80), at: z.string().max(20), rows: z.number().int().min(0) })).optional(),
+  backstage: z.object({
+    at: z.string().max(40).nullable(),
+    complete: z.boolean(),
+    listed: z.number().int().min(0).max(1000),
+    withoutHandle: z.number().int().min(0).max(1000),
+    inGroups: z.number().int().min(0).max(1000),
+    backstageNotInGroups: z.array(z.string().regex(HANDLE_RE)).max(500),
+    backstageOnlyInFrGroup: z.array(z.string().regex(HANDLE_RE)).max(500),
+    groupNotInBackstage: z.array(z.string().regex(HANDLE_RE)).max(500),
+    exceptions: z.array(z.string().regex(HANDLE_RE)).max(20),
+    idChanged: z.array(z.string().regex(HANDLE_RE)).max(500),
+  }).optional(),
 });
 
 export interface AkademieMeta {
@@ -53,10 +72,21 @@ export interface AkademieMeta {
   unknownHistory: number;
   renamed: number;
   multiMarket: number;
+  backstage: NonNullable<z.infer<typeof Snapshot>["backstage"]> | null; // null = kein Backstage-Abgleich im Datenstand
+  source?: "datenbank" | "datei"; // woher der Datenstand kam
+  receivedAt?: string | null; // nur Datenbank: wann der Haupt-PC ihn geliefert hat
+}
+
+// 1.7: Status je Person (nicht gesperrt) für die Statusliste der Akademie
+export interface AkademieProfile {
+  id: string;
+  handle: string;
+  market: "DE" | "FR";
+  star: { reached: boolean | null; days: number | null; at: string } | null;
 }
 
 export type AkademieState =
-  | { kind: "ok"; data: PlanInput; facts: FoldFacts; meta: AkademieMeta }
+  | { kind: "ok"; data: PlanInput; facts: FoldFacts; meta: AkademieMeta; profiles: AkademieProfile[]; starSource: Partial<Record<"DE" | "FR", { file: string; at: string }>> }
   | { kind: "not_connected"; message: string }
   | { kind: "failed"; message: string };
 
@@ -98,11 +128,44 @@ export function parseAkademie(raw: unknown, now = Date.now()): AkademieState {
     unknownHistory: s.people.filter((p) => !p.blocked && p.history === "unknown").length,
     renamed: s.people.filter((p) => p.aliases?.length).length,
     multiMarket: s.people.filter((p) => p.multiMarket).length,
+    backstage: s.backstage ?? null,
   };
-  return { kind: "ok", data, facts, meta };
+  const profiles: AkademieProfile[] = s.people.filter((p) => !p.blocked)
+    .map((p) => ({ id: p.id, handle: p.handle, market: p.market, star: p.star ?? null }));
+  return { kind: "ok", data, facts, meta, profiles, starSource: s.starSource ?? {} };
 }
 
-export async function loadAkademie(now = Date.now()): Promise<AkademieState> {
+// Tabelle 0074 fehlt (noch nicht eingespielt) -> kein Fehler, sondern "nicht verbunden" bzw. Datei
+function tableMissing(err: { code?: string; message?: string } | null | undefined): boolean {
+  if (!err) return false;
+  if (err.code === "42P01" || err.code === "PGRST205") return true;
+  return /academy_snapshots/.test(err.message ?? "") && /does not exist|could not find/i.test(err.message ?? "");
+}
+
+// Reihenfolge: 1. Datenbank (0074, über die Admin-Sitzung, RLS), 2. lokale Datei (nur Haupt-PC).
+// Keine Creator-Listen in Vercel-Variablen (Entscheidung 19.12.).
+export async function loadAkademie(now = Date.now(), sb?: SupabaseClient): Promise<AkademieState> {
+  if (sb) {
+    try {
+      const { data, error } = await sb
+        .from("academy_snapshots")
+        .select("payload, received_at")
+        // Codex P2: neuester Stand nach QUELLZEIT (Versandliste, dann Gruppenlesung), nicht nach Ankunft,
+        // damit eine verspätete alte Lieferung keinen neueren Stand verdrängt
+        .order("list_at", { ascending: false })
+        .order("roster_at", { ascending: false, nullsFirst: false })
+        .order("received_at", { ascending: false })
+        .limit(1);
+      if (!error && data && data.length) {
+        const st = parseAkademie((data[0] as { payload: unknown }).payload, now);
+        if (st.kind === "ok") return { ...st, meta: { ...st.meta, source: "datenbank", receivedAt: String((data[0] as { received_at?: unknown }).received_at ?? "") || null } };
+        return st;
+      }
+      if (error && !tableMissing(error)) return { kind: "failed", message: "Akademie-Datenstand in der Datenbank nicht lesbar." };
+    } catch {
+      return { kind: "failed", message: "Akademie-Datenstand in der Datenbank nicht erreichbar." };
+    }
+  }
   const file = process.env.ZOE_AKADEMIE_SNAPSHOT;
   if (!file) return { kind: "not_connected", message: "Akademie-Datenstand nicht verbunden." };
   let raw: unknown;
@@ -111,5 +174,6 @@ export async function loadAkademie(now = Date.now()): Promise<AkademieState> {
   } catch {
     return { kind: "failed", message: "Akademie-Datenstand konnte nicht gelesen werden." };
   }
-  return parseAkademie(raw, now);
+  const st = parseAkademie(raw, now);
+  return st.kind === "ok" ? { ...st, meta: { ...st.meta, source: "datei", receivedAt: null } } : st;
 }
