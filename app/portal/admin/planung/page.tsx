@@ -12,6 +12,7 @@
 //   4. sonst: Zustand "fehlt"
 // Nesips Entscheidungen 19.12.: FR keine Pushes, nur einzeln anschreiben, Versand nur durch Nesip.
 
+import { cookies } from "next/headers";
 import type { Metadata } from "next";
 import { requireAdmin } from "@/lib/supabase/auth-helpers";
 import { hasLiveAccess } from "@/lib/live/data";
@@ -88,10 +89,12 @@ export default async function PlanungPage() {
     deadlinePassed: now >= pushDeadline(week),
     message: personalMessage(week, "DE", "{{link}}"),
   };
+  const regionFR = (await cookies()).get("zoe_admin_region")?.value === "FR";
   const locked = state !== "vollstaendig";
   const options = {
     allowFR: FR_ENABLED,
-    logo: "/brand/zoe-de-161.webp",
+    // ZOE 1.6.3: Push nur DE. Bei gewaehltem FR kein DE-Logo im FR-Rahmen (Hinweis oben).
+    logo: regionFR ? "" : "/brand/zoe-de-161.webp",
     locked,
     lockedText: locked ? STATE_TEXT[state] + " · Speichern, Export und Links sind deaktiviert" : "",
     savedText: "Geprüft · nur in dieser Ansicht übernommen, nicht gespeichert",
@@ -103,7 +106,12 @@ export default async function PlanungPage() {
   // 1.3: gemeinsame Formularvorschau (PushFields, DE/FR/TR, Berliner Frist, LIVE-Startfenster)
   const issue = state === "vollstaendig" ? "ready" : state === "leer" ? "empty" : state === "veraltet" ? "stale" : "not_connected";
   return (
-    <>
+    <div data-zoe-surface="">
+      {regionFR && (
+        <p role="status" style={{ margin: "12px 16px", padding: "12px 14px", borderRadius: 12, border: "1px solid currentColor", fontWeight: 600 }}>
+          Push-Planung gilt nur für Deutschland. Frankreich (ZOE★ Star France) hat keinen Push.
+        </p>
+      )}
       <PlanungClient snapshot={data} options={options} status={status} />
       {/* 05/06: Wochenrunde (0070) mit Links und Yang-Export */}
       <PushRunde connected={storeConnected && state === "vollstaendig"} canSync={canSync} storageReady={storeConnected} listStatus={status.title} />
@@ -111,7 +119,7 @@ export default async function PlanungPage() {
         <summary style={{ padding: 14, cursor: "pointer", fontWeight: 700 }}>Platinum Push · Creator-Vorschau DE / FR / TR</summary>
         {otherWeek ? <PlanungStart week={campaign(now)} issue="outdated" /> : <PlanungStart week={campaign(now)} issue={issue} />}
       </details>
-    </>
+    </div>
   );
 }
 

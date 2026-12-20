@@ -23,10 +23,18 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { ZOE_AREAS, ZOE_CLASSIC_ADMIN, ZOE_START, zoeAreaOf, type ZoeArea } from "@/lib/zoe-ui/entry";
 import styles from "./ZoeSwitch.module.css";
+import { brandFor, readRegion, type BrandMarket } from "@/lib/zoe-ui/brand";
 
 export function ZoeSwitch() {
   const menu = useRef<HTMLDetailsElement>(null);
   const [dark, setDark] = useState(false);
+  // ZOE 1.6.3: Land fuer das Logo (Cookie zoe_admin_region, sonst zuletzt gewaehlt, sonst DE).
+  // Bis es feststeht, bleibt der Platz leer (nie kurz die falsche Marke).
+  const [market, setMarket] = useState<BrandMarket | null>(null);
+  useEffect(() => {
+    const m = /(?:^|; )zoe_admin_region=(DE|FR)/.exec(document.cookie)?.[1] as BrandMarket | undefined;
+    setMarket(m ?? readRegion(window.localStorage));
+  }, []);
   useEffect(() => {
     // Gleicher Schluessel wie ZOE 1.1 (brand.js) und PlanungStart
     const sync = () => {
@@ -34,7 +42,11 @@ export function ZoeSwitch() {
     };
     sync();
     window.addEventListener("zoe-color", sync);
-    return () => window.removeEventListener("zoe-color", sync);
+    window.addEventListener("storage", sync);
+    return () => {
+      window.removeEventListener("zoe-color", sync);
+      window.removeEventListener("storage", sync);
+    };
   }, []);
   const active = zoeAreaOf(usePathname() ?? "");
   useEffect(() => {
@@ -46,12 +58,44 @@ export function ZoeSwitch() {
   // und verschwindet erst, wenn die ZOE-Oberflaeche gemountet ist und ihr eigenes
   // Menue zeigt (html[data-zoe-ui="ready"], gesetzt in ZoeOverlay). Haengt der
   // Datenabruf oder ist das Skript blockiert, bleibt dieses Menue stehen.
-  if (active !== "admin" && active !== "planung" && active !== "akademie" && active !== "finanzen") return <ZoeNativeMenu active={active} />;
+  // ZOE 1.6.3: Modus auch fuer den Seiteninhalt (Akademie, Finanzen, Planung lesen
+  // html[data-zoe-theme]); auf Heute/LIVE/Scout setzt die ZOE-Oberflaeche ihn selbst.
+  const own = active === "admin" || active === "planung" || active === "akademie" || active === "finanzen";
+  useEffect(() => {
+    if (!own) return;
+    document.documentElement.dataset.zoeTheme = dark ? "black" : "white";
+  }, [own, dark]);
+  if (!own) return <ZoeNativeMenu active={active} />;
+  const toggleMode = () => {
+    const next = !dark;
+    setDark(next);
+    try { window.localStorage.setItem("zoe.color.v1", next ? "black" : "white"); } catch {}
+    window.dispatchEvent(new Event("zoe-color"));
+  };
+  const brand = market ? brandFor(market) : null;
+  const logo = (
+    <a href={ZOE_START} aria-label={(brand?.alt ?? "ZOE★") + " · zum Dashboard"} className={styles.logo}>
+      {brand ? (
+        // eslint-disable-next-line @next/next/no-img-element
+        <img src={brand.src} alt="" width={36} height={36} />
+      ) : (
+        <span aria-hidden className={styles.logoEmpty} />
+      )}
+    </a>
+  );
+  const mode = (
+    <button type="button" onClick={toggleMode} aria-pressed={dark} aria-label="Dunkelmodus" className={styles.mode}>
+      <span aria-hidden>{dark ? "☾" : "☀"}</span>
+    </button>
+  );
   const selected = dark ? "bg-white text-black" : "bg-[#f0edff] text-[#6045d9]";
   const idle = dark ? "hover:bg-neutral-800" : "hover:bg-[#f7f8fb]";
   return (
     <>
-    <details ref={menu} className={"sm:hidden " + (dark ? "bg-neutral-950 text-white" : "bg-white text-neutral-900")}
+    <div className={"sm:hidden flex items-start gap-2 " + (dark ? "bg-neutral-950 text-white" : "bg-white text-neutral-900")}
+      style={{paddingTop:"env(safe-area-inset-top, 0px)",paddingLeft:"8px"}}>
+    {logo}
+    <details ref={menu} className={"flex-1 " + (dark ? "bg-neutral-950 text-white" : "bg-white text-neutral-900")}
       style={{paddingTop:"env(safe-area-inset-top, 0px)",paddingInline:"12px"}}
       onKeyDown={(e) => {if (e.key === "Escape") {e.currentTarget.open=false;e.currentTarget.querySelector("summary")?.focus();}}}>
       <summary className="flex min-h-12 cursor-pointer items-center gap-3 font-semibold" aria-label="Bereichsmenü">
@@ -65,6 +109,8 @@ export function ZoeSwitch() {
         ))}
       </nav>
     </details>
+    {mode}
+    </div>
     <nav
       aria-label="ZOE Bereiche"
       className={
@@ -72,6 +118,7 @@ export function ZoeSwitch() {
         (dark ? "border-neutral-700 bg-neutral-950 text-white" : "border-[#e4e6ed] bg-white text-[#555969]")
       }
     >
+      {logo}
       {/* Klassische Adminuebersicht: harte Navigation, damit die Seite frisch und
           ohne Shadow-DOM-Reste der ZOE-Oberflaeche laedt */}
       <a
@@ -98,6 +145,7 @@ export function ZoeSwitch() {
           {a.label}
         </Link>
       ))}
+      {mode}
     </nav>
     </>
   );

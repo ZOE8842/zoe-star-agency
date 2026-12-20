@@ -36,11 +36,11 @@ export function PlanungClient({ snapshot, options, status }: { snapshot: PlanInp
     <>
       <section
         aria-label="Push-Runde"
-        style={{ fontFamily: "DM, system-ui, sans-serif", padding: "14px", borderBottom: "1px solid #e4e6ed", background: "#fff", color: "#151619" }}
+        style={{ fontFamily: "DM, system-ui, sans-serif", padding: "14px", borderBottom: "1px solid var(--zoe-line, #e4e6ed)", background: "var(--zoe-surface, #fff)", color: "var(--zoe-ink, #151619)" }}
       >
         <div style={{ display: "flex", flexWrap: "wrap", gap: 10, alignItems: "center", justifyContent: "space-between" }}>
           <div>
-            <div style={{ fontSize: 13, color: "#565b68" }}>Push-Runde DE · KW {status.kw} · {status.weekLabel}</div>
+            <div style={{ fontSize: 13, color: "var(--zoe-sub, #565b68)" }}>Push-Runde DE · KW {status.kw} · {status.weekLabel}</div>
             <div style={{ fontWeight: 700, fontSize: 16 }}>Frist: {status.deadline}{status.deadlinePassed ? " · abgelaufen" : ""}</div>
           </div>
           <div role="status" style={{ fontWeight: 700, fontSize: 14, color: COLOR[status.state] }}>
@@ -57,7 +57,7 @@ export function PlanungClient({ snapshot, options, status }: { snapshot: PlanInp
         </div>
         {showMsg && (
           <div style={{ marginTop: 10 }}>
-            <p style={{ fontSize: 13, color: "#565b68", margin: "0 0 6px" }}>Vorlage · {"{{link}}"} wird erst bei der Linkerstellung ersetzt · kein Versand</p>
+            <p style={{ fontSize: 13, color: "var(--zoe-sub, #565b68)", margin: "0 0 6px" }}>Vorlage · {"{{link}}"} wird erst bei der Linkerstellung ersetzt · kein Versand</p>
             <textarea readOnly value={status.message} rows={9} style={{ width: "100%", font: "inherit", fontSize: 14, padding: 10, borderRadius: 12, border: "1px solid #d8dce4" }} />
             <button type="button" style={btn} onClick={async () => { try { await navigator.clipboard.writeText(status.message); setCopied(true); } catch { setCopied(false); } }}>
               {copied ? "Kopiert (kein Versand)" : "Text kopieren"}
@@ -71,6 +71,6 @@ export function PlanungClient({ snapshot, options, status }: { snapshot: PlanInp
 }
 
 const btn: React.CSSProperties = {
-  minHeight: 44, padding: "0 14px", borderRadius: 12, border: "1px solid #d8dce4", background: "#f7f8fb",
-  fontWeight: 700, fontSize: 14, cursor: "pointer", display: "inline-flex", alignItems: "center", color: "#151619",
+  minHeight: 44, padding: "0 14px", borderRadius: 12, border: "1px solid #d8dce4", background: "var(--zoe-soft, #f7f8fb)",
+  fontWeight: 700, fontSize: 14, cursor: "pointer", display: "inline-flex", alignItems: "center", color: "var(--zoe-ink, #151619)",
 };

@@ -46,6 +46,7 @@ export default async function FinanzenPage({ searchParams }: { searchParams: Pro
   const prev = shiftMonth(month, -1), next = shiftMonth(month, 1);
 
   return (
+    <div data-zoe-surface="">
     <main className={styles.panel}>
       <header className={styles.head}>
         <h1>Finanzen</h1>
@@ -120,5 +121,6 @@ export default async function FinanzenPage({ searchParams }: { searchParams: Pro
         </ol>
       )}
     </main>
+    </div>
   );
 }

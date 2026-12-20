@@ -32,7 +32,7 @@ test('scout-1.1.js: Menue bleibt bei Ausfall, Kopf vor dem Abruf', () => {
 
 test('Version 15m an beiden Browserdateien (und Scout)', () => {
   assert.match(read('components/zoe-ui/ZoeOverlay.tsx'), /src="\/zoe-ui\/zoe\.js\?v=17-live"/)
-  assert.match(read('components/planung/ZoePlanung.tsx'), /src="\/zoe-plan\/zoe-plan\.js\?v=15m"/)
+  assert.match(read('components/planung/ZoePlanung.tsx'), /src="\/zoe-plan\/zoe-plan\.js\?v=163-design"/)
   assert.match(read('components/scout/ZoeOverlay.tsx'), /src="\/zoe-ui\/scout-1\.1\.js\?v=17-live"/)
 })
 
@@ -54,4 +54,30 @@ test('Tempo 2: erste Daten mit der Seite, nur nach Rolle und Freigabe, einmal ve
 
 test('Klassischer Admin: geschlossenes Mobil-Menue erzeugt keine Ueberbreite', () => {
   assert.match(read('components/MobileNavDrawer.tsx'), /<div className="fixed top-0 left-0 z-\[9999\] h-\[100dvh\] w-screen overflow-hidden pointer-events-none">/)
+})
+
+test('1.6.3: Leiste von Admin/Planung/Akademie/Finanzen mit Länderlogo -> Dashboard und Mond/Sonne', () => {
+  const sw = read('components/zoe-ui/ZoeSwitch.tsx')
+  assert.match(sw, /<a href=\{ZOE_START\} aria-label=\{\(brand\?\.alt \?\? "ZOE★"\) \+ " · zum Dashboard"\}/)
+  assert.match(sw, /document\.documentElement\.dataset\.zoeTheme = dark \? "black" : "white";/)
+  assert.match(sw, /aria-label="Dunkelmodus"/)
+  // bis das Land feststeht leerer Platz statt falscher Marke
+  assert.match(sw, /brand \? \([\s\S]*?\) : \([\s\S]*?logoEmpty/)
+})
+
+test('1.6.3: Inhalt von Akademie, Finanzen, Planung folgt Hell/Dunkel', () => {
+  for (const p of ['app/portal/admin/akademie/page.tsx', 'app/portal/admin/finanzen/page.tsx', 'app/portal/admin/planung/page.tsx'])
+    assert.match(read(p), /data-zoe-surface=""/, p)
+  const css = read('components/zoe-ui/ZoeSwitch.module.css')
+  assert.match(css, /:global\(html\[data-zoe-theme="black"\]\) :global\(\[data-zoe-surface\]\)/)
+  assert.match(read('components/planung/ZoePlanung.tsx'), /data-zoe-theme=\{theme\}/)
+  assert.match(read('vendor/zoe-planung-1.0/src/ui.css'), /:host\(\[data-zoe-theme="black"\]\) \.page\{background:#0c0c10/)
+})
+
+test('1.6.3: Planung bei FR ohne DE-Logo, mit Hinweis; kein generierter Schriftzug', () => {
+  const page = read('app/portal/admin/planung/page.tsx')
+  assert.match(page, /logo: regionFR \? "" : "\/brand\/zoe-de-161\.webp"/)
+  assert.match(page, /Push-Planung gilt nur für Deutschland/)
+  assert.ok(!read('vendor/zoe-planung-1.0/src/view.js').includes("ZOE<span>✦</span>"))
+  assert.match(read('components/planung/PlanungStart.tsx'), /\{fr \? <strong role="status">Push nur für Deutschland<\/strong>/)
 })

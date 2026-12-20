@@ -64,11 +64,13 @@ export default async function AkademiePage() {
   if (state.kind !== "ok") {
     if (state.kind === "failed") console.info("[akademie]", state.message);
     return (
+      <div data-zoe-surface="">
       <main className={styles.panel}>
         <h2>Akademie</h2>
         <p>{state.kind === "not_connected" ? "Schulungsliste noch nicht verbunden." : state.message}</p>
         <small>Keine Lektionen und keine Aufträge, solange der Datenstand fehlt.</small>
       </main>
+      </div>
     );
   }
   const { data, facts, meta } = state;
@@ -79,7 +81,7 @@ export default async function AkademiePage() {
   });
 
   return (
-    <main>
+    <main data-zoe-surface="">
       <Akademie snapshot={data} />
       <section className={styles.panel} aria-label="Z-Fold-Auftrag">
         <h2>Z-Fold-Auftrag</h2>

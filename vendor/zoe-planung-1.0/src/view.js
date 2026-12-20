@@ -25,7 +25,7 @@ function mount(el,data){
  const range=()=>short(start)+' – '+date(add(start,4));
  function header(){
    const nav=modes.map(([label,im],i)=>button('tab'+i,icon(im,20)+label,mode===i?'on':'')).join('');
-   return '<header><div class="brand">'+(data.logo?'<img src="'+esc(data.logo)+'" alt="ZOE STAR Agency" height="30">':'ZOE<span>✦</span>')+'</div><nav>'+nav+'</nav><div class="tools">'+(data.demo?button('reset','Demo '+icon('RotateCcw',14),'reset','Demo zurücksetzen'):'')+(allowFR?'<div class="switch">'+['DE','FR'].map(m=>button(m,'<i class="'+m+'"></i>'+m,market===m?'active':'')).join('')+'</div>':'<div class="switch"><span class="active fixed"><i class="DE"></i>DE</span></div>')+'</div></header>';
+   return '<header><div class="brand">'+(data.logo?'<img src="'+esc(data.logo)+'" alt="ZOE★ Star Agency" height="30">':'')+'</div><nav>'+nav+'</nav><div class="tools">'+(data.demo?button('reset','Demo '+icon('RotateCcw',14),'reset','Demo zurücksetzen'):'')+(allowFR?'<div class="switch">'+['DE','FR'].map(m=>button(m,'<i class="'+m+'"></i>'+m,market===m?'active':'')).join('')+'</div>':'<div class="switch"><span class="active fixed"><i class="DE"></i>DE</span></div>')+'</div></header>';
  }
  function top(){
    const n=rows.length,count=rows.filter(done).length,active=rows.filter(ready).length,open=rows.filter(c=>next(c)).length;

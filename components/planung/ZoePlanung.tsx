@@ -24,6 +24,20 @@ export default function ZoePlanung({ snapshot, save, options }: { snapshot: Plan
   const node = useRef<HTMLDivElement>(null);
   const [ready, setReady] = useState(false);
   const [error, setError] = useState(false);
+  // ZOE 1.6.3: Hell/Dunkel wie in der Leiste (zoe.color.v1, Ereignis zoe-color)
+  const [theme, setTheme] = useState<"white" | "black">("white");
+  useEffect(() => {
+    const sync = () => {
+      try { setTheme(window.localStorage.getItem("zoe.color.v1") === "black" ? "black" : "white"); } catch {}
+    };
+    sync();
+    window.addEventListener("zoe-color", sync);
+    window.addEventListener("storage", sync);
+    return () => {
+      window.removeEventListener("zoe-color", sync);
+      window.removeEventListener("storage", sync);
+    };
+  }, []);
   useEffect(() => {
     if (!ready || !node.current) return;
     const api = (window as Window & { ZoePlan?: { mount: Mount } }).ZoePlan;
@@ -36,9 +50,9 @@ export default function ZoePlanung({ snapshot, save, options }: { snapshot: Plan
   }, [snapshot, save, options, ready]);
   return (
     <>
-      <Script src="/zoe-plan/zoe-plan.js?v=15m" onReady={() => setReady(true)} onError={() => setError(true)} />
+      <Script src="/zoe-plan/zoe-plan.js?v=163-design" onReady={() => setReady(true)} onError={() => setError(true)} />
       {error ? <p style={{ padding: 24 }}>Planung konnte nicht geladen werden.</p> : !ready ? <p style={{ padding: 24 }}>Planung wird geladen …</p> : null}
-      <div ref={node} />
+      <div ref={node} data-zoe-theme={theme} />
     </>
   );
 }

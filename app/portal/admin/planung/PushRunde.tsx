@@ -29,7 +29,7 @@ export function PushRunde({ connected, canSync, storageReady, listStatus }: { st
   return (
     <section id="push-runde" aria-label="Push-Runde verwalten" style={box}>
       <strong style={{ fontSize: 15 }}>Push-Runde verwalten</strong>
-      <p style={{ margin: "4px 0 10px", fontSize: 13, color: "#565b68" }}>
+      <p style={{ margin: "4px 0 10px", fontSize: 13, color: "var(--zoe-sub, #565b68)" }}>
         {connected ? "Push-Speicher verbunden." : (storageReady ? (listStatus || "Empfängerliste prüfen") : "Push-Speicher nicht erreichbar") + " · Links und Yang-Export gesperrt."}
         {" "}Kein automatischer Versand. Kopieren gilt nicht als Versand.
       </p>
@@ -53,7 +53,7 @@ export function PushRunde({ connected, canSync, storageReady, listStatus }: { st
         <div style={{ marginTop: 12 }}>
           <p style={{ fontSize: 13, color: "#9a3412", margin: "0 0 6px" }}>Diese Links nur einzeln im privaten Chat weitergeben. Neu erstellen macht den alten Link ungültig.</p>
           {links.map((l) => (
-            <div key={l.handle} style={{ display: "flex", gap: 8, alignItems: "center", padding: "6px 0", borderTop: "1px solid #e4e6ed" }}>
+            <div key={l.handle} style={{ display: "flex", gap: 8, alignItems: "center", padding: "6px 0", borderTop: "1px solid var(--zoe-line, #e4e6ed)" }}>
               <span style={{ flex: 1, fontWeight: 700 }}>@{l.handle} · {l.language}</span>
               <button type="button" style={btn} onClick={() => copy("l:" + l.handle, l.message)}>{copied === "l:" + l.handle ? "Kopiert" : "Nachricht kopieren"}</button>
               <button type="button" style={btn} disabled={busy}
@@ -67,7 +67,7 @@ export function PushRunde({ connected, canSync, storageReady, listStatus }: { st
 
       {yang && (
         <div style={{ marginTop: 12 }}>
-          <p style={{ fontSize: 13, color: "#565b68", margin: "0 0 6px" }}>
+          <p style={{ fontSize: 13, color: "var(--zoe-sub, #565b68)", margin: "0 0 6px" }}>
             {yang.items.length} Creator · ohne {yang.skipped.offen} offene, {yang.skipped.verzichtet} Verzichte, {yang.skipped.nichtBerechtigt} nicht berechtigte
           </p>
           <textarea readOnly value={yang.text || "Noch keine bestätigten Zeiten."} rows={8} style={area} />
@@ -84,6 +84,6 @@ export function PushRunde({ connected, canSync, storageReady, listStatus }: { st
   );
 }
 
-const box: React.CSSProperties = { fontFamily: "DM, system-ui, sans-serif", padding: 14, borderBottom: "1px solid #e4e6ed", background: "#fff", color: "#151619" };
-const btn: React.CSSProperties = { minHeight: 44, padding: "0 14px", borderRadius: 12, border: "1px solid #d8dce4", background: "#f7f8fb", fontWeight: 700, fontSize: 14, cursor: "pointer", color: "#151619" };
+const box: React.CSSProperties = { fontFamily: "DM, system-ui, sans-serif", padding: 14, borderBottom: "1px solid var(--zoe-line, #e4e6ed)", background: "var(--zoe-surface, #fff)", color: "var(--zoe-ink, #151619)" };
+const btn: React.CSSProperties = { minHeight: 44, padding: "0 14px", borderRadius: 12, border: "1px solid #d8dce4", background: "var(--zoe-soft, #f7f8fb)", fontWeight: 700, fontSize: 14, cursor: "pointer", color: "var(--zoe-ink, #151619)" };
 const area: React.CSSProperties = { width: "100%", font: "inherit", fontSize: 14, padding: 10, borderRadius: 12, border: "1px solid #d8dce4" };

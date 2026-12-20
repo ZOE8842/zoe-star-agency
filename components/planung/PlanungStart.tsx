@@ -21,8 +21,16 @@ export function PlanungStart({ week, issue }: Props) {
   const [language, setLanguage] = useState<Language>("DE");
   const [dark, setDark] = useState(false);
   const [answer, setAnswer] = useState<PushAnswer>({times: emptyWeek(), skip: false});
+  // ZOE 1.6.3: folgt dem Schalter in der Leiste; Land fuer Logo bzw. FR-Hinweis
+  const [fr, setFr] = useState(false);
   useEffect(() => {
-    try { setDark(localStorage.getItem("zoe.color.v1") === "black"); } catch {}
+    const sync = () => {
+      try { setDark(localStorage.getItem("zoe.color.v1") === "black"); } catch {}
+    };
+    sync();
+    setFr(/(?:^|; )zoe_admin_region=FR/.test(document.cookie));
+    window.addEventListener("zoe-color", sync);
+    return () => window.removeEventListener("zoe-color", sync);
   }, []);
   const g = guide[language];
   function toggle() {
@@ -33,7 +41,7 @@ export function PlanungStart({ week, issue }: Props) {
   return <section className={styles.root} data-theme={dark ? "dark" : "light"}>
     <div className={styles.container}>
       <div className={styles.toolbar}>
-        <a href="/portal/admin/zoe/heute" aria-label="ZOE★ Star Agency · Dashboard"><Image src="/brand/zoe-de-161.webp" alt="ZOE Star Agency" width={52} height={52} unoptimized /></a>
+        {fr ? <strong role="status">Push nur für Deutschland</strong> : <a href="/portal/admin/zoe/heute" aria-label="ZOE★ Star Agency · Dashboard"><Image src="/brand/zoe-de-161.webp" alt="ZOE★ Star Agency" width={52} height={52} unoptimized /></a>}
         <div><small>DE · Push-Planung</small>
           <h1>{dateLabel(week.start).slice(0,6)} – {dateLabel(week.dates[4])}</h1></div>
         <button type="button" onClick={toggle} aria-pressed={dark}>Dunkelmodus</button>
