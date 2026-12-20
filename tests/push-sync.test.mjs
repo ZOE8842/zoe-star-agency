@@ -91,3 +91,14 @@ test('Endpunkt: eigener Bearer ohne Rückfall, Größenlimit, Antwort nur Zähle
   const w = await import('data:text/javascript;base64,' + Buffer.from(st(read('lib/portal-window.ts'))).toString('base64'))
   assert.equal(w.classifyPaused('/api/sync/push-roster', false), 'open')
 })
+
+test('Gruppenstand aus Backstage (ohne Fold): Quelle wird gespeichert und in der Planung gekennzeichnet', async () => {
+  const {pg, sb} = await fakeDb()
+  const r = await sync.pushRoster(sb, sync.RosterPush.parse(payload({source: 'backstage-teamliste'})))
+  assert.equal(r.ok, true)
+  assert.equal((await pg.query(`select roster_source from push_campaigns`)).rows[0].roster_source, 'backstage-teamliste')
+  assert.match(read('app/portal/admin/planung/page.tsx'), /Gruppenstand aus Backstage \(ohne Fold\)/)
+  const sender = read('tools/push/push_roster_sync.py'), bs = read('tools/push/push_roster_backstage.py')
+  assert.match(sender, /rosterSource"\) == "backstage-teamliste"/)
+  assert.match(bs, /len\(ids\) == total/)
+})

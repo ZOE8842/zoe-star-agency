@@ -29,3 +29,7 @@ reports/
 # temporäre commit-messages
 .commit-msg.txt
 .tmp-test/
+
+# Push: Empfänger-Datenstände nie einchecken
+tools/push/*.json
+Planung_Snapshot*.json

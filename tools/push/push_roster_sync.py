@@ -23,7 +23,7 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 HIER = Path(__file__).parent
-SNAPSHOT = HIER / "Planung_Snapshot_2026-12-23.json"
+SNAPSHOT = Path(r"G:\Meine Ablage\ZOE_STAR_AGENCY_WEBAPP\2026-12-19_ZOE_Admin\Push-Woche\Planung_Snapshot_2026-12-23.json")
 MITGLIEDER = Path(r"G:\Meine Ablage\Onboarding Streamer\04_Assets\Versand_Protokoll")
 STANDARD_URL = "http://127.0.0.1:3917/api/sync/push-roster"
 BERLIN = ZoneInfo("Europe/Berlin")
@@ -40,6 +40,23 @@ def gruppen_vollstaendig(snap: dict) -> tuple[bool, list[str]]:
     """Vollständig nur, wenn JEDE aktuelle DE-Gruppe des Datenstands eine Lesung hat und dort
     gelesen == laut TikTok gilt (beides ganze Zahlen). Fehlt etwas: unvollständig (fail-closed)."""
     hinweise = []
+    if snap.get("rosterSource") == "backstage-teamliste":
+        # Gruppenstand aus Backstage (ohne Fold): Nachweis = Liste vollständig gegen Teamgröße aus der Übersicht
+        c = (snap.get("rosterCheck") or {}).get("Gruppenstand aus Backstage") or {}
+        grp = [g for g in snap["groups"] if g["market"] == "DE" and g["current"]]
+        belegt = (snap.get("rosterComplete") is True and isinstance(c.get("teamTotal"), int)
+                  and c.get("members") == c.get("teamTotal") and len(grp) == 1
+                  and c.get("inSnapshot") == len(grp[0]["ids"]) and c.get("unresolved") == 0)
+        if not belegt:
+            hinweise.append("Backstage-Liste nicht vollständig gegen die Teamgröße belegt")
+        # Codex P2: Teamgröße muss aus einer Übersicht höchstens 24 h neben dem Listenabruf stammen
+        try:
+            abstand = abs((datetime.fromisoformat(c["overviewAt"]) - datetime.fromisoformat(snap["rosterAt"])).total_seconds())
+        except Exception:
+            abstand = None
+        if abstand is None or abstand > 24 * 3600:
+            hinweise.append("Zeitpunkt der Teamgröße fehlt oder liegt mehr als 24 h neben dem Listenabruf")
+        return not hinweise, hinweise
     lesungen = {}
     for f in sorted(MITGLIEDER.glob("mitglieder_*.json")):
         d = json.loads(f.read_text(encoding="utf-8"))
@@ -127,18 +144,21 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--senden", action="store_true")
     ap.add_argument("--url", default=STANDARD_URL)
+    ap.add_argument("--datenstand", default=str(SNAPSHOT),
+                    help="z. B. Planung_Snapshot_Backstage.json (Gruppenstand aus Backstage, ohne Fold)")
     a = ap.parse_args()
 
-    snap = json.loads(SNAPSHOT.read_text(encoding="utf-8"))
+    snap = json.loads(Path(a.datenstand).read_text(encoding="utf-8"))
     if not snap.get("rosterAt"):
         sys.exit("Datenstand ohne rosterAt (Zeitpunkt des Gruppenabgleichs) - erst push_woche_entwurf.py laufen lassen")
     voll, hinweise = gruppen_vollstaendig(snap)
     woche = push_woche(datetime.now(BERLIN).date())
     payload = {
         "market": "DE", "week_start": woche.isoformat(), "synced_at": snap["rosterAt"],
-        "complete": voll, "source": "haupt-pc", "rows": zeilen(snap),
+        "complete": voll, "source": snap.get("rosterSource") or "haupt-pc", "rows": zeilen(snap),
     }
     n = len(payload["rows"])
+    print(f"Quelle: {'Gruppenstand aus Backstage (ohne Fold)' if snap.get('rosterSource') == 'backstage-teamliste' else 'Gruppen-Lesung am Fold'}")
     print(f"Woche {woche:%d.%m.%Y} · {n} Empfänger · berechtigt {sum(r['eligible'] for r in payload['rows'])} · "
           f"Gruppen {sum(r['origin'] == 'gruppe' for r in payload['rows'])} · Einzelpersonen {sum(r['origin'] == 'einzeln' for r in payload['rows'])} · "
           f"Abgleich {snap['rosterAt']} · vollständig {'ja' if voll else 'nein'}")
