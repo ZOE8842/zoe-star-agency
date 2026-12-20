@@ -272,7 +272,15 @@ class FoldGeraet:
 
     def absender_pruefen(self, absender: str) -> None:
         self.ui.tiktok_vorne()
-        self.ui.tippe("Profil", warten=3)
+        # 20.12.: TikTok kommt im zuletzt offenen Chat nach vorne -> mit "Zurück" bis zur unteren Leiste (max. 5)
+        for _ in range(5):
+            if self.ui.finde("Profil"):
+                break
+            self.ui.zurueck(1.5)
+        try:
+            self.ui.tippe("Profil", warten=3)
+        except RuntimeError:
+            raise Stopp("Profil-Reiter nicht erreichbar, Absender nicht prüfbar") from None
         eigen = (self.ui.profil_username() or "").lstrip("@")
         if eigen.lower() != absender.lower():
             raise Stopp("falscher Absender am Gerät")
