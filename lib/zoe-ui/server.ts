@@ -650,12 +650,15 @@ export async function zoeQueryData(
     (p) => p.market === req.market && !p.own && p.live === true && p.eligible === "unknown" && p.status === "active" && p.hidden !== true,
   ).length;
   let notice: string;
+  let noticeMore: string | undefined;
   let summary: ZoeSummary;
   if (recruiting) {
     summary = { ...own.summary, asOf: feed.asOf };
+    // B3 (20.12.): kurzer Hinweis sichtbar, lange Diagnose einklappbar (noticeMore)
+    const quelle = feedState === "ok" ? "Quelle aktuell" : `Stand unklar: ${sourceLabel(feedState, now)}`;
+    noticeMore = feed.text + (diag ? " " + funnelText(diag) : "");
     notice =
-      feed.text +
-      (diag ? " " + funnelText(diag) : "") +
+      `Scout-Feed ${req.market}: ${quelle}.` +
       (req.view === "master"
         ? " Masterliste hier = Kandidaten, die in diesem Fenster in Räumen gesichtet wurden, nicht die vollständige Liste vom Haupt-PC."
         : "") +
@@ -686,7 +689,11 @@ export async function zoeQueryData(
       teamOK: !own.stale && own.liveCount !== null,
       total: page.total,
       items: page.items,
-      counts: countsFor(all, req.market, own.liveCount),
+      // B3 (20.12.): ohne aktuelle Quelle keine 0, sondern "Stand unklar" (null)
+      counts: (() => {
+        const c = countsFor(all, req.market, own.liveCount);
+        return recruiting && feedState !== "ok" ? { ...c, live: null } : c;
+      })(),
       // Meine Creator 1.4: Listenzustand (unvollstaendig deutlich, 0 nur bestaetigt leer)
       // Codex P2: dieselbe Zaehlung wie die Ausgabe (je Handle einmal), Dubletten melden
       ownList: (() => {
@@ -696,6 +703,9 @@ export async function zoeQueryData(
       })(),
       summary,
       notice,
+      ...(noticeMore ? { noticeMore } : {}),
+      // P0 RK-0535: Pause, Ausfall und bestaetigt leer getrennt; ohne aktuelle Quelle keine Zahl
+      ...(recruiting && feedState !== "ok" ? { liveReason: sourceLabel(feedState, now) } : {}),
       markings: att ? markingsFor(att, req.market) : [],
       // Glocke: nur bestaetigte, live empfangene Host-Geschenke in geprueft freien Raeumen ab Scharfschaltung
       alerts: board ? supporterAlerts(data, select(selectInput(data, req.market, now)).scout, req.market, now) : null,

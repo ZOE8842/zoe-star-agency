@@ -131,3 +131,15 @@ test('Filter und Pruefliste vor der Seiteneinteilung', () => {
     decisions: [], watch: new Map(), own: [], ownStale: {DE: true, FR: true}, roomTTL: S.BOARD_ROOM_TTL_MS, checkTTL: S.CHECK_TTL_MS})
   assert.equal(M.queryProfiles(bad, {market: 'DE', view: 'live', search: '', only: false, order: 'diamonds', offset: 0, limit: 24}).total, 0)
 })
+
+// B3 / P0 RK-0535 (20.12.): ohne aktuelle Quelle keine Zahl, sondern "Stand unklar" mit Grund;
+// Pause (ausserhalb Fenster), Ausfall und bestaetigt leer bleiben unterscheidbar
+test('P0 RK-0535: Stand unklar mit Grund statt 0, Diagnose einklappbar', () => {
+  const ui = readFileSync(new URL('../vendor/zoe-ui/src/ui.js', import.meta.url), 'utf8')
+  assert.match(ui, /c\.live==null\?`<span class="pill" title="\$\{esc\(result\.liveReason\|\|''\)\}">Stand unklar/)
+  assert.match(ui, /result\.counts\.live==null\?'Stand unklar'\+\(result\.liveReason\?' · '\+esc\(result\.liveReason\)/)
+  assert.match(ui, /<details class="more-notice"><summary>Diagnose anzeigen<\/summary>\$\{esc\(result\.noticeMore\)\}/)
+  const srv = readFileSync(new URL('../lib/zoe-ui/server.ts', import.meta.url), 'utf8')
+  assert.match(srv, /recruiting && feedState !== "ok" \? \{ \.\.\.c, live: null \}/)
+  assert.match(srv, /recruiting && feedState !== "ok" \? \{ liveReason: sourceLabel\(feedState, now\) \}/)
+})
