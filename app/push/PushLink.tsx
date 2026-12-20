@@ -57,6 +57,7 @@ export function PushLink() {
     const r = await api({ op: "get", token: t });
     if (my !== seq.current || current.current !== t) return;
     if (!r.ok) return setState({ kind: "error", reason: r.reason });
+    if (typeof r.handle !== "string" || !r.handle.trim()) return setState({ kind: "error", reason: "invalid" });
     setState({ kind: "ready", preview: false, test: r.test, weekStart: r.weekStart, open: r.open, lateNow: r.lateNow,
       handle: r.handle, language: toLang(r.language), decision: r.decision, slots: r.slots, version: r.version });
     setLang(toLang(r.language));
@@ -68,15 +69,25 @@ export function PushLink() {
   useEffect(() => {
     try { if (localStorage.getItem("zoe.color.v1") === "white") setTheme("white"); } catch {}
     const read = () => {
-      // Kennung aus dem #-Teil übernehmen und sofort aus der Adresse entfernen (kein Verlauf, keine Telemetrie).
-      // Für Neuladen bleibt sie nur in diesem Tab (sessionStorage).
-      let t = decodeURIComponent(location.hash.replace(/^#/, "")) || null;
+      // Nur ein Reload des konkreten Verlaufseintrags darf denselben Link wiederherstellen.
+      // Ein neuer Besuch von /push ist eine Vorschau, auch im selben Tab.
+      let t: string | null = null;
+      const fragment = location.hash.slice(1);
+      try { t = decodeURIComponent(fragment) || null; } catch { t = "!"; }
+      const stateKey = history.state?.zoePushEntry;
       if (t && t !== "vorschau") {
-        try { sessionStorage.setItem(KEY, t); } catch {}
-        history.replaceState(null, "", location.pathname);
-      } else if (!t) {
-        try { t = sessionStorage.getItem(KEY); } catch {}
+        const entry = crypto.randomUUID();
+        try { sessionStorage.setItem(KEY, JSON.stringify({ entry, t })); } catch {}
+        history.replaceState({ ...history.state, zoePushEntry: entry }, "", location.pathname);
+      } else if (!fragment && typeof stateKey === "string") {
+        try {
+          const saved = JSON.parse(sessionStorage.getItem(KEY) ?? "null");
+          if (saved?.entry === stateKey && typeof saved.t === "string") t = saved.t;
+        } catch {}
+      } else {
+        try { sessionStorage.removeItem(KEY); } catch {}
       }
+      setBusy(false);
       current.current = t;
       setToken(t); setStep("edit"); setWarn(""); setTimes(EMPTY); setSkip(false);
       void load(t);
@@ -100,7 +111,7 @@ export function PushLink() {
   const setTheme2 = (v: "white" | "black") => { setTheme(v); try { localStorage.setItem("zoe.color.v1", v); } catch {} };
 
   async function send() {
-    if (state.kind !== "ready" || state.preview || !token) return;
+    if (state.kind !== "ready" || state.preview || !state.handle || !token || current.current !== token || busy || !state.open || step !== "check") return;
     const decision: Decision = skip ? "no_push" : "times";
     const slots: Slots = skip ? EMPTY : times;
     setBusy(true);
@@ -129,6 +140,28 @@ export function PushLink() {
     dec === "no_push" ? T.savedSkip
       : (sl ?? EMPTY).map((v, i) => (v ? `${dayNames[i]} ${dates?.dayDate(i)} · ${g[16]} ${v}\n${win(v, i)}` : "")).filter(Boolean).join("\n\n");
 
+  const copy = {
+    DE: ["Nur Vorschau. Kein Account zugeordnet. Hier wird nichts gespeichert.", "Deine Antwort gilt für", "Falscher Account? Abbrechen", "Bitte fordere im privaten Agentur-Chat deinen eigenen Link an."],
+    FR: ["Aperçu sans compte associé. Rien ne sera enregistré.", "Ta réponse concerne", "Mauvais compte ? Annuler", "Demande ton lien personnel en privé à l’agence."],
+    TR: ["Önizleme. Bir hesap seçili değil. Hiçbir şey kaydedilmez.", "Yanıtın bu hesap için geçerli", "Yanlış hesap mı? İptal et", "Ajanstan özel mesajla kendi bağlantını iste."],
+  }[lang];
+  function cancelLink() {
+    if (busy) return;
+    ++seq.current;
+    current.current = null;
+    setToken(null);
+    try { sessionStorage.removeItem(KEY); } catch {}
+    history.replaceState({ ...history.state, zoePushEntry: null }, "", location.pathname);
+    setState({ kind: "error", reason: "wrong_account" });
+    setTimes(EMPTY); setSkip(false); setWarn("");
+  }
+  const account = state.kind === "ready" && dates && (
+    <div data-push-account="" style={{ overflowWrap: "anywhere", marginBottom: 12 }}>
+      <strong>{state.preview ? copy[0] : <>{copy[1]} <bdi dir="ltr">@{state.handle}</bdi> · {dates.range}</>}</strong>
+      {!state.preview && <button className="all" type="button" disabled={busy} onClick={cancelLink}
+        style={{ minHeight: 44, whiteSpace: "normal" }}>{copy[2]}</button>}
+    </div>
+  );
   const market = "DE";
   return (
     <div className="zp" data-zoe-theme={theme} data-zoe-market={market}>
@@ -158,7 +191,7 @@ export function PushLink() {
         {state.kind === "error" && (
           <div className="card">
             <h2>{state.reason === "market_locked" ? "ZOE Star France" : T.checkTitle}</h2>
-            <p>{state.reason === "market_locked" ? t[16] : state.reason === "not_connected" || state.reason === "failed" ? T.notConnected : T.invalid}</p>
+            <p>{state.reason === "wrong_account" ? copy[3] : state.reason === "market_locked" ? t[16] : state.reason === "not_connected" || state.reason === "failed" ? T.notConnected : T.invalid}</p>
           </div>
         )}
 
@@ -171,7 +204,7 @@ export function PushLink() {
               <p className="start"><strong>{g[6]}</strong>{g[7]}</p>
               <details><summary>{g[8]}</summary><p>{g[9]}</p><p>{g[10]}</p></details>
               <div className="hint"><small>{g[14]}</small><strong>{dates.deadlineTitle}</strong>{dates.deadlineText}</div>
-              <a className="jump" href="#slots" onClick={(e) => { e.preventDefault(); document.getElementById("slots")?.scrollIntoView(); }}>{g[4]} ↓</a>
+              {step === "edit" && <a className="jump" href="#slots" onClick={(e) => { e.preventDefault(); document.getElementById("slots")?.scrollIntoView(); }}>{g[4]} ↓</a>}
             </section>
 
             {step === "saved" && !state.preview ? (
@@ -184,6 +217,7 @@ export function PushLink() {
             ) : step === "check" ? (
               <section className="card" aria-live="polite">
                 <h2>{T.checkTitle}</h2>
+                {account}
                 <p className="summary">{summary(skip ? "no_push" : "times", skip ? EMPTY : times)}</p>
                 <p className="warn">{T.final}</p>
                 {state.lateNow && state.open && <p className="warn">{T.late}</p>}
@@ -196,6 +230,7 @@ export function PushLink() {
               </section>
             ) : (
               <form id="slots" className="card" onSubmit={check}>
+                {account}
                 {!state.open && !state.preview && <p className="warn">{T.closed}</p>}
                 {/* 1.3: gemeinsame Eingabe (components/planung/PushFields). Kontrollierter Wert = eigene Antwort aus 0070;
                     gespeichert wird nur über /api/push-link, keine zweite Speicherung. */}
