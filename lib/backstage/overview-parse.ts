@@ -378,6 +378,23 @@ export function parseOverviewDocument(
       yesterday: parseByKind(kind, m.yesterday),
       ratio: parsePercent(m.ratio),
     };
+    // Optional precision from this same authenticated Backstage observation.
+    // Never use a room total, an older measurement, a different day or market.
+    const point = d.diamonds_today;
+    if (key === "diamonds" && isRecord(point)) {
+      const n = point.value;
+      const card = pm.current;
+      const matches = measured.iso !== null && todayStart !== null &&
+        point.region === region && point.scraped_at_utc === measured.iso &&
+        point.logical_today_start_utc === todayStart && Date.parse(todayStart) <= Date.parse(measured.iso);
+      if (matches && typeof n === "number" && Number.isSafeInteger(n) && n >= 0 &&
+          (card.status === "missing" || (card.status === "ok" && card.value !== null &&
+            (card.step === 1 ? card.value === n : Math.abs(card.value - n) <= card.step / 2)))) {
+        pm.current = parseCardNumber(String(n));
+      } else {
+        issues.push("diamonds_today passt nicht zur Tageskarte oder Messzeit");
+      }
+    }
     for (const f of ["current", "yesterday", "ratio"] as const) {
       if (pm[f].status === "unparsed") issues.push(`${key}.${f} nicht lesbar`);
     }

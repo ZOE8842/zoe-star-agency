@@ -19,8 +19,12 @@ const esc=x=>String(x??'').replace(/[<>"'&]/g,k=>({'<':'&lt;','>':'&gt;','"':'&q
 const ic=()=>'';const btn=(a,h,c='')=>'<button data-a="'+a+'" class="'+c+'">'+h+'</button>';
 const time=n=>n==null?'–':n<60?n+' min':Math.floor(n/60)+'h '+String(n%60).padStart(2,'0')+'m';
 const stone=()=>'';`;
-const UI = new Function(helpers + readFileSync("vendor/zoe-ui/src/meine-creator.js", "utf8") +
-  "\nreturn { ownBanner, ownRow, ownTable };")();
+// P0-1133: ownTable ist nach ui.js umgezogen (Liste/Raster), ownRow(p, room, url) bekommt Raumziel
+// und LIVE-Link von dort. Der Test baut die Liste wie ui.js: Banner + Zeilen der laufenden LIVEs.
+const UI = new Function(helpers + readFileSync("vendor/zoe-ui/src/live-links.js", "utf8") +
+  readFileSync("vendor/zoe-ui/src/meine-creator.js", "utf8") +
+  "\nreturn { ownBanner, ownRow, ownTable: (res) => ownBanner(res.ownList) + '<div class=\"ownrows\">' +" +
+  " res.items.filter((p) => p.live !== false).map((p) => ownRow(p, p.backstageRoomId ? 'room:' + p.backstageRoomId : '', p.liveUrl || '')).join('') + '</div>' };")();
 
 const now = Date.parse("2026-12-20T21:00:00Z");
 const BIG_ROOM = "7721115309029034785"; // groesser als Number.MAX_SAFE_INTEGER
@@ -126,21 +130,26 @@ test("buildCandidates + queryProfiles: alle eigenen LIVEs, Diamanten absteigend,
 });
 
 // ── Anzeige ────────────────────────────────────────────────────────────────
-test("Anzeige: Banner unvollstaendig, '–' mit Grund, Backstage-Knopf nur mit Raum-ID", () => {
+test("Anzeige: Banner unvollstaendig, '–' mit Grund, 'LIVE ansehen' nur mit Raum-ID", () => {
   const res = {
     ownList: M.ownListState(2, 3, false, ""),
     items: [
-      { id: "bs:DE:a", handle: "a", live: true, diamonds: 1234, minutes: 95, eyes: 41, views: 1300, notes: {}, backstageRoomId: BIG_ROOM },
+      { id: "bs:DE:a", handle: "a", live: true, diamonds: 1234, minutes: 95, eyes: 41, views: 1300, notes: {}, backstageRoomId: BIG_ROOM,
+        liveUrl: "https://www.tiktok.com/@a/live" },
       { id: "bs:DE:b", handle: "b", live: true, diamonds: 50, minutes: null, eyes: null, views: null,
-        notes: { minutes: "kein Raum im Feed oder in der Raumverbindung" }, backstageRoomId: undefined },
+        notes: { minutes: "kein Raum im Feed oder in der Raumverbindung" }, backstageRoomId: undefined,
+        liveUrl: "https://www.tiktok.com/@b/live" },
     ],
   };
   const html = UI.ownTable(res);
   assert.match(html, /ownlist warn/);
   assert.match(html, /Unvollständig · 2 von 3/);
-  // ZOE 1.7: kein eigener Panel-Knopf mehr, Test nur im Profil; fehlende Raum-ID sichtbar
+  // P0-1133: "LIVE ansehen" nur fuer die Zeile mit validierter Raum-ID, ohne ID nur der externe
+  // TikTok-Link mit Hinweis. Kein Rahmen im Listen-HTML selbst (oeffnet erst auf Klick).
   assert.doesNotMatch(html, /bs-open|iframe/);
-  assert.equal((html.match(/Raum-ID fehlt/g) || []).length, 1);
+  assert.equal((html.match(/data-a="room-test"/g) || []).length, 1);
+  assert.equal((html.match(/Kein Bild in ZOE verfügbar/g) || []).length, 1);
+  assert.equal((html.match(/zoe-live-link/g) || []).length, 2);
   assert.match(html, /<strong>–<\/strong><span class="ownnote">kein Raum im Feed/);
   assert.match(UI.ownBanner(M.ownListState(0, 0, false, "")), /Niemand LIVE · 0 von 0/);
   assert.match(UI.ownBanner(M.ownListState(0, null, true, "Backstage veraltet")), /Stand unklar · 0 geladen, Gesamtzahl unbekannt/);

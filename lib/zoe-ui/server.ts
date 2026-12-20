@@ -7,6 +7,7 @@
 //   * 0067 backstage_overview_snapshots (Heute, eigene Creator)
 // Kein Service-Role-Schluessel, keine Schreibzugriffe, keine Demo-Daten.
 
+import { readPages } from "../live/paged";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { buildBoard, isMissingRelation, loadLiveData, selectInput, type BoardView, type LiveData } from "@/lib/live/data";
 import { BOARD_ROOM_TTL_MS, CHECK_TTL_MS, MARKETS, select } from "@/lib/live/selection";
@@ -34,6 +35,7 @@ import {
   funnelFor,
   funnelText,
   scoutEmptyText,
+  scoutGap,
   planWeek,
   queryProfiles,
   type CandOwn,
@@ -364,7 +366,13 @@ function teamNow(info: OwnInfo, snapshots: SnapState, team: LiveData["teamBackst
   const latest = team.filter(x => x.market === market && x.scrapedAt !== null)
     .sort((a,b) => (b.scrapedAt ?? 0) - (a.scrapedAt ?? 0))[0];
   const at = latest?.scrapedAt;
-  if (!latest || !at || at > now || at < stamp) return info;
+  // A metrics-only update is not evidence that an independent LIVE list ended.
+  // Never reuse a team list across the source day boundary or after an explicit zero.
+  const dayStart = overview?.logical_today_start ? Date.parse(overview.logical_today_start) : NaN;
+  const metricsOnly = overview?.live_status === "unknown" && overview.live_count == null &&
+    Array.isArray(overview.live_now) && overview.live_now.length === 0 &&
+    Number.isFinite(dayStart) && dayStart <= now && stamp <= now && stamp >= dayStart;
+  if (!latest || !at || at > now || (at < stamp && !(metricsOnly && at >= dayStart))) return info;
   // Integration 1.4 (Codex-P2 aus 1.3): Ein abgelaufener Team-Stand ist neuer als die
   // Uebersicht. Ein Rueckfall auf die aeltere Uebersicht wuerde dort noch gelistete,
   // inzwischen beendete Lives zurueckholen. Deshalb: niemand gilt als LIVE, Zahl unklar
@@ -426,11 +434,9 @@ export type HideState = {
 export async function loadHides(sb: SupabaseClient, viewer: string): Promise<HideState> {
   const none: HideState = { ready: false, ids: new Set(), info: new Map() };
   try {
-    const { data, error } = await sb
-      .from("live_personal_hides")
-      .select("creator_id,market,handle")
-      .eq("user_id", viewer)
-      .limit(10_000);
+    const { data, error } = await readPages((lo, hi) => sb.from("live_personal_hides")
+      .select("creator_id,market,handle", {count:"exact"})
+      .eq("user_id", viewer).order("creator_id").range(lo,hi), ["creator_id"]);
     if (error) return none;
     const rows = (data ?? []) as { creator_id: string; market: ZoeMarket; handle: string | null }[];
     return {
@@ -649,6 +655,13 @@ export async function zoeQueryData(
   const unchecked = all.filter(
     (p) => p.market === req.market && !p.own && p.live === true && p.eligible === "unknown" && p.status === "active" && p.hidden !== true,
   ).length;
+  // Dasselbe Ergebnis auf Dashboard und Scouting, keine zweite Datenabfrage.
+  const counted = countsFor(all, req.market, own.liveCount);
+  const gap = feedState !== "ok" ? sourceLabel(feedState, now)
+    : !hides.ready ? "Persönlicher Filter nicht verfügbar"
+    : scoutGap(counted.live, diag?.coverage ?? (req.view === "today" && !counted.live
+        ? coverageFor(candInput, req.market, masterListOf(data, req.market)) : undefined), unchecked);
+  const showGap = (req.view === "today" || recruiting) && gap !== null;
   let notice: string;
   let noticeMore: string | undefined;
   let summary: ZoeSummary;
@@ -691,7 +704,7 @@ export async function zoeQueryData(
       items: page.items,
       // B3 (20.12.): ohne aktuelle Quelle keine 0, sondern "Stand unklar" (null)
       counts: (() => {
-        const c = countsFor(all, req.market, own.liveCount);
+        const c = showGap ? { ...counted, live: null } : counted;
         return recruiting && feedState !== "ok" ? { ...c, live: null } : c;
       })(),
       // Meine Creator 1.4: Listenzustand (unvollstaendig deutlich, 0 nur bestaetigt leer)
@@ -705,7 +718,7 @@ export async function zoeQueryData(
       notice,
       ...(noticeMore ? { noticeMore } : {}),
       // P0 RK-0535: Pause, Ausfall und bestaetigt leer getrennt; ohne aktuelle Quelle keine Zahl
-      ...(recruiting && feedState !== "ok" ? { liveReason: sourceLabel(feedState, now) } : {}),
+      ...(recruiting && feedState !== "ok" ? { liveReason: sourceLabel(feedState, now) } : showGap && gap ? { liveReason: gap } : {}),
       markings: att ? markingsFor(att, req.market) : [],
       // Glocke: nur bestaetigte, live empfangene Host-Geschenke in geprueft freien Raeumen ab Scharfschaltung
       alerts: board ? supporterAlerts(data, select(selectInput(data, req.market, now)).scout, req.market, now) : null,
@@ -714,7 +727,7 @@ export async function zoeQueryData(
       ...(diag
         ? {
             diagnose: diag,
-            emptyText: scoutEmptyText(diag, { ok: feedState === "ok", label: sourceLabel(feedState, now) }, unchecked),
+            emptyText: gap ? gap + ". Es werden nur aktuell bestätigte, freie LIVE-Profile angezeigt." : scoutEmptyText(diag, { ok: feedState === "ok", label: sourceLabel(feedState, now) }, unchecked),
           }
         : {}),
     },

@@ -23,8 +23,8 @@ function roomTestURL(p,publicURL){
   ? 'https://live-backstage.tiktok.com/portal/anchor/live/room?id='+p.backstageRoomId+'&enter_from=live_list':'';
 }
 function roomTestMarkup(p,url,external){
- return '<div class="room-test" data-id="'+esc(p.id)+'"><p>Einbettung im Test · '+esc(p.handle)+'</p>'+
+ return '<div class="room-test" data-id="'+esc(p.id)+'"><p>Backstage · @'+esc(p.handle)+'</p>'+
    '<p class="room-help">Kein Bild? Öffne das LIVE direkt auf TikTok.</p>'+liveLink(external,p.handle)+
-   '<iframe title="Test der LIVE-Ansicht" src="'+esc(url)+'" referrerpolicy="no-referrer" sandbox="allow-scripts allow-same-origin" allowfullscreen></iframe>'+
+   '<iframe title="Backstage LIVE" src="'+esc(url)+'" referrerpolicy="no-referrer" sandbox="allow-scripts allow-same-origin" allowfullscreen></iframe>'+
    btn('profile','Zurück zum Profil','restore')+'</div>';
 }

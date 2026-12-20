@@ -5,3 +5,12 @@
 .ownbs{min-height:40px;padding:0 12px;border-radius:10px;background:var(--lav,#efeaff);color:var(--accent,#5b4bdb);font-size:13px;font-weight:bold;gap:6px;white-space:nowrap}
 dialog.bsdialog{width:min(1200px,96vw);max-width:96vw}.bspanel{display:grid;gap:8px}.bsbar{display:flex;gap:12px;align-items:center;flex-wrap:wrap}.bsbar .primary{min-height:44px;padding:0 16px}.bspanel iframe{display:block;width:100%;height:72dvh;border:0;border-radius:10px;background:#111}
 @media(max-width:740px){.ownrow{grid-template-columns:1fr;gap:8px}.owncells{grid-template-columns:repeat(2,minmax(0,1fr))}.ownbs{width:100%}dialog.bsdialog{width:100vw;max-width:100vw}.bspanel iframe{height:68dvh}}
+
+.ownrows.room-grid{grid-template-columns:repeat(auto-fit,minmax(min(100%,315px),1fr))}
+.room-grid .ownrow{grid-template-columns:minmax(0,1fr);align-content:start}
+.room-grid .owncells{grid-template-columns:repeat(2,minmax(0,1fr))}
+.ownrow .room-actions{display:grid;gap:6px;min-width:0}
+.ownrow .room-actions .ownbs{min-height:44px;background:var(--ink);color:var(--surface);font-size:15px}
+.ownrow .person strong{overflow-wrap:anywhere}
+.ownrow .person,.ownrow .person>div{min-width:0}
+.ownrow .room-actions a{border-radius:10px}

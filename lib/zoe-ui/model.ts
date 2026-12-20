@@ -53,6 +53,7 @@ export interface ZoeProfile {
   handle: string;
   avatar?: string;
   videoKey?: string;
+  scoutUntil?: number; // excl. expiry of the current pair (room, positive check)
   backstageRoomId?: string; // Nur autorisierte eigene LIVE-Sitzung, nie als JS-Zahl.
   session?: number; // Start oder erste Sichtung als Vergleichswert im Profil. Keine Raum-ID.
   detail?: import("./creator-detail").CreatorDetail;
@@ -313,6 +314,21 @@ export function funnelText(f: ZoeFunnel): string {
 
 // Leeres Scouting: "Keine geprüften freien Lives" nur bei aktueller Quelle und
 // wenn kein frisch LIVE-Profil mehr auf eine Pruefung wartet. Sonst der Grund.
+// P0-1133: positive Treffer sind nutzbar. Eine Stichprobe ohne Treffer
+// beweist hingegen keine Null, auch bei gesundem Feed (Dashboard und Scout).
+export function scoutGap(
+  hits: number | null, coverage: ZoeCoverage | undefined, unchecked: number,
+): string | null {
+  if (hits != null && hits > 0) return null;
+  if (unchecked > 0) return "Aktuelle Freigabeprüfung fehlt";
+  if (!coverage || coverage.masterTotal == null) return "Abdeckung unbekannt";
+  if (coverage.masterTotal === 0) return "Kein aktiver Masterbestand gemeldet";
+  if (coverage.checked2h === 0) return "Keine Prüfung in den letzten 2 Stunden belegt";
+  if (coverage.seenToday < coverage.masterTotal || coverage.checkedFresh < coverage.masterTotal)
+    return "Masterliste nur teilweise geprüft";
+  return null;
+}
+
 export function scoutEmptyText(
   f: Pick<ZoeFunnel, "liveFresh" | "master">,
   feed: { ok: boolean; label: string },
@@ -323,7 +339,7 @@ export function scoutEmptyText(
     return `${unchecked} LIVE aus der Masterliste ohne frische Einladbarkeitsprüfung. Sie erscheinen erst nach einer positiven Prüfung.`;
   }
   if (f.liveFresh === 0) {
-    return `Keine geprüften freien Lives. Quelle aktuell, ${f.master} Master-Kandidaten heute, keiner gerade LIVE. Der Feed ist eine Stichprobe, keine vollständige Abdeckung.`;
+    return `Für die ${f.master} gesichteten Master-Kandidaten fehlt ein aktueller LIVE-Nachweis.`;
   }
   return `Keine geprüften freien Lives. Alle ${f.liveFresh} LIVE-Profile sind geprüft und reserviert, ausgeblendet, global aus oder nicht frei.`;
 }
@@ -748,8 +764,15 @@ export function buildCandidates(input: CandInput): ZoeProfile[] {
           now - c.at <= input.checkTTL
         ) eligible = "bound";
       }
+      const proof = checkById.get(id);
+      const media = eligible === "free" && !hidden.has(id) && (!decision || decision.state === "withdrawn") &&
+        proof?.eligible === true && proof.room === r.room && proof.at >= r.start && proof.at <= now &&
+        now - proof.at <= input.checkTTL && /^[1-9][0-9]{0,31}$/.test(r.room)
+          ? { videoKey: r.room, scoutUntil: Math.min(r.at + input.roomTTL, proof.at + input.checkTTL) + 1 }
+          : {};
       out.push({
         id,
+        ...media,
         version: decision?.version ?? 0,
         handle: r.handle,
         session: r.start,

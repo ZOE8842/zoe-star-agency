@@ -123,7 +123,8 @@ test('Leeres Scouting: nie stille Null', () => {
     liveFresh: 0, freeFresh: 0, reserved: 0, globalOff: 0, hiddenMine: 0, visible: 0}
   assert.match(M.scoutEmptyText(base, {ok: false, label: 'Außerhalb Scout-Fenster · nächstes ab 02:00'}, 0), /^Außerhalb Scout-Fenster.*kein Nullwert/)
   assert.match(M.scoutEmptyText({...base, liveFresh: 3}, {ok: true, label: 'ok'}, 3), /^3 LIVE .*ohne frische Einladbarkeitsprüfung/)
-  assert.match(M.scoutEmptyText({...base, master: 4}, {ok: true, label: 'ok'}, 0), /^Keine geprüften freien Lives\. Quelle aktuell, 4/)
+  // P0-1133: eine Feed-Stichprobe ohne LIVE-Treffer beweist keine Null, also kein "keiner LIVE"
+  assert.match(M.scoutEmptyText({...base, master: 4}, {ok: true, label: 'ok'}, 0), /^Für die 4 gesichteten Master-Kandidaten fehlt ein aktueller LIVE-Nachweis/)
   assert.match(M.funnelText({...base, rows: 3, previousDay: 1}), /^Zählerfolge FR: 3 Raumzeilen \(davon 1 vom Vortag/)
 })
 

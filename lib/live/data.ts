@@ -5,6 +5,7 @@
 // /portal/admin/scouting/live. Die Seite liest mit der Sitzung des Admins
 // (RLS: nur portal_is_allowed_admin), der Sync-Dienst mit service_role.
 
+import { readPages } from "./paged";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import {
   BOARD_ROOM_TTL_MS,
@@ -181,14 +182,17 @@ export async function loadLiveData(sb: SupabaseClient, now: number, zoe?: { team
   const since = iso(now - 6 * 3600_000);
   const teamQuery = sb.from("live_team_backstage").select("market,scraped_at,live_count,live_total,live_now");
   const [rooms, checks, decisions, health, settings, alerts, events, teamBs, teamRows] = await Promise.all([
-    sb.from("live_rooms").select(ROOM_COLUMNS).in("source", ["scout_feed","room_ws"]).gte("status_at", since).order("status_at", { ascending: false }).limit(1000),
-    sb
-      .from("live_eligibility_checks")
-      .select("market,creator_id,room_id,result,checked_at")
+    readPages((lo, hi) => sb.from("live_rooms").select(ROOM_COLUMNS, {count:"exact"})
+      .in("source", ["scout_feed","room_ws"]).gte("status_at", since)
+      .order("status_at", {ascending:false}).order("market").order("room_id").range(lo,hi), ["market","room_id"]),
+    readPages((lo, hi) => sb.from("live_eligibility_checks")
+      .select("market,creator_id,room_id,result,checked_at,source", {count:"exact"})
       .gte("checked_at", iso(now - 2 * 3600_000))
-      .order("checked_at", { ascending: false })
-      .limit(3000),
-    sb.from("live_decisions").select("creator_id,handle,market,room_id,state,version,decided_at,decided_by").limit(5000),
+      .order("checked_at", {ascending:false}).order("market").order("creator_id").order("source")
+      .range(lo,hi), ["market","creator_id","source","checked_at"]),
+    readPages((lo, hi) => sb.from("live_decisions")
+      .select("creator_id,handle,market,room_id,state,version,decided_at,decided_by", {count:"exact"})
+      .order("creator_id").range(lo,hi), ["creator_id"]),
     sb.from("live_source_health").select("service,market,state,last_success_at,last_error_at,last_error_kind,rooms_seen,coverage_note,reported_at"),
     sb.from("live_alert_settings").select("armed_at").maybeSingle(),
     zoe ? sb.from("live_alerts").select("id", { head: true }).limit(0) : sb
@@ -207,7 +211,9 @@ export async function loadLiveData(sb: SupabaseClient, now: number, zoe?: { team
     // GELB 1 (Codex P2): Team-Identitaeten getrennt und ohne Quellenfilter laden, damit
     // eigene Creator (z. B. Backstage-Zeile im anderen Markt) nie als Scout-Treffer erscheinen.
     // Gleiches 6-h-Fenster wie bisher, nur Testzeilen bleiben aussen vor.
-    sb.from("live_rooms").select("market,creator_id").eq("is_team", true).neq("source", "test").gte("status_at", since).order("status_at", { ascending: false }).limit(1000),
+    readPages((lo, hi) => sb.from("live_rooms").select("market,room_id,creator_id", {count:"exact"})
+      .eq("is_team", true).neq("source", "test").gte("status_at", since)
+      .order("market").order("room_id").range(lo,hi), ["market","room_id"]),
   ]);
 
   const errs = [rooms.error, checks.error, decisions.error, health.error, settings.error, alerts.error, events.error, teamBs.error, teamRows.error];

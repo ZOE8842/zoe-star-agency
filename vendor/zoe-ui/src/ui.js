@@ -19,7 +19,7 @@
    S3 Supporter 1.4: Glocke zeigt supporterPanel (CODE_04) aus response.alerts, Demo unveraendert.
    MC1 Meine Creator 1.4: "Jetzt LIVE" unter Meine Creator als Tabelle (meine-creator.js) mit
        Listenzustand und "–" mit Grund; Backstage-Analyse fuer einen gewaehlten eigenen Raum.
-   MC2 entfallen (ZOE 1.7): Backstage-Test nur noch ueber "Einbettung testen" im Profil (room-test). */
+   Eigene Creator nur mit bestätigter Raum-ID, Scouting nur mit separater Videoquelle. */
 const fmt=n=>n==null?'–':Number(n).toLocaleString('de-DE');
 const esc=x=>String(x??'').replace(/[<>"'&]/g,k=>({'<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;','&':'&amp;'}[k]));
 const ic=(k,s=19)=>`<svg width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${svgIcons[k]||''}</svg>`;
@@ -59,7 +59,7 @@ function mount(el,api,opts={}){
  const pushVisible=()=>api.demo||market==='DE';
  function ownStatus(){
    const count=result.counts.own;
-   if(stale||count==null)return 'LIVE-Stand unklar';
+   if(stale||bgFailed||result.teamOK===false||count==null)return 'LIVE-Stand unklar';
    if(count===0)return 'Gerade niemand live';
    if(!search&&(view==='today'||liveOnly)&&count!==result.total)
      return fmt(result.total)+' von '+fmt(count)+' LIVE-Profilen verfügbar';
@@ -105,7 +105,7 @@ function mount(el,api,opts={}){
  }
  function testURL(p){return opts.roomTest===true?roomTestURL(p,liveURL(p)):''}
  function tile(p){
- return `<article data-id="${esc(p.id)}"><button class="cover" data-a="profile" aria-label="Details @${esc(p.handle)}">${photo(p)}<span class="preview"></span><div class="shade"></div>${api.demo?'':'<span class="missing">Profilbild</span>'}<div class="badges"><span class="live">${stale?'unklar':'<i></i>LIVE'}</span><span class="viewer">${ic('Eye',15)}${fmt(p.eyes)}</span></div><div class="cardtext">${watch(p)}<strong>@${esc(p.handle)}</strong><div class="facts">${stone()}${fmt(p.diamonds)}<em></em>${ic('Clock3',15)}${time(p.minutes)}</div></div></button>${decisions(p)}${/* ZOE 1.6: neuer Tab, Scroll und Filter bleiben hier erhalten; Einbetten blockiert */liveURL(p)?`<a class="ttlink" href="${esc(liveURL(p))}" target="_blank" rel="noopener noreferrer">LIVE auf TikTok öffnen ${ic('ExternalLink',14)}</a>`:''}</article>`;
+ return `<article data-id="${esc(p.id)}"><button class="cover" data-a="profile" aria-label="Details @${esc(p.handle)}">${photo(p)}<span class="preview"></span><div class="shade"></div>${api.demo?'':'<span class="missing">Kein Videobild</span>'}<div class="badges"><span class="live">${stale?'unklar':'<i></i>LIVE'}</span><span class="viewer">${ic('Eye',15)}${fmt(p.eyes)}</span></div><div class="cardtext">${watch(p)}<strong>@${esc(p.handle)}</strong><div class="facts">${stone()}${fmt(p.diamonds)}<em></em>${ic('Clock3',15)}${time(p.minutes)}</div></div></button>${decisions(p)}${/* ZOE 1.6: neuer Tab, Scroll und Filter bleiben hier erhalten; Einbetten blockiert */liveURL(p)?`<a class="ttlink" href="${esc(liveURL(p))}" target="_blank" rel="noopener noreferrer">LIVE auf TikTok öffnen ${ic('ExternalLink',14)}</a>`:''}</article>`;
  }
  function row(p,compact=false){
  return `<div class="row" data-id="${esc(p.id)}"><button class="person" data-a="profile">${avatar(p)}<div><strong>@${esc(p.handle)}</strong><small class="${cls(p)}">${p.live?(stale?'LIVE unklar · ':'<i class="red"></i>LIVE · '):''}${label(p)}${p.live?' · '+time(p.minutes):''}</small></div></button>${p.live?`<span class="stat">${stone()}${fmt(p.diamonds)}</span>`:''}${!compact&&!p.own?decisions(p):icon('profile','ChevronRight','Profil')}</div>`
@@ -122,13 +122,42 @@ function mount(el,api,opts={}){
  function page(){return `<div id="top">${top()}</div>`+tools()+`<div id="results"></div>`}
  function top(){
  const c=result.counts,live=view==='live',master=view==='master';
- let extras=live?(stale?'<span class="pill">Stand veraltet</span>':(c.live==null?`<span class="pill" title="${esc(result.liveReason||'')}">Stand unklar${result.liveReason?' · '+esc(result.liveReason):''}</span>`/* B3: keine 0 ohne aktuelle Quelle */:`<span class="pill"><i class="red"></i>${fmt(c.live)} live</span>`))/* ZOE-Patch P1/P6 */:master&&api.demo?btn('reimport',ic('RefreshCw',15)+'Import testen','filter'):'';
+ let extras=live?(stale||bgFailed||result.feedOK===false&&c.live!=null?'<span class="pill">Stand veraltet</span>':(c.live==null?`<span class="pill" title="${esc(result.liveReason||'')}">Stand unklar${result.liveReason?' · '+esc(result.liveReason):''}</span>`/* B3: keine 0 ohne aktuelle Quelle */:`<span class="pill"><i class="red"></i>${fmt(c.live)} live</span>`))/* ZOE-Patch P1/P6 */:master&&api.demo?btn('reimport',ic('RefreshCw',15)+'Import testen','filter'):'';
  return head(extras)+`<div class="sub">${/* ZOE-1.1: c.master ist KEINE Masterlisten-Groesse, sondern Masterprofile, die im 6-h-Fenster in Raeumen gesichtet wurden ("52") */''}${live?'Nur freie Lives · '+fmt(c.master)+' Master-Kandidaten im Datenstand (6 h)':master?'Master-Kandidaten im Datenstand (Räume der letzten 6 h und Entscheidungen) · '+fmt(c.master):view==='mine'?'Nur deine Reservierungen':view==='off'?'Globale Ausschlüsse (alter roter Knopf), bleiben bis zum bestätigten Aktivieren.':view==='hidden'?'Nur für dich ausgeblendet. Alle anderen sehen diese Profile weiter.':ownStatus()}${live||view==='own'?' · '+esc(result.summary.asOf):''}</div>`+
  (view==='own'&&!api.demo?'<div class="tabs">'+btn('own-now','Jetzt LIVE',liveOnly?'on':'')+btn('own-all','Alle Creator',liveOnly?'':'on')+'</div>':'')+
  (master||view==='off'||view==='hidden'?`<div class="tabs">${btn('go-master',tag('Kandidaten',c.master),on(view,'master'))}${btn('go-hidden',tag('Ausgeblendet',c.hidden),on(view,'hidden'))}${btn('go-off',tag('Global aus',c.off),on(view,'off'))}</div>`:'');
  }
+ // One short-lived media lease per visible tile or open profile. No capture, recording or proxy.
+ function scoutPlayer(host,p,detail){
+   const room=p.videoKey, until=p.scoutUntil, left=until-Date.now();
+   if(!host||!api.openScoutStream||stale||bgFailed||result.feedOK!==true||result.sourceOK===false||
+     p.live!==true||p.eligible!=='free'||p.status!=='active'||p.own!==false||p.hidden||market!==p.market||
+     !p.id||typeof room!=='string'||!/^[1-9][0-9]{0,31}$/.test(room)||!Number.isSafeInteger(until)||left<=0||left>360000)return;
+   const ctl=new AbortController(),v=document.createElement('video');
+   v.playsInline=true;v.muted=true;v.autoplay=true;v.controls=detail;
+   v.setAttribute('aria-label','LIVE @'+p.handle);
+   if(detail)v.style.maxHeight='48vh';
+   let lease,closed=false;
+   const timer=setTimeout(stop,left);
+   function stop(){
+     if(closed)return;
+     closed=true;clearTimeout(timer);ctl.abort();v.pause();v.srcObject=null;v.remove();
+     lease?.release();
+   }
+   Promise.resolve().then(()=>closed?null:api.openScoutStream({market:p.market,creator:p.id,room,signal:ctl.signal})).then(x=>{
+     if(closed){x?.release();return}
+     lease=x;
+     if(!x||!host.isConnected||Date.now()>=until||!x.stream?.getVideoTracks().some(t=>t.readyState==='live'))return stop();
+     x.stream.addEventListener('inactive',stop,{once:true,signal:ctl.signal});
+     v.addEventListener('error',stop,{once:true,signal:ctl.signal});
+     v.addEventListener('playing',()=>{if(!closed&&host.isConnected&&Date.now()<until)host.append(v);else stop()},{once:true,signal:ctl.signal});
+     v.srcObject=x.stream;
+     v.play().catch(stop);
+   }).catch(stop);
+   return stop;
+ }
  function bindTiles(){
- if(!api.attachTile||!window.IntersectionObserver)return;
+ if((!api.attachTile&&!api.openScoutStream)||!window.IntersectionObserver)return;
  const players=new Map(), visible=new Set();
  const update=()=>{
  for(const [target,stop] of players)if(!visible.has(target)||document.hidden){stop?.();players.delete(target)}
@@ -137,7 +166,7 @@ function mount(el,api,opts={}){
  if(players.size>=4)break;
  if(players.has(target))continue;
  const profile=result.items.find(p=>p.id===target.closest('[data-id]').dataset.id);
- if(profile)players.set(target,api.attachTile(target,profile));
+ if(profile)players.set(target,api.openScoutStream&&!profile.own?scoutPlayer(target,profile,false):api.attachTile?.(target,profile));
  }
  };
  const observer=new IntersectionObserver(entries=>{
@@ -151,26 +180,32 @@ function mount(el,api,opts={}){
  function listing(){
  const {total,items}=result;
  /* ZOE-Patch MC1: Meine Creator → Jetzt LIVE als Tabelle mit Listenzustand */
- if(view==='own'&&liveOnly&&!api.demo&&!search&&result.ownList)return ownTable(result);
+ if(view==='live'&&(result.feedOK===false||result.sourceOK===false||stale||bgFailed))return '<div class="empty"><strong>Aktuelle LIVE-Daten fehlen</strong><p>'+esc(result.emptyText||'Die Quelle hat keinen aktuellen Stand geliefert.')+'</p>'+btn('retry','Erneut laden','primary')+'</div>';
+ if(view==='own'&&liveOnly&&!api.demo&&result.ownList&&(!search||total>0)){
+   if(stale||bgFailed||result.teamOK===false||result.ownList.state==='unclear')
+     return '<div class="empty"><strong>LIVE-Stand unklar</strong><p>Die aktuelle Liste lässt sich gerade nicht bestätigen.</p>'+btn('retry','Erneut laden','primary')+btn('own-all','Alle Creator','restore')+'</div>';
+   const available=items.filter(p=>p.own&&p.market===market&&p.live===true);
+   return ownBanner(result.ownList)+(available.length?'<div class="ownrows '+(layout==='grid'?'room-grid':'')+'">'+available.map(p=>ownRow(p,testURL(p),liveURL(p))).join('')+'</div>':'');
+ }
  if(!total&&view==='own'&&!search)return '<div class="empty"><strong>'+ownStatus()+'</strong>'+btn(liveOnly?'own-all':'retry',liveOnly?'Alle Creator':'Aktualisieren','primary')+'</div>';
- if(!total)return `<div class="empty">${ic('Inbox',32)}<strong>${search||only||support!=='all'?'Keine Treffer':view==='off'?'Keine deaktivierten Profile':view==='hidden'?'Nichts für dich ausgeblendet':view==='mine'?'Deine Auswahl ist leer':view==='live'?'Gerade keine bestätigten Lives':'Keine Profile'}</strong>${/* ZOE 1.4: Grund vom Server (ABNAHME_SCOUT_0003), escaped */view==='live'&&!search&&!only&&support==='all'&&result.emptyText?'<p>'+esc(result.emptyText)+'</p>':''}${btn(search||only||support!=='all'?'clear':'go-'+(view==='live'?'master':'live'),search||only||support!=='all'?'Filter löschen':view==='live'?'Masterliste öffnen':'Zum Scouting','primary')}</div>`;
+ if(!total)return `<div class="empty">${ic('Inbox',32)}<strong>${search||only||support!=='all'?'Keine Treffer':view==='off'?'Keine deaktivierten Profile':view==='hidden'?'Nichts für dich ausgeblendet':view==='mine'?'Deine Auswahl ist leer':view==='live'?(result.counts.live==null?'LIVE-Stand unklar':'Gerade keine bestätigten Lives'):'Keine Profile'}</strong>${/* ZOE 1.4: Grund vom Server (ABNAHME_SCOUT_0003), escaped */view==='live'&&!search&&!only&&support==='all'&&result.emptyText?'<p>'+esc(result.emptyText)+'</p>':''}${btn(search||only||support!=='all'?'clear':'go-'+(view==='live'?'master':'live'),search||only||support!=='all'?'Filter löschen':view==='live'?'Masterliste öffnen':'Zum Scouting','primary')}</div>`;
  let grid=layout==='grid'&&(view==='live'||view==='own');
  let data=view==='live'?items.filter(p=>p.live===true&&p.eligible==='free'&&!p.own&&!p.hidden&&p.status==='active'&&p.market===market):grid?items.filter(p=>p.live):items;
- if(view==='live'&&(result.feedOK===false||result.sourceOK===false))return '<p>LIVE-Quelle fehlt oder ist veraltet.</p>';
+
  if(view==='live'&&!data.length&&total<=limit)return '<p>Gerade keine bestätigten freien LIVEs.</p>';
  return `<div class="${grid?'grid':'rows'}">${data.map(p=>grid?tile(p):row(p)).join('')}</div>`+(grid&&view==='own'&&items.some(p=>!p.live)?`<h2>Weitere Creator</h2><div class="rows">${items.filter(p=>!p.live).map(p=>row(p)).join('')}</div>`:'')+(total>items.length?`<div class="pages">${offset?icon('prev','ChevronLeft','Zurück','square'):''}${fmt(offset+1)}–${fmt(offset+items.length)} von ${fmt(total)}${offset+limit<total?icon('next','ChevronRight','Weiter','square'):''}</div>`:'');
  }
  function profile(p){
  let stats=[['Diamanten',fmt(p.live?p.diamonds:null)],['Dauer',p.live?time(p.minutes):'–'],['Zuschauer',fmt(p.live?p.eyes:null)],['Aufrufe',fmt(p.live?p.views:null)],['Likes',fmt(p.live?p.likes:null)],['Liga',esc(p.league||'–')]];
  show(`<div data-id="${esc(p.id)}">${bar('Creator-Profil')}<div class="bigperson">${avatar(p)}<div><h2>@${esc(p.handle)}</h2><small>${p.market==='FR'?'Frankreich':'Deutschland'} · ${label(p)} ${p.live?'· LIVE':''}</small></div></div>
- ${p.live?`<div id="preview"></div>${api.demo?'<small>Beispielprofil · simulierte LIVE-Daten</small>':(liveURL(p)?`<a href="${esc(liveURL(p))}" target="_blank" rel="noopener noreferrer">LIVE auf TikTok öffnen ${ic('ExternalLink',16)}</a>`:'<small>Kein gültiger TikTok-Link (Handle ungeprüft oder Stand unklar).</small>')+(testURL(p)?btn('room-test','Einbettung testen','restore'):'')}`:''}
+ ${p.live?`<div id="preview"></div>${api.demo?'<small>Beispielprofil · simulierte LIVE-Daten</small>':(liveURL(p)?`<a href="${esc(liveURL(p))}" target="_blank" rel="noopener noreferrer">LIVE auf TikTok öffnen ${ic('ExternalLink',16)}</a>`:'<small>Kein gültiger TikTok-Link (Handle ungeprüft oder Stand unklar).</small>')+(testURL(p)?btn('room-test','LIVE ansehen','restore'):'')}`:''}
  <div class="stats">${stats.map(([txt,val])=>`<div><small>${txt}</small><strong>${val}</strong></div>`).join('')}</div>
  ${p.watch?`<div class="highlight">${ic('Star')}<div><strong>${esc(p.watch)}</strong><small>${p.gift?esc(p.gift.name)+' · '+fmt(p.gift.amount)+' '+esc(p.gift.unit):'Markierter Supporter · Geschenk unbestätigt'}</small></div></div>`:''}
  ${api.demo?'':supportBlock(p,result?.supportState)}
  ${/* ZOE 1.5 (03/09): Profilindex eigener Creator aus creator-detail.js, sonst bisherige Historie */p.detail?creatorDetailPanel(p.detail):`<h3>Letzte Lives</h3><small>${fmt(p.sessions)} Streams an ${fmt(p.days)} Tagen · letzte 30 Tage</small>
  ${(p.history||[]).map(h=>`<div class="history"><span>${esc(h.date)}</span><span>${time(h.minutes)}</span><b>${stone()}${fmt(h.diamonds)}</b></div>`).join('')}`}
  ${!p.own?`<div class="foot">${decisions(p,true)}${/* ZOE 1.4: globales Deaktivieren nur in der Masterliste, eigene Admin-Aktion mit Begründung */view==='master'&&api.global&&p.status==='active'&&!p.hidden?btn('confirm-off',ic('X',16)+'Global deaktivieren …','restore'):''}<small>${p.status==='off'?'Globaler Ausschluss. Nur manuelles Aktivieren hebt ihn auf.':p.status==='taken'?'Von jemand anderem reserviert.':'„Ausblenden“ gilt nur für dich. Alle anderen sehen das Profil weiter. „Zu mir“ reserviert es für dich allein.'}</small></div>`:''}</div>`);
- if(p.live&&api.attachPreview)cleanVideo=api.attachPreview($('#preview'),p);
+ if(p.live)cleanVideo=api.openScoutStream&&!p.own?scoutPlayer($('#preview'),p,true):api.attachPreview?.($('#preview'),p);
  }
  const line=(a,k,title,sub)=>btn(a,`${ic(k,21)}<div><strong>${title}</strong><small>${sub}</small></div>${ic('ChevronRight',18)}`,'line');
  /* ZOE-1.4 D1: Dashboard aus summary.board (lib/zoe-ui/dashboard.ts). Jede Zahl mit Art (Ist/Prognose/Vergleich),
@@ -199,9 +234,15 @@ function mount(el,api,opts={}){
  const at=sec.measuredAt?berlin(sec.measuredAt):'Messzeit unbekannt';
  return `<div class="srcline${sec.stale||!sec.valid?' old':''}">${esc(what)} · Stand ${esc(at)}${sec.stale?' · <b>veraltet, letzter verlässlicher Stand</b>':''}${sec.valid?'':' · '+esc(sec.reason||'')}</div>`;
  }
+ function dayLabel(d,now){
+ const at=Date.parse(d.measuredAt);
+ if(!d.valid||!Number.isFinite(at)||at>now)return 'Messzeit prüfen';
+ const age=Math.floor((now-at)/60000);
+ return age>0?'Stand vor '+age+' Min.':'Stand vor weniger als 1 Min.';
+ }
  function dayBoard(b){
  const d=b.day,M=d.metrics,dia=pick(M,'diamonds'),hr=pick(M,'hour');
- return `<div class="hero"><span>${stone()} Diamanten heute <em class="kind k-ist">Ist</em>${dia&&dia.state==='rounded'?'<em class="kind k-round">gerundet</em>':''}</span><strong>${mval(dia)}</strong><span>Letzte Stunde · ${mval(hr)}${hr&&hr.note?' · '+esc(hr.note):''}</span></div>
+ return `<div class="hero"><span>${stone()} Diamanten heute <em class="kind k-ist">${esc(dayLabel(d,Date.now()))}</em>${dia&&dia.state==='rounded'?'<em class="kind k-round">gerundet</em>':''}</span><strong>${mval(dia)}</strong><span>Stunde bis zur Messung · ${mval(hr)}${hr&&hr.note?' · '+esc(hr.note):''}</span></div>
  ${srcLine(d,'Backstage Tageskarte '+b.market)}
  <div class="tiles">${['diamondsYesterday','active','activeYesterday','newCreators','goLive','validGoLive','validActive','liveNow','total'].map(k=>mtile(pick(M,k))).join('')}</div>`
  }
@@ -261,10 +302,10 @@ function mount(el,api,opts={}){
  lastOk=Date.now();stale=false;bgFailed=false;/* Codex P2 (Abgleich 1.7): vor dem Profil-Neuaufbau */
  if(prior){
    const next=res.items.find(i=>i.id===dialogId);
-   if(!next||['session','live','version','eligible','status','hidden','market','handle','own','backstageRoomId'].some(k=>next[k]!==prior[k])){
+   if(!next||['session','live','version','eligible','status','hidden','market','handle','own','videoKey','backstageRoomId'].some(k=>next[k]!==prior[k])){
      close();toast('LIVE oder Verfügbarkeit geändert. Bitte Profil neu öffnen.')
    }else if(dialog.className==='room-test-dialog'){
-     if(!testURL(next))close();
+     if(!testURL(next)||next.backstageRoomId!==prior.backstageRoomId)close();
    }else if(dialog.querySelector('.bigperson')&&!api.demo){
      const y=dialog.scrollTop;profile(next);dialog.scrollTop=y
    }

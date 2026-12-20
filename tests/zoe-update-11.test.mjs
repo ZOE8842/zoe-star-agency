@@ -132,7 +132,7 @@ test('Keine doppelte Leiste: auf ZOE-Seiten nur natives Ersatzmenue, das nach de
   assert.match(read('components/zoe-ui/ZoeSwitch.module.css'), /:global\(html\[data-zoe-ui="ready"\]\) \.bar \{\s*display: none;/)
   for (const f of ['components/zoe-ui/ZoeOverlay.tsx', 'components/scout/ZoeOverlay.tsx']) {
     assert.match(read(f), /document\.documentElement\.dataset\.zoeUi = "ready"/, f)
-    assert.match(read(f), f.includes('scout/') ? /\?v=17-live"/ : /\?v=18-stand"/, f)   // P0 RK-0535: zoe.js neu
+    assert.match(read(f), f.includes('scout/') ? /\?v=17-live"/ : /\?v=20-p0-1133"/, f)   // P0-1133: zoe.js neu
   }
   // Rueckwege in den ZOE-Oberflaechen
   assert.match(read('components/zoe-ui/ZoeAdmin.tsx'), /href: ZOE_CLASSIC_ADMIN/)
@@ -162,7 +162,8 @@ test('Heute startet auf Tag, fehlende Werte als "–", "Stand fehlt" getrennt vo
   const ui = read('vendor/zoe-ui/src/ui.js')
   assert.match(ui, /function go\(v,watch=false\)\{[\s\S]*?month=false;[\s\S]*?order='diamonds'/)
   // Integration 1.4: Unterscheidung jetzt in ownStatus() aus Paket 1.3
-  assert.ok(ui.includes("if(stale||count==null)return 'LIVE-Stand unklar'"))
+  // 1.9.3/P0-1133: strenger, auch Hintergrundfehler und teamOK=false gelten als unklar
+  assert.ok(ui.includes("if(stale||bgFailed||result.teamOK===false||count==null)return 'LIVE-Stand unklar'"))
   assert.ok(ui.includes("if(count===0)return 'Gerade niemand live'"))
   assert.equal(read('app/portal/admin/zoe/heute/page.tsx').includes('start="today"') || read('app/portal/admin/zoe/heute/page.tsx').includes("start=\"today\""), true)
 })

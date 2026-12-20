@@ -23,6 +23,9 @@ export type ZoeAdapter = {
   subscribe?(invalidate: () => void): () => void;
   // ZOE-Patch P6: ab diesem Alter des letzten erfolgreichen Abrufs "Stand veraltet", LIVE "unklar"
   staleAfterMs?: number;
+  // Server-authorized playback only. Never send a TikTok session or source URL to the client.
+  openScoutStream?(request: {market: ZoeMarket; creator: string; room: string; signal: AbortSignal}):
+    Promise<{stream: MediaStream; release: () => void} | null>;
   attachPreview?: Player;
   attachTile?: Player;
   readSlots?(id: string): Promise<string[]>;
@@ -68,8 +71,8 @@ export function ZoeOverlay({
     const ui = ownUI;
     // ohne eigenes Bundle lieber Fehlertext als die falsche Oberflaeche
     if (!ui) return setStatus("error");
-    // ZOE 1.7: Einbettungstest nur in der Vercel-Vorschau (roomTest)
-    const instance = ui.mount(element.current, adapter, { start, market, links, onMarket, roomTest: process.env.NEXT_PUBLIC_VERCEL_ENV === "preview" });
+    // Only the existing ZOE admin route has the Backstage frame policy.
+    const instance = ui.mount(element.current, adapter, { start, market, links, onMarket, roomTest: /^\/portal\/admin\/zoe(?:\/|$)/.test(window.location.pathname) && (process.env.NEXT_PUBLIC_VERCEL_ENV === "preview" || window.location.origin === "https://www.zoe-star.de") });
     // ZOE 1.5: eigenes Menue steht -> natives Ersatzmenue (ZoeSwitch) ausblenden
     document.documentElement.dataset.zoeUi = "ready";
     return () => {
@@ -81,7 +84,7 @@ export function ZoeOverlay({
   return (
     <>
       <Script
-        src="/zoe-ui/zoe.js?v=18-stand"
+        src="/zoe-ui/zoe.js?v=20-p0-1133"
         strategy="afterInteractive"
         onLoad={() => {
           ownUI = (window as Window & { ZoeUI?: UI }).ZoeUI;

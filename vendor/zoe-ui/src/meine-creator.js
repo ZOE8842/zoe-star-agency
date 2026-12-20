@@ -3,7 +3,7 @@
    - Alle laufenden eigenen LIVEs je Markt, Reihenfolge vom Server (Diamanten je LIVE absteigend).
    - Fehlender Wert = "–" mit Grund (p.notes), nie eine stille 0.
    - Listenzustand sichtbar: unvollstaendig deutlich, 0 nur bei bestaetigt leerer Liste.
-   - Backstage-LIVE-Analyse: ueber das Profil ("Einbettung testen", ZOE 1.7, nur Vorschau). */
+   - Backstage-LIVE-Analyse: direkt in der autorisierten Teamliste und im Profil. */
 
 // Kopfzeile ueber der Liste: Zustand der eigenen LIVE-Liste
 function ownBanner(list){
@@ -19,14 +19,9 @@ function ownCell(label,value,note){
  return `<div class="owncell"><small>${esc(label)}</small><strong>${value}</strong>${note?`<span class="ownnote">${esc(note)}</span>`:''}</div>`;
 }
 
-function ownRow(p){
+function ownRow(p,room,url){
  const n=p.notes||{};
  return `<div class="ownrow" data-id="${esc(p.id)}"><button class="person" data-a="profile"><span class="avatar"><span class="portrait placeholder">${esc(String(p.handle).slice(0,2).toUpperCase())}</span></span><div><strong>@${esc(p.handle)}</strong><small>${p.live?'<i class="red"></i>LIVE':p.live===null?'LIVE unklar':'nicht LIVE'}</small></div></button>
  <div class="owncells">${ownCell('Diamanten',stone()+fmt(p.diamonds),n.diamonds)}${ownCell('Dauer',time(p.minutes),n.minutes)}${ownCell('Zuschauer',fmt(p.eyes),n.eyes)}${ownCell('Aufrufe',fmt(p.views),n.views)}</div>
- ${p.backstageRoomId?'':'<small class="ownnote">Raum-ID fehlt, keine Backstage-Analyse</small>'}</div>`;
-}
-
-function ownTable(res){
- const live=res.items.filter(p=>p.live!==false);
- return ownBanner(res.ownList)+(live.length?`<div class="ownrows">${live.map(ownRow).join('')}</div>`:'');
+ <div class="room-actions">${room?btn('room-test','LIVE ansehen','ownbs'):url?'<small class="ownnote">Kein Bild in ZOE verfügbar</small>':''}${url?liveLink(url,p.handle):'<small class="ownnote">LIVE-Link fehlt</small>'}</div></div>`;
 }
