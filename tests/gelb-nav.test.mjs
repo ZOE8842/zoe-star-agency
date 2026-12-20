@@ -45,10 +45,13 @@ test('Standardseite: nur freigegebener Admin landet in Heute, klassisch bleibt e
 
 test('Leiste nur im Admin-Layout und erst nach der Freigabepruefung', () => {
   const src = read('app/portal/admin/layout.tsx')
-  const guard = src.indexOf('hasLiveAccess(supabase)')
+  // ZOE 1.5 (Tempo): Pruefung einmal je Anfrage ueber liveAccessForRequest (React cache), fail-closed dort
+  const guard = src.indexOf('const show = await liveAccessForRequest()')
   const bar = src.indexOf('{show && <ZoeSwitch />}')
   assert.ok(guard > 0 && bar > guard)
-  assert.match(src, /catch \{[\s\S]*show = false/)
+  const acc = read('lib/live/access-cache.ts')
+  assert.match(acc, /if \(!data\.user\) return false;[\s\S]*hasLiveAccess\(supabase\)/)
+  assert.match(acc, /catch \{[\s\S]*return false;/)
   for (const p of ['app/portal/admin/zoe/ZoeAdminPage.tsx', 'app/portal/admin/scout/page.tsx'])
     assert.ok(!read(p).includes('<ZoeSwitch'), p)
 })

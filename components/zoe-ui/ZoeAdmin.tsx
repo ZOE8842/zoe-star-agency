@@ -17,7 +17,7 @@
 
 import { useMemo } from "react";
 import { zoeAdminGlobal, zoeDecide, zoeQuery } from "@/app/portal/admin/zoe/actions";
-import { cleanSlots, planWeek, slotKey, type ZoeMarket, type ZoeView } from "@/lib/zoe-ui/model";
+import { cleanSlots, planWeek, slotKey, type ZoeMarket, type ZoeRequest, type ZoeResponse, type ZoeView } from "@/lib/zoe-ui/model";
 import { regionCookie, rememberRegion } from "@/lib/zoe-ui/brand";
 import { ZOE_CLASSIC_ADMIN } from "@/lib/zoe-ui/entry";
 import { ZoeOverlay, type ZoeAdapter, type ZoeLink } from "./ZoeOverlay";
@@ -45,13 +45,27 @@ function fail(message: string): Error {
   return Object.assign(new Error(message), { zoe: message });
 }
 
-export function ZoeAdmin({ start, market }: { start: ZoeView; market: ZoeMarket }) {
+// ZOE 1.5 (Tempo): erste Antwort kommt schon mit der Seite (Serverausgabe),
+// damit die erste Kennzahl ohne weitere Server-Aktion erscheint.
+export type ZoeInitial = { req: ZoeRequest; data: ZoeResponse } | null;
+const INITIAL_MAX_AGE_MS = 15_000;
+const sameRequest = (a: ZoeRequest, b: Partial<ZoeRequest>) =>
+  a.view === b.view && a.market === b.market && a.search === (b.search ?? "") && a.order === b.order &&
+  a.only === (b.only ?? false) && (a.support ?? "all") === (b.support ?? "all") && a.offset === b.offset && a.limit === b.limit;
+
+export function ZoeAdmin({ start, market, initial = null }: { start: ZoeView; market: ZoeMarket; initial?: ZoeInitial }) {
   const adapter = useMemo<ZoeAdapter>(() => {
     let currentMarket: ZoeMarket = market;
+    // nur einmal, nur fuer genau dieselbe Startabfrage, nur kurz nach dem Laden
+    let pending = initial;
+    const born = Date.now();
     return {
       staleAfterMs: STALE_AFTER_MS,
       async query(input) {
         currentMarket = input.market;
+        const pre = pending;
+        pending = null;
+        if (pre && Date.now() - born < INITIAL_MAX_AGE_MS && sameRequest(pre.req, input)) return pre.data;
         const res = await zoeQuery(input);
         if (!res.ok) throw fail(res.message);
         return res.data;
@@ -91,7 +105,7 @@ export function ZoeAdmin({ start, market }: { start: ZoeView; market: ZoeMarket 
         window.localStorage.setItem(slotKey(planWeek(Date.now()), id), JSON.stringify(cleanSlots(slots)));
       },
     };
-  }, [market]);
+  }, [market, initial]);
 
   return <ZoeOverlay adapter={adapter} start={start} market={market} links={LINKS} onMarket={rememberMarket} />;
 }

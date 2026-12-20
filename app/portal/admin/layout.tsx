@@ -6,20 +6,13 @@
 // pruefen die Seiten selbst (requireAdmin bzw. eigene Rollenpruefung).
 
 import type { ReactNode } from "react";
-import { createClient } from "@/lib/supabase/server";
-import { hasLiveAccess } from "@/lib/live/data";
+import { liveAccessForRequest } from "@/lib/live/access-cache";
 import { ZoeSwitch } from "@/components/zoe-ui/ZoeSwitch";
 
 export default async function AdminLayout({ children }: { children: ReactNode }) {
-  let show = false;
-  try {
-    const supabase = await createClient();
-    const { data } = await supabase.auth.getUser();
-    show = !!data.user && (await hasLiveAccess(supabase));
-  } catch {
-    // Fehler beim Pruefen: keine Leiste (fail-closed), Seite selbst entscheidet
-    show = false;
-  }
+  // ZOE 1.5 (Tempo): gleiche Pruefung wie die Seite, einmal je Anfrage (React cache),
+  // fail-closed bei Fehlern
+  const show = await liveAccessForRequest();
   return (
     <>
       {show && <ZoeSwitch />}

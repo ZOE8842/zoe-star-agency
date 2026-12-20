@@ -42,3 +42,16 @@ test('Tempo: Freigabe und Datenabruf parallel, Ergebnis ohne Freigabe verworfen'
   assert.match(a, /if \(!allowed\) return \{ ok: false, message: NO_ACCESS \};/)
   assert.match(read('lib/zoe-ui/server.ts'), /\.select\("scraped_at,chart,chart_month"\)/)
 })
+
+test('Tempo 2: erste Daten mit der Seite, nur nach Rolle und Freigabe, einmal verwendet', () => {
+  const page = read('app/portal/admin/zoe/ZoeAdminPage.tsx')
+  assert.match(page, /const \[, allowed, first\] = await Promise\.all\(\[\n\s*requireAdmin\(\),\n\s*liveAccessForRequest\(\),\n\s*zoeQueryData\(/)
+  assert.ok(page.indexOf('if (!allowed)') < page.indexOf('initial={initial}'))
+  const adm = read('components/zoe-ui/ZoeAdmin.tsx')
+  assert.match(adm, /const pre = pending;\n\s*pending = null;/)
+  assert.match(adm, /Date\.now\(\) - born < INITIAL_MAX_AGE_MS && sameRequest\(pre\.req, input\)/)
+})
+
+test('Klassischer Admin: geschlossenes Mobil-Menue erzeugt keine Ueberbreite', () => {
+  assert.match(read('components/MobileNavDrawer.tsx'), /<div className="fixed inset-0 z-\[9999\] overflow-hidden pointer-events-none">/)
+})
