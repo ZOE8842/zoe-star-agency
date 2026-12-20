@@ -172,13 +172,14 @@ export function MobileNavDrawer({
           Nav-Links geschluckt (Regression aus cedcccf). */}
       {/* ZOE 1.5: geschlossenes Panel liegt rechts ausserhalb des Bildschirms. Der Rahmen
           schneidet es ab, damit die Seite bei 320 px nicht waagerecht scrollt. Feste Hoehe/Breite
-          statt inset-0: der Header mit backdrop-blur ist Bezugsrahmen fuer fixed (Codex P2). */}
+          statt inset-0: der Header mit backdrop-blur ist Bezugsrahmen fuer fixed (Codex P2).
+          Das Panel scrollt selbst (overflow-y-auto), damit alle Eintraege per Wischen erreichbar sind. */}
       <div className="fixed top-0 left-0 z-[9999] h-[100dvh] w-screen overflow-hidden pointer-events-none">
       <aside
         id="zoe-mobile-drawer"
         role="dialog" aria-modal="true" aria-label="Hauptmenue"
         aria-hidden={!open}
-        className={`absolute top-0 right-0 h-[100dvh] pointer-events-auto ${
+        className={`absolute top-0 right-0 h-[100dvh] pointer-events-auto overflow-y-auto overscroll-contain pb-24 ${
           dragX > 0 ? "" : "transition-transform duration-300 ease-out"
         } ${open ? "translate-x-0" : "translate-x-full"}`}
         style={{
