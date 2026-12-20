@@ -1,4 +1,4 @@
-"""
+r"""
 Push-Dienst Haupt-PC · Wochenempfänger an die Web-App (Aura, 20.12.2026).
 
 Liest den Datenstand aus push_woche_entwurf.py (Planung_Snapshot_*.json: Gruppenabgleich + bestätigte

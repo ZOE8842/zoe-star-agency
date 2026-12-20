@@ -1,4 +1,4 @@
-"""
+r"""
 Gruppenstand aus Backstage · Wochenempfänger OHNE Z Fold (Aura, 20.12.2026).
 
 Quelle: Backstage DE "Creator*innen verwalten" (vorhandener Export von creator81_liste.py,
