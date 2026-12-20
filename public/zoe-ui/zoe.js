@@ -708,7 +708,8 @@ function ownCell(label,value,note){
 function ownRow(p,room,url){
  const n=p.notes||{};
  return `<div class="ownrow" data-id="${esc(p.id)}"><button class="person" data-a="profile"><span class="avatar"><span class="portrait placeholder">${esc(String(p.handle).slice(0,2).toUpperCase())}</span></span><div><strong>@${esc(p.handle)}</strong><small>${p.live?'<i class="red"></i>LIVE':p.live===null?'LIVE unklar':'nicht LIVE'}</small></div></button>
- <div class="owncells">${ownCell('Diamanten',stone()+fmt(p.diamonds),n.diamonds)}${ownCell('Dauer',time(p.minutes),n.minutes)}${ownCell('Zuschauer',fmt(p.eyes),n.eyes)}${ownCell('Aufrufe',fmt(p.views),n.views)}</div></div>`; /* Update 3 (Nesip 20.12.): eigene LIVEs werden nicht angesehen, keine Raum-/LIVE-Aktion */
+ <div class="owncells">${ownCell('Diamanten',stone()+fmt(p.diamonds),n.diamonds)}${ownCell('Dauer',time(p.minutes),n.minutes)}${ownCell('Zuschauer',fmt(p.eyes),n.eyes)}${ownCell('Aufrufe',fmt(p.views),n.views)}</div>
+ ${url?`<div class="room-actions">${liveLink(url,p.handle)}</div>`:''}</div>`; /* Update 3 (Nesip 20.12.): keine Wiedergabe eigener LIVEs in ZOE, nur externer TikTok-Link */
 }
 
 })();

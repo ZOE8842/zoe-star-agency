@@ -37,7 +37,9 @@ test("buildBoard nutzt die Auswahlregel, Team-Handles kommen auch aus live_team_
   assert.match(data, /team: teamState,/);
   const sync = readFileSync("lib/sync/live-rooms.ts", "utf8");
   assert.match(sync, /from\("live_team_backstage"\)\.select\("live_now"\)/);
-  assert.match(sync, /profiles\.error \|\| pool\.error \|\| teamLive\.error/);
+  assert.match(sync, /profiles\.error \|\| pool\.error \|\| teamLive\.error \|\| roster\.error/);
+  // Update 3: Creator-Bestand (creator_backstage_meta) erkennt eigene Creator auch ohne 10-Min.-Leser
+  assert.match(sync, /from\("creator_backstage_meta"\)\.select\("tiktok_handle_normalized"\)\.in\("tiktok_handle_normalized", handles\)/);
 });
 
 test("Jetzt-LIVE-Liste ist nach 15 Min. veraltet, die Uebersicht erst nach 75 Min.", () => {
@@ -47,20 +49,19 @@ test("Jetzt-LIVE-Liste ist nach 15 Min. veraltet, die Uebersicht erst nach 75 Mi
   assert.equal(L.teamFreshness(now - 76 * 60000, now), "stale");
 });
 
-// Update 3 (Nesip 20.12.): 10-Min.-Lauf aus, Quelle stuendlicher Overview -> Grenze 75 Min.
-test("ZOE-Ansicht: LIVE-Liste aelter als 75 Min. ist nicht 'gerade live' und keine Zahl", () => {
+test("ZOE-Ansicht: LIVE-Liste aelter als 15 Min. ist nicht 'gerade live' und keine Zahl", () => {
   const s = readFileSync("lib/zoe-ui/server.ts", "utf8");
-  assert.match(s, /const LIVE_LIST_STALE_MIN = 75;/);
+  assert.match(s, /const LIVE_LIST_STALE_MIN = 15;/);
   assert.match(s, /listed: !liveFresh\.stale/);
   assert.match(s, /liveCount: fresh\.stale \|\| liveFresh\.stale \|\|/);
 });
 
 // Update 3 (Entscheidung Nesip 20.12.2026): keine LIVE-Ansicht eigener Creator mehr
-test("Eigene LIVE-Räume: kein Frame, kein roomTest, CSP frame-src überall 'none', Knopf ohne Auftrag für Jetzt LIVE", () => {
+test("Eigene LIVE-Räume: kein Frame, kein roomTest, CSP frame-src überall 'none', Knopf jetzt_live bleibt", () => {
   const cfg = readFileSync("next.config.mjs", "utf8");
   assert.doesNotMatch(cfg, /csp\("https:\/\/live-backstage|BACKSTAGE_FRAME/);
   assert.match(cfg, /value: csp\("'none'"\)/);
   assert.match(readFileSync("components/zoe-ui/ZoeOverlay.tsx", "utf8"), /roomTest: false/);
   const btn = readFileSync("components/zoe-ui/RefreshButton.tsx", "utf8");
-  assert.match(btn, /if \(bereich !== "events"\) \{\s*setView\(\{ kind: "reloaded", market \}\);\s*return;/);
+  assert.doesNotMatch(btn, /kind: "reloaded"/); // Korrektur 13:05: Auftrag auch fuer jetzt_live
 });

@@ -11,7 +11,7 @@ import { readPages } from "../live/paged";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { buildBoard, isMissingRelation, loadLiveData, selectInput, type BoardView, type LiveData } from "@/lib/live/data";
 import { BOARD_ROOM_TTL_MS, CHECK_TTL_MS, MARKETS, select } from "@/lib/live/selection";
-import { normalizeLiveHandle, sourceLabel, sourceState, tiktokLiveUrl, TEAM_LIVE_STALE_MS, TEAM_STALE_MS } from "@/lib/live/view";
+import { normalizeLiveHandle, sourceLabel, sourceState, tiktokLiveUrl, TEAM_LIVE_STALE_MS } from "@/lib/live/view";
 import { prepareCreatorDetails, type OfficialCreator } from "./creator-detail";
 import { readMonthlyMetrics } from "@/lib/planung/snapshot";
 import { roomAttribution, attributeEvents, markingsFor, supportFor, tileHint, type ZoeSupport } from "@/lib/supporter/events";
@@ -52,9 +52,7 @@ import { buildDashboard, type DashBoard } from "./dashboard";
 const TZ = "Europe/Berlin";
 const OWN_HISTORY_DAYS = 7;
 // Hotfix start-1: LIVE-Liste gilt nach 15 Min. als veraltet (10-min-Takt + 5 Min. Puffer)
-// Update 3 (Nesip 20.12.): der 10-Min.-Lauf ist aus, Quelle ist der stündliche Overview.
-// Grenze wie TEAM_STALE_MS (75 Min. = Takt + Puffer), Anzeige immer mit "Stand HH:MM".
-const LIVE_LIST_STALE_MIN = 75;
+const LIVE_LIST_STALE_MIN = 15;
 
 export type QueryOutcome = { ok: true; data: ZoeResponse } | { ok: false; message: string };
 
@@ -355,7 +353,7 @@ function guardOverview(base: OwnInfo, selectedTeam: OwnInfo, snaps: SnapState, n
   const liveStamp = selectedTeam.teamAt ?? (snaps.kind === "ok" && snaps.rows[0]
     ? Date.parse(snaps.rows[0].scraped_at) : NaN);
   const oldOverview = selectedTeam === base && !base.stale &&
-    (!Number.isFinite(liveStamp) || liveStamp > now || now - liveStamp > TEAM_STALE_MS);
+    (!Number.isFinite(liveStamp) || liveStamp > now || now - liveStamp > TEAM_LIVE_STALE_MS);
   return oldOverview ? {
     ...base, stale: true, liveCount: null,
     text: base.text + " LIVE-Stand abgelaufen. Die Tageswerte bleiben sichtbar.",

@@ -144,9 +144,10 @@ test("Anzeige: Banner unvollstaendig, '–' mit Grund, keine LIVE-Aktion bei eig
   const html = UI.ownTable(res);
   assert.match(html, /ownlist warn/);
   assert.match(html, /Unvollständig · 2 von 3/);
-  // Update 3 (Entscheidung Nesip 20.12.): eigene LIVEs werden nicht angesehen oder kontrolliert.
-  // Weder Rahmen noch "LIVE ansehen" noch LIVE-Link in der Liste eigener Creator.
-  assert.doesNotMatch(html, /bs-open|iframe|room-test|zoe-live-link|LIVE ansehen/);
+  // Update 3 (Nesip 20.12., Korrektur 13:05): keine Wiedergabe eigener LIVEs in ZOE (kein Rahmen,
+  // kein "LIVE ansehen"), der externe TikTok-Link bleibt.
+  assert.doesNotMatch(html, /bs-open|iframe|room-test|LIVE ansehen|Kein Bild in ZOE/);
+  assert.equal((html.match(/zoe-live-link/g) || []).length, 2);
   assert.match(html, /<strong>–<\/strong><span class="ownnote">kein Raum im Feed/);
   assert.match(UI.ownBanner(M.ownListState(0, 0, false, "")), /Niemand LIVE · 0 von 0/);
   assert.match(UI.ownBanner(M.ownListState(0, null, true, "Backstage veraltet")), /Stand unklar · 0 geladen, Gesamtzahl unbekannt/);

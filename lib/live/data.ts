@@ -642,10 +642,10 @@ export function buildBoard(data: LiveData, now: number): BoardView {
     // Hotfix 20.12.2026: Die Teamliste schreibt jetzt der Jetzt-LIVE-Leser (Dienst
     // "backstage_team_live"). Nur wenn er noch nie gemeldet hat, gilt wie bisher der
     // Zustand des Uebersichts-Pushs ("backstage_overview").
-    // Update 3: der 10-Min.-Leser ist aus. Nur ein frischer Stand ("ok") zählt, sonst der Overview.
     const teamLiveState = sourceState(data.health, "backstage_team_live", m, now, TEAM_LIVE_STALE_MS);
-    const overviewState = sourceState(data.health, "backstage_overview", m, now, TEAM_STALE_MS);
-    const teamState = teamLiveState === "ok" || overviewState === "not_connected" ? teamLiveState : overviewState;
+    const teamState = teamLiveState !== "not_connected"
+      ? teamLiveState
+      : sourceState(data.health, "backstage_overview", m, now, TEAM_STALE_MS);
     markets[m] = {
       ...feedStatus(data, m, now, res),
       scoutEmpty,

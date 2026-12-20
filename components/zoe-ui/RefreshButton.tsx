@@ -38,7 +38,6 @@ type View =
   | { kind: "busy"; market: string }
   | { kind: "done"; at: string | null; market: string }
   | { kind: "local"; market: string } // nur Datenbank neu geladen, Auftrag nicht moeglich
-  | { kind: "reloaded"; market: string } // Update 3: bewusst nur neu geladen (kein Auftrag fuer diesen Bereich)
   | { kind: "fail"; why: string; market: string };
 
 function hhmm(iso: string | null | undefined): string | null {
@@ -92,11 +91,6 @@ export function RefreshButton() {
     try {
       window.localStorage.setItem(LAST_KEY + "." + market + "." + bereich, String(Date.now()));
     } catch {}
-    // Update 3 (Nesip 20.12.): für Jetzt LIVE/eigene Creator kein Auftrag mehr, nur Daten neu laden
-    if (bereich !== "events") {
-      setView({ kind: "reloaded", market });
-      return;
-    }
     let id: string | null = null;
     try {
       const r = await fetch("/api/live/refresh", {
@@ -203,9 +197,7 @@ export function RefreshButton() {
         ? hhmm(view.at)
           ? `Haupt-PC quittiert · ${hhmm(view.at)} Uhr`
           : "Haupt-PC quittiert · Messzeit fehlt"
-        : view.kind === "reloaded"
-          ? "Daten neu geladen · gespeicherter Stand"
-          : view.kind === "local"
+        : view.kind === "local"
           ? "Nur gespeicherte Daten · Haupt-PC nicht verbunden"
           : view.kind === "fail"
             ? `Aktualisierung fehlgeschlagen (${view.why})`
