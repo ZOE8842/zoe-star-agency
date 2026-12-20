@@ -39,7 +39,7 @@ test('Falscher Markt, unvollständige, doppelte, ältere und zukünftige Stände
  const same=Date.parse(snapshot.rows[0].scraped_at)
  assert.equal(teamNow(base,snapshot,[{...list,scrapedAt:same,liveCount:82}],'DE',now),base)
  // Integration 1.4: abgelaufener, aber neuerer Team-Stand holt keine beendeten Lives zurueck
- const expired=teamNow(base,{kind:'empty'},[{...list,scrapedAt:now-15*60000}],'DE',now) // Update 2: Gueltigkeit 15 Min. (10-Min.-Takt + Puffer)
+ const expired=teamNow(base,{kind:'empty'},[{...list,scrapedAt:now-15*60000-1}],'DE',now) // Update 2: Gueltigkeit 15 Min. (wie teamFreshness: erst ueber 15 Min. abgelaufen)
  assert.equal(expired.liveCount,null)
  assert.equal(expired.stale,true)
  assert.ok(expired.own.every(p=>!p.listed))

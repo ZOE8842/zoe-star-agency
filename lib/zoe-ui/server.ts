@@ -348,7 +348,7 @@ function guardOverview(base: OwnInfo, selectedTeam: OwnInfo, snaps: SnapState, n
   const liveStamp = selectedTeam.teamAt ?? (snaps.kind === "ok" && snaps.rows[0]
     ? Date.parse(snaps.rows[0].scraped_at) : NaN);
   const oldOverview = selectedTeam === base && !base.stale &&
-    (!Number.isFinite(liveStamp) || liveStamp > now || now - liveStamp >= TEAM_LIVE_STALE_MS);
+    (!Number.isFinite(liveStamp) || liveStamp > now || now - liveStamp > TEAM_LIVE_STALE_MS);
   return oldOverview ? {
     ...base, stale: true, liveCount: null,
     text: base.text + " LIVE-Stand abgelaufen. Die Tageswerte bleiben sichtbar.",
@@ -374,7 +374,7 @@ function teamNow(info: OwnInfo, snapshots: SnapState, team: LiveData["teamBackst
   // Hotfix start-1: Gueltigkeit an den 10-Min.-Takt des Jetzt-LIVE-Lesers gekoppelt
   // (15 Min. = Takt + Puffer). Mit BOARD_ROOM_TTL_MS (6 Min.) fiel die Teamliste
   // in jedem Zyklus rund 4 Min. aus.
-  if (now - at >= TEAM_LIVE_STALE_MS) return unclear("abgelaufen");
+  if (now - at > TEAM_LIVE_STALE_MS) return unclear("abgelaufen"); // gleiche Grenze wie teamFreshness
   if (at === stamp && overview && overview.live_status !== "unknown" &&
       (overview.live_status === "confirmed_empty" || overview.live_list_complete === true ||
        (overview.live_count != null && overview.live_count !== latest.liveCount))) {

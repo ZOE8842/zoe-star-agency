@@ -8,7 +8,7 @@ const now=Date.now()
 const snap=age=>({kind:'ok',rows:[{scraped_at:new Date(now-age).toISOString()}]})
 for(const liveCount of [0,3])test('Old overview count '+liveCount+' is unknown, daily metrics retained',()=>{
  const info={liveCount,stale:false,text:'DE',summary:{today:45}}
- for(const age of [-1000,15*60000,54*60000,58*60000]){
+ for(const age of [-1000,15*60000+1,54*60000,58*60000]){
    const checked=guard(info,info,snap(age),now)
    assert.equal(checked.liveCount,null)
    assert.equal(checked.stale,true)
