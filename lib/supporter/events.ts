@@ -51,6 +51,9 @@ export interface SupportRoom {
   creatorId: string | null; // sec_uid oder null (Identitaet offen)
   handle: string;
   start: number | null; // ms, null = unbekannt
+  // Abgleich 1.7 (03/04/12): Host im Bestand? "master" = Masterliste, "team" = eigener
+  // Creator, null = unbekannter Host (nur Hinweis, nie ins freie Raster aus diesem Grund)
+  known?: "master" | "team" | null;
 }
 
 export interface SupportGift {
@@ -62,6 +65,7 @@ export interface SupportGift {
   supporter: string; // Anzeige ohne Klarnamen
   recipientId: string; // sec_uid des Hosts
   recipientHandle: string;
+  recipientKnown: "master" | "team" | null; // null = unbekannter Host
   giftName: string | null; // null = Name nicht uebermittelt
   count: number;
   // Katalogwert in Diamanten, nur bei live empfangenen Ereignissen, sonst null
@@ -272,6 +276,7 @@ export function attributeEvents(rows: SupportEventRow[], rooms: SupportRoom[], n
       supporter: supporterLabel(e.supporter_ref),
       recipientId: room.creatorId as string,
       recipientHandle: room.handle,
+      recipientKnown: room.known ?? null,
       giftName: typeof e.gift_name === "string" && e.gift_name.trim() ? e.gift_name.trim().slice(0, 64) : null,
       count: e.gift_count,
       catalogDiamonds:
@@ -289,6 +294,7 @@ export function attributeEvents(rows: SupportEventRow[], rooms: SupportRoom[], n
 
 export interface ZoeSupportGift {
   eventId: string;
+  room: string; // Raum-ID (Text)
   at: string; // ISO
   supporter: string;
   recipient: string; // @handle des Empfaengers (Host)
@@ -344,6 +350,7 @@ export function supportFor(
       eventId: g.eventId,
       at: new Date(g.at).toISOString(),
       supporter: g.supporter,
+      room: g.room,
       recipient: "@" + g.recipientHandle,
       gift: g.giftName,
       count: g.count,
@@ -384,20 +391,30 @@ export function tileHint(s: ZoeSupport | null | undefined): string | null {
 
 // ── Markierungen fuer den Filterdialog ──────────────────────────────────────
 
+export interface ZoeMarkingRecipient {
+  handle: string; // @handle des Empfaengers (Host)
+  known: "master" | "team" | null; // null = unbekannter Host: nur Hinweis
+  gifts: number;
+  lastAt: string;
+}
+
 export interface ZoeMarking {
   supporter: string;
   creatorsWithGift: number; // verschiedene Hosts mit zugeordnetem Geschenk
   gifts: number;
   visits: number; // Anwesenheiten, getrennt
   lastAt: string | null;
+  // Abgleich 1.7: Empfaengerhistorie (Supporter -> Empfaenger), neueste zuerst, hoechstens 20
+  recipients: ZoeMarkingRecipient[];
 }
 
 export function markingsFor(att: Attribution, market: SupportMarket): ZoeMarking[] {
-  const by = new Map<string, { label: string; hosts: Set<string>; gifts: number; visits: number; last: number }>();
+  type Rec = { handle: string; known: "master" | "team" | null; gifts: number; last: number };
+  const by = new Map<string, { label: string; hosts: Set<string>; gifts: number; visits: number; last: number; rec: Map<string, Rec> }>();
   const get = (ref: string, label: string) => {
     let m = by.get(ref);
     if (!m) {
-      m = { label, hosts: new Set(), gifts: 0, visits: 0, last: -Infinity };
+      m = { label, hosts: new Set(), gifts: 0, visits: 0, last: -Infinity, rec: new Map() };
       by.set(ref, m);
     }
     return m;
@@ -408,6 +425,10 @@ export function markingsFor(att: Attribution, market: SupportMarket): ZoeMarking
     m.hosts.add(g.recipientId);
     m.gifts++;
     m.last = Math.max(m.last, g.at);
+    const r = m.rec.get(g.recipientId) ?? { handle: "@" + g.recipientHandle, known: g.recipientKnown, gifts: 0, last: -Infinity };
+    r.gifts++;
+    r.last = Math.max(r.last, g.at);
+    m.rec.set(g.recipientId, r);
   }
   for (const v of att.visits) {
     if (v.market !== market) continue;
@@ -423,6 +444,10 @@ export function markingsFor(att: Attribution, market: SupportMarket): ZoeMarking
       gifts: m.gifts,
       visits: m.visits,
       lastAt: Number.isFinite(m.last) ? new Date(m.last).toISOString() : null,
+      recipients: [...m.rec.values()]
+        .sort((a, b) => b.last - a.last || (a.handle < b.handle ? -1 : 1))
+        .slice(0, 20)
+        .map((r) => ({ handle: r.handle, known: r.known, gifts: r.gifts, lastAt: new Date(r.last).toISOString() })),
     }))
     .sort((a, b) => b.gifts - a.gifts || b.visits - a.visits || (a.ref < b.ref ? -1 : 1))
     .map(({ ref: _ref, ...rest }) => rest);

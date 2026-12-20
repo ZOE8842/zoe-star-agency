@@ -224,3 +224,75 @@ test("Filterdialog: drei Filter, Markierungen, Hinweis auf fehlende Vollstaendig
   assert.match(html, /keine Vollständigkeit für fremde Räume/);
   assert.match(UI.supportSheet({ markings: [], supportState: "ok" }, "all"), /Watchlist leer/);
 });
+
+// ── Abgleich 1.7 (AN_CLAUDE_ZOE_ABGLEICH_00_BIS_21, 03/04/12) ─────────────
+const UNKNOWN = "MS4wLjABAAAA_unbekannterHost_000000009";
+const roomsKnown = [
+  { market: "DE", room: "7001", creatorId: HOST_A, handle: "test_host_a", start: now - 120 * 60_000, known: "master" },
+  { market: "DE", room: "7009", creatorId: UNKNOWN, handle: "fremd_host", start: now - 30 * 60_000, known: null },
+];
+
+test("1.7: Supporter auch ausserhalb der Masterliste, unbekannter Host nur als Hinweis", () => {
+  const rows2 = [ev("70"), ev("71", { room_id: "7009", event_id: "g:7009:71:m_s1", occurred_at: iso(2), gift_name: "Lion", gift_count: 1, diamonds: 29999 })];
+  const att = S.attributeEvents(rows2, roomsKnown, now);
+  // Zuordnung haengt nicht an der Masterliste: Raum berechtigt erfasst, Host mit stabiler ID
+  const g = att.gifts.find((x) => x.room === "7009");
+  assert.equal(g.recipientId, UNKNOWN);
+  assert.equal(g.recipientKnown, null);
+  const m = S.markingsFor(att, "DE")[0];
+  assert.deepEqual(m.recipients.map((r) => [r.handle, r.known, r.gifts]), [["@fremd_host", null, 1], ["@test_host_a", "master", 1]]);
+  const html = UI.supportSheet({ markings: S.markingsFor(att, "DE"), supportState: "ok" }, "all");
+  assert.match(html, /@fremd_host · 1× · .* · unbekannter Host · nur Hinweis, nicht im Bestand/);
+  assert.match(html, /@test_host_a · 1× · .* · Masterliste/);
+  // ins freie Raster erst mit Bestand + frischer positiver Pruefung: unbekannter Host -> kein Kandidat
+  const support = new Map([[UNKNOWN, S.supportFor(UNKNOWN, "DE", att, ["7009"], now)]]);
+  const out = M.buildCandidates({
+    now, rooms: [{ id: UNKNOWN, market: "DE", room: "7009", handle: "fremd_host", status: "live", at: now - 1000,
+      start: now - 30 * 60_000, startKnown: true, inMaster: false, isTeam: false, diamonds: 1, viewersNow: 1, viewersTotal: 1, likes: 1 }],
+    checks: [], freeIds: { DE: new Set([UNKNOWN]), FR: new Set() }, decisions: [], watch: new Map([[UNKNOWN, "Markiert s1"]]), support,
+    own: [], ownStale: { DE: false, FR: false }, roomTTL: 7 * 60_000, checkTTL: 5 * 60_000,
+  });
+  assert.equal(out.length, 0);
+});
+
+test("1.7: bestaetigtes Geschenk genau einmal, mit Empfaenger, Raum, Zeit, Geschenk, Menge; Wert nur mit Einheit und Quelle", () => {
+  const att = S.attributeEvents([ev("80"), ev("80"), ev("80", { final: false })], roomsKnown, now);
+  const s = S.supportFor(HOST_A, "DE", att, ["7001"], now);
+  assert.equal(s.giftTotal, 1);
+  const g = s.gifts[0];
+  assert.deepEqual([g.recipient, g.room, g.at, g.gift, g.count, g.value, g.unit, g.source],
+    ["@test_host_a", "7001", iso(10), "Rose", 5, 5, S.CATALOG_UNIT, S.SUPPORT_SOURCE_LIVE]);
+  const html = UI.supportBlock({ handle: "test_host_a", supporter: s }, "ok");
+  assert.equal((html.match(/data-event=/g) || []).length, 1);
+  assert.match(html, /Rose · 5× · .* · Raum 7001/);
+  assert.match(html, /Wert: 5 Diamanten Katalogwert · Quelle: Raumverbindung Haupt-PC \(live\)/);
+});
+
+test("1.7: Wechsel Supporter -> Empfaenger und Creator -> Supporter", () => {
+  const att = S.attributeEvents([ev("90"), ev("91", { supporter_ref: "wl:7", event_id: "g:7001:91:wl_7", occurred_at: iso(3) })], roomsKnown, now);
+  // Creator -> seine Supporter
+  const s = S.supportFor(HOST_A, "DE", att, ["7001"], now);
+  assert.deepEqual(s.gifts.map((g) => g.supporter).sort(), ["Markiert s1", "Watchlist #7"]);
+  // Supporter -> Empfaengerhistorie
+  const wl = S.markingsFor(att, "DE").find((m) => m.supporter === "Watchlist #7");
+  assert.deepEqual(wl.recipients.map((r) => r.handle), ["@test_host_a"]);
+});
+
+test("1.7: fehlende oder inaktive Erfassung klar ausgewiesen, keine falsche Null", () => {
+  const html = UI.supportBlock({ handle: "x", supporter: null }, "inactive");
+  assert.match(html, /Erfassung nicht aktiv.*keine bestätigte Null/);
+  assert.match(UI.supportSheet({ markings: [], supportState: "inactive" }, "all"), /Erfassung nicht aktiv/);
+  assert.match(UI.supportBlock({ handle: "x", supporter: null }, "missing"), /Daten fehlen/);
+});
+
+test("1.7: Anwesenheit ist kein Geschenk, keine Agenturbindung daraus", () => {
+  const att = S.attributeEvents([ev("95", { kind: "visit", event_id: "v:7001:95", recipient_role: "unknown", gift_name: null, gift_count: null })], roomsKnown, now);
+  const s = S.supportFor(HOST_A, "DE", att, ["7001"], now);
+  assert.equal(s.giftTotal, 0);
+  assert.equal(s.visitTotal, 1);
+  assert.equal(s.agency, null);
+  assert.equal(S.tileHint(s), null);
+  const html = UI.supportBlock({ handle: "test_host_a", supporter: s }, "ok");
+  assert.match(html, /Anwesenheit \(kein Geschenk\)/);
+  assert.match(html, /Wird nie aus Geschenken abgeleitet/);
+});
