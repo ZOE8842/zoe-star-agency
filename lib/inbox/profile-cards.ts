@@ -81,44 +81,68 @@ function isAccount(v: unknown): v is InboxAccount {
   return v === "zoe_highlights" || v === "dardan";
 }
 
-function validTime(v: unknown): string | null {
+// Codex P3: streng ISO 8601 mit 4-stelligem Jahr, echtes Kalenderdatum, Zeitzone Pflicht.
+// "2026-02-30" oder erweiterte Jahre ("+010000") werden verworfen.
+const ISO_RE = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2})(?:\.\d{1,3})?)?(Z|[+-]\d{2}:\d{2})$/;
+function validTime(v: unknown): number | null {
   if (typeof v !== "string") return null;
+  const m = ISO_RE.exec(v);
+  if (!m) return null;
+  const [y, mo, d, h, mi, s] = [m[1], m[2], m[3], m[4], m[5], m[6] ?? "0"].map(Number);
+  const day = new Date(Date.UTC(y, mo - 1, d));
+  if (day.getUTCFullYear() !== y || day.getUTCMonth() !== mo - 1 || day.getUTCDate() !== d) return null;
+  if (h > 23 || mi > 59 || s > 59) return null;
   const t = Date.parse(v);
-  return Number.isFinite(t) ? new Date(t).toISOString() : null;
+  return Number.isFinite(t) ? t : null;
 }
 
 export function buildCases(cards: ProfileCard[], master: Set<string>): InboxResult {
   const skipped = { invalid: 0, duplicate: 0, foreignAccount: 0 };
-  // 1) Karten bereinigen; dieselbe Karte (Konto + Karten-ID) nur einmal
-  const seen = new Map<string, ProfileCard & { at: string }>();
-  const conflict = new Set<string>();
+  // 1) Alle Varianten je Karte (Konto + Karten-ID) sammeln, BEVOR die Zeit geprueft wird
+  //    (Codex P1): ein Widerspruch in der Konto-ID zaehlt auch, wenn eine Variante kaputt ist.
+  const variants = new Map<string, ProfileCard[]>();
   for (const c of cards) {
     if (!isAccount(c.account)) {
       skipped.foreignAccount++;
       continue;
     }
-    const at = validTime(c.sharedAt);
-    if (typeof c.cardId !== "string" || !CARD_ID_RE.test(c.cardId) || !at) {
+    if (typeof c.cardId !== "string" || !CARD_ID_RE.test(c.cardId)) {
       skipped.invalid++;
       continue;
     }
     const k = c.account + ":" + c.cardId;
-    const prev = seen.get(k);
-    if (prev) {
-      skipped.duplicate++;
-      // dieselbe Karte mit anderer Konto-ID: Widerspruch, keine Zuordnung
-      if ((prev.secUid ?? null) !== (c.secUid ?? null)) conflict.add(k);
+    const list = variants.get(k) ?? [];
+    list.push(c);
+    variants.set(k, list);
+  }
+  // 2) Je Karte deterministisch zusammenfuehren (Codex P2, unabhaengig von der Reihenfolge):
+  //    verschiedene Konto-IDs oder verschiedene gueltige Handles -> Widerspruch;
+  //    Zeit = frueheste gueltige Zeit; ohne gueltige Zeit -> verworfen.
+  const seen = new Map<string, ProfileCard & { at: number }>();
+  const conflict = new Set<string>();
+  for (const [k, list] of variants) {
+    skipped.duplicate += list.length - 1;
+    const ids = new Set(list.map((c) => c.secUid ?? null));
+    const handles = new Set(list.map((c) => normalizeHandle(c.handle)).filter((h): h is string => !!h));
+    const times = list.map((c) => validTime(c.sharedAt)).filter((t): t is number => t !== null);
+    if (ids.size > 1 || handles.size > 1) conflict.add(k);
+    if (!times.length && !conflict.has(k)) {
+      skipped.invalid++;
       continue;
     }
-    seen.set(k, { ...c, at });
+    // Widerspruch ohne gueltige Zeit bleibt sichtbar (Klaerung), Zeit dann unbekannt (NaN)
+    const at = times.length ? Math.min(...times) : Number.NaN;
+    seen.set(k, { ...list[0], handle: handles.size === 1 ? [...handles][0] : null, at });
   }
 
-  // 2) gruppieren: nach sec_uid, sonst Klaerung
+  // 3) gruppieren: nach sec_uid, sonst Klaerung; Reihenfolge numerisch nach Zeit (Codex P3)
   const byId = new Map<string, InboxCase>();
   const clarify = new Map<string, ClarifyCase>();
-  const ordered = [...seen.entries()].sort((a, b) => (a[1].at < b[1].at ? -1 : a[1].at > b[1].at ? 1 : a[0] < b[0] ? -1 : 1));
+  const num = (t: number) => (Number.isFinite(t) ? t : Number.POSITIVE_INFINITY);
+  const ordered = [...seen.entries()].sort((a, b) => num(a[1].at) - num(b[1].at) || (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
+  const iso = (t: number) => (Number.isFinite(t) ? new Date(t).toISOString() : "unbekannt");
   for (const [k, c] of ordered) {
-    const src: CaseSource = { account: c.account as InboxAccount, cardId: c.cardId, sharedAt: c.at };
+    const src: CaseSource = { account: c.account as InboxAccount, cardId: c.cardId, sharedAt: iso(c.at) };
     const handle = normalizeHandle(c.handle);
     if (conflict.has(k) || !isSecUid(c.secUid)) {
       const reason: ClarifyCase["reason"] = conflict.has(k) ? "widerspruch" : c.secUid ? "id_ungueltig" : "ohne_id";
@@ -137,8 +161,8 @@ export function buildCases(cards: ProfileCard[], master: Set<string>): InboxResu
       handlesSeen: [],
       sources: [],
       accounts: [],
-      firstAt: c.at,
-      lastAt: c.at,
+      firstAt: iso(c.at),
+      lastAt: iso(c.at),
       inMaster: master.has(id),
       consumers: ["scout", "nyra"],
     };
@@ -148,7 +172,7 @@ export function buildCases(cards: ProfileCard[], master: Set<string>): InboxResu
       cs.handle = handle; // neuester gueltiger Handle (Karten sind zeitlich sortiert)
       if (!cs.handlesSeen.includes(handle)) cs.handlesSeen.push(handle);
     }
-    cs.lastAt = c.at;
+    cs.lastAt = iso(c.at);
     byId.set(id, cs);
   }
   const cases = [...byId.values()].map((c) => ({
@@ -156,6 +180,6 @@ export function buildCases(cards: ProfileCard[], master: Set<string>): InboxResu
     accounts: [...c.accounts].sort(),
     handlesSeen: [...c.handlesSeen].sort(),
   }));
-  cases.sort((a, b) => (a.lastAt > b.lastAt ? -1 : a.lastAt < b.lastAt ? 1 : a.caseId < b.caseId ? -1 : 1));
+  cases.sort((a, b) => Date.parse(b.lastAt) - Date.parse(a.lastAt) || (a.caseId < b.caseId ? -1 : 1));
   return { cases, clarify: [...clarify.values()], skipped };
 }

@@ -87,3 +87,34 @@ test("Keine Rohinhalte: Vorgang enthaelt nur Kartenfelder", () => {
   const json = JSON.stringify(r);
   assert.doesNotMatch(json, /privater Chattext|Klarname/);
 });
+
+// ── Codex-Befunde (P1/P2/P3) ───────────────────────────────────────────────
+test("P1: Widerspruch zaehlt auch, wenn eine Variante eine kaputte Zeit hat", () => {
+  for (const order of [0, 1]) {
+    const v = [card("dardan", "dd:60"), card("dardan", "dd:60", { secUid: ID_B, sharedAt: "kaputt" })];
+    const r = I.buildCases(order ? v.reverse() : v, new Set());
+    assert.equal(r.cases.length, 0);
+    assert.deepEqual(r.clarify.map((c) => c.reason), ["widerspruch"]);
+  }
+});
+
+test("P2: Ergebnis unabhaengig von der Reihenfolge; verschiedene Handles derselben Karte -> Klaerung", () => {
+  const v = [card("dardan", "dd:70", { sharedAt: "2026-12-20T03:00:00Z" }), card("dardan", "dd:70", { sharedAt: "2026-12-20T01:00:00Z" })];
+  const a = I.buildCases(v, new Set()), b = I.buildCases([...v].reverse(), new Set());
+  assert.deepEqual(a, b);
+  assert.equal(a.cases[0].firstAt, "2026-12-20T01:00:00.000Z"); // frueheste gueltige Zeit
+  const h = I.buildCases([card("dardan", "dd:71", { handle: "eins" }), card("dardan", "dd:71", { handle: "zwei" })], new Set());
+  assert.equal(h.cases.length, 0);
+  assert.equal(h.clarify[0].reason, "widerspruch");
+});
+
+test("P3: unmoegliche Kalenderdaten und erweiterte Jahre verworfen, Sortierung numerisch", () => {
+  const r = I.buildCases([
+    card("dardan", "dd:80", { sharedAt: "2026-02-30T01:00:00Z" }),
+    card("dardan", "dd:81", { sharedAt: "+010000-01-01T00:00:00Z" }),
+    card("dardan", "dd:82", { sharedAt: "2026-12-20T01:00:00" }), // ohne Zeitzone
+    card("dardan", "dd:83", { sharedAt: "2026-12-20T02:00:00+01:00" }),
+  ], new Set());
+  assert.equal(r.skipped.invalid, 3);
+  assert.equal(r.cases[0].firstAt, "2026-12-20T01:00:00.000Z");
+});
