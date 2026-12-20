@@ -111,3 +111,37 @@ test('Seitenweises Lesen: vollständig, Fehler und Überlauf werden gemeldet', a
   assert.equal((await snap.readAllPages(src(50), 10, 3)).error, true) // mehr als 3 Seiten -> unvollständig
   assert.equal((await snap.readAllPages(async () => ({data: null, error: {message: 'x'}}))).error, true)
 })
+
+test('Alte Umsatzseite: Weiterleitung nur mit Schalter, Rückweg ?ansicht=alt', async () => {
+  const l = await import('data:text/javascript;base64,' + Buffer.from(stripTypeScriptTypes(read('lib/finanzen/legacy.ts'))).toString('base64'))
+  assert.equal(l.legacyUmsatzRedirect(undefined, undefined), false) // Standard aus
+  assert.equal(l.legacyUmsatzRedirect('0', undefined), false)
+  assert.equal(l.legacyUmsatzRedirect('1', undefined), true)
+  assert.equal(l.legacyUmsatzRedirect('1', 'alt'), false)
+  assert.equal(l.legacyUmsatzRedirect('1', ['alt', 'x']), false)
+  assert.equal(l.ZOE_FINANZEN, '/portal/admin/finanzen')
+  const page = read('app/portal/admin/umsatz/page.tsx')
+  assert.ok(page.indexOf('await requireAdmin()') < page.indexOf('legacyUmsatzRedirect(process.env.ZOE_LEGACY_UMSATZ_REDIRECT'))
+})
+
+test('Offizieller Backstage-Stand je Region: jüngster gültiger Stand, Prognose getrennt', () => {
+  const chart = (bonus, at, month = '2026-11') => ({month, backstage: {update_utc: at, bonus_usd: bonus, bonus_prognose_usd: 61199.124,
+    toepfe_jetzt: {stufen: 15096.46, aktivitaet: 9572.69, inkrementell: 42782.79, regional: 487.08}}})
+  const rows = [
+    {region: 'DE', chart: chart(60000, '2026-11-29T23:00:00+00:00'), chart_month: '2026-11', chart_backstage_update_at: '2026-11-29T23:00:00+00:00'},
+    {region: 'DE', chart: chart(67939.0193, '2026-11-30T23:59:59+00:00'), chart_month: '2026-11', chart_backstage_update_at: '2026-11-30T23:59:59+00:00'},
+    {region: 'DE', chart: chart(1, 'x', '2026-12'), chart_month: '2026-11', chart_backstage_update_at: '2026-12-01T00:00:00+00:00'}, // Monat im Inhalt passt nicht
+    {region: 'XX', chart: chart(5, 'x'), chart_month: '2026-11', chart_backstage_update_at: null},
+    {region: 'FR', chart: 'kaputt', chart_month: '2026-11', chart_backstage_update_at: null},
+  ]
+  const o = f.pickOfficial(rows, '2026-11-01')
+  assert.equal(o.length, 1)
+  assert.equal(o[0].bonus, 67939.0193)
+  assert.equal(o[0].pots.regional, 487.08)
+  assert.equal(o[0].prognose, 61199.124)
+  assert.deepEqual(f.officialGap(o, 56536.36), {v: null, why: 'nur Region DE vorhanden'})
+  const both = [...o, {...o[0], region: 'FR', bonus: 1000}]
+  assert.equal(f.officialGap(both, 56536.36).v, 12402.66)
+  assert.equal(f.officialGap([], 10).why, 'kein offizieller Stand für diesen Monat')
+  assert.equal(f.officialGap(both, null).why, 'keine Creator-Werte')
+})

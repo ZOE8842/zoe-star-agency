@@ -177,3 +177,53 @@ export function buildFinanceMonth(
     notes,
   };
 }
+
+// ---- Offizieller Agenturstand aus Backstage (backstage_overview_snapshots.chart, Migration 0067) ----
+// chart = unverändertes monthly_chart_latest.json: backstage.bonus_usd, bonus_prognose_usd,
+// toepfe_jetzt {stufen, aktivitaet, inkrementell, regional}. Je Region (DE/FR) der jüngste Stand des Monats.
+export interface Official {
+  region: "DE" | "FR";
+  updateAt: string | null;
+  bonus: number | null;
+  prognose: number | null;
+  pots: { stufen: number | null; aktivitaet: number | null; inkrementell: number | null; regional: number | null };
+}
+
+export interface OfficialRow {
+  region: unknown;
+  chart: unknown;
+  chart_month: unknown;
+  chart_backstage_update_at: unknown;
+}
+
+const rec = (v: unknown): Record<string, unknown> | null => (v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : null);
+
+// Jüngster gültiger Stand je Region für den Monat. Ungültige Zeilen werden übersprungen, nie geraten.
+export function pickOfficial(rows: OfficialRow[], month: string): Official[] {
+  const want = month.slice(0, 7);
+  const best = new Map<"DE" | "FR", Official>();
+  for (const r of rows) {
+    if ((r.region !== "DE" && r.region !== "FR") || r.chart_month !== want) continue;
+    const c = rec(r.chart), b = rec(c?.backstage);
+    if (!c || !b || c.month !== want) continue;
+    const t = rec(b.toepfe_jetzt);
+    const at = typeof r.chart_backstage_update_at === "string" ? r.chart_backstage_update_at : typeof b.update_utc === "string" ? b.update_utc : null;
+    const o: Official = {
+      region: r.region, updateAt: at,
+      bonus: num(b.bonus_usd), prognose: num(b.bonus_prognose_usd),
+      pots: { stufen: num(t?.stufen), aktivitaet: num(t?.aktivitaet), inkrementell: num(t?.inkrementell), regional: num(t?.regional) },
+    };
+    const prev = best.get(r.region);
+    if (!prev || (o.updateAt ?? "") > (prev.updateAt ?? "")) best.set(r.region, o);
+  }
+  return [...best.values()].sort((a, b) => a.region.localeCompare(b.region));
+}
+
+// Abweichung offiziell gegen Summe je Creator: nur, wenn beide Regionen und ein Creator-Ist vorliegen,
+// weil die Creator-Zeilen keinen Markt haben (sonst würde DE allein gegen DE+FR verglichen).
+export function officialGap(official: Official[], creatorSum: number | null): Cell {
+  if (creatorSum === null) return { v: null, why: "keine Creator-Werte" };
+  if (official.length < 2) return { v: null, why: official.length ? "nur Region " + official[0].region + " vorhanden" : "kein offizieller Stand für diesen Monat" };
+  if (official.some((o) => o.bonus === null)) return { v: null, why: "offizieller Bonus unvollständig" };
+  return { v: Math.round((official.reduce((a, o) => a + (o.bonus as number), 0) - creatorSum) * 100) / 100 };
+}

@@ -9,6 +9,8 @@ import { createClient } from "@supabase/supabase-js";
 import { requireAdmin } from "@/lib/supabase/auth-helpers";
 import { PortalNav } from "@/components/PortalNav";
 import { MobileBackWrapper } from "@/components/mobile/MobileBackWrapper";
+import { redirect } from "next/navigation";
+import { legacyUmsatzRedirect, ZOE_FINANZEN } from "@/lib/finanzen/legacy";
 
 export const dynamic = "force-dynamic";
 
@@ -130,7 +132,7 @@ function statusBadge(s: string | null): { label: string; cls: string } {
 }
 
 interface PageProps {
-  searchParams: Promise<{ tab?: string; expand?: string }>;
+  searchParams: Promise<{ tab?: string; expand?: string; ansicht?: string | string[] }>;
 }
 
 // V1.4 · Detail-Row-Type · ergänzt aus v_creator_incentive_summary.
@@ -181,6 +183,8 @@ function compareArrow(value: number | null): string {
 
 export default async function AdminUmsatzPage({ searchParams }: PageProps) {
   const { profile } = await requireAdmin();
+  // Finanzen 1.6: per Schalter auf die neue Ansicht (nur Preview), Rückweg ?ansicht=alt
+  if (legacyUmsatzRedirect(process.env.ZOE_LEGACY_UMSATZ_REDIRECT, (await searchParams).ansicht)) redirect(ZOE_FINANZEN);
   const { loadLocale } = await import("@/lib/i18n");
   const { t } = await loadLocale();
   const sp = await searchParams;
