@@ -25,7 +25,7 @@ from zoneinfo import ZoneInfo
 HIER = Path(__file__).parent
 # Standard seit 20.12.: Gruppenstand aus Backstage (ohne Fold), lokal am Haupt-PC (nie Drive, nie Repo)
 SNAPSHOT = Path(r"C:\ZOE_RUNTIME\push\Planung_Snapshot_Backstage.json")
-# Alternative: Gruppen-Lesung am Fold -> --datenstand <Planung_Snapshot_2026-12-23.json aus Push-Woche>
+# Alternative: Gruppen-Lesung am Fold -> --datenstand C:\ZOE_RUNTIME\push\Planung_Snapshot_2026-12-23.json
 MITGLIEDER = Path(r"G:\Meine Ablage\Onboarding Streamer\04_Assets\Versand_Protokoll")
 STANDARD_URL = "http://127.0.0.1:3917/api/sync/push-roster"
 BERLIN = ZoneInfo("Europe/Berlin")
