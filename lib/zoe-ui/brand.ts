@@ -10,10 +10,10 @@ export type BrandMarket = "DE" | "FR";
 export type BrandMode = "white" | "black";
 
 const MAP: Readonly<Record<BrandMarket, { src: string; alt: string }>> = Object.freeze({
-  // ZOE 1.5: Motiv ohne schwarzen Aussenrahmen, Name mit Stern direkt hinter ZOE.
-  // Abgeleitet aus den bytegleichen Originalen zoe-de.webp / zoe-fr.webp (Motiv pixelgleich).
-  DE: { src: "/brand/zoe-de-motiv.webp", alt: "ZOE★ Star Agency" },
-  FR: { src: "/brand/zoe-fr-motiv.webp", alt: "ZOE★ Star France" },
+  // ZOE 1.6 (Nesip 20.12., 01:15): vollstaendige Originale, keine Freistellung (die
+  // 1.5-Motive haben den Schriftzug beschaedigt). Name mit Stern direkt hinter ZOE.
+  DE: { src: "/brand/zoe-de.webp", alt: "ZOE★ Star Agency" },
+  FR: { src: "/brand/zoe-fr.webp", alt: "ZOE★ Star France" },
 });
 
 // Wirft bei unbekanntem Markt: nie eine fremde oder Ersatzmarke anzeigen.

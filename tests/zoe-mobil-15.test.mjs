@@ -7,30 +7,30 @@ const read = (p) => readFileSync(new URL('../' + p, import.meta.url), 'utf8')
 
 test('zoe.js: Kopf und Menue vor dem ersten Abruf und im Fehlerfall', () => {
   const ui = read('vendor/zoe-ui/src/ui.js')
-  assert.ok(ui.includes('const c=result?.counts??{};'))
+  assert.ok(ui.includes('const c=result?.counts||{};'))
   assert.match(ui, /header\(\);\$\('#body'\)\.innerHTML='<p class="loading" role="status">Daten werden geladen …<\/p>';\n refresh\(\);/)
   assert.ok(ui.includes("header();/* ZOE-1.5 M1 */$('#notice')"))
 })
 
-test('zoe.js: Burger links oben öffnet das volle Menue, Logo führt zum Dashboard', () => {
+test('zoe.js: Burger links oben öffnet das volle Menue, Logo führt zum Dashboard (Umsetzung 1.6)', () => {
   const ui = read('vendor/zoe-ui/src/ui.js')
-  assert.ok(ui.includes("$('header').innerHTML=`${btn('menu',ic('Menu',22),'burger\" aria-label=\"Menü öffnen\""))
+  assert.ok(ui.includes("$('header').innerHTML=`${icon('more','Menu','Menü öffnen','menu-open',22)}${brand()}"))
   assert.ok(ui.includes("if(a==='menu'||a==='more'){"))
   assert.ok(ui.includes("line('go-today','LayoutDashboard','Dashboard'"))
-  assert.ok(ui.includes('data-a="go-today" aria-label="${esc(brandFor(market).alt)} · zum Dashboard"'))
+  assert.match(read('vendor/zoe-ui/src/brand.js'), /data-a="go-today"/)
 })
 
 test('scout-1.1.js: Menue bleibt bei Ausfall, Kopf vor dem Abruf', () => {
   const ui = read('vendor/scout-1.1/src/ui.js')
-  assert.ok(ui.includes('const c=result?.counts??{};'))
+  assert.ok(ui.includes('const c=result?.counts||{};'))
   assert.ok(!ui.includes("$('aside').innerHTML='';$('header').innerHTML='';$('nav').innerHTML='';"))
   assert.match(ui, /header\(\);\/\* ZOE-1\.5 M1: Menü vor dem Datenabruf \*\/\n refresh\(\);/)
 })
 
 test('Version 15m an beiden Browserdateien (und Scout)', () => {
-  assert.match(read('components/zoe-ui/ZoeOverlay.tsx'), /src="\/zoe-ui\/zoe\.js\?v=15m"/)
+  assert.match(read('components/zoe-ui/ZoeOverlay.tsx'), /src="\/zoe-ui\/zoe\.js\?v=16-brand"/)
   assert.match(read('components/planung/ZoePlanung.tsx'), /src="\/zoe-plan\/zoe-plan\.js\?v=15m"/)
-  assert.match(read('components/scout/ZoeOverlay.tsx'), /src="\/zoe-ui\/scout-1\.1\.js\?v=15m"/)
+  assert.match(read('components/scout/ZoeOverlay.tsx'), /src="\/zoe-ui\/scout-1\.1\.js\?v=16-brand"/)
 })
 
 test('Tempo: Freigabe und Datenabruf parallel, Ergebnis ohne Freigabe verworfen', () => {

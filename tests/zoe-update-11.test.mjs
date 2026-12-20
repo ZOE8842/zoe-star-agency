@@ -29,9 +29,9 @@ async function brandTs() {
 
 test('brandFor: DE Gold, FR Blau-Weiss-Rot, sonst Fehler (nie fremde Marke)', async () => {
   const b = await brandTs()
-  // ZOE 1.5: Motiv ohne schwarzen Aussenrahmen, Stern direkt hinter ZOE; Originale bleiben als ORIGINAL_SRC
-  assert.deepEqual(b.brandFor('DE'), {src: '/brand/zoe-de-motiv.webp', alt: 'ZOE★ Star Agency'})
-  assert.deepEqual(b.brandFor('FR'), {src: '/brand/zoe-fr-motiv.webp', alt: 'ZOE★ Star France'})
+  // ZOE 1.6: wieder die vollstaendigen Originale (Motiv-Freistellung verworfen), Stern direkt hinter ZOE
+  assert.deepEqual(b.brandFor('DE'), {src: '/brand/zoe-de.webp', alt: 'ZOE★ Star Agency'})
+  assert.deepEqual(b.brandFor('FR'), {src: '/brand/zoe-fr.webp', alt: 'ZOE★ Star France'})
   assert.deepEqual({...b.ORIGINAL_SRC}, {DE: '/brand/zoe-de.webp', FR: '/brand/zoe-fr.webp'})
   assert.throws(() => b.brandFor('IT'))
   assert.throws(() => b.brandFor('__proto__'))
@@ -68,7 +68,7 @@ function fakeShell() {
 
 test('brand.js: logo(market) nur Originalbild 60x60, Modus vor dem ersten Zeichnen, Land und Modus getrennt', () => {
   const {api, store} = brandJs('black')
-  assert.equal(api.logo('FR'), '<img class="zoe-brand" width="60" height="60" src="/brand/zoe-fr-motiv.webp" alt="ZOE★ Star France" fetchpriority="high">')
+  assert.equal(api.logo('FR'), '<img class="zoe-brand" width="60" height="60" src="/brand/zoe-fr.webp" alt="ZOE★ Star France" fetchpriority="high">')
   assert.throws(() => api.logo('XX'))
   const shell = fakeShell()
   const ctl = api.bindBrand(shell, 'DE')
@@ -77,7 +77,7 @@ test('brand.js: logo(market) nur Originalbild 60x60, Modus vor dem ersten Zeichn
   ctl.update('FR')
   assert.equal(shell.dataset.zoeMarket, 'FR')
   assert.equal(shell.dataset.zoeTheme, 'black') // Landwechsel laesst Modus stehen
-  assert.equal(shell.img.attrs.src, '/brand/zoe-fr-motiv.webp')
+  assert.equal(shell.img.attrs.src, '/brand/zoe-fr.webp')
   // Schalter data-zoe-mode="white"
   shell.listeners.click({target: {closest: () => shell.btns[0]}})
   assert.equal(shell.dataset.zoeTheme, 'white')
@@ -94,10 +94,11 @@ test('Bundles: kein generierter Stern/Schriftzug, kein altes Logo, theme.css nac
     assert.ok(!js.includes('M13 0 16.8 8.6'), p + ': Stern')
     assert.ok(!js.includes('STAR AGENCY</small>'), p + ': alte Wortmarke')
     assert.ok(!js.includes('/app-icons/icon-192.png'), p + ': altes Logo')
-    assert.ok(js.includes("'/brand/zoe-de-motiv.webp'") && js.includes("'/brand/zoe-fr-motiv.webp'"), p)
+    assert.ok(js.includes("'/brand/zoe-de.webp'") && js.includes("'/brand/zoe-fr.webp'"), p)
     // ZOE 1.5: Flaggen-Umschalter mit zugaenglichen Laendernamen
     assert.ok(js.includes(`aria-label="'+zoeFlags[m].name`) && js.includes("name:'Deutschland'") && js.includes("name:'Frankreich'"), p)
-    assert.ok(js.includes('data-zoe-mode="white"') && js.includes('data-zoe-mode="black"'), p)
+    // ZOE 1.6: Hell/Dunkel als Schalter direkt neben den Flaggen (data-appearance)
+    assert.ok(js.includes('data-appearance'), p)
     const ui = read(src)
     assert.ok(ui.includes('const brandCtl=bindBrand(shell,market)'), src)
     assert.ok(ui.includes('brandCtl.update(market)') && ui.includes('brandCtl.dispose()'), src)
@@ -128,7 +129,7 @@ test('Keine doppelte Leiste: auf ZOE-Seiten nur natives Ersatzmenue, das nach de
   assert.match(read('components/zoe-ui/ZoeSwitch.module.css'), /:global\(html\[data-zoe-ui="ready"\]\) \.bar \{\s*display: none;/)
   for (const f of ['components/zoe-ui/ZoeOverlay.tsx', 'components/scout/ZoeOverlay.tsx']) {
     assert.match(read(f), /document\.documentElement\.dataset\.zoeUi = "ready"/, f)
-    assert.match(read(f), /\?v=15m"/, f)
+    assert.match(read(f), /\?v=16-brand"/, f)
   }
   // Rueckwege in den ZOE-Oberflaechen
   assert.match(read('components/zoe-ui/ZoeAdmin.tsx'), /href: ZOE_CLASSIC_ADMIN/)
@@ -139,8 +140,9 @@ test('Codex-Gate: globales Aktivieren nur mit Bestaetigung, Darstellung auch am 
   const ui = read('vendor/zoe-ui/src/ui.js')
   assert.ok(ui.includes("btn('confirm-active'") && ui.includes("a==='confirm-active'&&p"))
   assert.ok(!ui.includes("if(off)return btn('active'"))
-  assert.ok(ui.includes("btn('more',ic('Menu',20)+'Mehr · Darstellung','navitem')"))
-  assert.ok(read('vendor/scout-1.1/src/ui.js').includes("btn('more',ic('Menu',20)+'Mehr · Darstellung','navitem')"))
+  // ZOE 1.6: Menue-Eintrag heisst "Menü", Darstellung sitzt als Schalter neben den Flaggen
+  assert.ok(ui.includes("btn('more',ic('Menu',20)+'Menü','navitem')"))
+  assert.ok(read('vendor/scout-1.1/src/ui.js').includes("btn('more',ic('Menu',20)+'Menü','navitem')"))
   const live = read('app/portal/admin/scouting/live/actions.ts')
   const own = live.indexOf('row.decided_by !== user.id'), rpc = live.indexOf('supabase.rpc("live_decide"')
   assert.ok(own > 0 && rpc > own, 'Besitzerpruefung vor live_decide')
