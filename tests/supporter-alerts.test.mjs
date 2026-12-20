@@ -30,6 +30,11 @@ test('Nur bestätigte Host-Geschenke im selben Raum ab Aktivierung',()=>{
  assert.deepEqual(alerts([gift],{rooms:[host,{...host,id:'B'}]}),[])
  assert.deepEqual(alerts([gift,{...gift,recipient_role:'guest'}]),[])
 })
+test('Watchlist-Markierung wl:<id> erscheint in der Glocke (Agent 04)',()=>{
+ const a=alerts([{...gift,supporter_ref:'wl:7'}])
+ assert.equal(a.length,1)
+ assert.equal(a[0].supporter,'Watchlist #7')
+})
 test('Nach neuem Geschenk bis zur erneuten Freigabe zurückhalten',()=>{
  const events=[gift,{...gift,event_id:'2',occurred_at:iso(-1)}]
  assert.deepEqual(alerts(events),[])

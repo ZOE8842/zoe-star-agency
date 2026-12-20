@@ -143,6 +143,13 @@ test("Markierungen ohne Klarnamen, Geschenk und Anwesenheit getrennt gezaehlt", 
   assert.equal(S.markingsFor(S.attributeEvents(rows, rooms, now), "FR").length, 0);
 });
 
+test("Watchlist-Markierung wl:<id> wird angezeigt und zugeordnet", () => {
+  assert.equal(S.supporterLabel("wl:42"), "Watchlist #42");
+  const att = S.attributeEvents([ev("60", { supporter_ref: "wl:42", event_id: "g:7001:60:wl_42" })], rooms, now);
+  assert.equal(att.gifts.length, 1);
+  assert.equal(att.gifts[0].supporter, "Watchlist #42");
+});
+
 test("Platzhalter-IDs sind keine stabile Creator-ID", () => {
   assert.equal(S.isStableCreatorId("open:DE:abc"), false);
   assert.equal(S.isStableCreatorId("bs:DE:abc"), false);
