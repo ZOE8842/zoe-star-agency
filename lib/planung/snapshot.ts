@@ -125,22 +125,36 @@ async function withPortal(sb: SupabaseClient, base: Extract<SnapshotState, { kin
 // Schlüssel ist tiktok_handle_normalized (Migration 0046). Keine Hochrechnung, fehlend bleibt null.
 const num = (v: unknown): number | null => (v === null || v === undefined || v === "" || !Number.isFinite(Number(v)) ? null : Number(v));
 
+// ZOE 1.5 (03/09): dieselbe Abfrage nutzt auch das Creator-Profil (lib/zoe-ui/server.ts),
+// damit Planung und Profil dieselben Monatswerte zeigen. Nur lesen; month = YYYY-MM-01.
+export type MonthlyRow = { tiktok_handle_normalized: unknown; valid_live_days: unknown; live_minutes_total: unknown; diamonds_month: unknown; synced_at: unknown };
+export type RevenueRow = { tiktok_handle_normalized: unknown; total_revenue_usd: unknown; synced_at: unknown };
+export async function readMonthlyMetrics(sb: SupabaseClient, month: string, handles: string[]) {
+  const [m, r] = await Promise.all([
+    sb.from("creator_monthly_metrics")
+      .select("tiktok_handle_normalized, valid_live_days, live_minutes_total, diamonds_month, synced_at")
+      .eq("month", month).in("tiktok_handle_normalized", handles).limit(1000),
+    sb.from("creator_revenue_metrics")
+      .select("tiktok_handle_normalized, total_revenue_usd, synced_at")
+      .eq("period_month", month).in("tiktok_handle_normalized", handles).limit(1000),
+  ]);
+  return {
+    monthlyError: !!m.error,
+    revenueError: !!r.error,
+    monthly: new Map(((m.error ? [] : m.data ?? []) as MonthlyRow[]).map((x) => [String(x.tiktok_handle_normalized), x])),
+    revenue: new Map(((r.error ? [] : r.data ?? []) as RevenueRow[]).map((x) => [String(x.tiktok_handle_normalized), x])),
+  };
+}
+
 async function withMonthly(sb: SupabaseClient, base: Extract<SnapshotState, { kind: "ok" }>): Promise<Extract<SnapshotState, { kind: "ok" }>> {
   const data = base.data;
   const month = data.today.slice(0, 8) + "01";
   const handles = data.people.filter((p) => p.market === "DE").map((p) => p.handle.toLowerCase());
   if (!handles.length) return base;
   try {
-    const [m, r] = await Promise.all([
-      sb.from("creator_monthly_metrics")
-        .select("tiktok_handle_normalized, valid_live_days, live_minutes_total, diamonds_month, synced_at")
-        .eq("month", month).in("tiktok_handle_normalized", handles).limit(1000),
-      sb.from("creator_revenue_metrics")
-        .select("tiktok_handle_normalized, total_revenue_usd, synced_at")
-        .eq("period_month", month).in("tiktok_handle_normalized", handles).limit(1000),
-    ]);
-    const mm = new Map((m.error ? [] : m.data ?? []).map((x) => [String(x.tiktok_handle_normalized), x]));
-    const rr = new Map((r.error ? [] : r.data ?? []).map((x) => [String(x.tiktok_handle_normalized), x]));
+    const got = await readMonthlyMetrics(sb, month, handles);
+    const mm = got.monthly, rr = got.revenue;
+    const m = { error: got.monthlyError }, r = { error: got.revenueError };
     const stamps: string[] = [];
     for (const p of data.people) {
       if (p.market !== "DE") continue;

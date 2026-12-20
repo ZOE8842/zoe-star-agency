@@ -123,3 +123,22 @@ test('Creator · 100 Profile und 1.000 Räume, ein Durchlauf statt 100',t=>{
   assert.equal(reads,100000)
   t.diagnostic('Gelesene Raumzeilen, Einzelabfragen '+reads+', gemeinsamer Index '+indexed)
 })
+
+// ZOE 1.5 (03/09): Monatswerte aus creator_monthly_metrics/creator_revenue_metrics,
+// Status (Liga, Star Creator, LIVE Pro, Graduierung) bleibt "fehlen noch"
+test('Creator · Monatswerte Diamanten und Agenturanteil, Status fehlt ausdruecklich',()=>{
+  const monthly = {...official, league:null, starCreator:null, livePro:null, graduations:null, diamonds:1234, revenueUsd:56.5}
+  const d = creatorDetail(p, source(room()), now, monthly)
+  assert.equal(d.official.diamonds, 1234)
+  assert.equal(d.official.revenueUsd, 56.5)
+  const html = render(d)
+  assert.match(html, /Diamanten \(Monat\)/)
+  assert.match(html, /Agenturanteil USD/)
+  assert.match(html, /Liga, Star Creator, LIVE Pro und Graduierung fehlen noch/)
+  // ungueltige Werte werden nie angezeigt
+  const bad = creatorDetail(p, source(), now, {...monthly, diamonds:-1, revenueUsd:Number.NaN})
+  assert.equal(bad.official.diamonds, null)
+  assert.equal(bad.official.revenueUsd, null)
+  // ohne Monatswerte: klarer Hinweis
+  assert.match(render(creatorDetail(p, source(), now)), /Monatswerte und Status aus Backstage fehlen noch/)
+})

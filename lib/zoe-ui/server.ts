@@ -11,7 +11,8 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { buildBoard, isMissingRelation, loadLiveData, selectInput, type BoardView, type LiveData } from "@/lib/live/data";
 import { BOARD_ROOM_TTL_MS, CHECK_TTL_MS, MARKETS, select } from "@/lib/live/selection";
 import { normalizeLiveHandle, sourceLabel } from "@/lib/live/view";
-import { prepareCreatorDetails } from "./creator-detail";
+import { prepareCreatorDetails, type OfficialCreator } from "./creator-detail";
+import { readMonthlyMetrics } from "@/lib/planung/snapshot";
 import { attributeEvents, markingsFor, supportFor, tileHint, type ZoeSupport } from "@/lib/supporter/events";
 import { supporterAlerts } from "@/lib/zoe-ui/supporter";
 import {
@@ -347,6 +348,38 @@ export async function loadHides(sb: SupabaseClient, viewer: string): Promise<Hid
   }
 }
 
+// ZOE 1.5 (03/09): Monatswerte eigener Creator, nur DE wie in der Planung, nur die
+// ausgelieferte Seite, nur lesen. Liga, Star Creator, LIVE Pro und Graduierung bleiben
+// null ("fehlen noch"), bis 02 die Teamliste mit stabiler ID liefert.
+async function monthlyFor(sb: SupabaseClient, items: { own: boolean; market: ZoeMarket; handle: string }[], now: number) {
+  const out = new Map<string, OfficialCreator>();
+  const handles = [...new Set(items.filter((p) => p.own && p.market === "DE").map((p) => p.handle.toLowerCase()))];
+  if (!handles.length) return out;
+  const ym = new Intl.DateTimeFormat("sv-SE", { timeZone: TZ, year: "numeric", month: "2-digit" }).format(now).slice(0, 7);
+  const n = (v: unknown) => (v === null || v === undefined || v === "" || !Number.isFinite(Number(v)) ? null : Number(v));
+  try {
+    const got = await readMonthlyMetrics(sb, ym + "-01", handles);
+    for (const h of handles) {
+      const a = got.monthly.get(h), b = got.revenue.get(h);
+      if (!a && !b) continue;
+      // Messzeit = juengster Synchronisationszeitpunkt der beiden Quellen
+      const at = Math.max(...[a?.synced_at, b?.synced_at].map((s) => (typeof s === "string" ? Date.parse(s) : NaN)).filter(Number.isFinite));
+      if (!Number.isFinite(at)) continue;
+      out.set(h, {
+        source: "Backstage", market: "DE", handle: h, month: ym, at,
+        validDays: a ? n(a.valid_live_days) : null,
+        liveMinutes: a ? n(a.live_minutes_total) : null,
+        diamonds: a ? n(a.diamonds_month) : null,
+        revenueUsd: b ? n(b.total_revenue_usd) : null,
+        league: null, starCreator: null, livePro: null, graduations: null,
+      });
+    }
+  } catch {
+    // Lesefehler: keine Monatswerte, das Profil zeigt "fehlen noch"
+  }
+  return out;
+}
+
 export async function zoeQueryData(
   sb: SupabaseClient,
   req: ZoeRequest,
@@ -472,7 +505,8 @@ export async function zoeQueryData(
   // ZOE 1.5 (03/09): Profilindex eigener Creator, ein Index je Anfrage, nur die
   // ausgelieferte Seite. Mehrdeutige Handles werden nie zusammengefuehrt.
   const getCreatorDetail = prepareCreatorDetails(data, now);
-  for (const p of page.items) if (p.own) p.detail = getCreatorDetail(p);
+  const official = await monthlyFor(sb, page.items, now);
+  for (const p of page.items) if (p.own) p.detail = getCreatorDetail(p, official.get(p.handle.toLowerCase()));
   const feed = feedText(board, req.market, now);
   // ZOE 1.4 (ABNAHME_SCOUT_0003): Zaehlerfolge je Markt und Grund fuer ein leeres Scouting
   const diag = recruiting ? funnelFor(candInput, all, req.market) : null;
