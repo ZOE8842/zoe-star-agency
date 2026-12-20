@@ -46,7 +46,7 @@ export function ZoeSwitch() {
   // und verschwindet erst, wenn die ZOE-Oberflaeche gemountet ist und ihr eigenes
   // Menue zeigt (html[data-zoe-ui="ready"], gesetzt in ZoeOverlay). Haengt der
   // Datenabruf oder ist das Skript blockiert, bleibt dieses Menue stehen.
-  if (active !== "admin" && active !== "planung" && active !== "akademie") return <ZoeNativeMenu active={active} />;
+  if (active !== "admin" && active !== "planung" && active !== "akademie" && active !== "finanzen") return <ZoeNativeMenu active={active} />;
   const selected = dark ? "bg-white text-black" : "bg-[#f0edff] text-[#6045d9]";
   const idle = dark ? "hover:bg-neutral-800" : "hover:bg-[#f7f8fb]";
   return (

@@ -19,7 +19,8 @@ import {
   type RoomRecord,
   type SelectInput,
 } from "./selection";
-import { sourceState, teamFreshness, TEAM_STALE_MS, tiktokLiveUrl, type HealthRow, type SourceState } from "./view";
+import { sourceLabel, sourceState, teamFreshness, TEAM_STALE_MS, tiktokLiveUrl, type HealthRow, type SourceState } from "./view";
+import { scoutEmptyText, todayOnly } from "@/lib/zoe-ui/model";
 
 // ── Rohzeilen ──────────────────────────────────────────────────────────────
 
@@ -292,7 +293,8 @@ export async function loadLiveData(sb: SupabaseClient, now: number, zoe?: { team
 export function selectInput(data: LiveData, market: Market, now: number): SelectInput<LiveRoom> {
   return {
     market,
-    rooms: data.rooms,
+    // ZOE 1.6: Raeume vom Vortag ohne neue Meldung zaehlen nirgends (gemeinsame Tagesregel)
+    rooms: todayOnly(data.rooms, now, (r) => r.at),
     checks: data.checks,
     master: data.master,
     roster: data.roster,
@@ -407,6 +409,8 @@ export interface MarketStatus {
   teamScrapedAt: number | null;
   teamLiveCount: number | null;
   teamLiveTotal: number | null;
+  // ZOE 1.6: gleicher Text fuer ein leeres Scouting wie in der ZOE-Ansicht
+  scoutEmpty: string;
 }
 
 export interface BoardView {
@@ -424,6 +428,7 @@ export interface BoardView {
 
 function supporterLabel(ref: string): string {
   // "m:<label>" = intern markiert (Label aus der lokalen Liste), sonst Hash
+  if (/^wl:[0-9]{1,18}$/.test(ref)) return "Watchlist #" + ref.slice(3); // Supporter 1.4
   if (ref.startsWith("m:")) return "Markiert " + ref.slice(2, 22);
   return "Markiert #" + ref.replace(/^[a-z]+:/, "").slice(0, 6);
 }
@@ -606,9 +611,22 @@ export function buildBoard(data: LiveData, now: number): BoardView {
       ? select(selectInput(data, m, now))
       : { scout: [], team: [], pending: [], unclear: [] };
     for (const s of res.scout) scout.push(card(s, now, s.checked, data, eventsByRoom, watch));
+    // ZOE 1.6: Master-Kandidaten heute (eindeutige sec_uid, ohne Team) fuer den Leertext
+    const masterToday = new Set(
+      todayOnly(data.rooms, now, (r) => r.at)
+        .filter((r) => r.market === m && data.master.has(r.id) && !data.roster.has(r.id))
+        .map((r) => r.id),
+    ).size;
+    const feedNow = sourceState(data.health, "scout_feed", m, now, BOARD_ROOM_TTL_MS);
+    const scoutEmpty = scoutEmptyText(
+      { liveFresh: res.scout.length + res.pending.length, master: masterToday },
+      { ok: feedNow === "ok", label: sourceLabel(feedNow, now) },
+      res.pending.length,
+    );
     team.push(...teamCards(m, res.team.map((t) => card(t, now, null, data, eventsByRoom, watch)), data, now));
     markets[m] = {
       ...feedStatus(data, m, now, res),
+      scoutEmpty,
       roomWs: sourceState(data.health, "room_ws", m, now),
       team: sourceState(data.health, "backstage_overview", m, now, TEAM_STALE_MS),
       teamScrapedAt: data.teamBackstage.find((t) => t.market === m)?.scrapedAt ?? null,

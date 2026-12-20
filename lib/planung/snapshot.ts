@@ -125,44 +125,88 @@ async function withPortal(sb: SupabaseClient, base: Extract<SnapshotState, { kin
 // Schlüssel ist tiktok_handle_normalized (Migration 0046). Keine Hochrechnung, fehlend bleibt null.
 const num = (v: unknown): number | null => (v === null || v === undefined || v === "" || !Number.isFinite(Number(v)) ? null : Number(v));
 
+// Monatswerte lesen (gemeinsam für Planung und Finanzen 1.6). Nur lesend über die Admin-Sitzung (RLS).
+// handles = null -> alle Creator des Monats. Fehler werden gemeldet, nie als 0 gefüllt.
+export interface MonthlyRow { valid_live_days: number | null; live_minutes_total: number | null; diamonds_month: number | null; synced_at: string | null }
+export interface RevenueRow { total_revenue_usd: number | null; forecast_bonus_usd: number | null; synced_at: string | null }
+export interface MonthlyMetrics {
+  month: string;
+  monthly: Map<string, MonthlyRow>;
+  revenue: Map<string, RevenueRow>;
+  monthlyError: boolean;
+  revenueError: boolean;
+  lastSyncedAt: string | null;
+}
+
+// Seitenweise lesen (Codex P2): nie still bei 1.000 Zeilen abschneiden. Mehr als maxPages Seiten -> error.
+// make(from, to) baut die Abfrage jedes Mal neu, weil eine Supabase-Abfrage nur einmal ausgeführt werden kann.
+type Page = { data: unknown[] | null; error: unknown };
+export async function readAllPages(make: (from: number, to: number) => PromiseLike<Page>, pageSize = 1000, maxPages = 20): Promise<{ data: Record<string, unknown>[]; error: boolean }> {
+  const out: Record<string, unknown>[] = [];
+  for (let i = 0; i < maxPages; i++) {
+    const r = await make(i * pageSize, (i + 1) * pageSize - 1);
+    if (r.error) return { data: out, error: true };
+    const rows = (r.data ?? []) as Record<string, unknown>[];
+    out.push(...rows);
+    if (rows.length < pageSize) return { data: out, error: false };
+  }
+  return { data: out, error: true }; // zu viele Zeilen: als unvollständig melden
+}
+
+export async function readMonthlyMetrics(sb: SupabaseClient, month: string, handles: string[] | null): Promise<MonthlyMetrics> {
+  const mq = (from: number, to: number) => {
+    let q = sb.from("creator_monthly_metrics")
+      .select("tiktok_handle_normalized, valid_live_days, live_minutes_total, diamonds_month, synced_at")
+      .eq("month", month);
+    if (handles) q = q.in("tiktok_handle_normalized", handles);
+    return q.order("tiktok_handle_normalized").range(from, to);
+  };
+  const rq = (from: number, to: number) => {
+    let q = sb.from("creator_revenue_metrics")
+      .select("tiktok_handle_normalized, total_revenue_usd, forecast_bonus_usd, synced_at")
+      .eq("period_month", month);
+    if (handles) q = q.in("tiktok_handle_normalized", handles);
+    return q.order("tiktok_handle_normalized").range(from, to);
+  };
+  const [m, r] = await Promise.all([readAllPages(mq), readAllPages(rq)]);
+  const stamps: string[] = [];
+  const monthly = new Map<string, MonthlyRow>();
+  for (const x of m.error ? [] : m.data) {
+    monthly.set(String(x.tiktok_handle_normalized), { valid_live_days: num(x.valid_live_days), live_minutes_total: num(x.live_minutes_total), diamonds_month: num(x.diamonds_month), synced_at: x.synced_at ? String(x.synced_at) : null });
+    if (x.synced_at) stamps.push(String(x.synced_at));
+  }
+  const revenue = new Map<string, RevenueRow>();
+  for (const x of r.error ? [] : r.data) {
+    revenue.set(String(x.tiktok_handle_normalized), { total_revenue_usd: num(x.total_revenue_usd), forecast_bonus_usd: num(x.forecast_bonus_usd), synced_at: x.synced_at ? String(x.synced_at) : null });
+    if (x.synced_at) stamps.push(String(x.synced_at));
+  }
+  return { month, monthly, revenue, monthlyError: !!m.error, revenueError: !!r.error, lastSyncedAt: stamps.sort().pop() ?? null };
+}
+
 async function withMonthly(sb: SupabaseClient, base: Extract<SnapshotState, { kind: "ok" }>): Promise<Extract<SnapshotState, { kind: "ok" }>> {
   const data = base.data;
   const month = data.today.slice(0, 8) + "01";
   const handles = data.people.filter((p) => p.market === "DE").map((p) => p.handle.toLowerCase());
   if (!handles.length) return base;
   try {
-    const [m, r] = await Promise.all([
-      sb.from("creator_monthly_metrics")
-        .select("tiktok_handle_normalized, valid_live_days, live_minutes_total, diamonds_month, synced_at")
-        .eq("month", month).in("tiktok_handle_normalized", handles).limit(1000),
-      sb.from("creator_revenue_metrics")
-        .select("tiktok_handle_normalized, total_revenue_usd, synced_at")
-        .eq("period_month", month).in("tiktok_handle_normalized", handles).limit(1000),
-    ]);
-    const mm = new Map((m.error ? [] : m.data ?? []).map((x) => [String(x.tiktok_handle_normalized), x]));
-    const rr = new Map((r.error ? [] : r.data ?? []).map((x) => [String(x.tiktok_handle_normalized), x]));
-    const stamps: string[] = [];
+    const mm = await readMonthlyMetrics(sb, month, handles);
     for (const p of data.people) {
       if (p.market !== "DE") continue;
       const h = p.handle.toLowerCase();
-      const a = mm.get(h), b = rr.get(h);
+      const a = mm.monthly.get(h), b = mm.revenue.get(h);
       // Codex P2: nur Werte des abgefragten Monats zeigen, alte Snapshot-Werte nie stehen lassen
       p.days = p.minutes = p.diamonds = p.agency = null;
       if (a) {
-        p.days = num(a.valid_live_days);
-        p.minutes = num(a.live_minutes_total);
-        p.diamonds = num(a.diamonds_month);
-        if (a.synced_at) stamps.push(String(a.synced_at));
+        p.days = a.valid_live_days;
+        p.minutes = a.live_minutes_total;
+        p.diamonds = a.diamonds_month;
       }
-      if (b) {
-        p.agency = num(b.total_revenue_usd);
-        if (b.synced_at) stamps.push(String(b.synced_at));
-      }
+      if (b) p.agency = b.total_revenue_usd;
     }
-    const last = stamps.sort().pop();
-    const note = m.error || r.error
+    const last = mm.lastSyncedAt;
+    const note = mm.monthlyError || mm.revenueError
       ? "Monatswerte nicht vollständig lesbar"
-      : `Monatswerte ${mm.size}/${handles.length} Creator` + (last ? `, Stand ${new Date(last).toLocaleString("de-DE", { timeZone: "Europe/Berlin", dateStyle: "short", timeStyle: "short" })}` : "");
+      : `Monatswerte ${mm.monthly.size}/${handles.length} Creator` + (last ? `, Stand ${new Date(last).toLocaleString("de-DE", { timeZone: "Europe/Berlin", dateStyle: "short", timeStyle: "short" })}` : "");
     data.asOf = data.asOf + " · " + note;
     return { ...base, data };
   } catch {

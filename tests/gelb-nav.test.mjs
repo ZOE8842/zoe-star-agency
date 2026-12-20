@@ -15,8 +15,9 @@ async function entry() {
 test('Leiste: Rueckweg zur klassischen Adminuebersicht und die drei Bereiche', async () => {
   const e = await entry()
   assert.equal(e.ZOE_CLASSIC_ADMIN, '/portal/admin?ansicht=klassisch')
-  assert.deepEqual(e.ZOE_AREAS.map((a) => a.href), ['/portal/admin/zoe/heute', '/portal/admin/zoe', '/portal/admin/scout', '/portal/admin/planung', '/portal/admin/akademie'])
+  assert.deepEqual(e.ZOE_AREAS.map((a) => a.href), ['/portal/admin/zoe/heute', '/portal/admin/zoe', '/portal/admin/scout', '/portal/admin/planung', '/portal/admin/akademie', '/portal/admin/finanzen'])
   assert.equal(e.zoeAreaOf('/portal/admin/akademie'), 'akademie')
+  assert.equal(e.zoeAreaOf('/portal/admin/finanzen'), 'finanzen')
   assert.equal(e.zoeAreaOf('/portal/admin/planung'), 'planung')
   assert.equal(e.zoeAreaOf('/portal/admin/zoe/heute'), 'today')
   assert.equal(e.zoeAreaOf('/portal/admin/zoe/'), 'live')
@@ -69,6 +70,8 @@ test('Teamzeile aus Backstage (anderer Markt) bleibt im Roster', async () => {
   const js = stripTypeScriptTypes(readFileSync(src, 'utf8'))
     .replace('"./selection"', JSON.stringify(new URL('./selection.ts', src).href))
     .replace('"./view"', JSON.stringify(new URL('./view.ts', src).href))
+    // ZOE 1.6: gemeinsame Tagesregel/Leertext aus dem Modell
+    .replace('"@/lib/zoe-ui/model"', JSON.stringify(new URL('../zoe-ui/model.ts', src).href))
   const {loadLiveData} = await import('data:text/javascript;base64,' + Buffer.from(js).toString('base64'))
   const now = Date.now(), ts = (age) => new Date(now - age).toISOString()
   const feed = {market: 'DE', room_id: '3000', creator_id: 'uid1', handle: 'demo', source: 'scout_feed', in_master: true, is_team: false,

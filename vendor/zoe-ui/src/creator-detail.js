@@ -7,9 +7,9 @@ function creatorDetailPanel(detail) {
   const fact = (name, value) => '<div><dt>'+name+'</dt><dd>'+esc(value)+'</dd></div>';
   const o = detail.official;
   const official = o ? '<h3>Entwicklung · '+esc(o.month)+'</h3><small>Backstage · '+instant(o.at)+' Uhr</small>'+
-    '<dl>'+fact('LIVE-Zeit',time(o.liveMinutes))+fact('Gültige Tage',fmt(o.validDays))+
+    '<dl>'+fact('LIVE-Zeit',time(o.liveMinutes))+fact('Diamanten (Monat)',fmt(o.diamonds))+fact('Agenturanteil USD',o.revenueUsd==null?'–':Number(o.revenueUsd).toLocaleString('de-DE',{minimumFractionDigits:2,maximumFractionDigits:2}))+fact('Gültige Tage',fmt(o.validDays))+
     fact('Liga',o.league || '–')+fact('Star Creator',flag(o.starCreator))+
-    fact('LIVE Pro',flag(o.livePro))+fact('Graduierungen',fmt(o.graduations))+'</dl>' :
+    fact('LIVE Pro',flag(o.livePro))+fact('Graduierungen',fmt(o.graduations))+'</dl>'+(o.league==null&&o.starCreator==null&&o.livePro==null&&o.graduations==null?'<small>Liga, Star Creator, LIVE Pro und Graduierung fehlen noch (Teamliste mit stabiler ID offen).</small>':'') :
     '<small>Monatswerte und Status aus Backstage fehlen noch.</small>';
   const rows = detail.history.map(r => {
     const state = r.state==='ended'?'Ende gemeldet':r.state==='live'?'LIVE gemeldet':'Status unklar';

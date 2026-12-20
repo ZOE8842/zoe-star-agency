@@ -159,6 +159,16 @@ export function berlinDayStart(now: number): number {
   return t;
 }
 
+// ZOE 1.6 (03): EINE gemeinsame Tagesregel fuer ZOE-Ansicht, altes LIVE-Raster
+// (lib/live/data.ts selectInput) und Scout 1.1 (lib/scout/project-bindings.ts).
+export function todayOnly<T>(rows: readonly T[], now: number, at: (row: T) => number): T[] {
+  const start = berlinDayStart(now);
+  return rows.filter((r) => {
+    const t = at(r);
+    return Number.isFinite(t) && t >= start;
+  });
+}
+
 // ── Admin-Diagnose: Zaehlerfolge je Markt (ZOE 1.4, Ursache der "52") ─────────
 // Jede Zahl ist eine Anzahl eindeutiger sec_uid (Einheit "Creator"), ausser
 // rows/rooms (Raumzeilen / Raeume). Grundlage: dieselben Eingaben wie
@@ -169,6 +179,9 @@ export interface ZoeFunnel {
   previousDay: number; // davon vom Vortag ohne neue Meldung (ausgeblendet)
   rooms: number; // eindeutige Raeume
   noId: number; // Raumzeilen ohne stabile ID (Identitaet offen)
+  // ZOE 1.6 (aus dem alten LIVE-Raster uebernommen): Alarmstatus; null = unbekannt
+  alertsArmed?: boolean | null;
+  alertsOpen?: number | null;
   ids: number; // eindeutige sec_uid
   team: number; // davon eigene Creator (nie im Scouting)
   notMaster: number; // davon nicht als Masterlisten-Kandidat markiert
@@ -188,14 +201,23 @@ export function funnelText(f: ZoeFunnel): string {
     (f.previousDay ? ` (davon ${f.previousDay} vom Vortag ausgeblendet)` : "") +
     ` → ${f.ids} Creator → −${f.team} eigene → −${f.notMaster} nicht Masterliste → ${f.master} Master-Kandidaten` +
     ` → ${f.liveFresh} frisch LIVE → ${f.freeFresh} frisch als frei geprüft` +
-    ` → −${f.reserved} reserviert, −${f.globalOff} global aus, −${f.hiddenMine} für mich ausgeblendet → ${f.visible} sichtbar.`
+    ` → −${f.reserved} reserviert, −${f.globalOff} global aus, −${f.hiddenMine} für mich ausgeblendet → ${f.visible} sichtbar.` +
+    // ZOE 1.6: Restfunktionen des alten LIVE-Rasters
+    ` Identität offen (ohne stabile ID, nie entscheidbar): ${f.noId} Raumzeilen.` +
+    (f.alertsArmed === undefined
+      ? ""
+      : f.alertsArmed === null
+        ? " Alarme: Stand unbekannt."
+        : f.alertsArmed
+          ? ` Alarme: aktiv · ${f.alertsOpen ?? "?"} offen.`
+          : " Alarme: aus (nicht aktiviert).")
   );
 }
 
 // Leeres Scouting: "Keine geprüften freien Lives" nur bei aktueller Quelle und
 // wenn kein frisch LIVE-Profil mehr auf eine Pruefung wartet. Sonst der Grund.
 export function scoutEmptyText(
-  f: ZoeFunnel,
+  f: Pick<ZoeFunnel, "liveFresh" | "master">,
   feed: { ok: boolean; label: string },
   unchecked: number,
 ): string {

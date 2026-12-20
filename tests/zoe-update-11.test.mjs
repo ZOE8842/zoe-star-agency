@@ -7,10 +7,10 @@ import {readFileSync} from 'node:fs'
 import {createHash} from 'node:crypto'
 import vm from 'node:vm'
 
-// Zeilenenden vereinheitlichen (Windows-Checkout mit CRLF)
-const read = (p) => readFileSync(new URL('../' + p, import.meta.url), 'utf8').replace(/\r\n/g, '\n')
-// Bundles enthalten die Quellen byteweise (inkl. Zeilenenden)
-const readRaw = (p) => readFileSync(new URL('../' + p, import.meta.url), 'utf8')
+// Integration 1.4: Zeilenenden vereinheitlichen (Windows-Checkout mit CRLF)
+const read = (p) => readFileSync(new URL('../' + p, import.meta.url), 'utf8').replaceAll(String.fromCharCode(13) + String.fromCharCode(10), String.fromCharCode(10))
+// Bundles: build.cjs normalisiert Zeilenenden (040a4cf), deshalb wie read()
+const readRaw = read
 const bytes = (p) => readFileSync(new URL('../' + p, import.meta.url))
 const sha = (b) => createHash('sha256').update(b).digest('hex').toUpperCase()
 
@@ -128,7 +128,7 @@ test('Bundles entsprechen den Quellen', () => {
 test('Keine doppelte Leiste: auf ZOE-Seiten nur natives Ersatzmenue, das nach dem Mount verschwindet', () => {
   const src = read('components/zoe-ui/ZoeSwitch.tsx')
   // ZOE 1.5: Heute/LIVE/Scout bekommen das native Menue aus der Serverausgabe (ohne JS bedienbar)
-  assert.match(src, /if \(active !== "admin" && active !== "planung" && active !== "akademie"\) return <ZoeNativeMenu active=\{active\} \/>;/)
+  assert.match(src, /if \(active !== "admin" && active !== "planung" && active !== "akademie" && active !== "finanzen"\) return <ZoeNativeMenu active=\{active\} \/>;/)
   assert.match(read('components/zoe-ui/ZoeSwitch.module.css'), /:global\(html\[data-zoe-ui="ready"\]\) \.bar \{\s*display: none;/)
   for (const f of ['components/zoe-ui/ZoeOverlay.tsx', 'components/scout/ZoeOverlay.tsx']) {
     assert.match(read(f), /document\.documentElement\.dataset\.zoeUi = "ready"/, f)

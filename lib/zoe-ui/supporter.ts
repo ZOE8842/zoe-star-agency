@@ -15,6 +15,8 @@ export type SupporterAlert = {
 type Marked = LiveData["events"][number] & { supporter_marked?: boolean };
 function display(ref: string | null): string | null {
   if (!ref) return null;
+  // Supporter 1.4 (Agent 04): Watchlist-Eintrag aus dem Dienst (--supporter-gifts)
+  if (/^wl:[0-9]{1,18}$/.test(ref)) return "Watchlist #" + ref.slice(3);
   if (ref.startsWith("m:")) {
     const name = ref.slice(2).trim().slice(0, 20);
     return name.length >= 2 ? "Markiert " + name : null;

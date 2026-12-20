@@ -11,12 +11,20 @@ import { requireAdmin } from "@/lib/supabase/auth-helpers";
 import { hasLiveAccess } from "@/lib/live/data";
 import { ScoutPanel } from "@/components/scout/ScoutPanel";
 import { queryAction } from "./actions";
+import { redirect } from "next/navigation";
+import { legacyScoutRedirect, ZOE_SCOUTING } from "@/lib/zoe-ui/legacy";
 
 export const dynamic = "force-dynamic";
 export const metadata: Metadata = { title: "ZOE · Scout 1.1", robots: { index: false, follow: false } };
 
-export default async function ScoutPage() {
+export default async function ScoutPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ ansicht?: string | string[] }>;
+}) {
   const { supabase } = await requireAdmin();
+  // ZOE 1.6: Weiterleitung auf die ZOE-Ansicht, nur Vorschau (lib/zoe-ui/legacy.ts)
+  if (legacyScoutRedirect(process.env.ZOE_LEGACY_SCOUT_REDIRECT, (await searchParams).ansicht, process.env.VERCEL_ENV)) redirect(ZOE_SCOUTING);
   if (!(await hasLiveAccess(supabase))) {
     return (
       <main style={{ padding: 24, fontFamily: "system-ui, sans-serif" }}>

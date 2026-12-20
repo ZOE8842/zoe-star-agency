@@ -12,7 +12,9 @@ const fs = require("node:fs");
 const path = require("node:path");
 
 const dir = path.join(__dirname, "src");
-const read = (f) => fs.readFileSync(path.join(dir, f), "utf8");
+// Integration 1.4: Zeilenenden vereinheitlichen, damit das Bundle auf Windows (CRLF-Checkout)
+// und Vercel/Linux bytegleich entsteht
+const read = (f) => fs.readFileSync(path.join(dir, f), "utf8").replace(/\r\n/g, "\n");
 const out = path.join(__dirname, "..", "..", "public", "zoe-ui", "zoe.js");
 
 // ZOE 1.1: brand.js (Marke/Modus, aus brand.mjs) vor ui.js; CSS-Reihenfolge
