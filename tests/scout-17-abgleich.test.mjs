@@ -145,3 +145,13 @@ test('B3: Oberflaeche zeigt Stand unklar statt 0, Diagnose einklappbar, Supporte
   assert.match(srv, /recruiting && feedState !== "ok" \? \{ \.\.\.c, live: null \}/)
   assert.match(srv, /board && feedState === "ok" && data\.armedAt !== null/)
 })
+
+// Abgleich 00-21 (02/03/04): externer Link gekennzeichnet, Abdeckung und Alter im Kurzhinweis
+test('Abgleich 00-21: TikTok-Link als extern, Abdeckung und Alter sichtbar', () => {
+  const ui = readFileSync(new URL('../vendor/zoe-ui/src/ui.js', import.meta.url), 'utf8')
+  assert.equal((ui.match(/LIVE auf TikTok öffnen · extern/g) || []).length, 2)
+  assert.doesNotMatch(ui, /LIVE auf TikTok öffnen \$\{ic/)
+  const srv = readFileSync(new URL('../lib/zoe-ui/server.ts', import.meta.url), 'utf8')
+  assert.match(srv, /letzter Abgleich vor \$\{/)
+  assert.match(srv, /Stichprobe, keine vollständige Abdeckung/)
+})

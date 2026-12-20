@@ -605,9 +605,16 @@ export async function zoeQueryData(
     summary = { ...own.summary, asOf: feed.asOf };
     // B3 (20.12.): kurzer Hinweis sichtbar, lange Diagnose einklappbar (noticeMore)
     const quelle = feedState === "ok" ? "Quelle aktuell" : `Stand unklar: ${sourceLabel(feedState, now)}`;
+    // Abgleich 00-21 (02/03/04): Alter des Abgleichs und Abdeckung immer sichtbar, Details eingeklappt
+    const lastAt = board ? board.markets[req.market].lastSuccessAt : null;
+    const alter = lastAt ? ` · letzter Abgleich vor ${Math.max(0, Math.floor((now - lastAt) / 60_000))} min` : " · noch kein Abgleich";
+    const cov = diag?.coverage;
+    const abdeckung = cov
+      ? ` · heute gesichtet ${cov.seenToday}${cov.masterTotal !== null ? " von " + cov.masterTotal.toLocaleString("de-DE") + " (Masterliste)" : " (Masterliste unbekannt)"} · Stichprobe, keine vollständige Abdeckung`
+      : "";
     noticeMore = feed.text + (diag ? " " + funnelText(diag) : "");
     notice =
-      `Scout-Feed ${req.market}: ${quelle}.` +
+      `Scout-Feed ${req.market}: ${quelle}${alter}${abdeckung}.` +
       (req.view === "master"
         ? " Masterliste hier = Kandidaten, die in diesem Fenster in Räumen gesichtet wurden, nicht die vollständige Liste vom Haupt-PC."
         : "") +
