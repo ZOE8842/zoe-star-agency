@@ -337,12 +337,23 @@ test("R2: zwei Raeume desselben Kontos - Geschenk im ersten, Besuch im zweiten, 
 
 test("R2: Glocke nennt den belegten Grund statt pauschal 'deaktiviert'", () => {
   const rows = [ev("z1"), ev("z1"), ev("z2", { final: false }), ev("z3", { kind: "visit", event_id: "v:7001:z3" })];
-  const st = S.alertState(true, null, "ok", rows, "DE");
+  const st = S.alertState(true, null, "ok", rows, "DE", now);
   assert.deepEqual(st, { state: "nicht_scharf", roomWs: "ok", gifts: 1, visits: 1 });
   const html = UI.supporterPanel(null, "DE", false, st);
   assert.match(html, /noch nicht freigegeben \(nicht scharfgeschaltet\)/);
   assert.match(html, /1 abgeschlossene Geschenke, 1 Besuche markierter Supporter · Raumverbindung: ok/);
   assert.doesNotMatch(html, /deaktiviert oder die Verbindung fehlt/);
-  assert.match(UI.supporterPanel(null, "DE", false, S.alertState(false, null, null, [], "DE")), /LIVE-Daten nicht lesbar/);
-  assert.equal(S.alertState(true, 1_700_000_000_000, "ok", [], "DE").state, "aktiv");
+  assert.match(UI.supporterPanel(null, "DE", false, S.alertState(false, null, null, [], "DE", now)), /LIVE-Daten nicht lesbar/);
+  assert.equal(S.alertState(true, now - 1000, "ok", [], "DE", now).state, "aktiv");
+  // Codex P2: Zukunft = nicht scharf; gestoerte Raumverbindung -> keine "keine Geschenke"-Aussage
+  assert.equal(S.alertState(true, now + 60_000, "ok", [], "DE", now).state, "nicht_scharf");
+  const gestört = UI.supporterPanel([], "DE", false, S.alertState(true, now - 1000, "stale", [], "DE", now));
+  assert.match(gestört, /Erfassung gestört.*keine bestätigte Null/);
+  assert.doesNotMatch(gestört, /Aktuell keine bestätigten Geschenke/);
+});
+
+test("Entscheidung Nesip: eigene Creator - Hinweis 'nicht erfasst', keine stille Null", () => {
+  const html = UI.supportBlock({ handle: "eigen", own: true, supporter: null }, "ok");
+  assert.match(html, /Eigene Räume werden nicht verbunden.*keine bestätigte Null/);
+  assert.doesNotMatch(html, /Keine markierten Ereignisse/);
 });

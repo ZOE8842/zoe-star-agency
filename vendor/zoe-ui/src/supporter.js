@@ -12,7 +12,11 @@ const supKnown=k=>k==='team'?'eigener Creator':k==='master'?'Masterliste':'unbek
 const supFilters={all:'Alle Profile',gift:'Mit Geschenk eines markierten Supporters',visit:'Mit Anwesenheit eines markierten Supporters'};
 
 // Supporter-Block im Creator-Profil
+// Entscheidung Nesip 20.12.2026: eigene Streamer-Raeume werden NICHT verbunden. Geschenke markierter
+// Supporter an eigene Creator werden deshalb nicht erfasst - das ist keine bestaetigte Null.
+const supOwnNote='<small class="supnote">Eigene Räume werden nicht verbunden (Entscheidung Nesip 20.12.2026). Geschenke markierter Supporter an eigene Creator werden deshalb nicht erfasst. Das ist keine bestätigte Null.</small>';
 function supportBlock(p,sourceState){
+ if(p&&p.own)return '<h3>Supporter</h3>'+supOwnNote;
  const s=p.supporter;
  const head='<h3>Supporter</h3>'+(sourceState==='inactive'?supInactive:'');
  if(sourceState==='missing'||s?.state==='missing')return head+'<div class="support"><small>Daten fehlen · Ereignisquelle nicht lesbar. Das heißt nicht, dass niemand geschenkt hat.</small></div>';
@@ -42,7 +46,9 @@ function supporterPanel(alerts, market, stale, st) {
   if (st && st.state === 'nicht_verbunden') return '<p>LIVE-Daten nicht lesbar. Das heißt nicht, dass niemand geschenkt hat.</p>';
   if (st && st.state === 'nicht_scharf') return '<p>Supporter-Hinweise sind noch nicht freigegeben (nicht scharfgeschaltet). Erfasste Ereignisse stehen im Profil und unter „Supporter“ neben der Suche.</p>'+lage;
   if (!Array.isArray(alerts)) return '<p>Supporter-Hinweise sind deaktiviert oder die Verbindung fehlt.</p>'+lage;
-  if (!alerts.length) return '<p>Aktuell keine bestätigten Geschenke an geprüfte, freie LIVE-Profile in '+esc(market)+'.</p>';
+  // Codex P2: bei gestoerter Raumverbindung keine "keine Geschenke"-Aussage
+  if (!alerts.length && st && st.roomWs !== 'ok') return '<p>Keine bestätigten Hinweise. Erfassung gestört: Die Raumverbindung meldet „'+esc(st.roomWs||'unbekannt')+'“. Das ist keine bestätigte Null.</p>'+lage;
+  if (!alerts.length) return '<p>Aktuell keine bestätigten Geschenke an geprüfte, freie LIVE-Profile in '+esc(market)+'.</p>'+lage;
   const when = new Intl.DateTimeFormat('de-DE',{timeZone:'Europe/Berlin',day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'});
   const creators = new Set(alerts.map(a=>a.creatorId)).size;
   const rows = alerts.map(a=>{

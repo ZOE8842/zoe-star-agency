@@ -732,7 +732,7 @@ export async function zoeQueryData(
       alerts: board ? supporterAlerts(data, select(selectInput(data, req.market, now)).scout, req.market, now) : null,
       // Abgleich 1.7: inaktive Erfassung klar ausweisen (Raumverbindung nicht "ok")
       supportState: !supportOk ? "missing" : board.markets[req.market].roomWs === "ok" ? "ok" : "inactive",
-      alertState: alertState(supportOk, data.armedAt, board ? board.markets[req.market].roomWs : null, data.events, req.market),
+      alertState: alertState(supportOk, data.armedAt, board ? board.markets[req.market].roomWs : null, data.events, req.market, now),
       // ZOE 1.4: Zaehlerfolge nur fuer die Scouting-Ansichten (Admin-Diagnose)
       ...(diag
         ? {

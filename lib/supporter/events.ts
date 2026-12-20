@@ -307,11 +307,14 @@ export function alertState(
   roomWs: string | null,
   rows: SupportEventRow[],
   market: string,
+  now: number,
 ): ZoeAlertState {
   const m = rows.filter((e) => e.market === market);
   const gifts = new Set(m.filter((e) => e.kind === "gift" && e.final === true).map((e) => e.event_id)).size;
   const visits = new Set(m.filter((e) => e.kind === "visit").map((e) => e.event_id)).size;
-  const state = !connected ? "nicht_verbunden" : armedAt === null || !Number.isSafeInteger(armedAt) ? "nicht_scharf" : "aktiv";
+  // Codex P2: Zeitpunkt in der Zukunft gilt wie supporterAlerts als nicht scharf
+  const scharf = armedAt !== null && Number.isSafeInteger(armedAt) && armedAt <= now;
+  const state = !connected ? "nicht_verbunden" : scharf ? "aktiv" : "nicht_scharf";
   return { state, roomWs, gifts, visits };
 }
 
