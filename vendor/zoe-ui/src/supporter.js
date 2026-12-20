@@ -7,15 +7,19 @@
    - Wert nur als Katalogwert gekennzeichnet, sonst "kein belastbares Feld".
    - Supporter nur als Markierung (Label/Hash), nie mit Klarnamen. */
 const supWhen=iso=>{const t=Date.parse(iso);return Number.isFinite(t)?new Date(t).toLocaleString('de-DE',{timeZone:'Europe/Berlin',day:'2-digit',month:'2-digit',year:'numeric',hour:'2-digit',minute:'2-digit'})+' Uhr':'–'};
+const supInactive='<small class="supnote">Erfassung nicht aktiv: Die Raumverbindung läuft gerade nicht. Neue Geschenke werden nicht erfasst, das ist keine bestätigte Null.</small>';
+const supKnown=k=>k==='team'?'eigener Creator':k==='master'?'Masterliste':'unbekannter Host · nur Hinweis, nicht im Bestand';
 const supFilters={all:'Alle Profile',gift:'Mit Geschenk eines markierten Supporters',visit:'Mit Anwesenheit eines markierten Supporters'};
 
 // Supporter-Block im Creator-Profil
+// Korrektur Nesip 20.12.2026: Supporter-Erfassung immer in ALLEN Raeumen, auch eigenen Creatorn.
+// Eigene Creator bekommen denselben Block (ohne verbundenen Raum: "nur verbundene Raeume").
 function supportBlock(p,sourceState){
  const s=p.supporter;
- const head='<h3>Supporter</h3>';
+ const head='<h3>Supporter</h3>'+(sourceState==='inactive'?supInactive:'');
  if(sourceState==='missing'||s?.state==='missing')return head+'<div class="support"><small>Daten fehlen · Ereignisquelle nicht lesbar. Das heißt nicht, dass niemand geschenkt hat.</small></div>';
  if(!s)return head+'<div class="support"><small>Keine markierten Ereignisse im aktuellen Datenfenster. Erfasst werden nur verbundene Räume.</small></div>';
- const gifts=(s.gifts||[]).map(g=>`<div class="supline" data-event="${esc(g.eventId)}"><strong>${esc(g.supporter)} → ${esc(g.recipient)}</strong><small>${esc(g.gift??'Geschenk (Name fehlt)')} · ${fmt(g.count)}× · ${supWhen(g.at)}</small><small>Wert: ${g.value==null?'kein belastbares Feld':fmt(g.value)+' '+esc(g.unit)} · Quelle: ${esc(g.source)}</small></div>`).join('');
+ const gifts=(s.gifts||[]).map(g=>`<div class="supline" data-event="${esc(g.eventId)}"><strong>${esc(g.supporter)} → ${esc(g.recipient)}</strong><small>${esc(g.gift??'Geschenk (Name fehlt)')} · ${fmt(g.count)}× · ${supWhen(g.at)}${g.room?' · Raum '+esc(g.room):''}</small><small>Wert: ${g.value==null?'kein belastbares Feld':fmt(g.value)+' '+esc(g.unit)} · Quelle: ${esc(g.source)}</small></div>`).join('');
  const more=s.giftTotal>(s.gifts||[]).length?`<small>+${fmt(s.giftTotal-s.gifts.length)} ältere Geschenke</small>`:'';
  const u=s.unassigned||{},open=(u.guest||0)+(u.unknown||0)+(u.hostWithoutId||0);
  const unassigned=open?`<small class="supnote">${fmt(open)} Geschenk${open===1?'':'e'} markierter Supporter im Raum nicht zugeordnet (${fmt(u.guest||0)} an Gäste ohne ID, ${fmt(u.unknown||0)} Empfänger unbekannt, ${fmt(u.hostWithoutId||0)} Raum ohne stabile ID). Nicht @${esc(p.handle)} zugerechnet.</small>`:'';
@@ -27,16 +31,22 @@ function supportBlock(p,sourceState){
 function supportSheet(res,current){
  const marks=res.markings||[];
  const opts=Object.entries(supFilters).map(([k,t])=>`<button data-a="sup-${k}" class="supopt ${current===k?'on':''}" aria-pressed="${current===k}">${esc(t)}</button>`).join('');
- const list=res.supportState==='missing'?'<p>Daten fehlen · Ereignisquelle nicht lesbar.</p>':marks.length?marks.map(m=>`<div class="supline"><strong>${esc(m.supporter)}</strong><small>Geschenke an ${fmt(m.creatorsWithGift)} Creator · ${fmt(m.gifts)} Ereignisse · ${fmt(m.visits)}× anwesend${m.lastAt?' · zuletzt '+supWhen(m.lastAt):''}</small></div>`).join(''):'<p>Keine markierten Ereignisse im Datenfenster. Watchlist leer oder keine Raumverbindung.</p>';
- return `<h3>Filter</h3><div class="supopts">${opts}</div><h3>Markierte Supporter</h3><small>Nur verbundene Räume, keine Vollständigkeit für fremde Räume. Gäste ohne ID werden nie dem Host zugerechnet.</small><div class="support">${list}</div>`;
+ const list=res.supportState==='missing'?'<p>Daten fehlen · Ereignisquelle nicht lesbar.</p>':marks.length?marks.map(m=>`<div class="supline"><strong>${esc(m.supporter)}</strong><small>Geschenke an ${fmt(m.creatorsWithGift)} Creator · ${fmt(m.gifts)} Ereignisse · ${fmt(m.visits)}× anwesend${m.lastAt?' · zuletzt '+supWhen(m.lastAt):''}</small>${(m.recipients||[]).length?`<details class="suprec"><summary>Empfänger (${fmt(m.recipients.length)})</summary>${m.recipients.map(r=>`<small>${esc(r.handle)} · ${fmt(r.gifts)}× · ${supWhen(r.lastAt)} · ${esc(supKnown(r.known))}</small>`).join('')}</details>`:''}</div>`).join(''):'<p>Keine markierten Ereignisse im Datenfenster. Watchlist leer oder keine Raumverbindung.</p>';
+ return `<h3>Filter</h3><div class="supopts">${opts}</div><h3>Markierte Supporter</h3>${res.supportState==='inactive'?supInactive:''}<small>Nur verbundene Räume, keine Vollständigkeit für fremde Räume. Gäste ohne ID werden nie dem Host zugerechnet.</small><div class="support">${list}</div>`;
 }
 
 // ── Glocke "Supporter-Hinweise" aus CODE_04 (Codex 1.4, 20.12.2026), unverändert übernommen ──
 // esc, fmt und btn aus ui.js. Kein Netzwerkzugriff beim Öffnen.
-function supporterPanel(alerts, market, stale) {
+function supporterPanel(alerts, market, stale, st) {
   if (stale) return '<p>Stand veraltet. Die Hinweise erscheinen wieder, sobald aktuelle Daten vorliegen.</p>';
-  if (!Array.isArray(alerts)) return '<p>Supporter-Hinweise sind deaktiviert oder die Verbindung fehlt.</p>';
-  if (!alerts.length) return '<p>Aktuell keine bestätigten Geschenke an geprüfte, freie LIVE-Profile in '+esc(market)+'.</p>';
+  // R2 §3 (Agent 04): belegter Grund statt "deaktiviert oder Verbindung fehlt"
+  const lage = st ? '<small class="supnote">Erfasst im Datenfenster '+esc(market)+': '+fmt(st.gifts)+' abgeschlossene Geschenke, '+fmt(st.visits)+' Besuche markierter Supporter · Raumverbindung: '+esc(st.roomWs||'unbekannt')+'</small>' : '';
+  if (st && st.state === 'nicht_verbunden') return '<p>LIVE-Daten nicht lesbar. Das heißt nicht, dass niemand geschenkt hat.</p>';
+  if (st && st.state === 'nicht_scharf') return '<p>Supporter-Hinweise sind noch nicht freigegeben (nicht scharfgeschaltet). Erfasste Ereignisse stehen im Profil und unter „Supporter“ neben der Suche.</p>'+lage;
+  if (!Array.isArray(alerts)) return '<p>Supporter-Hinweise sind deaktiviert oder die Verbindung fehlt.</p>'+lage;
+  // Codex P2: bei gestoerter Raumverbindung keine "keine Geschenke"-Aussage
+  if (!alerts.length && st && st.roomWs !== 'ok') return '<p>Keine bestätigten Hinweise. Erfassung gestört: Die Raumverbindung meldet „'+esc(st.roomWs||'unbekannt')+'“. Das ist keine bestätigte Null.</p>'+lage;
+  if (!alerts.length) return '<p>Aktuell keine bestätigten Geschenke an geprüfte, freie LIVE-Profile in '+esc(market)+'.</p>'+lage;
   const when = new Intl.DateTimeFormat('de-DE',{timeZone:'Europe/Berlin',day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'});
   const creators = new Set(alerts.map(a=>a.creatorId)).size;
   const rows = alerts.map(a=>{

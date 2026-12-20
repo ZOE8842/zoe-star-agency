@@ -1,3 +1,6 @@
 
 /* Supporter 1.4 (Aura, 20.12.2026): Profilblock und Filterdialog */
 .support{display:grid;gap:8px;margin:8px 0 4px}.support h4{margin:12px 0 2px;font-size:14px}.supline{display:grid;gap:2px;padding:9px 11px;border:1px solid var(--bd,#e6e7ed);border-radius:11px;background:var(--surface,#fff)}.supline strong{font-size:14px;overflow-wrap:anywhere}.supline small,.support small{font-size:13px;overflow-wrap:anywhere}.supnote{color:var(--dim,#72778a)}.supopts{display:grid;gap:6px}.supopt{justify-content:start;text-align:left;min-height:44px;padding:0 14px;border-radius:11px;border:1px solid #dfe1ea;background:var(--surface,#fff);font-size:14px}.supopt.on{border-color:#dda943;background:#fff5d8;color:#563908;font-weight:bold}
+
+/* Abgleich 1.7: Empfaengerhistorie */
+.suprec summary{cursor:pointer;font-size:13px;margin-top:4px}.suprec small{display:block;padding-left:8px}
