@@ -76,6 +76,23 @@ export interface ZoeProfile {
   history: ZoeHistory[];
   // ZOE 1.1: nur fuer den angemeldeten Nutzer ausgeblendet ("Fuer mich ausblenden")
   hidden?: boolean;
+  // Meine Creator 1.4: Grund je fehlendem oder eingeschraenktem Wert ("–" mit Grund)
+  notes?: ZoeNotes;
+  // Meine Creator 1.4: aktuelle Raum-ID als TEXT (nie Number), nur eigene laufende Lives
+  roomId?: string | null;
+}
+
+export type ZoeNoteKey = "diamonds" | "minutes" | "eyes" | "views";
+export type ZoeNotes = Partial<Record<ZoeNoteKey, string>>;
+
+// Meine Creator 1.4: Zustand der eigenen LIVE-Liste je Markt.
+// complete = alle gemeldeten Lives geladen; incomplete = weniger geladen als gemeldet;
+// empty = bestaetigt niemand LIVE (einzige echte 0); unclear = Stand veraltet/unlesbar.
+export interface ZoeOwnList {
+  state: "complete" | "incomplete" | "empty" | "unclear";
+  shown: number;
+  total: number | null;
+  note: string;
 }
 
 export interface ZoeRequest {
@@ -130,6 +147,7 @@ export interface ZoeResponse {
   emptyText?: string;
   // ZOE 1.4: Zaehlerfolge des Marktes fuer die Admin-Diagnose (Ursache "52")
   diagnose?: ZoeFunnel;
+  ownList?: ZoeOwnList; // Meine Creator 1.4
 }
 
 // ── Tageswechsel (ZOE 1.4, ABNAHME_SCOUT_0003) ──────────────────────────────
@@ -421,6 +439,8 @@ export interface CandRoom {
   viewersNow: number | null;
   viewersTotal: number | null;
   likes: number | null;
+  // Meine Creator 1.4: Diamanten nur ab Beobachtungsbeginn (Raumverbindung kam spaeter)
+  diamondsPartial?: boolean;
 }
 
 export interface CandCheck {
@@ -447,6 +467,77 @@ export interface CandOwn {
   // im neuesten Backstage-Stand gelistet?
   listed: boolean;
   diamonds: number | null;
+  roomId?: string | null; // aus der vollstaendigen Backstage-Liste, falls geliefert (Text)
+}
+
+// TikTok-Raum-IDs bleiben Text (bis 20 Stellen, groesser als Number.MAX_SAFE_INTEGER)
+export const ROOM_ID_RE = /^[1-9][0-9]{0,19}$/;
+export function roomIdText(v: unknown): string | null {
+  return typeof v === "string" && ROOM_ID_RE.test(v) ? v : null;
+}
+
+// Werte und Gruende fuer einen eigenen Creator. room = laufender Team-Raum aus
+// live_rooms (Feed oder Raumverbindung), falls vorhanden.
+export function ownMetrics(
+  o: CandOwn,
+  live: boolean | null,
+  room: CandRoom | undefined,
+  now: number,
+): Pick<ZoeProfile, "diamonds" | "eyes" | "minutes" | "views" | "likes" | "notes" | "roomId"> {
+  const notes: ZoeNotes = {};
+  if (live !== true) {
+    if (live === null) {
+      const why = "LIVE-Stand unklar (Backstage veraltet oder nicht lesbar)";
+      notes.diamonds = notes.minutes = notes.eyes = notes.views = why;
+    }
+    return { diamonds: null, eyes: null, minutes: null, views: null, likes: null, notes, roomId: null };
+  }
+  let diamonds: number | null = o.diamonds;
+  if (diamonds === null) {
+    if (room && room.diamonds !== null) {
+      diamonds = room.diamonds;
+      notes.diamonds = room.diamondsPartial
+        ? "aus der Raumverbindung, erst ab Beobachtungsbeginn"
+        : "aus der Raumverbindung";
+    } else notes.diamonds = room ? "Backstage und Raum ohne Diamantenwert" : "Backstage ohne Wert, kein Raum verbunden";
+  }
+  const noRoom = "kein Raum im Feed oder in der Raumverbindung";
+  let minutes: number | null = null;
+  if (!room) notes.minutes = noRoom;
+  else if (!room.startKnown) notes.minutes = "Startzeit unbekannt";
+  else minutes = Math.max(0, Math.floor((now - room.start) / 60_000));
+  const eyes = room ? room.viewersNow : null;
+  if (eyes === null) notes.eyes = room ? "Raum ohne Zuschauerzahl" : noRoom;
+  const views = room ? room.viewersTotal : null;
+  if (views === null) notes.views = room ? "Aufrufe nur mit Raumverbindung" : noRoom;
+  return {
+    diamonds,
+    eyes,
+    minutes,
+    views,
+    likes: room ? room.likes : null,
+    notes,
+    roomId: roomIdText(o.roomId) ?? (room ? roomIdText(room.room) : null),
+  };
+}
+
+// Zustand der eigenen LIVE-Liste. 0 nur bei bestaetigt leerer Liste.
+export function ownListState(shown: number, total: number | null, stale: boolean, note: string): ZoeOwnList {
+  if (stale || total === null || !Number.isSafeInteger(total) || total < 0) {
+    return { state: "unclear", shown, total: null, note: note || "LIVE-Stand unklar, keine bestätigte Zahl." };
+  }
+  if (total === 0) {
+    return shown === 0
+      ? { state: "empty", shown: 0, total: 0, note: "Bestätigt: gerade niemand LIVE." }
+      : { state: "unclear", shown, total: null, note: "Zähler 0, aber Profile gelistet: Stand widersprüchlich." };
+  }
+  if (shown < total) {
+    return { state: "incomplete", shown, total, note: `Liste unvollständig: ${shown} von ${total} LIVEs geladen.` };
+  }
+  if (shown > total) {
+    return { state: "unclear", shown, total: null, note: `Mehr Profile gelistet (${shown}) als gemeldet (${total}): Stand widersprüchlich.` };
+  }
+  return { state: "complete", shown, total, note: `Vollständig: ${total} von ${total} LIVEs.` };
 }
 
 export interface CandInput {
@@ -645,13 +736,10 @@ export function buildCandidates(input: CandInput): ZoeProfile[] {
         live,
         status: "active",
         eligible: "own",
-        diamonds: o.listed ? o.diamonds : null,
-        eyes: live === true && room ? room.viewersNow : null,
-        minutes: live === true && room && room.startKnown ? Math.max(0, Math.floor((now - room.start) / 60_000)) : null,
+        // Meine Creator 1.4: Werte mit Grund, Raum-ID als Text
+        ...ownMetrics(o, live, room, now),
         days: null,
         sessions: null,
-        likes: live === true && room ? room.likes : null,
-        views: live === true && room ? room.viewersTotal : null,
         // eigene Creator: Ereignisse nur ueber die stabile ID des laufenden Raums
         watch: room && hasStableId(room.id) ? input.watch.get(room.id) ?? null : null,
         gift: room && hasStableId(room.id) ? giftOf(input.support?.get(room.id)) : null,

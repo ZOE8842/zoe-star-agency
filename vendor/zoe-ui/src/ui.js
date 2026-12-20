@@ -16,7 +16,10 @@
    S1 Supporter 1.4: Schaltflaeche neben der Suche oeffnet Filter + Markierungen (supporter.js),
       Filterwert support (all|gift|visit) geht an api.query, auch in Masterliste und Meine Creator.
    S2 Supporter 1.4: Profil zeigt den Supporter-Block (wer -> wem, Geschenk, Menge, Zeit, Wert, Quelle).
-   S3 Supporter 1.4: Glocke zeigt supporterPanel (CODE_04) aus response.alerts, Demo unveraendert. */
+   S3 Supporter 1.4: Glocke zeigt supporterPanel (CODE_04) aus response.alerts, Demo unveraendert.
+   MC1 Meine Creator 1.4: "Jetzt LIVE" unter Meine Creator als Tabelle (meine-creator.js) mit
+       Listenzustand und "–" mit Grund; Backstage-Analyse fuer einen gewaehlten eigenen Raum.
+   MC2 Meine Creator 1.4: Panel schliesst bei Ende/Wechsel des LIVEs, Marktwechsel schliesst ueber go(). */
 const fmt=n=>n==null?'–':Number(n).toLocaleString('de-DE');
 const esc=x=>String(x??'').replace(/[<>"'&]/g,k=>({'<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;','&':'&amp;'}[k]));
 const ic=(k,s=19)=>`<svg width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${svgIcons[k]||''}</svg>`;
@@ -140,6 +143,8 @@ function mount(el,api,opts={}){
  }
  function listing(){
  const {total,items}=result;
+ /* ZOE-Patch MC1: Meine Creator → Jetzt LIVE als Tabelle mit Listenzustand */
+ if(view==='own'&&liveOnly&&!api.demo&&!search&&result.ownList)return ownTable(result);
  if(!total&&view==='own'&&!search)return '<div class="empty"><strong>'+ownStatus()+'</strong>'+btn(liveOnly?'own-all':'retry',liveOnly?'Alle Creator':'Aktualisieren','primary')+'</div>';
  if(!total)return `<div class="empty">${ic('Inbox',32)}<strong>${search||only||support!=='all'?'Keine Treffer':view==='off'?'Keine deaktivierten Profile':view==='hidden'?'Nichts für dich ausgeblendet':view==='mine'?'Deine Auswahl ist leer':view==='live'?'Gerade keine bestätigten Lives':'Keine Profile'}</strong>${/* ZOE 1.4: Grund vom Server (ABNAHME_SCOUT_0003), escaped */view==='live'&&!search&&!only&&support==='all'&&result.emptyText?'<p>'+esc(result.emptyText)+'</p>':''}${btn(search||only||support!=='all'?'clear':'go-'+(view==='live'?'master':'live'),search||only||support!=='all'?'Filter löschen':view==='live'?'Masterliste öffnen':'Zum Scouting','primary')}</div>`;
  let grid=layout==='grid'&&(view==='live'||view==='own');
@@ -242,6 +247,9 @@ function mount(el,api,opts={}){
  if(token!==now)return;slotMap=Object.fromEntries(slots)
  }
  result=res;lastOk=Date.now();stale=false;bgFailed=false;paint(quiet);
+ /* ZOE-Patch MC2: offener Backstage-Raum nicht mehr in der Liste (beendet/gewechselt) -> schliessen */
+ const bs=dialog.open&&dialog.querySelector('.bspanel')?.dataset.room;
+ if(bs&&!res.items.some(p=>p.roomId===bs&&p.live===true)){close();toast('LIVE beendet oder Raum gewechselt, Analyse geschlossen')}
  }catch(e){if(token!==now)return;
  /* ZOE-Patch P6: misslungener Hintergrund-Refresh laesst den letzten Stand stehen und meldet es */
  if(quiet&&result){bgFailed=true;checkStale(true);return}
@@ -309,6 +317,7 @@ function mount(el,api,opts={}){
  if(['off','mine','active'].includes(a))return decide(p,a);
  if(a==='undo'&&undo)return decide(undo,undo.previous,true);
  if(a==='close')return close();
+ if(a==='bs-open'&&p)return show(bar('Backstage LIVE-Analyse')+backstagePanel(p),'bsdialog');/* ZOE-Patch MC1 */
  if(a==='grid'||a==='list')layout=a;
  if(a==='own-now'||a==='own-all'){liveOnly=a==='own-now';offset=0}
  if(a==='watch'){if(api.demo){only=!only;offset=0}else return show(bar('Supporter · Markierungen und Filter')+supportSheet(result,only?'gift':support))}

@@ -27,6 +27,7 @@ import {
   type SnapshotLite,
 } from "@/lib/backstage/overview-parse";
 import {
+  ownListState,
   buildCandidates,
   countsFor,
   funnelFor,
@@ -300,6 +301,10 @@ function candRooms(data: LiveData): CandRoom[] {
     viewersNow: r.row.viewers_now,
     viewersTotal: r.row.viewers_total,
     likes: r.row.likes_total === null ? null : Number(r.row.likes_total),
+    // Meine Creator 1.4: Raumverbindung erst nach Sitzungsbeginn -> Diamanten nur ab Beobachtung
+    diamondsPartial:
+      r.row.diamonds_session !== null &&
+      (r.row.observed_since === null || r.row.started_at === null || Date.parse(r.row.observed_since) - r.start > 60_000),
   }));
 }
 
@@ -339,7 +344,7 @@ function teamNow(info: OwnInfo, snapshots: SnapState, team: LiveData["teamBackst
     // Codex-P3 Runde 3: nur gueltige TikTok-Handles (wie tiktokLiveUrl in lib/live/view.ts)
     if (!handle || !/^[a-z0-9._]{2,24}$/.test(handle) || handle.startsWith(".") || handle.endsWith(".") || seen.has(handle)) return reject();
     seen.add(handle);
-    live.push({ market, handle, listed: true, diamonds: Number.isFinite(e.diamonds) ? e.diamonds : null });
+    live.push({ market, handle, listed: true, diamonds: Number.isFinite(e.diamonds) ? e.diamonds : null, roomId: e.roomId ?? null });
   }
   const history = info.own.filter(p => !seen.has(p.handle)).map(p => ({...p, listed: false, diamonds: null}));
   const time = formatLocal(new Date(at).toISOString(), TZ);
@@ -586,6 +591,13 @@ export async function zoeQueryData(
       total: page.total,
       items: page.items,
       counts: countsFor(all, req.market, own.liveCount),
+      // Meine Creator 1.4: Listenzustand (unvollstaendig deutlich, 0 nur bestaetigt leer)
+      ownList: ownListState(
+        own.own.filter((o) => o.market === req.market && o.listed).length,
+        own.liveCount,
+        own.stale,
+        own.text,
+      ),
       summary,
       notice,
       markings: att ? markingsFor(att, req.market) : [],
