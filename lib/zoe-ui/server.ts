@@ -190,6 +190,9 @@ export async function loadRoster(sb: SupabaseClient, market: ZoeMarket, now: num
     const { data, error } = await sb
       .from("creator_backstage_meta")
       .select("tiktok_handle_normalized,synced_at,management_period_end,market:raw_snapshot->>market")
+      // Codex-P2: Markt VOR dem Limit filtern (Zeilen ohne Markt = DE), sonst koennten
+      // 1000 neuere Zeilen des anderen Markts den Bestand verdraengen
+      .or(market === "DE" ? "raw_snapshot->>market.eq.DE,raw_snapshot->>market.is.null" : "raw_snapshot->>market.eq.FR")
       .order("synced_at", { ascending: false })
       .limit(1000);
     if (error) return { kind: "none", reason: "Creator-Bestand nicht lesbar." };

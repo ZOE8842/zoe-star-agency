@@ -89,6 +89,8 @@ export async function ackRefresh(ack: Ack, now: number): Promise<{ ok: boolean; 
   if (ack.status === "laeuft") patch.started_at = ack.started_at ?? new Date(now).toISOString();
   else {
     if (ack.started_at) patch.started_at = ack.started_at;
+    // Codex-P2: "erledigt" braucht die belegte Messzeit (Pflichtfeld laut Route), keine
+    // Eingangszeit als Datenstand. Bei "abgelehnt" ist finished_at nur der Abschlusszeitpunkt.
     patch.finished_at = ack.finished_at ?? new Date(now).toISOString();
   }
   const { data, error } = await sb
@@ -96,6 +98,8 @@ export async function ackRefresh(ack: Ack, now: number): Promise<{ ok: boolean; 
     .update(patch)
     .eq("id", ack.id)
     .in("status", from)
+    // Codex-P2: abgelaufene Auftraege (aelter als 10 Min.) nehmen keine Quittung mehr an
+    .gte("requested_at", new Date(now - REFRESH_EXPIRE_MS).toISOString())
     .select("id");
   if (error) {
     if (isMissing(error)) throw new RefreshMissing();

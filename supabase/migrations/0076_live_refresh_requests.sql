@@ -93,7 +93,8 @@ $$;
 
 -- Letzter Auftrag je Markt und Bereich (Admin, fuer die Anzeige "wird aktualisiert ...").
 -- Keine Angabe, wer ihn gestellt hat.
-create or replace function public.live_refresh_status(p_market text, p_bereich text default 'jetzt_live')
+-- p_id: Status genau dieses Auftrags (Codex-P2: ein neuerer Auftrag verdeckt sonst die Quittung)
+create or replace function public.live_refresh_status(p_market text, p_bereich text default 'jetzt_live', p_id uuid default null)
 returns jsonb
 language plpgsql
 stable
@@ -107,7 +108,7 @@ begin
     raise exception 'not_allowed' using errcode = '42501';
   end if;
   select * into v_row from public.live_refresh_requests
-   where market = p_market and bereich = p_bereich
+   where market = p_market and bereich = p_bereich and (p_id is null or id = p_id)
    order by requested_at desc limit 1;
   if not found then
     return jsonb_build_object('ok', true, 'id', null);
@@ -122,6 +123,6 @@ end;
 $$;
 
 revoke execute on function public.live_request_refresh(text, text) from public, anon;
-revoke execute on function public.live_refresh_status(text, text) from public, anon;
+revoke execute on function public.live_refresh_status(text, text, uuid) from public, anon;
 grant execute on function public.live_request_refresh(text, text) to authenticated, service_role;
-grant execute on function public.live_refresh_status(text, text) to authenticated, service_role;
+grant execute on function public.live_refresh_status(text, text, uuid) to authenticated, service_role;

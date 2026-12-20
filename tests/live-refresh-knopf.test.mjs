@@ -52,3 +52,17 @@ test('Knopf: auf jeder Adminseite nur fuer Admin, sofort neu laden, 2-Min.-Grenz
   assert.match(z, /window\.addEventListener\("zoe:refresh", now\)/)
   assert.match(z, /window\.removeEventListener\("zoe:refresh", now\)/)
 })
+
+test('Codex-P2: Quittung nur bis 10 Min., erledigt nur mit Messzeit, Markt vor dem Limit, Kontextwechsel', () => {
+  const r = read('lib/live/refresh.ts')
+  assert.match(r, /\.gte\("requested_at", new Date\(now - REFRESH_EXPIRE_MS\)\.toISOString\(\)\)/)
+  const ack = read('app/api/sync/live-refresh/ack/route.ts')
+  assert.match(ack, /a\.status !== "erledigt" \|\| !!a\.finished_at/)
+  const s = read('lib/zoe-ui/server.ts')
+  const or = s.indexOf('.or(market === "DE" ? "raw_snapshot->>market.eq.DE,raw_snapshot->>market.is.null"')
+  assert.ok(or > 0 && or < s.indexOf('.limit(1000)', or))
+  const b = read('components/zoe-ui/RefreshButton.tsx')
+  assert.match(b, /&id=\$\{encodeURIComponent\(rid\)\}/)
+  assert.match(b, /if \(currentMarket\(\) !== market\)/)
+  assert.match(b, /if \(lastBereich\.current === bereich\) return;/)
+})

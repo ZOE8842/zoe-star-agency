@@ -90,22 +90,30 @@ export function RefreshButton() {
       if (my === run.current) setView({ kind: "fail", why: "keine Verbindung" });
       return;
     }
+    const rid: string = id;
     const until = Date.now() + WAIT_MS;
     while (Date.now() < until) {
       await new Promise((ok) => window.setTimeout(ok, POLL_MS));
       if (my !== run.current) return;
       try {
-        const r = await fetch(`/api/live/refresh?market=${market}&bereich=${bereich}`, { cache: "no-store" });
-        const s = await r.json().catch(() => null);
+        // Codex-P2: Kontextwechsel (anderer Markt) beendet die Runde, keine fremde "Stand"-Zeit
+        if (currentMarket() !== market) {
+          run.current++;
+          setView({ kind: "idle" });
+          return;
+        }
+        const r: Response = await fetch(`/api/live/refresh?market=${market}&bereich=${bereich}&id=${encodeURIComponent(rid)}`, { cache: "no-store" });
+        const s: { ok?: boolean; id?: string; status?: string; reason?: string; finished_at?: string | null } | null =
+          await r.json().catch(() => null);
         if (my !== run.current) return;
-        if (!s?.ok || s.id !== id) continue;
+        if (!s?.ok || s.id !== rid) continue;
         if (s.status === "erledigt") {
           reload();
           setView({ kind: "done", at: s.finished_at ?? null });
           return;
         }
         if (s.status === "abgelehnt") {
-          setView({ kind: "fail", why: REASONS[s.reason] ?? "vom Haupt-PC abgelehnt" });
+          setView({ kind: "fail", why: REASONS[s.reason ?? ""] ?? "vom Haupt-PC abgelehnt" });
           return;
         }
         if (s.status === "verfallen") break;
@@ -131,7 +139,15 @@ export function RefreshButton() {
     return () => document.removeEventListener("visibilitychange", auto);
   }, [start]);
 
-  // Runde beim Verlassen beenden
+  // Runde beim Verlassen und bei Bereichswechsel (Events <-> LIVE) beenden (Codex-P2)
+  // nur bei echtem Wechsel, nicht beim ersten Rendern (sonst wuerde die Auto-Runde abgebrochen)
+  const lastBereich = useRef(bereich);
+  useEffect(() => {
+    if (lastBereich.current === bereich) return;
+    lastBereich.current = bereich;
+    run.current++;
+    setView({ kind: "idle" });
+  }, [bereich]);
   useEffect(() => () => void ++run.current, []);
 
   const label =

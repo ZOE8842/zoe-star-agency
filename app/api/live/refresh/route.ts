@@ -70,7 +70,9 @@ export async function GET(request: NextRequest) {
   if (!input) return fail("ungueltig", 400);
   const { sb, res } = await admin();
   if (res) return res;
-  const { data, error } = await sb.rpc("live_refresh_status", { p_market: input.market, p_bereich: input.bereich });
+  const id = q.get("id");
+  if (id !== null && !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)) return fail("ungueltig", 400);
+  const { data, error } = await sb.rpc("live_refresh_status", { p_market: input.market, p_bereich: input.bereich, p_id: id });
   if (error) return rpcFail(error);
   return NextResponse.json(data, { headers: NO_STORE });
 }

@@ -111,3 +111,18 @@ test('Rueckweg entfernt alles aus 0076', async () => {
   const f = (await pg.query(`select count(*)::int n from pg_proc where proname in ('live_request_refresh', 'live_refresh_status')`)).rows[0].n
   assert.equal(f, 0)
 })
+
+test('Codex-P2: Status je id, ein neuerer Auftrag verdeckt die Quittung nicht', async () => {
+  const {as, req} = await db()
+  const a = await req(A)
+  await as('service_role', null, `update public.live_refresh_requests set status = 'erledigt', finished_at = now() where id = $1`, [a.id])
+  const b = await req(A)
+  assert.notEqual(b.id, a.id)
+  const s = (await as('authenticated', A, `select public.live_refresh_status('DE', 'jetzt_live', $1) r`, [a.id]))[0].r
+  assert.equal(s.id, a.id); assert.equal(s.status, 'erledigt')
+  const latest = (await as('authenticated', A, `select public.live_refresh_status('DE', 'jetzt_live') r`))[0].r
+  assert.equal(latest.id, b.id)
+  // fremder Markt mit dieser id liefert nichts
+  const fr = (await as('authenticated', A, `select public.live_refresh_status('FR', 'jetzt_live', $1) r`, [a.id]))[0].r
+  assert.equal(fr.id, null)
+})

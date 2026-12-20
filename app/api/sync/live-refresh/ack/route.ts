@@ -28,7 +28,9 @@ const AckSchema = z
     started_at: time.nullable().optional(),
     finished_at: time.nullable().optional(),
   })
-  .strict();
+  .strict()
+  // Codex-P2: "erledigt" nur mit belegter Messzeit (finished_at = Zeitpunkt der neuen Messung)
+  .refine((a) => a.status !== "erledigt" || !!a.finished_at, { message: "finished_at required for erledigt", path: ["finished_at"] });
 
 export async function POST(request: NextRequest) {
   const authResp = checkLiveSyncAuth(request);
