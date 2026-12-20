@@ -485,6 +485,11 @@ export function ownMetrics(
   now: number,
 ): Pick<ZoeProfile, "diamonds" | "eyes" | "minutes" | "views" | "likes" | "notes" | "roomId"> {
   const notes: ZoeNotes = {};
+  // Codex P2: liefert Backstage eine Raum-ID, gilt nur ein Feed-Raum mit GENAU dieser ID.
+  // Sonst keine Kennzahlen aus einem anderen LIVE mischen.
+  const bsRoom = roomIdText(o.roomId);
+  const other = !!(bsRoom && room && room.room !== bsRoom);
+  if (other) room = undefined;
   if (live !== true) {
     if (live === null) {
       const why = "LIVE-Stand unklar (Backstage veraltet oder nicht lesbar)";
@@ -499,9 +504,11 @@ export function ownMetrics(
       notes.diamonds = room.diamondsPartial
         ? "aus der Raumverbindung, erst ab Beobachtungsbeginn"
         : "aus der Raumverbindung";
-    } else notes.diamonds = room ? "Backstage und Raum ohne Diamantenwert" : "Backstage ohne Wert, kein Raum verbunden";
+    } else notes.diamonds = room ? "Backstage und Raum ohne Diamantenwert" : other ? "Backstage ohne Wert, " + noRoomShort(other) : "Backstage ohne Wert, kein Raum verbunden";
   }
-  const noRoom = "kein Raum im Feed oder in der Raumverbindung";
+  const noRoom = other
+    ? "Feed zeigt einen anderen Raum als Backstage, Werte nicht übernommen"
+    : "kein Raum im Feed oder in der Raumverbindung";
   let minutes: number | null = null;
   if (!room) notes.minutes = noRoom;
   else if (!room.startKnown) notes.minutes = "Startzeit unbekannt";
@@ -517,12 +524,20 @@ export function ownMetrics(
     views,
     likes: room ? room.likes : null,
     notes,
-    roomId: roomIdText(o.roomId) ?? (room ? roomIdText(room.room) : null),
+    roomId: bsRoom ?? (room ? roomIdText(room.room) : null),
   };
 }
 
+function noRoomShort(other: boolean): string {
+  return other ? "Feed-Raum passt nicht" : "kein Raum verbunden";
+}
+
 // Zustand der eigenen LIVE-Liste. 0 nur bei bestaetigt leerer Liste.
-export function ownListState(shown: number, total: number | null, stale: boolean, note: string): ZoeOwnList {
+// duplicates = doppelte Eintraege in der Quelle (Codex P2): nie "vollstaendig".
+export function ownListState(shown: number, total: number | null, stale: boolean, note: string, duplicates = 0): ZoeOwnList {
+  if (duplicates > 0 && !stale && total !== null) {
+    return { state: "unclear", shown, total: null, note: `${duplicates} doppelte Einträge in der Backstage-Liste: Stand widersprüchlich.` };
+  }
   if (stale || total === null || !Number.isSafeInteger(total) || total < 0) {
     return { state: "unclear", shown, total: null, note: note || "LIVE-Stand unklar, keine bestätigte Zahl." };
   }

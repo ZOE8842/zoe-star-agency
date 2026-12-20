@@ -160,3 +160,22 @@ test("Backstage-Panel: Schliessen zuerst, Direktlink, Frame nur mit gueltiger Ra
   assert.doesNotMatch(html, /a<b/);
   assert.equal(UI.backstagePanel({ handle: "x", roomId: "abc" }), "<p>Aktuelle Raum-ID fehlt.</p>");
 });
+
+// ── Codex P2 (Runde 1) ─────────────────────────────────────────────────────
+test("Backstage-Raum-ID ungleich Feed-Raum: keine Kennzahlen aus dem anderen LIVE", () => {
+  const m = M.ownMetrics({ handle: "x", market: "DE", listed: true, diamonds: null, roomId: "7721115309029030777" }, true, room("x"), now);
+  assert.equal(m.roomId, "7721115309029030777");
+  assert.deepEqual([m.diamonds, m.minutes, m.eyes, m.views], [null, null, null, null]);
+  assert.match(m.notes.minutes, /anderen Raum/);
+  assert.match(m.notes.diamonds, /Feed-Raum passt nicht/);
+  // gleiche ID: Werte werden uebernommen
+  const ok = M.ownMetrics({ handle: "x", market: "DE", listed: true, diamonds: 3, roomId: BIG_ROOM }, true, room("x"), now);
+  assert.deepEqual([ok.minutes, ok.eyes], [95, 41]);
+});
+
+test("Doppelte Eintraege: nie 'vollstaendig'", () => {
+  const r = M.ownListState(1, 2, false, "", 1);
+  assert.equal(r.state, "unclear");
+  assert.equal(r.total, null);
+  assert.match(r.note, /doppelte/);
+});

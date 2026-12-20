@@ -33,7 +33,7 @@ export interface LivePayload {
     scraped_at: string;
     live_count?: number | null;
     live_total?: number | null;
-    live_now: { handle: string; diamonds?: number | null }[];
+    live_now: { handle: string; diamonds?: number | null; room_id?: string }[];
   }[];
 }
 
@@ -43,14 +43,15 @@ const TEAM_HANDLE_RE = /^[a-z0-9._]{1,64}$/;
 function cleanTeam(team: LivePayload["team"]): { rows: LivePayload["team"]; dropped: number } {
   let dropped = 0;
   const rows = team.map((t) => {
-    const seen = new Map<string, { handle: string; diamonds: number | null }>();
+    const seen = new Map<string, { handle: string; diamonds: number | null; room_id?: string }>();
     for (const e of t.live_now) {
       const h = normalizeLiveHandle(e.handle);
       if (!TEAM_HANDLE_RE.test(h)) {
         dropped++;
         continue;
       }
-      if (!seen.has(h)) seen.set(h, { handle: h, diamonds: e.diamonds ?? null });
+      // Meine Creator 1.4: Raum-ID unveraendert als Text weitergeben
+      if (!seen.has(h)) seen.set(h, { handle: h, diamonds: e.diamonds ?? null, ...(e.room_id ? { room_id: e.room_id } : {}) });
     }
     return { ...t, live_now: [...seen.values()] };
   });

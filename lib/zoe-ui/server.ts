@@ -330,7 +330,16 @@ function teamNow(info: OwnInfo, snapshots: SnapState, team: LiveData["teamBackst
   if (now - at >= BOARD_ROOM_TTL_MS) return unclear("abgelaufen");
   if (at === stamp && overview && overview.live_status !== "unknown" &&
       (overview.live_status === "confirmed_empty" || overview.live_list_complete === true ||
-       (overview.live_count != null && overview.live_count !== latest.liveCount))) return info;
+       (overview.live_count != null && overview.live_count !== latest.liveCount))) {
+    // Codex P2: gleicher Stand, Ueberblick gilt; Raum-IDs aus der Teamliste trotzdem
+    // ergaenzen, wenn der Handle exakt passt (Raum-ID nur als Ziffern-Text)
+    const ids = new Map<string, string>();
+    for (const e of latest.liveNow) {
+      const h = normalizeLiveHandle(e.handle);
+      if (h && e.roomId) ids.set(h, e.roomId);
+    }
+    return ids.size ? { ...info, own: info.own.map((p) => (p.listed && ids.has(p.handle) ? { ...p, roomId: ids.get(p.handle) } : p)) } : info;
+  }
   // Integration 1.4 (Codex-P2 Runde 2): Ein NEUERER, aber unbrauchbarer Team-Stand
   // (unvollstaendig, ungueltige oder doppelte Handles) darf nicht auf die aeltere
   // Uebersicht zurueckfallen. Bei gleichem Zeitstempel bleibt die Uebersicht gueltig.
@@ -592,12 +601,12 @@ export async function zoeQueryData(
       items: page.items,
       counts: countsFor(all, req.market, own.liveCount),
       // Meine Creator 1.4: Listenzustand (unvollstaendig deutlich, 0 nur bestaetigt leer)
-      ownList: ownListState(
-        own.own.filter((o) => o.market === req.market && o.listed).length,
-        own.liveCount,
-        own.stale,
-        own.text,
-      ),
+      // Codex P2: dieselbe Zaehlung wie die Ausgabe (je Handle einmal), Dubletten melden
+      ownList: (() => {
+        const raw = own.own.filter((o) => o.market === req.market && o.listed && o.handle);
+        const unique = new Set(raw.map((o) => o.handle)).size;
+        return ownListState(unique, own.liveCount, own.stale, own.text, raw.length - unique);
+      })(),
       summary,
       notice,
       markings: att ? markingsFor(att, req.market) : [],
