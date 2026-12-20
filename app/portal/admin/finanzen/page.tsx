@@ -90,8 +90,10 @@ export default async function FinanzenPage({ searchParams }: { searchParams: Pro
           </div>
         )}
         <p className={styles.note}>
-          Abweichung offiziell minus Summe je Creator: {gap.v === null ? "– (" + gap.why + ")" : usd(gap.v)}
+          {/* ChatGPT 0200 Punkt 3: Abgleichsabweichung, kein belegter Verlust */}
+          Abgleichsabweichung (kein Verlust), offiziell minus Summe je Creator: {gap.v === null ? "– (" + gap.why + ")" : usd(gap.v)}
         </p>
+        <p className={styles.note}>Mögliche Ursachen: anderer Stichtag der Creator-Werte, regionaler Topf ohne Creator-Zuordnung. Keine Verteilung auf Creator.</p>
       </section>
 
       {data.creators.length === 0 ? (
