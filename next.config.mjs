@@ -23,6 +23,9 @@ const supabaseHost = (() => {
 // Nur die ZOE-Admin-Seiten (/portal/admin/zoe) duerfen die Backstage-LIVE-Analyse
 // eines eigenen Raums als Frame laden (live-backstage.tiktok.com), sonst nichts.
 const BACKSTAGE_FRAME = "https://live-backstage.tiktok.com";
+// Integration 1.4 (Entscheidung ChatGPT/Oberchat 20.12.2026): KEIN Frame fuer die oeffentliche
+// Seite www.tiktok.com (wird ohnehin per X-Frame-Options blockiert). Minimalprinzip: erlaubt ist
+// nur live-backstage.tiktok.com auf /portal/admin/zoe; Scout und alle anderen Seiten 'none'.
 const csp = (frameSrc) => [
   "default-src 'self'",
   "script-src 'self' 'unsafe-inline' 'unsafe-eval' https://*.vercel-insights.com https://va.vercel-scripts.com",

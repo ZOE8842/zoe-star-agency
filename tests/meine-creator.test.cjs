@@ -20,7 +20,7 @@ const ic=()=>'';const btn=(a,h,c='')=>'<button data-a="'+a+'" class="'+c+'">'+h+
 const time=n=>n==null?'–':n<60?n+' min':Math.floor(n/60)+'h '+String(n%60).padStart(2,'0')+'m';
 const stone=()=>'';`;
 const UI = new Function(helpers + readFileSync("vendor/zoe-ui/src/meine-creator.js", "utf8") +
-  "\nreturn { backstageRoomUrl, ownBanner, ownRow, ownTable, backstagePanel };")();
+  "\nreturn { ownBanner, ownRow, ownTable };")();
 
 const now = Date.parse("2026-12-20T21:00:00Z");
 const BIG_ROOM = "7721115309029034785"; // groesser als Number.MAX_SAFE_INTEGER
@@ -39,28 +39,24 @@ function input(own, rooms, extra = {}) {
 }
 
 // ── Raum-ID als Text ───────────────────────────────────────────────────────
-test("backstageRoomUrl: nur Ziffern-Text, keine Zahl, exakte Zieladresse", () => {
-  assert.equal(
-    UI.backstageRoomUrl(BIG_ROOM),
-    "https://live-backstage.tiktok.com/portal/anchor/live/room?id=7721115309029034785&enter_from=live_list",
-  );
-  for (const bad of [7721115309029034785, "0123", "", "12a", "1".repeat(21), "1 2", null, undefined, "-1", "1e5", "javascript:alert(1)"]) {
-    assert.equal(UI.backstageRoomUrl(bad), null, String(bad));
-  }
+// Die Backstage-URL baut seit ZOE 1.7 roomTestURL (live-links.js), getestet in zoe-wege-161.
+test("roomIdText: nur Ziffern-Text, keine Zahl", () => {
   assert.equal(M.roomIdText(BIG_ROOM), BIG_ROOM);
-  assert.equal(M.roomIdText(Number(BIG_ROOM)), null);
+  for (const bad of [Number(BIG_ROOM), "0123", "", "12a", "1".repeat(21), "1 2", null, undefined, "-1", "1e5", "1&token=x"]) {
+    assert.equal(M.roomIdText(bad), null, String(bad));
+  }
 });
 
 // ── Werte mit Grund ────────────────────────────────────────────────────────
 test("Backstage-Diamanten gewinnen, Raum liefert Dauer/Zuschauer/Aufrufe", () => {
   const m = M.ownMetrics({ handle: "a", market: "DE", listed: true, diamonds: 1234, roomId: null }, true, room("a"), now);
-  assert.deepEqual([m.diamonds, m.minutes, m.eyes, m.views, m.roomId], [1234, 95, 41, 1300, BIG_ROOM]);
+  assert.deepEqual([m.diamonds, m.minutes, m.eyes, m.views, m.backstageRoomId], [1234, 95, 41, 1300, BIG_ROOM]);
   assert.deepEqual(m.notes, {});
 });
 
 test("ohne Raum: '–' mit Grund, keine stille 0", () => {
   const m = M.ownMetrics({ handle: "b", market: "DE", listed: true, diamonds: 50 }, true, undefined, now);
-  assert.deepEqual([m.minutes, m.eyes, m.views, m.roomId], [null, null, null, null]);
+  assert.deepEqual([m.minutes, m.eyes, m.views, m.backstageRoomId], [null, null, null, undefined]);
   assert.match(m.notes.minutes, /kein Raum/);
   assert.match(m.notes.eyes, /kein Raum/);
   assert.match(m.notes.views, /kein Raum/);
@@ -81,12 +77,12 @@ test("Backstage ohne Diamanten: Raumwert nur mit Kennzeichnung, sonst Grund", ()
 
 test("Raum-ID aus der Backstage-Liste hat Vorrang vor dem Feed-Raum", () => {
   const m = M.ownMetrics({ handle: "d", market: "DE", listed: true, diamonds: 1, roomId: "7721115309029034999" }, true, room("d"), now);
-  assert.equal(m.roomId, "7721115309029034999");
+  assert.equal(m.backstageRoomId, "7721115309029034999");
 });
 
 test("LIVE unklar: alles '–' mit Grund, keine Raum-ID", () => {
   const m = M.ownMetrics({ handle: "e", market: "DE", listed: true, diamonds: 9 }, null, room("e"), now);
-  assert.deepEqual([m.diamonds, m.minutes, m.roomId], [null, null, null]);
+  assert.deepEqual([m.diamonds, m.minutes, m.backstageRoomId], [null, null, undefined]);
   assert.match(m.notes.diamonds, /unklar/);
 });
 
@@ -120,8 +116,8 @@ test("buildCandidates + queryProfiles: alle eigenen LIVEs, Diamanten absteigend,
   assert.deepEqual(res.items.map((p) => p.handle), ["gross", "mittel", "klein", "ohne"]);
   assert.equal(res.total, 4); // keine Begrenzung, kein FR, kein beendeter
   const gross = res.items[0];
-  assert.deepEqual([gross.minutes, gross.eyes, gross.views, gross.roomId], [95, 41, 1300, BIG_ROOM]);
-  assert.equal(typeof gross.roomId, "string");
+  assert.deepEqual([gross.minutes, gross.eyes, gross.views, gross.backstageRoomId], [95, 41, 1300, BIG_ROOM]);
+  assert.equal(typeof gross.backstageRoomId, "string");
   assert.match(res.items[3].notes.diamonds, /ohne Diamantenwert/);
   // 30 eigene LIVEs: alle auf einer Seite (kein Abschneiden bei 8 oder 24)
   const many = Array.from({ length: 30 }, (_, i) => ({ handle: "c" + i, market: "DE", listed: true, diamonds: i }));
@@ -134,37 +130,26 @@ test("Anzeige: Banner unvollstaendig, '–' mit Grund, Backstage-Knopf nur mit R
   const res = {
     ownList: M.ownListState(2, 3, false, ""),
     items: [
-      { id: "bs:DE:a", handle: "a", live: true, diamonds: 1234, minutes: 95, eyes: 41, views: 1300, notes: {}, roomId: BIG_ROOM },
+      { id: "bs:DE:a", handle: "a", live: true, diamonds: 1234, minutes: 95, eyes: 41, views: 1300, notes: {}, backstageRoomId: BIG_ROOM },
       { id: "bs:DE:b", handle: "b", live: true, diamonds: 50, minutes: null, eyes: null, views: null,
-        notes: { minutes: "kein Raum im Feed oder in der Raumverbindung" }, roomId: null },
+        notes: { minutes: "kein Raum im Feed oder in der Raumverbindung" }, backstageRoomId: undefined },
     ],
   };
   const html = UI.ownTable(res);
   assert.match(html, /ownlist warn/);
   assert.match(html, /Unvollständig · 2 von 3/);
-  assert.match(html, /data-a="bs-open"/);
-  assert.equal((html.match(/data-a="bs-open"/g) || []).length, 1);
-  assert.match(html, /Raum-ID fehlt/);
+  // ZOE 1.7: kein eigener Panel-Knopf mehr, Test nur im Profil; fehlende Raum-ID sichtbar
+  assert.doesNotMatch(html, /bs-open|iframe/);
+  assert.equal((html.match(/Raum-ID fehlt/g) || []).length, 1);
   assert.match(html, /<strong>–<\/strong><span class="ownnote">kein Raum im Feed/);
   assert.match(UI.ownBanner(M.ownListState(0, 0, false, "")), /Niemand LIVE · 0 von 0/);
   assert.match(UI.ownBanner(M.ownListState(0, null, true, "Backstage veraltet")), /Stand unklar · 0 geladen, Gesamtzahl unbekannt/);
 });
 
-test("Backstage-Panel: Schliessen zuerst, Direktlink, Frame nur mit gueltiger Raum-ID, escaped", () => {
-  const html = UI.backstagePanel({ handle: "a<b", roomId: BIG_ROOM });
-  assert.ok(html.indexOf('data-a="close"') < html.indexOf("<iframe"));
-  assert.match(html, /target="_blank" rel="noopener noreferrer"/);
-  assert.match(html, /<iframe src="https:\/\/live-backstage\.tiktok\.com\/portal\/anchor\/live\/room\?id=7721115309029034785&amp;enter_from=live_list"/);
-  assert.match(html, /referrerpolicy="no-referrer"/);
-  assert.match(html, /data-room="7721115309029034785"/);
-  assert.doesNotMatch(html, /a<b/);
-  assert.equal(UI.backstagePanel({ handle: "x", roomId: "abc" }), "<p>Aktuelle Raum-ID fehlt.</p>");
-});
-
 // ── Codex P2 (Runde 1) ─────────────────────────────────────────────────────
 test("Backstage-Raum-ID ungleich Feed-Raum: keine Kennzahlen aus dem anderen LIVE", () => {
   const m = M.ownMetrics({ handle: "x", market: "DE", listed: true, diamonds: null, roomId: "7721115309029030777" }, true, room("x"), now);
-  assert.equal(m.roomId, "7721115309029030777");
+  assert.equal(m.backstageRoomId, "7721115309029030777");
   assert.deepEqual([m.diamonds, m.minutes, m.eyes, m.views], [null, null, null, null]);
   assert.match(m.notes.minutes, /anderen Raum/);
   assert.match(m.notes.diamonds, /Feed-Raum passt nicht/);
