@@ -55,6 +55,14 @@ def gruppen_vollstaendig(snap: dict) -> tuple[bool, list[str]]:
         g, t = d.get("gelesen"), d.get("gesamt_laut_tiktok")
         if not isinstance(g, int) or not isinstance(t, int) or g != t or t <= 0:
             hinweise.append(f"{name}: {g} von {t} gelesen")
+    # Nachweis aus genau diesem Datenstand (Codex P2): jede Gruppe vollständig zugeordnet, nichts abgeschnitten
+    if snap.get("rosterComplete") is not True:
+        hinweise.append("Datenstand meldet unklare oder fehlende IDs")
+    check = snap.get("rosterCheck") or {}
+    for grp in [g for g in snap["groups"] if g["market"] == "DE" and g["current"]]:
+        c = check.get(grp["label"])
+        if not isinstance(c, dict) or c.get("inSnapshot") != len(grp["ids"]) or not isinstance(c.get("members"), int)                 or c["members"] < len(grp["ids"]) or c.get("unresolved") != 0:
+            hinweise.append(f"{grp['label']}: Nachweis passt nicht zum Datenstand")
     return not hinweise, hinweise
 
 
