@@ -158,6 +158,16 @@ export function berlinDayStart(now: number): number {
   return t;
 }
 
+// ZOE 1.6 (03): EINE gemeinsame Tagesregel fuer ZOE-Ansicht, altes LIVE-Raster
+// (lib/live/data.ts selectInput) und Scout 1.1 (lib/scout/project-bindings.ts).
+export function todayOnly<T>(rows: readonly T[], now: number, at: (row: T) => number): T[] {
+  const start = berlinDayStart(now);
+  return rows.filter((r) => {
+    const t = at(r);
+    return Number.isFinite(t) && t >= start;
+  });
+}
+
 // ── Admin-Diagnose: Zaehlerfolge je Markt (ZOE 1.4, Ursache der "52") ─────────
 // Jede Zahl ist eine Anzahl eindeutiger sec_uid (Einheit "Creator"), ausser
 // rows/rooms (Raumzeilen / Raeume). Grundlage: dieselben Eingaben wie
@@ -194,7 +204,7 @@ export function funnelText(f: ZoeFunnel): string {
 // Leeres Scouting: "Keine geprüften freien Lives" nur bei aktueller Quelle und
 // wenn kein frisch LIVE-Profil mehr auf eine Pruefung wartet. Sonst der Grund.
 export function scoutEmptyText(
-  f: ZoeFunnel,
+  f: Pick<ZoeFunnel, "liveFresh" | "master">,
   feed: { ok: boolean; label: string },
   unchecked: number,
 ): string {

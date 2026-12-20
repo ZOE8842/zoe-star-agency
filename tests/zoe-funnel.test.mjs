@@ -126,3 +126,28 @@ test('Leeres Scouting: nie stille Null', () => {
   assert.match(M.scoutEmptyText({...base, master: 4}, {ok: true, label: 'ok'}, 0), /^Keine geprüften freien Lives\. Quelle aktuell, 4/)
   assert.match(M.funnelText({...base, rows: 3, previousDay: 1}), /^Zählerfolge FR: 3 Raumzeilen \(davon 1 vom Vortag/)
 })
+
+// ZOE 1.6: gemeinsame Tagesregel fuer ZOE-Ansicht, LIVE-Raster und Scout 1.1
+test('todayOnly: Vortag raus, heute bleibt, ungueltige Zeit raus', () => {
+  const now = Date.parse('2026-12-19T23:10:00Z') // 00:10 Berlin, 20.12.
+  const rows = [
+    {id: 'a', at: Date.parse('2026-12-19T22:58:00Z')}, // 23:58 Vortag
+    {id: 'b', at: Date.parse('2026-12-19T23:02:00Z')}, // 00:02 heute
+    {id: 'c', at: Number.NaN},
+  ]
+  assert.deepEqual(M.todayOnly(rows, now, (r) => r.at).map((r) => r.id), ['b'])
+  // gleiche Grenze wie buildCandidates/funnelFor
+  assert.equal(M.berlinDayStart(now), Date.parse('2026-12-19T23:00:00Z'))
+})
+
+// ZOE 1.6: vorbereitete Weiterleitung der alten Scouting-Seiten
+test('Weiterleitung alte Scouting-Seiten nur mit Schalter, Rueckweg ?ansicht=alt', async () => {
+  const src = stripTypeScriptTypes(readFileSync(new URL('../lib/zoe-ui/legacy.ts', import.meta.url), 'utf8'))
+  const L = await import('data:text/javascript;base64,' + Buffer.from(src).toString('base64'))
+  assert.equal(L.legacyScoutRedirect(undefined, undefined), false)
+  assert.equal(L.legacyScoutRedirect('0', undefined), false)
+  assert.equal(L.legacyScoutRedirect('1', undefined), true)
+  assert.equal(L.legacyScoutRedirect('1', 'alt'), false)
+  assert.equal(L.legacyScoutRedirect('1', ['alt', 'x']), false)
+  assert.equal(L.ZOE_SCOUTING, '/portal/admin/zoe/scouting')
+})

@@ -13,11 +13,19 @@ import { PortalNav } from "@/components/PortalNav";
 import { MobileBackWrapper } from "@/components/mobile/MobileBackWrapper";
 import { buildBoard, hasLiveAccess, loadLiveData } from "@/lib/live/data";
 import LiveBoard from "./LiveBoard";
+import { redirect } from "next/navigation";
+import { legacyScoutRedirect, ZOE_SCOUTING } from "@/lib/zoe-ui/legacy";
 
 export const dynamic = "force-dynamic";
 
-export default async function LiveScoutingPage() {
+export default async function LiveScoutingPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ ansicht?: string | string[] }>;
+}) {
   const { supabase, profile } = await requireAdmin();
+  // ZOE 1.6: vorbereitete Weiterleitung auf die ZOE-Ansicht (Schalter aus = unveraendert)
+  if (legacyScoutRedirect(process.env.ZOE_LEGACY_SCOUT_REDIRECT, (await searchParams).ansicht)) redirect(ZOE_SCOUTING);
   const allowed = await hasLiveAccess(supabase);
   const now = Date.now();
   const board = allowed ? buildBoard(await loadLiveData(supabase, now), now) : null;
