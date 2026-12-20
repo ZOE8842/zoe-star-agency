@@ -22,7 +22,7 @@ HIER = Path(__file__).parent
 LISTEN = Path(r"C:\ZOE_RUNTIME\creator81")
 UEBERSICHT = Path(r"G:\Meine Ablage\TikTok Agency\04_Assets\overview_snapshots")
 VERSAND = Path(r"G:\Meine Ablage\Onboarding Streamer\03_Skripte")
-ZIEL = HIER / "Planung_Snapshot_Backstage.json"
+ZIEL = Path(r"G:\Meine Ablage\ZOE_STAR_AGENCY_WEBAPP\2026-12-19_ZOE_Admin\Push-Woche\Planung_Snapshot_Backstage.json")  # nie ins Repo
 QUELLE = "backstage-teamliste"
 LABEL = "Gruppenstand aus Backstage"
 HANDLE_OK = __import__("re").compile(r"^[a-zA-Z0-9._]{1,24}$")
@@ -37,6 +37,10 @@ AUSSCHLUSS = {
     "padronaoffiziell": "ZOE 01.11.: kein Push",
     "l.123578": "ZOE 01.11.: kein Push",
 }
+
+
+# ohne Benutzername in Backstage, ausdrücklich dokumentiert (Push-Woche v0.3, 19.12.); andere ohne Handle = unklar
+AUSSCHLUSS_IDS = {"7364070119821230096": "kein Benutzername in Backstage (dokumentiert 19.12.)"}
 
 
 def neueste_liste():
@@ -102,33 +106,43 @@ def beste_liste():
 def main():
     f, liste, abruf, total, uebersicht_zeit = beste_liste()
     spr = sprachen()
-    people, ids, ohne_handle, ausgeschlossen = [], [], 0, 0
-    gesehen = set()
+    people, ids, ohne_handle, ausgeschlossen, unklar = [], [], 0, 0, 0
+    nach_id: dict[str, list[dict]] = {}
     for e in liste:
-        cid, user = str(e.get("creator_id") or ""), (e.get("user") or "")
-        if not cid.isdigit() or cid in gesehen:
-            continue
-        gesehen.add(cid)
+        cid = str(e.get("creator_id") or "")
+        if cid.isdigit():
+            nach_id.setdefault(cid, []).append(e)
+        else:
+            unklar += 1               # Eintrag ohne stabile ID: Abgleich unvollständig
+    gesehen = set(nach_id)
+    for cid, eintraege in nach_id.items():
+        users = {(e.get("user") or "") for e in eintraege}
+        user = next(iter(users)) if len(users) == 1 else ""
         if not HANDLE_OK.match(user):
-            ohne_handle += 1          # nicht anschreibbar, als dokumentierter Ausschluss gezählt
+            if cid in AUSSCHLUSS_IDS:
+                ohne_handle += 1      # dokumentierter Ausschluss
+            else:
+                unklar += 1           # Handle fehlt oder widersprüchlich: nicht still ausschließen
             continue
+        # Dubletten konservativ: irgendein inaktiver Eintrag oder ein Ausschluss sperrt
         grund = AUSSCHLUSS.get(user.lower())
-        aktiv = e.get("status") == 1
+        aktiv = all(e.get("status") == 1 for e in eintraege)
         if grund or not aktiv:
             ausgeschlossen += 1
         people.append({"market": "DE", "id": cid, "handle": user, "active": aktiv, "blocked": bool(grund),
                        "tier": "Creator", "days": None, "minutes": None, "diamonds": None, "agency": None,
                        "sent": None, "language": spr.get(user.lower(), "DE")})
         ids.append(cid)
-    vollstaendig = total is not None and len(gesehen) == total
+    vollstaendig = total is not None and len(gesehen) == total and unklar == 0
     snap = {
         "today": datetime.now().astimezone().date().isoformat(),
         "asOf": f"{LABEL} · Liste {abruf:%d.%m.%Y %H:%M} · Team laut Übersicht {total if total is not None else '–'}",
         "market": "DE", "rosterAt": abruf.isoformat(timespec="seconds"), "rosterSource": QUELLE,
         "groups": [{"market": "DE", "label": LABEL, "current": True, "ids": ids}],
         "people": people, "lessons": [], "plans": {},
-        "rosterCheck": {LABEL: {"members": len(gesehen), "inSnapshot": len(ids), "unresolved": 0,
-                                "teamTotal": total, "withoutHandle": ohne_handle}},
+        "rosterCheck": {LABEL: {"members": len(gesehen), "inSnapshot": len(ids), "unresolved": unklar,
+                                "teamTotal": total, "withoutHandle": ohne_handle,
+                                "overviewAt": uebersicht_zeit.isoformat(timespec="seconds") if uebersicht_zeit else None}},
         "rosterComplete": bool(vollstaendig),
     }
     ZIEL.write_text(json.dumps(snap, ensure_ascii=False, indent=1), encoding="utf-8")

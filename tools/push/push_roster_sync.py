@@ -23,7 +23,7 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 HIER = Path(__file__).parent
-SNAPSHOT = HIER / "Planung_Snapshot_2026-12-23.json"
+SNAPSHOT = Path(r"G:\Meine Ablage\ZOE_STAR_AGENCY_WEBAPP\2026-12-19_ZOE_Admin\Push-Woche\Planung_Snapshot_2026-12-23.json")
 MITGLIEDER = Path(r"G:\Meine Ablage\Onboarding Streamer\04_Assets\Versand_Protokoll")
 STANDARD_URL = "http://127.0.0.1:3917/api/sync/push-roster"
 BERLIN = ZoneInfo("Europe/Berlin")
@@ -44,8 +44,18 @@ def gruppen_vollstaendig(snap: dict) -> tuple[bool, list[str]]:
         # Gruppenstand aus Backstage (ohne Fold): Nachweis = Liste vollständig gegen Teamgröße aus der Übersicht
         c = (snap.get("rosterCheck") or {}).get("Gruppenstand aus Backstage") or {}
         grp = [g for g in snap["groups"] if g["market"] == "DE" and g["current"]]
-        if snap.get("rosterComplete") is not True or not isinstance(c.get("teamTotal"), int)                 or c.get("members") != c.get("teamTotal") or len(grp) != 1 or c.get("inSnapshot") != len(grp[0]["ids"]):
+        belegt = (snap.get("rosterComplete") is True and isinstance(c.get("teamTotal"), int)
+                  and c.get("members") == c.get("teamTotal") and len(grp) == 1
+                  and c.get("inSnapshot") == len(grp[0]["ids"]) and c.get("unresolved") == 0)
+        if not belegt:
             hinweise.append("Backstage-Liste nicht vollständig gegen die Teamgröße belegt")
+        # Codex P2: Teamgröße muss aus einer Übersicht höchstens 24 h neben dem Listenabruf stammen
+        try:
+            abstand = abs((datetime.fromisoformat(c["overviewAt"]) - datetime.fromisoformat(snap["rosterAt"])).total_seconds())
+        except Exception:
+            abstand = None
+        if abstand is None or abstand > 24 * 3600:
+            hinweise.append("Zeitpunkt der Teamgröße fehlt oder liegt mehr als 24 h neben dem Listenabruf")
         return not hinweise, hinweise
     lesungen = {}
     for f in sorted(MITGLIEDER.glob("mitglieder_*.json")):
