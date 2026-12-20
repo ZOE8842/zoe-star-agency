@@ -42,10 +42,14 @@ export function tiktokLiveUrl(handle: string | null | undefined): string | null 
 // Kein Stand = nicht verbunden.
 export const TEAM_STALE_MS = 75 * 60_000;
 
-export function teamFreshness(scrapedAt: number | null, now: number): "live" | "stale" | "none" {
+// Hotfix start-1 (20.12.2026): Die Teamliste aus dem Jetzt-LIVE-Leser kommt alle 10 min.
+// Nach 10 min Takt plus 5 min Puffer gilt sie als veraltet (statt 75 min wie die Uebersicht).
+export const TEAM_LIVE_STALE_MS = 15 * 60_000;
+
+export function teamFreshness(scrapedAt: number | null, now: number, staleMs: number = TEAM_STALE_MS): "live" | "stale" | "none" {
   if (scrapedAt === null || !Number.isFinite(scrapedAt)) return "none";
   if (scrapedAt > now + 2 * 60_000) return "stale"; // Zeit in der Zukunft: nicht vertrauen
-  return now - scrapedAt > TEAM_STALE_MS ? "stale" : "live";
+  return now - scrapedAt > staleMs ? "stale" : "live";
 }
 
 // ── Quellen-Zustand ────────────────────────────────────────────────────────

@@ -19,7 +19,7 @@ import {
   type RoomRecord,
   type SelectInput,
 } from "./selection";
-import { sourceLabel, sourceState, teamFreshness, TEAM_STALE_MS, tiktokLiveUrl, type HealthRow, type SourceState } from "./view";
+import { sourceLabel, sourceState, teamFreshness, TEAM_LIVE_STALE_MS, TEAM_STALE_MS, tiktokLiveUrl, type HealthRow, type SourceState } from "./view";
 import { scoutEmptyText, todayOnly } from "@/lib/zoe-ui/model";
 
 // ── Rohzeilen ──────────────────────────────────────────────────────────────
@@ -514,7 +514,9 @@ function card(
 // 75 Minuten (TEAM_STALE_MS), gilt die Karte als "Stand veraltet".
 function teamCards(market: Market, roomCards: CardView[], data: LiveData, now: number): CardView[] {
   const snap = data.teamBackstage.find((t) => t.market === market);
-  const fresh = teamFreshness(snap?.scrapedAt ?? null, now);
+  // Hotfix start-1: meldet der Jetzt-LIVE-Leser (10-min-Takt), gilt die kurze Grenze
+  const teamLive = data.health.some((h) => h.service === "backstage_team_live" && (h.market === market || h.market === "ALL"));
+  const fresh = teamFreshness(snap?.scrapedAt ?? null, now, teamLive ? TEAM_LIVE_STALE_MS : TEAM_STALE_MS);
   const byHandle = new Map(roomCards.map((c) => [c.handle, c]));
   const out: CardView[] = [];
   for (const e of snap?.liveNow ?? []) {
@@ -630,11 +632,18 @@ export function buildBoard(data: LiveData, now: number): BoardView {
       res.pending.length,
     );
     team.push(...teamCards(m, res.team.map((t) => card(t, now, null, data, eventsByRoom, watch)), data, now));
+    // Hotfix 20.12.2026: Die Teamliste schreibt jetzt der Jetzt-LIVE-Leser (Dienst
+    // "backstage_team_live"). Nur wenn er noch nie gemeldet hat, gilt wie bisher der
+    // Zustand des Uebersichts-Pushs ("backstage_overview").
+    const teamLiveState = sourceState(data.health, "backstage_team_live", m, now, TEAM_LIVE_STALE_MS);
+    const teamState = teamLiveState !== "not_connected"
+      ? teamLiveState
+      : sourceState(data.health, "backstage_overview", m, now, TEAM_STALE_MS);
     markets[m] = {
       ...feedStatus(data, m, now, res),
       scoutEmpty,
       roomWs: sourceState(data.health, "room_ws", m, now),
-      team: sourceState(data.health, "backstage_overview", m, now, TEAM_STALE_MS),
+      team: teamState,
       teamScrapedAt: data.teamBackstage.find((t) => t.market === m)?.scrapedAt ?? null,
       teamLiveCount: data.teamBackstage.find((t) => t.market === m)?.liveCount ?? null,
       teamLiveTotal: data.teamBackstage.find((t) => t.market === m)?.liveTotal ?? null,

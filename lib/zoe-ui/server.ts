@@ -47,6 +47,8 @@ import { buildDashboard, type DashBoard } from "./dashboard";
 
 const TZ = "Europe/Berlin";
 const OWN_HISTORY_DAYS = 7;
+// Hotfix start-1: LIVE-Liste gilt nach 15 Min. als veraltet (10-min-Takt + 5 Min. Puffer)
+const LIVE_LIST_STALE_MIN = 15;
 
 export type QueryOutcome = { ok: true; data: ZoeResponse } | { ok: false; message: string };
 
@@ -187,8 +189,12 @@ function ownInfo(state: SnapState, market: ZoeMarket, now: number): OwnInfo {
   }
   const [latest, ...older] = state.rows;
   const fresh = freshness(latest.scraped_at, now);
+  // Hotfix start-1 (20.12.2026): Die LIVE-Liste altert schneller als die Tageswerte.
+  // Ist sie aelter als 15 Min. (10-min-Takt + Puffer), zeigt die App niemanden mehr als
+  // "gerade live", sondern "Stand HH:MM, veraltet" und die Zahl als unklar (keine falsche Null).
+  const liveFresh = freshness(latest.scraped_at, now, LIVE_LIST_STALE_MIN);
   const listed = latest.live_status === "listed" ? liveList(latest.live_now) : [];
-  const own: CandOwn[] = listed.map((e) => ({ handle: e.handle, market, listed: true, diamonds: e.diamonds }));
+  const own: CandOwn[] = listed.map((e) => ({ handle: e.handle, market, listed: !liveFresh.stale, diamonds: e.diamonds }));
   for (const r of older) {
     for (const e of liveList(r.live_now)) own.push({ handle: e.handle, market, listed: false, diamonds: null });
   }
@@ -236,7 +242,7 @@ function ownInfo(state: SnapState, market: ZoeMarket, now: number): OwnInfo {
 
   const parts = [
     `Backstage ${market}: Stand ${formatLocal(latest.scraped_at, TZ)} (${fresh.text})`,
-    fresh.stale ? "VERALTET, LIVE-Angaben gelten als unklar" : null,
+    fresh.stale ? "VERALTET, LIVE-Angaben gelten als unklar" : liveFresh.stale ? `LIVE-Liste Stand ${formatLocal(latest.scraped_at, TZ)}, veraltet (älter als ${LIVE_LIST_STALE_MIN} Min.), LIVE-Angaben unklar` : null,
     latest.live_status === "listed" && latest.live_list_complete === false
       ? `LIVE-Liste unvollständig (${listed.length} von ${latest.live_count ?? "?"})`
       : null,
@@ -250,7 +256,7 @@ function ownInfo(state: SnapState, market: ZoeMarket, now: number): OwnInfo {
     own,
     stale: fresh.stale,
     // veralteter Stand ist keine "jetzt LIVE"-Zahl
-    liveCount: fresh.stale || latest.live_status === "unknown" ? null : latest.live_status === "confirmed_empty" ? 0 : latest.live_count,
+    liveCount: fresh.stale || liveFresh.stale || latest.live_status === "unknown" ? null : latest.live_status === "confirmed_empty" ? 0 : latest.live_count,
     summary: {
       asOf: `${formatLocal(latest.scraped_at, TZ)}${fresh.stale ? " · veraltet" : ""}`,
       // Tageswerte nur, wenn der Stand zum laufenden Backstage-Tag gehoert

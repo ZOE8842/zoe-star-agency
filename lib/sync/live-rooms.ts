@@ -83,17 +83,29 @@ async function teamHandles(sb: SupabaseClient, handles: string[], now: number): 
   if (handles.length === 0) return team;
   const d = new Date(now);
   const from = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() - 1, 1)).toISOString().slice(0, 10);
-  const [profiles, pool] = await Promise.all([
+  // Hotfix 20.12.2026: zusaetzlich die Handles aus der Backstage-Teamliste
+  // ("Jetzt LIVE", live_team_backstage) der letzten 24 h. Mehr Team-Handles heisst
+  // nur: weniger Scouting-Kandidaten (sicherer Fehler), nie ein eigener Creator im Scouting.
+  const since = new Date(now - 24 * 60 * 60_000).toISOString();
+  const [profiles, pool, teamLive] = await Promise.all([
     sb.from("profiles").select("tiktok_handle_normalized").eq("role", "creator").in("tiktok_handle_normalized", handles),
     sb.from("creator_monthly_metrics").select("tiktok_handle_normalized").gte("month", from).in("tiktok_handle_normalized", handles),
+    sb.from("live_team_backstage").select("live_now").gte("scraped_at", since).limit(1000),
   ]);
-  if (profiles.error || pool.error) {
+  if (profiles.error || pool.error || teamLive.error) {
     // Ohne sichere Team-Zuordnung lieber abbrechen, als eigene Creator im
     // Scouting zu zeigen.
     throw new Error("team lookup failed");
   }
   for (const r of [...(profiles.data ?? []), ...(pool.data ?? [])] as { tiktok_handle_normalized: string | null }[]) {
     if (r.tiktok_handle_normalized) team.add(r.tiktok_handle_normalized);
+  }
+  for (const row of (teamLive.data ?? []) as { live_now: unknown }[]) {
+    if (!Array.isArray(row.live_now)) continue;
+    for (const e of row.live_now as { handle?: unknown }[]) {
+      const h = typeof e?.handle === "string" ? normalizeLiveHandle(e.handle) : "";
+      if (h) team.add(h);
+    }
   }
   return team;
 }
