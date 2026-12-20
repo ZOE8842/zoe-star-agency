@@ -35,9 +35,13 @@ function supportSheet(res,current){
 
 // ── Glocke "Supporter-Hinweise" aus CODE_04 (Codex 1.4, 20.12.2026), unverändert übernommen ──
 // esc, fmt und btn aus ui.js. Kein Netzwerkzugriff beim Öffnen.
-function supporterPanel(alerts, market, stale) {
+function supporterPanel(alerts, market, stale, st) {
   if (stale) return '<p>Stand veraltet. Die Hinweise erscheinen wieder, sobald aktuelle Daten vorliegen.</p>';
-  if (!Array.isArray(alerts)) return '<p>Supporter-Hinweise sind deaktiviert oder die Verbindung fehlt.</p>';
+  // R2 §3 (Agent 04): belegter Grund statt "deaktiviert oder Verbindung fehlt"
+  const lage = st ? '<small class="supnote">Erfasst im Datenfenster '+esc(market)+': '+fmt(st.gifts)+' abgeschlossene Geschenke, '+fmt(st.visits)+' Besuche markierter Supporter · Raumverbindung: '+esc(st.roomWs||'unbekannt')+'</small>' : '';
+  if (st && st.state === 'nicht_verbunden') return '<p>LIVE-Daten nicht lesbar. Das heißt nicht, dass niemand geschenkt hat.</p>';
+  if (st && st.state === 'nicht_scharf') return '<p>Supporter-Hinweise sind noch nicht freigegeben (nicht scharfgeschaltet). Erfasste Ereignisse stehen im Profil und unter „Supporter“ neben der Suche.</p>'+lage;
+  if (!Array.isArray(alerts)) return '<p>Supporter-Hinweise sind deaktiviert oder die Verbindung fehlt.</p>'+lage;
   if (!alerts.length) return '<p>Aktuell keine bestätigten Geschenke an geprüfte, freie LIVE-Profile in '+esc(market)+'.</p>';
   const when = new Intl.DateTimeFormat('de-DE',{timeZone:'Europe/Berlin',day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'});
   const creators = new Set(alerts.map(a=>a.creatorId)).size;

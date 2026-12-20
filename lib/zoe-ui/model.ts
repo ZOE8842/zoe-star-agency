@@ -153,6 +153,8 @@ export interface ZoeResponse {
   alerts?: { creatorId: string; handle: string; supporter: string; giftName: string | null; count: number; at: number }[] | null;
   // missing = Ereignisquelle nicht lesbar; inactive = lesbar, aber Raumverbindung (Erfassung) nicht aktiv
   supportState?: "ok" | "missing" | "inactive";
+  // R2 §3: Zustand der Glocke mit Grund (lib/supporter/events.ts alertState)
+  alertState?: import("../supporter/events").ZoeAlertState;
   // ZOE 1.4 (ABNAHME_SCOUT_0003): Text fuer ein leeres Scouting, nie eine stille Null
   emptyText?: string;
   // ZOE 1.4: Zaehlerfolge des Marktes fuer die Admin-Diagnose (Ursache "52")

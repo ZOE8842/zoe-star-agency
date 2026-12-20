@@ -18,7 +18,7 @@ function load(file, names) {
 }
 const S = load("lib/supporter/events.ts", [
   "attributeEvents", "supportFor", "missingSupport", "tileHint", "markingsFor", "supporterLabel",
-  "isStableCreatorId", "CATALOG_UNIT", "SUPPORT_SOURCE_LIVE", "SUPPORT_SOURCE_LATE",
+  "isStableCreatorId", "CATALOG_UNIT", "SUPPORT_SOURCE_LIVE", "SUPPORT_SOURCE_LATE", "alertState",
 ]);
 const M = load("lib/zoe-ui/model.ts", ["supportMatches", "queryProfiles", "buildCandidates", "giftOf"]);
 
@@ -27,7 +27,7 @@ const helpers = `
 const fmt=n=>n==null?'–':Number(n).toLocaleString('de-DE');
 const esc=x=>String(x??'').replace(/[<>"'&]/g,k=>({'<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;','&':'&amp;'}[k]));
 const ic=()=>'';const btn=(a,h,c='')=>'<button data-a="'+a+'" class="'+c+'">'+h+'</button>';`;
-const UI = new Function(helpers + readFileSync("vendor/zoe-ui/src/supporter.js", "utf8") + "\nreturn {supportBlock, supportSheet};")();
+const UI = new Function(helpers + readFileSync("vendor/zoe-ui/src/supporter.js", "utf8") + "\nreturn {supportBlock, supportSheet, supporterPanel};")();
 
 // ── Testdaten (Pseudonyme, keine echten Konten) ───────────────────────────
 const now = Date.parse("2026-12-20T20:00:00Z");
@@ -307,4 +307,42 @@ test("Vorgabe Nesip: zwei Konten derselben Agentur bleiben getrennt (je eigene G
     [["Watchlist #21", 1, ["@test_host_a"]], ["Watchlist #22", 1, ["@fremd_host"]]]);
   // keine Agentur-Buendelung im Ergebnis
   assert.doesNotMatch(JSON.stringify(m), /agentur|agency|compass/i);
+});
+
+// ── R2 §3 (AN_CLAUDE_DIREKT_P0-1133_U2-0605_LIVE): Markt, stabile ID, Raum ─────
+test("R2: zwei Raeume desselben Kontos - Geschenk im ersten, Besuch im zweiten, je einmal, kein Gastgeschenk beim Host", () => {
+  const raeume = [
+    { market: "DE", room: "8001", creatorId: HOST_A, handle: "test_host_a", start: now - 120 * 60_000, known: "master" },
+    { market: "DE", room: "8002", creatorId: HOST_A, handle: "test_host_a", start: now - 20 * 60_000, known: "master" },
+  ];
+  const rows = [
+    ev("r1", { room_id: "8001", event_id: "g:8001:r1:wl_5", supporter_ref: "wl:5" }),
+    ev("r1", { room_id: "8001", event_id: "g:8001:r1:wl_5", supporter_ref: "wl:5" }), // Doppelmeldung
+    ev("r2", { room_id: "8001", event_id: "g:8001:r2:wl_5", supporter_ref: "wl:5", recipient_role: "guest" }), // Gast
+    ev("r3", { room_id: "8002", event_id: "v:8002:wl_5", supporter_ref: "wl:5", kind: "visit", recipient_role: "unknown",
+      gift_name: null, gift_count: null, diamonds: null, occurred_at: iso(5) }),
+    ev("r4", { market: "FR", room_id: "8001", event_id: "g:8001:r4:wl_5", supporter_ref: "wl:5" }), // anderer Markt
+  ];
+  const att = S.attributeEvents(rows, raeume, now);
+  const s = S.supportFor(HOST_A, "DE", att, ["8001", "8002"], now);
+  assert.equal(s.giftTotal, 1); // genau einmal
+  assert.equal(s.gifts[0].room, "8001"); // Geschenk im ersten Raum
+  assert.equal(s.visitTotal, 1); // Besuch im zweiten Raum, getrennt
+  assert.deepEqual(s.unassigned, { guest: 1, unknown: 0, hostWithoutId: 0 }); // Gast nicht beim Host
+  assert.equal(s.agency, null); // keine Agenturbindung aus einem Geschenk
+  const m = S.markingsFor(att, "DE");
+  assert.deepEqual(m.map((x) => [x.supporter, x.gifts, x.visits, x.recipients.length]), [["Watchlist #5", 1, 1, 1]]);
+  assert.equal(S.markingsFor(att, "FR").length, 0); // FR-Raum ohne bekannten Raum im Markt -> nichts
+});
+
+test("R2: Glocke nennt den belegten Grund statt pauschal 'deaktiviert'", () => {
+  const rows = [ev("z1"), ev("z1"), ev("z2", { final: false }), ev("z3", { kind: "visit", event_id: "v:7001:z3" })];
+  const st = S.alertState(true, null, "ok", rows, "DE");
+  assert.deepEqual(st, { state: "nicht_scharf", roomWs: "ok", gifts: 1, visits: 1 });
+  const html = UI.supporterPanel(null, "DE", false, st);
+  assert.match(html, /noch nicht freigegeben \(nicht scharfgeschaltet\)/);
+  assert.match(html, /1 abgeschlossene Geschenke, 1 Besuche markierter Supporter · Raumverbindung: ok/);
+  assert.doesNotMatch(html, /deaktiviert oder die Verbindung fehlt/);
+  assert.match(UI.supporterPanel(null, "DE", false, S.alertState(false, null, null, [], "DE")), /LIVE-Daten nicht lesbar/);
+  assert.equal(S.alertState(true, 1_700_000_000_000, "ok", [], "DE").state, "aktiv");
 });

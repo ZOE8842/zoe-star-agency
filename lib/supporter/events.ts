@@ -290,6 +290,31 @@ export function attributeEvents(rows: SupportEventRow[], rooms: SupportRoom[], n
   return { gifts, visits, unassignedByRoom, skipped };
 }
 
+// R2 §3 (Agent 04): Zustand der Glocke mit belegtem Grund.
+// nicht_verbunden = LIVE-Daten nicht lesbar; nicht_scharf = Hinweise (live_alert_settings.armed_at)
+// nicht freigegeben; aktiv = scharf. Daneben die tatsaechlich gelieferten markierten Ereignisse im
+// Datenfenster des Marktes (abgeschlossene Geschenke, Besuche) und der Zustand der Raumverbindung.
+export interface ZoeAlertState {
+  state: "nicht_verbunden" | "nicht_scharf" | "aktiv";
+  roomWs: string | null; // Zustand der Raumverbindung im Markt ("ok", "stale", ...)
+  gifts: number; // abgeschlossene, markierte Geschenke im Datenfenster (alle Rollen)
+  visits: number; // markierte Besuche im Datenfenster
+}
+
+export function alertState(
+  connected: boolean,
+  armedAt: number | null,
+  roomWs: string | null,
+  rows: SupportEventRow[],
+  market: string,
+): ZoeAlertState {
+  const m = rows.filter((e) => e.market === market);
+  const gifts = new Set(m.filter((e) => e.kind === "gift" && e.final === true).map((e) => e.event_id)).size;
+  const visits = new Set(m.filter((e) => e.kind === "visit").map((e) => e.event_id)).size;
+  const state = !connected ? "nicht_verbunden" : armedAt === null || !Number.isSafeInteger(armedAt) ? "nicht_scharf" : "aktiv";
+  return { state, roomWs, gifts, visits };
+}
+
 // ── Anzeige je Creator ──────────────────────────────────────────────────────
 
 export interface ZoeSupportGift {
