@@ -418,6 +418,7 @@ export interface BoardView {
 
 function supporterLabel(ref: string): string {
   // "m:<label>" = intern markiert (Label aus der lokalen Liste), sonst Hash
+  if (/^wl:[0-9]{1,18}$/.test(ref)) return "Watchlist #" + ref.slice(3); // Supporter 1.4
   if (ref.startsWith("m:")) return "Markiert " + ref.slice(2, 22);
   return "Markiert #" + ref.replace(/^[a-z]+:/, "").slice(0, 6);
 }

@@ -123,6 +123,8 @@ export function isStableCreatorId(id: unknown): id is string {
 
 // Anzeige eines markierten Supporters: Label oder kurzer Hash, nie Klarname
 export function supporterLabel(ref: string): string {
+  // "wl:<id>" = Eintrag der Supporter-Watchlist (0069), vom Dienst mit --supporter-gifts
+  if (/^wl:[0-9]{1,18}$/.test(ref)) return "Watchlist #" + ref.slice(3);
   if (ref.startsWith("m:")) return "Markiert " + ref.slice(2, 22);
   return "Markiert #" + ref.replace(/^[a-z]+:/, "").slice(0, 6);
 }
