@@ -53,3 +53,49 @@
 }
 
 @media(max-width:740px){.shell .tools{flex-wrap:wrap}.shell .tools .switch{display:flex}.shell .tools .switch button{min-width:44px;min-height:44px}}
+
+/* 1.6.2 · Mobile Navigation, iPhone mit und ohne Homescreen-Installation */
+:host{min-width:0;max-width:100%}
+.shell{--safe-t:env(safe-area-inset-top,0px);--safe-b:env(safe-area-inset-bottom,0px);--safe-l:env(safe-area-inset-left,0px);--safe-r:env(safe-area-inset-right,0px)}
+.shell .main,.shell .right,.shell .line div,.shell .navitem,.shell .navset,.shell .heading,.shell .person div{min-width:0}
+.shell .line div,.shell .navitem,.shell .heading h1,.shell .bigperson h2,.shell .person strong{overflow-wrap:anywhere;white-space:normal}
+.shell .navitem{height:auto;min-height:46px;line-height:1.2}
+.shell .navitem svg,.shell .line svg{flex:none}
+.shell .navitem .num{flex-shrink:0}
+.shell .heading{flex-wrap:wrap}
+.shell dialog{padding-top:calc(20px + var(--safe-t));padding-left:calc(18px + var(--safe-l));padding-right:calc(18px + var(--safe-r));padding-bottom:calc(18px + var(--safe-b));overflow-y:auto}
+.shell dialog .modalbar{position:sticky;top:calc(-20px - var(--safe-t));padding-top:var(--safe-t);margin-top:calc(0px - var(--safe-t));z-index:3;background:var(--surface)}
+.shell dialog .modalbar .square{width:44px;min-height:44px;flex-shrink:0}
+.shell dialog .foot{bottom:calc(-18px - var(--safe-b))}
+@media(max-width:995px){
+ .shell .main{padding-left:var(--safe-l);padding-right:var(--safe-r)}
+ .shell header{position:sticky;top:0;z-index:5;height:auto;padding-top:calc(8px + var(--safe-t));background:var(--surface)}
+ .shell nav{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));align-items:stretch;padding-left:var(--safe-l);padding-right:var(--safe-r)}
+ .shell nav button{min-width:0;width:100%;padding:0 1px;line-height:1.15;letter-spacing:-.02em;font-size:clamp(10px,2.95vw,12px);white-space:normal;overflow-wrap:anywhere}
+ .shell .tools .filter,.shell .tools .search,.shell .tools .sort{min-height:44px}
+ .shell .tools .sort select{min-width:44px;font-size:16px}
+ .shell .tools .switch button{padding-inline:7px;min-width:44px}
+ .shell .tools .search input,.shell dialog input,.shell dialog textarea{font-size:16px}
+ .shell .tabs{flex-wrap:wrap}
+ .shell .tabs button{min-height:44px}
+ .shell #body{scroll-margin-top:calc(84px + var(--safe-t))}
+}
+@media(max-width:440px){
+ .shell .tools{display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:7px}
+ .shell .tools .grow{display:none}
+ .shell .tools .search{grid-column:1/-1;width:100%;min-width:0}
+ .shell .tools .filter{justify-self:start;max-width:100%}
+ .shell .tools .sort{justify-self:end}
+ .shell .tools .switch{justify-self:end}
+ .shell .tools .switch button{padding-inline:4px}
+ .shell .tools .filter b{display:none}
+ .shell .section{flex-wrap:wrap}
+}
+@media(max-width:359px){
+ .shell .tools .filter{font-size:12px;padding:0 5px}
+ .shell nav button{font-size:10px}
+ .shell .grid{grid-template-columns:minmax(0,1fr)}
+}
+@media(max-height:500px) and (orientation:landscape){
+ .shell header{position:relative}
+}

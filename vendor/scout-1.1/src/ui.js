@@ -192,6 +192,8 @@ function mount(el,api,opts={}){
  $('#body').innerHTML='<p role="status">Daten werden geladen …</p>';header()
  }
  function go(v,watch=false){
+ const home=links.find(l=>l.href==='/portal/admin/zoe/heute');
+ if(v==='today'&&home)return window.location.assign(home.href);
  if(v==='push'&&!DEMO){
   if(market!=='DE')return toast('Push-Zeiten sind nur für Deutschland verfügbar.');
   return window.location.assign('/portal/admin/planung')

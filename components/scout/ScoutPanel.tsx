@@ -14,6 +14,7 @@ import { ZoeOverlay, type ScoutLink, type ZoeAdapter } from "./ZoeOverlay";
 
 // ZOE 1.1: Rueckwege in Seitenleiste und unter "Mehr" (keine zweite Leiste)
 const LINKS: ScoutLink[] = [
+  { href: "/portal/admin/akademie", label: "Akademie", sub: "Schulungen und Vorschau", icon: "Bookmark" },
   { href: ZOE_START, label: "ZOE Dashboard", sub: "Tageszahlen und LIVE-Scouting", icon: "LayoutDashboard" },
   { href: ZOE_CLASSIC_ADMIN, label: "Klassischer Admin", sub: "Bisherige Übersicht", icon: "ChevronLeft" },
 ];

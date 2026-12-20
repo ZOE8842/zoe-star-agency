@@ -25,8 +25,9 @@ import { ZoeOverlay, type ZoeAdapter, type ZoeLink } from "./ZoeOverlay";
 // ZOE 1.1: Marke kommt aus dem Bundle (Originalbilder je Land, brand.js).
 // Rueckwege stehen in der Seitenleiste und unter "Mehr" (keine zweite Leiste mehr).
 const LINKS: ZoeLink[] = [
+  { href: "/portal/admin/akademie", label: "Akademie", sub: "Schulungen und Vorschau", icon: "Bookmark" },
   { href: ZOE_CLASSIC_ADMIN, label: "Klassischer Admin", sub: "Bisherige Übersicht", icon: "ChevronLeft" },
-  { href: "/portal/admin/scout", label: "Scout · Einladbarkeit", sub: "Masterliste und Prüfstand", icon: "ScanLine" },
+  { href: "/portal/admin/scout", label: "Einladbarkeit prüfen", sub: "Masterliste und Prüfstand", icon: "ScanLine" },
 ];
 // Land merken (gleiches Cookie wie RegionMemory); der Modus liegt getrennt in zoe.color.v1
 function rememberMarket(m: ZoeMarket) {

@@ -15,16 +15,17 @@
 // ZOE-Navigation. Deshalb erscheint die Leiste auf den klassischen Adminseiten
 // UND auf der Planung. Dort folgt sie dem Dunkelmodus der Planung
 // (localStorage zoe.color.v1, Ereignis "zoe-color").
-// Mobil (unter sm) kompakt wie in 1.3, damit sechs Eintraege auf 320 px passen.
+// Mobil (unter sm) als natives Bereichsmenü, auch ohne geladenes JavaScript.
 // Integration 1.4: Akademie (07) hat ebenfalls keine eigene ZOE-Navigation.
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { ZOE_AREAS, ZOE_CLASSIC_ADMIN, ZOE_START, zoeAreaOf, type ZoeArea } from "@/lib/zoe-ui/entry";
 import styles from "./ZoeSwitch.module.css";
 
 export function ZoeSwitch() {
+  const menu = useRef<HTMLDetailsElement>(null);
   const [dark, setDark] = useState(false);
   useEffect(() => {
     // Gleicher Schluessel wie ZOE 1.1 (brand.js) und PlanungStart
@@ -36,6 +37,10 @@ export function ZoeSwitch() {
     return () => window.removeEventListener("zoe-color", sync);
   }, []);
   const active = zoeAreaOf(usePathname() ?? "");
+  useEffect(() => {
+    if (menu.current) menu.current.open = false;
+    try { setDark(window.localStorage.getItem("zoe.color.v1") === "black"); } catch {}
+  }, [active]);
   // ZOE 1.5 (Mobil zuerst): Heute/LIVE/Scout bekommen ein natives Menue aus der
   // Serverausgabe. Es ist ohne JavaScript bedienbar (details/summary, echte Links)
   // und verschwindet erst, wenn die ZOE-Oberflaeche gemountet ist und ihr eigenes
@@ -45,10 +50,25 @@ export function ZoeSwitch() {
   const selected = dark ? "bg-white text-black" : "bg-[#f0edff] text-[#6045d9]";
   const idle = dark ? "hover:bg-neutral-800" : "hover:bg-[#f7f8fb]";
   return (
+    <>
+    <details ref={menu} className={"sm:hidden " + (dark ? "bg-neutral-950 text-white" : "bg-white text-neutral-900")}
+      style={{paddingTop:"env(safe-area-inset-top, 0px)",paddingInline:"12px"}}
+      onKeyDown={(e) => {if (e.key === "Escape") {e.currentTarget.open=false;e.currentTarget.querySelector("summary")?.focus();}}}>
+      <summary className="flex min-h-12 cursor-pointer items-center gap-3 font-semibold" aria-label="Bereichsmenü">
+        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true"><path d="M3 5h18M3 12h18M3 19h18"/></svg>
+        Menü · {ZOE_AREAS.find(a=>a.id===active)?.label ?? "Admin"}
+      </summary>
+      <nav aria-label="ZOE Bereiche mobil" onClick={()=>{if(menu.current)menu.current.open=false;}}>
+        {[{id:"admin",label:"Klassischer Admin",href:ZOE_CLASSIC_ADMIN}, ...ZOE_AREAS].map(a=>(
+          <a key={a.id} href={a.href} aria-current={a.id===active?"page":undefined}
+            className={"flex min-h-12 items-center rounded-lg px-3 text-base " + (a.id===active ? selected : idle)}>{a.label}</a>
+        ))}
+      </nav>
+    </details>
     <nav
       aria-label="ZOE Bereiche"
       className={
-        "flex items-center gap-0.5 border-b px-1 py-1 text-[12px] font-semibold sm:gap-1.5 sm:px-3 sm:py-2 sm:text-sm " +
+        "hidden sm:flex flex-wrap items-center gap-0.5 border-b px-1 py-1 text-[12px] font-semibold sm:gap-1.5 sm:px-3 sm:py-2 sm:text-sm " +
         (dark ? "border-neutral-700 bg-neutral-950 text-white" : "border-[#e4e6ed] bg-white text-[#555969]")
       }
     >
@@ -79,6 +99,7 @@ export function ZoeSwitch() {
         </Link>
       ))}
     </nav>
+    </>
   );
 }
 
