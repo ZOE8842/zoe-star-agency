@@ -5,6 +5,7 @@
 // /portal/admin/scouting/live. Die Seite liest mit der Sitzung des Admins
 // (RLS: nur portal_is_allowed_admin), der Sync-Dienst mit service_role.
 
+import { readPages } from "./paged";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import {
   BOARD_ROOM_TTL_MS,
@@ -177,18 +178,24 @@ function emptyData(problem: string | null, connected = false): LiveData {
 // Das Raster benötigt die Alarmzahl und beide Teamlisten. ZOE zeigt eigene
 // Supporterhinweise und braucht nur auf Heute/Creator eine aktuelle Teamliste.
 // Leere Abfragen behalten die Prüfung auf fehlende Tabellen und Lesefehler.
-export async function loadLiveData(sb: SupabaseClient, now: number, zoe?: { teamMarket: Market | null }): Promise<LiveData> {
+export async function loadLiveData(sb: SupabaseClient, now: number, zoe?: { teamMarket: Market | null; recruiting?: boolean }): Promise<LiveData> {
   const since = iso(now - 6 * 3600_000);
   const teamQuery = sb.from("live_team_backstage").select("market,scraped_at,live_count,live_total,live_now");
   const [rooms, checks, decisions, health, settings, alerts, events, teamBs, teamRows] = await Promise.all([
-    sb.from("live_rooms").select(ROOM_COLUMNS).in("source", ["scout_feed","room_ws"]).gte("status_at", since).order("status_at", { ascending: false }).limit(1000),
-    sb
-      .from("live_eligibility_checks")
-      .select("market,creator_id,room_id,result,checked_at")
-      .gte("checked_at", iso(now - 2 * 3600_000))
-      .order("checked_at", { ascending: false })
-      .limit(3000),
-    sb.from("live_decisions").select("creator_id,handle,market,room_id,state,version,decided_at,decided_by").limit(5000),
+    readPages((from, to) => sb.from("live_rooms")
+      .select(ROOM_COLUMNS, { count: "exact" })
+      .in("source", ["scout_feed","room_ws"]).gte("status_at", since)
+      .order("status_at", { ascending: false }).order("market").order("room_id")
+      .range(from, to), ["market", "room_id"]),
+    // 0068 unique(market, creator_id, source, checked_at). Avoid converting bigint IDs.
+    readPages((from, to) => sb.from("live_eligibility_checks")
+      .select("market,creator_id,room_id,result,checked_at,source,reason", { count: "exact" })
+      .gte("checked_at", iso(now - (zoe?.recruiting === false ? CHECK_TTL_MS : 2 * 3600_000)))
+      .order("checked_at", { ascending: false }).order("id")
+      .range(from, to), ["market", "creator_id", "source", "checked_at"]),
+    readPages((from, to) => sb.from("live_decisions")
+      .select("creator_id,handle,market,room_id,state,version,decided_at,decided_by", { count: "exact" })
+      .order("creator_id").range(from, to), ["creator_id"]),
     sb.from("live_source_health").select("service,market,state,last_success_at,last_error_at,last_error_kind,rooms_seen,coverage_note,reported_at"),
     sb.from("live_alert_settings").select("armed_at").maybeSingle(),
     zoe ? sb.from("live_alerts").select("id", { head: true }).limit(0) : sb
@@ -196,18 +203,21 @@ export async function loadLiveData(sb: SupabaseClient, now: number, zoe?: { team
       .select("id", { count: "exact", head: true })
       .is("seen_at", null)
       .gte("created_at", iso(now - 24 * 3600_000)),
-    sb
-      .from("live_room_events")
-      .select("market,room_id,event_id,kind,occurred_at,recipient_role,gift_name,gift_count,diamonds,final,realtime,supporter_ref")
+    readPages((from, to) => sb.from("live_room_events")
+      .select("market,room_id,event_id,kind,occurred_at,recipient_role,gift_name,gift_count,diamonds,final,realtime,supporter_ref", { count: "exact" })
       .eq("supporter_marked", true)
       .gte("occurred_at", since)
-      .order("occurred_at", { ascending: false })
-      .limit(2000),
+      .order("occurred_at", { ascending: false }).order("market").order("event_id")
+      .range(from, to), ["market", "event_id"]),
     !zoe ? teamQuery : zoe.teamMarket ? teamQuery.eq("market", zoe.teamMarket) : teamQuery.limit(0),
     // GELB 1 (Codex P2): Team-Identitaeten getrennt und ohne Quellenfilter laden, damit
     // eigene Creator (z. B. Backstage-Zeile im anderen Markt) nie als Scout-Treffer erscheinen.
     // Gleiches 6-h-Fenster wie bisher, nur Testzeilen bleiben aussen vor.
-    sb.from("live_rooms").select("market,creator_id").eq("is_team", true).neq("source", "test").gte("status_at", since).order("status_at", { ascending: false }).limit(1000),
+    readPages((from, to) => sb.from("live_rooms")
+      .select("market,creator_id,room_id", { count: "exact" })
+      .eq("is_team", true).neq("source", "test").gte("status_at", since)
+      .order("status_at", { ascending: false }).order("market").order("room_id")
+      .range(from, to), ["market", "room_id"]),
   ]);
 
   const errs = [rooms.error, checks.error, decisions.error, health.error, settings.error, alerts.error, events.error, teamBs.error, teamRows.error];
@@ -232,6 +242,7 @@ export async function loadLiveData(sb: SupabaseClient, now: number, zoe?: { team
     creator_id: string;
     room_id: string | null;
     result: string;
+    reason?: string | null;
     checked_at: string;
   }[]) {
     const at = ms(c.checked_at);
@@ -240,6 +251,9 @@ export async function loadLiveData(sb: SupabaseClient, now: number, zoe?: { team
       id: c.creator_id,
       market: c.market,
       room: c.room_id,
+      // Exact protocol values only. Raw reasons, labels and guest text never leave this server.
+      invitation: c.result !== "eligible" ? undefined :
+        c.reason === "zoe:invite:premium" ? "premium" : c.reason === "zoe:invite:regular" ? "regular" : undefined,
       eligible: c.result === "eligible" ? true : c.result === "not_eligible" ? false : null,
       at,
     });
@@ -297,12 +311,22 @@ export async function loadLiveData(sb: SupabaseClient, now: number, zoe?: { team
 // Eingabe fuer select() in einem Markt. Anzeige-Fristen: Raum unter 6 min
 // (Feed-Takt 5 min), Pruefung 5 min.
 export function selectInput(data: LiveData, market: Market, now: number): SelectInput<LiveRoom> {
+  // Master membership belongs to the newest room in this market. An old
+  // room or another market may still have the same creator marked in_master.
+  const rooms = todayOnly(data.rooms, now, (r) => r.at);
+  const latest = new Map<string, LiveRoom>();
+  for (const r of rooms) {
+    if (r.market !== market || !r.row.creator_id) continue;
+    const prev = latest.get(r.id);
+    if (!prev || prev.at < r.at || (prev.at === r.at && !r.row.in_master)) latest.set(r.id, r);
+  }
+  const master = new Set<string>();
+  for (const [id, r] of latest) if (r.row.in_master && data.master.has(id)) master.add(id);
   return {
     market,
-    // ZOE 1.6: Raeume vom Vortag ohne neue Meldung zaehlen nirgends (gemeinsame Tagesregel)
-    rooms: todayOnly(data.rooms, now, (r) => r.at),
+    rooms,
     checks: data.checks,
-    master: data.master,
+    master,
     roster: data.roster,
     decided: data.decided,
     blocked: data.blocked,
@@ -444,6 +468,7 @@ function card(
   now: number,
   checkedAt: number | null,
   data: LiveData,
+  decisions: ReadonlyMap<string, DecisionRowDb>,
   eventsByRoom: Map<string, LiveEvent[]>,
   watch: Set<string>,
 ): CardView {
@@ -470,7 +495,7 @@ function card(
   // Supporter 1.4: nur Geschenke an den Host zaehlen als Markierung dieses Creators.
   // Gast- und unbekannte Empfaenger nie dem Host zurechnen, Anwesenheit getrennt.
   const marked = new Set(sig.hints.filter((h) => h.role === "host").map((h) => h.sender)).size;
-  const decision = data.decisions.find((d) => d.creator_id === r.id);
+  const decision = decisions.get(r.id);
   return {
     key: `${r.market}:${r.room}`,
     markets: [r.market],
@@ -591,6 +616,8 @@ export function feedStatus(
   const last = Math.max(...feedRows.map((h) => h.lastSuccessAt ?? -Infinity));
   return {
     feed: sourceState(data.health, "scout_feed", m, now, BOARD_ROOM_TTL_MS),
+    // Abgleich 1.7 (04): Raumverbindung fuer "Erfassung inaktiv"
+    roomWs: sourceState(data.health, "room_ws", m, now),
     lastSuccessAt: Number.isFinite(last) ? last : null,
     roomsSeen: notes.find((n) => n.market === m)?.roomsSeen ?? notes[0]?.roomsSeen ?? null,
     note: notes.find((n) => n.market === m)?.note ?? notes[0]?.note ?? null,
@@ -611,25 +638,29 @@ export function buildBoard(data: LiveData, now: number): BoardView {
   const events = toLiveEvents(data.events, hostKeyByRoom);
   const watch = new Set(events.map((e) => e.sender));
   const eventsByRoom = buildEventsByRoom(events);
+  const decisions = new Map(data.decisions.map((d) => [d.creator_id, d]));
 
   for (const m of MARKETS) {
+    const input = selectInput(data, m, now);
     const res = data.connected
-      ? select(selectInput(data, m, now))
+      ? select(input)
       : { scout: [], team: [], pending: [], unclear: [] };
-    for (const s of res.scout) scout.push(card(s, now, s.checked, data, eventsByRoom, watch));
+    const feedNow = sourceState(data.health, "scout_feed", m, now, BOARD_ROOM_TTL_MS);
+    if (feedNow === "ok") {
+      for (const s of res.scout) scout.push(card(s, now, s.checked, data, decisions, eventsByRoom, watch));
+    }
     // ZOE 1.6: Master-Kandidaten heute (eindeutige sec_uid, ohne Team) fuer den Leertext
     const masterToday = new Set(
-      todayOnly(data.rooms, now, (r) => r.at)
-        .filter((r) => r.market === m && data.master.has(r.id) && !data.roster.has(r.id))
+      input.rooms
+        .filter((r) => r.market === m && input.master.has(r.id) && !data.roster.has(r.id))
         .map((r) => r.id),
     ).size;
-    const feedNow = sourceState(data.health, "scout_feed", m, now, BOARD_ROOM_TTL_MS);
     const scoutEmpty = scoutEmptyText(
       { liveFresh: res.scout.length + res.pending.length, master: masterToday },
       { ok: feedNow === "ok", label: sourceLabel(feedNow, now) },
       res.pending.length,
     );
-    team.push(...teamCards(m, res.team.map((t) => card(t, now, null, data, eventsByRoom, watch)), data, now));
+    team.push(...teamCards(m, res.team.map((t) => card(t, now, null, data, decisions, eventsByRoom, watch)), data, now));
     markets[m] = {
       ...feedStatus(data, m, now, res),
       scoutEmpty,

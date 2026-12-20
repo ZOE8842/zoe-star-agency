@@ -41,7 +41,10 @@ export interface RoomRecord {
   [extra: string]: unknown;
 }
 
+export type InvitationKind = "regular" | "premium";
+
 export interface CheckRecord {
+  invitation?: InvitationKind;
   id: string;
   market: Market;
   room: string | null;
@@ -63,7 +66,7 @@ export interface SelectInput<R extends RoomRecord = RoomRecord> {
   checkTTL?: number;
 }
 
-export type ScoutRow<R extends RoomRecord = RoomRecord> = R & { checked: number };
+export type ScoutRow<R extends RoomRecord = RoomRecord> = R & { checked: number; invitation?: InvitationKind };
 
 export interface SelectResult<R extends RoomRecord = RoomRecord> {
   scout: ScoutRow<R>[]; // frisch als einladbar geprueft
@@ -132,7 +135,7 @@ export function select<R extends RoomRecord>(input: SelectInput<R>): SelectResul
       result.pending.push(s);
       continue;
     }
-    if (c.eligible) result.scout.push({ ...s, checked: c.at });
+    if (c.eligible) result.scout.push({ ...s, checked: c.at, ...(c.invitation ? { invitation: c.invitation } : {}) });
   }
   for (const list of [result.scout, result.team, result.pending, result.unclear] as RoomRecord[][]) {
     // fehlende Diamanten ans Ende, echte 0 davor
