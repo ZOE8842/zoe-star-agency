@@ -94,3 +94,22 @@ test('Paket 1.8: Widersprüche der Quelle sichtbar (475-Punkte-Fall vom 18.12.),
   assert.equal(hinten.abstandHinten, null)
   assert.ok(hinten.widersprueche.some((w) => w.includes('dahinter')))
 })
+
+test('Ausgetretene: nur über User-ID ausgeschlossen, Rest zählt als "Status unklar", ohne Kampagne nicht zugeordnet', () => {
+  const aus = ev.ausgetretenAus({quelle: 'Notiz 16.12.', datum: '2026-12-16', user_ids: ['7000000000000000002', 'kein-id']})
+  assert.equal(aus.ids.size, 1)
+  const antworten = [
+    {json: {HostList: [
+      {HostID: '7000000000000000001', ActivityID: '7100000000000000001'},
+      {HostID: '7000000000000000002', ActivityID: '7100000000000000001'},
+      {HostID: '7000000000000000003'},
+    ]}},
+    {json: {HostList: [{HostID: '7000000000000000001', ActivityID: '7100000000000000001'}]}}, // Doppelung
+  ]
+  const r = ev.teilnehmerAus(antworten, aus)
+  assert.deepEqual(r.jeKampagne.get('7100000000000000001'), {gewertet: 1, ausgeschlossen: 1})
+  assert.equal(r.ohneKampagne, 1)
+  // ohne gültige Quelle (Datum fehlt) keine Wirkung: alle zählen mit
+  assert.equal(ev.ausgetretenAus({quelle: 'x', user_ids: ['7000000000000000002']}), null)
+  assert.deepEqual(ev.teilnehmerAus(antworten, null).jeKampagne.get('7100000000000000001'), {gewertet: 2, ausgeschlossen: 0})
+})

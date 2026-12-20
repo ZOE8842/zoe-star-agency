@@ -221,3 +221,45 @@ export function liveFestAus(d: Record<string, unknown>, jetztMs: number): LiveFe
     meilenstein, sichtbar, widersprueche,
   };
 }
+
+// ---------- Teilnehmer je Kampagne, Ausgetretene ausgeschlossen (Entscheidung ZOE 16.12., Oberchat 20.12.) ----------
+// Quelle der Ausgetretenen: lokale Datei (Pfad per Umgebung), nie im Repo. Abgleich NUR über die User-ID (HostID).
+// Wer nicht auf der Liste steht, zählt mit und hat "Status unklar" (es gibt keine Quelle für "aktiv").
+// Ranglistenzeilen ohne ActivityID werden keiner Kampagne zugeordnet (nichts geraten).
+
+export interface AusgetretenQuelle { ids: Set<string>; quelle: string; datum: string }
+
+export function ausgetretenAus(roh: unknown): AusgetretenQuelle | null {
+  if (!roh || typeof roh !== "object") return null;
+  const o = roh as Record<string, unknown>;
+  const ids = Array.isArray(o.user_ids) ? o.user_ids.filter((x): x is string => typeof x === "string" && /^[0-9]{5,25}$/.test(x)) : [];
+  const quelle = typeof o.quelle === "string" ? o.quelle.trim() : "";
+  const datum = typeof o.datum === "string" && /^\d{4}-\d{2}-\d{2}$/.test(o.datum) ? o.datum : "";
+  if (!quelle || !datum || ids.length === 0) return null; // ohne Quelle und Datum keine Wirkung
+  return { ids: new Set(ids), quelle, datum };
+}
+
+export interface Teilnahme { gewertet: number; ausgeschlossen: number }
+
+export function teilnehmerAus(antworten: unknown, aus: AusgetretenQuelle | null):
+  { jeKampagne: Map<string, Teilnahme>; ohneKampagne: number } {
+  const gesehen = new Set<string>();
+  const jeKampagne = new Map<string, Teilnahme>();
+  let ohneKampagne = 0;
+  for (const x of Array.isArray(antworten) ? antworten : []) {
+    const liste = (x as { json?: { HostList?: unknown[] } })?.json?.HostList;
+    for (const h of Array.isArray(liste) ? (liste as Record<string, unknown>[]) : []) {
+      const host = typeof h?.HostID === "string" && /^[0-9]{5,25}$/.test(h.HostID) ? h.HostID : null;
+      if (!host) continue;
+      const akt = typeof h.ActivityID === "string" && /^[0-9]{5,25}$/.test(h.ActivityID) ? h.ActivityID : null;
+      if (!akt) { ohneKampagne++; continue; }
+      const key = `${akt}|${host}`;
+      if (gesehen.has(key)) continue; // dieselbe Person zählt je Kampagne einmal
+      gesehen.add(key);
+      const t = jeKampagne.get(akt) ?? { gewertet: 0, ausgeschlossen: 0 };
+      if (aus?.ids.has(host)) t.ausgeschlossen++; else t.gewertet++;
+      jeKampagne.set(akt, t);
+    }
+  }
+  return { jeKampagne, ohneKampagne };
+}

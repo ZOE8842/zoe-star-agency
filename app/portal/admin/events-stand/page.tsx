@@ -4,13 +4,14 @@
 // Quellen (nur lokal am Haupt-PC, Pfade per Umgebung, nie Daten in Vercel):
 //   ZOE_EVENTS_LIVEFEST  -> Live Fest 2026\04_Assets\livefest_stand_latest.json (Agenturrangliste, Meilenstein)
 //   ZOE_EVENTS_KAMPAGNEN -> %LOCALAPPDATA%\aura_backstage_market\campaigns\zoeapp\api_all.json (Kampagnenliste)
+//   ZOE_EVENTS_AUSGETRETEN -> lokale Ausschlussliste {quelle, datum, user_ids} (nie im Repo, nie in Vercel)
 // Fristen nur aus der Quelle; fehlt sie: "Frist unbekannt". Keine Veröffentlichung, keine Ausschüttung.
 
 import type { Metadata } from "next";
 import { readFile } from "node:fs/promises";
 import { requireAdmin } from "@/lib/supabase/auth-helpers";
 import { hasLiveAccess } from "@/lib/live/data";
-import { kampagnenAus, liveFestAus, type Kampagne } from "@/lib/events/model";
+import { ausgetretenAus, kampagnenAus, liveFestAus, teilnehmerAus, type Kampagne, type Teilnahme } from "@/lib/events/model";
 
 export const dynamic = "force-dynamic";
 export const metadata: Metadata = { title: "ZOE · Events", robots: { index: false, follow: false } };
@@ -31,7 +32,7 @@ const zahl = (n: number | null) => (n === null ? "–" : n.toLocaleString("de-DE
 const STATUS: Record<Kampagne["status"], string> = { geplant: "geplant", laeuft: "läuft", beendet: "beendet", unbekannt: "Zeitraum unbekannt" };
 const REGEL: Record<string, string> = { live_minuten: "LIVE-Minuten", gueltige_tage: "gültige LIVE-Tage", diamanten: "Diamanten", unbekannt: "Kennzahl" };
 
-function Liste({ titel, hinweis, items }: { titel: string; hinweis: string; items: Kampagne[] }) {
+function Liste({ titel, hinweis, items, teilnahme }: { titel: string; hinweis: string; items: Kampagne[]; teilnahme: Map<string, Teilnahme> }) {
   return (
     <section style={box}>
       <h2 style={h2}>{titel}</h2>
@@ -43,6 +44,7 @@ function Liste({ titel, hinweis, items }: { titel: string; hinweis: string; item
           {k.regeln.length > 0 && <div>Ziel: {k.regeln.map((r) => `${zahl(r.ziel)} ${REGEL[r.art]}${r.art === "unbekannt" ? ` (${r.metrik})` : ""}`).join(" + ")}</div>}
           {k.wertung.length > 0 && <div>Wertung: {k.wertung.map((w) => `${REGEL[w.art]}${w.art === "unbekannt" ? ` ${w.metrik}` : ""} × ${zahl(w.faktor)}`).join(" · ")}</div>}
           {k.vorlage && <div style={sub}>TikTok-Vorlage: {k.vorlage}</div>}
+          {teilnahme.get(k.id) && <div style={sub}>Rangliste: {teilnahme.get(k.id)!.gewertet} gewertet (Status unklar){teilnahme.get(k.id)!.ausgeschlossen > 0 ? ` · ${teilnahme.get(k.id)!.ausgeschlossen} ausgetreten, nicht gewertet` : ""}</div>}
         </div>
       ))}
     </section>
@@ -59,6 +61,8 @@ export default async function EventsStandPage() {
   const kRoh = await lese(process.env.ZOE_EVENTS_KAMPAGNEN);
   const lf = lfRoh && typeof lfRoh === "object" ? liveFestAus(lfRoh as Record<string, unknown>, jetzt) : null;
   const k = kRoh ? kampagnenAus(kRoh, jetzt) : null;
+  const aus = ausgetretenAus(await lese(process.env.ZOE_EVENTS_AUSGETRETEN));
+  const tn = kRoh ? teilnehmerAus(kRoh, aus) : null;
 
   return (
     <main style={{ fontFamily: "DM, system-ui, sans-serif", padding: 14, maxWidth: 1100, margin: "0 auto", color: "#151619" }}>
@@ -94,8 +98,9 @@ export default async function EventsStandPage() {
 
       {!k ? <section style={box}><h2 style={h2}>Kampagnen</h2><p>Datenstand nicht verbunden.</p></section> : (
         <>
-          <Liste titel="TikTok-Kampagnen (Vorlagen, z. B. LIVE Fest)" hinweis="Regeln und Fristen von TikTok" items={k.tiktok} />
-          <Liste titel="Eigene Challenges (z. B. Short Challenge, Winterfinale)" hinweis="Von ZOE Star angelegt, eigene Preise" items={k.eigen} />
+          <p style={sub}>Ausgetretene: {aus ? `Quelle ${aus.quelle}, Stand ${aus.datum.split("-").reverse().join(".")}` : "keine Quelle verbunden, alle zählen mit"} · Abgleich nur über die User-ID, alle übrigen mit Status unklar{tn && tn.ohneKampagne > 0 ? ` · ${tn.ohneKampagne} Ranglistenzeilen ohne Kampagnenbezug nicht zugeordnet` : ""}</p>
+          <Liste titel="TikTok-Kampagnen (Vorlagen, z. B. LIVE Fest)" hinweis="Regeln und Fristen von TikTok" items={k.tiktok} teilnahme={tn!.jeKampagne} />
+          <Liste titel="Eigene Challenges (z. B. Short Challenge, Winterfinale)" hinweis="Von ZOE Star angelegt, eigene Preise" items={k.eigen} teilnahme={tn!.jeKampagne} />
         </>
       )}
     </main>
