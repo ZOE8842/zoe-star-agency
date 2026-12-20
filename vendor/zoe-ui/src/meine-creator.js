@@ -22,6 +22,5 @@ function ownCell(label,value,note){
 function ownRow(p,room,url){
  const n=p.notes||{};
  return `<div class="ownrow" data-id="${esc(p.id)}"><button class="person" data-a="profile"><span class="avatar"><span class="portrait placeholder">${esc(String(p.handle).slice(0,2).toUpperCase())}</span></span><div><strong>@${esc(p.handle)}</strong><small>${p.live?'<i class="red"></i>LIVE':p.live===null?'LIVE unklar':'nicht LIVE'}</small></div></button>
- <div class="owncells">${ownCell('Diamanten',stone()+fmt(p.diamonds),n.diamonds)}${ownCell('Dauer',time(p.minutes),n.minutes)}${ownCell('Zuschauer',fmt(p.eyes),n.eyes)}${ownCell('Aufrufe',fmt(p.views),n.views)}</div>
- <div class="room-actions">${room?btn('room-test','LIVE ansehen','ownbs'):url?'<small class="ownnote">Kein Bild in ZOE verfügbar</small>':''}${url?liveLink(url,p.handle):'<small class="ownnote">LIVE-Link fehlt</small>'}</div></div>`;
+ <div class="owncells">${ownCell('Diamanten',stone()+fmt(p.diamonds),n.diamonds)}${ownCell('Dauer',time(p.minutes),n.minutes)}${ownCell('Zuschauer',fmt(p.eyes),n.eyes)}${ownCell('Aufrufe',fmt(p.views),n.views)}</div></div>`; /* Update 3 (Nesip 20.12.): eigene LIVEs werden nicht angesehen, keine Raum-/LIVE-Aktion */
 }

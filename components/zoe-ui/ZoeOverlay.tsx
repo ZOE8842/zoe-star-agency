@@ -72,7 +72,7 @@ export function ZoeOverlay({
     // ohne eigenes Bundle lieber Fehlertext als die falsche Oberflaeche
     if (!ui) return setStatus("error");
     // Only the existing ZOE admin route has the Backstage frame policy.
-    const instance = ui.mount(element.current, adapter, { start, market, links, onMarket, roomTest: /^\/portal\/admin\/zoe(?:\/|$)/.test(window.location.pathname) && (process.env.NEXT_PUBLIC_VERCEL_ENV === "preview" || window.location.origin === "https://www.zoe-star.de") });
+    const instance = ui.mount(element.current, adapter, { start, market, links, onMarket, roomTest: false /* Update 3 (Nesip 20.12.): kein LIVE-Bild eigener Creator */ });
     // ZOE 1.5: eigenes Menue steht -> natives Ersatzmenue (ZoeSwitch) ausblenden
     document.documentElement.dataset.zoeUi = "ready";
     return () => {
@@ -84,7 +84,7 @@ export function ZoeOverlay({
   return (
     <>
       <Script
-        src="/zoe-ui/zoe.js?v=22-r2-u3"
+        src="/zoe-ui/zoe.js?v=23-u3-ohne-eigen"
         strategy="afterInteractive"
         onLoad={() => {
           ownUI = (window as Window & { ZoeUI?: UI }).ZoeUI;

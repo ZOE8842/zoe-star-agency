@@ -47,9 +47,20 @@ test("Jetzt-LIVE-Liste ist nach 15 Min. veraltet, die Uebersicht erst nach 75 Mi
   assert.equal(L.teamFreshness(now - 76 * 60000, now), "stale");
 });
 
-test("ZOE-Ansicht: LIVE-Liste aelter als 15 Min. ist nicht 'gerade live' und keine Zahl", () => {
+// Update 3 (Nesip 20.12.): 10-Min.-Lauf aus, Quelle stuendlicher Overview -> Grenze 75 Min.
+test("ZOE-Ansicht: LIVE-Liste aelter als 75 Min. ist nicht 'gerade live' und keine Zahl", () => {
   const s = readFileSync("lib/zoe-ui/server.ts", "utf8");
-  assert.match(s, /const LIVE_LIST_STALE_MIN = 15;/);
+  assert.match(s, /const LIVE_LIST_STALE_MIN = 75;/);
   assert.match(s, /listed: !liveFresh\.stale/);
   assert.match(s, /liveCount: fresh\.stale \|\| liveFresh\.stale \|\|/);
+});
+
+// Update 3 (Entscheidung Nesip 20.12.2026): keine LIVE-Ansicht eigener Creator mehr
+test("Eigene LIVE-Räume: kein Frame, kein roomTest, CSP frame-src überall 'none', Knopf ohne Auftrag für Jetzt LIVE", () => {
+  const cfg = readFileSync("next.config.mjs", "utf8");
+  assert.doesNotMatch(cfg, /csp\("https:\/\/live-backstage|BACKSTAGE_FRAME/);
+  assert.match(cfg, /value: csp\("'none'"\)/);
+  assert.match(readFileSync("components/zoe-ui/ZoeOverlay.tsx", "utf8"), /roomTest: false/);
+  const btn = readFileSync("components/zoe-ui/RefreshButton.tsx", "utf8");
+  assert.match(btn, /if \(bereich !== "events"\) \{\s*setView\(\{ kind: "reloaded", market \}\);\s*return;/);
 });

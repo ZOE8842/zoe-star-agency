@@ -130,7 +130,7 @@ test("buildCandidates + queryProfiles: alle eigenen LIVEs, Diamanten absteigend,
 });
 
 // ── Anzeige ────────────────────────────────────────────────────────────────
-test("Anzeige: Banner unvollstaendig, '–' mit Grund, 'LIVE ansehen' nur mit Raum-ID", () => {
+test("Anzeige: Banner unvollstaendig, '–' mit Grund, keine LIVE-Aktion bei eigenen Creatorn", () => {
   const res = {
     ownList: M.ownListState(2, 3, false, ""),
     items: [
@@ -144,12 +144,9 @@ test("Anzeige: Banner unvollstaendig, '–' mit Grund, 'LIVE ansehen' nur mit Ra
   const html = UI.ownTable(res);
   assert.match(html, /ownlist warn/);
   assert.match(html, /Unvollständig · 2 von 3/);
-  // P0-1133: "LIVE ansehen" nur fuer die Zeile mit validierter Raum-ID, ohne ID nur der externe
-  // TikTok-Link mit Hinweis. Kein Rahmen im Listen-HTML selbst (oeffnet erst auf Klick).
-  assert.doesNotMatch(html, /bs-open|iframe/);
-  assert.equal((html.match(/data-a="room-test"/g) || []).length, 1);
-  assert.equal((html.match(/Kein Bild in ZOE verfügbar/g) || []).length, 1);
-  assert.equal((html.match(/zoe-live-link/g) || []).length, 2);
+  // Update 3 (Entscheidung Nesip 20.12.): eigene LIVEs werden nicht angesehen oder kontrolliert.
+  // Weder Rahmen noch "LIVE ansehen" noch LIVE-Link in der Liste eigener Creator.
+  assert.doesNotMatch(html, /bs-open|iframe|room-test|zoe-live-link|LIVE ansehen/);
   assert.match(html, /<strong>–<\/strong><span class="ownnote">kein Raum im Feed/);
   assert.match(UI.ownBanner(M.ownListState(0, 0, false, "")), /Niemand LIVE · 0 von 0/);
   assert.match(UI.ownBanner(M.ownListState(0, null, true, "Backstage veraltet")), /Stand unklar · 0 geladen, Gesamtzahl unbekannt/);

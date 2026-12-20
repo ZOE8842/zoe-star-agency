@@ -22,7 +22,8 @@ const supabaseHost = (() => {
 // Meine Creator 1.4: CSP als Funktion der erlaubten Frame-Quelle. Standard 'none'.
 // Nur die ZOE-Admin-Seiten (/portal/admin/zoe) duerfen die Backstage-LIVE-Analyse
 // eines eigenen Raums als Frame laden (live-backstage.tiktok.com), sonst nichts.
-const BACKSTAGE_FRAME = "https://live-backstage.tiktok.com";
+// Update 3 (Entscheidung Nesip 20.12.2026): eigene LIVE-Räume werden nicht mehr angesehen.
+// Die Frame-Ausnahme für live-backstage.tiktok.com ist entfernt, frame-src überall 'none'.
 // Integration 1.4 (Entscheidung ChatGPT/Oberchat 20.12.2026): KEIN Frame fuer die oeffentliche
 // Seite www.tiktok.com (wird ohnehin per X-Frame-Options blockiert). Minimalprinzip: erlaubt ist
 // nur live-backstage.tiktok.com auf /portal/admin/zoe; Scout und alle anderen Seiten 'none'.
@@ -78,16 +79,6 @@ const nextConfig = {
       {
         source: "/:path*",
         headers: SECURITY_HEADERS,
-      },
-      // Meine Creator 1.4: spaetere Regel ueberschreibt denselben Header (Next.js-Regel).
-      // Nur hier ist der Backstage-Frame erlaubt; alles andere bleibt 'none'.
-      {
-        source: "/portal/admin/zoe/:path*",
-        headers: [{ key: "Content-Security-Policy", value: csp(BACKSTAGE_FRAME) }],
-      },
-      {
-        source: "/portal/admin/zoe",
-        headers: [{ key: "Content-Security-Policy", value: csp(BACKSTAGE_FRAME) }],
       },
     ];
   },
