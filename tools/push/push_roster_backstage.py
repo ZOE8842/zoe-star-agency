@@ -45,7 +45,7 @@ AUSSCHLUSS_IDS = {"7364070119821230096": "kein Benutzername in Backstage (dokume
 
 def neueste_liste():
     """Neuester Tagesstand, der nicht als unvollständig markiert ist."""
-    kandidaten = [f for f in LISTEN.glob("creator81_20*.json") if "unvollstaendig" not in f.name]
+    kandidaten = [f for f in LISTEN.glob("creator81_20*.json") if "unvollstaendig" not in f.name.lower()]
     if not kandidaten:
         sys.exit("Keine Backstage-Teamliste gefunden")
     f = max(kandidaten, key=lambda x: x.stat().st_mtime)
@@ -84,7 +84,7 @@ def sprachen():
 
 def beste_liste():
     """Neueste VOLLSTÄNDIGE Liste (Anzahl = Teamgröße aus naher Übersicht); sonst die neueste (dann unvollständig)."""
-    kandidaten = sorted((f for f in LISTEN.glob("creator81_20*.json") if "unvollstaendig" not in f.name),
+    kandidaten = sorted((f for f in LISTEN.glob("creator81_20*.json") if "unvollstaendig" not in f.name.lower()),
                         key=lambda x: x.stat().st_mtime, reverse=True)
     if not kandidaten:
         sys.exit("Keine Backstage-Teamliste gefunden")
