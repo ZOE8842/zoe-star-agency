@@ -10,7 +10,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { buildBoard, isMissingRelation, loadLiveData, selectInput, type BoardView, type LiveData } from "@/lib/live/data";
 import { BOARD_ROOM_TTL_MS, CHECK_TTL_MS, MARKETS, select } from "@/lib/live/selection";
-import { normalizeLiveHandle, sourceLabel, sourceState, tiktokLiveUrl } from "@/lib/live/view";
+import { normalizeLiveHandle, sourceLabel, sourceState, tiktokLiveUrl, TEAM_LIVE_STALE_MS } from "@/lib/live/view";
 import { prepareCreatorDetails, type OfficialCreator } from "./creator-detail";
 import { readMonthlyMetrics } from "@/lib/planung/snapshot";
 import { attributeEvents, markingsFor, supportFor, tileHint, type ZoeSupport } from "@/lib/supporter/events";
@@ -342,6 +342,19 @@ function candRooms(data: LiveData): CandRoom[] {
 // Eigene Lives aus EINEM Markt und EINEM Abruf. Die vollständige Liste
 // darf einen älteren oder gekürzten Überblick ersetzen, nie ergänzen.
 // Keine Vermischung von Agentur- und Scouting-Räumen.
+function guardOverview(base: OwnInfo, selectedTeam: OwnInfo, snaps: SnapState, now: number): OwnInfo {
+  // The daily overview can remain useful long after a LIVE list has expired.
+  // Never reuse its slower freshness rule for either "live now" or "nobody live".
+  const liveStamp = selectedTeam.teamAt ?? (snaps.kind === "ok" && snaps.rows[0]
+    ? Date.parse(snaps.rows[0].scraped_at) : NaN);
+  const oldOverview = selectedTeam === base && !base.stale &&
+    (!Number.isFinite(liveStamp) || liveStamp > now || now - liveStamp >= TEAM_LIVE_STALE_MS);
+  return oldOverview ? {
+    ...base, stale: true, liveCount: null,
+    text: base.text + " LIVE-Stand abgelaufen. Die Tageswerte bleiben sichtbar.",
+  } : selectedTeam;
+}
+
 function teamNow(info: OwnInfo, snapshots: SnapState, team: LiveData["teamBackstage"], market: ZoeMarket, now: number): OwnInfo {
   const overview = snapshots.kind === "ok" ? snapshots.rows[0] : null;
   const stamp = overview ? Date.parse(overview.scraped_at) : 0;
@@ -358,7 +371,10 @@ function teamNow(info: OwnInfo, snapshots: SnapState, team: LiveData["teamBackst
     ...info, own: info.own.map(p => ({ ...p, listed: false, diamonds: null })), liveCount: null, stale: true,
     text: "Jetzt LIVE · Team " + market + " · Stand " + formatLocal(new Date(at).toISOString(), TZ) + " " + why + ", LIVE unklar. Tageswerte · " + info.summary.asOf + ".",
   });
-  if (now - at >= BOARD_ROOM_TTL_MS) return unclear("abgelaufen");
+  // Hotfix start-1: Gueltigkeit an den 10-Min.-Takt des Jetzt-LIVE-Lesers gekoppelt
+  // (15 Min. = Takt + Puffer). Mit BOARD_ROOM_TTL_MS (6 Min.) fiel die Teamliste
+  // in jedem Zyklus rund 4 Min. aus.
+  if (now - at >= TEAM_LIVE_STALE_MS) return unclear("abgelaufen");
   if (at === stamp && overview && overview.live_status !== "unknown" &&
       (overview.live_status === "confirmed_empty" || overview.live_list_complete === true ||
        (overview.live_count != null && overview.live_count !== latest.liveCount))) {
@@ -490,8 +506,9 @@ export async function zoeQueryData(
   }
 
   const base = ownInfo(snaps, req.market, now);
-  const teamed = (req.view === "today" || req.view === "own") && data.connected && !data.problem
+  const selectedTeam = (req.view === "today" || req.view === "own") && data.connected && !data.problem
     ? teamNow(base, snaps, data.teamBackstage, req.market, now) : base;
+  const teamed = guardOverview(base, selectedTeam, snaps, now);
   // ZOE 1.4: ersetzt die vollstaendige Team-Liste den Ueberblick, zeigt das Dashboard
   // dieselbe Zahl (eine Quelle fuer Kachel und Liste), mit eigener Quellenangabe.
   const own = teamed === base || !teamed.summary.board ? teamed : {
@@ -511,7 +528,7 @@ export async function zoeQueryData(
                     source: "Backstage Jetzt LIVE (Team, alle Seiten)" }
                 // Integration 1.4 (Codex-P2 Runde 3): neuerer, aber unbrauchbarer oder
                 // abgelaufener Team-Stand -> auch die Kachel zeigt "unklar", nicht den alten Wert
-                : { ...m, value: null, raw: null, state: "missing" as const, note: "LIVE unklar (Team-Stand unvollständig oder abgelaufen)" }),
+                : { ...m, value: null, raw: null, state: "missing" as const, note: "LIVE unklar (Messung fehlt, ist unvollständig oder abgelaufen)" }),
         },
       },
     },
@@ -662,6 +679,8 @@ export async function zoeQueryData(
   return {
     ok: true,
     data: {
+      feedOK: feedState === "ok" && hides.ready,
+      teamOK: !own.stale && own.liveCount !== null,
       total: page.total,
       items: page.items,
       counts: countsFor(all, req.market, own.liveCount),

@@ -539,7 +539,8 @@ function teamCards(market: Market, roomCards: CardView[], data: LiveData, now: n
       handle: e.handle,
       creatorKey: `open:${market}:bs:${e.handle}`,
       identityOpen: true,
-      roomId: "",
+      // Hotfix start-1 (E): Raum-ID aus der Backstage-Teamliste (Zifferntext, sonst leer)
+      roomId: e.roomId ?? "",
       startKnown: false,
       durationMs: -1,
       diamonds: e.diamonds,

@@ -151,6 +151,8 @@ export interface ZoeResponse {
   emptyText?: string;
   // ZOE 1.4: Zaehlerfolge des Marktes fuer die Admin-Diagnose (Ursache "52")
   diagnose?: ZoeFunnel;
+  feedOK?: boolean;
+  teamOK?: boolean;
   ownList?: ZoeOwnList; // Meine Creator 1.4
 }
 

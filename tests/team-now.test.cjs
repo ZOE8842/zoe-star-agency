@@ -6,7 +6,7 @@ const read=p=>readFileSync('lib/zoe-ui/'+p+'.ts','utf8')
 const model=stripTypeScriptTypes(read('model')).replace(/^import .*$/gm,'').replace(/^export /gm,'')
 const server=read('server')
 const team=stripTypeScriptTypes(server.slice(server.indexOf('function teamNow('),server.indexOf('const RECRUITING')))
-const {teamNow,buildCandidates,queryProfiles}=new Function('normalizeLiveHandle','formatLocal','BOARD_ROOM_TTL_MS','TZ',model+'\n'+team+'\nreturn {teamNow,buildCandidates,queryProfiles}')(h=>h.toLowerCase(),s=>s,360000,'Europe/Berlin')
+const {teamNow,buildCandidates,queryProfiles}=new Function('normalizeLiveHandle','formatLocal','BOARD_ROOM_TTL_MS','TEAM_LIVE_STALE_MS','TZ',model+'\n'+team+'\nreturn {teamNow,buildCandidates,queryProfiles}')(h=>h.toLowerCase(),s=>s,360000,15*60000,'Europe/Berlin')
 const now=Date.parse('2026-12-19T20:00:00Z')
 const base={own:[{market:'DE',handle:'past',listed:true,diamonds:1}],liveCount:8,summary:{asOf:'Stand'}}
 const list={market:'DE',scrapedAt:now,liveCount:81,liveNow:Array.from({length:81},(_,i)=>({handle:'c'+i,diamonds:i}))}
@@ -39,7 +39,7 @@ test('Falscher Markt, unvollständige, doppelte, ältere und zukünftige Stände
  const same=Date.parse(snapshot.rows[0].scraped_at)
  assert.equal(teamNow(base,snapshot,[{...list,scrapedAt:same,liveCount:82}],'DE',now),base)
  // Integration 1.4: abgelaufener, aber neuerer Team-Stand holt keine beendeten Lives zurueck
- const expired=teamNow(base,{kind:'empty'},[{...list,scrapedAt:now-360000}],'DE',now)
+ const expired=teamNow(base,{kind:'empty'},[{...list,scrapedAt:now-15*60000}],'DE',now) // Update 2: Gueltigkeit 15 Min. (10-Min.-Takt + Puffer)
  assert.equal(expired.liveCount,null)
  assert.equal(expired.stale,true)
  assert.ok(expired.own.every(p=>!p.listed))
