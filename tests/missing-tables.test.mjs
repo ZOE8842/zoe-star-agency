@@ -191,12 +191,13 @@ test("ZOE-UI ohne 0067: Heute meldet fehlende Tabelle, keine Zahlen", async () =
   assert.match(r.message, /noch nicht verbunden/);
 });
 
-test("ZOE-UI mit leeren Tabellen: leere Listen, Zaehler 0, Prognose null", async () => {
+test("ZOE-UI mit leeren Tabellen: leere Listen, LIVE-Zaehler unklar (null), Prognose null", async () => {
   globalThis.__fakeSb = fakeClient(new Set(), "42P01");
   const r = await zoe.zoeQuery({ market: "DE", view: "live", search: "", only: false, order: "diamonds", offset: 0, limit: 24 });
   assert.equal(r.ok, true);
   assert.equal(r.data.total, 0);
-  assert.equal(r.data.counts.live, 0);
+  // B3 (20.12.): ohne Feed-Stand keine 0, sondern unklar
+  assert.equal(r.data.counts.live, null);
   assert.equal(r.data.summary.forecast, null);
   assert.equal(r.data.summary.bonus, null);
   assert.equal(typeof r.data.notice, "string");

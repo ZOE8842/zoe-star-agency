@@ -131,3 +131,17 @@ test('Filter und Pruefliste vor der Seiteneinteilung', () => {
     decisions: [], watch: new Map(), own: [], ownStale: {DE: true, FR: true}, roomTTL: S.BOARD_ROOM_TTL_MS, checkTTL: S.CHECK_TTL_MS})
   assert.equal(M.queryProfiles(bad, {market: 'DE', view: 'live', search: '', only: false, order: 'diamonds', offset: 0, limit: 24}).total, 0)
 })
+
+// B3 (ChatGPT 20.12.): Anzeige bei nicht aktueller Quelle
+test('B3: Oberflaeche zeigt Stand unklar statt 0, Diagnose einklappbar, Supporter aus', () => {
+  const ui = readFileSync(new URL('../vendor/zoe-ui/src/ui.js', import.meta.url), 'utf8')
+  assert.match(ui, /c\.live==null\?'<span class="pill">Stand unklar<\/span>'/)
+  assert.match(ui, /result\.counts\.live==null\?'Stand unklar'/)
+  assert.match(ui, /<details class="more-notice"><summary>Diagnose anzeigen<\/summary>\$\{esc\(result\.noticeMore\)\}/)
+  // Supporter-Erfassung aus: Zustand 'inactive' (Umsetzung 04, Abgleich 1.7)
+  const sup = readFileSync(new URL('../vendor/zoe-ui/src/supporter.js', import.meta.url), 'utf8')
+  assert.match(sup, /sourceState==='inactive'/)
+  const srv = readFileSync(new URL('../lib/zoe-ui/server.ts', import.meta.url), 'utf8')
+  assert.match(srv, /recruiting && feedState !== "ok" \? \{ \.\.\.c, live: null \}/)
+  assert.match(srv, /board && feedState === "ok" && data\.armedAt !== null/)
+})
