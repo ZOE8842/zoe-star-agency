@@ -72,6 +72,11 @@ function srClient() {
   );
 }
 
+// Markt einer Meta-Zeile aus raw_snapshot.market: "FR" oder sonst "DE" (Altbestand ohne Angabe = DE).
+export function metaMarket(v: unknown): "DE" | "FR" {
+  return typeof v === "string" && v.trim().toUpperCase() === "FR" ? "FR" : "DE";
+}
+
 export async function syncBackstageCreatorMeta(
   rows: BackstageMetaRow[],
 ): Promise<BackstageMetaSyncResult> {
@@ -148,7 +153,7 @@ export async function syncBackstageCreatorMeta(
     // die COALESCE-Defense komplett ausgehebelt.
     const { data: existing, error: existingErr } = await sb
       .from("creator_backstage_meta")
-      .select("agent_email, management_period_start, management_period_end, invitation_type, backstage_language, bio, is_new_creator, graduation_status_label")
+      .select("agent_email, management_period_start, management_period_end, invitation_type, backstage_language, bio, is_new_creator, graduation_status_label, markt:raw_snapshot->>market")
       .eq("tiktok_handle_normalized", normalized)
       .maybeSingle();
     if (existingErr) {
@@ -158,6 +163,19 @@ export async function syncBackstageCreatorMeta(
       });
       result.skipped++;
       continue;
+    }
+
+    // Markt-Schutz (20.12.2026, keine Markt-Spalte): raw_snapshot.market "DE"/"FR", ohne Angabe = DE.
+    // Ein Upsert darf den Markt einer bestehenden Zeile nie wechseln. Sonst wuerde z. B. der FR-Abgleich
+    // eine DE-Zeile ueberschreiben (raw_snapshot, last_live, Snapshot-Zahlen werden unten ersetzt).
+    if (existing) {
+      const marktNeu = metaMarket(row.raw_snapshot?.["market"]);
+      const marktAlt = metaMarket((existing as { markt?: unknown }).markt);
+      if (marktNeu !== marktAlt) {
+        result.errors.push({ handle: rawHandle, reason: `market conflict (${marktAlt} -> ${marktNeu})` });
+        result.skipped++;
+        continue;
+      }
     }
 
     const clipIntNonneg = (v: unknown): number | null => {
