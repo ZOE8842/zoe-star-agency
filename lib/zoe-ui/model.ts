@@ -54,6 +54,10 @@ export interface ZoeProfile {
   avatar?: string;
   videoKey?: string;
   detail?: import("./creator-detail").CreatorDetail;
+  // ZOE 1.6 (Raumtest): https://www.tiktok.com/@<aktueller Handle>/live, serverseitig
+  // geprueft (lib/live/view.ts tiktokLiveUrl). Nur fuer frisch LIVE gemeldete Profile.
+  // Ein Link belegt weder LIVE-Status noch Wiedergabe.
+  liveUrl?: string | null;
   market: ZoeMarket;
   own: boolean;
   // true = laeuft (frisch gemeldet), false = beendet, null = unklar/Fehler/alt

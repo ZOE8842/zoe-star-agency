@@ -10,7 +10,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { buildBoard, isMissingRelation, loadLiveData, selectInput, type BoardView, type LiveData } from "@/lib/live/data";
 import { BOARD_ROOM_TTL_MS, CHECK_TTL_MS, MARKETS, select } from "@/lib/live/selection";
-import { normalizeLiveHandle, sourceLabel } from "@/lib/live/view";
+import { normalizeLiveHandle, sourceLabel, tiktokLiveUrl } from "@/lib/live/view";
 import { prepareCreatorDetails, type OfficialCreator } from "./creator-detail";
 import { readMonthlyMetrics } from "@/lib/planung/snapshot";
 import { attributeEvents, markingsFor, supportFor, tileHint, type ZoeSupport } from "@/lib/supporter/events";
@@ -507,6 +507,11 @@ export async function zoeQueryData(
   const getCreatorDetail = prepareCreatorDetails(data, now);
   const official = await monthlyFor(sb, page.items, now);
   for (const p of page.items) if (p.own) p.detail = getCreatorDetail(p, official.get(p.handle.toLowerCase()));
+  // ZOE 1.6 (Raumtest 20.12.): Link auf die oeffentliche LIVE-Seite nur fuer frisch LIVE
+  // gemeldete Profile der ausgelieferten Seite. Handle = juengste Raumzeile der stabilen
+  // ID (Namenswechsel folgt automatisch). Einbetten ist blockiert (X-Frame-Options,
+  // Test 20.12.), deshalb nur Link in neuem Tab: Scroll und Filter bleiben erhalten.
+  for (const p of page.items) p.liveUrl = p.live === true ? tiktokLiveUrl(p.handle) : null;
   const feed = feedText(board, req.market, now);
   // ZOE 1.4 (ABNAHME_SCOUT_0003): Zaehlerfolge je Markt und Grund fuer ein leeres Scouting
   const diag = recruiting
