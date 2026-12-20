@@ -31,12 +31,13 @@ const REASONS: Record<string, string> = {
   unvollstaendig: "Messung unvollständig",
 };
 
+// Jede Anzeige (ausser idle) gilt fuer genau einen Markt (Codex-P2 Runde 2)
 type View =
   | { kind: "idle" }
-  | { kind: "busy" }
-  | { kind: "done"; at: string | null }
-  | { kind: "local" } // nur Datenbank neu geladen, Auftrag nicht moeglich
-  | { kind: "fail"; why: string };
+  | { kind: "busy"; market: string }
+  | { kind: "done"; at: string | null; market: string }
+  | { kind: "local"; market: string } // nur Datenbank neu geladen, Auftrag nicht moeglich
+  | { kind: "fail"; why: string; market: string };
 
 function hhmm(iso: string | null | undefined): string | null {
   if (!iso) return null;
@@ -65,7 +66,7 @@ export function RefreshButton() {
   const start = useCallback(async () => {
     const my = ++run.current;
     const market = currentMarket();
-    setView({ kind: "busy" });
+    setView({ kind: "busy", market });
     reload();
     try {
       window.localStorage.setItem(LAST_KEY, String(Date.now()));
@@ -79,15 +80,15 @@ export function RefreshButton() {
         cache: "no-store",
       });
       const j = await r.json().catch(() => null);
-      if (my !== run.current) return;
+      if (my !== run.current || currentMarket() !== market) return;
       if (!r.ok || !j?.ok || !j.id) {
         // z. B. 0076 noch nicht eingespielt: Datenbank ist trotzdem neu geladen
-        setView(j?.reason === "nicht_verfuegbar" ? { kind: "local" } : { kind: "fail", why: "Auftrag nicht angenommen" });
+        setView(j?.reason === "nicht_verfuegbar" ? { kind: "local", market } : { kind: "fail", why: "Auftrag nicht angenommen", market });
         return;
       }
       id = j.id as string;
     } catch {
-      if (my === run.current) setView({ kind: "fail", why: "keine Verbindung" });
+      if (my === run.current) setView({ kind: "fail", why: "keine Verbindung", market });
       return;
     }
     const rid: string = id;
@@ -105,15 +106,21 @@ export function RefreshButton() {
         const r: Response = await fetch(`/api/live/refresh?market=${market}&bereich=${bereich}&id=${encodeURIComponent(rid)}`, { cache: "no-store" });
         const s: { ok?: boolean; id?: string; status?: string; reason?: string; finished_at?: string | null } | null =
           await r.json().catch(() => null);
+        // nach jeder asynchronen Antwort erneut: gleiche Runde, gleicher Markt
         if (my !== run.current) return;
+        if (currentMarket() !== market) {
+          run.current++;
+          setView({ kind: "idle" });
+          return;
+        }
         if (!s?.ok || s.id !== rid) continue;
         if (s.status === "erledigt") {
           reload();
-          setView({ kind: "done", at: s.finished_at ?? null });
+          setView({ kind: "done", at: s.finished_at ?? null, market });
           return;
         }
         if (s.status === "abgelehnt") {
-          setView({ kind: "fail", why: REASONS[s.reason ?? ""] ?? "vom Haupt-PC abgelehnt" });
+          setView({ kind: "fail", why: REASONS[s.reason ?? ""] ?? "vom Haupt-PC abgelehnt", market });
           return;
         }
         if (s.status === "verfallen") break;
@@ -121,8 +128,19 @@ export function RefreshButton() {
         // einzelner Abruf fehlgeschlagen: weiter warten bis zur 2-Min.-Grenze
       }
     }
-    if (my === run.current) setView({ kind: "fail", why: "keine Antwort vom Haupt-PC" });
+    if (my === run.current) setView({ kind: "fail", why: "keine Antwort vom Haupt-PC", market });
   }, [bereich, reload]);
+
+  // Bereichswechsel (Events <-> LIVE) beendet die alte Runde. Steht VOR dem Auto-Effekt,
+  // damit eine dort neu gestartete Runde nicht gleich wieder verworfen wird (Codex-P2 Runde 2).
+  // Nur bei echtem Wechsel, nicht beim ersten Rendern.
+  const lastBereich = useRef(bereich);
+  useEffect(() => {
+    if (lastBereich.current === bereich) return;
+    lastBereich.current = bereich;
+    run.current++;
+    setView({ kind: "idle" });
+  }, [bereich]);
 
   // Oeffnen der App und Rueckkehr in den Tab: hoechstens einmal je 2 Minuten
   useEffect(() => {
@@ -139,16 +157,19 @@ export function RefreshButton() {
     return () => document.removeEventListener("visibilitychange", auto);
   }, [start]);
 
-  // Runde beim Verlassen und bei Bereichswechsel (Events <-> LIVE) beenden (Codex-P2)
-  // nur bei echtem Wechsel, nicht beim ersten Rendern (sonst wuerde die Auto-Runde abgebrochen)
-  const lastBereich = useRef(bereich);
-  useEffect(() => {
-    if (lastBereich.current === bereich) return;
-    lastBereich.current = bereich;
-    run.current++;
-    setView({ kind: "idle" });
-  }, [bereich]);
   useEffect(() => () => void ++run.current, []);
+
+  // Codex-P2 Runde 2: Marktwechsel (Cookie) macht auch eine schon angezeigte Zeit ungueltig
+  useEffect(() => {
+    if (view.kind === "idle") return;
+    const t = window.setInterval(() => {
+      if (currentMarket() !== view.market) {
+        run.current++;
+        setView({ kind: "idle" });
+      }
+    }, 1000);
+    return () => window.clearInterval(t);
+  }, [view]);
 
   const label =
     view.kind === "busy"

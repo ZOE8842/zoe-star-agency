@@ -66,3 +66,11 @@ test('Codex-P2: Quittung nur bis 10 Min., erledigt nur mit Messzeit, Markt vor d
   assert.match(b, /if \(currentMarket\(\) !== market\)/)
   assert.match(b, /if \(lastBereich\.current === bereich\) return;/)
 })
+
+test('Codex-P2 Runde 2: Bereichswechsel vor Auto-Start, Anzeige je Markt', () => {
+  const b = read('components/zoe-ui/RefreshButton.tsx')
+  assert.ok(b.indexOf('if (lastBereich.current === bereich) return;') < b.indexOf('if (Date.now() - last >= AUTO_GAP_MS) void start();'))
+  assert.match(b, /\{ kind: "done"; at: string \| null; market: string \}/)
+  assert.match(b, /if \(currentMarket\(\) !== view\.market\)/)
+  assert.match(b, /if \(my !== run\.current \|\| currentMarket\(\) !== market\) return;/)
+})
