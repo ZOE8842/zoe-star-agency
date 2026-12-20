@@ -17,8 +17,8 @@
 import { createClient as createSrClient, type SupabaseClient } from "@supabase/supabase-js";
 import { writeAudit } from "@/lib/audit/log";
 import { buildEventsByRoom, loadLiveData, selectInput, toLiveEvents, isMissingRelation } from "@/lib/live/data";
-import { CHECK_TTL_MS, MARKETS, planCheckRequests, select, signals, type CheckCandidate } from "@/lib/live/selection";
-import { normalizeLiveHandle } from "@/lib/live/view";
+import { BOARD_ROOM_TTL_MS, CHECK_TTL_MS, MARKETS, planCheckRequests, select, signals, type CheckCandidate } from "@/lib/live/selection";
+import { normalizeLiveHandle, sourceState } from "@/lib/live/view";
 
 import { collectStarts, type StartReply } from "@/lib/scout/start-sync";
 
@@ -157,6 +157,9 @@ async function autoRequestChecks(sb: SupabaseClient, now: number): Promise<numbe
   if (process.env.ZOE_AUTO_CHECK_DE === "0") return 0;
   const data = await loadLiveData(sb, now);
   if (!data.connected || data.problem) return 0;
+  // Paket 1.7 (Abgleich): keine Auftraege, solange die Quelle nicht "ok" ist
+  // (ausserhalb Fenster, blockiert, veraltet) - keine automatische Wiederholung
+  if (sourceState(data.health, "scout_feed", "DE", now, BOARD_ROOM_TTL_MS) !== "ok") return 0;
   const res = select(selectInput(data, "DE", now));
   const pending: CheckCandidate[] = res.pending
     .filter((s) => s.row.creator_id)

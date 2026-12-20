@@ -10,7 +10,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { buildBoard, isMissingRelation, loadLiveData, selectInput, type BoardView, type LiveData } from "@/lib/live/data";
 import { BOARD_ROOM_TTL_MS, CHECK_TTL_MS, MARKETS, select } from "@/lib/live/selection";
-import { normalizeLiveHandle, sourceLabel, tiktokLiveUrl } from "@/lib/live/view";
+import { normalizeLiveHandle, sourceLabel, sourceState, tiktokLiveUrl } from "@/lib/live/view";
 import { prepareCreatorDetails, type OfficialCreator } from "./creator-detail";
 import { readMonthlyMetrics } from "@/lib/planung/snapshot";
 import { attributeEvents, markingsFor, supportFor, tileHint, type ZoeSupport } from "@/lib/supporter/events";
@@ -490,7 +490,13 @@ export async function zoeQueryData(
   const freeIds = Object.fromEntries(
     MARKETS.map((m) => [
       m,
-      new Set(data.connected && !data.problem ? select(selectInput(data, m, now)).scout.map((s) => s.id) : []),
+      // Paket 1.7 (Abgleich): frei nur bei Quellzustand "ok" des Marktes; sonst keine
+      // Karten und die Anzeige nennt den Quellzustand (nie eine stille Null)
+      new Set(
+        data.connected && !data.problem && sourceState(data.health, "scout_feed", m, now, BOARD_ROOM_TTL_MS) === "ok"
+          ? select(selectInput(data, m, now)).scout.map((s) => s.id)
+          : [],
+      ),
     ]),
   ) as Record<ZoeMarket, Set<string>>;
 
