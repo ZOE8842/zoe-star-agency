@@ -13,6 +13,7 @@ export interface WeekOverview {
   campaignId: string;
   rosterSyncedAt: string | null;
   rosterComplete: boolean;
+  rosterSource: string | null;
   state: RosterState;
   people: PlanInput["people"];
   plans: Record<string, SlotRow>;
@@ -44,7 +45,7 @@ export async function loadWeekOverview(sb: SupabaseClient, weekStart: string): P
     }
     const d = data as {
       campaign_id: string;
-      campaign: { roster_synced_at: string | null; roster_complete: boolean };
+      campaign: { roster_synced_at: string | null; roster_complete: boolean; roster_source: string | null };
       rows: { creator_id: string; handle: string; eligible: boolean; status: string; slots: string[] | null }[];
     };
     const rows = d.rows.filter((r) => r.eligible);
@@ -58,6 +59,7 @@ export async function loadWeekOverview(sb: SupabaseClient, weekStart: string): P
       campaignId: d.campaign_id,
       rosterSyncedAt: d.campaign.roster_synced_at,
       rosterComplete: d.campaign.roster_complete,
+      rosterSource: d.campaign.roster_source ?? null,
       state: rosterState(d.campaign.roster_synced_at, d.campaign.roster_complete, rows.length),
       people: rows.map((r) => ({ market: "DE" as const, id: r.creator_id, handle: r.handle, active: true, extra: true,
         tier: "Creator", days: null, minutes: null, diamonds: null, agency: null, sent: null })),

@@ -40,6 +40,13 @@ def gruppen_vollstaendig(snap: dict) -> tuple[bool, list[str]]:
     """Vollständig nur, wenn JEDE aktuelle DE-Gruppe des Datenstands eine Lesung hat und dort
     gelesen == laut TikTok gilt (beides ganze Zahlen). Fehlt etwas: unvollständig (fail-closed)."""
     hinweise = []
+    if snap.get("rosterSource") == "backstage-teamliste":
+        # Gruppenstand aus Backstage (ohne Fold): Nachweis = Liste vollständig gegen Teamgröße aus der Übersicht
+        c = (snap.get("rosterCheck") or {}).get("Gruppenstand aus Backstage") or {}
+        grp = [g for g in snap["groups"] if g["market"] == "DE" and g["current"]]
+        if snap.get("rosterComplete") is not True or not isinstance(c.get("teamTotal"), int)                 or c.get("members") != c.get("teamTotal") or len(grp) != 1 or c.get("inSnapshot") != len(grp[0]["ids"]):
+            hinweise.append("Backstage-Liste nicht vollständig gegen die Teamgröße belegt")
+        return not hinweise, hinweise
     lesungen = {}
     for f in sorted(MITGLIEDER.glob("mitglieder_*.json")):
         d = json.loads(f.read_text(encoding="utf-8"))
@@ -127,18 +134,21 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--senden", action="store_true")
     ap.add_argument("--url", default=STANDARD_URL)
+    ap.add_argument("--datenstand", default=str(SNAPSHOT),
+                    help="z. B. Planung_Snapshot_Backstage.json (Gruppenstand aus Backstage, ohne Fold)")
     a = ap.parse_args()
 
-    snap = json.loads(SNAPSHOT.read_text(encoding="utf-8"))
+    snap = json.loads(Path(a.datenstand).read_text(encoding="utf-8"))
     if not snap.get("rosterAt"):
         sys.exit("Datenstand ohne rosterAt (Zeitpunkt des Gruppenabgleichs) - erst push_woche_entwurf.py laufen lassen")
     voll, hinweise = gruppen_vollstaendig(snap)
     woche = push_woche(datetime.now(BERLIN).date())
     payload = {
         "market": "DE", "week_start": woche.isoformat(), "synced_at": snap["rosterAt"],
-        "complete": voll, "source": "haupt-pc", "rows": zeilen(snap),
+        "complete": voll, "source": snap.get("rosterSource") or "haupt-pc", "rows": zeilen(snap),
     }
     n = len(payload["rows"])
+    print(f"Quelle: {'Gruppenstand aus Backstage (ohne Fold)' if snap.get('rosterSource') == 'backstage-teamliste' else 'Gruppen-Lesung am Fold'}")
     print(f"Woche {woche:%d.%m.%Y} · {n} Empfänger · berechtigt {sum(r['eligible'] for r in payload['rows'])} · "
           f"Gruppen {sum(r['origin'] == 'gruppe' for r in payload['rows'])} · Einzelpersonen {sum(r['origin'] == 'einzeln' for r in payload['rows'])} · "
           f"Abgleich {snap['rosterAt']} · vollständig {'ja' if voll else 'nein'}")
