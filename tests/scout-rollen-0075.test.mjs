@@ -1,7 +1,7 @@
-// ZOE · Entwurf 0073 (zwei eingeschraenkte Scout-Zugaenge) in einer ISOLIERTEN PGlite-
+// ZOE · Entwurf 0075 (zwei eingeschraenkte Scout-Zugaenge) in einer ISOLIERTEN PGlite-
 // Datenbank. Zwei fiktive Scouts (S1, S2), ein Admin (A), ein Unbefugter (X). Keine
-// echten Konten, keine Produktivdaten. Reihenfolge wie in Produktion: 0068 -> 0071 -> 0073.
-// Aufruf: node --test tests/scout-rollen-0073.test.mjs
+// echten Konten, keine Produktivdaten. Reihenfolge wie in Produktion: 0068 -> 0071 -> 0075.
+// Aufruf: node --test tests/scout-rollen-0075.test.mjs
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {readFileSync} from 'node:fs'
@@ -31,7 +31,7 @@ async function db() {
   `)
   await pg.exec(read('supabase/migrations/0068_live_scouting.sql'))
   await pg.exec(read('supabase/drafts/0071_zoe11_reservierung_ausblenden_ENTWURF.sql'))
-  await pg.exec(read('supabase/drafts/0073_scout_rollen_ENTWURF.sql'))
+  await pg.exec(read('supabase/drafts/0075_scout_rollen_ENTWURF.sql'))
   // Freigabe NUR im Test: zwei fiktive Scouts
   await pg.query(`insert into public.portal_scout_access (user_id, label) values ($1, 'Test-Scout 1'), ($2, 'Test-Scout 2')`, [S1, S2])
   const as = (uid) => pg.query(`select set_config('test.uid', $1, false)`, [uid])
@@ -137,7 +137,7 @@ test('Unbefugte und widerrufene Scouts haben keinen Zugriff', async () => {
 
 test('Entwurf vergibt keine Rechte: Freigabeliste leer, Admin-Funktion unveraendert', async () => {
   const pg = new PGlite()
-  const sql = read('supabase/drafts/0073_scout_rollen_ENTWURF.sql')
+  const sql = read('supabase/drafts/0075_scout_rollen_ENTWURF.sql')
   assert.doesNotMatch(sql, /insert into public\.portal_scout_access/i)
   assert.doesNotMatch(sql, /create or replace function public\.live_admin_global/)
   await pg.close()

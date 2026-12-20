@@ -1,12 +1,12 @@
 -- =============================================================================
--- 0073 · ENTWURF · Zwei eingeschraenkte Scout-Zugaenge (Bereiche 03/08/21)
+-- 0075 · ENTWURF · Zwei eingeschraenkte Scout-Zugaenge (Bereiche 03/08/21)
 -- =============================================================================
 -- ENTWURF (Agent 03+21, 20.12.2026, Auftrag ChatGPT/Oberchat "Abgleich 00 bis 21").
 -- NICHT EINSPIELEN. Es werden KEINE Konten angelegt und KEINE Rechte vergeben:
 -- die Tabelle portal_scout_access bleibt leer. Konkrete Rechte legt Nesip spaeter fest.
 -- Voraussetzung: 0066, 0068, 0071 (v1.2) sind eingespielt.
 --
--- Regeln (getestet in tests/scout-rollen-0073.test.mjs mit zwei fiktiven Scouts):
+-- Regeln (getestet in tests/scout-rollen-0075.test.mjs mit zwei fiktiven Scouts):
 --   * Rot "Fuer mich ausblenden" wirkt nur fuer die handelnde Person (0071).
 --   * Gruen reserviert atomar fuer alle (0068/0071, Sperre je sec_uid).
 --   * Rueckgabe nur durch den Besitzer, danach wieder frei.
