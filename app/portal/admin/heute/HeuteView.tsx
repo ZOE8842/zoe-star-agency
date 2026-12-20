@@ -107,11 +107,13 @@ export function HeuteView({
   states,
   nowMs,
   regionHref = (r) => `/portal/admin/heute?region=${r}`,
+  extra,
 }: {
   region: Region;
   states: Record<Region, LoadState>;
   nowMs: number;
   regionHref?: (r: Region) => string;
+  extra?: React.ReactNode; // 1.6: z. B. Karten "Offene Aufgaben", unten im Inhalt über der Leiste
 }) {
   const state = states[region];
   return (
@@ -153,6 +155,7 @@ export function HeuteView({
         ) : (
           <StatusCard region={region} state={state} />
         )}
+        {extra}
       </main>
 
       {/* Untere Leiste */}

@@ -16,7 +16,10 @@
    S1 Supporter 1.4: Schaltflaeche neben der Suche oeffnet Filter + Markierungen (supporter.js),
       Filterwert support (all|gift|visit) geht an api.query, auch in Masterliste und Meine Creator.
    S2 Supporter 1.4: Profil zeigt den Supporter-Block (wer -> wem, Geschenk, Menge, Zeit, Wert, Quelle).
-   S3 Supporter 1.4: Glocke zeigt supporterPanel (CODE_04) aus response.alerts, Demo unveraendert. */
+   S3 Supporter 1.4: Glocke zeigt supporterPanel (CODE_04) aus response.alerts, Demo unveraendert.
+   MC1 Meine Creator 1.4: "Jetzt LIVE" unter Meine Creator als Tabelle (meine-creator.js) mit
+       Listenzustand und "–" mit Grund; Backstage-Analyse fuer einen gewaehlten eigenen Raum.
+   MC2 entfallen (ZOE 1.7): Backstage-Test nur noch ueber "Einbettung testen" im Profil (room-test). */
 const fmt=n=>n==null?'–':Number(n).toLocaleString('de-DE');
 const esc=x=>String(x??'').replace(/[<>"'&]/g,k=>({'<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;','&':'&amp;'}[k]));
 const ic=(k,s=19)=>`<svg width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${svgIcons[k]||''}</svg>`;
@@ -94,8 +97,15 @@ function mount(el,api,opts={}){
  return `<div class="decisions ${wide?'wide':''}" data-id="${id}"><button data-a="off" class="no" aria-label="@${esc(p.handle)} für mich ausblenden" title="Für mich ausblenden">${ic('X',21)}<span>Ausblenden</span></button>${wide?'':icon('profile','Info','Profil von @'+p.handle,'info',19)}${mine||p.eligible==='free'?`<button data-a="${mine?'active':'mine'}" class="yes" title="${mine?'Freigeben':'Mir zuordnen'}" aria-label="@${esc(p.handle)} ${mine?'freigeben':'mir zuordnen'}">${ic(mine?'RotateCcw':'Check',21)}<span>${mine?'Zurück':'Zu mir'}</span></button>`:'<div class="blocked">Prüfung offen</div>'}</div>`;
  }
  const watch=p=>p.watch?`<span class="watch">${ic('Star',14)} ${esc(p.watch)}</span>`:'';
+ function liveURL(p){
+   if(api.demo||stale||bgFailed||(p.own?result.teamOK===false:result.feedOK===false||result.sourceOK===false))return '';
+   /* ZOE 1.7 + 1.6 zusammengefuehrt (Agent 04): EIN Linkweg. Quelle = serverseitig gebauter
+      p.liveUrl (tiktokLiveUrl), hier nur die Sperrregeln aus 1.7 und der Abgleich mit dem Handle. */
+   return directLiveURL(p,market);
+ }
+ function testURL(p){return opts.roomTest===true?roomTestURL(p,liveURL(p)):''}
  function tile(p){
- return `<article data-id="${esc(p.id)}"><button class="cover" data-a="profile" aria-label="Details @${esc(p.handle)}">${photo(p)}<span class="preview"></span><div class="shade"></div>${api.demo?'':'<span class="missing">Profilbild</span>'}<div class="badges"><span class="live">${stale?'unklar':'<i></i>LIVE'}</span><span class="viewer">${ic('Eye',15)}${fmt(p.eyes)}</span></div><div class="cardtext">${watch(p)}<strong>@${esc(p.handle)}</strong><div class="facts">${stone()}${fmt(p.diamonds)}<em></em>${ic('Clock3',15)}${time(p.minutes)}</div></div></button>${decisions(p)}</article>`;
+ return `<article data-id="${esc(p.id)}"><button class="cover" data-a="profile" aria-label="Details @${esc(p.handle)}">${photo(p)}<span class="preview"></span><div class="shade"></div>${api.demo?'':'<span class="missing">Profilbild</span>'}<div class="badges"><span class="live">${stale?'unklar':'<i></i>LIVE'}</span><span class="viewer">${ic('Eye',15)}${fmt(p.eyes)}</span></div><div class="cardtext">${watch(p)}<strong>@${esc(p.handle)}</strong><div class="facts">${stone()}${fmt(p.diamonds)}<em></em>${ic('Clock3',15)}${time(p.minutes)}</div></div></button>${decisions(p)}${/* ZOE 1.6: neuer Tab, Scroll und Filter bleiben hier erhalten; Einbetten blockiert */liveURL(p)?`<a class="ttlink" href="${esc(liveURL(p))}" target="_blank" rel="noopener noreferrer">LIVE auf TikTok öffnen ${ic('ExternalLink',14)}</a>`:''}</article>`;
  }
  function row(p,compact=false){
  return `<div class="row" data-id="${esc(p.id)}"><button class="person" data-a="profile">${avatar(p)}<div><strong>@${esc(p.handle)}</strong><small class="${cls(p)}">${p.live?(stale?'LIVE unklar · ':'<i class="red"></i>LIVE · '):''}${label(p)}${p.live?' · '+time(p.minutes):''}</small></div></button>${p.live?`<span class="stat">${stone()}${fmt(p.diamonds)}</span>`:''}${!compact&&!p.own?decisions(p):icon('profile','ChevronRight','Profil')}</div>`
@@ -140,16 +150,20 @@ function mount(el,api,opts={}){
  }
  function listing(){
  const {total,items}=result;
+ /* ZOE-Patch MC1: Meine Creator → Jetzt LIVE als Tabelle mit Listenzustand */
+ if(view==='own'&&liveOnly&&!api.demo&&!search&&result.ownList)return ownTable(result);
  if(!total&&view==='own'&&!search)return '<div class="empty"><strong>'+ownStatus()+'</strong>'+btn(liveOnly?'own-all':'retry',liveOnly?'Alle Creator':'Aktualisieren','primary')+'</div>';
  if(!total)return `<div class="empty">${ic('Inbox',32)}<strong>${search||only||support!=='all'?'Keine Treffer':view==='off'?'Keine deaktivierten Profile':view==='hidden'?'Nichts für dich ausgeblendet':view==='mine'?'Deine Auswahl ist leer':view==='live'?'Gerade keine bestätigten Lives':'Keine Profile'}</strong>${/* ZOE 1.4: Grund vom Server (ABNAHME_SCOUT_0003), escaped */view==='live'&&!search&&!only&&support==='all'&&result.emptyText?'<p>'+esc(result.emptyText)+'</p>':''}${btn(search||only||support!=='all'?'clear':'go-'+(view==='live'?'master':'live'),search||only||support!=='all'?'Filter löschen':view==='live'?'Masterliste öffnen':'Zum Scouting','primary')}</div>`;
  let grid=layout==='grid'&&(view==='live'||view==='own');
- let data=grid?items.filter(p=>p.live):items;
+ let data=view==='live'?items.filter(p=>p.live===true&&p.eligible==='free'&&!p.own&&!p.hidden&&p.status==='active'&&p.market===market):grid?items.filter(p=>p.live):items;
+ if(view==='live'&&(result.feedOK===false||result.sourceOK===false))return '<p>LIVE-Quelle fehlt oder ist veraltet.</p>';
+ if(view==='live'&&!data.length&&total<=limit)return '<p>Gerade keine bestätigten freien LIVEs.</p>';
  return `<div class="${grid?'grid':'rows'}">${data.map(p=>grid?tile(p):row(p)).join('')}</div>`+(grid&&view==='own'&&items.some(p=>!p.live)?`<h2>Weitere Creator</h2><div class="rows">${items.filter(p=>!p.live).map(p=>row(p)).join('')}</div>`:'')+(total>items.length?`<div class="pages">${offset?icon('prev','ChevronLeft','Zurück','square'):''}${fmt(offset+1)}–${fmt(offset+items.length)} von ${fmt(total)}${offset+limit<total?icon('next','ChevronRight','Weiter','square'):''}</div>`:'');
  }
  function profile(p){
  let stats=[['Diamanten',fmt(p.live?p.diamonds:null)],['Dauer',p.live?time(p.minutes):'–'],['Zuschauer',fmt(p.live?p.eyes:null)],['Aufrufe',fmt(p.live?p.views:null)],['Likes',fmt(p.live?p.likes:null)],['Liga',esc(p.league||'–')]];
  show(`<div data-id="${esc(p.id)}">${bar('Creator-Profil')}<div class="bigperson">${avatar(p)}<div><h2>@${esc(p.handle)}</h2><small>${p.market==='FR'?'Frankreich':'Deutschland'} · ${label(p)} ${p.live?'· LIVE':''}</small></div></div>
- ${p.live?`<div id="preview"></div>${api.demo?'<small>Beispielprofil · simulierte LIVE-Daten</small>':`<a href="https://www.tiktok.com/@${encodeURIComponent(p.handle)}/live" target="_blank" rel="noopener noreferrer">In TikTok öffnen ${ic('ExternalLink',16)}</a>`}`:''}
+ ${p.live?`<div id="preview"></div>${api.demo?'<small>Beispielprofil · simulierte LIVE-Daten</small>':(liveURL(p)?`<a href="${esc(liveURL(p))}" target="_blank" rel="noopener noreferrer">LIVE auf TikTok öffnen ${ic('ExternalLink',16)}</a>`:'<small>Kein gültiger TikTok-Link (Handle ungeprüft oder Stand unklar).</small>')+(testURL(p)?btn('room-test','Einbettung testen','restore'):'')}`:''}
  <div class="stats">${stats.map(([txt,val])=>`<div><small>${txt}</small><strong>${val}</strong></div>`).join('')}</div>
  ${p.watch?`<div class="highlight">${ic('Star')}<div><strong>${esc(p.watch)}</strong><small>${p.gift?esc(p.gift.name)+' · '+fmt(p.gift.amount)+' '+esc(p.gift.unit):'Markierter Supporter · Geschenk unbestätigt'}</small></div></div>`:''}
  ${api.demo?'':supportBlock(p,result?.supportState)}
@@ -244,18 +258,25 @@ function mount(el,api,opts={}){
  const dialogId=dialog.open&&dialog.querySelector('[data-id]')?.dataset.id;
  const prior=dialogId&&result?.items.find(i=>i.id===dialogId);
  result=res;
+ lastOk=Date.now();stale=false;bgFailed=false;/* Codex P2 (Abgleich 1.7): vor dem Profil-Neuaufbau */
  if(prior){
    const next=res.items.find(i=>i.id===dialogId);
-   if(!next||['session','live','version','eligible','status','hidden','market'].some(k=>next[k]!==prior[k])){
+   if(!next||['session','live','version','eligible','status','hidden','market','handle','own','backstageRoomId'].some(k=>next[k]!==prior[k])){
      close();toast('LIVE oder Verfügbarkeit geändert. Bitte Profil neu öffnen.')
+   }else if(dialog.className==='room-test-dialog'){
+     if(!testURL(next))close();
    }else if(dialog.querySelector('.bigperson')&&!api.demo){
      const y=dialog.scrollTop;profile(next);dialog.scrollTop=y
    }
  }
- lastOk=Date.now();stale=false;bgFailed=false;paint(quiet);
+ paint(quiet);
  }catch(e){if(token!==now)return;
  /* ZOE-Patch P6: misslungener Hintergrund-Refresh laesst den letzten Stand stehen und meldet es */
- if(quiet&&result){bgFailed=true;checkStale(true);return}
+ if(quiet&&result){if(dialog.className==='room-test-dialog')close();bgFailed=true;
+   /* Codex P2 (Abgleich 1.7): offenes Profil ohne veralteten LIVE-Link neu zeichnen */
+   const oid=dialog.open&&dialog.querySelector('.bigperson')&&!api.demo&&dialog.querySelector('[data-id]')?.dataset.id;
+   const op=oid&&result.items.find(i=>i.id===oid);if(op){const y=dialog.scrollTop;profile(op);dialog.scrollTop=y}
+   checkStale(true);return}
  resetView();$('#body').innerHTML='<p>'+(typeof e?.zoe==='string'?esc(e.zoe):'Daten konnten nicht geladen werden.')+'</p>'+btn('retry','Erneut versuchen','primary')}/* ZOE-Patch P4 */
  }
  function paint(quiet){
@@ -318,6 +339,9 @@ function mount(el,api,opts={}){
    return go(view)
  }/* ZOE-1.1 U6 + 1.3: veraltete Anfragen verwirft token in refresh() */
  if(a==='profile'&&p&&stale)return toast('Stand veraltet. Bitte zuerst aktualisieren.');
+ if(a==='room-test'&&p&&testURL(p)){
+   return show(bar('LIVE-Ansicht')+roomTestMarkup(p,testURL(p),liveURL(p)),'room-test-dialog');
+ }
  if(a==='profile'&&p)return profile(p);
  /* ZOE-1.1 U4 (Codex P1): eigene Bestätigung für das globale Aktivieren */
  if(a==='confirm-active'&&p)return show(bar('Global aktivieren')+`<div data-id="${esc(p.id)}"><p>@${esc(p.handle)} ist global ausgeschlossen. Aktivieren hebt den Ausschluss für alle Nutzer auf.</p>${btn('global-active',ic('RotateCcw',16)+'Ja, global aktivieren','primary')}</div>`);

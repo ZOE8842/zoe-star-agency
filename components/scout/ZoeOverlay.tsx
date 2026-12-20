@@ -26,7 +26,7 @@ export type { Request, Response, ZoeAdapter } from "@/lib/scout/types";
 // ZOE 1.1: links = Rueckwege (ersetzt die zweite Leiste), onMarket = Land speichern.
 // Einzige Browser-Ablage ist der Darstellungsmodus zoe.color.v1 (Vorgabe brand.mjs).
 export type ScoutLink = { href: string; label: string; sub?: string; icon?: string };
-type MountOpts = { start: ScoutView; market: ScoutMarket; links?: ScoutLink[]; onMarket?: (m: ScoutMarket) => void };
+type MountOpts = { roomTest?: boolean; start: ScoutView; market: ScoutMarket; links?: ScoutLink[]; onMarket?: (m: ScoutMarket) => void };
 type UI = {
   mount: (node: HTMLElement, adapter: ZoeAdapter, opts: MountOpts) => { destroy: () => void };
 };
@@ -58,7 +58,8 @@ export function ZoeOverlay({
     const ui = ownUI;
     // ohne eigenes Bundle lieber Fehlertext als die falsche Oberflaeche
     if (!ui) return setStatus("error");
-    const instance = ui.mount(element.current, adapter, { start, market, links, onMarket });
+    // ZOE 1.7: Einbettungstest nur in der Vercel-Vorschau (roomTest)
+    const instance = ui.mount(element.current, adapter, { start, market, links, onMarket, roomTest: process.env.NEXT_PUBLIC_VERCEL_ENV === "preview" });
     // ZOE 1.5: eigenes Menue steht -> natives Ersatzmenue (ZoeSwitch) ausblenden
     document.documentElement.dataset.zoeUi = "ready";
     return () => {
@@ -70,7 +71,7 @@ export function ZoeOverlay({
   return (
     <>
       <Script
-        src="/zoe-ui/scout-1.1.js?v=162-mobil"
+        src="/zoe-ui/scout-1.1.js?v=17-live"
         strategy="afterInteractive"
         onLoad={() => {
           ownUI = (window as Window & { ZoeUI?: UI }).ZoeUI;

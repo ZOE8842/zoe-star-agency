@@ -33,6 +33,7 @@ export type ZoeAdapter = {
 // links = Rueckwege (klassischer Admin, Scout), onMarket = Land speichern.
 export type ZoeLink = { href: string; label: string; sub?: string; icon?: string };
 type MountOptions = {
+  roomTest?: boolean;
   start: ZoeView;
   market: ZoeMarket;
   links?: ZoeLink[];
@@ -67,7 +68,8 @@ export function ZoeOverlay({
     const ui = ownUI;
     // ohne eigenes Bundle lieber Fehlertext als die falsche Oberflaeche
     if (!ui) return setStatus("error");
-    const instance = ui.mount(element.current, adapter, { start, market, links, onMarket });
+    // ZOE 1.7: Einbettungstest nur in der Vercel-Vorschau (roomTest)
+    const instance = ui.mount(element.current, adapter, { start, market, links, onMarket, roomTest: process.env.NEXT_PUBLIC_VERCEL_ENV === "preview" });
     // ZOE 1.5: eigenes Menue steht -> natives Ersatzmenue (ZoeSwitch) ausblenden
     document.documentElement.dataset.zoeUi = "ready";
     return () => {
@@ -79,7 +81,7 @@ export function ZoeOverlay({
   return (
     <>
       <Script
-        src="/zoe-ui/zoe.js?v=162-mobil"
+        src="/zoe-ui/zoe.js?v=17-live"
         strategy="afterInteractive"
         onLoad={() => {
           ownUI = (window as Window & { ZoeUI?: UI }).ZoeUI;

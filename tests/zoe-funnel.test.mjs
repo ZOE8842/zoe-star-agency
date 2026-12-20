@@ -170,3 +170,13 @@ test('Diagnose nennt Identitaet offen und Alarmstatus', () => {
   const inp = input([room(1), room(2, {id: null}), room(3, {id: 'bad id!'})], {now: Date.parse('2026-12-19T21:01:00Z')})
   assert.equal(M.funnelFor(inp, M.buildCandidates(inp), 'DE').noId, 2)
 })
+
+// ZOE 1.6 (Raumtest): Link-Regel wie scoutLiveUrl aus der Uebergabe, ueber tiktokLiveUrl
+test('LIVE-Link nur fuer gueltige Handles (scoutLiveUrl-Regel)', async () => {
+  const src = stripTypeScriptTypes(readFileSync(new URL('../lib/live/view.ts', import.meta.url), 'utf8'))
+  const V = await import('data:text/javascript;base64,' + Buffer.from(src).toString('base64'))
+  assert.equal(V.tiktokLiveUrl('@max.mustermann_1'), 'https://www.tiktok.com/@max.mustermann_1/live')
+  assert.equal(V.tiktokLiveUrl(' max '), 'https://www.tiktok.com/@max/live')
+  // Leerzeichen entfernt normalizeLiveHandle (Backstage-Anzeige), Handles aus live_rooms sind schon geprueft
+  for (const bad of ['max.', 'max/../x', '', null, 'a"b', '<x>', 'x?y']) assert.equal(V.tiktokLiveUrl(bad), null)
+})

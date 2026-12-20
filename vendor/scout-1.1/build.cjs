@@ -23,6 +23,6 @@ const shared = (f) => fs.readFileSync(path.join(__dirname, "..", "zoe-ui", "src"
 const css = read("ui.css") + "\n" + shared("design-1.1.css") + "\n" + shared("theme.css");
 fs.writeFileSync(
   out,
-  '(()=>{\n"use strict";\n' + read("icons.js") + shared("brand.js") + "const styles=" + JSON.stringify(css) + ";\n" + read("ui.js") + "\n})();\n",
+  '(()=>{\n"use strict";\n' + read("icons.js") + shared("brand.js") + shared("live-links.js") + "const styles=" + JSON.stringify(css) + ";\n" + read("ui.js") + "\n})();\n",
 );
 console.log("geschrieben:", path.relative(process.cwd(), out));

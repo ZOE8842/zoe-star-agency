@@ -19,6 +19,9 @@ import { requireAdmin } from "@/lib/supabase/auth-helpers";
 import { METRIC_KEYS, type Region } from "@/lib/backstage/overview-parse";
 import { RegionMemory } from "./RegionMemory";
 import { HeuteView, REGIONS, type LoadState, type Row } from "./HeuteView";
+import { OffeneAufgaben } from "./OffeneAufgaben";
+import { hasLiveAccess } from "@/lib/live/data";
+import { loadAufgaben } from "@/lib/heute/load-aufgaben";
 
 export const dynamic = "force-dynamic";
 
@@ -79,7 +82,7 @@ export default async function AdminHeutePage({
 }: {
   searchParams: Promise<Record<string, string | string[] | undefined>>;
 }) {
-  await requireAdmin();
+  const { supabase } = await requireAdmin();
 
   const sp = await searchParams;
   const qRegion = typeof sp.region === "string" ? sp.region.toUpperCase() : null;
@@ -90,11 +93,13 @@ export default async function AdminHeutePage({
     await Promise.all(REGIONS.map(async (r) => [r, await loadRegion(r)] as const)),
   ) as Record<Region, LoadState>;
   const nowMs = Date.now();
+  // Offene Aufgaben (1.6): nur für freigegebene Admins, gelesen über die Sitzung (RLS)
+  const cards = (await hasLiveAccess(supabase)) ? await loadAufgaben(supabase, region, new Date(nowMs)) : null;
 
   return (
     <>
       <RegionMemory region={region} />
-      <HeuteView region={region} states={states} nowMs={nowMs} />
+      <HeuteView region={region} states={states} nowMs={nowMs} extra={cards ? <OffeneAufgaben cards={cards} /> : null} />
     </>
   );
 }

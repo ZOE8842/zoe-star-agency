@@ -56,7 +56,7 @@ export default async function PlanungPage() {
 
   const db = await loadWeekOverview(supabase, week);
   if (db) {
-    data = { ...data, asOf: "Empfängerabgleich " + (db.rosterSyncedAt ? new Date(db.rosterSyncedAt).toLocaleString("de-DE", { timeZone: "Europe/Berlin", dateStyle: "short", timeStyle: "short" }) : "–"), people: db.people, plans: db.plans };
+    data = { ...data, asOf: (db.rosterSource === "backstage-teamliste" ? "Gruppenstand aus Backstage (ohne Fold) · " : db.rosterSource === "haupt-pc" ? "Gruppen-Lesung · " : "") + "Empfängerabgleich " + (db.rosterSyncedAt ? new Date(db.rosterSyncedAt).toLocaleString("de-DE", { timeZone: "Europe/Berlin", dateStyle: "short", timeStyle: "short" }) : "–"), people: db.people, plans: db.plans };
     state = db.state; source = "Datenbank";
   } else {
     const snap = await loadSnapshot(supabase);

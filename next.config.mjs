@@ -19,6 +19,30 @@ const supabaseHost = (() => {
 // beschreibt also genau das, was die App ohnehin tut.
 // Einziges Inline-Script ist das JSON-LD aus components/JsonLd.tsx, das
 // 'unsafe-inline' in script-src abdeckt.
+// Meine Creator 1.4: CSP als Funktion der erlaubten Frame-Quelle. Standard 'none'.
+// Nur die ZOE-Admin-Seiten (/portal/admin/zoe) duerfen die Backstage-LIVE-Analyse
+// eines eigenen Raums als Frame laden (live-backstage.tiktok.com), sonst nichts.
+const BACKSTAGE_FRAME = "https://live-backstage.tiktok.com";
+// Integration 1.4 (Entscheidung ChatGPT/Oberchat 20.12.2026): KEIN Frame fuer die oeffentliche
+// Seite www.tiktok.com (wird ohnehin per X-Frame-Options blockiert). Minimalprinzip: erlaubt ist
+// nur live-backstage.tiktok.com auf /portal/admin/zoe; Scout und alle anderen Seiten 'none'.
+const csp = (frameSrc) => [
+  "default-src 'self'",
+  "script-src 'self' 'unsafe-inline' 'unsafe-eval' https://*.vercel-insights.com https://va.vercel-scripts.com",
+  "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
+  "font-src 'self' data: https://fonts.gstatic.com",
+  `img-src 'self' data: blob: https://${supabaseHost}`,
+  `media-src 'self' data: blob: https://${supabaseHost}`,
+  `connect-src 'self' https://${supabaseHost} https://*.sentry.io https://*.ingest.sentry.io https://*.vercel-insights.com`,
+  "worker-src 'self' blob:",
+  "manifest-src 'self'",
+  `frame-src ${frameSrc}`,
+  "frame-ancestors 'none'",
+  "base-uri 'self'",
+  "form-action 'self'",
+  "object-src 'none'",
+].join("; ");
+
 const SECURITY_HEADERS = [
   { key: "X-Frame-Options",        value: "DENY" },
   { key: "X-Content-Type-Options", value: "nosniff" },
@@ -31,22 +55,7 @@ const SECURITY_HEADERS = [
     key: "Content-Security-Policy",
     // Erlaubt: self + inline (Next + Tailwind) + Vercel-Insights + Supabase + Sentry-Tunnel + Google-Fonts.
     // images: self + data: + Supabase-Storage. fonts: self + data: + Google-Fonts.
-    value: [
-      "default-src 'self'",
-      "script-src 'self' 'unsafe-inline' 'unsafe-eval' https://*.vercel-insights.com https://va.vercel-scripts.com",
-      "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
-      "font-src 'self' data: https://fonts.gstatic.com",
-      `img-src 'self' data: blob: https://${supabaseHost}`,
-      `media-src 'self' data: blob: https://${supabaseHost}`,
-      `connect-src 'self' https://${supabaseHost} https://*.sentry.io https://*.ingest.sentry.io https://*.vercel-insights.com`,
-      "worker-src 'self' blob:",
-      "manifest-src 'self'",
-      "frame-src 'none'",
-      "frame-ancestors 'none'",
-      "base-uri 'self'",
-      "form-action 'self'",
-      "object-src 'none'",
-    ].join("; "),
+    value: csp("'none'"),
   },
 ];
 
@@ -69,6 +78,16 @@ const nextConfig = {
       {
         source: "/:path*",
         headers: SECURITY_HEADERS,
+      },
+      // Meine Creator 1.4: spaetere Regel ueberschreibt denselben Header (Next.js-Regel).
+      // Nur hier ist der Backstage-Frame erlaubt; alles andere bleibt 'none'.
+      {
+        source: "/portal/admin/zoe/:path*",
+        headers: [{ key: "Content-Security-Policy", value: csp(BACKSTAGE_FRAME) }],
+      },
+      {
+        source: "/portal/admin/zoe",
+        headers: [{ key: "Content-Security-Policy", value: csp(BACKSTAGE_FRAME) }],
       },
     ];
   },

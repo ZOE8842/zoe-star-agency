@@ -293,3 +293,50 @@ export function nextDecision(
   if (version !== expectedVersion) throw new DecisionConflict("version_conflict");
   return { state: action, version: version + 1 };
 }
+
+// ── Pruefauftraege an den DE-Pruefdienst (ZOE 1.6, PRIORITAET_START 2) ─────────
+// Erscheint ein Masterlisten-Profil frisch LIVE ohne frische Pruefung (select():
+// pending), entsteht genau EIN Pruefauftrag je Raum: live_rooms.check_requested_at
+// wird gesetzt, solange es noch leer ist. Der Pruefdienst von ZOE_Admin liest die
+// Auftraege aus pending_checks (Antwort von /api/sync/live-rooms) und arbeitet sie
+// mit seinen eigenen Grenzen ab. Diese Funktion haelt sich zusaetzlich an seinen
+// Durchsatz, damit keine Auftraege verfallen:
+//   * nur DE (der Pruefdienst prueft nur DE)
+//   * je Aufruf hoechstens ein Block (CHECK_BLOCK = 30 Handles)
+//   * offene Auftraege der letzten Stunde hoechstens 4 Bloecke (CHECK_HOUR_CAP = 120)
+// Reihenfolge: juengste LIVE-Meldung zuerst, bei Gleichstand ID (stabil).
+export const CHECK_BLOCK = 30;
+export const CHECK_HOUR_CAP = 120;
+
+export interface CheckCandidate {
+  id: string; // sec_uid
+  market: Market;
+  room: string;
+  handle: string;
+  at: number; // LIVE-Meldung
+  requestedAt: number | null; // live_rooms.check_requested_at
+}
+
+export function planCheckRequests(
+  pending: readonly CheckCandidate[],
+  openLastHour: number,
+  opts: { block?: number; hourCap?: number } = {},
+): CheckCandidate[] {
+  const block = Math.min(opts.block ?? CHECK_BLOCK, CHECK_BLOCK);
+  const cap = Math.min(opts.hourCap ?? CHECK_HOUR_CAP, CHECK_HOUR_CAP);
+  const budget = Math.max(0, Math.min(block, cap - Math.max(0, openLastHour)));
+  if (!budget) return [];
+  const seenRoom = new Set<string>();
+  const seenId = new Set<string>();
+  return pending
+    .filter((c) => c.market === "DE" && c.requestedAt === null && typeof c.id === "string" && c.id && c.room)
+    .sort((a, b) => b.at - a.at || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
+    .filter((c) => {
+      // einmal je Raum und je Creator pro Aufruf
+      if (seenRoom.has(c.room) || seenId.has(c.id)) return false;
+      seenRoom.add(c.room);
+      seenId.add(c.id);
+      return true;
+    })
+    .slice(0, budget);
+}

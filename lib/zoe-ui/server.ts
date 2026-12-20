@@ -10,7 +10,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { buildBoard, isMissingRelation, loadLiveData, selectInput, type BoardView, type LiveData } from "@/lib/live/data";
 import { BOARD_ROOM_TTL_MS, CHECK_TTL_MS, MARKETS, select } from "@/lib/live/selection";
-import { normalizeLiveHandle, sourceLabel } from "@/lib/live/view";
+import { normalizeLiveHandle, sourceLabel, sourceState, tiktokLiveUrl } from "@/lib/live/view";
 import { prepareCreatorDetails, type OfficialCreator } from "./creator-detail";
 import { readMonthlyMetrics } from "@/lib/planung/snapshot";
 import { attributeEvents, markingsFor, supportFor, tileHint, type ZoeSupport } from "@/lib/supporter/events";
@@ -27,8 +27,10 @@ import {
   type SnapshotLite,
 } from "@/lib/backstage/overview-parse";
 import {
+  ownListState,
   buildCandidates,
   countsFor,
+  coverageFor,
   funnelFor,
   funnelText,
   scoutEmptyText,
@@ -300,6 +302,10 @@ function candRooms(data: LiveData): CandRoom[] {
     viewersNow: r.row.viewers_now,
     viewersTotal: r.row.viewers_total,
     likes: r.row.likes_total === null ? null : Number(r.row.likes_total),
+    // Meine Creator 1.4: Raumverbindung erst nach Sitzungsbeginn -> Diamanten nur ab Beobachtung
+    diamondsPartial:
+      r.row.diamonds_session !== null &&
+      (r.row.observed_since === null || r.row.started_at === null || Date.parse(r.row.observed_since) - r.start > 60_000),
   }));
 }
 
@@ -325,7 +331,16 @@ function teamNow(info: OwnInfo, snapshots: SnapState, team: LiveData["teamBackst
   if (now - at >= BOARD_ROOM_TTL_MS) return unclear("abgelaufen");
   if (at === stamp && overview && overview.live_status !== "unknown" &&
       (overview.live_status === "confirmed_empty" || overview.live_list_complete === true ||
-       (overview.live_count != null && overview.live_count !== latest.liveCount))) return info;
+       (overview.live_count != null && overview.live_count !== latest.liveCount))) {
+    // Codex P2: gleicher Stand, Ueberblick gilt; Raum-IDs aus der Teamliste trotzdem
+    // ergaenzen, wenn der Handle exakt passt (Raum-ID nur als Ziffern-Text)
+    const ids = new Map<string, string>();
+    for (const e of latest.liveNow) {
+      const h = normalizeLiveHandle(e.handle);
+      if (h && e.roomId) ids.set(h, e.roomId);
+    }
+    return ids.size ? { ...info, own: info.own.map((p) => (p.listed && ids.has(p.handle) ? { ...p, roomId: ids.get(p.handle) } : p)) } : info;
+  }
   // Integration 1.4 (Codex-P2 Runde 2): Ein NEUERER, aber unbrauchbarer Team-Stand
   // (unvollstaendig, ungueltige oder doppelte Handles) darf nicht auf die aeltere
   // Uebersicht zurueckfallen. Bei gleichem Zeitstempel bleibt die Uebersicht gueltig.
@@ -339,7 +354,7 @@ function teamNow(info: OwnInfo, snapshots: SnapState, team: LiveData["teamBackst
     // Codex-P3 Runde 3: nur gueltige TikTok-Handles (wie tiktokLiveUrl in lib/live/view.ts)
     if (!handle || !/^[a-z0-9._]{2,24}$/.test(handle) || handle.startsWith(".") || handle.endsWith(".") || seen.has(handle)) return reject();
     seen.add(handle);
-    live.push({ market, handle, listed: true, diamonds: Number.isFinite(e.diamonds) ? e.diamonds : null });
+    live.push({ market, handle, listed: true, diamonds: Number.isFinite(e.diamonds) ? e.diamonds : null, roomId: e.roomId ?? null });
   }
   const history = info.own.filter(p => !seen.has(p.handle)).map(p => ({...p, listed: false, diamonds: null}));
   const time = formatLocal(new Date(at).toISOString(), TZ);
@@ -412,6 +427,14 @@ async function monthlyFor(sb: SupabaseClient, items: { own: boolean; market: Zoe
   return out;
 }
 
+// Aktive Masterliste je Markt aus live_source_health (service master_list):
+// rooms_seen = Anzahl Profile, last_success_at = Exportzeit. Fehlt sie: unbekannt.
+function masterListOf(data: LiveData, market: ZoeMarket): { total: number | null; at: number | null } {
+  const note = data.healthNotes.find((h) => h.service === "master_list" && h.market === market);
+  const row = data.health.find((h) => h.service === "master_list" && h.market === market);
+  return { total: note?.roomsSeen ?? null, at: row?.lastSuccessAt ?? null };
+}
+
 export async function zoeQueryData(
   sb: SupabaseClient,
   req: ZoeRequest,
@@ -467,7 +490,13 @@ export async function zoeQueryData(
   const freeIds = Object.fromEntries(
     MARKETS.map((m) => [
       m,
-      new Set(data.connected && !data.problem ? select(selectInput(data, m, now)).scout.map((s) => s.id) : []),
+      // Paket 1.7 (Abgleich): frei nur bei Quellzustand "ok" des Marktes; sonst keine
+      // Karten und die Anzeige nennt den Quellzustand (nie eine stille Null)
+      new Set(
+        data.connected && !data.problem && sourceState(data.health, "scout_feed", m, now, BOARD_ROOM_TTL_MS) === "ok"
+          ? select(selectInput(data, m, now)).scout.map((s) => s.id)
+          : [],
+      ),
     ]),
   ) as Record<ZoeMarket, Set<string>>;
 
@@ -539,6 +568,11 @@ export async function zoeQueryData(
   const getCreatorDetail = prepareCreatorDetails(data, now);
   const official = await monthlyFor(sb, page.items, now);
   for (const p of page.items) if (p.own) p.detail = getCreatorDetail(p, official.get(p.handle.toLowerCase()));
+  // ZOE 1.6 (Raumtest 20.12.): Link auf die oeffentliche LIVE-Seite nur fuer frisch LIVE
+  // gemeldete Profile der ausgelieferten Seite. Handle = juengste Raumzeile der stabilen
+  // ID (Namenswechsel folgt automatisch). Einbetten ist blockiert (X-Frame-Options,
+  // Test 20.12.), deshalb nur Link in neuem Tab: Scroll und Filter bleiben erhalten.
+  for (const p of page.items) p.liveUrl = p.live === true ? tiktokLiveUrl(p.handle) : null;
   const feed = feedText(board, req.market, now);
   // ZOE 1.4 (ABNAHME_SCOUT_0003): Zaehlerfolge je Markt und Grund fuer ein leeres Scouting
   const diag = recruiting
@@ -547,6 +581,9 @@ export async function zoeQueryData(
         // ZOE 1.6: Alarmstatus wie im alten LIVE-Raster (live_alert_settings / live_alerts)
         alertsArmed: data.connected && !data.problem ? data.armedAt !== null : null,
         alertsOpen: data.connected && !data.problem ? data.alertsOpen : null,
+        // ZOE 1.6: Abdeckung der aktiven Masterliste (Health service=master_list vom Haupt-PC)
+        coverage: coverageFor(candInput, req.market, masterListOf(data, req.market)),
+        coverageNow: now,
       }
     : null;
   const feedState = board ? board.markets[req.market].feed : "not_connected";
@@ -586,6 +623,13 @@ export async function zoeQueryData(
       total: page.total,
       items: page.items,
       counts: countsFor(all, req.market, own.liveCount),
+      // Meine Creator 1.4: Listenzustand (unvollstaendig deutlich, 0 nur bestaetigt leer)
+      // Codex P2: dieselbe Zaehlung wie die Ausgabe (je Handle einmal), Dubletten melden
+      ownList: (() => {
+        const raw = own.own.filter((o) => o.market === req.market && o.listed && o.handle);
+        const unique = new Set(raw.map((o) => o.handle)).size;
+        return ownListState(unique, own.liveCount, own.stale, own.text, raw.length - unique);
+      })(),
       summary,
       notice,
       markings: att ? markingsFor(att, req.market) : [],

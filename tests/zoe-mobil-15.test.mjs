@@ -31,9 +31,9 @@ test('scout-1.1.js: Menue bleibt bei Ausfall, Kopf vor dem Abruf', () => {
 })
 
 test('Version 15m an beiden Browserdateien (und Scout)', () => {
-  assert.match(read('components/zoe-ui/ZoeOverlay.tsx'), /src="\/zoe-ui\/zoe\.js\?v=162-mobil"/)
+  assert.match(read('components/zoe-ui/ZoeOverlay.tsx'), /src="\/zoe-ui\/zoe\.js\?v=17-live"/)
   assert.match(read('components/planung/ZoePlanung.tsx'), /src="\/zoe-plan\/zoe-plan\.js\?v=15m"/)
-  assert.match(read('components/scout/ZoeOverlay.tsx'), /src="\/zoe-ui\/scout-1\.1\.js\?v=162-mobil"/)
+  assert.match(read('components/scout/ZoeOverlay.tsx'), /src="\/zoe-ui\/scout-1\.1\.js\?v=17-live"/)
 })
 
 test('Tempo: Freigabe und Datenabruf parallel, Ergebnis ohne Freigabe verworfen', () => {
