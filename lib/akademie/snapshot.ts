@@ -12,6 +12,7 @@ import { z } from "zod";
 import { HANDLE_RE, isIsoDate, type PlanInput, type PlanPerson } from "@/lib/planung/core";
 import { ROSTER_MAX_AGE_MS } from "@/lib/push/admin";
 import type { FoldFacts } from "./fold";
+import type { SupabaseClient } from "@supabase/supabase-js";
 
 const Market = z.enum(["DE", "FR"]);
 const LessonId = z.string().min(1).max(20).regex(/^[A-Za-z0-9]+$/);
@@ -67,6 +68,8 @@ export interface AkademieMeta {
   renamed: number;
   multiMarket: number;
   backstage: NonNullable<z.infer<typeof Snapshot>["backstage"]> | null; // null = kein Backstage-Abgleich im Datenstand
+  source?: "datenbank" | "datei"; // woher der Datenstand kam
+  receivedAt?: string | null; // nur Datenbank: wann der Haupt-PC ihn geliefert hat
 }
 
 export type AkademieState =
@@ -117,7 +120,37 @@ export function parseAkademie(raw: unknown, now = Date.now()): AkademieState {
   return { kind: "ok", data, facts, meta };
 }
 
-export async function loadAkademie(now = Date.now()): Promise<AkademieState> {
+// Tabelle 0074 fehlt (noch nicht eingespielt) -> kein Fehler, sondern "nicht verbunden" bzw. Datei
+function tableMissing(err: { code?: string; message?: string } | null | undefined): boolean {
+  if (!err) return false;
+  if (err.code === "42P01" || err.code === "PGRST205") return true;
+  return /academy_snapshots/.test(err.message ?? "") && /does not exist|could not find/i.test(err.message ?? "");
+}
+
+// Reihenfolge: 1. Datenbank (0074, über die Admin-Sitzung, RLS), 2. lokale Datei (nur Haupt-PC).
+// Keine Creator-Listen in Vercel-Variablen (Entscheidung 19.12.).
+export async function loadAkademie(now = Date.now(), sb?: SupabaseClient): Promise<AkademieState> {
+  if (sb) {
+    try {
+      const { data, error } = await sb
+        .from("academy_snapshots")
+        .select("payload, received_at")
+        // Codex P2: neuester Stand nach QUELLZEIT (Versandliste, dann Gruppenlesung), nicht nach Ankunft,
+        // damit eine verspätete alte Lieferung keinen neueren Stand verdrängt
+        .order("list_at", { ascending: false })
+        .order("roster_at", { ascending: false, nullsFirst: false })
+        .order("received_at", { ascending: false })
+        .limit(1);
+      if (!error && data && data.length) {
+        const st = parseAkademie((data[0] as { payload: unknown }).payload, now);
+        if (st.kind === "ok") return { ...st, meta: { ...st.meta, source: "datenbank", receivedAt: String((data[0] as { received_at?: unknown }).received_at ?? "") || null } };
+        return st;
+      }
+      if (error && !tableMissing(error)) return { kind: "failed", message: "Akademie-Datenstand in der Datenbank nicht lesbar." };
+    } catch {
+      return { kind: "failed", message: "Akademie-Datenstand in der Datenbank nicht erreichbar." };
+    }
+  }
   const file = process.env.ZOE_AKADEMIE_SNAPSHOT;
   if (!file) return { kind: "not_connected", message: "Akademie-Datenstand nicht verbunden." };
   let raw: unknown;
@@ -126,5 +159,6 @@ export async function loadAkademie(now = Date.now()): Promise<AkademieState> {
   } catch {
     return { kind: "failed", message: "Akademie-Datenstand konnte nicht gelesen werden." };
   }
-  return parseAkademie(raw, now);
+  const st = parseAkademie(raw, now);
+  return st.kind === "ok" ? { ...st, meta: { ...st.meta, source: "datei", receivedAt: null } } : st;
 }

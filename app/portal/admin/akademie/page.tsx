@@ -60,15 +60,24 @@ export default async function AkademiePage() {
   if (!(await hasLiveAccess(supabase))) {
     return <main style={{ padding: 24, fontFamily: "system-ui, sans-serif" }}>Kein Zugriff. Dieses Konto ist nicht als Admin freigegeben.</main>;
   }
-  const state = await loadAkademie();
+  const state = await loadAkademie(Date.now(), supabase);
   if (state.kind !== "ok") {
     if (state.kind === "failed") console.info("[akademie]", state.message);
     return (
       <div data-zoe-surface="">
       <main className={styles.panel}>
         <h2>Akademie</h2>
-        <p>{state.kind === "not_connected" ? "Schulungsliste noch nicht verbunden." : state.message}</p>
-        <small>Keine Lektionen und keine Aufträge, solange der Datenstand fehlt.</small>
+        {/* B3 20.12.: klarer Hinweis statt leerer Seite */}
+        <section role="status" aria-live="polite" style={{ border: "1px solid currentColor", borderRadius: 12, padding: 16, marginTop: 12 }}>
+          <p><strong>{state.kind === "not_connected" ? "Schulungsliste nicht verbunden" : "Schulungsliste nicht lesbar"}</strong></p>
+          <p>
+            {state.kind === "not_connected"
+              ? "Der Schulungsstand (Gruppen, Versandliste, Backstage-Abgleich) kommt vom Haupt-PC und ist in dieser Umgebung noch nicht angekommen."
+              : state.message}
+          </p>
+          <p>Deshalb gibt es hier gerade keine Lektionen und keine Aufträge. Es wird nichts gesendet, der Z Fold bleibt gesperrt.</p>
+          <small>Weg: Haupt-PC liefert den Datenstand an die Datenbank (Tabelle academy_snapshots, Entwurf 0074). Creator-Listen liegen nie in Vercel-Variablen.</small>
+        </section>
       </main>
       </div>
     );
@@ -87,6 +96,7 @@ export default async function AkademiePage() {
         <h2>Z-Fold-Auftrag</h2>
         <small>
           Modus {FOLD_MODE === "simulation" ? "Simulation" : "–"} · Z Folds gesperrt · kein Versand · Gruppen {when(meta.rosterAt)} · Versandliste {when(meta.listAt)}
+          {" "}· Quelle {meta.source === "datenbank" ? `Datenbank (geliefert ${when(meta.receivedAt ?? null)})` : meta.source === "datei" ? "lokale Datei" : "–"}
         </small>
         <p>
           {meta.blocked} gesperrt · {meta.unresolved} Gruppenname ohne Zuordnung · {meta.unknownHistory} Verlauf unklar · {meta.renamed} umbenannt
