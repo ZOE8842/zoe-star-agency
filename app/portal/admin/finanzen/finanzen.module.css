@@ -1,0 +1,17 @@
+/* ZOE Finanzen 1.6 · schmal ab 375 px ohne Querscrollen */
+.panel { max-width: 1070px; margin: 16px auto; padding: 0 16px; font: 15px/1.5 system-ui, sans-serif; overflow-wrap: anywhere; }
+.head h1 { font-size: 22px; margin: 0; }
+.head nav { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: baseline; margin: 6px 0; }
+.head small, .metric small, .miss small { display: block; font-size: 12px; opacity: .75; }
+.metrics { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr)); gap: 10px; margin: 14px 0; }
+.metric { border: 1px solid #0002; border-radius: 10px; padding: 10px; }
+.metric b { font-size: 18px; }
+.note { font-size: 13px; margin: 4px 0; }
+.list { list-style: none; padding: 0; margin: 12px 0; display: grid; gap: 10px; }
+.list li { border: 1px solid #0002; border-radius: 10px; padding: 10px; }
+.who { display: flex; justify-content: space-between; gap: 8px; }
+.list dl { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 140px), 1fr)); gap: 4px 12px; margin: 6px 0 0; }
+.list dt { font-size: 12px; opacity: .7; }
+.list dd { margin: 0 0 4px; }
+.miss { opacity: .8; }
+.miss small { display: inline; }

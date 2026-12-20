@@ -41,14 +41,15 @@ export function ZoeSwitch() {
   // und verschwindet erst, wenn die ZOE-Oberflaeche gemountet ist und ihr eigenes
   // Menue zeigt (html[data-zoe-ui="ready"], gesetzt in ZoeOverlay). Haengt der
   // Datenabruf oder ist das Skript blockiert, bleibt dieses Menue stehen.
-  if (active !== "admin" && active !== "planung" && active !== "akademie") return <ZoeNativeMenu active={active} />;
+  if (active !== "admin" && active !== "planung" && active !== "akademie" && active !== "finanzen") return <ZoeNativeMenu active={active} />;
   const selected = dark ? "bg-white text-black" : "bg-[#f0edff] text-[#6045d9]";
   const idle = dark ? "hover:bg-neutral-800" : "hover:bg-[#f7f8fb]";
   return (
     <nav
       aria-label="ZOE Bereiche"
       className={
-        "flex items-center gap-0.5 border-b px-1 py-1 text-[12px] font-semibold sm:gap-1.5 sm:px-3 sm:py-2 sm:text-sm " +
+        // Integration 1.4: sieben Eintraege passen mobil nicht in eine Zeile -> waagerecht scrollen statt ueberlaufen
+        "flex items-center gap-0.5 overflow-x-auto whitespace-nowrap border-b px-1 py-1 text-[12px] font-semibold sm:gap-1.5 sm:px-3 sm:py-2 sm:text-sm " +
         (dark ? "border-neutral-700 bg-neutral-950 text-white" : "border-[#e4e6ed] bg-white text-[#555969]")
       }
     >

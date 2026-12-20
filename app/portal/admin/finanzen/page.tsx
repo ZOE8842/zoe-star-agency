@@ -1,0 +1,96 @@
+// /portal/admin/finanzen · ZOE Finanzen 1.6 (Agent 07 für Bereich 10, lokaler Einbau 20.12.2026).
+//
+// Zugriff: requireAdmin() (Sitzung, Rolle, Portalpause) UND portal_is_allowed_admin().
+// Nur lesend über die Admin-Sitzung (RLS), nie Service-Role. Je Monat: Agenturumsatz (Ist),
+// Bonus nach Topf, Backstage-Prognose getrennt, Beitrag je Creator. Fehlend = "–" mit Grund.
+
+import type { Metadata } from "next";
+import Link from "next/link";
+import { requireAdmin } from "@/lib/supabase/auth-helpers";
+import { hasLiveAccess } from "@/lib/live/data";
+import { berlinDate } from "@/lib/push/time";
+import { pickMonth, shiftMonth, type Cell, type Total } from "@/lib/finanzen/core";
+import { loadFinanceMonth } from "@/lib/finanzen/load";
+import styles from "./finanzen.module.css";
+
+export const dynamic = "force-dynamic";
+export const metadata: Metadata = { title: "ZOE · Finanzen", robots: { index: false, follow: false } };
+
+const usd = (n: number) => n.toLocaleString("de-DE", { style: "currency", currency: "USD", minimumFractionDigits: 2 });
+const monthLabel = (m: string) => new Date(m + "T12:00Z").toLocaleDateString("de-DE", { month: "long", year: "numeric", timeZone: "UTC" });
+
+function V({ c, money = true }: { c: Cell; money?: boolean }) {
+  if (c.v === null) return <span className={styles.miss} title={c.why}>– <small>{c.why}</small></span>;
+  return <span>{money ? usd(c.v) : c.v.toLocaleString("de-DE")}</span>;
+}
+
+function T({ label, t }: { label: string; t: Total }) {
+  return (
+    <div className={styles.metric}>
+      <b>{t.sum === null ? "–" : usd(t.sum)}</b>
+      <small>{label} · {t.known} belegt{t.missing ? `, ${t.missing} fehlen` : ""}</small>
+    </div>
+  );
+}
+
+export default async function FinanzenPage({ searchParams }: { searchParams: Promise<{ monat?: string }> }) {
+  const { supabase } = await requireAdmin();
+  if (!(await hasLiveAccess(supabase))) {
+    return <main style={{ padding: 24, fontFamily: "system-ui, sans-serif" }}>Kein Zugriff. Dieses Konto ist nicht als Admin freigegeben.</main>;
+  }
+  const current = berlinDate(new Date()).slice(0, 8) + "01";
+  const month = pickMonth((await searchParams).monat, current);
+  const { data, lastSyncedAt } = await loadFinanceMonth(supabase, month, current);
+  const prev = shiftMonth(month, -1), next = shiftMonth(month, 1);
+
+  return (
+    <main className={styles.panel}>
+      <header className={styles.head}>
+        <h1>Finanzen</h1>
+        <nav aria-label="Monat">
+          <Link href={`?monat=${prev.slice(0, 7)}`}>‹ {monthLabel(prev)}</Link>
+          <strong>{monthLabel(month)}{data.running ? " (laufend)" : ""}</strong>
+          {next <= current && <Link href={`?monat=${next.slice(0, 7)}`}>{monthLabel(next)} ›</Link>}
+        </nav>
+        <small>
+          Nur Ist-Werte aus Backstage · Prognose getrennt · Stand{" "}
+          {lastSyncedAt ? new Date(lastSyncedAt).toLocaleString("de-DE", { timeZone: "Europe/Berlin", dateStyle: "short", timeStyle: "short" }) : "–"}
+          {" "}· Markt – ({data.market.why})
+        </small>
+      </header>
+
+      <section className={styles.metrics} aria-label="Summen">
+        <T label="Agenturumsatz (Ist)" t={data.totals.agency} />
+        <T label="Topf Aktivität" t={data.totals.activity} />
+        <T label="Topf Stufe" t={data.totals.tier} />
+        <T label="Topf Inkrementell" t={data.totals.incremental} />
+        <T label="Prognose Backstage (kein Ist)" t={data.totals.forecast} />
+      </section>
+      {data.notes.map((n) => <p key={n} className={styles.note}>{n}</p>)}
+
+      {data.creators.length === 0 ? (
+        <p>Für {monthLabel(month)} liegen keine Umsatz- oder Monatswerte vor.</p>
+      ) : (
+        <ol className={styles.list} aria-label="Beitrag je Creator">
+          {data.creators.map((c) => (
+            <li key={c.handle}>
+              <div className={styles.who}>
+                <b>@{c.handle}</b>
+                <span>{c.share === null ? "–" : c.share.toLocaleString("de-DE") + " %"}</span>
+              </div>
+              <dl>
+                <div><dt>Agenturumsatz</dt><dd><V c={c.agency} />{c.agencySource === "toepfe" && <small> (Summe der Töpfe)</small>}</dd></div>
+                <div><dt>Aktivität</dt><dd><V c={c.activity} /></dd></div>
+                <div><dt>Stufe</dt><dd><V c={c.tier} /></dd></div>
+                <div><dt>Inkrementell</dt><dd><V c={c.incremental} /></dd></div>
+                <div><dt>Prognose</dt><dd><V c={c.forecast} /></dd></div>
+                <div><dt>Diamanten</dt><dd><V c={c.diamonds} money={false} /></dd></div>
+                <div><dt>Gültige Tage</dt><dd><V c={c.days} money={false} /></dd></div>
+              </dl>
+            </li>
+          ))}
+        </ol>
+      )}
+    </main>
+  );
+}

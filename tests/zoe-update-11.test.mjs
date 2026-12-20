@@ -126,7 +126,7 @@ test('Bundles entsprechen den Quellen', () => {
 test('Keine doppelte Leiste: auf ZOE-Seiten nur natives Ersatzmenue, das nach dem Mount verschwindet', () => {
   const src = read('components/zoe-ui/ZoeSwitch.tsx')
   // ZOE 1.5: Heute/LIVE/Scout bekommen das native Menue aus der Serverausgabe (ohne JS bedienbar)
-  assert.match(src, /if \(active !== "admin" && active !== "planung" && active !== "akademie"\) return <ZoeNativeMenu active=\{active\} \/>;/)
+  assert.match(src, /if \(active !== "admin" && active !== "planung" && active !== "akademie" && active !== "finanzen"\) return <ZoeNativeMenu active=\{active\} \/>;/)
   assert.match(read('components/zoe-ui/ZoeSwitch.module.css'), /:global\(html\[data-zoe-ui="ready"\]\) \.bar \{\s*display: none;/)
   for (const f of ['components/zoe-ui/ZoeOverlay.tsx', 'components/scout/ZoeOverlay.tsx']) {
     assert.match(read(f), /document\.documentElement\.dataset\.zoeUi = "ready"/, f)
