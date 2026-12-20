@@ -1,0 +1,41 @@
+{
+  "origin": "tiktok",
+  "activityId": "7716897736214301447",
+  "title": "Nie ohne mein Team",
+  "url": "https://www.tiktok.com/falcon/campaign/fusion_cosmic_runtime/home?activityId=7716897736214301447&campaign_traffic_id=cptraffic010010sc1000000197224158980&enter_from=Instagram&lang=de-DE&bdhm_bid=tiktok_campaign_component_hybrid&append_common_params=1&visit_from_outside_type=app_link",
+  "residence": [
+    "DE",
+    "AT",
+    "CH"
+  ],
+  "inviteOnly": true,
+  "periodDisplay": "16.12. 15:30 – 31.12. 23:59",
+  "registrationDisplay": "17.12.",
+  "registrationDeadline": null,
+  "timezone": null,
+  "rankings": [
+    "crew",
+    "creator"
+  ],
+  "crewPoolDiamonds": [
+    300000,
+    180000,
+    120000
+  ],
+  "creatorDiamonds": [
+    110000,
+    70000,
+    50000,
+    40000,
+    30000
+  ],
+  "crewSplit": "Anteilig nach Punkten",
+  "basePointsPerDiamond": 1,
+  "doubleGifts": [
+    "Weihnachtself",
+    "Hi Weihnachtsmann",
+    "Schlittenserenade",
+    "Schneebär"
+  ],
+  "teamMission": "Alle Teammitglieder müssen die Mission erfüllen, bevor der Bonus in der Rangliste zählt."
+}

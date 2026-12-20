@@ -5,12 +5,16 @@
 //   ZOE_EVENTS_LIVEFEST  -> Live Fest 2026\04_Assets\livefest_stand_latest.json (Agenturrangliste, Meilenstein)
 //   ZOE_EVENTS_KAMPAGNEN -> %LOCALAPPDATA%\aura_backstage_market\campaigns\zoeapp\api_all.json (Kampagnenliste)
 //   ZOE_EVENTS_AUSGETRETEN -> lokale Ausschlussliste {quelle, datum, user_ids} (nie im Repo, nie in Vercel)
+//   ZOE_EVENTS_TIKTOK_REGELN -> lokale Regeldatei(en) offizieller TikTok-Kampagnen (z. B. Nie ohne mein Team, Paket 1.8.1)
+// Gemeinsame Liste (1.8.1): eigene Events aus Portal-Tabelle events UND aus Backstage (TemplateID 0), keine Namenszuordnung.
+// Ranglisten nur aus einer aktuellen Quelle; der Podium-Testfall ist nie Quelle.
 // Fristen nur aus der Quelle; fehlt sie: "Frist unbekannt". Keine Veröffentlichung, keine Ausschüttung.
 
 import type { Metadata } from "next";
 import { readFile } from "node:fs/promises";
 import { requireAdmin } from "@/lib/supabase/auth-helpers";
 import { hasLiveAccess } from "@/lib/live/data";
+import { catalog, quellenAus, type EventZeile, type Filter, type KatalogZeile, type PortalEvent } from "@/lib/events/katalog";
 import { ausgetretenAus, kampagnenAus, liveFestAus, teilnehmerAus, type Kampagne, type Teilnahme } from "@/lib/events/model";
 
 export const dynamic = "force-dynamic";
@@ -51,7 +55,7 @@ function Liste({ titel, hinweis, items, teilnahme }: { titel: string; hinweis: s
   );
 }
 
-export default async function EventsStandPage() {
+export default async function EventsStandPage({ searchParams }: { searchParams: Promise<{ quelle?: string }> }) {
   const { supabase } = await requireAdmin();
   if (!(await hasLiveAccess(supabase))) {
     return <main style={{ padding: 24, fontFamily: "system-ui, sans-serif" }}>Kein Zugriff.</main>;
@@ -64,10 +68,45 @@ export default async function EventsStandPage() {
   const aus = ausgetretenAus(await lese(process.env.ZOE_EVENTS_AUSGETRETEN));
   const tn = kRoh ? teilnehmerAus(kRoh, aus) : null;
 
+  // Gemeinsame Liste TikTok + ZOE
+  const qp = (await searchParams).quelle;
+  const filter: Filter = qp === "tiktok" || qp === "zoe" ? qp : "all";
+  const { data: portalRoh } = await supabase.from("events").select("id, title, source, registration_url");
+  const regelnRoh = await lese(process.env.ZOE_EVENTS_TIKTOK_REGELN);
+  const regeln = (Array.isArray(regelnRoh) ? regelnRoh : regelnRoh ? [regelnRoh] : []) as EventZeile[];
+  const q = quellenAus((portalRoh ?? []) as PortalEvent[], k ? [...k.tiktok, ...k.eigen] : [], regeln);
+  let liste: KatalogZeile[] = [], fehler: string | null = null;
+  try { liste = catalog(q.tiktok, q.zoe, filter); } catch (e) { fehler = e instanceof Error ? e.message : "Quelle prüfen"; }
+
   return (
     <main style={{ fontFamily: "DM, system-ui, sans-serif", padding: 14, maxWidth: 1100, margin: "0 auto", color: "#151619" }}>
       <h1 style={{ fontSize: 26, margin: "8px 0" }}>Events</h1>
       <p style={sub}>Nur lesen · keine Veröffentlichung · keine Ausschüttung</p>
+
+      <section style={box}>
+        <h2 style={h2}>Alle Events</h2>
+        <p style={sub}>
+          {(["all", "tiktok", "zoe"] as const).map((f) => (
+            <a key={f} href={f === "all" ? "?" : `?quelle=${f}`} style={{ marginRight: 12, fontWeight: filter === f ? 700 : 400 }}>
+              {f === "all" ? "Alle" : f === "tiktok" ? "TikTok" : "ZOE"}
+            </a>))}
+        </p>
+        {fehler ? <p>Quelle widersprüchlich: {fehler}</p> : liste.length === 0 ? <p>Keine Events im Datenstand.</p> : liste.map((r) => (
+          <div key={r.key} style={row}>
+            <strong>{r.title}</strong> <span style={sub}>· Veranstalter {r.origin === "tiktok" ? "TikTok" : "ZOE"} · Quelle {String(r.quelle ?? "–")}</span>
+            {r.origin === "tiktok" && typeof r.url === "string" && <div><a href={r.url} target="_blank" rel="noopener noreferrer">Originalkampagne öffnen</a></div>}
+            {typeof r.periodDisplay === "string" && <div>Laufzeit: {r.periodDisplay}</div>}
+            {typeof r.registrationDisplay === "string" && <div>Registrierung bis: {r.registrationDisplay} (Uhrzeit nicht belegt)</div>}
+            {Array.isArray(r.residence) && <div style={sub}>Wohnsitz: {(r.residence as string[]).join(", ")}{r.inviteOnly ? " · nur auf Einladung" : ""} · keine automatische Teilnahme</div>}
+            {Array.isArray(r.crewPoolDiamonds) && <div>Crew-Pool: {(r.crewPoolDiamonds as number[]).map((d, i) => `${i + 1}. ${zahl(d)}`).join(" · ")} Diamanten{typeof r.crewSplit === "string" ? ` (${r.crewSplit})` : ""}</div>}
+            {Array.isArray(r.creatorDiamonds) && <div>Creator-Preise: {(r.creatorDiamonds as number[]).map((d, i) => `${i + 1}. ${zahl(d)}`).join(" · ")} Diamanten</div>}
+            {Array.isArray(r.doubleGifts) && <div>Bonusgeschenke (doppelte Wertung): {(r.doubleGifts as string[]).join(", ")}</div>}
+            {typeof r.teamMission === "string" && <div style={sub}>{r.teamMission}</div>}
+            {Array.isArray(r.rankings) && <div style={sub}>Crew- und Einzelrangliste: keine aktuelle Quelle verbunden, kein Rang und kein Abstand angezeigt</div>}
+          </div>
+        ))}
+        {q.nichtZugeordnet > 0 && <p style={sub}>{q.nichtZugeordnet} TikTok-Eintrag im Portal ohne belegte Kampagnen-ID, nicht zugeordnet</p>}
+      </section>
 
       <section style={{ ...box, borderLeft: "4px solid #875608" }}>
         <h2 style={h2}>TikTok · LIVE Fest (Agenturrangliste)</h2>
