@@ -8,3 +8,5 @@
 .creator-detail li span {color:var(--accent);font-size:12px}
 .creator-detail small {display:block;margin:4px 0;font-size:13px}
 .creator-detail summary {cursor:pointer;padding:12px 0;color:var(--accent)}
+/* ZOE 1.6: Link LIVE auf TikTok in der Kachel (Einbetten blockiert) */
+.ttlink{display:flex;align-items:center;justify-content:center;gap:5px;min-height:40px;padding:0 10px 10px;font-size:13px;font-weight:bold;color:var(--accent)}

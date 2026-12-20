@@ -10,7 +10,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { buildBoard, isMissingRelation, loadLiveData, selectInput, type BoardView, type LiveData } from "@/lib/live/data";
 import { BOARD_ROOM_TTL_MS, CHECK_TTL_MS, MARKETS, select } from "@/lib/live/selection";
-import { normalizeLiveHandle, sourceLabel } from "@/lib/live/view";
+import { normalizeLiveHandle, sourceLabel, tiktokLiveUrl } from "@/lib/live/view";
 import { prepareCreatorDetails, type OfficialCreator } from "./creator-detail";
 import { readMonthlyMetrics } from "@/lib/planung/snapshot";
 import { attributeEvents, markingsFor, supportFor, tileHint, type ZoeSupport } from "@/lib/supporter/events";
@@ -29,6 +29,7 @@ import {
 import {
   buildCandidates,
   countsFor,
+  coverageFor,
   funnelFor,
   funnelText,
   scoutEmptyText,
@@ -412,6 +413,14 @@ async function monthlyFor(sb: SupabaseClient, items: { own: boolean; market: Zoe
   return out;
 }
 
+// Aktive Masterliste je Markt aus live_source_health (service master_list):
+// rooms_seen = Anzahl Profile, last_success_at = Exportzeit. Fehlt sie: unbekannt.
+function masterListOf(data: LiveData, market: ZoeMarket): { total: number | null; at: number | null } {
+  const note = data.healthNotes.find((h) => h.service === "master_list" && h.market === market);
+  const row = data.health.find((h) => h.service === "master_list" && h.market === market);
+  return { total: note?.roomsSeen ?? null, at: row?.lastSuccessAt ?? null };
+}
+
 export async function zoeQueryData(
   sb: SupabaseClient,
   req: ZoeRequest,
@@ -539,6 +548,11 @@ export async function zoeQueryData(
   const getCreatorDetail = prepareCreatorDetails(data, now);
   const official = await monthlyFor(sb, page.items, now);
   for (const p of page.items) if (p.own) p.detail = getCreatorDetail(p, official.get(p.handle.toLowerCase()));
+  // ZOE 1.6 (Raumtest 20.12.): Link auf die oeffentliche LIVE-Seite nur fuer frisch LIVE
+  // gemeldete Profile der ausgelieferten Seite. Handle = juengste Raumzeile der stabilen
+  // ID (Namenswechsel folgt automatisch). Einbetten ist blockiert (X-Frame-Options,
+  // Test 20.12.), deshalb nur Link in neuem Tab: Scroll und Filter bleiben erhalten.
+  for (const p of page.items) p.liveUrl = p.live === true ? tiktokLiveUrl(p.handle) : null;
   const feed = feedText(board, req.market, now);
   // ZOE 1.4 (ABNAHME_SCOUT_0003): Zaehlerfolge je Markt und Grund fuer ein leeres Scouting
   const diag = recruiting
@@ -547,6 +561,9 @@ export async function zoeQueryData(
         // ZOE 1.6: Alarmstatus wie im alten LIVE-Raster (live_alert_settings / live_alerts)
         alertsArmed: data.connected && !data.problem ? data.armedAt !== null : null,
         alertsOpen: data.connected && !data.problem ? data.alertsOpen : null,
+        // ZOE 1.6: Abdeckung der aktiven Masterliste (Health service=master_list vom Haupt-PC)
+        coverage: coverageFor(candInput, req.market, masterListOf(data, req.market)),
+        coverageNow: now,
       }
     : null;
   const feedState = board ? board.markets[req.market].feed : "not_connected";
