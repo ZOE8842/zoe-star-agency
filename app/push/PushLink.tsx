@@ -80,6 +80,8 @@ export function PushLink() {
         try { sessionStorage.setItem(KEY, JSON.stringify({ entry, t })); } catch {}
         history.replaceState({ ...history.state, zoePushEntry: entry }, "", location.pathname);
       } else if (!fragment && typeof stateKey === "string") {
+        // Gewollt: Neuladen oder Zurück auf GENAU diesen Verlaufseintrag (der mit dem Link geöffnet wurde) zeigt denselben
+        // Empfänger. Ein neuer Aufruf von /push hat keinen Eintrag -> Vorschau (Codex-Hinweis 1.9.4 geprüft, kein Fehler).
         try {
           const saved = JSON.parse(sessionStorage.getItem(KEY) ?? "null");
           if (saved?.entry === stateKey && typeof saved.t === "string") t = saved.t;
@@ -117,8 +119,9 @@ export function PushLink() {
     setBusy(true);
     const sent = token, my = ++seq.current;
     const r = await api({ op: "save", token, decision, slots, version: state.version });
-    setBusy(false);
+    // Codex P2 (1.9.4): eine veraltete Antwort (Link inzwischen gewechselt) darf die Sperre des neuen Links nicht lösen
     if (my !== seq.current || current.current !== sent) return;
+    setBusy(false);
     if (r.ok) {
       setState({ ...state, decision: r.decision, slots: r.slots, version: r.version });
       setStep("saved");

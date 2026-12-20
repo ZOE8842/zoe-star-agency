@@ -68,8 +68,10 @@ test('Wochenlink: Kennung nur im #-Teil, kein Index, kein Referrer, Speichern nu
   assert.match(comp, /location\.hash/)
   assert.doesNotMatch(comp, /searchParams|location\.search|"use server"/)
   // Kennung sofort aus der Adresse entfernen, Antworten zu alten Links verwerfen, nur /api/push-link
-  // 1.9.4 Push-Konto: Kennung bleibt nur im Verlaufseintrag (zoePushEntry), nie in der Adresse
+  // 1.9.4: Verlaufseintrag bekommt eine eigene Kennung (zoePushEntry), Adresse wird trotzdem auf den Pfad gekürzt
   assert.match(comp, /history\.replaceState\(\{ \.\.\.history\.state, zoePushEntry: entry \}, "", location\.pathname\)/)
+  // 1.9.4: ein neuer Aufruf ohne #-Teil übernimmt keinen alten Link (nur derselbe Verlaufseintrag beim Neuladen)
+  assert.match(comp, /saved\?\.entry === stateKey/)
   assert.match(comp, /if \(my !== seq\.current \|\| current\.current !== t\) return/)
   assert.match(comp, /fetch\("\/api\/push-link"/)
   // Sentry: Kennung aus URLs entfernen, keine Aufzeichnung auf /push
