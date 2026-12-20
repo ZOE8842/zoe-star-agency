@@ -11,7 +11,8 @@
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { requireAdmin } from "@/lib/supabase/auth-helpers";
-import { hasLiveAccess, isMissingRelation } from "@/lib/live/data";
+import { isMissingRelation } from "@/lib/live/data";
+import { hasLiveAccess } from "@/lib/live/access-once";
 import { cleanLabel, cleanSecUid, isCreatorKey, isSecUid } from "@/lib/recruiting/handle";
 import { CONFLICT_TEXT, NOTE_MAX, RECRUIT_STATUSES } from "@/lib/recruiting/status";
 

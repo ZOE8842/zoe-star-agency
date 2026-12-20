@@ -9,7 +9,7 @@
 //   und keine Migration. Ziel-Speicherort ist eine offene Entscheidung.
 
 import { requireAdmin } from "@/lib/supabase/auth-helpers";
-import { hasLiveAccess } from "@/lib/live/data";
+import { hasLiveAccess } from "@/lib/live/access-once";
 import { checkSave } from "@/lib/planung/core";
 import { readSnapshotFile } from "@/lib/planung/snapshot";
 

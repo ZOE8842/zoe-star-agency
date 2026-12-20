@@ -14,7 +14,7 @@ import Link from "next/link";
 import { requireAdmin } from "@/lib/supabase/auth-helpers";
 import { PortalNav } from "@/components/PortalNav";
 import { MobileBackWrapper } from "@/components/mobile/MobileBackWrapper";
-import { hasLiveAccess } from "@/lib/live/data";
+import { hasLiveAccess } from "@/lib/live/access-once";
 import { feedWindowText } from "@/lib/live/view";
 import { loadCentral, type CentralView, type OpenCheck, type Section } from "@/lib/recruiting/data";
 import { CHECK_LABEL } from "@/lib/recruiting/hints";

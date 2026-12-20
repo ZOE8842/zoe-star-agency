@@ -8,7 +8,7 @@
 
 import type { Metadata } from "next";
 import { requireAdmin } from "@/lib/supabase/auth-helpers";
-import { hasLiveAccess } from "@/lib/live/data";
+import { hasLiveAccess } from "@/lib/live/access-once";
 import { academyPreview } from "@/lib/planung/akademie";
 import { Akademie } from "@/components/planung/Akademie";
 import { loadAkademie } from "@/lib/akademie/snapshot";

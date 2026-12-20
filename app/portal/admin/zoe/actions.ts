@@ -16,7 +16,8 @@
 import { z } from "zod";
 import { revalidatePath } from "next/cache";
 import { requireAdmin } from "@/lib/supabase/auth-helpers";
-import { hasLiveAccess, isMissingRelation, loadLiveData, selectInput } from "@/lib/live/data";
+import { isMissingRelation, loadLiveData, selectInput } from "@/lib/live/data";
+import { hasLiveAccess } from "@/lib/live/access-once";
 import { CHECK_TTL_MS, TAKE_CHECK_TTL_MS, TAKE_ROOM_TTL_MS, TakeError, validateTake } from "@/lib/live/selection";
 import { loadHides, zoeQueryData, type QueryOutcome } from "@/lib/zoe-ui/server";
 import {

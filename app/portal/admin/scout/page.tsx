@@ -8,7 +8,7 @@
 import type { Metadata } from "next";
 import { cookies } from "next/headers";
 import { requireAdmin } from "@/lib/supabase/auth-helpers";
-import { hasLiveAccess } from "@/lib/live/data";
+import { hasLiveAccess } from "@/lib/live/access-once";
 import { ScoutPanel } from "@/components/scout/ScoutPanel";
 import { queryAction } from "./actions";
 import { redirect } from "next/navigation";

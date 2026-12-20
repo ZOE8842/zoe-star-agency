@@ -13,7 +13,7 @@ import { notFound } from "next/navigation";
 import { requireAdmin } from "@/lib/supabase/auth-helpers";
 import { PortalNav } from "@/components/PortalNav";
 import { MobileBackWrapper } from "@/components/mobile/MobileBackWrapper";
-import { hasLiveAccess } from "@/lib/live/data";
+import { hasLiveAccess } from "@/lib/live/access-once";
 import { formatCount, formatDuration } from "@/lib/live/view";
 import { loadCreatorProfile, type CreatorProfileView } from "@/lib/recruiting/data";
 import { coverageText, type WindowStats } from "@/lib/recruiting/activity";

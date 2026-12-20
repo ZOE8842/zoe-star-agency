@@ -7,7 +7,8 @@
 
 import { randomBytes } from "node:crypto";
 import { requireAdmin } from "@/lib/supabase/auth-helpers";
-import { hasLiveAccess, isMissingRelation } from "@/lib/live/data";
+import { isMissingRelation } from "@/lib/live/data";
+import { hasLiveAccess } from "@/lib/live/access-once";
 import { readSnapshotFile } from "@/lib/planung/snapshot";
 import { rosterRows } from "@/lib/push/roster";
 import { hashToken } from "@/lib/push/store";

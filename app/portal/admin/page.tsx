@@ -1,4 +1,4 @@
-import { hasLiveAccess } from "@/lib/live/data";
+import { hasLiveAccess } from "@/lib/live/access-once";
 import { adminLanding } from "@/lib/zoe-ui/entry";
 import { redirect } from "next/navigation";
 import Link from "next/link";

@@ -15,7 +15,7 @@
 import { cookies } from "next/headers";
 import type { Metadata } from "next";
 import { requireAdmin } from "@/lib/supabase/auth-helpers";
-import { hasLiveAccess } from "@/lib/live/data";
+import { hasLiveAccess } from "@/lib/live/access-once";
 import { campaign, FR_ENABLED, pushWeek, textsDE, type PlanInput } from "@/lib/planung/core";
 import { PlanungStart } from "@/components/planung/PlanungStart";
 import { loadSnapshot, readSnapshotFile } from "@/lib/planung/snapshot";

@@ -20,7 +20,7 @@ import { METRIC_KEYS, type Region } from "@/lib/backstage/overview-parse";
 import { RegionMemory } from "./RegionMemory";
 import { HeuteView, REGIONS, type LoadState, type Row } from "./HeuteView";
 import { OffeneAufgaben } from "./OffeneAufgaben";
-import { hasLiveAccess } from "@/lib/live/data";
+import { hasLiveAccess } from "@/lib/live/access-once";
 import { loadAufgaben } from "@/lib/heute/load-aufgaben";
 
 export const dynamic = "force-dynamic";

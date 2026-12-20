@@ -10,6 +10,8 @@ import { adminWindow, PAUSE_PATH } from "../portal-window";
 import { redirect } from "next/navigation";
 import { headers } from "next/headers";
 import { createClient } from "./server";
+import { cache } from "react";
+import { hasLiveAccess } from "@/lib/live/access-once";
 
 const ONBOARDING_PATH = "/portal/onboarding";
 const PENDING_PATH = "/portal/pending";
@@ -39,7 +41,9 @@ async function currentPath(): Promise<string> {
   }
 }
 
-export async function getAuthedProfile() {
+// Tempo (Hotfix start-1): Anmeldung + Profil einmal je Server-Anfrage (React cache),
+// statt in Layout, Seite und Helfern jeweils neu. Nie zwischen Anfragen geteilt.
+export const getAuthedProfile = cache(async function getAuthedProfile() {
   const supabase = await createClient();
   const { data: { user } } = await supabase.auth.getUser();
   if (!user) redirect("/portal/login");
@@ -50,8 +54,8 @@ export async function getAuthedProfile() {
   // Datenbank Creatorn kein Profil mehr, und der Zweig darunter wuerde sie
   // sonst als "Profil fehlt" abmelden.
   if (adminWindow(process.env.ZOE_ADMIN_ONLY)) {
-    const { data: allowed, error: gateError } = await supabase.rpc("portal_is_allowed_admin");
-    if (gateError || allowed !== true) redirect(PAUSE_PATH);
+    // gleiche Pruefung wie hasLiveAccess, innerhalb der Anfrage nur einmal ausgefuehrt
+    if (!(await hasLiveAccess(supabase))) redirect(PAUSE_PATH);
   }
 
   const { data: profile, error } = await supabase
@@ -90,7 +94,7 @@ export async function getAuthedProfile() {
   }
 
   return { supabase, user, profile };
-}
+});
 
 export async function requireAdmin() {
   const auth = await getAuthedProfile();

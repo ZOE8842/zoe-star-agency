@@ -7,7 +7,7 @@
 
 import { cache } from "react";
 import { createClient } from "@/lib/supabase/server";
-import { hasLiveAccess } from "@/lib/live/data";
+import { hasLiveAccess } from "@/lib/live/access-once";
 
 export const liveAccessForRequest = cache(async (): Promise<boolean> => {
   try {
@@ -20,3 +20,4 @@ export const liveAccessForRequest = cache(async (): Promise<boolean> => {
     return false;
   }
 });
+

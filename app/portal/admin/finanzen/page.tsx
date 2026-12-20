@@ -7,7 +7,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { requireAdmin } from "@/lib/supabase/auth-helpers";
-import { hasLiveAccess } from "@/lib/live/data";
+import { hasLiveAccess } from "@/lib/live/access-once";
 import { berlinDate } from "@/lib/push/time";
 import { officialGap, pickMonth, shiftMonth, type Cell, type Total } from "@/lib/finanzen/core";
 import { loadFinanceMonth } from "@/lib/finanzen/load";

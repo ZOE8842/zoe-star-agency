@@ -11,7 +11,8 @@
 import { requireAdmin } from "@/lib/supabase/auth-helpers";
 import { PortalNav } from "@/components/PortalNav";
 import { MobileBackWrapper } from "@/components/mobile/MobileBackWrapper";
-import { buildBoard, hasLiveAccess, loadLiveData } from "@/lib/live/data";
+import { buildBoard, loadLiveData } from "@/lib/live/data";
+import { hasLiveAccess } from "@/lib/live/access-once";
 import LiveBoard from "./LiveBoard";
 import { redirect } from "next/navigation";
 import { legacyScoutRedirect, ZOE_SCOUTING } from "@/lib/zoe-ui/legacy";
