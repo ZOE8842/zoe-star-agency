@@ -205,14 +205,15 @@ test('Antwort 23:30: NULL-Version, offen ohne Antwort, Abgleich alt/unvollständ
   assert.equal((await d.get(d.token2)).reason, 'invalid')
   // unvollständiger Abgleich sperrt Schreiben
   await d.admin(true)
-  await d.one(`select public.push_admin_roster($1, $2::jsonb, '2026-12-19T22:00:00+01:00', false, 'test')`,
+  await d.one(`select public.push_admin_roster($1, $2::jsonb, '2026-12-19T22:03:00+01:00', false, 'test')`,
     [d.camp.campaign_id, roster([[CID, 'test.creator', 'DE']])])
   await d.admin(false)
   assert.equal((await d.save('times', ['20:00', '', '', '', ''], 0)).reason, 'roster_stale')
   // zu alter Abgleich (über 48 h) sperrt ebenfalls
   await d.admin(true)
-  await d.one(`select public.push_admin_roster($1, $2::jsonb, '2026-12-17T20:00:00+01:00', true, 'test')`,
-    [d.camp.campaign_id, roster([[CID, 'test.creator', 'DE']])])
+  // älterer Abgleich überschreibt keinen neueren (stale_sync), Stand bleibt unvollständig
+  assert.equal((await d.one(`select public.push_admin_roster($1, $2::jsonb, '2026-12-17T20:00:00+01:00', true, 'test')`,
+    [d.camp.campaign_id, roster([[CID, 'test.creator', 'DE']])])).reason, 'stale_sync')
   await d.admin(false)
   assert.equal((await d.save('times', ['20:00', '', '', '', ''], 0)).reason, 'roster_stale')
 })

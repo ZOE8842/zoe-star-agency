@@ -27,6 +27,12 @@ export function checkLiveSyncAuth(request: NextRequest): NextResponse | null {
   return checkBearerSecret(request, process.env.BACKSTAGE_SYNC_BEARER, "BACKSTAGE_SYNC_BEARER");
 }
 
+// Push-Wochenempfänger (POST /api/sync/push-roster): eigener Schlüssel PUSH_SYNC_BEARER, kein Rückfall
+// auf andere Schlüssel (Empfängerliste ist personenbezogen). Ohne Schlüssel: 503 (fail-closed).
+export function checkPushSyncAuth(request: NextRequest): NextResponse | null {
+  return checkBearerSecret(request, process.env.PUSH_SYNC_BEARER, "PUSH_SYNC_BEARER");
+}
+
 function checkBearerSecret(
   request: NextRequest,
   secret: string | undefined,

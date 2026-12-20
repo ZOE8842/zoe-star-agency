@@ -28,3 +28,4 @@ reports/
 
 # temporäre commit-messages
 .commit-msg.txt
+.tmp-test/
