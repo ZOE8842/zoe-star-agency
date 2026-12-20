@@ -352,8 +352,11 @@ test("R2: Glocke nennt den belegten Grund statt pauschal 'deaktiviert'", () => {
   assert.doesNotMatch(gestört, /Aktuell keine bestätigten Geschenke/);
 });
 
-test("Entscheidung Nesip: eigene Creator - Hinweis 'nicht erfasst', keine stille Null", () => {
-  const html = UI.supportBlock({ handle: "eigen", own: true, supporter: null }, "ok");
-  assert.match(html, /Eigene Räume werden nicht verbunden.*keine bestätigte Null/);
-  assert.doesNotMatch(html, /Keine markierten Ereignisse/);
+test("Korrektur Nesip: eigene Creator bekommen denselben Supporter-Block wie alle anderen", () => {
+  const leer = UI.supportBlock({ handle: "eigen", own: true, supporter: null }, "ok");
+  assert.match(leer, /Erfasst werden nur verbundene Räume/);
+  assert.doesNotMatch(leer, /nicht verbunden \(Entscheidung/);
+  const att = S.attributeEvents([ev("own1")], rooms, now);
+  const voll = UI.supportBlock({ handle: "test_host_a", own: true, supporter: S.supportFor(HOST_A, "DE", att, ["7001"], now) }, "ok");
+  assert.match(voll, /Markiert s1 → @test_host_a/);
 });

@@ -598,11 +598,9 @@ const supKnown=k=>k==='team'?'eigener Creator':k==='master'?'Masterliste':'unbek
 const supFilters={all:'Alle Profile',gift:'Mit Geschenk eines markierten Supporters',visit:'Mit Anwesenheit eines markierten Supporters'};
 
 // Supporter-Block im Creator-Profil
-// Entscheidung Nesip 20.12.2026: eigene Streamer-Raeume werden NICHT verbunden. Geschenke markierter
-// Supporter an eigene Creator werden deshalb nicht erfasst - das ist keine bestaetigte Null.
-const supOwnNote='<small class="supnote">Eigene Räume werden nicht verbunden (Entscheidung Nesip 20.12.2026). Geschenke markierter Supporter an eigene Creator werden deshalb nicht erfasst. Das ist keine bestätigte Null.</small>';
+// Korrektur Nesip 20.12.2026: Supporter-Erfassung immer in ALLEN Raeumen, auch eigenen Creatorn.
+// Eigene Creator bekommen denselben Block (ohne verbundenen Raum: "nur verbundene Raeume").
 function supportBlock(p,sourceState){
- if(p&&p.own)return '<h3>Supporter</h3>'+supOwnNote;
  const s=p.supporter;
  const head='<h3>Supporter</h3>'+(sourceState==='inactive'?supInactive:'');
  if(sourceState==='missing'||s?.state==='missing')return head+'<div class="support"><small>Daten fehlen · Ereignisquelle nicht lesbar. Das heißt nicht, dass niemand geschenkt hat.</small></div>';
