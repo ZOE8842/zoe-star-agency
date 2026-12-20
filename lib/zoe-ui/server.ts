@@ -581,6 +581,14 @@ export async function zoeQueryData(
           creatorId: r.row.creator_id,
           handle: r.row.handle,
           start: r.row.started_at !== null ? r.start : null,
+          // Abgleich 1.7: Bestand nur als Kennzeichnung, Zuordnung haengt nicht davon ab
+          // Codex P2: Bestand ueber die stabile ID (Teamliste zuerst, dann Masterliste),
+          // nicht ueber die einzelne Raumzeile
+          known: (r.row.creator_id && data.roster.has(r.row.creator_id)) || r.row.is_team
+            ? ("team" as const)
+            : (r.row.creator_id && data.master.has(r.row.creator_id)) || r.row.in_master
+              ? ("master" as const)
+              : null,
         })),
         now,
       )
@@ -722,7 +730,8 @@ export async function zoeQueryData(
       markings: att ? markingsFor(att, req.market) : [],
       // Glocke: nur bestaetigte, live empfangene Host-Geschenke in geprueft freien Raeumen ab Scharfschaltung
       alerts: board ? supporterAlerts(data, select(selectInput(data, req.market, now)).scout, req.market, now) : null,
-      supportState: supportOk ? "ok" : "missing",
+      // Abgleich 1.7: inaktive Erfassung klar ausweisen (Raumverbindung nicht "ok")
+      supportState: !supportOk ? "missing" : board.markets[req.market].roomWs === "ok" ? "ok" : "inactive",
       // ZOE 1.4: Zaehlerfolge nur fuer die Scouting-Ansichten (Admin-Diagnose)
       ...(diag
         ? {

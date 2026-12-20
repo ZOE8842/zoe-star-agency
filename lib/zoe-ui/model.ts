@@ -151,7 +151,8 @@ export interface ZoeResponse {
   markings?: ZoeMarking[]; // Supporter 1.4: markierte Supporter im Markt (ohne Klarnamen)
   // Glocke (CODE_04, lib/zoe-ui/supporter.ts): null = aus/keine Verbindung, [] = keine
   alerts?: { creatorId: string; handle: string; supporter: string; giftName: string | null; count: number; at: number }[] | null;
-  supportState?: "ok" | "missing"; // missing = Ereignisquelle nicht lesbar
+  // missing = Ereignisquelle nicht lesbar; inactive = lesbar, aber Raumverbindung (Erfassung) nicht aktiv
+  supportState?: "ok" | "missing" | "inactive";
   // ZOE 1.4 (ABNAHME_SCOUT_0003): Text fuer ein leeres Scouting, nie eine stille Null
   emptyText?: string;
   // ZOE 1.4: Zaehlerfolge des Marktes fuer die Admin-Diagnose (Ursache "52")
