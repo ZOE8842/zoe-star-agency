@@ -373,9 +373,12 @@ export interface CheckCandidate {
 // Eine echte, einmalige Wiederholung braucht ein Versuchs-/Quittungsfeld (Migration).
 export const ERNEUERN_AB_MS = BOARD_CHECK_TTL_MS - 15 * 60_000;
 export type Anforderung = "neu" | "zyklus" | "alarm" | "unbeantwortet";
-/** Hotfix 7.1.7 (Entscheidung Oberchat 23.12.): unbeantworteter Auftrag darf nach diesem Abstand je
- *  neuer Sichtung erneut gestellt werden (= Sichtfenster pending_checks; der Pruefdienst verwirft aeltere). */
-export const UNBEANTWORTET_NACH_MS = 15 * 60_000;
+/** Hotfix 7.1.7 (Entscheidung Oberchat 23.12., Codex-P2): unbeantworteter Auftrag darf nach diesem
+ *  Abstand je neuer Sichtung erneut gestellt werden. 60 Min. statt der gewuenschten 15 Min.: Erst dann
+ *  liegt der ueberschriebene alte Auftrag ausserhalb des Stundenzaehlers, das Budget bleibt EXAKT ohne
+ *  Migration. 15 Min. braeuchte einen gespeicherten Versuchszaehler (Migration, Entscheidung Oberchat);
+ *  eine Schaetzung ohne Speicher haette DE bei heutiger Last komplett gesperrt (150 + 146 > 180). */
+export const UNBEANTWORTET_NACH_MS = 60 * 60_000;
 /** Hotfix 7.1.6: fruehestens so lange nach dem alten Auftrag eine Alarm-Nachpruefung (= 10-Min.-Block). */
 export const ALARM_ABSTAND_MS = 10 * 60_000;
 

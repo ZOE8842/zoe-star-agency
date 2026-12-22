@@ -17,7 +17,7 @@
 import { createClient as createSrClient, type SupabaseClient } from "@supabase/supabase-js";
 import { writeAudit } from "@/lib/audit/log";
 import { buildEventsByRoom, loadLiveData, selectInput, toLiveEvents, isMissingRelation } from "@/lib/live/data";
-import { BOARD_ROOM_TTL_MS, CHECK_BLOCK, CHECK_HOUR_CAP, CHECK_TTL_MS, MARKETS, UNBEANTWORTET_NACH_MS, istNeu, planCheckRequests, select, signals, type CheckCandidate } from "@/lib/live/selection";
+import { BOARD_ROOM_TTL_MS, CHECK_BLOCK, CHECK_HOUR_CAP, CHECK_TTL_MS, MARKETS, istNeu, planCheckRequests, select, signals, type CheckCandidate } from "@/lib/live/selection";
 import { normalizeLiveHandle, sourceState } from "@/lib/live/view";
 
 import { collectStarts, type StartReply } from "@/lib/scout/start-sync";
@@ -282,8 +282,9 @@ async function autoRequestChecksMarket(
   if (countError || typeof count !== "number") return 0; // ohne sicheren Zaehler keine neuen Auftraege
   // Hotfix 7.1.6: Erneuerungen ueberschreiben Zeitstempel aus der letzten Stunde; die dadurch
   // verdeckten Versuche werden aufgeschlagen, damit alle Versuche im Stundenbudget bleiben
-  // Hotfix 7.1.7: auch ueberschriebene UNBEANTWORTETE Versuche konservativ nachzaehlen (Obergrenze)
-  const versucheStunde = count + verdeckteVersuche(data, market, now) + verdeckteUnbeantwortet(data, market, now);
+  // Hotfix 7.1.7: unbeantwortete Erneuerungen erst nach 60 Min. -> der alte Auftrag liegt ausserhalb
+  // der Stunde, es wird kein Versuch verdeckt (Budget exakt)
+  const versucheStunde = count + verdeckteVersuche(data, market, now);
   let requested = 0;
   for (const c of planCheckRequests(pending, versucheStunde, { market, block: blockLeft, now })) {
     // Hotfix 7.1.6: atomar gegen den gelesenen Zeitstempel (leer bzw. exakt der alte Wert);
@@ -338,24 +339,6 @@ export function verdeckteVersuche(data: Awaited<ReturnType<typeof loadLiveData>>
   return n;
 }
 
-/**
- * Hotfix 7.1.7: Obergrenze der in der letzten Stunde ueberschriebenen unbeantworteten Versuche.
- * Ein erneuter Auftrag liegt mindestens UNBEANTWORTET_NACH_MS nach der ersten Sichtung; jede Zeile mit
- * einem so spaeten Auftrag in der Stunde zaehlt einmal zusaetzlich (Ueberzaehlen ist gewollt: das
- * Budget wird nie ueberschritten, im Zweifel kommen weniger Auftraege).
- */
-export function verdeckteUnbeantwortet(data: Awaited<ReturnType<typeof loadLiveData>>, market: string, now: number): number {
-  const ab = now - 3600_000;
-  const seen = new Set<string>();
-  for (const r of data.rooms) {
-    const req = r.row.check_requested_at ? Date.parse(r.row.check_requested_at) : NaN;
-    const first = r.row.first_seen_at ? Date.parse(r.row.first_seen_at) : NaN;
-    if (r.market !== market || !r.row.creator_id || !Number.isFinite(req) || req < ab || req > now) continue;
-    if (!Number.isFinite(first) || req - first < UNBEANTWORTET_NACH_MS) continue;
-    seen.add(`${r.row.creator_id} ${r.room}`);
-  }
-  return seen.size;
-}
 
 type OpenCheck = { market: string; room_id: string; handle: string; creator_id: string | null; check_requested_at: string };
 
