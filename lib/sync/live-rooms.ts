@@ -121,9 +121,10 @@ async function teamHandles(sb: SupabaseClient, handles: string[], now: number): 
   return team;
 }
 
-async function computeAlerts(sb: SupabaseClient, now: number): Promise<{ armed: boolean; created: number; requested: number }> {
+async function computeAlerts(sb: SupabaseClient, now: number): Promise<{ armed: boolean; created: number; requested: number; needs: Set<string> }> {
   const data = await loadLiveData(sb, now);
-  if (!data.connected || data.armedAt === null) return { armed: data.armedAt !== null, created: 0, requested: 0 };
+  const needs = new Set<string>(); // Hotfix 7.1.6: Raeume, die fuer einen Alarm eine Nachpruefung brauchen
+  if (!data.connected || data.armedAt === null) return { armed: data.armedAt !== null, created: 0, requested: 0, needs };
   const hostKeyByRoom = new Map(data.rooms.map((r) => [`${r.market}:${r.room}`, r.id]));
   const events = toLiveEvents(data.events, hostKeyByRoom);
   const watch = new Set(events.map((e) => e.sender));
@@ -152,6 +153,8 @@ async function computeAlerts(sb: SupabaseClient, now: number): Promise<{ armed: 
           p_event_id: sig.triggerEventId,
         });
         if (!error && ok === true) created++;
+      } else if (sig.needsCheck && s.row.creator_id) {
+        needs.add(`${s.market}|${s.row.creator_id}|${s.room}`);
       }
       // Hotfix 7.1.6 (Codex-P1/P2): Der Alarm-Pfad schreibt KEINE eigenen Pruefauftraege mehr.
       // Ein Raum, der fuer einen Alarm eine Pruefung braucht, ist ein frisch LIVE gesichteter Kandidat
@@ -159,7 +162,7 @@ async function computeAlerts(sb: SupabaseClient, now: number): Promise<{ armed: 
       // 10-Min.-Budget, verdeckten Versuchen, FR-Abstand und atomarem Update. So gibt es nur EINEN Weg.
     }
   }
-  return { armed: true, created, requested };
+  return { armed: true, created, requested, needs };
 }
 
 // FR (Update 3, Freigabe Nesip 20.12.2026: FR-Pruefer ueber fr_check): gleiche Regeln je Markt,
@@ -193,13 +196,13 @@ export const OPEN_CHECK_FETCH = 200;
 // ueberschritten werden (es gibt nur einen Dienst im 5-min-Takt; der Pruefdienst
 // begrenzt zusaetzlich selbst). Alarm-Pruefanforderungen (computeAlerts, nur bei
 // scharfen Alarmen) laufen wie bisher getrennt, zaehlen aber ins Stundenbudget.
-async function autoRequestChecks(sb: SupabaseClient, now: number): Promise<number> {
+async function autoRequestChecks(sb: SupabaseClient, now: number, needs: Set<string> = new Set()): Promise<number> {
   const markets = (["DE", "FR"] as const).filter((m) => process.env[`ZOE_AUTO_CHECK_${m}`] !== "0");
   if (!markets.length) return 0;
   const data = await loadLiveData(sb, now);
   if (!data.connected || data.problem) return 0;
   let requested = 0;
-  for (const m of markets) requested += await autoRequestChecksMarket(sb, data, m, now);
+  for (const m of markets) requested += await autoRequestChecksMarket(sb, data, m, now, needs);
   return requested;
 }
 
@@ -208,6 +211,7 @@ async function autoRequestChecksMarket(
   data: Awaited<ReturnType<typeof loadLiveData>>,
   market: "DE" | "FR",
   now: number,
+  needs: Set<string> = new Set(),
 ): Promise<number> {
   // Paket 1.7 (Abgleich): keine Auftraege, solange die Quelle nicht "ok" ist
   // (ausserhalb Fenster, blockiert, veraltet) - keine automatische Wiederholung
@@ -226,7 +230,11 @@ async function autoRequestChecksMarket(
   const blockLeft = Math.max(0, CHECK_BLOCK - recent);
   if (!blockLeft) return 0;
   const res = select(selectInput(data, market, now));
-  const pending: CheckCandidate[] = res.pending
+  // Hotfix 7.1.6 (Codex-P1): Alarm-Raeume koennen noch in "scout" liegen (frisch frei geprueft), brauchen
+  // aber nach einem Geschenk eine Nachpruefung; sie kommen mit Kennzeichen alarm in denselben Plan
+  const alarmKey = (s: { market: string; room: string; row: { creator_id: string | null } }) => `${s.market}|${s.row.creator_id}|${s.room}`;
+  const pool = [...res.pending, ...res.scout.filter((s) => needs.has(alarmKey(s)))];
+  const pending: CheckCandidate[] = pool
     // Codex-P2 (Update 3): Masterzugehoerigkeit am Raum im Zielmarkt pruefen. data.master ist
     // marktuebergreifend; eine DE-Masterkennung darf keinen FR-Raum ohne in_master freischalten.
     .filter((s) => s.row.creator_id && (s.row.in_master === true || istNeu(s)) && s.row.market === market)
@@ -240,6 +248,7 @@ async function autoRequestChecksMarket(
       requestedRaw: s.row.check_requested_at ?? null,
       // Hotfix 7.1.6: juengstes Ergebnis fuer diesen Creator in diesem Raum (beliebiges Ergebnis)
       checkedAt: letztesErgebnis(data, market, s.id, s.room),
+      ...(needs.has(alarmKey(s)) ? { alarm: true } : {}),
     }));
   const hourAgo = new Date(now - 3600_000).toISOString();
   const { count, error: countError } = await sb
@@ -431,7 +440,8 @@ export async function syncLiveRooms(payload: LivePayload): Promise<LiveSyncResul
   }
 
   const alerts = await computeAlerts(sb, now);
-  const autoRequested = await autoRequestChecks(sb, now);
+  // Hotfix 7.1.6: Alarm-Nachpruefungen laufen ueber denselben Planer und dasselbe Budget
+  const autoRequested = await autoRequestChecks(sb, now, alerts.needs);
 
   const pending = await openChecks(sb, now);
 

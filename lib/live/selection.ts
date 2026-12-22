@@ -355,6 +355,8 @@ export interface CheckCandidate {
   checkedAt?: number | null;
   // Hotfix 7.1.6: Originalwert von check_requested_at fuer den atomaren Vergleich im Update
   requestedRaw?: string | null;
+  /** Hotfix 7.1.6 (00): Alarm braucht eine Nachpruefung (Geschenk nach der letzten Pruefung) */
+  alarm?: boolean;
 }
 
 // Hotfix 7.1.6 (Korrektur Oberchat 22.12., C2 "sichtbar solange live"): Ein Raum darf erneut
@@ -370,7 +372,7 @@ export interface CheckCandidate {
 // "abgeholt/gescheitert" vs. "nie abgeholt" (Vorgabe: ohne Nachweis keine Wiederholung).
 // Eine echte, einmalige Wiederholung braucht ein Versuchs-/Quittungsfeld (Migration).
 export const ERNEUERN_AB_MS = BOARD_CHECK_TTL_MS - 15 * 60_000;
-export type Anforderung = "neu" | "zyklus";
+export type Anforderung = "neu" | "zyklus" | "alarm";
 
 /** Hotfix 7.1.6: Darf fuer diesen Raum (wieder) ein Auftrag entstehen? null = nein. */
 export function anforderbar(c: CheckCandidate, now?: number): Anforderung | null {
@@ -378,6 +380,10 @@ export function anforderbar(c: CheckCandidate, now?: number): Anforderung | null
   if (typeof now !== "number" || !Number.isFinite(now) || !Number.isFinite(c.requestedAt) || c.requestedAt > now) return null;
   const checked = typeof c.checkedAt === "number" && Number.isFinite(c.checkedAt) ? c.checkedAt : null;
   if (checked === null || checked < c.requestedAt || checked > now) return null; // unbeantwortet/unklar
+  // Hotfix 7.1.6 (00, Codex-P1): Alarm-Nachpruefung ohne die 10-Min.-Erneuerungssperre, aber nur fuer
+  // einen BEANTWORTETEN Auftrag (Versuch bleibt ueber verdeckteVersuche im Budget) und nicht oefter als
+  // CHECK_TTL_MS (wie der fruehere Alarm-Pfad)
+  if (c.alarm === true && now - c.requestedAt > CHECK_TTL_MS) return "alarm";
   return now - checked > ERNEUERN_AB_MS && c.at > checked ? "zyklus" : null;
 }
 
