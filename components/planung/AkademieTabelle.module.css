@@ -1,0 +1,53 @@
+/* ZOE Akademie · Tabelle je Streamer. Folgt Hell/Dunkel über currentColor (data-zoe-surface),
+   Gold aus dem ZOE-Rahmen. Handy zuerst: nur die Tabelle scrollt seitlich, die Seite nie. */
+/* deckender Hintergrund für feste Spalte und Kopf, gleiche Werte wie [data-zoe-surface] in globals.css */
+:global(html[data-zoe-theme="black"]) .wrap { --zbg: #0c0c10; }
+.wrap { --zbg: #f6f6f8; max-width: 1180px; margin: 16px auto; padding: 0 12px; font: 15px/1.45 system-ui, sans-serif; }
+.kopf { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 14px; }
+.titel { margin: 0; font-size: 22px; font-weight: 750; letter-spacing: -0.01em; }
+.stand { margin: 0; font-size: 13px; opacity: .72; }
+.werkzeug { display: grid; grid-template-columns: 1fr; gap: 8px; margin: 12px 0 6px; }
+@media (min-width: 640px) { .werkzeug { grid-template-columns: 1fr auto; } }
+.suche input, .sort select {
+  width: 100%; min-height: 44px; padding: 8px 12px; font: inherit; color: inherit; background: transparent;
+  border: 1px solid color-mix(in srgb, currentColor 30%, transparent); border-radius: 12px;
+}
+.suche input:focus-visible, .sort select:focus-visible, .scroll:focus-visible { outline: 2px solid #b8860b; outline-offset: 2px; }
+.sort { display: flex; align-items: center; gap: 8px; font-size: 14px; }
+.sort span { white-space: nowrap; opacity: .8; }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.anzahl { margin: 4px 0 8px; font-size: 13px; opacity: .72; }
+.leer { padding: 16px; border: 1px dashed color-mix(in srgb, currentColor 30%, transparent); border-radius: 12px; }
+
+.scroll { overflow-x: auto; -webkit-overflow-scrolling: touch; border: 1px solid color-mix(in srgb, currentColor 18%, transparent); border-radius: 14px; }
+.tabelle { border-collapse: separate; border-spacing: 0; width: max-content; min-width: 100%; font-size: 14px; }
+/* color: inherit gegen die globale th-Farbe (sonst helle Schrift auf hellem Grund) */
+.tabelle th, .tabelle td { color: inherit; padding: 10px 12px; text-align: left; vertical-align: top; border-bottom: 1px solid color-mix(in srgb, currentColor 12%, transparent); }
+.tabelle thead th { position: sticky; top: 0; font-size: 12.5px; font-weight: 650; background: var(--zbg); z-index: 2; white-space: nowrap; }
+.tabelle tbody tr:last-child > * { border-bottom: 0; }
+.tabelle td { max-width: 200px; }
+.tabelle td:nth-child(2) { white-space: nowrap; }
+
+/* Erste Spalte bleibt beim seitlichen Scrollen stehen */
+.fix { position: sticky; left: 0; z-index: 1; background: var(--zbg); min-width: 150px; max-width: 170px; box-shadow: 1px 0 0 color-mix(in srgb, currentColor 14%, transparent); }
+.tabelle thead .fix { z-index: 3; }
+.handle { display: block; font-weight: 650; overflow-wrap: anywhere; }
+.markt { display: inline-block; margin-top: 3px; padding: 0 6px; font-size: 11.5px; font-weight: 650; border-radius: 6px; border: 1px solid currentColor; opacity: .75; }
+.markt[data-markt="FR"] { color: #3b6fd8; opacity: 1; }
+
+.fortschritt { display: grid; gap: 4px; min-width: 64px; }
+.balken { display: block; height: 5px; border-radius: 3px; background: color-mix(in srgb, currentColor 14%, transparent); overflow: hidden; }
+.balken span { display: block; height: 100%; background: #b8860b; }
+
+/* Die eine betonte Sache: Zustand der nächsten Lektion */
+.zustand { display: inline-flex; align-items: baseline; gap: 4px; padding: 2px 8px; border-radius: 999px; white-space: nowrap; font-size: 13px; border: 1px solid transparent; }
+.zustand[data-zustand="faellig"] { background: #edbf61; color: #221904; font-weight: 650; }
+.zustand[data-zustand="spaeter"], .zustand[data-zustand="offen"] { border-color: color-mix(in srgb, #b8860b 70%, transparent); }
+.zustand[data-zustand="fertig"] { opacity: .7; }
+.zustand[data-zustand="unklar"] { border-style: dashed; border-color: color-mix(in srgb, currentColor 45%, transparent); }
+.unter { display: block; margin-top: 3px; font-size: 12.5px; opacity: .7; }
+.star[data-ok="false"] { opacity: .75; }
+.leise { opacity: .6; }
+.hinweis { min-width: 180px; max-width: 260px; font-size: 13px; }
+
+@media (prefers-reduced-motion: no-preference) { .balken span { transition: width .3s ease-out; } }
