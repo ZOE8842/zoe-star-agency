@@ -72,7 +72,8 @@ export type SourceState = "not_connected" | "blocked" | "unreachable" | "stale" 
 // Gleiche Liste wie 03_Skripte/_schedule.py SCOUT_WINDOWS (Berliner Zeit,
 // von-Stunde inklusive, bis-Stunde exklusiv, 24 = Mitternacht). Ausserhalb
 // dieser Zeiten laeuft der Scout-Feed planmaessig nicht: das ist kein Ausfall.
-export const SCOUT_WINDOWS: ReadonlyArray<readonly [number, number]> = [[7, 12], [14, 16], [18, 24], [2, 3]];
+// Update 4 (Entscheidung Nesip 22.12.2026): durchgehend ausser 02:00-08:00 Berlin.
+export const SCOUT_WINDOWS: ReadonlyArray<readonly [number, number]> = [[8, 24], [0, 2]];
 // Anlaufzeit nach Fensterbeginn (wie FEED_STALE_MIN im Dienst): bis der erste
 // Feed-Lauf durch ist, gilt fehlender Feed ebenfalls nicht als Ausfall.
 export const FEED_WINDOW_GRACE_MS = 12 * 60_000;
@@ -214,7 +215,7 @@ export function emptyText(state: SourceState, tab: "scout" | "team"): string {
     case "stale":
       return "Datenstand veraltet. Der letzte erfolgreiche Abgleich ist zu alt.";
     case "outside_window":
-      return "Außerhalb des Scout-Fensters (07–12, 14–16, 18–00, 02–03 Uhr). Kein Ausfall, der Feed läuft im nächsten Fenster wieder. Das heißt nicht, dass niemand LIVE ist.";
+      return "Außerhalb des Scout-Fensters (Pause 02–08 Uhr). Kein Ausfall, der Feed läuft im nächsten Fenster wieder. Das heißt nicht, dass niemand LIVE ist.";
     case "ok":
       return tab === "team"
         ? "Niemand aus dem eigenen Team LIVE laut Backstage (aktueller Stand)."
