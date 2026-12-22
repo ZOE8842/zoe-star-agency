@@ -351,12 +351,40 @@ export interface CheckCandidate {
   at: number; // LIVE-Meldung
   requestedAt: number | null; // live_rooms.check_requested_at
   neu?: boolean; // (b) neuer Feed-Kandidat: nach den Masterlisten-Raeumen
+  // Hotfix 7.1.6: juengstes Ergebnis fuer DIESEN Creator in DIESEM Raum (null = keins)
+  checkedAt?: number | null;
+  // Hotfix 7.1.6: Originalwert von check_requested_at fuer den atomaren Vergleich im Update
+  requestedRaw?: string | null;
+}
+
+// Hotfix 7.1.6 (Korrektur Oberchat 22.12., C2 "sichtbar solange live"): Ein Raum darf erneut
+// angefordert werden, wenn
+//   * der alte Auftrag BEANTWORTET ist (Ergebnis fuer diesen Creator in diesem Raum nach dem Auftrag),
+//   * dieses Ergebnis aelter als ERNEUERN_AB_MS ist und der Raum danach erneut gesichtet wurde.
+//     ERNEUERN_AB_MS = Anzeige-Gueltigkeit (BOARD_CHECK_TTL_MS, 25 Min.) minus die laengste
+//     Antwortzeit (Sync 5 Min. + Pruefdienst-Takt 10 Min.) = 10 Min., damit das neue Ergebnis da ist,
+//     bevor das alte in der Anzeige ablaeuft. Neue Raeume gehen immer vor (Sortierung).
+// Der alte Auftrag ist dann > 10 Min. alt, also ausserhalb des 10-Min.-Blockzaehlers. Fuer den
+// Stundenzaehler rechnet der Sync verdeckte Versuche nach (verdeckteVersuche in live-rooms.ts).
+// Unbeantwortete Auftraege werden NIE automatisch wiederholt: es gibt keinen Nachweis
+// "abgeholt/gescheitert" vs. "nie abgeholt" (Vorgabe: ohne Nachweis keine Wiederholung).
+// Eine echte, einmalige Wiederholung braucht ein Versuchs-/Quittungsfeld (Migration).
+export const ERNEUERN_AB_MS = BOARD_CHECK_TTL_MS - 15 * 60_000;
+export type Anforderung = "neu" | "zyklus";
+
+/** Hotfix 7.1.6: Darf fuer diesen Raum (wieder) ein Auftrag entstehen? null = nein. */
+export function anforderbar(c: CheckCandidate, now?: number): Anforderung | null {
+  if (c.requestedAt === null) return "neu";
+  if (typeof now !== "number" || !Number.isFinite(now) || !Number.isFinite(c.requestedAt) || c.requestedAt > now) return null;
+  const checked = typeof c.checkedAt === "number" && Number.isFinite(c.checkedAt) ? c.checkedAt : null;
+  if (checked === null || checked < c.requestedAt || checked > now) return null; // unbeantwortet/unklar
+  return now - checked > ERNEUERN_AB_MS && c.at > checked ? "zyklus" : null;
 }
 
 export function planCheckRequests(
   pending: readonly CheckCandidate[],
   openLastHour: number,
-  opts: { block?: number; hourCap?: number; market?: Market } = {},
+  opts: { block?: number; hourCap?: number; market?: Market; now?: number } = {},
 ): CheckCandidate[] {
   // Update 3: Markt waehlbar (DE Standard, FR freigegeben 20.12.2026), immer nur EIN Markt je Plan
   const market = opts.market ?? "DE";
@@ -367,9 +395,12 @@ export function planCheckRequests(
   const seenRoom = new Set<string>();
   const seenId = new Set<string>();
   return pending
-    .filter((c) => c.market === market && c.requestedAt === null && typeof c.id === "string" && c.id && c.room)
-    // Masterliste zuerst, neue Feed-Kandidaten danach (gleiche Grenzen)
-    .sort((a, b) => Number(!!a.neu) - Number(!!b.neu) || b.at - a.at || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
+    // Hotfix 7.1.6: nicht mehr nur requestedAt === null, sondern anforderbar() (ohne opts.now wie bisher)
+    .filter((c) => c.market === market && anforderbar(c, opts.now) !== null && typeof c.id === "string" && c.id && c.room)
+    // Korrektur Oberchat: neue (nie angeforderte) Raeume vor Erneuerungen; je Art Masterliste vor "neu"
+    .sort((a, b) => Number(a.requestedAt !== null) - Number(b.requestedAt !== null) ||
+      Number(!!a.neu) - Number(!!b.neu) ||
+      b.at - a.at || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
     .filter((c) => {
       // einmal je Raum und je Creator pro Aufruf
       if (seenRoom.has(c.room) || seenId.has(c.id)) return false;
