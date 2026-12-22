@@ -63,3 +63,11 @@ test('Codex-P2: Vorwochenwert nur bis 30 Min. vor der gleichen Uhrzeit', () => {
   assert.equal(t.value, null)
   assert.match(t.note, /zu wenig Verlauf/)
 })
+
+test('Hotfix U6: ersetzte Kachel traegt die eigene Messzeit (diamondsAt), nicht die Overview-Zeit', () => {
+  const b = D.applyDayValue(board('2026-12-22T08:59:00Z'), [row('2026-12-22T09:41:07.000Z', 123456)], 'DE', day, now)
+  assert.equal(b.day.diamondsAt, '2026-12-22T09:41:07.000Z')
+  assert.equal(b.day.measuredAt, '2026-12-22T08:59:00Z')
+  const ui = readFileSync(new URL('../vendor/zoe-ui/src/ui.js', import.meta.url), 'utf8')
+  assert.match(ui, /d\.diamondsAt\?dayLabel\(\{valid:true,measuredAt:d\.diamondsAt\},Date\.now\(\)\)/)
+})

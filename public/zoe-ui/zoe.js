@@ -422,7 +422,7 @@ function mount(el,api,opts={}){
  }
  function dayBoard(b){
  const d=b.day,M=d.metrics,dia=pick(M,'diamonds'),hr=pick(M,'hour');
- return `<div class="hero"><span>${stone()} Diamanten heute <em class="kind k-ist">${esc(dayLabel(d,Date.now()))}</em>${dia&&dia.state==='rounded'?'<em class="kind k-round">gerundet</em>':''}</span><strong>${mval(dia)}</strong><span>Stunde bis zur Messung · ${mval(hr)}${hr&&hr.note?' · '+esc(hr.note):''}</span></div>
+ return `<div class="hero"><span>${stone()} Diamanten heute <em class="kind k-ist">${esc(d.diamondsAt?dayLabel({valid:true,measuredAt:d.diamondsAt},Date.now())+' · '+berlin(d.diamondsAt):dayLabel(d,Date.now()))}</em>${dia&&dia.state==='rounded'?'<em class="kind k-round">gerundet</em>':''}</span><strong>${mval(dia)}</strong><span>Stunde bis zur Messung · ${mval(hr)}${hr&&hr.note?' · '+esc(hr.note):''}</span></div>
  ${srcLine(d,'Backstage Tageskarte '+b.market)}
  <div class="tiles">${['diamondsYesterday','active','activeYesterday','newCreators','goLive','validGoLive','validActive','liveNow','total'].map(k=>mtile(pick(M,k))).join('')}</div>`
  }

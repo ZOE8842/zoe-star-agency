@@ -118,5 +118,7 @@ export function applyDayValue(
   if (!metrics.some((m) => m.key === "diamonds")) metrics.unshift(exact);
   const at = metrics.findIndex((m) => m.key === "diamonds");
   metrics.splice(at + 1, 0, trend);
-  return { ...board, day: { ...board.day, metrics } };
+  // Hotfix U6: eigene Messzeit des Tageswerts mitgeben, damit die Anzeige "Stand HH:MM"
+  // nicht die aeltere Overview-Zeit zeigt
+  return { ...board, day: { ...board.day, metrics, diamondsAt: cur.source_at } };
 }

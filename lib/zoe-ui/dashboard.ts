@@ -55,6 +55,8 @@ export interface DashSection {
   reason: string | null;
   /** Messzeit der Quelle (ISO UTC) */
   measuredAt: string | null;
+  /** Hotfix U6: Messzeit des exakten Tageswerts (Jetzt-LIVE-Leser), wenn er die Kachel ersetzt */
+  diamondsAt?: string | null;
   /** veraltet = aelter als die Frist, letzter verlaesslicher Stand */
   stale: boolean;
   metrics: DashMetric[];
