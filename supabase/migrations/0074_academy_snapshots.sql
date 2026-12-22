@@ -1,4 +1,6 @@
--- 0074 ENTWURF · Akademie-Datenstand in der Datenbank (Agent 07, 20.12.2026) · NICHT EINGESPIELT
+-- 0074 · Akademie-Datenstand in der Datenbank (Agent 07, Entwurf 20.12.2026, Einspielpaket 22.12.2026)
+-- Einspielen nur durch den Oberchat (apply_migration). Inhalt unverändert gegenüber dem geprüften Entwurf,
+-- nur dieser Kopf ist neu. Abnahme: tests/akademie-db.test.mjs (PGlite).
 --
 -- Problem (B3-Prüfung 20.12.): In der Vorschau fehlt der Akademie-Datenstand, weil er nur als lokale
 -- Datei auf dem Haupt-PC liegt. Creator-Listen gehören nicht in Vercel-Variablen (Entscheidung 19.12.).

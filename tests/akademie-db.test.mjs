@@ -8,7 +8,7 @@ import {pathToFileURL} from 'node:url'
 import {PGlite} from '@electric-sql/pglite'
 
 const read = (p) => readFileSync(new URL('../' + p, import.meta.url), 'utf8')
-const DRAFT = read('supabase/entwurf/0074_akademie_snapshots_ENTWURF.sql')
+const DRAFT = read('supabase/migrations/0074_academy_snapshots.sql')
 const url = (js) => 'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
 const zod = pathToFileURL(createRequire(import.meta.url).resolve('zod')).href
 const core = url(stripTypeScriptTypes(read('lib/planung/core.ts')))
@@ -107,7 +107,7 @@ test('Endpunkt: eigener Schlüssel fail-closed, gleiche Prüfung wie die Seite, 
   assert.equal(/handle|people/.test(r.split('export async function POST')[1].match(/NextResponse\.json\([^)]*\)/g).join(' ')), false)
   assert.ok(page.includes('Schulungsliste nicht verbunden') && page.includes('role="status"'))
   assert.ok(page.includes('loadAkademie(Date.now(), supabase)'))
-  assert.throws(() => read('supabase/migrations/0074_akademie_snapshots.sql')) // Entwurf, nicht unter migrations
+  assert.ok(read('supabase/migrations/0074_academy_snapshots.sql').includes('create table if not exists public.academy_snapshots')) // Einspielpaket unter migrations
 })
 
 test('1.7: Datenstand mit Star-Quelle nur für DE wird angenommen', () => {
