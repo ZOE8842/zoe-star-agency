@@ -20,7 +20,7 @@ export function sendenPlan(v: Vorbereitung, belegt: ReadonlySet<string>): Senden
 export const bestaetigungsText = (n: number) => `SENDEN ${n}`;
 
 // Inhalt, den der Dialog zeigt, als sortierte Liste. Die Serveraktion vergleicht ihn mit ihrem eigenen Plan.
-export const planInhalt = (items: Vorbereitet[]) => items.map((i) => `${i.key}|${i.lektion}|${i.paket}|${i.sprache}|${i.format}`).sort();
+export const planInhalt = (items: Vorbereitet[]) => items.map((i) => `${i.key}|${i.handle}|${i.lektion}|${i.paket}|${i.sprache}|${i.format}`).sort();
 
 // Inhalt für den Dialog: je Paket, wie viele Creator es bekommen
 export function paketUebersicht(items: Vorbereitet[]): { paket: string; titel: string; anzahl: number }[] {

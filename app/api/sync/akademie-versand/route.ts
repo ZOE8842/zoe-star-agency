@@ -1,7 +1,7 @@
 // POST /api/sync/akademie-versand · Haupt-PC holt Schulungs-Sendeaufträge ab und meldet Ergebnisse (0082, Agent 07).
 // Auth: Authorization: Bearer <AKADEMIE_VERSAND_BEARER> (eigener Schlüssel, fail-closed 503 wenn nicht gesetzt).
 // Aufträge entstehen NUR durch Nesips Druck in der App (academy_send_request). Dieser Endpunkt kann keine
-// Aufträge anlegen, nur: "claim" (ältesten wartenden übernehmen, mit Lease-Token), "heartbeat" (vor JEDEM
+// Aufträge anlegen, nur: "fold_frei" (Fold-Sperre frei, vor jedem Abholen), "claim" (ältesten wartenden übernehmen, mit Lease-Token), "heartbeat" (vor JEDEM
 // Sendeschritt, 0083), "finish" (Ergebnis, nur mit Token), "stop" (Stoppregel).
 // Antwort enthält nur den einen übernommenen Auftrag. Nichts wird protokolliert (das Protokoll liegt in 0082).
 
@@ -18,6 +18,7 @@ const NO_STORE = { "Cache-Control": "no-store" };
 
 const Body = z.discriminatedUnion("action", [
   z.object({ action: z.literal("claim") }).strict(),
+  z.object({ action: z.literal("fold_frei"), geprueft_at: z.string().datetime({ offset: true }) }).strict(),
   z.object({ action: z.literal("heartbeat"), id: z.number().int().positive(), token: z.string().uuid() }).strict(),
   z.object({
     action: z.literal("finish"),
@@ -50,6 +51,8 @@ export async function POST(request: NextRequest) {
   const d = b.data;
   const res = d.action === "claim"
     ? await sb.rpc("academy_send_claim")
+    : d.action === "fold_frei"
+      ? await sb.rpc("academy_send_fold_frei", { p_geprueft_at: d.geprueft_at })
     : d.action === "heartbeat"
       ? await sb.rpc("academy_send_heartbeat", { p_id: d.id, p_token: d.token })
       : d.action === "finish"

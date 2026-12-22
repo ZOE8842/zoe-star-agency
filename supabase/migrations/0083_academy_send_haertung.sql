@@ -97,7 +97,11 @@ begin
 end $$;
 
 -- Stornieren (Admin-Sitzung): wartend -> abgebrochen. Laufend -> "unklar" erst, wenn die Lease seit
--- mindestens 5 Minuten abgelaufen ist; der alte Lauf kann dann keinen Schritt mehr senden.
+-- mindestens 5 Minuten abgelaufen ist, also frühestens 15 Minuten nach der letzten bestätigten Lease.
+-- Fencing (00 7.1 P1): Der Haupt-PC tippt nur höchstens 20 s nach einer bestätigten Lease (Adapter), ein adb-Befehl
+-- dauert höchstens 120 s, und der Worker beendet einen Lauf ohne Bestätigung nach 8 Minuten. 15 Minuten liegen weit
+-- über 2 x 20 s + 120 s. Solange ein alter Lauf lebt, hält er außerdem die Fold-Sperre; ein neuer Lauf startet dann nicht.
+-- Ein neuer Auftrag bekommt beim Abholen ein neues Token; das alte gilt nirgends mehr (heartbeat/finish prüfen es).
 create or replace function public.academy_send_cancel(p_id bigint)
 returns jsonb language plpgsql security definer set search_path = public as $$
 declare v_uid uuid := auth.uid(); v_n int; v_event text := 'storniert';
@@ -179,7 +183,71 @@ begin
   return jsonb_build_object('ok', v_n = 1);
 end $$;
 
+-- ---- Restfenster (Codex 7.1): Freigabe erst, wenn der alte Lauf sicher beendet ist -------------------
+-- Zwischen der letzten Lease-Prüfung und dem Tipp bleibt ein winziges Fenster. Stirbt der Worker und pausiert
+-- der Kindprozess genau dort, könnte er nach Storno + Freigabe noch einmal tippen. Das Fold-Skript hält die
+-- geräteweite Fold-Sperre bis zu seinem Prozessende. Der Haupt-PC meldet vor jedem Abholen, dass die Sperre frei
+-- ist (academy_send_fold_frei). Ein "unklar"-Auftrag lässt sich erst freigeben, wenn NACH dem Schließen eine
+-- solche Meldung kam: dann lebt kein alter Lauf mehr, der noch etwas senden könnte.
+create table if not exists public.academy_send_worker (
+  id            int primary key default 1 check (id = 1),
+  fold_frei_at  timestamptz
+);
+alter table public.academy_send_worker enable row level security;
+revoke all on table public.academy_send_worker from public, anon, authenticated, service_role;
+drop policy if exists portal_pause_gate on public.academy_send_worker;
+create policy portal_pause_gate on public.academy_send_worker
+  as restrictive for all to authenticated
+  using ((select public.portal_access_ok())) with check ((select public.portal_access_ok()));
+
+-- p_geprueft_at: Zeitpunkt, zu dem der Haupt-PC die Sperre frei vorfand (er hält sie während der Meldung).
+-- Eine verspätet zugestellte alte Meldung (mehr als 30 s Abweichung) zählt nicht (Codex 7.1 R2 P1).
+drop function if exists public.academy_send_fold_frei();
+create or replace function public.academy_send_fold_frei(p_geprueft_at timestamptz)
+returns jsonb language plpgsql security definer set search_path = public as $$
+begin
+  if p_geprueft_at is null or abs(extract(epoch from (now() - p_geprueft_at))) > 30 then
+    return jsonb_build_object('ok', false, 'reason', 'stale');
+  end if;
+  insert into public.academy_send_worker (id, fold_frei_at) values (1, p_geprueft_at)
+  on conflict (id) do update set fold_frei_at = greatest(public.academy_send_worker.fold_frei_at, excluded.fold_frei_at);
+  return jsonb_build_object('ok', true);
+end $$;
+
+create or replace function public.academy_send_release(p_id bigint, p_bestaetigung text)
+returns jsonb language plpgsql security definer set search_path = public as $$
+declare v_uid uuid := auth.uid(); v_n int; v_seit timestamptz;
+begin
+  if v_uid is null or public.portal_is_allowed_admin() is not true then
+    return jsonb_build_object('ok', false, 'reason', 'forbidden');
+  end if;
+  if public.portal_access_ok() is not true then
+    return jsonb_build_object('ok', false, 'reason', 'paused');
+  end if;
+  if p_bestaetigung is distinct from 'NICHTS ANGEKOMMEN' then
+    return jsonb_build_object('ok', false, 'reason', 'not_confirmed');
+  end if;
+  select status_at into v_seit from public.academy_send_orders where id = p_id and status = 'unklar';
+  if not found then
+    return jsonb_build_object('ok', false, 'reason', 'not_unclear');
+  end if;
+  if not exists (select 1 from public.academy_send_worker where fold_frei_at > v_seit) then
+    return jsonb_build_object('ok', false, 'reason', 'fold_busy');
+  end if;
+  update public.academy_send_orders set status = 'fehler', status_at = now(), note = 'freigegeben: laut Prüfung am Fold nichts angekommen'
+   where id = p_id and status = 'unklar';
+  get diagnostics v_n = row_count;
+  if v_n = 1 then
+    insert into public.academy_send_log (order_id, event, actor, detail) values (p_id, 'freigegeben', 'admin:' || v_uid, 'nach Prüfung am Fold');
+  end if;
+  return jsonb_build_object('ok', v_n = 1);
+end $$;
+
 -- Rechte
+revoke all on function public.academy_send_fold_frei(timestamptz) from public, anon, authenticated;
+grant execute on function public.academy_send_fold_frei(timestamptz) to service_role;
+revoke all on function public.academy_send_release(bigint, text) from public, anon, service_role;
+grant execute on function public.academy_send_release(bigint, text) to authenticated;
 revoke all on function public.academy_send_admin_ok(uuid) from public, anon, authenticated;
 revoke all on function public.academy_send_request(uuid, jsonb, text) from public, anon, authenticated;
 revoke all on function public.academy_send_cancel(bigint) from public, anon, service_role;

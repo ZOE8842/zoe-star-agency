@@ -19,6 +19,8 @@ test('Plan: schon beauftragte (gleiche Person + Lektion) fallen raus, andere Lek
   assert.equal(p.zuViele, false)
   assert.equal(S.bestaetigungsText(2), 'SENDEN 2')
   assert.deepEqual(S.paketUebersicht(p.items).map((x) => [x.paket, x.anzahl]), [['DE R1', 1], ['DE T2', 1]])
+  // 00 7.1 P2: geänderter Benutzername bei gleicher ID ergibt einen anderen Planinhalt -> neue Bestätigung nötig
+  assert.notDeepEqual(S.planInhalt([V('DE:2', 'bea', 'R1')]), S.planInhalt([V('DE:2', 'bea_neu', 'R1')]))
   const viele = {items: Array.from({length: 31}, (_, i) => V('DE:' + (i + 10), 'h' + i, 'R1')), uebersprungen: [], text: ''}
   assert.equal(S.sendenPlan(viele, new Set()).zuViele, true)
 })
@@ -50,7 +52,7 @@ test('Worker-Endpunkt: eigener Schlüssel fail-closed, kann keine Aufträge anle
   assert.ok(auth.includes('process.env.AKADEMIE_VERSAND_BEARER, "AKADEMIE_VERSAND_BEARER"'))
   assert.equal(r.includes('academy_send_request'), false)
   assert.equal(r.includes('AKADEMIE_SYNC_BEARER'), false)
-  assert.deepEqual([...r.matchAll(/sb\.rpc\("([a-z_]+)"/g)].map((m) => m[1]), ['academy_send_claim', 'academy_send_heartbeat', 'academy_send_finish', 'academy_send_stop'])
+  assert.deepEqual([...r.matchAll(/sb\.rpc\("([a-z_]+)"/g)].map((m) => m[1]), ['academy_send_claim', 'academy_send_fold_frei', 'academy_send_heartbeat', 'academy_send_finish', 'academy_send_stop'])
   assert.ok(r.includes('token: z.string().uuid()'))
   assert.equal(/console\.(log|info|error)/.test(r), false)
   assert.ok(r.includes('.strict()'))

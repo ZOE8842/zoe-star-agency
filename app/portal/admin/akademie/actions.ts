@@ -103,5 +103,9 @@ export async function auftragFreigebenAction(id: number): Promise<{ ok: boolean;
   if (error) return { ok: false, message: "Freigabe nicht möglich." };
   const d = data as { ok?: boolean; reason?: string };
   revalidatePath("/portal/admin/akademie");
-  return d?.ok ? { ok: true } : { ok: false, message: d?.reason === "paused" ? "Portal ist pausiert." : "Auftrag ist nicht mehr unklar." };
+  const grund: Record<string, string> = {
+    paused: "Portal ist pausiert.",
+    fold_busy: "Noch nicht möglich: Der Haupt-PC hat seit dem Schließen noch nicht gemeldet, dass der alte Lauf beendet ist. In ein paar Minuten noch einmal versuchen.",
+  };
+  return d?.ok ? { ok: true } : { ok: false, message: grund[d?.reason ?? ""] ?? "Auftrag ist nicht mehr unklar." };
 }

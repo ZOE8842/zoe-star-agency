@@ -107,8 +107,18 @@ test('0083 P1-2: hängender Auftrag erst nach abgelaufener Lease als unklar schl
   assert.equal((await beat(pg, id, token)).ok, false)          // alter Lauf darf nichts mehr senden
   assert.equal((await finish(pg, id, token, 'gesendet')).ok, false) // und nichts mehr umschreiben
   // Freigabe nach Prüfung, neuer Auftrag bekommt ein NEUES Token; das alte bleibt wirkungslos
-  const rel = await als(pg, 'authenticated', ADMIN, `select public.academy_send_release($1, 'NICHTS ANGEKOMMEN') r`, [id])
-  assert.equal(rel.rows[0].r.ok, true)
+  const freigeben = () => als(pg, 'authenticated', ADMIN, `select public.academy_send_release($1, 'NICHTS ANGEKOMMEN') r`, [id]).then((x) => x.rows[0].r)
+  // Restfenster (Codex 7.1): ohne Meldung "Fold-Sperre frei" NACH dem Schließen keine Freigabe
+  assert.equal((await freigeben()).reason, 'fold_busy')
+  // verspätet zugestellte alte Meldung (Prüfzeit > 30 s her) zählt nicht (Codex 7.1 R2)
+  assert.equal((await svc(pg, `select public.academy_send_fold_frei(clock_timestamp() - interval '2 minutes') r`)).reason, 'stale')
+  assert.equal((await freigeben()).reason, 'fold_busy')
+  // Meldung VOR dem Schließen zählt nicht
+  await pg.query(`insert into public.academy_send_worker (id, fold_frei_at) values (1, now() - interval '1 hour')`)
+  assert.equal((await freigeben()).reason, 'fold_busy')
+  assert.equal((await svc(pg, `select public.academy_send_fold_frei(clock_timestamp()) r`)).ok, true)
+  await assert.rejects(als(pg, 'authenticated', ADMIN, `select public.academy_send_fold_frei(clock_timestamp())`))
+  assert.equal((await freigeben()).ok, true)
   assert.equal((await bestellen(pg, [ITEM('mila')])).created, 1)
   const neu = (await claim(pg)).order
   assert.notEqual(neu.token, token)
