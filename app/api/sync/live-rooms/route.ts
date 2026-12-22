@@ -189,6 +189,16 @@ const EPOCH_S_MIN = 1_577_836_800, EPOCH_S_MAX = 4_102_444_800;
 const isEpochS = (v: number) => v >= EPOCH_S_MIN && v <= EPOCH_S_MAX;
 const isEpochMs = (v: number) => v >= EPOCH_S_MIN * 1000 && v <= EPOCH_S_MAX * 1000;
 const epochToIso = (v: number) => new Date(isEpochS(v) ? v * 1000 : v).toISOString();
+// Befund 02: Zeitraum-Grenzen (period_start/period_end, z. B. Monatsende) liegen korrekt in der
+// Zukunft. Dafuer eine Zeit ohne Zukunftspruefung (nur ISO bzw. plausible Unix-Zeit).
+const isoAny = z
+  .string()
+  .max(40)
+  .refine((s) => /^\d{4}-\d{2}-\d{2}T/.test(s) && Number.isFinite(Date.parse(s)), "ISO time required");
+const periodTime = z
+  .union([isoAny, z.number().int().refine((v) => isEpochS(v) || isEpochMs(v), "epoch out of range").transform(epochToIso)])
+  .nullable()
+  .optional();
 const opTime = z
   .union([time, z.number().int().refine((v) => isEpochS(v) || isEpochMs(v), "epoch out of range").transform(epochToIso)])
   .refine((s) => Date.parse(s) <= Date.now() + MAX_FUTURE_MS, "time in the future")
@@ -216,16 +226,16 @@ const ExtraSchema = z
     abnormal: z.object({ relationship_expiring: num, irregular_decrease: num, audience_and_revenue: num }).optional(),
     notices: z.object({
       total: num, unread: num,
-      items: z.array(z.object({ id: idText, type: z.union([txt(80), z.number().int().transform(String)]), template_id: z.union([txt(80), z.number().int().transform(String)]), text: txt(1000), link_text: txt(200), created_at: opTime })).max(30).optional(),
+      items: z.array(z.object({ id: idText, type: z.union([txt(80), z.number().int().transform(String)]), template_id: z.union([txt(80), z.number().int().transform(String)]), text: txt(1000), link_text: txt(200), created_at: opTime })).max(30).nullable().optional(),
     }).optional(),
     announces: z.object({
       count: num,
-      items: z.array(z.object({ id: idText, category: z.union([txt(80), z.number().int().transform(String)]), text: txt(1000), created_at: opTime })).max(10).optional(),
+      items: z.array(z.object({ id: idText, category: z.union([txt(80), z.number().int().transform(String)]), text: txt(1000), created_at: opTime })).max(10).nullable().optional(),
     }).optional(),
     incentive: z.object({
-      period_start: opTime, period_end: opTime, update_time: opTime, ...IncentiveFields,
+      period_start: periodTime, period_end: periodTime, update_time: opTime, ...IncentiveFields,
       last_month: z.object(IncentiveFields).optional(),
-      stage: z.object({ current: num, list: z.array(z.object({ name: txt(100), target_usd: num })).max(5).optional() }).optional(),
+      stage: z.object({ current: num, list: z.array(z.object({ name: txt(100), target_usd: num })).max(5).nullable().optional() }).nullable().optional(),
     }).optional(),
   })
   
