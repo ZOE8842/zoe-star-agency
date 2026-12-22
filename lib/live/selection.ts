@@ -353,29 +353,29 @@ export interface CheckCandidate {
   neu?: boolean; // (b) neuer Feed-Kandidat: nach den Masterlisten-Raeumen
   // Hotfix 7.1.6: juengstes Ergebnis fuer DIESEN Creator in DIESEM Raum (null = keins)
   checkedAt?: number | null;
-  // Hotfix 7.1.6: unbeantworteter Auftrag wurde schon einmal wiederholt (Zaehlerfeld, falls vorhanden)
-  retried?: boolean;
   // Hotfix 7.1.6: Originalwert von check_requested_at fuer den atomaren Vergleich im Update
   requestedRaw?: string | null;
 }
 
-// Hotfix 7.1.6: ein unbeantworteter Auftrag gilt erst nach 15 Min. als verpasst (= PENDING_WINDOW_MS,
-// Pruefdienst alle 10 Min.); vorher kann er noch laufen und wird nie doppelt angefordert.
-export const REQUEST_STALE_MS = 15 * 60_000;
-export type Anforderung = "neu" | "zyklus" | "wiederholung";
+// Hotfix 7.1.6 (Pruefer-Runde 1): Ein Raum darf nur dann erneut angefordert werden, wenn
+//   * der alte Auftrag BEANTWORTET ist (Ergebnis fuer diesen Creator in diesem Raum nach dem Auftrag),
+//   * dieses Ergebnis abgelaufen ist (CHECK_TTL_MS) und der Raum danach erneut gesichtet wurde und
+//   * der alte Auftrag aelter als eine Stunde ist. Der Stunden- und der 10-Min.-Zaehler zaehlen
+//     Zeilen mit check_requested_at im Fenster; ein Ueberschreiben innerhalb der Stunde wuerde dort
+//     einen Versuch loeschen. So bleibt jeder Versuch im Budget, ohne Migration.
+// Unbeantwortete Auftraege werden NIE automatisch wiederholt: es gibt keinen Nachweis
+// "abgeholt/gescheitert" vs. "nie abgeholt" (Vorgabe: ohne Nachweis keine Wiederholung).
+// Eine echte, einmalige Wiederholung braucht ein Versuchs-/Quittungsfeld (Migration).
+export const ZYKLUS_ABSTAND_MS = 3600_000;
+export type Anforderung = "neu" | "zyklus";
 
 /** Hotfix 7.1.6: Darf fuer diesen Raum (wieder) ein Auftrag entstehen? null = nein. */
 export function anforderbar(c: CheckCandidate, now?: number): Anforderung | null {
   if (c.requestedAt === null) return "neu";
   if (typeof now !== "number" || !Number.isFinite(now) || !Number.isFinite(c.requestedAt) || c.requestedAt > now) return null;
   const checked = typeof c.checkedAt === "number" && Number.isFinite(c.checkedAt) ? c.checkedAt : null;
-  if (checked !== null && checked >= c.requestedAt) {
-    // beantwortet: neuer Zyklus erst nach Ablauf des Ergebnisses und mit Sichtung danach
-    return checked <= now && now - checked > CHECK_TTL_MS && c.at > checked ? "zyklus" : null;
-  }
-  // unbeantwortet: laeuft evtl. noch -> nichts; verpasst -> hoechstens einmal, nur mit neuer Sichtung
-  if (now - c.requestedAt <= REQUEST_STALE_MS || c.retried === true) return null;
-  return c.at > c.requestedAt ? "wiederholung" : null;
+  if (checked === null || checked < c.requestedAt || checked > now) return null; // unbeantwortet/unklar
+  return now - c.requestedAt > ZYKLUS_ABSTAND_MS && now - checked > CHECK_TTL_MS && c.at > checked ? "zyklus" : null;
 }
 
 export function planCheckRequests(
@@ -394,9 +394,9 @@ export function planCheckRequests(
   return pending
     // Hotfix 7.1.6: nicht mehr nur requestedAt === null, sondern anforderbar() (ohne opts.now wie bisher)
     .filter((c) => c.market === market && anforderbar(c, opts.now) !== null && typeof c.id === "string" && c.id && c.room)
-    // Masterliste zuerst, neue Feed-Kandidaten danach (gleiche Grenzen); Wiederholungen je Gruppe zuletzt
+    // Masterliste zuerst, neue Feed-Kandidaten danach (gleiche Grenzen); je Gruppe nie angeforderte vor Zyklen
     .sort((a, b) => Number(!!a.neu) - Number(!!b.neu) ||
-      Number(anforderbar(a, opts.now) === "wiederholung") - Number(anforderbar(b, opts.now) === "wiederholung") ||
+      Number(a.requestedAt !== null) - Number(b.requestedAt !== null) ||
       b.at - a.at || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
     .filter((c) => {
       // einmal je Raum und je Creator pro Aufruf
