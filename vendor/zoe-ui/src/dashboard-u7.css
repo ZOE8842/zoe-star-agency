@@ -75,3 +75,5 @@ dialog.u7-leads .search{display:flex;align-items:center;gap:8px;width:100%;min-h
 dialog.u7-leads .search input{flex:1;min-width:0;width:100%}
 /* Hotfix 7.1.5 (A8): roter Zaehler an der Kopf-Glocke */
 .u7-bell{position:relative}.u7-bellnum{position:absolute;top:2px;right:0;min-width:18px;height:18px;padding:0 5px;border-radius:999px;background:#d82749;color:#fff;font-size:11px;line-height:18px;text-align:center;font-weight:700}
+/* Hotfix 7.1.6: veraltete Tageswerte gedimmt und markiert */
+.u7-kpis.old{opacity:.6}.kind.k-old,.hero .kind.k-old{background:#d82749;color:#fff}

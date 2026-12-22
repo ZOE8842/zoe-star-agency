@@ -17,7 +17,7 @@
 import { createClient as createSrClient, type SupabaseClient } from "@supabase/supabase-js";
 import { writeAudit } from "@/lib/audit/log";
 import { buildEventsByRoom, loadLiveData, selectInput, toLiveEvents, isMissingRelation } from "@/lib/live/data";
-import { BOARD_ROOM_TTL_MS, CHECK_BLOCK, CHECK_TTL_MS, MARKETS, istNeu, planCheckRequests, select, signals, type CheckCandidate } from "@/lib/live/selection";
+import { BOARD_ROOM_TTL_MS, CHECK_BLOCK, CHECK_HOUR_CAP, CHECK_TTL_MS, MARKETS, istNeu, planCheckRequests, select, signals, type CheckCandidate } from "@/lib/live/selection";
 import { normalizeLiveHandle, sourceState } from "@/lib/live/view";
 
 import { collectStarts, type StartReply } from "@/lib/scout/start-sync";
@@ -121,6 +121,16 @@ async function teamHandles(sb: SupabaseClient, handles: string[], now: number): 
   return team;
 }
 
+/** Hotfix 7.1.6: freies Stundenbudget fuer eine Alarm-Pruefanforderung (gleicher Zaehler wie Auto-Auftraege). */
+async function alarmBudgetLeft(sb: SupabaseClient, market: string, now: number): Promise<boolean> {
+  const { count, error } = await sb
+    .from("live_rooms")
+    .select("room_id", { count: "exact", head: true })
+    .eq("market", market)
+    .gte("check_requested_at", new Date(now - 3600_000).toISOString());
+  return !error && typeof count === "number" && count < CHECK_HOUR_CAP;
+}
+
 async function computeAlerts(sb: SupabaseClient, now: number): Promise<{ armed: boolean; created: number; requested: number }> {
   const data = await loadLiveData(sb, now);
   if (!data.connected || data.armedAt === null) return { armed: data.armedAt !== null, created: 0, requested: 0 };
@@ -154,13 +164,19 @@ async function computeAlerts(sb: SupabaseClient, now: number): Promise<{ armed: 
         if (!error && ok === true) created++;
       } else if (sig.needsCheck) {
         const reqAt = s.row.check_requested_at ? Date.parse(s.row.check_requested_at) : null;
-        if (reqAt === null || now - reqAt > CHECK_TTL_MS) {
-          const { error } = await sb
+        // Hotfix 7.1.6 (Codex-P1): Alarm-Anforderung nur als ERSTauftrag (leerer Zeitstempel), im
+        // Stundenbudget und atomar. Erneuerungen laufen nur ueber den Planer (anforderbar, Budget);
+        // der Alarm ueberschreibt nie einen Auftrag (sonst fiele ein Versuch aus dem Zaehler).
+        if (reqAt === null) {
+          if (!(await alarmBudgetLeft(sb, s.market, now))) continue;
+          const { data: upd, error } = await sb
             .from("live_rooms")
             .update({ check_requested_at: new Date(now).toISOString() })
             .eq("market", s.market)
-            .eq("room_id", s.room);
-          if (!error) requested++;
+            .eq("room_id", s.room)
+            .is("check_requested_at", null)
+            .select("room_id");
+          if (!error && Array.isArray(upd) && upd.length === 1) requested++;
         }
       }
     }
@@ -332,12 +348,12 @@ export async function openChecks(sb: SupabaseClient, now: number): Promise<OpenC
   const ids = [...new Set(rows.map((r) => r.creator_id).filter((x): x is string => !!x))];
   const oldest = rows.reduce((m, r) => Math.min(m, Date.parse(r.check_requested_at)), now);
   // Codex-P2: kleine Stapel (kurze URL), abgeschnittene Antwort gilt als Lesefehler
-  const done: { market: string; creator_id: string; checked_at: string }[] = [];
+  const done: { market: string; creator_id: string; room_id: string | null; checked_at: string }[] = [];
   let readOk = true;
   for (let i = 0; i < ids.length && readOk; i += OPEN_CHECK_BATCH) {
     const { data: part, error } = await sb
       .from("live_eligibility_checks")
-      .select("market,creator_id,checked_at")
+      .select("market,creator_id,room_id,checked_at")
       .in("creator_id", ids.slice(i, i + OPEN_CHECK_BATCH))
       .gte("checked_at", new Date(oldest).toISOString())
       .limit(OPEN_CHECK_ROWS);
@@ -349,13 +365,17 @@ export async function openChecks(sb: SupabaseClient, now: number): Promise<OpenC
   }
   const last = new Map<string, number>();
   for (const d of done) {
-    const k = `${d.market}:${d.creator_id}`;
+    // Hotfix 7.1.6 (Befund ChatGPT): ein Ergebnis fuer Raum A erledigt keinen Auftrag fuer Raum B.
+    // Ergebnisse ohne Raum-ID sperren vorsichtshalber weiter (wie bisher).
+    const k = JSON.stringify([d.market, d.creator_id, d.room_id || null]);
     const t = Date.parse(d.checked_at);
     if (Number.isFinite(t) && t > (last.get(k) ?? -Infinity)) last.set(k, t);
   }
   return perMarket(rows.filter((r) => {
-    const t = r.creator_id ? last.get(`${r.market}:${r.creator_id}`) : undefined;
-    return t === undefined || t < Date.parse(r.check_requested_at);
+    if (!r.creator_id) return true;
+    const specific = last.get(JSON.stringify([r.market, r.creator_id, r.room_id]));
+    const unscoped = last.get(JSON.stringify([r.market, r.creator_id, null]));
+    return Math.max(specific ?? -Infinity, unscoped ?? -Infinity) < Date.parse(r.check_requested_at);
   }));
 }
 

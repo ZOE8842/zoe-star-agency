@@ -58,7 +58,8 @@ export async function zoeQuery(raw: unknown): Promise<QueryOutcome> {
   // Ergebnis verworfen und nichts ausgeliefert.
   const [allowed, out] = await Promise.all([
     hasLiveAccess(supabase),
-    zoeQueryData(supabase, parsed.data, Date.now(), user.id).catch(() => null),
+    // Hotfix 7.1.6 (C1): keine Masterliste in der App, auch nicht ueber einen direkten Aufruf
+    zoeQueryData(supabase, parsed.data.view === "master" ? { ...parsed.data, view: "live" } : parsed.data, Date.now(), user.id).catch(() => null),
   ]);
   if (!allowed) return { ok: false, message: NO_ACCESS };
   // ZOE 1.1: Betrachter aus der Sitzung (Besitz von Gruen, persoenliches Ausblenden)

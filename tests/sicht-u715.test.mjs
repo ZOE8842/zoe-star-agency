@@ -18,10 +18,10 @@ test('A8: Kopf-Glocke = Backstage-Benachrichtigungen, rot mit Anzahl, fuehrt zur
 
 test('A2: ein Kennzahlen-Block, eine Zeitangabe, keine doppelten Overview-Kacheln, "Letzte Stunde" nur mit Wert', () => {
   assert.match(ui, /const keep=m=>m&&!\(m\.key==='hour'&&m\.value==null\);/)
-  assert.match(ui, /<div class="srcline">Stand \$\{esc\(bhm\(kT\)\)\}\$\{older\} · Backstage/)
+  assert.match(ui, /Stand \$\{esc\(bhm\(kT\)\)\}\$\{older\}/)
   // Codex-P2: nur ersetzte Overview-Kacheln entfallen, uebrige behalten ihre eigene Zeit
   assert.match(ui, /const restKeys=OV_KEYS\.filter\(k=>!replaced\(k\)\)/)
-  assert.match(ui, /srcLine\(d,'Backstage Tageskarte '\+b\.market\+' \(übrige Kacheln\)'\)/)
+  assert.match(ui, /'Backstage Tageskarte '\+b\.market\+' \(übrige Kacheln\)'\)/)
 })
 
 test('Beschriftung: "LIVE heute" / "gültig LIVE heute" statt "Creator LIVE"', async () => {

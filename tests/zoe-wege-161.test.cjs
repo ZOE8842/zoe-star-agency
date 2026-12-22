@@ -56,8 +56,9 @@ for(const file of ['zoe.js','scout-1.1.js']){
 test('ZOE Navigation, Tages-/Monatswechsel, eigene LIVE und Layoutwechsel',async()=>{
  const {app,click,loads,resolve,nodes}=mount('zoe.js')
  await resolve()
+ // Hotfix 7.1.6 (C1): 'go-master' fuehrt ins LIVE-Scouting, keine Masterliste in der App
  for(const view of ['master','off','hidden','mine','today']){
-  click('go-'+view);await resolve(null);assert.equal(loads.at(-1).view,view)
+  click('go-'+view);await resolve(null);assert.equal(loads.at(-1).view,view==='master'?'live':view)
   assert.doesNotMatch(nodes['#body'].innerHTML,/nicht geladen/)
  }
  let before=loads.length;click('month');assert.match(nodes['#body'].innerHTML,/im Monat/);click('day');assert.equal(loads.length,before)
