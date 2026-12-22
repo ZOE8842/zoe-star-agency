@@ -137,14 +137,17 @@ test('R2: kein Ausblenden bei eigener Reservierung (Datenbank und Oberflaeche)',
   assert.match(ui, /bei eigener Reservierung kein Ausblenden, nur Zurück \*\/mine\?'':`<button data-a="off"/)
 })
 
-test('R2: Masterliste aktiver Bestand getrennt, ehrliche Historie und Videomeldung fuer fremde Creator', () => {
+test('R2 + 22.12.: Masterliste getrennt, ehrliche Historie, kein Scout-Video mehr (nur externer Link)', () => {
   const ui = readFileSync(new URL('../vendor/zoe-ui/src/ui.js', import.meta.url), 'utf8')
   assert.match(ui, /'Aktiver Bestand \(Haupt-PC\): '\+t\+st\+' · Hier nur der 6-h-Ausschnitt: '/)
   assert.match(ui, /Suche, Sortierung und Seiten gelten nur für diesen Ausschnitt/)
   assert.match(ui, /Nicht belegt: Für fremde Creator liegen im Portal keine früheren LIVE-Termine/)
-  assert.match(ui, /Kein Videobild im Portal: Für fremde LIVEs gibt es keine zugelassene Bildquelle/)
-  assert.match(ui, /if\(p\.live&&!p\.own&&!cleanVideo\)noVideo\(\$\('#preview'\)\);/)
-  assert.match(ui, /if\(detail&&!played\)noVideo\(host\);/)
+  // Vorgabe Nesip 22.12.: kein Videospieler und kein Platzhalter fuer fremde LIVEs
+  assert.doesNotMatch(ui, /openScoutStream|scoutPlayer\(|noVideo\(/)
+  assert.match(ui, /if\(p\.live&&p\.own\)cleanVideo=api\.attachPreview/)
+  assert.match(ui, /LIVE öffnen · extern/)
+  const ov = readFileSync(new URL('../components/zoe-ui/ZoeOverlay.tsx', import.meta.url), 'utf8')
+  assert.doesNotMatch(ov, /openScoutStream/)
   const srv = readFileSync(new URL('../lib/zoe-ui/server.ts', import.meta.url), 'utf8')
   assert.match(srv, /\.\.\.\(recruiting \? \{ masterActive: masterListOf\(data, req\.market\) \} : \{\}\)/)
 })
