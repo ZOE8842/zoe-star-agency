@@ -47,10 +47,21 @@ test('Suche und Sortierung', () => {
   assert.equal(T.filterRows(rows, '  ').length, 4)
 })
 
-test('Seite: Tabelle oben, kein Sendeknopf, feste Spalte und seitliches Scrollen nur in der Tabelle', () => {
+test('Seite: Tabelle oben, Senden nur über den Bestätigungsdialog, feste Spalte und seitliches Scrollen nur in der Tabelle', () => {
   const page = read('app/portal/admin/akademie/page.tsx'), comp = read('components/planung/AkademieTabelle.tsx'), css = read('components/planung/AkademieTabelle.module.css')
   assert.ok(page.indexOf('<AkademieTabelle') < page.indexOf('<Akademie snapshot'))
-  for (const bad of ['fetch(', '<button', 'onSubmit', 'formAction']) assert.equal(comp.includes(bad), false, bad)
+  for (const bad of ['fetch(', 'onSubmit', 'formAction', 'action=', 'sendBeacon', 'XMLHttpRequest']) assert.equal(comp.includes(bad), false, bad)
+  // Nesip 22.12. "Den Senden-Knopf einbauen": der Knopf öffnet nur den Dialog, die Serveraktion läuft erst
+  // nach Häkchen + "Jetzt senden"; ohne 0082 oder mit altem Gruppenstand bleibt er aus.
+  const senden = comp.match(/<button[^>]*>\s*Senden \(\{plan\.items\.length\}\)\s*<\/button>/)
+  assert.ok(senden, 'Senden-Knopf vorhanden')
+  assert.match(senden[0], /onClick=\{oeffnen\}/)
+  assert.match(senden[0], /disabled=\{!!sendenGrund \|\| laeuft\}/)
+  assert.equal((comp.match(/schulungSendenAction\(/g) ?? []).length, 1)
+  assert.match(comp, /const bestaetigen = \(\) => \{[\s\S]*schulungSendenAction\(keys, text, inhalt\)/)
+  assert.match(comp, /onClick=\{bestaetigen\} disabled=\{!geprueft \|\| laeuft/)
+  assert.ok(comp.includes('<dialog ref={dialog}'))
+  assert.ok(comp.includes('Sendeweg nicht verbunden (0082 nicht eingespielt).'))
   assert.match(css, /\.scroll \{ overflow-x: auto/)
   assert.match(css, /\.fix \{ position: sticky; left: 0/)
   assert.ok(comp.includes('r.gradQuelle'))
@@ -69,4 +80,23 @@ test('Codex P2: leerer Lehrplan -> zurückgestellt mit Hinweis, nie "alles erhal
   const [r] = T.buildTabRows([P('1', 'mila', {sent: ['T1']})], [], [], null)
   assert.deepEqual([r.zustand, r.done, r.next], ['unklar', null, null])
   assert.match(r.hinweis, /kein Lehrplan/)
+})
+
+test('Vorbereitung je Creator: nur auswählbare mit Sprache, Paket wie am Fold, Überspringen mit Grund, nichts gesendet', () => {
+  const rows = T.buildTabRows([
+    P('1', 'mila', {sent: ['T1'], lang: 'DE', format: 'Folien + Video'}),
+    P('2', 'bea', {sent: ['T1', 'R1', 'R2'], lang: 'DE'}),
+    P('3', 'cora', {sent: null, lang: 'DE'}),
+    P('4', 'tr_one', {sent: [], lang: 'TR', format: 'nur Folien'}),
+    P('5', 'ohne_sprache', {sent: ['T1']}),
+    P('6', 'inaktiv', {sent: ['T1'], lang: 'DE'}), // nicht im Fold-Plan (Codex 00 P2)
+  ], L, [], {today: [{id: '1', lessonId: 'R1', dueOn: '2026-12-22'}],
+    later: [{id: '4', lessonId: 'T1', dueOn: '2026-12-23'}, {id: '5', lessonId: 'R1', dueOn: '2026-12-23'}]})
+  assert.deepEqual(rows.map((r) => r.auswaehlbar), [true, false, false, true, true, false])
+  const v = T.vorbereiten(rows, new Set(rows.map((r) => r.key)))
+  assert.deepEqual(v.items.map((i) => [i.handle, i.lektion, i.paket, i.format]), [['mila', 'R1', 'DE R1', 'Folien + Video'], ['tr_one', 'T1', 'TR T1', 'nur Folien']])
+  assert.deepEqual(v.uebersprungen.map((u) => [u.handle, u.grund]), [['bea', 'hat alle Lektionen'], ['cora', 'Verlauf unklar oder kein Lehrplan'], ['ohne_sprache', 'Schulungssprache unbekannt'], ['inaktiv', 'nicht im Fold-Plan (inaktiv, ohne aktuelle Gruppe oder gesperrt)']])
+  assert.match(v.text, /^Schulung vorbereitet \(nicht gesendet\): 2 Creator/)
+  assert.match(v.text, /@mila · DE R1 · Folien \+ Video · fällig 22\.12\./)
+  assert.equal(T.vorbereiten(rows, new Set()).items.length, 0)
 })

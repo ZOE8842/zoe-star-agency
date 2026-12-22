@@ -16,6 +16,8 @@ export interface TabProfile {
   extra: boolean;
   sent: string[] | null;
   reason: string | null;
+  lang?: string | null;
+  format?: string | null;
 }
 export interface TabStatus { handle: string; market: Market; star: { text: string; why?: string }; livePro: { text: string; why?: string }; graduation: { text: string; why?: string; source: string }; months: { month: string }[] }
 export interface TabJob { id: string; lessonId: string; dueOn: string }
@@ -39,6 +41,9 @@ export interface TabRow {
   gradQuelle: string | null; // Herkunft der Zuordnung (z. B. "ohne Marktfeld, nur DE"), nur bei Treffer
   monate: string;
   hinweis: string;
+  lang: string | null;
+  format: string | null;
+  auswaehlbar: boolean; // nächste Lektion bekannt und Verlauf bestätigt
 }
 
 // Kompakte Zellen (Sichtprüfung 22.12.): Stand steht einmal in der Kopfzeile, nicht in jeder Zeile
@@ -109,6 +114,11 @@ export function buildTabRows(
       gradQuelle: s && (!s.graduation.why || s.months.length) ? kurzQuelle(s.graduation.source) : null,
       monate: s && s.months.length ? `${monat(s.months[0].month)} – ${monat(s.months[s.months.length - 1].month)}` : "–",
       hinweis: hinweise.join(" · "),
+      lang: p.lang ?? null,
+      format: p.format ?? null,
+      // Codex 00 P2: nur wer im Fold-Plan steht (heute oder später fällig). Der Plan kommt aus academyPreview und
+      // enthält nur aktive, nicht gesperrte Personen aus aktuellen Gruppen (bzw. bestätigte Ausnahmen).
+      auswaehlbar: !!next && !!sent && lessons.length > 0 && (zustand === "faellig" || zustand === "spaeter"),
     };
   });
 }
@@ -132,4 +142,45 @@ export function filterRows(rows: TabRow[], q: string): TabRow[] {
   const t = q.trim().toLowerCase().replace(/^@/, "");
   if (!t) return rows;
   return rows.filter((r) => [r.handle, r.gruppe, r.next ?? "", r.hinweis, r.market].some((x) => x.toLowerCase().includes(t)));
+}
+
+// ---- Vorbereitung je Creator (Nesip 22.12.: "alles freigeben, aber nichts senden") ----
+// Baut nur eine Liste. Es gibt hier keinen Versandweg; Senden bleibt gesperrt bis Nesips "senden".
+export interface Vorbereitet {
+  key: string;
+  handle: string;
+  market: Market;
+  lektion: string;
+  titel: string;
+  sprache: string;
+  format: string;
+  paket: string; // Album-Name wie am Fold: "<Sprache> <Lektion>"
+  zustand: Zustand;
+  faelligAm: string | null;
+}
+export interface Vorbereitung { items: Vorbereitet[]; uebersprungen: { handle: string; grund: string }[]; text: string }
+
+export function vorbereiten(rows: TabRow[], keys: ReadonlySet<string>): Vorbereitung {
+  const items: Vorbereitet[] = [], uebersprungen: { handle: string; grund: string }[] = [];
+  for (const r of rows) {
+    if (!keys.has(r.key)) continue;
+    if (!r.auswaehlbar || !r.next) {
+      uebersprungen.push({ handle: r.handle, grund: r.zustand === "fertig" ? "hat alle Lektionen"
+        : r.zustand === "offen" ? "nicht im Fold-Plan (inaktiv, ohne aktuelle Gruppe oder gesperrt)" : "Verlauf unklar oder kein Lehrplan" });
+      continue;
+    }
+    if (!r.lang) {
+      uebersprungen.push({ handle: r.handle, grund: "Schulungssprache unbekannt" });
+      continue;
+    }
+    items.push({
+      key: r.key, handle: r.handle, market: r.market, lektion: r.next, titel: r.nextTitle ?? r.next,
+      sprache: r.lang, format: r.format ?? "–", paket: `${r.lang} ${r.next}`, zustand: r.zustand, faelligAm: r.faelligAm,
+    });
+  }
+  items.sort((a, b) => a.lektion.localeCompare(b.lektion) || a.handle.localeCompare(b.handle, "de"));
+  const zeilen = items.map((i) => `@${i.handle} · ${i.paket} · ${i.format}${i.faelligAm ? ` · fällig ${i.faelligAm.slice(8, 10)}.${i.faelligAm.slice(5, 7)}.` : ""}`);
+  const text = [`Schulung vorbereitet (nicht gesendet): ${items.length} Creator`, ...zeilen,
+    ...(uebersprungen.length ? ["", "Nicht vorbereitet:", ...uebersprungen.map((u) => `@${u.handle} · ${u.grund}`)] : [])].join("\n");
+  return { items, uebersprungen, text };
 }
