@@ -28,7 +28,6 @@ const LINKS: ZoeLink[] = [
   { href: "/portal/admin/finanzen", label: "Finanzen", sub: "Agentur und Backstage DE / FR", icon: "ChartNoAxesCombined" },
   { href: "/portal/admin/events", label: "Events", sub: "Veranstaltungen verwalten", icon: "CalendarDays" },
   { href: "/portal/admin/ranking", label: "LIVE-Analyse", sub: "Ranglisten", icon: "Trophy" },
-  { href: "/portal/rankings", label: "Ranglisten", sub: "Tages- und Monatsvergleich", icon: "Trophy" },
   { href: "/portal/admin/umsatz", label: "Umsatz", sub: "Creator und Ziele", icon: "ChartNoAxesCombined" },
   { href: "/portal/admin/akademie", label: "Akademie", sub: "Schulungen und Vorschau", icon: "Bookmark" },
   { href: ZOE_CLASSIC_ADMIN, label: "Klassischer Admin", sub: "Bisherige Übersicht", icon: "ChevronLeft" },

@@ -18,6 +18,6 @@ test('Monatswechsel Sommer: 30.06. 22:30 UTC ist in Berlin schon Juli', () => {
 })
 test('Keine Seite rechnet den aktuellen Monat mehr in Serverzeit', () => {
   for (const f of ['app/portal/admin/page.tsx', 'app/portal/admin/ranking/page.tsx', 'app/portal/admin/umsatz/creator/[handle]/page.tsx',
-    'app/portal/admin/umsatz/page.tsx', 'app/portal/rankings/page.tsx', 'app/share/monatsranking/page.tsx'])
+    'app/portal/admin/umsatz/page.tsx']) // Update 4: /portal/rankings und /share/*ranking entfernt
     assert.equal(read(f).includes('String(d.getMonth() + 1).padStart(2, "0")}-01'), false, f)
 })
