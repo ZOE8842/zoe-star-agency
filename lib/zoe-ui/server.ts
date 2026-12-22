@@ -42,6 +42,7 @@ import {
   type CandRoom,
   type ZoeMarket,
   type ZoeMasterProfile,
+  type ZoeBeobachtet,
   type ZoeRequest,
   type ZoeResponse,
   type ZoeSummary,
@@ -550,6 +551,34 @@ async function monthlyFor(sb: SupabaseClient, items: { own: boolean; market: Zoe
   return out;
 }
 
+// Update 7: eigene Beobachtung je geprueft freiem Kandidaten aus live_rooms (Feed/Raumverbindung).
+// Nur Zaehlen und Mitteln vorhandener Messungen, nichts geschaetzt. Fehler = keine Werte.
+async function loadBeobachtet(sb: SupabaseClient, market: ZoeMarket, ids: string[]): Promise<Map<string, ZoeBeobachtet>> {
+  const out = new Map<string, ZoeBeobachtet>();
+  const liste = [...new Set(ids.filter((x) => typeof x === "string" && x))].slice(0, 200);
+  if (!liste.length) return out;
+  const beginn = await sb.from("live_rooms").select("first_seen_at").in("source", ["scout_feed", "room_ws"])
+    .order("first_seen_at", { ascending: true }).limit(1);
+  const seit = !beginn.error && Array.isArray(beginn.data) && beginn.data[0] ? Date.parse(String((beginn.data[0] as { first_seen_at: unknown }).first_seen_at)) : NaN;
+  if (!Number.isFinite(seit)) return out;
+  const { data, error } = await sb.from("live_rooms").select("creator_id,room_id,viewers_now")
+    .eq("market", market).in("source", ["scout_feed", "room_ws"]).in("creator_id", liste).limit(5000);
+  if (error || !Array.isArray(data)) return out;
+  const je = new Map<string, Map<string, number | null>>();
+  for (const r of data as { creator_id: string | null; room_id: string; viewers_now: number | null }[]) {
+    if (!r.creator_id || !r.room_id) continue;
+    const m = je.get(r.creator_id) ?? new Map<string, number | null>();
+    const v = typeof r.viewers_now === "number" && Number.isFinite(r.viewers_now) && r.viewers_now >= 0 ? r.viewers_now : null;
+    if (!m.has(r.room_id) || (v !== null && (m.get(r.room_id) ?? -1) < v)) m.set(r.room_id, v);
+    je.set(r.creator_id, m);
+  }
+  for (const [id, raeume] of je) {
+    const werte = [...raeume.values()].filter((v): v is number => v !== null);
+    out.set(id, { lives: raeume.size, avgZuschauer: werte.length ? Math.round(werte.reduce((a, b) => a + b, 0) / werte.length) : null, seit });
+  }
+  return out;
+}
+
 // 0078: belegte Profildaten der gesichteten fremden Kandidaten (Admin-Lesen ueber RLS).
 // Fehlt die Tabelle oder ist sie nicht lesbar, gibt es keine Profile (Anzeige "Nicht belegt").
 async function loadScoutProfiles(
@@ -740,6 +769,7 @@ export async function zoeQueryData(
     checkTTL: CHECK_TTL_MS,
   };
   if (recruiting) candInput.profiles = await loadScoutProfiles(sb, req.market, candInput.rooms);
+  if (recruiting) candInput.beobachtet = await loadBeobachtet(sb, req.market, [...freeIds[req.market]]);
   const all = buildCandidates(candInput);
 
   const page = queryProfiles(all, req);

@@ -25,3 +25,15 @@ test('Lesen toleriert fehlende Tabelle, Schreiben toleriert fehlende Migration',
   assert.match(route, /profiles: z\.array\(ProfileSchema\)\.max\(500\)\.default\(\[\]\)/)
   assert.match(route, /creator_type: z\.enum\(\["Regular", "Premium"\]\)\.nullable\(\)\.optional\(\)/)
 })
+
+test('Update 7: eigene Beobachtung als Stichprobe, Diamanten 30 Tage nicht belegt, Follower nur Masterliste', () => {
+  const ui = read('vendor/zoe-ui/src/ui.js')
+  assert.match(ui, /' LIVEs · Ø '\+\(b\.avgZuschauer==null\?'–':fmt\(b\.avgZuschauer\)\)\+' Zuschauer \(Stichprobe\)'/)
+  assert.match(ui, /\['Diamanten 30 Tage','nicht belegt'\]/)
+  assert.match(ui, /\['Follower \(Masterliste\)',p\.masterProfile\?fmt\(p\.masterProfile\.follower\):'nicht belegt'\]/)
+  const srv = read('lib/zoe-ui/server.ts')
+  assert.match(srv, /async function loadBeobachtet\(/)
+  assert.match(srv, /if \(recruiting\) candInput\.beobachtet = await loadBeobachtet\(sb, req\.market, \[\.\.\.freeIds\[req\.market\]\]\);/)
+  assert.match(srv, /if \(error \|\| !Array\.isArray\(data\)\) return out;/)
+  assert.doesNotMatch(srv, /eulerstream/i)
+})
