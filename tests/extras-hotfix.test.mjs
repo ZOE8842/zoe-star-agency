@@ -6,7 +6,8 @@ import {readFileSync} from 'node:fs'
 const r = readFileSync(new URL('../app/api/sync/live-rooms/route.ts', import.meta.url), 'utf8')
 test('Extras: tolerante Typen und Fehlermeldung ohne Inhalte', () => {
   assert.match(r, /const idText = z\.union\(\[z\.string\(\)\.max\(80\), z\.number\(\)\.int\(\)\]\)\.transform/)
-  assert.match(r, /const epochToIso = \(v: number\) => new Date\(v < 1e12 \? v \* 1000 : v\)\.toISOString\(\)/)
+  assert.match(r, /const epochToIso = \(v: number\) => new Date\(isEpochS\(v\) \? v \* 1000 : v\)\.toISOString\(\)/)
+  assert.match(r, /isEpochS\(v\) \|\| isEpochMs\(v\)/)
   assert.ok(r.includes(String.raw`z.string().regex(/^-?\d{1,15}(\.\d{1,6})?$/).transform(Number).pipe(z.number().finite())`))
   assert.match(r, /"epoch out of range"/)
   assert.match(r, /market: m === "DE" \|\| m === "FR" \? m : null/)

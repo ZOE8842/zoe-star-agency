@@ -183,11 +183,14 @@ const num = z
   .optional();
 const txt = (max: number) => z.string().max(max).nullable().optional();
 const idText = z.union([z.string().max(80), z.number().int()]).transform((v) => String(v));
-const epochToIso = (v: number) => new Date(v < 1e12 ? v * 1000 : v).toISOString();
-// Codex-P2: nur plausible Unix-Zeiten (2000 bis 2100), sonst wirft toISOString
-const EPOCH_MIN = 946_684_800, EPOCH_MAX_MS = 4_102_444_800_000;
+// Codex-P2: Sekunden und Millisekunden ueber getrennte, ueberschneidungsfreie Bereiche erkennen
+// (2020 bis 2100): Sekunden 1,577e9..4,1e9, Millisekunden 1,577e12..4,1e12. Alles andere ist ungueltig.
+const EPOCH_S_MIN = 1_577_836_800, EPOCH_S_MAX = 4_102_444_800;
+const isEpochS = (v: number) => v >= EPOCH_S_MIN && v <= EPOCH_S_MAX;
+const isEpochMs = (v: number) => v >= EPOCH_S_MIN * 1000 && v <= EPOCH_S_MAX * 1000;
+const epochToIso = (v: number) => new Date(isEpochS(v) ? v * 1000 : v).toISOString();
 const opTime = z
-  .union([time, z.number().int().refine((v) => (v < 1e12 ? v >= EPOCH_MIN && v * 1000 <= EPOCH_MAX_MS : v <= EPOCH_MAX_MS), "epoch out of range").transform(epochToIso)])
+  .union([time, z.number().int().refine((v) => isEpochS(v) || isEpochMs(v), "epoch out of range").transform(epochToIso)])
   .refine((s) => Date.parse(s) <= Date.now() + MAX_FUTURE_MS, "time in the future")
   .nullable()
   .optional();
