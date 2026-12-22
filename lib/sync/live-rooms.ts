@@ -185,6 +185,10 @@ export const PENDING_WINDOW_MS = 15 * 60_000;
 // Abfrage der Ergebnisse in Stapeln (URL-Laenge) mit Obergrenze je Stapel
 export const OPEN_CHECK_BATCH = 25;
 export const OPEN_CHECK_ROWS = 1000;
+// Hotfix 7.1.3: pending_checks je Markt hoechstens 50 (vorher 50 gesamt); Abruf bis 200 Zeilen
+// (DE hoechstens ca. 60 je 15 Min., FR deutlich weniger)
+export const OPEN_CHECK_PER_MARKET = 50;
+export const OPEN_CHECK_FETCH = 200;
 // ZOE 1.6 (PRIORITAET_START 2): Pruefauftraege fuer Masterlisten-Profile, die frisch
 // LIVE sind, aber keine frische Pruefung haben. Einmal je Raum (nur solange
 // check_requested_at leer ist, atomar per Filter im UPDATE), nur DE, Durchsatz des
@@ -273,7 +277,7 @@ export async function openChecks(sb: SupabaseClient, now: number): Promise<OpenC
     .gte("check_requested_at", new Date(now - PENDING_WINDOW_MS).toISOString())
     .in("status", ["live", "unknown", "error"])
     .order("check_requested_at", { ascending: false })
-    .limit(100);
+    .limit(OPEN_CHECK_FETCH);
   const rows = (data ?? []) as OpenCheck[];
   if (!rows.length) return [];
   const ids = [...new Set(rows.map((r) => r.creator_id).filter((x): x is string => !!x))];
@@ -292,7 +296,7 @@ export async function openChecks(sb: SupabaseClient, now: number): Promise<OpenC
     else done.push(...(part as typeof done));
   }
   if (!readOk) {
-    return rows.filter((r) => now - Date.parse(r.check_requested_at) <= CHECK_TTL_MS).slice(0, 50);
+    return perMarket(rows.filter((r) => now - Date.parse(r.check_requested_at) <= CHECK_TTL_MS));
   }
   const last = new Map<string, number>();
   for (const d of done) {
@@ -300,12 +304,22 @@ export async function openChecks(sb: SupabaseClient, now: number): Promise<OpenC
     const t = Date.parse(d.checked_at);
     if (Number.isFinite(t) && t > (last.get(k) ?? -Infinity)) last.set(k, t);
   }
-  return rows
-    .filter((r) => {
-      const t = r.creator_id ? last.get(`${r.market}:${r.creator_id}`) : undefined;
-      return t === undefined || t < Date.parse(r.check_requested_at);
-    })
-    .slice(0, 50);
+  return perMarket(rows.filter((r) => {
+    const t = r.creator_id ? last.get(`${r.market}:${r.creator_id}`) : undefined;
+    return t === undefined || t < Date.parse(r.check_requested_at);
+  }));
+}
+
+/** Hotfix 7.1.3 (Befund 03+21): je Markt hoechstens OPEN_CHECK_PER_MARKET, neueste zuerst,
+ *  damit FR-Auftraege bei vielen DE-Auftraegen nicht herausfallen. */
+export function perMarket<T extends { market: string }>(rows: T[]): T[] {
+  const n = new Map<string, number>();
+  return rows.filter((r) => {
+    const c = n.get(r.market) ?? 0;
+    if (c >= OPEN_CHECK_PER_MARKET) return false;
+    n.set(r.market, c + 1);
+    return true;
+  });
 }
 
 export async function syncLiveRooms(payload: LivePayload): Promise<LiveSyncResult> {

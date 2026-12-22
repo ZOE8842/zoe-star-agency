@@ -52,9 +52,20 @@ test('ohne lesbare Ergebnisse: altes 5-Min.-Fenster (keine Doppelpruefung)', asy
   assert.deepEqual(out.map((r) => r.room_id), ['r1'])
 })
 
-test('hoechstens 50 Auftraege in der Antwort', async () => {
+test('hoechstens 50 Auftraege je Markt in der Antwort', async () => {
   const sb = fakeSb({rooms: Array.from({length: 80}, (_, i) => room(i, 1)), checks: []})
   assert.equal((await M.openChecks(sb, NOW)).length, 50)
+})
+
+test('Hotfix 7.1.3: FR-Auftrag faellt bei vielen DE-Auftraegen nicht heraus (auch im Fallback)', async () => {
+  const rooms = [...Array.from({length: 60}, (_, i) => room(i, 1)), room(900, 4, 'FR')]
+  const out = await M.openChecks(fakeSb({rooms, checks: []}), NOW)
+  assert.equal(out.filter((r) => r.market === 'DE').length, 50)
+  assert.deepEqual(out.filter((r) => r.market === 'FR').map((r) => r.room_id), ['r900'])
+  const fb = await M.openChecks(fakeSb({rooms, checks: null, checksError: {message: 'x'}}), NOW)
+  assert.equal(fb.filter((r) => r.market === 'FR').length, 1)
+  assert.match(src, /export const OPEN_CHECK_PER_MARKET = 50;/)
+  assert.match(src, /\.limit\(OPEN_CHECK_FETCH\)/)
 })
 
 test('Sync: Block-Abstand 10 Min. gilt fuer DE und FR', () => {
