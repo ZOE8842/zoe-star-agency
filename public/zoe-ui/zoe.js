@@ -384,7 +384,11 @@ function mount(el,api,opts={}){
    if(p.invitation==='premium')return 'Premium';if(p.invitation==='regular')return 'Regulär';
    const t=p.masterProfile?.creatorType;return t==='Premium'?'Premium*':t==='Regular'?'Regulär*':'Typ ?';
  }
- function liveSeit(p){return Number.isFinite(p.minutes)?'seit '+time(p.minutes):'gerade live'}
+ function liveSeit(p){
+   // FR-Suche: nur das Alter der Sichtung zeigen, nicht 'gerade live'
+   if(p.frSuche&&Number.isFinite(p.seenAt))return 'gesichtet vor '+Math.max(0,Math.round((Date.now()-p.seenAt)/60000))+' min';
+   return Number.isFinite(p.minutes)?'seit '+time(p.minutes):'gerade live';
+ }
  function scoutRow(p){
    const f=typeof zoeFlags==='object'&&zoeFlags[p.market]?zoeFlags[p.market].svg:esc(p.market);
    return `<button class="scout-row" role="listitem" data-a="profile" data-id="${esc(p.id)}" aria-label="Details @${esc(p.handle)}">`+
