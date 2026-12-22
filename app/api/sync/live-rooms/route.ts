@@ -177,14 +177,17 @@ const DayValueSchema = z
 // Unix-Zeit. Beides wird hier verlustfrei in Text bzw. ISO umgewandelt, statt den ganzen Block zu verwerfen.
 // Zahl oder reine Zahl als Text ("424", "-3.5"); alles andere bleibt ungueltig (nie 0 als Ersatz)
 const num = z
-  .union([z.number().finite(), z.string().regex(/^-?\d+(\.\d+)?$/).transform(Number)])
+  // Codex-P2: hoechstens 15 Ziffern vor und 6 nach dem Komma, Ergebnis muss endlich sein
+  .union([z.number().finite(), z.string().regex(/^-?\d{1,15}(\.\d{1,6})?$/).transform(Number).pipe(z.number().finite())])
   .nullable()
   .optional();
 const txt = (max: number) => z.string().max(max).nullable().optional();
 const idText = z.union([z.string().max(80), z.number().int()]).transform((v) => String(v));
 const epochToIso = (v: number) => new Date(v < 1e12 ? v * 1000 : v).toISOString();
+// Codex-P2: nur plausible Unix-Zeiten (2000 bis 2100), sonst wirft toISOString
+const EPOCH_MIN = 946_684_800, EPOCH_MAX_MS = 4_102_444_800_000;
 const opTime = z
-  .union([time, z.number().int().positive().transform(epochToIso)])
+  .union([time, z.number().int().refine((v) => (v < 1e12 ? v >= EPOCH_MIN && v * 1000 <= EPOCH_MAX_MS : v <= EPOCH_MAX_MS), "epoch out of range").transform(epochToIso)])
   .refine((s) => Date.parse(s) <= Date.now() + MAX_FUTURE_MS, "time in the future")
   .nullable()
   .optional();
@@ -297,9 +300,15 @@ export async function POST(request: NextRequest) {
     const extras = parsed.data.backstage_extra.flatMap((x) => {
       const r = ExtraSchema.safeParse(x);
       if (!r.success) {
+        // Codex-P2: Markt nur als DE/FR, frei gelieferte Schluessel im Pfad maskiert (nur feste Feldnamen und Indizes)
+        const m = (x as { market?: unknown } | null)?.market;
+        const KNOWN = /^(market|scraped_at|review|items|item_key|label|count|applicants|handle|applied_at|metrics|abnormal|relationship_expiring|irregular_decrease|audience_and_revenue|notices|total|unread|id|type|template_id|text|link_text|created_at|announces|category|incentive|period_start|period_end|update_time|total_diamonds|bonus_usd|forecast_bonus_usd|valid_live_rate|live_anchor_1d|rookie_graduations|last_month|stage|current|list|name|target_usd)$/;
         extraRejected.push({
-          market: (x as { market?: unknown } | null)?.market ?? null,
-          issues: r.error.issues.slice(0, 10).map((i) => ({ path: i.path.join("."), code: i.code })),
+          market: m === "DE" || m === "FR" ? m : null,
+          issues: r.error.issues.slice(0, 10).map((i) => ({
+            path: i.path.map((seg) => (typeof seg === "number" || KNOWN.test(String(seg)) ? String(seg) : "*")).join("."),
+            code: i.code,
+          })),
         });
       }
       return r.success ? [r.data] : [];

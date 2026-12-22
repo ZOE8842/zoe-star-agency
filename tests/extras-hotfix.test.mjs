@@ -7,7 +7,9 @@ const r = readFileSync(new URL('../app/api/sync/live-rooms/route.ts', import.met
 test('Extras: tolerante Typen und Fehlermeldung ohne Inhalte', () => {
   assert.match(r, /const idText = z\.union\(\[z\.string\(\)\.max\(80\), z\.number\(\)\.int\(\)\]\)\.transform/)
   assert.match(r, /const epochToIso = \(v: number\) => new Date\(v < 1e12 \? v \* 1000 : v\)\.toISOString\(\)/)
-  assert.ok(r.includes(String.raw`z.string().regex(/^-?\d+(\.\d+)?$/).transform(Number)`))
+  assert.ok(r.includes(String.raw`z.string().regex(/^-?\d{1,15}(\.\d{1,6})?$/).transform(Number).pipe(z.number().finite())`))
+  assert.match(r, /"epoch out of range"/)
+  assert.match(r, /market: m === "DE" \|\| m === "FR" \? m : null/)
   assert.match(r, /extra_rejected: extraRejected/)
-  assert.match(r, /issues: r\.error\.issues\.slice\(0, 10\)\.map\(\(i\) => \(\{ path: i\.path\.join\("\."\), code: i\.code \}\)\)/)
+  assert.match(r, /KNOWN\.test\(String\(seg\)\) \? String\(seg\) : "\*"/)
 })
