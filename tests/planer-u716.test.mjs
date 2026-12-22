@@ -142,7 +142,8 @@ for (const m of ['DE', 'FR']) {
 
 test('Sync: Update atomar gegen den alten Zeitstempel, kein pauschales Zuruecksetzen', () => {
   const src = readFileSync(new URL('../lib/sync/live-rooms.ts', import.meta.url), 'utf8')
-  assert.match(src, /const versucheStunde = count \+ verdeckteVersuche\(data, market, now\);/)
+  // 7.1.8: Zaehler ohne Protokoll (Rueckfall) bleibt count + verdeckteVersuche
+  assert.match(src, /const versucheStunde0 = count \+ verdeckteVersuche\(data, market, now\);/)
   assert.match(src, /planCheckRequests\(pending, versucheStunde, \{ market, block: blockLeft, now \}\)/)
   assert.match(src, /c\.requestedRaw \? base\.eq\("check_requested_at", c\.requestedRaw\) : base\.is\("check_requested_at", null\)/)
   assert.match(src, /if \(c\.requestedAt !== null && !c\.requestedRaw\) continue;/)
@@ -150,3 +151,24 @@ test('Sync: Update atomar gegen den alten Zeitstempel, kein pauschales Zurueckse
   assert.doesNotMatch(src, /check_requested_at:\s*null/)
 })
 
+
+// Hotfix 7.1.8 (0085): mit Versuchsprotokoll unbeantwortet schon nach 15 Min. (einmal, Datenbank prueft)
+for (const m of ['DE', 'FR']) {
+  test(`${m}: mit Protokoll unbeantwortet nach 15 Min. je neuer Sichtung, ohne Protokoll erst nach 60`, () => {
+    const c = k(m, 'a', {reqMin: 16})
+    assert.equal(S.anforderbar(c, now), null)
+    assert.equal(S.anforderbar(c, now, S.UNBEANTWORTET_MIT_PROTOKOLL_MS), 'unbeantwortet')
+    assert.deepEqual(S.planCheckRequests([c], 0, {market: m, now, unbeantwortetNach: S.UNBEANTWORTET_MIT_PROTOKOLL_MS}).map((x) => x.id), ['a'])
+    assert.equal(S.anforderbar(k(m, 'a', {reqMin: 14}), now, S.UNBEANTWORTET_MIT_PROTOKOLL_MS), null)
+  })
+}
+
+test('Sync 7.1.8: Protokoll-Weg ueber live_check_attempt, Rueckfall ohne 0085', () => {
+  const src = readFileSync(new URL('../lib/sync/live-rooms.ts', import.meta.url), 'utf8')
+  assert.match(src, /const proto = await attemptCounts\(sb, market, now\);/)
+  assert.match(src, /const hour = Math\.max\(proto\.hour, versucheStunde0\);/)
+  assert.match(src, /sb\.rpc\("live_check_attempt", \{/)
+  assert.match(src, /p_hour_cap: CHECK_HOUR_CAP, p_block: CHECK_BLOCK,/)
+  assert.match(src, /if \(error\) break;/)
+  assert.match(src, /if \(h\.error \|\| b\.error \|\| typeof h\.count !== "number" \|\| typeof b\.count !== "number"\) return null;/)
+})

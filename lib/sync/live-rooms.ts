@@ -17,7 +17,7 @@
 import { createClient as createSrClient, type SupabaseClient } from "@supabase/supabase-js";
 import { writeAudit } from "@/lib/audit/log";
 import { buildEventsByRoom, loadLiveData, selectInput, toLiveEvents, isMissingRelation } from "@/lib/live/data";
-import { BOARD_ROOM_TTL_MS, CHECK_BLOCK, CHECK_HOUR_CAP, CHECK_TTL_MS, MARKETS, istNeu, planCheckRequests, select, signals, type CheckCandidate } from "@/lib/live/selection";
+import { BOARD_ROOM_TTL_MS, CHECK_BLOCK, CHECK_HOUR_CAP, CHECK_TTL_MS, MARKETS, UNBEANTWORTET_MIT_PROTOKOLL_MS, anforderbar, istNeu, planCheckRequests, select, signals, type CheckCandidate } from "@/lib/live/selection";
 import { normalizeLiveHandle, sourceState } from "@/lib/live/view";
 
 import { collectStarts, type StartReply } from "@/lib/scout/start-sync";
@@ -284,7 +284,30 @@ async function autoRequestChecksMarket(
   // verdeckten Versuche werden aufgeschlagen, damit alle Versuche im Stundenbudget bleiben
   // Hotfix 7.1.7: unbeantwortete Erneuerungen erst nach 60 Min. -> der alte Auftrag liegt ausserhalb
   // der Stunde, es wird kein Versuch verdeckt (Budget exakt)
-  const versucheStunde = count + verdeckteVersuche(data, market, now);
+  const versucheStunde0 = count + verdeckteVersuche(data, market, now);
+  // Hotfix 7.1.8 (0085): mit Versuchsprotokoll exakter Zaehler und Schreiben ueber live_check_attempt
+  // (Budget, Block, Einmaligkeit und atomares Setzen in der Datenbank). Fehlt 0085: Weg wie 7.1.7.
+  const proto = await attemptCounts(sb, market, now);
+  if (proto) {
+    // Uebergang: in der ersten Stunde nach dem Einspielen fehlen alte Versuche im Protokoll -> Maximum
+    const hour = Math.max(proto.hour, versucheStunde0);
+    const block = Math.max(0, Math.min(blockLeft, CHECK_BLOCK - proto.block));
+    if (!block) return 0;
+    let ok = 0;
+    for (const c of planCheckRequests(pending, hour, { market, block, now, unbeantwortetNach: UNBEANTWORTET_MIT_PROTOKOLL_MS })) {
+      const kind = anforderbar(c, now, UNBEANTWORTET_MIT_PROTOKOLL_MS);
+      if (!kind || (c.requestedAt !== null && !c.requestedRaw)) continue;
+      const { data: res, error } = await sb.rpc("live_check_attempt", {
+        p_market: market, p_room_id: c.room, p_creator_id: c.id, p_old: c.requestedRaw, p_kind: kind,
+        p_hour_cap: CHECK_HOUR_CAP, p_block: CHECK_BLOCK,
+      });
+      if (error) break; // ohne sichere Antwort keine weiteren Auftraege
+      if (res === "ok") ok++;
+      else if (res === "budget" || res === "block") break;
+    }
+    return ok;
+  }
+  const versucheStunde = versucheStunde0;
   let requested = 0;
   for (const c of planCheckRequests(pending, versucheStunde, { market, block: blockLeft, now })) {
     // Hotfix 7.1.6: atomar gegen den gelesenen Zeitstempel (leer bzw. exakt der alte Wert);
@@ -301,6 +324,18 @@ async function autoRequestChecksMarket(
     if (!error && Array.isArray(upd) && upd.length === 1) requested++;
   }
   return requested;
+}
+
+/** Hotfix 7.1.8: Versuche der letzten Stunde / 10 Min. aus dem Protokoll (0085); null = Protokoll fehlt/unlesbar. */
+async function attemptCounts(sb: SupabaseClient, market: string, now: number): Promise<{ hour: number; block: number } | null> {
+  const q = (ms: number) => sb
+    .from("live_check_attempts")
+    .select("id", { count: "exact", head: true })
+    .eq("market", market)
+    .gt("attempted_at", new Date(now - ms).toISOString());
+  const [h, b] = await Promise.all([q(3600_000), q(BLOCK_GAP_MS)]);
+  if (h.error || b.error || typeof h.count !== "number" || typeof b.count !== "number") return null;
+  return { hour: h.count, block: b.count };
 }
 
 // Hotfix 7.1.6: juengstes Ergebnis (eligible/not_eligible/unklar) fuer Creator+Raum aus den geladenen

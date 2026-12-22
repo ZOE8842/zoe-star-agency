@@ -383,7 +383,11 @@ export const UNBEANTWORTET_NACH_MS = 60 * 60_000;
 export const ALARM_ABSTAND_MS = 10 * 60_000;
 
 /** Hotfix 7.1.6: Darf fuer diesen Raum (wieder) ein Auftrag entstehen? null = nein. */
-export function anforderbar(c: CheckCandidate, now?: number): Anforderung | null {
+/** Hotfix 7.1.8: mit Versuchsprotokoll (0085) darf ein unbeantworteter Auftrag schon nach 15 Min. EINMAL neu
+ *  gestellt werden; Budget und Einmaligkeit prueft live_check_attempt in der Datenbank. */
+export const UNBEANTWORTET_MIT_PROTOKOLL_MS = 15 * 60_000;
+
+export function anforderbar(c: CheckCandidate, now?: number, unbeantwortetNach: number = UNBEANTWORTET_NACH_MS): Anforderung | null {
   if (c.requestedAt === null) return "neu";
   if (typeof now !== "number" || !Number.isFinite(now) || !Number.isFinite(c.requestedAt) || c.requestedAt > now) return null;
   const checked = typeof c.checkedAt === "number" && Number.isFinite(c.checkedAt) ? c.checkedAt : null;
@@ -391,7 +395,7 @@ export function anforderbar(c: CheckCandidate, now?: number): Anforderung | null
     // Hotfix 7.1.7: unbeantwortet (Pruefdienst verwirft Auftraege > 15 Min. und meldet das als Health).
     // Neu stellen nur nach UNBEANTWORTET_NACH_MS und nur mit neuer Sichtung NACH dem alten Auftrag;
     // der alte Zeitstempel liegt dann ausserhalb des 10-Min.-Blocks, die Stunde zaehlt der Sync nach.
-    return now - c.requestedAt > UNBEANTWORTET_NACH_MS && c.at > c.requestedAt ? "unbeantwortet" : null;
+    return now - c.requestedAt > unbeantwortetNach && c.at > c.requestedAt ? "unbeantwortet" : null;
   }
   if (checked > now) return null; // unklar
   // Hotfix 7.1.6 (00, Codex-P1): Alarm-Nachpruefung ohne die 10-Min.-Erneuerungssperre, aber nur fuer
@@ -404,7 +408,7 @@ export function anforderbar(c: CheckCandidate, now?: number): Anforderung | null
 export function planCheckRequests(
   pending: readonly CheckCandidate[],
   openLastHour: number,
-  opts: { block?: number; hourCap?: number; market?: Market; now?: number } = {},
+  opts: { block?: number; hourCap?: number; market?: Market; now?: number; unbeantwortetNach?: number } = {},
 ): CheckCandidate[] {
   // Update 3: Markt waehlbar (DE Standard, FR freigegeben 20.12.2026), immer nur EIN Markt je Plan
   const market = opts.market ?? "DE";
@@ -416,7 +420,7 @@ export function planCheckRequests(
   const seenId = new Set<string>();
   return pending
     // Hotfix 7.1.6: nicht mehr nur requestedAt === null, sondern anforderbar() (ohne opts.now wie bisher)
-    .filter((c) => c.market === market && anforderbar(c, opts.now) !== null && typeof c.id === "string" && c.id && c.room)
+    .filter((c) => c.market === market && anforderbar(c, opts.now, opts.unbeantwortetNach) !== null && typeof c.id === "string" && c.id && c.room)
     // Korrektur Oberchat: neue (nie angeforderte) Raeume vor Erneuerungen; je Art Masterliste vor "neu"
     .sort((a, b) => Number(a.requestedAt !== null) - Number(b.requestedAt !== null) ||
       Number(!!a.neu) - Number(!!b.neu) ||
