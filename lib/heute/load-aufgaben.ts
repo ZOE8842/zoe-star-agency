@@ -33,6 +33,8 @@ export async function trainingCard(sb: SupabaseClient, now: Date, only?: "DE" | 
   for (const m of (only ? [only] : ["DE", "FR"]) as ("DE" | "FR")[]) {
     const pv = academyPreview(st.data, m);
     if (!pv.ok) {
+      // Codex-P2: bei nur einem Markt ist eine fehlgeschlagene Vorschau "unbekannt", nie 0
+      if (only) return trainingTask({ kind: "failed", message: pv.reason });
       if (m === "DE") blockedDE = pv.reason;
       else notes.push(`FR: ${pv.reason}`);
       continue;
@@ -41,7 +43,7 @@ export async function trainingCard(sb: SupabaseClient, now: Date, only?: "DE" | 
     due += o.jobs.length;
     held += pv.held + o.held;
   }
-  return trainingTask({ kind: "ok", stale: st.meta.stale, dueToday: due, held: held + st.meta.unresolved, rosterAt: st.meta.rosterAt, blockedDE, notes });
+  return trainingTask({ kind: "ok", stale: st.meta.stale, dueToday: due, held: held + (only ? st.meta.unresolvedByMarket?.[only] ?? st.meta.unresolved : st.meta.unresolved), rosterAt: st.meta.rosterAt, blockedDE, notes });
 }
 
 async function supporterCard(sb: SupabaseClient, now: number, market: "DE" | "FR"): Promise<TaskCard> {

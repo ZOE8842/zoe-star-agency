@@ -69,6 +69,8 @@ export interface AkademieMeta {
   stale: boolean; // Gruppenabgleich älter als 48 h oder unvollständig -> keine Aufträge
   blocked: number;
   unresolved: number;
+  /** Codex-P2 Update 7: ungeklaerte Faelle je Markt (fuer das Dashboard je Markt) */
+  unresolvedByMarket?: { DE: number; FR: number };
   unknownHistory: number;
   renamed: number;
   multiMarket: number;
@@ -130,6 +132,10 @@ export function parseAkademie(raw: unknown, now = Date.now()): AkademieState {
     stale: !s.rosterComplete || !(age <= ROSTER_MAX_AGE_MS),
     blocked: s.people.filter((p) => p.blocked).length,
     unresolved: s.unresolved.length,
+    unresolvedByMarket: {
+      DE: s.unresolved.filter((u) => u.market === "DE").length,
+      FR: s.unresolved.filter((u) => u.market === "FR").length,
+    },
     unknownHistory: s.people.filter((p) => !p.blocked && p.history === "unknown").length,
     renamed: s.people.filter((p) => p.aliases?.length).length,
     multiMarket: s.people.filter((p) => p.multiMarket).length,
