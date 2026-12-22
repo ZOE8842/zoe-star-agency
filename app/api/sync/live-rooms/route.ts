@@ -143,6 +143,20 @@ const ProfileSchema = z.object({
   quelle_stand: isoTs,
 });
 
+// 0079 (Update 6): exakter Tageswert je Markt aus dem Jetzt-LIVE-Leser (today_core_metrics).
+// Nur ganze Zahl >= 0, Zeiten ISO-UTC; Tagesbeginn <= Quellzeit <= Messzeit + 2 Min.
+const DayValueSchema = z
+  .object({
+    market: z.enum(["DE", "FR"]),
+    diamonds: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
+    source_at: time,
+    scraped_at: time,
+    day_start: time,
+    source: z.literal("backstage_today_core_metrics").optional(),
+  })
+  .refine((d) => Date.parse(d.day_start) <= Date.parse(d.source_at) && Date.parse(d.source_at) <= Date.parse(d.scraped_at) + MAX_FUTURE_MS,
+    "day_start <= source_at <= scraped_at + 2 min");
+
 const BodySchema = z
   .object({
     rooms: z.array(RoomSchema).max(500).default([]),
@@ -152,11 +166,12 @@ const BodySchema = z
     health: z.array(HealthSchema).max(20).default([]),
     team: z.array(TeamSchema).max(2).default([]),
     profiles: z.array(ProfileSchema).max(500).default([]),
+    day_value: z.array(DayValueSchema).max(2).default([]),
   })
   .refine(
     (b) =>
       b.rooms.length + b.metrics.length + b.events.length + b.checks.length + b.health.length + b.team.length +
-        b.profiles.length > 0,
+        b.profiles.length + b.day_value.length > 0,
     "empty payload",
   );
 

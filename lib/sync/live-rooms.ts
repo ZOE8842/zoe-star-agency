@@ -37,6 +37,8 @@ export interface LivePayload {
   }[];
   // 0078: belegte Profildaten aus der Masterliste (optional)
   profiles?: Record<string, unknown>[];
+  // 0079: exakter Tageswert je Markt (optional, hoechstens DE und FR)
+  day_value?: { market: string; diamonds: number; source_at: string; scraped_at: string; day_start: string; source?: string }[];
 }
 
 const TEAM_HANDLE_RE = /^[a-z0-9._]{1,64}$/;
@@ -262,6 +264,18 @@ export async function syncLiveRooms(payload: LivePayload): Promise<LiveSyncResul
     if (!pErr && typeof n === "number") profilesWritten = n;
     else if (pErr && !isMissingRelation(pErr) && pErr.code !== "PGRST202" && pErr.code !== "42883") {
       throw new Error(`scout_profiles_ingest failed: ${pErr.message}`);
+    }
+  }
+
+  // 0079: Tageswert getrennt schreiben (Verlauf); fehlt die Migration, bleibt der Sync unveraendert
+  if (payload.day_value && payload.day_value.length > 0) {
+    // hoechstens ein Eintrag je Markt; sonst Tageswert verwerfen (Raeume sind schon geschrieben)
+    const markets = new Set(payload.day_value.map((d) => d.market));
+    if (markets.size === payload.day_value.length) {
+      const { error: dErr } = await sb.rpc("live_day_value_ingest", { p: payload.day_value });
+      if (dErr && !isMissingRelation(dErr) && dErr.code !== "PGRST202" && dErr.code !== "42883") {
+        throw new Error(`live_day_value_ingest failed: ${dErr.message}`);
+      }
     }
   }
 

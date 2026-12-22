@@ -74,3 +74,21 @@ test('Codex-P2 Runde 2: Bereichswechsel vor Auto-Start, Anzeige je Markt', () =>
   assert.match(b, /if \(currentMarket\(\) !== view\.market\)/)
   assert.match(b, /if \(my !== run\.current \|\| currentMarket\(\) !== market\) return;/)
 })
+
+test('Update 6: sofort beim Oeffnen/Zurueckkehren, alle 2 Min. nur bei sichtbarer App', () => {
+  const b = read('components/zoe-ui/RefreshButton.tsx')
+  assert.match(b, /const onShow = \(\) => \{\s*if \(visible\(\)\) void start\(\);/)
+  assert.match(b, /document\.addEventListener\("visibilitychange", onShow\)/)
+  assert.match(b, /if \(!visible\(\)\) return;/)
+  assert.match(b, /window\.clearInterval\(timer\)/)
+})
+
+test('Update 6: day_value im Raster-Sync, hoechstens DE und FR, Zeitpruefung, Migration toleriert', () => {
+  const r = read('app/api/sync/live-rooms/route.ts')
+  assert.match(r, /day_value: z\.array\(DayValueSchema\)\.max\(2\)\.default\(\[\]\)/)
+  assert.match(r, /diamonds: z\.number\(\)\.int\(\)\.min\(0\)/)
+  assert.match(r, /Date\.parse\(d\.day_start\) <= Date\.parse\(d\.source_at\)/)
+  const s = read('lib/sync/live-rooms.ts')
+  assert.match(s, /rpc\("live_day_value_ingest", \{ p: payload\.day_value \}\)/)
+  assert.match(s, /markets\.size === payload\.day_value\.length/)
+})

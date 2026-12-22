@@ -49,6 +49,7 @@ import {
   type RosterRow,
 } from "./model";
 import { buildDashboard, type DashBoard } from "./dashboard";
+import { applyDayValue, type DayValueRow } from "./day-value";
 
 const TZ = "Europe/Berlin";
 const OWN_HISTORY_DAYS = 7;
@@ -204,6 +205,30 @@ export async function loadRoster(sb: SupabaseClient, market: ZoeMarket, now: num
     return { kind: "none", reason: market === "FR" ? "Für FR ist kein Creator-Bestand angebunden." : "Creator-Bestand leer." };
   } catch {
     return { kind: "none", reason: "Creator-Bestand nicht lesbar." };
+  }
+}
+
+// Update 6 (0079): Tagesdiamanten-Verlauf lesen (heute und gleicher Wochentag der Vorwoche).
+// Fehlt die Tabelle oder scheitert der Abruf, bleibt die Overview-Kachel unveraendert.
+async function withDayValue(sb: SupabaseClient, info: OwnInfo, snaps: SnapState, market: ZoeMarket, now: number): Promise<OwnInfo> {
+  const board = info.summary.board;
+  if (!board) return info;
+  try {
+    const { data, error } = await sb
+      .from("live_day_values")
+      .select("market,source_at,day_start,diamonds")
+      .eq("market", market)
+      .gte("source_at", new Date(now - 8 * 86_400_000).toISOString())
+      .order("source_at", { ascending: false })
+      .limit(3000);
+    if (error || !data?.length) return info;
+    const dayStart = snaps.kind === "ok" ? snaps.rows[0].logical_today_start : null;
+    const next = applyDayValue(board, data as DayValueRow[], market, dayStart, now);
+    if (next === board) return info;
+    const today = next.day.metrics.find((m) => m.key === "diamonds")?.value ?? info.summary.today;
+    return { ...info, summary: { ...info.summary, today, board: next } };
+  } catch {
+    return info;
   }
 }
 
@@ -548,7 +573,9 @@ export async function zoeQueryData(
     }
   }
 
-  const base = ownInfo(snaps, req.market, now);
+  const base0 = ownInfo(snaps, req.market, now);
+  // Update 6 (0079): exakter Tageswert aus dem Jetzt-LIVE-Leser, wenn juenger als der Overview
+  const base = req.view === "today" ? await withDayValue(sb, base0, snaps, req.market, now) : base0;
   const selectedTeam = (req.view === "today" || req.view === "own") && data.connected && !data.problem
     ? teamNow(base, snaps, data.teamBackstage, req.market, now) : base;
   const teamed = guardOverview(base, selectedTeam, snaps, now);

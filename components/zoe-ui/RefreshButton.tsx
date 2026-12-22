@@ -161,19 +161,30 @@ export function RefreshButton() {
     setView({ kind: "idle" });
   }, [bereich]);
 
-  // Oeffnen der App und Rueckkehr in den Tab: hoechstens einmal je 2 Minuten
+  // Update 6 (Vorgabe Nesip 22.12.): "Wenn ich die App aufmache, soll er in Echtzeit ziehen."
+  // Oeffnen und Rueckkehr in den Tab: sofort ein Auftrag. Solange die App sichtbar ist:
+  // alle 2 Minuten ein neuer. Unsichtbar: keine Anfrage an Backstage. Doppelte Auftraege
+  // verhindert der Server (ein offener je Markt), die Drossel am Haupt-PC bleibt (2 Min.).
   useEffect(() => {
-    const auto = () => {
-      if (document.visibilityState !== "visible") return;
+    const visible = () => document.visibilityState === "visible";
+    const onShow = () => {
+      if (visible()) void start();
+    };
+    const tick = () => {
+      if (!visible()) return;
       let last = 0;
       try {
         last = Number(window.localStorage.getItem(LAST_KEY + "." + currentMarket() + "." + bereich) ?? 0) || 0;
       } catch {}
       if (Date.now() - last >= AUTO_GAP_MS) void start();
     };
-    auto();
-    document.addEventListener("visibilitychange", auto);
-    return () => document.removeEventListener("visibilitychange", auto);
+    onShow();
+    const timer = window.setInterval(tick, 15_000);
+    document.addEventListener("visibilitychange", onShow);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", onShow);
+    };
   }, [start, bereich]);
 
   useEffect(() => () => void ++run.current, []);
