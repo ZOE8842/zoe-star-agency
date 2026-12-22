@@ -39,11 +39,13 @@ const req = (view, extra = {}) => ({ market: "DE", view, search: "", only: false
 
 // ── Filter: frei / gebunden / unklar / eigen / rot ─────────────────────────
 
-test("frei: nur bestaetigt freie zaehlen als frei; Liste zeigt auch Pruefung fehlt (Update 5)", () => {
+test("frei: nur bestaetigt freie im Scouting, offene nur als Zahl 'in Pruefung' (Update 7)", () => {
   const all = M.buildCandidates(input([room("free1"), room("pend1")], { freeIds: { DE: new Set(["free1"]), FR: new Set() } }));
   const live = M.queryProfiles(all, req("live"));
-  assert.deepEqual(ids(live.items).sort(), ["free1", "pend1"]);
+  assert.deepEqual(ids(live.items), ["free1"]);
   assert.deepEqual(all.filter(M.istFreiLive).map((p) => p.id), ["free1"]);
+  assert.equal(M.countsFor(all, "DE").pruefung, 1);
+  assert.equal(all.find((p) => p.id === "free1").quelle, "master");
   const pend = all.find((p) => p.id === "pend1");
   assert.equal(pend.eligible, "unknown"); // ohne Pruefung nie frei
   assert.equal(pend.live, true);
@@ -53,9 +55,9 @@ test("gebunden: frische negative Pruefung im selben Raum = 'bound', nicht im Sco
   const r = room("b1");
   const all = M.buildCandidates(input([r], { checks: [{ id: "b1", market: "DE", room: r.room, eligible: false, at: now - 10_000 }] }));
   assert.equal(all[0].eligible, "bound");
-  // Update 5: erscheint mit Status "nicht frei", zaehlt aber nicht als frei
-  assert.equal(M.queryProfiles(all, req("live")).total, 1);
-  assert.equal(all.filter(M.istFreiLive).length, 0);
+  // Update 7: nicht frei erscheint gar nicht (auch nicht als "in Pruefung")
+  assert.equal(M.queryProfiles(all, req("live")).total, 0);
+  assert.equal(M.countsFor(all, "DE").pruefung, 0);
   assert.equal(M.queryProfiles(all, req("master")).total, 1);
   // alte negative Pruefung: unklar statt gebunden
   const old = M.buildCandidates(input([r], { checks: [{ id: "b1", market: "DE", room: r.room, eligible: false, at: now - CHECK - 1 }] }));

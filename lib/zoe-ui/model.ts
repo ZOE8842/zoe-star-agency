@@ -58,6 +58,8 @@ export interface ZoeProfile {
   session?: number; // Start oder erste Sichtung als Vergleichswert im Profil. Keine Raum-ID.
   seenAt?: number; // Scout 22.12.: letzte Sichtung (status_at des Raums), ms UTC
   neu?: boolean; // (b) neuer Feed-Kandidat (noch nicht in der Masterliste)
+  quelle?: "master" | "neu" | "backstage"; // Update 7: Herkunft des Kandidaten
+  checkedAt?: number; // Update 7: Zeit der positiven Pruefung dieses Raums (nur bei frei)
   invitation?: "regular" | "premium"; // nur aus der Pruefzeile (zoe:invite:*), sonst fehlt das Feld
   // 0078: belegte Profildaten aus der Masterliste (Haupt-PC) mit Stand der Quelle
   masterProfile?: ZoeMasterProfile;
@@ -125,6 +127,7 @@ export interface ZoeCounts {
   own: number | null; // eigene Creator gerade LIVE; null = unbekannt
   live: number | null; // unbekannte Abdeckung ist keine bestätigte Null
   watch: number;
+  pruefung?: number; // Update 7: aktuell LIVE, Pruefung steht noch aus (nur Zahl, keine Karten)
 }
 
 export interface ZoeSummary {
@@ -444,20 +447,27 @@ export function hasStableId(id: unknown): id is string {
 
 // ── Sichten und Zaehler ─────────────────────────────────────────────────────
 
-/** Geprueft frei und aktuell LIVE (Zaehler "frei", Glocke, Zusage). */
+/** Geprueft frei und aktuell LIVE (Zaehler "frei", Glocke, Zusage). Seit Update 7 = inView("live"). */
 export function istFreiLive(p: ZoeProfile): boolean {
-  return inView(p, "live") && p.eligible === "free";
+  return inView(p, "live");
+}
+
+/** Update 7: aktuell LIVE, noch ohne frische Pruefung (nur als Zahl "in Prüfung" im Kopf). */
+export function istInPruefung(p: ZoeProfile): boolean {
+  return !p.own && p.live === true && p.eligible === "unknown" && p.status === "active" &&
+    p.hidden !== true && liveHandleOk(p.handle) && hasStableId(p.id);
 }
 
 export function inView(p: ZoeProfile, view: ZoeView): boolean {
   switch (view) {
     case "live":
-      // Update 5 (Codex-P2 zu 22.12.): die Liste zeigt jeden aktuell gemeldeten Kandidaten mit
-      // Pruefstatus (frei / nicht frei / Pruefung fehlt). Zaehler "frei" und Zusage bleiben
-      // auf geprueft frei beschraenkt (istFreiLive).
+      // Update 7 (Korrektur Nesip 22.12.): nur geprueft FREIE, aktuell LIVE gesichtete Kandidaten.
+      // Persoenlich abgelehnte (hidden) erscheinen fuer diesen Nutzer nie wieder (live_personal_hides
+      // ohne Ablauf, Schluessel sec_uid), fuer andere Nutzer weiter.
       return (
         !p.own &&
         p.live === true &&
+        p.eligible === "free" &&
         liveHandleOk(p.handle) &&
         p.status === "active" &&
         p.hidden !== true &&
@@ -491,6 +501,7 @@ export function countsFor(list: ZoeProfile[], market: ZoeMarket, ownLive?: numbe
     own: ownLive !== undefined ? ownLive : m.filter((p) => inView(p, "today")).length,
     live: live.length,
     watch: live.filter((p) => !!p.watch).length,
+    pruefung: m.filter(istInPruefung).length,
   };
 }
 
@@ -569,6 +580,7 @@ export interface CandRoom {
   startKnown: boolean;
   inMaster: boolean;
   neu?: boolean; // (b) neuer Feed-Kandidat ohne Masterliste
+  backstage?: boolean; // (c) Backstage-Vorschlag (Label "backstage")
   isTeam: boolean;
   diamonds: number | null;
   viewersNow: number | null;
@@ -837,6 +849,9 @@ export function buildCandidates(input: CandInput): ZoeProfile[] {
         session: r.start,
         seenAt: r.at,
         ...(r.neu && !r.inMaster ? { neu: true } : {}),
+        ...(eligible === "free" && proof?.eligible === true && proof.room === r.room ? { checkedAt: proof.at } : {}),
+        // Update 7: Quelle klein auf der Karte (Masterliste / neu aus dem Feed / Backstage-Vorschlag)
+        quelle: r.inMaster ? "master" : r.backstage ? "backstage" : "neu",
         ...(input.profiles?.get(id) ? { masterProfile: input.profiles.get(id) } : {}),
         market,
         own: false,

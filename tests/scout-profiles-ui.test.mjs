@@ -6,7 +6,8 @@ const read = (p) => readFileSync(new URL('../' + p, import.meta.url), 'utf8')
 
 test('Profil fremder Creator: Masterliste mit Quelle und Stand, keine Monats-Diamanten', () => {
   const ui = read('vendor/zoe-ui/src/ui.js')
-  assert.match(ui, /!p\.own&&p\.masterProfile\?masterProfilePanel\(p\.masterProfile\)/)
+  // Update 7: Detail fremder Creator = Pruefung + Masterliste (falls vorhanden)
+  assert.match(ui, /!p\.own\?pruefPanel\(p\)\+\(p\.masterProfile\?masterProfilePanel\(p\.masterProfile\)/)
   assert.match(ui, /Quelle: \$\{m\.quelle==='france_scout'\?'France Scout':'Master Scout'\} \(Haupt-PC\), Stand/)
   assert.match(ui, /Diamanten im Monat: nicht belegt/)
   assert.match(ui, /Die Einladungsart hier ist kein Prüfergebnis für diesen LIVE/)
