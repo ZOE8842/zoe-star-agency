@@ -54,7 +54,8 @@ import { applyDayValue, type DayValueRow } from "./day-value";
 const TZ = "Europe/Berlin";
 const OWN_HISTORY_DAYS = 7;
 // Hotfix start-1: LIVE-Liste gilt nach 15 Min. als veraltet (10-min-Takt + 5 Min. Puffer)
-const LIVE_LIST_STALE_MIN = 15;
+// Update 6: gleiche Grenze wie TEAM_LIVE_STALE_MS (30-Min.-Grundtakt + 5 Min.)
+const LIVE_LIST_STALE_MIN = 35;
 
 export type QueryOutcome = { ok: true; data: ZoeResponse } | { ok: false; message: string };
 
@@ -206,6 +207,30 @@ export async function loadRoster(sb: SupabaseClient, market: ZoeMarket, now: num
   } catch {
     return { kind: "none", reason: "Creator-Bestand nicht lesbar." };
   }
+}
+
+// Update 6: offener oder laufender Aktualisierungsauftrag (0076) fuer Jetzt LIVE dieses Markts?
+// Fehlt 0076 oder scheitert der Abruf: false (dann bleibt die bisherige Anzeige "veraltet").
+async function refreshPending(sb: SupabaseClient, market: ZoeMarket, now: number): Promise<boolean> {
+  try {
+    const { data, error } = await sb.rpc("live_refresh_status", { p_market: market, p_bereich: "jetzt_live" });
+    if (error || !data) return false;
+    const d = data as { status?: string; requested_at?: string };
+    const at = d.requested_at ? Date.parse(d.requested_at) : NaN;
+    return (d.status === "offen" || d.status === "laeuft") && Number.isFinite(at) && now - at < 3 * 60_000;
+  } catch {
+    return false;
+  }
+}
+
+// Abgelaufener Stand waehrend eines laufenden Auftrags: Text "wird aktualisiert … (Stand HH:MM)".
+// Zahlen bleiben unveraendert unklar (liveCount null), es entsteht keine Null.
+export function markRefreshing(info: OwnInfo): OwnInfo {
+  if (!info.stale && info.liveCount !== null) return info;
+  const text = info.text
+    .replace(/LIVE-Liste Stand ([0-9.: ]+), veraltet \(älter als \d+ Min\.\), LIVE-Angaben unklar/, "wird aktualisiert … (LIVE-Liste Stand $1)")
+    .replace(/Stand ([0-9.: ]+) abgelaufen, LIVE unklar/, "wird aktualisiert … (Stand $1)");
+  return text === info.text ? { ...info, text: "wird aktualisiert … " + info.text } : { ...info, text };
 }
 
 // Update 6 (0079): Tagesdiamanten-Verlauf lesen (heute und gleicher Wochentag der Vorwoche).
@@ -574,6 +599,9 @@ export async function zoeQueryData(
   }
 
   const base0 = ownInfo(snaps, req.market, now);
+  // Update 6: laeuft gerade ein Aktualisierungsauftrag, heisst ein abgelaufener Stand
+  // "wird aktualisiert … (Stand HH:MM)" statt "veraltet". LIVE bleibt unklar (keine Null).
+  const refreshing = req.view === "today" || req.view === "own" ? await refreshPending(sb, req.market, now) : false;
   // Update 6 (0079): exakter Tageswert aus dem Jetzt-LIVE-Leser, wenn juenger als der Overview
   const base = req.view === "today" ? await withDayValue(sb, base0, snaps, req.market, now) : base0;
   const selectedTeam = (req.view === "today" || req.view === "own") && data.connected && !data.problem
@@ -581,7 +609,7 @@ export async function zoeQueryData(
   const teamed = guardOverview(base, selectedTeam, snaps, now);
   // ZOE 1.4: ersetzt die vollstaendige Team-Liste den Ueberblick, zeigt das Dashboard
   // dieselbe Zahl (eine Quelle fuer Kachel und Liste), mit eigener Quellenangabe.
-  const own = teamed === base || !teamed.summary.board ? teamed : {
+  const own0 = teamed === base || !teamed.summary.board ? teamed : {
     ...teamed,
     summary: {
       ...teamed.summary,
@@ -603,6 +631,7 @@ export async function zoeQueryData(
       },
     },
   };
+  const own = refreshing ? markRefreshing(own0) : own0;
   // Hotfix start-1: Bestand ergaenzt die Liste (nicht LIVE, ohne Diamanten); LIVE-Status
   // und Zaehler kommen weiter nur aus der Backstage-Liste.
   const known = new Set(own.own.filter((o) => o.market === req.market).map((o) => o.handle));

@@ -42,16 +42,19 @@ test("buildBoard nutzt die Auswahlregel, Team-Handles kommen auch aus live_team_
   assert.match(sync, /from\("creator_backstage_meta"\)\.select\("tiktok_handle_normalized"\)\.in\("tiktok_handle_normalized", handles\)/);
 });
 
-test("Jetzt-LIVE-Liste ist nach 15 Min. veraltet, die Uebersicht erst nach 75 Min.", () => {
-  assert.equal(L.teamFreshness(now - 14 * 60000, now, L.TEAM_LIVE_STALE_MS), "live");
-  assert.equal(L.teamFreshness(now - 16 * 60000, now, L.TEAM_LIVE_STALE_MS), "stale");
+test("Jetzt-LIVE-Liste ist nach 35 Min. veraltet, die Uebersicht erst nach 75 Min.", () => {
+  // Update 6: 30-Min.-Grundtakt + 5 Min. Puffer
+  assert.equal(L.teamFreshness(now - 34 * 60000, now, L.TEAM_LIVE_STALE_MS), "live");
+  assert.equal(L.teamFreshness(now - 36 * 60000, now, L.TEAM_LIVE_STALE_MS), "stale");
   assert.equal(L.teamFreshness(now - 16 * 60000, now), "live");
   assert.equal(L.teamFreshness(now - 76 * 60000, now), "stale");
 });
 
-test("ZOE-Ansicht: LIVE-Liste aelter als 15 Min. ist nicht 'gerade live' und keine Zahl", () => {
+// Update 6: 30-Min.-Grundtakt + 5 Min.; waehrend eines Auftrags "wird aktualisiert …"
+test("ZOE-Ansicht: LIVE-Liste aelter als 35 Min. ist nicht 'gerade live' und keine Zahl", () => {
   const s = readFileSync("lib/zoe-ui/server.ts", "utf8");
-  assert.match(s, /const LIVE_LIST_STALE_MIN = 15;/);
+  assert.match(s, /const LIVE_LIST_STALE_MIN = 35;/);
+  assert.match(s, /const own = refreshing \? markRefreshing\(own0\) : own0;/);
   assert.match(s, /listed: !liveFresh\.stale/);
   assert.match(s, /liveCount: fresh\.stale \|\| liveFresh\.stale \|\|/);
 });
@@ -64,4 +67,18 @@ test("Eigene LIVE-Räume: kein Frame, kein roomTest, CSP frame-src überall 'non
   assert.match(readFileSync("components/zoe-ui/ZoeOverlay.tsx", "utf8"), /roomTest: false/);
   const btn = readFileSync("components/zoe-ui/RefreshButton.tsx", "utf8");
   assert.doesNotMatch(btn, /kind: "reloaded"/); // Korrektur 13:05: Auftrag auch fuer jetzt_live
+});
+
+// Update 6: waehrend eines Auftrags heisst ein abgelaufener Stand "wird aktualisiert … (Stand HH:MM)"
+test("markRefreshing: Text 'wird aktualisiert', Zahl bleibt unklar", () => {
+  const s = readFileSync("lib/zoe-ui/server.ts", "utf8");
+  const src = s.slice(s.indexOf("export function markRefreshing("), s.indexOf("// Update 6 (0079): Tagesdiamanten-Verlauf lesen"));
+  const mark = new Function(stripTypeScriptTypes(src).replace(/^export /m, "") + "\nreturn markRefreshing;")();
+  const a = mark({ stale: false, liveCount: null, text: "Backstage DE: Stand 20.12. 10:00 · LIVE-Liste Stand 20.12. 10:00, veraltet (älter als 35 Min.), LIVE-Angaben unklar" });
+  assert.match(a.text, /wird aktualisiert … \(LIVE-Liste Stand 20\.12\. 10:00\)/);
+  assert.equal(a.liveCount, null);
+  const b = mark({ stale: true, liveCount: null, text: "Jetzt LIVE · Team DE · Stand 20.12. 10:00 abgelaufen, LIVE unklar." });
+  assert.match(b.text, /wird aktualisiert … \(Stand 20\.12\. 10:00\)/);
+  const fresh = { stale: false, liveCount: 3, text: "frisch" };
+  assert.equal(mark(fresh), fresh);
 });
