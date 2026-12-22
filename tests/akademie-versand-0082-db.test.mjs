@@ -7,7 +7,7 @@ import {PGlite} from '@electric-sql/pglite'
 
 const read = (p) => readFileSync(new URL('../' + p, import.meta.url), 'utf8')
 const MIG = read('supabase/migrations/0082_academy_send_orders.sql')
-const BACK = read('supabase/migrations/0082_academy_send_orders_RUECKWEG.sql')
+const BACK = read('supabase/rueckweg/0082_rueckweg.sql')
 const UID = '11111111-1111-4111-8111-111111111111'
 
 async function db() {

@@ -8,7 +8,7 @@ import {PGlite} from '@electric-sql/pglite'
 const read = (p) => readFileSync(new URL('../' + p, import.meta.url), 'utf8')
 const M82 = read('supabase/migrations/0082_academy_send_orders.sql')
 const M83 = read('supabase/migrations/0083_academy_send_haertung.sql')
-const BACK83 = read('supabase/migrations/0083_academy_send_haertung_RUECKWEG.sql')
+const BACK83 = read('supabase/rueckweg/0083_rueckweg.sql')
 const ADMIN = '11111111-1111-4111-8111-111111111111'
 const ANDERER = '22222222-2222-4222-8222-222222222222'
 
