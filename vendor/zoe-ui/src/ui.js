@@ -225,7 +225,7 @@ function mount(el,api,opts={}){
    // nicht ausgeblendet/reserviert/aus); ein Link belegt weder LIVE-Status noch Freigabe.
    const url=liveURL({...p,eligible:'free'});
    const seen=Number.isFinite(p.seenAt)?new Date(p.seenAt).toLocaleTimeString('de-DE',{timeZone:'Europe/Berlin',hour:'2-digit',minute:'2-digit'})+' Uhr':'–';
-   return `<article class="scout-card" data-id="${esc(p.id)}"><button class="person" data-a="profile" aria-label="Details @${esc(p.handle)}"><div><strong>@${esc(p.handle)}</strong><small>${esc(p.market)} · gesichtet ${esc(seen)}</small></div></button>`+
+   return `<article class="scout-card" data-id="${esc(p.id)}"><button class="person" data-a="profile" aria-label="Details @${esc(p.handle)}"><div><strong>@${esc(p.handle)}</strong><small>${esc(p.market)} · gesichtet ${esc(seen)}${p.neu?' · <b class="neu">neu</b>':''}</small></div></button>`+
     `<span class="pruef ${k}">${esc(txt)}</span>${decisions(p)}`+
     (url?`<a class="ttlink" href="${esc(url)}" target="_blank" rel="noopener noreferrer">LIVE öffnen · extern ${ic('ExternalLink',14)}</a>`:'<small class="ttlink">Kein gültiger Link</small>')+'</article>';
  }

@@ -334,6 +334,7 @@ function candRooms(data: LiveData): CandRoom[] {
     startKnown: r.row.started_at !== null,
     inMaster: r.row.in_master,
     isTeam: r.row.is_team,
+    neu: !r.row.in_master && Array.isArray(r.row.labels) && r.row.labels.includes("neu"),
     diamonds: r.row.diamonds_session === null ? null : Number(r.row.diamonds_session),
     viewersNow: r.row.viewers_now,
     viewersTotal: r.row.viewers_total,

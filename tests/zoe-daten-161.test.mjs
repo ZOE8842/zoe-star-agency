@@ -7,7 +7,7 @@ async function pure(path) {
  const src=stripTypeScriptTypes(readFileSync(path,'utf8')).replace('from "./rules"','from "' + new URL('../lib/push/rules.ts',import.meta.url).href + '"')
  return import("data:text/javascript;base64,"+Buffer.from(src).toString("base64"))
 }
-const {queryProfiles,inView,supportMatches}=await pure("lib/zoe-ui/model.ts")
+const {queryProfiles,inView,istFreiLive,supportMatches}=await pure("lib/zoe-ui/model.ts")
 const {testWeek,pushDeadline}=await pure("lib/push/time.ts")
 const {pushDates,personalMessage}=await pure("lib/push/dates.ts")
 const {slotsOk,liveWindow,yangLines}=await pure("lib/push/rules.ts")
@@ -18,9 +18,12 @@ test('81 eigene Lives, alle abrufbar, sortiert, DE und FR getrennt',()=>{
  const result=queryProfiles([...rows,p,{...p,own:true,live:false},{...p,own:true,market:'FR'}],{...req,view:'today'})
  assert.equal(result.total,81);assert.deepEqual(result.items.map(x=>x.diamonds),rows.map(x=>x.diamonds).reverse())
 })
-test('Scouting zeigt nur aktive, freie LIVE-Profile',()=>{
+test('Scouting zeigt aktive LIVE-Profile mit Pruefstatus (Update 5), frei nur geprueft',()=>{
  assert.ok(inView(p,'live'))
- for(const diff of [{eligible:'bound'},{eligible:'unknown'},{status:'mine'},{status:'taken'},{status:'off'},{hidden:true},{live:false},{live:null},{own:true},{id:''}])assert.ok(!inView({...p,...diff},'live'))
+ // Update 5 (Vorgabe Nesip 22.12.): nicht frei und Pruefung fehlt erscheinen mit Status, zaehlen aber nicht als frei
+ for(const diff of [{eligible:'bound'},{eligible:'unknown'}]){assert.ok(inView({...p,...diff},'live'));assert.ok(!istFreiLive({...p,...diff}))}
+ assert.ok(istFreiLive(p))
+ for(const diff of [{status:'mine'},{status:'taken'},{status:'off'},{hidden:true},{live:false},{live:null},{own:true},{id:''},{handle:'x'}])assert.ok(!inView({...p,...diff},'live'))
 })
 test('Masterliste mit 50.000 simulierten Datensätzen paginiert bis zum letzten',()=>{
  const all=Array.from({length:50000},(_,i)=>({...p,id:'a'+i,diamonds:i}))

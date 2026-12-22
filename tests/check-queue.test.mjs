@@ -83,6 +83,6 @@ test('FR im Sync: eigener Schalter, Quelle je Markt, hoechstens ein Block je 10 
   assert.match(s, /FR_BLOCK_GAP_MS = 10 \* 60_000/)
   assert.match(s, /planCheckRequests\(pending, count, \{ market \}\)/)
   assert.doesNotMatch(s, /\.eq\("market", "DE"\)/)
-  // Codex-P2: nur Raeume mit in_master im Zielmarkt
-  assert.match(s, /s\.row\.creator_id && s\.row\.in_master === true && s\.row\.market === market/)
+  // Codex-P2: nur Raeume mit in_master im Zielmarkt; (b) 22.12. zusaetzlich neue Feed-Kandidaten (Label "neu")
+  assert.match(s, /s\.row\.creator_id && \(s\.row\.in_master === true \|\| istNeu\(s\)\) && s\.row\.market === market/)
 })

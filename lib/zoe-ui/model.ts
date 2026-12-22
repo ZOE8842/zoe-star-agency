@@ -57,6 +57,7 @@ export interface ZoeProfile {
   backstageRoomId?: string; // Nur autorisierte eigene LIVE-Sitzung, nie als JS-Zahl.
   session?: number; // Start oder erste Sichtung als Vergleichswert im Profil. Keine Raum-ID.
   seenAt?: number; // Scout 22.12.: letzte Sichtung (status_at des Raums), ms UTC
+  neu?: boolean; // (b) neuer Feed-Kandidat (noch nicht in der Masterliste)
   invitation?: "regular" | "premium"; // nur aus der Pruefzeile (zoe:invite:*), sonst fehlt das Feld
   // 0078: belegte Profildaten aus der Masterliste (Haupt-PC) mit Stand der Quelle
   masterProfile?: ZoeMasterProfile;
@@ -420,7 +421,7 @@ export function funnelFor(input: CandInput, list: ZoeProfile[], market: ZoeMarke
     reserved: of((id) => freshFree(id) && dec.get(id)?.state === "green"),
     globalOff: of((id) => freshFree(id) && dec.get(id)?.state === "red"),
     hiddenMine: of((id) => freshFree(id) && hidden.has(id) && dec.get(id)?.state !== "green" && dec.get(id)?.state !== "red"),
-    visible: list.filter((p) => p.market === market && inView(p, "live") && masterSet.has(p.id)).length,
+    visible: list.filter((p) => p.market === market && istFreiLive(p) && masterSet.has(p.id)).length,
   };
 }
 
@@ -443,13 +444,21 @@ export function hasStableId(id: unknown): id is string {
 
 // ── Sichten und Zaehler ─────────────────────────────────────────────────────
 
+/** Geprueft frei und aktuell LIVE (Zaehler "frei", Glocke, Zusage). */
+export function istFreiLive(p: ZoeProfile): boolean {
+  return inView(p, "live") && p.eligible === "free";
+}
+
 export function inView(p: ZoeProfile, view: ZoeView): boolean {
   switch (view) {
     case "live":
+      // Update 5 (Codex-P2 zu 22.12.): die Liste zeigt jeden aktuell gemeldeten Kandidaten mit
+      // Pruefstatus (frei / nicht frei / Pruefung fehlt). Zaehler "frei" und Zusage bleiben
+      // auf geprueft frei beschraenkt (istFreiLive).
       return (
         !p.own &&
         p.live === true &&
-        p.eligible === "free" &&
+        liveHandleOk(p.handle) &&
         p.status === "active" &&
         p.hidden !== true &&
         hasStableId(p.id)
@@ -472,7 +481,7 @@ export function inView(p: ZoeProfile, view: ZoeView): boolean {
 
 export function countsFor(list: ZoeProfile[], market: ZoeMarket, ownLive?: number | null): ZoeCounts {
   const m = list.filter((p) => p.market === market);
-  const live = m.filter((p) => inView(p, "live"));
+  const live = m.filter(istFreiLive);
   return {
     master: m.filter((p) => inView(p, "master")).length,
     off: m.filter((p) => inView(p, "off")).length,
@@ -559,6 +568,7 @@ export interface CandRoom {
   start: number; // started_at oder erste Sichtung
   startKnown: boolean;
   inMaster: boolean;
+  neu?: boolean; // (b) neuer Feed-Kandidat ohne Masterliste
   isTeam: boolean;
   diamonds: number | null;
   viewersNow: number | null;
@@ -796,7 +806,7 @@ export function buildCandidates(input: CandInput): ZoeProfile[] {
       const decision = decisionById.get(id);
       // eigene Creator nie im Scouting, in keinem Markt
       if (teamIds.has(id)) continue;
-      if (!r.inMaster && !decision) continue;
+      if (!r.inMaster && !r.neu && !decision) continue;
       seen.add(id);
       const live = liveState(r, now, input.roomTTL);
       let eligible: ZoeEligible = "unknown";
@@ -826,6 +836,7 @@ export function buildCandidates(input: CandInput): ZoeProfile[] {
         handle: r.handle,
         session: r.start,
         seenAt: r.at,
+        ...(r.neu && !r.inMaster ? { neu: true } : {}),
         ...(input.profiles?.get(id) ? { masterProfile: input.profiles.get(id) } : {}),
         market,
         own: false,

@@ -13,7 +13,7 @@ const code = stripTypeScriptTypes(readFileSync("lib/zoe-ui/model.ts", "utf8"))
   .replace(/^export /gm, "");
 const M = new Function(
   code +
-    "\nreturn { inView, countsFor, queryProfiles, compareProfiles, buildCandidates, planDecision," +
+    "\nreturn { inView, istFreiLive, countsFor, queryProfiles, compareProfiles, buildCandidates, planDecision," +
     " mapDecideResult, statusFromDb, hasStableId, planWeek, slotKey, cleanSlots, normalizeSearch, PAGE_SIZE };",
 )();
 
@@ -39,10 +39,11 @@ const req = (view, extra = {}) => ({ market: "DE", view, search: "", only: false
 
 // ── Filter: frei / gebunden / unklar / eigen / rot ─────────────────────────
 
-test("frei: nur bestaetigt freie, laufende, nicht zugeordnete Fremdprofile im Scouting", () => {
+test("frei: nur bestaetigt freie zaehlen als frei; Liste zeigt auch Pruefung fehlt (Update 5)", () => {
   const all = M.buildCandidates(input([room("free1"), room("pend1")], { freeIds: { DE: new Set(["free1"]), FR: new Set() } }));
   const live = M.queryProfiles(all, req("live"));
-  assert.deepEqual(ids(live.items), ["free1"]);
+  assert.deepEqual(ids(live.items).sort(), ["free1", "pend1"]);
+  assert.deepEqual(all.filter(M.istFreiLive).map((p) => p.id), ["free1"]);
   const pend = all.find((p) => p.id === "pend1");
   assert.equal(pend.eligible, "unknown"); // ohne Pruefung nie frei
   assert.equal(pend.live, true);
@@ -52,7 +53,9 @@ test("gebunden: frische negative Pruefung im selben Raum = 'bound', nicht im Sco
   const r = room("b1");
   const all = M.buildCandidates(input([r], { checks: [{ id: "b1", market: "DE", room: r.room, eligible: false, at: now - 10_000 }] }));
   assert.equal(all[0].eligible, "bound");
-  assert.equal(M.queryProfiles(all, req("live")).total, 0);
+  // Update 5: erscheint mit Status "nicht frei", zaehlt aber nicht als frei
+  assert.equal(M.queryProfiles(all, req("live")).total, 1);
+  assert.equal(all.filter(M.istFreiLive).length, 0);
   assert.equal(M.queryProfiles(all, req("master")).total, 1);
   // alte negative Pruefung: unklar statt gebunden
   const old = M.buildCandidates(input([r], { checks: [{ id: "b1", market: "DE", room: r.room, eligible: false, at: now - CHECK - 1 }] }));

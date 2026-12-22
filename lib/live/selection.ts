@@ -119,7 +119,8 @@ export function select<R extends RoomRecord>(input: SelectInput<R>): SelectResul
       if (roster.get(s.id) === market) result.team.push(s);
       continue; // eigene Creator nie im Scouting, auch nicht im anderen Markt
     }
-    if (!master.has(s.id) || decided.has(s.id) || blocked.has(s.id)) continue;
+    // (b) 22.12.: neue Feed-Kandidaten ohne Masterliste (Label "neu" vom Raster-Sync)
+    if ((!master.has(s.id) && !istNeu(s)) || decided.has(s.id) || blocked.has(s.id)) continue;
     const c = free.get(s.id);
     if (
       !c ||
@@ -308,6 +309,13 @@ export function nextDecision(
 export const CHECK_BLOCK = 30;
 export const CHECK_HOUR_CAP = 120;
 
+/** (b) 22.12.: Raum eines neuen Feed-Kandidaten (nicht in der Masterliste, Label "neu"). */
+export function istNeu(r: unknown): boolean {
+  const o = (r ?? {}) as { labels?: unknown; row?: { labels?: unknown } };
+  const l = Array.isArray(o.labels) ? o.labels : Array.isArray(o.row?.labels) ? o.row?.labels : null;
+  return Array.isArray(l) && l.includes("neu");
+}
+
 export interface CheckCandidate {
   id: string; // sec_uid
   market: Market;
@@ -315,6 +323,7 @@ export interface CheckCandidate {
   handle: string;
   at: number; // LIVE-Meldung
   requestedAt: number | null; // live_rooms.check_requested_at
+  neu?: boolean; // (b) neuer Feed-Kandidat: nach den Masterlisten-Raeumen
 }
 
 export function planCheckRequests(
@@ -332,7 +341,8 @@ export function planCheckRequests(
   const seenId = new Set<string>();
   return pending
     .filter((c) => c.market === market && c.requestedAt === null && typeof c.id === "string" && c.id && c.room)
-    .sort((a, b) => b.at - a.at || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
+    // Masterliste zuerst, neue Feed-Kandidaten danach (gleiche Grenzen)
+    .sort((a, b) => Number(!!a.neu) - Number(!!b.neu) || b.at - a.at || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
     .filter((c) => {
       // einmal je Raum und je Creator pro Aufruf
       if (seenRoom.has(c.room) || seenId.has(c.id)) return false;

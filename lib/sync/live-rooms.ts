@@ -17,7 +17,7 @@
 import { createClient as createSrClient, type SupabaseClient } from "@supabase/supabase-js";
 import { writeAudit } from "@/lib/audit/log";
 import { buildEventsByRoom, loadLiveData, selectInput, toLiveEvents, isMissingRelation } from "@/lib/live/data";
-import { BOARD_ROOM_TTL_MS, CHECK_TTL_MS, MARKETS, planCheckRequests, select, signals, type CheckCandidate } from "@/lib/live/selection";
+import { BOARD_ROOM_TTL_MS, CHECK_TTL_MS, MARKETS, istNeu, planCheckRequests, select, signals, type CheckCandidate } from "@/lib/live/selection";
 import { normalizeLiveHandle, sourceState } from "@/lib/live/view";
 
 import { collectStarts, type StartReply } from "@/lib/scout/start-sync";
@@ -210,9 +210,10 @@ async function autoRequestChecksMarket(
   const pending: CheckCandidate[] = res.pending
     // Codex-P2 (Update 3): Masterzugehoerigkeit am Raum im Zielmarkt pruefen. data.master ist
     // marktuebergreifend; eine DE-Masterkennung darf keinen FR-Raum ohne in_master freischalten.
-    .filter((s) => s.row.creator_id && s.row.in_master === true && s.row.market === market)
+    .filter((s) => s.row.creator_id && (s.row.in_master === true || istNeu(s)) && s.row.market === market)
     .map((s) => ({
       id: s.id, market: s.market, room: s.room, handle: s.row.handle, at: s.at,
+      neu: s.row.in_master !== true,
       requestedAt: s.row.check_requested_at ? Date.parse(s.row.check_requested_at) : null,
     }));
   const hourAgo = new Date(now - 3600_000).toISOString();
