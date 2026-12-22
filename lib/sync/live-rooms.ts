@@ -17,7 +17,7 @@
 import { createClient as createSrClient, type SupabaseClient } from "@supabase/supabase-js";
 import { writeAudit } from "@/lib/audit/log";
 import { buildEventsByRoom, loadLiveData, selectInput, toLiveEvents, isMissingRelation } from "@/lib/live/data";
-import { BOARD_ROOM_TTL_MS, CHECK_TTL_MS, MARKETS, istNeu, planCheckRequests, select, signals, type CheckCandidate } from "@/lib/live/selection";
+import { BOARD_ROOM_TTL_MS, CHECK_TTL_MS, MARKETS, PENDING_WINDOW_MS, istNeu, planCheckRequests, select, signals, type CheckCandidate } from "@/lib/live/selection";
 import { normalizeLiveHandle, sourceState } from "@/lib/live/view";
 
 import { collectStarts, type StartReply } from "@/lib/scout/start-sync";
@@ -311,10 +311,10 @@ export async function syncLiveRooms(payload: LivePayload): Promise<LiveSyncResul
   const { data: pending } = await sb
     .from("live_rooms")
     .select("market,room_id,handle,creator_id,check_requested_at")
-    .gte("check_requested_at", new Date(now - CHECK_TTL_MS).toISOString())
+    .gte("check_requested_at", new Date(now - PENDING_WINDOW_MS).toISOString())
     .in("status", ["live", "unknown", "error"])
     .order("check_requested_at", { ascending: false })
-    .limit(50);
+    .limit(100);
 
   const result: LiveSyncResult = {
     ok: true,

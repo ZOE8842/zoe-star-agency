@@ -26,11 +26,14 @@ test('nur DE, nur ohne bisherigen Auftrag, einmal je Raum und Creator', () => {
   assert.equal(new Set(ids).size, ids.length, 'je Creator einmal')
 })
 
-test('Durchsatz des Pruefdienstes: hoechstens ein Block je Aufruf, 4 Bloecke je Stunde', () => {
+test('Durchsatz des Pruefdienstes: hoechstens ein Block je Aufruf, 6 Bloecke je Stunde (C10)', () => {
   const many = Array.from({length: 100}, (_, i) => c(i))
   assert.equal(S.planCheckRequests(many, 0).length, 30)
-  assert.equal(S.planCheckRequests(many, 100).length, 20)
-  assert.equal(S.planCheckRequests(many, 120).length, 0)
+  assert.equal(S.planCheckRequests(many, 160).length, 20)
+  assert.equal(S.planCheckRequests(many, 180).length, 0)
+  assert.equal(S.CHECK_HOUR_CAP, 180)
+  // Befund 22.12.: Auftragsliste an den Dienst reicht laenger zurueck als sein 10-min-Takt
+  assert.ok(S.PENDING_WINDOW_MS >= 15 * 60_000)
   assert.equal(S.planCheckRequests(many, 500).length, 0)
   // Optionen duerfen nur senken
   assert.equal(S.planCheckRequests(many, 0, {block: 999}).length, 30)
@@ -73,7 +76,7 @@ test('FR: eigener Plan je Markt, gleiche Grenzen, nie gemischt', () => {
   assert.deepEqual(S.planCheckRequests(mixed, 0).map((x) => x.id), ['sec1'])
   const many = Array.from({length: 100}, (_, i) => c(i, {market: 'FR'}))
   assert.equal(S.planCheckRequests(many, 0, {market: 'FR'}).length, 30)
-  assert.equal(S.planCheckRequests(many, 120, {market: 'FR'}).length, 0)
+  assert.equal(S.planCheckRequests(many, 180, {market: 'FR'}).length, 0)
 })
 
 test('FR im Sync: eigener Schalter, Quelle je Markt, hoechstens ein Block je 10 Min.', () => {
@@ -85,4 +88,10 @@ test('FR im Sync: eigener Schalter, Quelle je Markt, hoechstens ein Block je 10 
   assert.doesNotMatch(s, /\.eq\("market", "DE"\)/)
   // Codex-P2: nur Raeume mit in_master im Zielmarkt; (b) 22.12. zusaetzlich neue Feed-Kandidaten (Label "neu")
   assert.match(s, /s\.row\.creator_id && \(s\.row\.in_master === true \|\| istNeu\(s\)\) && s\.row\.market === market/)
+})
+
+test('Befund 22.12.: Auftragsliste an den Pruefdienst nutzt das 15-min-Fenster und bis zu 100 Eintraege', () => {
+  const s = readFileSync(new URL('../lib/sync/live-rooms.ts', import.meta.url), 'utf8')
+  assert.match(s, /\.gte\("check_requested_at", new Date\(now - PENDING_WINDOW_MS\)\.toISOString\(\)\)/)
+  assert.match(s, /\.order\("check_requested_at", \{ ascending: false \}\)\s*\.limit\(100\);/)
 })

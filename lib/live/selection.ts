@@ -304,10 +304,16 @@ export function nextDecision(
 // Durchsatz, damit keine Auftraege verfallen:
 //   * nur DE (der Pruefdienst prueft nur DE)
 //   * je Aufruf hoechstens ein Block (CHECK_BLOCK = 30 Handles)
-//   * offene Auftraege der letzten Stunde hoechstens 4 Bloecke (CHECK_HOUR_CAP = 120)
+//   * offene Auftraege der letzten Stunde hoechstens 6 Bloecke (CHECK_HOUR_CAP = 180,
+//     Entscheidung Nesip C10: 30 je Block, 6 Bloecke je Stunde)
 // Reihenfolge: juengste LIVE-Meldung zuerst, bei Gleichstand ID (stabil).
 export const CHECK_BLOCK = 30;
-export const CHECK_HOUR_CAP = 120;
+export const CHECK_HOUR_CAP = 180;
+// Befund 22.12.: Der Pruefdienst laeuft alle 10 min, die Auftragsliste zeigte nur 5 min.
+// Auftraege direkt nach einem Lauf verfielen vor dem naechsten (nur 41 % beantwortet).
+// Die Liste an den Dienst reicht deshalb 15 min zurueck. Die Frische der PRUEFUNG fuer die
+// Anzeige (CHECK_TTL_MS) bleibt unveraendert.
+export const PENDING_WINDOW_MS = 15 * 60_000;
 
 /** (b) 22.12.: Raum eines neuen Feed-Kandidaten (nicht in der Masterliste, Label "neu"). */
 export function istNeu(r: unknown): boolean {

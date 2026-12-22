@@ -33,7 +33,7 @@ test('Pruefauftraege: Masterliste zuerst, neue danach, gleiche Grenzen', () => {
   const viele = Array.from({length: 80}, (_, i) => c(i, i % 2 === 0, i))
   assert.equal(S.planCheckRequests(viele, 0).length, 30)          // Block 30
   assert.ok(S.planCheckRequests(viele, 0).every((x) => !x.neu))   // 40 Master-Raeume fuellen den Block
-  assert.equal(S.planCheckRequests(viele, 110).length, 10)        // Stundenrest 120 - 110
+  assert.equal(S.planCheckRequests(viele, 170).length, 10)        // Stundenrest 180 - 170 (C10)
 })
 
 test('Server: Auftraege auch fuer neu, Karte zeigt "neu"', () => {
