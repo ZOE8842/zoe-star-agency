@@ -58,6 +58,8 @@ export interface ZoeProfile {
   session?: number; // Start oder erste Sichtung als Vergleichswert im Profil. Keine Raum-ID.
   seenAt?: number; // Scout 22.12.: letzte Sichtung (status_at des Raums), ms UTC
   invitation?: "regular" | "premium"; // nur aus der Pruefzeile (zoe:invite:*), sonst fehlt das Feld
+  // 0078: belegte Profildaten aus der Masterliste (Haupt-PC) mit Stand der Quelle
+  masterProfile?: ZoeMasterProfile;
   detail?: import("./creator-detail").CreatorDetail;
   // ZOE 1.6 (Raumtest): https://www.tiktok.com/@<aktueller Handle>/live, serverseitig
   // geprueft (lib/live/view.ts tiktokLiveUrl). Nur fuer frisch LIVE gemeldete Profile.
@@ -679,6 +681,17 @@ export function ownListState(shown: number, total: number | null, stale: boolean
   return { state: "complete", shown, total, note: `Vollständig: ${total} von ${total} LIVEs.` };
 }
 
+export interface ZoeMasterProfile {
+  follower: number | null;
+  seenCount: number | null;
+  firstSeen: number | null;
+  lastSeen: number | null;
+  ranking: number | null;
+  creatorType: "Regular" | "Premium" | null; // Backstage-Abgleich je Creator, keine Raumpruefung
+  quelle: "master_scout" | "france_scout";
+  stand: number; // Aenderungszeit der Quelldatei
+}
+
 export interface CandInput {
   now: number;
   rooms: CandRoom[];
@@ -699,6 +712,8 @@ export interface CandInput {
   hidden?: Set<string>;
   // Anzeige fuer ausgeblendete Profile ohne aktuellen Raum (Handle/Markt aus live_personal_hides)
   hiddenInfo?: Map<string, { handle: string; market: ZoeMarket }>;
+  // 0078: Profil je sec_uid (nur fremde Kandidaten des Markts)
+  profiles?: Map<string, ZoeMasterProfile>;
 }
 
 // ZOE 1.1: Gruen gehoert dem, der es gesetzt hat. Ist ein Betrachter bekannt,
@@ -811,6 +826,7 @@ export function buildCandidates(input: CandInput): ZoeProfile[] {
         handle: r.handle,
         session: r.start,
         seenAt: r.at,
+        ...(input.profiles?.get(id) ? { masterProfile: input.profiles.get(id) } : {}),
         market,
         own: false,
         live,

@@ -35,6 +35,8 @@ export interface LivePayload {
     live_total?: number | null;
     live_now: { handle: string; diamonds?: number | null; room_id?: string }[];
   }[];
+  // 0078: belegte Profildaten aus der Masterliste (optional)
+  profiles?: Record<string, unknown>[];
 }
 
 const TEAM_HANDLE_RE = /^[a-z0-9._]{1,64}$/;
@@ -252,6 +254,16 @@ export async function syncLiveRooms(payload: LivePayload): Promise<LiveSyncResul
     throw new Error(`live_ingest failed: ${error.message}`);
   }
 
+  // 0078: Profile getrennt schreiben; fehlt die Migration, bleibt der Sync unveraendert
+  let profilesWritten: number | null = null;
+  if (payload.profiles && payload.profiles.length > 0) {
+    const { data: n, error: pErr } = await sb.rpc("scout_profiles_ingest", { p: payload.profiles });
+    if (!pErr && typeof n === "number") profilesWritten = n;
+    else if (pErr && !isMissingRelation(pErr) && pErr.code !== "PGRST202" && pErr.code !== "42883") {
+      throw new Error(`scout_profiles_ingest failed: ${pErr.message}`);
+    }
+  }
+
   const alerts = await computeAlerts(sb, now);
   const autoRequested = await autoRequestChecks(sb, now);
 
@@ -265,7 +277,7 @@ export async function syncLiveRooms(payload: LivePayload): Promise<LiveSyncResul
 
   const result: LiveSyncResult = {
     ok: true,
-    written: (written ?? {}) as Record<string, number>,
+    written: { ...((written ?? {}) as Record<string, number>), ...(profilesWritten !== null ? { profiles: profilesWritten } : {}) },
     alerts_armed: alerts.armed,
     alerts_created: alerts.created,
     checks_requested: alerts.requested + autoRequested,

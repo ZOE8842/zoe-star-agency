@@ -41,6 +41,7 @@ import {
   type CandOwn,
   type CandRoom,
   type ZoeMarket,
+  type ZoeMasterProfile,
   type ZoeRequest,
   type ZoeResponse,
   type ZoeSummary,
@@ -482,6 +483,38 @@ async function monthlyFor(sb: SupabaseClient, items: { own: boolean; market: Zoe
   return out;
 }
 
+// 0078: belegte Profildaten der gesichteten fremden Kandidaten (Admin-Lesen ueber RLS).
+// Fehlt die Tabelle oder ist sie nicht lesbar, gibt es keine Profile (Anzeige "Nicht belegt").
+async function loadScoutProfiles(
+  sb: SupabaseClient,
+  market: ZoeMarket,
+  rooms: { id: string | null; market: string; isTeam?: boolean }[],
+): Promise<Map<string, ZoeMasterProfile>> {
+  const out = new Map<string, ZoeMasterProfile>();
+  const ids = [...new Set(rooms.filter((r) => r.market === market && r.id && !r.isTeam).map((r) => r.id as string))];
+  const num = (v: unknown): number | null => (typeof v === "number" && Number.isSafeInteger(v) ? v : typeof v === "string" && /^[0-9]{1,15}$/.test(v) ? Number(v) : null);
+  const ts = (v: unknown): number | null => { const t = typeof v === "string" ? Date.parse(v) : NaN; return Number.isFinite(t) ? t : null; };
+  for (let i = 0; i < ids.length && i < 2000; i += 200) {
+    const { data, error } = await sb
+      .from("scout_profiles")
+      .select("creator_id,follower,seen_count,first_seen,last_seen,ranking_position,creator_type,quelle,quelle_stand")
+      .eq("market", market)
+      .in("creator_id", ids.slice(i, i + 200));
+    if (error || !Array.isArray(data)) return out;
+    for (const r of data as Record<string, unknown>[]) {
+      const stand = ts(r.quelle_stand);
+      if (typeof r.creator_id !== "string" || stand === null) continue;
+      out.set(r.creator_id, {
+        follower: num(r.follower), seenCount: num(r.seen_count), firstSeen: ts(r.first_seen), lastSeen: ts(r.last_seen),
+        ranking: num(r.ranking_position),
+        creatorType: r.creator_type === "Regular" || r.creator_type === "Premium" ? r.creator_type : null,
+        quelle: r.quelle === "france_scout" ? "france_scout" : "master_scout", stand,
+      });
+    }
+  }
+  return out;
+}
+
 // Aktive Masterliste je Markt aus live_source_health (service master_list):
 // rooms_seen = Anzahl Profile, last_success_at = Exportzeit. Fehlt sie: unbekannt.
 function masterListOf(data: LiveData, market: ZoeMarket): { total: number | null; at: number | null } {
@@ -633,6 +666,7 @@ export async function zoeQueryData(
     roomTTL: BOARD_ROOM_TTL_MS,
     checkTTL: CHECK_TTL_MS,
   };
+  if (recruiting) candInput.profiles = await loadScoutProfiles(sb, req.market, candInput.rooms);
   const all = buildCandidates(candInput);
 
   const page = queryProfiles(all, req);

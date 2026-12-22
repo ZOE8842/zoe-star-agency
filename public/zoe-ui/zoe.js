@@ -294,6 +294,16 @@ function mount(el,api,opts={}){
  (master||view==='off'||view==='hidden'?`<div class="tabs">${btn('go-master',tag('Kandidaten',c.master),on(view,'master'))}${btn('go-hidden',tag('Ausgeblendet',c.hidden),on(view,'hidden'))}${btn('go-off',tag('Global aus',c.off),on(view,'off'))}</div>`:'');
  }
  // Scout 22.12. (Vorgabe Nesip): kein Videospieler fuer fremde LIVEs mehr (Medien-Schnittstelle entfernt).
+ // 0078: belegte Profildaten aus der Masterliste (Haupt-PC). Nur vorhandene Werte, mit Quelle und Stand.
+ // Diamanten im Monat gibt es fuer fremde Creator in keiner Quelle und werden nicht angezeigt.
+ function masterProfilePanel(m){
+   const d=t=>Number.isFinite(t)?new Date(t).toLocaleDateString('de-DE',{timeZone:'Europe/Berlin',day:'2-digit',month:'2-digit',year:'numeric'}):'–';
+   const stand=Number.isFinite(m.stand)?new Date(m.stand).toLocaleString('de-DE',{timeZone:'Europe/Berlin',day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'}):'–';
+   const rows=[['Follower',fmt(m.follower)],['Sichtungen',fmt(m.seenCount)],['Zuerst gesehen',d(m.firstSeen)],['Zuletzt gesehen',d(m.lastSeen)],
+     ['Ranking',m.ranking==null?'–':'#'+fmt(m.ranking)],['Einladungsart (Backstage, je Creator)',m.creatorType==='Premium'?'Premium':m.creatorType==='Regular'?'Regulär':'–']];
+   return '<h3>Aus der Masterliste</h3><div class="stats">'+rows.map(([k,v])=>`<div><small>${esc(k)}</small><strong>${esc(String(v))}</strong></div>`).join('')+'</div>'+
+     `<small>Quelle: ${m.quelle==='france_scout'?'France Scout':'Master Scout'} (Haupt-PC), Stand ${esc(stand)}. Diamanten im Monat: nicht belegt. Die Einladungsart hier ist kein Prüfergebnis für diesen LIVE.</small>`;
+ }
  function masterSub(){
    const a=result.masterActive,t=a&&Number.isSafeInteger(a.total)?fmt(a.total):'unbekannt';
    const st=a&&Number.isSafeInteger(a.at)?' · Stand '+new Date(a.at).toLocaleString('de-DE',{timeZone:'Europe/Berlin',day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'}):'';
@@ -372,7 +382,7 @@ function mount(el,api,opts={}){
  <div class="stats">${stats.map(([txt,val])=>`<div><small>${txt}</small><strong>${val}</strong></div>`).join('')}</div>
  ${p.watch?`<div class="highlight">${ic('Star')}<div><strong>${esc(p.watch)}</strong><small>${p.gift?esc(p.gift.name)+' · '+fmt(p.gift.amount)+' '+esc(p.gift.unit):'Markierter Supporter · Geschenk unbestätigt'}</small></div></div>`:''}
  ${api.demo?'':supportBlock(p,result?.supportState)}
- ${/* ZOE 1.5 (03/09): Profilindex eigener Creator aus creator-detail.js, sonst bisherige Historie */p.detail?creatorDetailPanel(p.detail):!p.own&&p.sessions==null&&!(p.history||[]).length?`<h3>Frühere LIVEs</h3><small>Nicht belegt: Für fremde Creator liegen im Portal keine früheren LIVE-Termine, Häufigkeit, Diamanten oder Einladungsart vor. Grundlage wäre die Masterliste am Haupt-PC.</small>`:`<h3>Letzte Lives</h3><small>${fmt(p.sessions)} Streams an ${fmt(p.days)} Tagen · letzte 30 Tage</small>
+ ${/* ZOE 1.5 (03/09): Profilindex eigener Creator aus creator-detail.js, sonst bisherige Historie */p.detail?creatorDetailPanel(p.detail):!p.own&&p.masterProfile?masterProfilePanel(p.masterProfile):!p.own&&p.sessions==null&&!(p.history||[]).length?`<h3>Frühere LIVEs</h3><small>Nicht belegt: Für fremde Creator liegen im Portal keine früheren LIVE-Termine, Häufigkeit, Diamanten oder Einladungsart vor. Grundlage wäre die Masterliste am Haupt-PC.</small>`:`<h3>Letzte Lives</h3><small>${fmt(p.sessions)} Streams an ${fmt(p.days)} Tagen · letzte 30 Tage</small>
  ${(p.history||[]).map(h=>`<div class="history"><span>${esc(h.date)}</span><span>${time(h.minutes)}</span><b>${stone()}${fmt(h.diamonds)}</b></div>`).join('')}`}
  ${!p.own?`<div class="foot">${decisions(p,true)}${/* ZOE 1.4: globales Deaktivieren nur in der Masterliste, eigene Admin-Aktion mit Begründung */view==='master'&&api.global&&p.status==='active'&&!p.hidden?btn('confirm-off',ic('X',16)+'Global deaktivieren …','restore'):''}<small>${p.status==='off'?'Globaler Ausschluss. Nur manuelles Aktivieren hebt ihn auf.':p.status==='mine'?'Gib das Profil zuerst frei, bevor du es persönlich ausblendest.':p.status==='taken'?'Von jemand anderem reserviert.':'„Ausblenden“ gilt nur für dich. Alle anderen sehen das Profil weiter. „Zu mir“ reserviert es für dich allein.'}</small></div>`:''}</div>`);
  if(p.live&&p.own)cleanVideo=api.attachPreview?.($('#preview'),p);   /* 22.12.: fremde LIVEs nur extern */

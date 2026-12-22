@@ -127,6 +127,22 @@ const TeamSchema = z.object({
     .max(300),
 });
 
+// 0078: belegte Profildaten aus der Masterliste (Haupt-PC), je gesichtetem Kandidaten
+const isoTs = z.string().datetime({ offset: true });
+const ProfileSchema = z.object({
+  market: z.enum(["DE", "FR"]),
+  creator_id: z.string().regex(/^[A-Za-z0-9_.-]{1,128}$/),
+  handle: z.string().regex(/^[a-z0-9._]{1,64}$/),
+  follower: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER).nullable().optional(),
+  seen_count: z.number().int().min(0).max(2_000_000_000).nullable().optional(),
+  first_seen: isoTs.nullable().optional(),
+  last_seen: isoTs.nullable().optional(),
+  ranking_position: z.number().int().min(1).max(2_000_000_000).nullable().optional(),
+  creator_type: z.enum(["Regular", "Premium"]).nullable().optional(),
+  quelle: z.enum(["master_scout", "france_scout"]).optional(),
+  quelle_stand: isoTs,
+});
+
 const BodySchema = z
   .object({
     rooms: z.array(RoomSchema).max(500).default([]),
@@ -135,10 +151,12 @@ const BodySchema = z
     checks: z.array(CheckSchema).max(500).default([]),
     health: z.array(HealthSchema).max(20).default([]),
     team: z.array(TeamSchema).max(2).default([]),
+    profiles: z.array(ProfileSchema).max(500).default([]),
   })
   .refine(
     (b) =>
-      b.rooms.length + b.metrics.length + b.events.length + b.checks.length + b.health.length + b.team.length > 0,
+      b.rooms.length + b.metrics.length + b.events.length + b.checks.length + b.health.length + b.team.length +
+        b.profiles.length > 0,
     "empty payload",
   );
 
