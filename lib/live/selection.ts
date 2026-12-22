@@ -107,7 +107,7 @@ export function select<R extends RoomRecord>(input: SelectInput<R>): SelectResul
   const active = latest(rooms.filter((s) => s.market === market), (r) => r.id);
   const result: SelectResult<R> = { scout: [], team: [], pending: [], unclear: [] };
   for (const s of active.values()) {
-    if (s.ambiguous || !required(s.id) || !required(s.room) || !recent(s.at, now, roomTTL)) continue;
+    if (s.ambiguous || !required(s.id) || !required(s.room) || !recent(s.at, now, raumFrist(s, roomTTL))) continue;
     if (!Number.isSafeInteger(s.start) || s.start > s.at) continue;
     if (s.live === null) {
       // Fehler oder unbekannt: weder LIVE noch beendet. Sichtbar halten.
@@ -316,6 +316,18 @@ export function istNeu(r: unknown): boolean {
   const l = Array.isArray(o.labels) ? o.labels : Array.isArray(o.row?.labels) ? o.row?.labels : null;
   // Update 7: auch Backstage-Vorschlaege (Label "backstage") ohne Masterliste werden geprueft
   return Array.isArray(l) && (l.includes("neu") || l.includes("backstage"));
+}
+
+/** FR-Suche 22.12.: Sichtung aus fr_live_search (Label "fr_suche"), Such-Takt 15 min. */
+export const FR_SUCHE_TTL_MS = 15 * 60_000;
+export function istFrSuche(r: unknown): boolean {
+  const o = (r ?? {}) as { labels?: unknown; row?: { labels?: unknown } };
+  const l = Array.isArray(o.labels) ? o.labels : Array.isArray(o.row?.labels) ? o.row?.labels : null;
+  return Array.isArray(l) && l.includes("fr_suche");
+}
+/** Anzeige-Frist eines Raums: FR-Suche 15 min, sonst die uebergebene Frist. */
+export function raumFrist(r: unknown, ttl: number): number {
+  return istFrSuche(r) ? Math.max(ttl, FR_SUCHE_TTL_MS) : ttl;
 }
 
 export interface CheckCandidate {

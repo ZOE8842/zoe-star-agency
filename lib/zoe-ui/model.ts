@@ -59,6 +59,7 @@ export interface ZoeProfile {
   seenAt?: number; // Scout 22.12.: letzte Sichtung (status_at des Raums), ms UTC
   neu?: boolean; // (b) neuer Feed-Kandidat (noch nicht in der Masterliste)
   quelle?: "master" | "neu" | "backstage"; // Update 7: Herkunft des Kandidaten
+  frSuche?: boolean; // FR-Suche: Zeile zeigt "gesichtet vor n min"
   checkedAt?: number; // Update 7: Zeit der positiven Pruefung dieses Raums (nur bei frei)
   invitation?: "regular" | "premium"; // nur aus der Pruefzeile (zoe:invite:*), sonst fehlt das Feld
   // 0078: belegte Profildaten aus der Masterliste (Haupt-PC) mit Stand der Quelle
@@ -600,6 +601,7 @@ export interface CandRoom {
   inMaster: boolean;
   neu?: boolean; // (b) neuer Feed-Kandidat ohne Masterliste
   backstage?: boolean; // (c) Backstage-Vorschlag (Label "backstage")
+  frSuche?: boolean; // FR-Suche (Label "fr_suche"), Sichtung bis 15 min frisch
   isTeam: boolean;
   diamonds: number | null;
   viewersNow: number | null;
@@ -781,7 +783,9 @@ export function statusFromDb(
 }
 
 function liveState(r: CandRoom, now: number, ttl: number): boolean | null {
-  const fresh = r.at <= now && now - r.at <= ttl;
+  // FR-Suche 22.12.: Sichtungen aus der FR-Suche (Takt 15 min) gelten 15 min
+  const frist = r.frSuche ? Math.max(ttl, 15 * 60_000) : ttl;
+  const fresh = r.at <= now && now - r.at <= frist;
   if (r.status === "unknown" || r.status === "error") return null;
   if (r.status === "ended") return false;
   // "live", aber alte Meldung: unklar, nicht offline
@@ -875,6 +879,7 @@ export function buildCandidates(input: CandInput): ZoeProfile[] {
         handle: r.handle,
         session: r.start,
         seenAt: r.at,
+        ...(r.frSuche ? { frSuche: true } : {}),
         ...(r.neu && !r.inMaster ? { neu: true } : {}),
         ...(eligible === "free" && proof?.eligible === true && proof.room === r.room ? { checkedAt: proof.at } : {}),
         // Update 7: Quelle klein auf der Karte (Masterliste / neu aus dem Feed / Backstage-Vorschlag)
