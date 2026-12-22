@@ -56,6 +56,8 @@ export interface ZoeProfile {
   scoutUntil?: number; // excl. expiry of the current pair (room, positive check)
   backstageRoomId?: string; // Nur autorisierte eigene LIVE-Sitzung, nie als JS-Zahl.
   session?: number; // Start oder erste Sichtung als Vergleichswert im Profil. Keine Raum-ID.
+  seenAt?: number; // Scout 22.12.: letzte Sichtung (status_at des Raums), ms UTC
+  invitation?: "regular" | "premium"; // nur aus der Pruefzeile (zoe:invite:*), sonst fehlt das Feld
   detail?: import("./creator-detail").CreatorDetail;
   // ZOE 1.6 (Raumtest): https://www.tiktok.com/@<aktueller Handle>/live, serverseitig
   // geprueft (lib/live/view.ts tiktokLiveUrl). Nur fuer frisch LIVE gemeldete Profile.
@@ -808,6 +810,7 @@ export function buildCandidates(input: CandInput): ZoeProfile[] {
         version: decision?.version ?? 0,
         handle: r.handle,
         session: r.start,
+        seenAt: r.at,
         market,
         own: false,
         live,

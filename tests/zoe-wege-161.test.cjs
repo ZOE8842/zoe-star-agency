@@ -93,8 +93,16 @@ for(const file of ['zoe.js','scout-1.1.js']){
   assert.doesNotMatch(nodes.dialog.innerHTML,/iframe|www.tiktok.com\/@probe_de\/live" title/)
   app.destroy()
  })
- test(file+' keine offenen Prüfungen, unsicheren Handles oder veralteten Links',async()=>{
-  for(const [delta,flags] of [[{eligible:'pending'}],[{handle:'bad?x=3'}],[{hidden:true}],[{}, {feedOK:false}],[{market:'FR'}]]){
+ test(file+' Scout-Liste 22.12.: Prüfung fehlt sichtbar, aber ohne Zusage',{skip:file!=='zoe.js'&&'nur ZOE-UI (Scout 1.1 hat eine eigene Oberflaeche)'},async()=>{
+  // Vorgabe Nesip 22.12.: Karte zeigt den Pruefstatus; ohne Pruefung keine Zusage (Gruen), kein Video
+  const {app,resolve,nodes,profile}=mount(file,true)
+  await resolve({...profile,eligible:'pending'})
+  assert.match(nodes['#results'].innerHTML,/<span class="pruef offen">Prüfung fehlt<\/span>/)
+  assert.doesNotMatch(nodes['#results'].innerHTML,/data-a="mine"|room-test|<video|iframe/)
+  app.destroy()
+ })
+ test(file+' keine unsicheren Handles oder veralteten Links',async()=>{
+  for(const [delta,flags] of [[{handle:'bad?x=3'}],[{hidden:true}],[{}, {feedOK:false}],[{market:'FR'}]]){
    const {app,resolve,nodes,profile}=mount(file,true)
    await resolve({...profile,...delta},flags)
    assert.doesNotMatch(nodes['#results'].innerHTML,/tiktok.com\/@|room-test|Prüfung offen/)

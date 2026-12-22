@@ -23,9 +23,7 @@ export type ZoeAdapter = {
   subscribe?(invalidate: () => void): () => void;
   // ZOE-Patch P6: ab diesem Alter des letzten erfolgreichen Abrufs "Stand veraltet", LIVE "unklar"
   staleAfterMs?: number;
-  // Server-authorized playback only. Never send a TikTok session or source URL to the client.
-  openScoutStream?(request: {market: ZoeMarket; creator: string; room: string; signal: AbortSignal}):
-    Promise<{stream: MediaStream; release: () => void} | null>;
+  // Scout 22.12. (Vorgabe Nesip): kein Video fuer fremde LIVEs, nur der externe Link.
   attachPreview?: Player;
   attachTile?: Player;
   readSlots?(id: string): Promise<string[]>;
@@ -84,7 +82,7 @@ export function ZoeOverlay({
   return (
     <>
       <Script
-        src="/zoe-ui/zoe.js?v=23-u3-ohne-eigen"
+        src="/zoe-ui/zoe.js?v=24-u4-scout-liste"
         strategy="afterInteractive"
         onLoad={() => {
           ownUI = (window as Window & { ZoeUI?: UI }).ZoeUI;
