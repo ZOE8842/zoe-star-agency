@@ -268,3 +268,11 @@ test('Codex-P2 Update 7: Summe nur bei drei Werten, Schulungen je Markt, Kennzah
   assert.match(ui, /unbekannt \(kein vollständiger Abgleich belegt\)/)
   assert.match(ui, /x\.applicantsAt\?' \(Stand '/)
 })
+
+test('Codex-P2 Runde 2: Schulungen je Markt ohne Schein-0 und ohne fremde ungeklaerte Faelle', () => {
+  const rd = (p) => readFileSync(new URL('../' + p, import.meta.url), 'utf8')
+  const s = rd('lib/heute/load-aufgaben.ts')
+  assert.match(s, /if \(only\) return trainingTask\(\{ kind: "failed", message: pv\.reason \}\);/)
+  assert.match(s, /st\.meta\.unresolvedByMarket\?\.\[only\]/)
+  assert.match(rd('lib/akademie/snapshot.ts'), /unresolvedByMarket: \{\s*DE: s\.unresolved\.filter\(\(u\) => u\.market === "DE"\)\.length/)
+})
