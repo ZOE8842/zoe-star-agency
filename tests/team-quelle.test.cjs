@@ -74,11 +74,11 @@ test("markRefreshing: Text 'wird aktualisiert', Zahl bleibt unklar", () => {
   const s = readFileSync("lib/zoe-ui/server.ts", "utf8");
   const src = s.slice(s.indexOf("export function markRefreshing("), s.indexOf("// Update 6 (0079): Tagesdiamanten-Verlauf lesen"));
   const mark = new Function(stripTypeScriptTypes(src).replace(/^export /m, "") + "\nreturn markRefreshing;")();
-  const a = mark({ stale: false, liveCount: null, text: "Backstage DE: Stand 20.12. 10:00 · LIVE-Liste Stand 20.12. 10:00, veraltet (älter als 35 Min.), LIVE-Angaben unklar" });
-  assert.match(a.text, /wird aktualisiert … \(LIVE-Liste Stand 20\.12\. 10:00\)/);
+  const a = mark({ stale: false, liveCount: null, text: "Backstage DE: Stand 20.12. 10:00 · LIVE-Liste Stand 20.12., 10:00, veraltet (älter als 35 Min.), LIVE-Angaben unklar" });
+  assert.match(a.text, /wird aktualisiert … \(LIVE-Liste Stand 20\.12\., 10:00\)/);
   assert.equal(a.liveCount, null);
-  const b = mark({ stale: true, liveCount: null, text: "Jetzt LIVE · Team DE · Stand 20.12. 10:00 abgelaufen, LIVE unklar." });
-  assert.match(b.text, /wird aktualisiert … \(Stand 20\.12\. 10:00\)/);
+  const b = mark({ stale: true, liveCount: null, text: "Jetzt LIVE · Team DE · Stand 20.12., 10:00 abgelaufen, LIVE unklar." });
+  assert.match(b.text, /wird aktualisiert … \(Stand 20\.12\., 10:00\)/);
   const fresh = { stale: false, liveCount: 3, text: "frisch" };
   assert.equal(mark(fresh), fresh);
 });

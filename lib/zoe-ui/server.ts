@@ -228,8 +228,8 @@ async function refreshPending(sb: SupabaseClient, market: ZoeMarket, now: number
 export function markRefreshing(info: OwnInfo): OwnInfo {
   if (!info.stale && info.liveCount !== null) return info;
   const text = info.text
-    .replace(/LIVE-Liste Stand ([0-9.: ]+), veraltet \(älter als \d+ Min\.\), LIVE-Angaben unklar/, "wird aktualisiert … (LIVE-Liste Stand $1)")
-    .replace(/Stand ([0-9.: ]+) abgelaufen, LIVE unklar/, "wird aktualisiert … (Stand $1)");
+    .replace(/LIVE-Liste Stand ([0-9.:, ]+?), veraltet \(älter als \d+ Min\.\), LIVE-Angaben unklar/, "wird aktualisiert … (LIVE-Liste Stand $1)")
+    .replace(/Stand ([0-9.:, ]+?) abgelaufen, LIVE unklar/, "wird aktualisiert … (Stand $1)");
   return text === info.text ? { ...info, text: "wird aktualisiert … " + info.text } : { ...info, text };
 }
 
