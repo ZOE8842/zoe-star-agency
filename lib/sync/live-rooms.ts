@@ -293,9 +293,27 @@ async function autoRequestChecksMarket(
     // Codex-P2 Uebergang: solange das Protokoll juenger als eine Stunde ist, fehlen fruehere Versuche;
     // dann zaehlen die Zeilen aus live_rooms ZUSAETZLICH (konservativ), und die Datenbank bekommt ein
     // entsprechend kleineres Stundenbudget. Danach zaehlt nur das Protokoll (exakt).
+    // Codex-P2 R3: Auftraege ausserhalb des Protokolls (z. B. "Bestaetigen" ueber live_request_check)
+    // zaehlen zusaetzlich; ein solcher Zeitstempel aus der letzten Stunde wird nie ueberschrieben.
+    const { data: pr, error: prErr } = await sb
+      .from("live_check_attempts")
+      .select("room_id,creator_id,attempted_at")
+      .eq("market", market)
+      .gt("attempted_at", new Date(now - 3600_000).toISOString())
+      .limit(OPEN_CHECK_ROWS);
+    if (prErr || !Array.isArray(pr) || pr.length >= OPEN_CHECK_ROWS) return 0;
+    const inProto = new Set((pr as { room_id: string; creator_id: string; attempted_at: string }[])
+      .map((r) => `${r.room_id}|${r.creator_id}|${Date.parse(r.attempted_at)}`));
+    const fremd = new Set<string>();
+    for (const r of data.rooms) {
+      const req = r.row.check_requested_at ? Date.parse(r.row.check_requested_at) : NaN;
+      if (r.market !== market || !r.row.creator_id || !Number.isFinite(req) || req <= now - 3600_000 || req > now) continue;
+      const key = `${r.room}|${r.row.creator_id}|${req}`;
+      if (!inProto.has(key)) fremd.add(key);
+    }
     const extra = proto.vollStunde ? 0 : versucheStunde0;
-    const hour = proto.hour + extra;
-    const capDb = Math.max(0, CHECK_HOUR_CAP - extra);
+    const hour = proto.hour + extra + (proto.vollStunde ? fremd.size : 0);
+    const capDb = Math.max(0, CHECK_HOUR_CAP - extra - (proto.vollStunde ? fremd.size : 0));
     const block = Math.max(0, Math.min(blockLeft, CHECK_BLOCK - proto.block));
     if (!block || !capDb) return 0;
     // Codex-P2 R2: bereits einmal wiederholte unbeantwortete Raeume vorab ausschliessen, damit sie keine
@@ -318,6 +336,8 @@ async function autoRequestChecksMarket(
     for (const c of planCheckRequests(planbar, hour, { market, block, now, unbeantwortetNach: UNBEANTWORTET_MIT_PROTOKOLL_MS })) {
       const kind = anforderbar(c, now, UNBEANTWORTET_MIT_PROTOKOLL_MS);
       if (!kind || (c.requestedAt !== null && !c.requestedRaw)) continue;
+      // fremden Auftrag der letzten Stunde nie ueberschreiben (sonst fiele er aus dem Zaehler)
+      if (c.requestedAt !== null && fremd.has(`${c.room}|${c.id}|${c.requestedAt}`)) continue;
       const { data: res, error } = await sb.rpc("live_check_attempt", {
         p_market: market, p_room_id: c.room, p_creator_id: c.id, p_old: c.requestedRaw, p_kind: kind,
         p_hour_cap: capDb, p_block: CHECK_BLOCK,

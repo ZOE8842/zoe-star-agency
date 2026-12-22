@@ -168,10 +168,13 @@ test('Sync 7.1.8: Protokoll-Weg ueber live_check_attempt, Rueckfall ohne 0085', 
   assert.match(src, /const proto = await attemptCounts\(sb, market, now\);/)
   // Codex-P2: Uebergang konservativ (Summe), DB-Budget entsprechend kleiner; Lesefehler -> keine Auftraege
   assert.match(src, /const extra = proto\.vollStunde \? 0 : versucheStunde0;/)
-  assert.match(src, /const capDb = Math\.max\(0, CHECK_HOUR_CAP - extra\);/)
+  assert.match(src, /const capDb = Math\.max\(0, CHECK_HOUR_CAP - extra - \(proto\.vollStunde \? fremd\.size : 0\)\);/)
   assert.match(src, /sb\.rpc\("live_check_attempt", \{/)
   assert.match(src, /p_hour_cap: capDb, p_block: CHECK_BLOCK,/)
   assert.match(src, /if \(proto === "unlesbar"\) return 0;/)
+  // Codex-P2 R3: fremde (manuelle) Auftraege zaehlen mit und werden nie ueberschrieben
+  assert.match(src, /const hour = proto\.hour \+ extra \+ \(proto\.vollStunde \? fremd\.size : 0\);/)
+  assert.match(src, /if \(c\.requestedAt !== null && fremd\.has\(`\$\{c\.room\}\|\$\{c\.id\}\|\$\{c\.requestedAt\}`\)\) continue;/)
   // Codex-P2 R2: ausgeschoepfte Wiederholungen belegen keine Plaetze im Plan
   assert.match(src, /const planbar = pending\.filter\(\(c\) => !\(used\.has\(`\$\{c\.room\}\|\$\{c\.id\}`\) && anforderbar\(c, now, UNBEANTWORTET_MIT_PROTOKOLL_MS\) === "unbeantwortet"\)\);/)
   assert.match(src, /if \(error\) break;/)
