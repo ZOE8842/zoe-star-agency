@@ -386,7 +386,7 @@ function mount(el,api,opts={}){
  const n=x.notices,unread=n&&Number.isFinite(n.unread)?n.unread:null;
  const ab=x.abnormal,L=h.leads;
  return `<div class="rows">`+
-  `<button type="button" data-a="leads" class="line">${ic('UsersRound',21)}<div><strong>Zur Überprüfung <b class="num u7-count">${x.review==null?'–':fmt(x.review)}</b></strong><small>${x.review==null?'Eintrag fehlt im Backstage-Stand':names?'Neueste: '+names:'keine Namen im Stand'}${L&&L.total!=null?' · Lead-Liste '+fmt(L.total):L&&L.reason?' · '+esc(L.reason):''}</small></div><span class="u7-all">Alle ansehen</span>${ic('ChevronRight',18)}</button>`+
+  `<button type="button" data-a="leads" class="line">${ic('UsersRound',21)}<div><strong>Zur Überprüfung <b class="num u7-count">${x.review==null?'–':fmt(x.review)}</b></strong><small>${x.review==null?'Eintrag fehlt im Backstage-Stand':names?'Neueste'+(x.applicantsAt?' (Stand '+esc(berlin(new Date(x.applicantsAt).toISOString()))+')':' (Stand unbekannt)')+': '+names:'keine Namen im Stand'}${L&&L.total!=null?' · Lead-Liste '+fmt(L.total):L&&L.reason?' · '+esc(L.reason):''}</small></div><span class="u7-all">Alle ansehen</span>${ic('ChevronRight',18)}</button>`+
   `<button type="button" data-a="notices" class="line">${ic('Bell',21)}<div><strong>Benachrichtigungen von Backstage ${unread?`<b class="u7-red" aria-label="${fmt(unread)} ungelesen">${fmt(unread)}</b>`:''}</strong><small>${n?(unread==null?'Anzahl ungelesen fehlt':fmt(unread)+' ungelesen')+(n.total!=null?' · '+fmt(n.total)+' gesamt':''):'nicht im Backstage-Stand'}</small></div>${ic('ChevronRight',18)}</button>`+
   (ab&&ab.total!=null?`<button type="button" data-a="abnormal" class="line">${ic('Eye',21)}<div><strong>Achtung Creator <b class="num u7-count">${fmt(ab.total)}</b></strong><small>Auffälligkeiten laut Backstage</small></div>${ic('ChevronRight',18)}</button>`:'')+
   `</div><div class="srcline${x.stale?' old':''}">Backstage ${esc(market)} · Stand ${esc(bhm(x.at))}${x.stale?' · <b>veraltet, letzter verlässlicher Stand</b>':''}</div>`;
@@ -432,7 +432,7 @@ function mount(el,api,opts={}){
  function leadDetail(l){
  const d=t=>t?esc(berlin(new Date(t).toISOString())):'–';
  const yn=v=>v==null?'–':v?'ja':'nein';
- const rows=[['Beworben',d(l.appliedAt)],['Zuerst gesehen',d(l.firstSeen)],['Zuletzt gesehen',d(l.lastSeen)],['In Backstage',l.gone?'nicht mehr in Backstage':'ja (letzter Stand)'],['Der Agentur beigetreten',yn(l.joined)],['Beworben laut Backstage',yn(l.applied)],['Einladungsprüfung (Code)',l.inviteStatus==null?'–':esc(String(l.inviteStatus))]];
+ const rows=[['Beworben',d(l.appliedAt)],['Zuerst gesehen',d(l.firstSeen)],['Zuletzt gesehen',d(l.lastSeen)],['In Backstage',l.gone?'nicht mehr in Backstage':(leadQ&&leadQ.data&&leadQ.data.fullAt&&leadQ.data.runKnown!==false)?'ja (letzter vollständiger Abgleich)':'unbekannt (kein vollständiger Abgleich belegt)'],['Der Agentur beigetreten',yn(l.joined)],['Beworben laut Backstage',yn(l.applied)],['Einladungsprüfung (Code)',l.inviteStatus==null?'–':esc(String(l.inviteStatus))]];
  return bar('@'+esc(l.handle))+`<div class="stats">${rows.map(([k,v])=>`<div><small>${k}</small><strong>${v}</strong></div>`).join('')}</div>`+
   (TT.test(l.profileUrl||'')?`<a class="u7-act" href="${esc(l.profileUrl)}" target="_blank" rel="noopener noreferrer" title="Externe Seite (TikTok)">Profil öffnen · extern ${ic('ExternalLink',14)}</a>`:'<small>Kein gültiger Profil-Link.</small>')+
   btn('leads-back',ic('ChevronLeft',16)+'Zur Liste','restore');

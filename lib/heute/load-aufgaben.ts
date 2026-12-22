@@ -23,13 +23,14 @@ async function pushCard(sb: SupabaseClient, now: Date): Promise<TaskCard> {
   return pushTask(ov, label, pushDeadline(week).getTime(), now.getTime());
 }
 
-export async function trainingCard(sb: SupabaseClient, now: Date): Promise<TaskCard> {
+// Codex-P2 Update 7: optional nur ein Markt (Dashboard je Markt), ohne Angabe wie bisher DE + FR
+export async function trainingCard(sb: SupabaseClient, now: Date, only?: "DE" | "FR"): Promise<TaskCard> {
   const st = await loadAkademie(now.getTime(), sb).catch(() => ({ kind: "failed" as const, message: "Akademie-Datenstand nicht lesbar." }));
   if (st.kind !== "ok") return trainingTask(st);
   const today = berlinDate(now);
   let due = 0, held = 0, blockedDE: string | undefined;
   const notes: string[] = [];
-  for (const m of ["DE", "FR"] as const) {
+  for (const m of (only ? [only] : ["DE", "FR"]) as ("DE" | "FR")[]) {
     const pv = academyPreview(st.data, m);
     if (!pv.ok) {
       if (m === "DE") blockedDE = pv.reason;

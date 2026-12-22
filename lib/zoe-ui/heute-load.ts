@@ -102,7 +102,7 @@ export async function loadHeute(
     loadExtras(sb, market, now),
     loadLeadSummary(sb, market),
     market === "DE" ? pushSources(sb, new Date(now)).catch(() => ({ today: null, open: null })) : Promise.resolve({ today: null, open: null }),
-    trainingCard(sb, new Date(now)).catch(() => null),
+    trainingCard(sb, new Date(now), market).catch(() => null),
     eventsSoon(sb, now),
   ]);
   const x: ExtrasView | undefined = extras.data;

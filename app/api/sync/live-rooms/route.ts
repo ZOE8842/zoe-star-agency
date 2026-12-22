@@ -145,6 +145,17 @@ const ProfileSchema = z.object({
 
 // 0079 (Update 6): exakter Tageswert je Markt aus dem Jetzt-LIVE-Leser (today_core_metrics).
 // Nur ganze Zahl >= 0, Zeiten ISO-UTC; Tagesbeginn <= Quellzeit <= Messzeit + 2 Min.
+const MetricsSchema = z
+  .record(
+    z.string().max(60),
+    z.object({
+      value: z.number().finite().nullable().optional(),
+      same_period: z.number().finite().nullable().optional(),
+      change_pct: z.number().finite().nullable().optional(),
+    }),
+  )
+  .refine((o) => Object.keys(o).length <= 10, "max 10 metrics");
+
 const DayValueSchema = z
   .object({
     market: z.enum(["DE", "FR"]),
@@ -153,18 +164,9 @@ const DayValueSchema = z
     scraped_at: time,
     day_start: time,
     source: z.literal("backstage_today_core_metrics").optional(),
-    // 0081 Teil 3: alle Tageskennzahlen derselben Messung (<= 10 Indikatoren)
-    metrics: z
-      .record(
-        z.string().max(60),
-        z.object({
-          value: z.number().finite().nullable().optional(),
-          same_period: z.number().finite().nullable().optional(),
-          change_pct: z.number().finite().nullable().optional(),
-        }),
-      )
-      .refine((o) => Object.keys(o).length <= 10, "max 10 metrics")
-      .optional(),
+    // 0081 Teil 3: Tageskennzahlen; Pruefung getrennt (MetricsSchema), damit ein Fehler nur den
+    // Zusatz verwirft und nie den ganzen Raster-Sync (Codex-P2 Update 7)
+    metrics: z.unknown().optional(),
   })
   .refine((d) => Date.parse(d.day_start) <= Date.parse(d.source_at) && Date.parse(d.source_at) <= Date.parse(d.scraped_at) + MAX_FUTURE_MS,
     "day_start <= source_at <= scraped_at + 2 min");
@@ -281,11 +283,17 @@ export async function POST(request: NextRequest) {
       const r = ExtraSchema.safeParse(x);
       return r.success ? [r.data] : [];
     });
+    // day_value.metrics: ungueltige Kennzahlen weglassen, Diamanten bleiben gueltig
+    const dayValues = parsed.data.day_value.map((d) => {
+      if (d.metrics === undefined) return { ...d, metrics: undefined };
+      const m = MetricsSchema.safeParse(d.metrics);
+      return { ...d, metrics: m.success ? m.data : undefined };
+    });
     const leadParts = parsed.data.leads.flatMap((x) => {
       const r = LeadsSchema.safeParse(x);
       return r.success ? [r.data] : [];
     });
-    const result = await syncLiveRooms({ ...parsed.data, backstage_extra: extras, leads: leadParts });
+    const result = await syncLiveRooms({ ...parsed.data, day_value: dayValues, backstage_extra: extras, leads: leadParts });
     return NextResponse.json(result, { headers: { "Cache-Control": "no-store" } });
   } catch (e) {
     if (e instanceof LiveMigrationMissing) {

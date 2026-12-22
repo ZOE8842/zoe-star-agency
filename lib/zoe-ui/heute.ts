@@ -192,8 +192,9 @@ export function readExtras(row: { scraped_at: unknown; payload: unknown } | null
   const abnormal = ab
     ? (() => {
         const parts = [num(ab.relationship_expiring), num(ab.irregular_decrease), num(ab.audience_and_revenue)];
-        const known = parts.filter((x): x is number => x !== null);
-        return { total: known.length ? known.reduce((a, b) => a + b, 0) : null, expiring: parts[0], decrease: parts[1], audience: parts[2] };
+        // Codex-P2: Gesamtzahl nur, wenn alle drei Werte belegt sind (sonst keine Scheinsumme bis hin zu 0)
+        const complete = parts.every((x) => x !== null);
+        return { total: complete ? (parts as number[]).reduce((a, b) => a + b, 0) : null, expiring: parts[0], decrease: parts[1], audience: parts[2] };
       })()
     : null;
 

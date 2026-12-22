@@ -49,11 +49,13 @@ export async function GET(request: NextRequest) {
     if (isMissingRelation(list.error)) return fail("nicht_verbunden", "Lead-Liste nicht verbunden (Migration 0081 Teil 2 fehlt).", 503);
     return fail("fehler", "Lead-Liste nicht lesbar.", 500);
   }
-  const fullAt = !run.error && run.data && typeof run.data.full_at === "string" ? run.data.full_at : null;
+  // Codex-P2: ist die Komplettlauf-Quelle nicht lesbar, bleibt "noch in Backstage" unbekannt (runKnown false)
+  const runKnown = !run.error;
+  const fullAt = runKnown && run.data && typeof run.data.full_at === "string" ? run.data.full_at : null;
   const items = ((list.data ?? []) as LeadRow[]).map((r) => leadView(r, fullAt)).filter((x): x is LeadView => x !== null);
   const f = fullAt ? Date.parse(fullAt) : NaN;
   return NextResponse.json(
-    { ok: true, total: list.count ?? items.length, page, pageSize: LEAD_PAGE, fullAt: Number.isFinite(f) ? f : null, items },
+    { ok: true, total: list.count ?? items.length, page, pageSize: LEAD_PAGE, fullAt: Number.isFinite(f) ? f : null, runKnown, items },
     { headers: NO_STORE },
   );
 }
