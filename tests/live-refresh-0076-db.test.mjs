@@ -126,3 +126,25 @@ test('Codex-P2: Status je id, ein neuerer Auftrag verdeckt die Quittung nicht', 
   const fr = (await as('authenticated', A, `select public.live_refresh_status('FR', 'jetzt_live', $1) r`, [a.id]))[0].r
   assert.equal(fr.id, null)
 })
+
+test('0084: laufender Auftrag ohne Quittung verfaellt nach 3 Min., offener erst nach 10 Min.; Rueckweg', async () => {
+  const {pg, as, req} = await db()
+  const M84 = readFileSync(new URL('../supabase/migrations/0084_live_refresh_laeuft_3min.sql', import.meta.url), 'utf8')
+  const B84 = readFileSync(new URL('../supabase/rueckweg/0084_rueckweg.sql', import.meta.url), 'utf8')
+  await pg.exec(M84)
+  const a = await req(A)
+  // Haupt-PC nimmt an, quittiert aber nicht
+  await pg.query(`update public.live_refresh_requests set status = 'laeuft', started_at = now() - interval '4 minutes', requested_at = now() - interval '4 minutes' where id = $1`, [a.id])
+  const s = (await as('authenticated', A, `select public.live_refresh_status('DE', 'jetzt_live', $1) r`, [a.id]))[0].r
+  assert.equal(s.status, 'verfallen')
+  const b = await req(A)
+  assert.notEqual(b.id, a.id)
+  assert.equal(b.vorhanden, false)
+  // offener Auftrag nach 4 Min. bleibt bestehen (erst nach 10 Min.)
+  await pg.query(`update public.live_refresh_requests set requested_at = now() - interval '4 minutes' where id = $1`, [b.id])
+  assert.equal((await req(A)).id, b.id)
+  await pg.exec(B84)
+  const c = await req(A, 'FR')
+  await pg.query(`update public.live_refresh_requests set status = 'laeuft', started_at = now() - interval '4 minutes' where id = $1`, [c.id])
+  assert.equal((await req(A, 'FR')).id, c.id) // 0076-Fassung: erst nach 10 Min.
+})
