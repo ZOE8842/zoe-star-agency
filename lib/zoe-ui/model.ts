@@ -117,6 +117,8 @@ export interface ZoeRequest {
   order: ZoeOrder;
   offset: number;
   limit: number;
+  // Update 7: Dashboard-Bereiche (Anreize, Backstage, Fokus) nur fuer die Ansicht "Heute" laden
+  dash?: boolean;
 }
 
 export interface ZoeCounts {
@@ -175,6 +177,22 @@ export interface ZoeResponse {
   teamOK?: boolean;
   teamAsOf?: string;
   ownList?: ZoeOwnList; // Meine Creator 1.4
+  // Update 7: Dashboard "Heute" (lib/zoe-ui/heute-load.ts), nur bei dash = true
+  heute?: ZoeHeute;
+}
+
+// Update 7 · Dashboard "Heute". Jeder Bereich traegt seinen eigenen Zustand:
+// ok | none (Quelle verbunden, noch kein Stand) | not_connected (Tabelle/Spalte fehlt) | failed.
+export type ZoeHeuteState = "ok" | "none" | "not_connected" | "failed";
+export interface ZoeHeute {
+  /** Berliner Kalendertag YYYY-MM-DD (fuer "Erledigt" je Tag) */
+  day: string;
+  /** kurzer, nicht umkehrbarer Schluessel des Nutzers (fuer "Erledigt" je Nutzer) */
+  viewer: string;
+  indicators: { state: ZoeHeuteState; at: number | null; reason?: string; items: import("./day-value").DayIndicator[] };
+  extras: { state: ZoeHeuteState; reason?: string; data?: import("./heute").ExtrasView };
+  leads: { state: ZoeHeuteState; total: number | null; fullAt: number | null; reason?: string };
+  focus: import("../heute/fokus").FocusTask[];
 }
 
 // ── Tageswechsel (ZOE 1.4, ABNAHME_SCOUT_0003) ──────────────────────────────

@@ -29,7 +29,8 @@ async function mount(start='today',market='DE',count=11, delivered=8){
 }
 test('Heute und Menü führen zur gemeinsamen Planung, ohne lokale Termindaten',async()=>{
   const ui=await mount()
-  assert.match(ui.body(),/go-push/)
+  // Update 7: "Heute im Fokus" zeigt Push nur bei heutigem Auslöser; der Weg zur Planung bleibt im Menü
+  assert.match(ui.html('aside'),/go-push/)
   await ui.click('go-push')
   assert.deepEqual(ui.routes,['/portal/admin/planung'])
   assert.deepEqual(ui.calls.map(q=>q.view),['today'])

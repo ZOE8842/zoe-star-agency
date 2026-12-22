@@ -16,6 +16,7 @@ export interface DayValueRow {
   source_at: string;
   day_start: string;
   diamonds: number | string;
+  metrics?: unknown;
 }
 
 const WEEK_MS = 7 * 86_400_000;
@@ -119,4 +120,88 @@ export function applyDayValue(
   const at = metrics.findIndex((m) => m.key === "diamonds");
   metrics.splice(at + 1, 0, trend);
   return { ...board, day: { ...board.day, metrics } };
+}
+
+// ---------------------------------------------------------------------------
+// Update 7 (0081 Teil 3, Nachtrag Agent 00 vom 22.12.2026): Tageskennzahlen derselben
+// juengsten gueltigen Messung (live_day_values.metrics). Format je Indikator:
+//   {"<indicator_name>": {value, same_period, change_pct}}
+// same_period = gleicher Zeitraum am Vortag (bis zur gleichen Uhrzeit), change_pct = Aenderung in %.
+// Nur die Kennungen aus der Tabelle werden angezeigt (exakt, Gross/Klein wie geliefert).
+// Unbekannte Kennungen (z. B. geaenderte Endung) werden NICHT angezeigt.
+
+export interface DayIndicatorDef {
+  label: string;
+  unit: "count" | "rate" | "diamonds";
+  /** true = nicht als eigene Kachel (Diamanten stehen schon in der Hauptkachel) */
+  heroOnly?: boolean;
+}
+
+export const DAY_INDICATORS: Record<string, DayIndicatorDef> = {
+  // gleich "diamonds" der Messung: nur der Vergleich geht an die Diamanten-Kachel
+  agency_income_diamond_cnt_f0d0htn: { label: "Diamanten heute", unit: "diamonds", heroOnly: true },
+  agency_live_ucnt_f0d0htn: { label: "Creator LIVE", unit: "count" },
+  agency_valid_live_ucnt_f0d0htn: { label: "Creator mit gültigem LIVE", unit: "count" },
+  agency_new_increase_anchor_ucnt_f0d0htn: { label: "Neue Creator", unit: "count" },
+  agency_live_rate_f0d0htn: { label: "Quote LIVE", unit: "rate" },
+  agency_valid_live_rate_f0d0htn: { label: "Quote gültig LIVE", unit: "rate" },
+};
+
+export interface DayIndicator {
+  key: string;
+  label: string;
+  /** Anzeigewert: Anzahl/Diamanten ganzzahlig, Quoten in Prozent */
+  value: number | null;
+  unit: "count" | "percent" | "diamonds";
+  /** gleicher Zeitraum gestern (gleiche Einheit wie value) */
+  same: number | null;
+  /** Aenderung in % laut Quelle (kann negativ sein) */
+  changePct: number | null;
+  heroOnly: boolean;
+}
+
+const fin = (v: unknown): number | null => (typeof v === "number" && Number.isFinite(v) ? v : null);
+
+/**
+ * OFFENE ANNAHME (Agent 00, 22.12.): Fuer die Quoten ist nicht belegt, ob sie als Anteil
+ * (0.33) oder als Prozent (33.3) kommen. Regel: Wert <= 1 gilt als Anteil (x 100 %),
+ * Wert > 1 als Prozent. Ein echter Wert von genau 1 % wuerde so als 100 % gelesen.
+ */
+export function rateToPercent(v: number | null): number | null {
+  if (v === null || v < 0) return null;
+  const p = v <= 1 ? v * 100 : v;
+  return Math.round(p * 100) / 100;
+}
+
+/** Bekannte Indikatoren einer Messung in fester Reihenfolge; unbekannte fallen weg. */
+export function dayIndicators(metrics: unknown): DayIndicator[] {
+  if (!metrics || typeof metrics !== "object" || Array.isArray(metrics)) return [];
+  const src = metrics as Record<string, unknown>;
+  const out: DayIndicator[] = [];
+  for (const [key, def] of Object.entries(DAY_INDICATORS)) {
+    if (!Object.prototype.hasOwnProperty.call(src, key)) continue;
+    const e = src[key];
+    if (!e || typeof e !== "object") continue;
+    const o = e as Record<string, unknown>;
+    let value = fin(o.value);
+    let same = fin(o.same_period);
+    if (def.unit === "rate") {
+      value = rateToPercent(value);
+      same = rateToPercent(same);
+    } else {
+      // Anzahlen und Diamanten nur ganzzahlig und nicht negativ, sonst "–"
+      if (value !== null && (!Number.isSafeInteger(value) || value < 0)) value = null;
+      if (same !== null && (!Number.isSafeInteger(same) || same < 0)) same = null;
+    }
+    out.push({
+      key,
+      label: def.label,
+      value,
+      unit: def.unit === "rate" ? "percent" : def.unit,
+      same,
+      changePct: fin(o.change_pct),
+      heroOnly: !!def.heroOnly,
+    });
+  }
+  return out;
 }

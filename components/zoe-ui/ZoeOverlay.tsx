@@ -12,6 +12,7 @@
 import { useEffect, useRef, useState } from "react";
 import Script from "next/script";
 import type { ZoeMarket, ZoeProfile, ZoeRequest, ZoeResponse, ZoeStatus, ZoeView } from "@/lib/zoe-ui/model";
+import type { LeadView } from "@/lib/zoe-ui/heute";
 
 type Player = (host: HTMLElement, profile: ZoeProfile) => () => void;
 
@@ -28,7 +29,10 @@ export type ZoeAdapter = {
   attachTile?: Player;
   readSlots?(id: string): Promise<string[]>;
   saveSlots?(id: string, slots: string[]): Promise<void>;
+  // Update 7: vollstaendige Lead-Liste "Zur Überprüfung" (seitenweise, nur lesen)
+  leads?(input: { market: ZoeMarket; search: string; page: number }): Promise<ZoeLeadsPage>;
 };
+export type ZoeLeadsPage = { ok: true; total: number; page: number; pageSize: number; fullAt: number | null; items: LeadView[] };
 
 // ZOE 1.1: Marke kommt im Bundle aus brand.js (logo(market)), kein logo-Pfad mehr.
 // links = Rueckwege (klassischer Admin, Scout), onMarket = Land speichern.
@@ -82,7 +86,7 @@ export function ZoeOverlay({
   return (
     <>
       <Script
-        src="/zoe-ui/zoe.js?v=28-u7-beobachtet"
+        src="/zoe-ui/zoe.js?v=30-u7-dashboard"
         strategy="afterInteractive"
         onLoad={() => {
           ownUI = (window as Window & { ZoeUI?: UI }).ZoeUI;

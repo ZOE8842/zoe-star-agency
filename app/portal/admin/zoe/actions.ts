@@ -44,6 +44,8 @@ const QueryInput = z.object({
   order: z.enum(ZOE_ORDERS as unknown as ["diamonds", "minutes", "eyes", "name"]).default("diamonds"),
   offset: z.number().int().min(0).max(1_000_000).default(0),
   limit: z.number().int().min(1).max(48).default(PAGE_SIZE),
+  // Update 7: Dashboard-Bereiche "Heute" mitladen
+  dash: z.boolean().default(false),
 });
 
 export async function zoeQuery(raw: unknown): Promise<QueryOutcome> {

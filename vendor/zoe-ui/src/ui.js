@@ -300,11 +300,33 @@ function mount(el,api,opts={}){
  const age=Math.floor((now-at)/60000);
  return age>0?'Stand vor '+age+' Min.':'Stand vor weniger als 1 Min.';
  }
- function dayBoard(b){
- const d=b.day,M=d.metrics,dia=pick(M,'diamonds'),hr=pick(M,'hour');
- return `<div class="hero"><span>${stone()} Diamanten heute <em class="kind k-ist">${esc(dayLabel(d,Date.now()))}</em>${dia&&dia.state==='rounded'?'<em class="kind k-round">gerundet</em>':''}</span><strong>${mval(dia)}</strong><span>Stunde bis zur Messung · ${mval(hr)}${hr&&hr.note?' · '+esc(hr.note):''}</span></div>
- ${srcLine(d,'Backstage Tageskarte '+b.market)}
- <div class="tiles">${['diamondsYesterday','active','activeYesterday','newCreators','goLive','validGoLive','validActive','liveNow','total'].map(k=>mtile(pick(M,k))).join('')}</div>`
+ /* Update 7 (Vorgabe Nesip 22.12.): METRIKEN oben. Tagesdiamanten mit "Stand HH:MM" und
+    "Gegen Vorwoche", darunter ALLE Tageskennzahlen: Kennzahlen der jüngsten Messung
+    (live_day_values.metrics, Vergleich "gegenüber gestern bis zur gleichen Zeit") und die
+    Overview-Kacheln. Fehlende Werte "–" mit Grund, nie 0. Alle Fremdtexte über esc(). */
+ const bhm=t=>Number.isFinite(t)?new Date(t).toLocaleTimeString('de-DE',{timeZone:'Europe/Berlin',hour:'2-digit',minute:'2-digit'}):'–';
+ function uval(v,unit){
+ if(v==null||!Number.isFinite(Number(v)))return '–';
+ const n=Number(v);
+ if(unit==='usd')return n.toLocaleString('de-DE',{maximumFractionDigits:0})+' $';
+ if(unit==='percent')return n.toLocaleString('de-DE',{maximumFractionDigits:1})+' %';
+ return n.toLocaleString('de-DE',{maximumFractionDigits:0});
+ }
+ function vsYesterday(i){
+ if(!i||i.same==null&&i.changePct==null)return 'gegenüber gestern: kein Vergleichswert';
+ const c=i.changePct==null?'':' · '+(i.changePct>0?'+':'')+Number(i.changePct).toLocaleString('de-DE',{maximumFractionDigits:1})+' %';
+ return 'gegenüber gestern bis zur gleichen Zeit: '+uval(i.same,i.unit)+c;
+ }
+ function dayBoard(b,h){
+ const d=b?b.day:null,M=d?d.metrics:[],dia=pick(M,'diamonds'),wk=pick(M,'dayVsLastWeek');
+ const I=h&&h.indicators,items=I&&I.state==='ok'?I.items||[]:[],inc=items.find(i=>i.heroOnly);
+ const stand=dia&&typeof dia.note==='string'&&/^Stand \d\d:\d\d/.test(dia.note)?dia.note.slice(0,11):d&&d.measuredAt?'Stand '+bhm(Date.parse(d.measuredAt)):'Stand unbekannt';
+ const wkTxt=wk?(wk.value==null?'– · '+esc(wk.note||'kein Vergleich'):(wk.value>0?'+':'')+mval(wk)):'– · noch kein Verlauf';
+ const hero=`<div class="hero u7-hero"><span>${stone()} Diamanten heute <em class="kind k-ist" title="${esc(d?dayLabel(d,Date.now()):'')}">${esc(stand)}</em>${dia&&dia.state==='rounded'?'<em class="kind k-round">gerundet</em>':''}</span><strong>${mval(dia)}</strong><span class="u7-cmp"><b>Gegen Vorwoche</b> ${wkTxt}</span>${inc&&(inc.same!=null||inc.changePct!=null)?'<span class="u7-cmp">'+esc(vsYesterday(inc))+'</span>':''}</div>`;
+ const ind=items.filter(i=>!i.heroOnly);
+ const indHtml=I&&I.state!=='ok'?`<div class="srcline">Tageskennzahlen: ${I.state==='not_connected'?'nicht verbunden':I.state==='none'?'noch kein Stand':'nicht lesbar'} · ${esc(I.reason||'')}</div>`:ind.length?`<p class="u7-cmphead">Vergleich: gegenüber gestern bis zur gleichen Zeit</p><div class="u7-kpis" role="list">${ind.map(i=>`<div class="tile" role="listitem"><small>${esc(i.label)}</small><strong>${esc(uval(i.value,i.unit))}</strong><small class="why" title="${esc(vsYesterday(i))}">${i.value==null?'kein Wert in der Messung':i.same==null&&i.changePct==null?'gestern: –':'gestern '+esc(uval(i.same,i.unit))+(i.changePct==null?'':' · '+(i.changePct>0?'+':'')+esc(Number(i.changePct).toLocaleString('de-DE',{maximumFractionDigits:1}))+' %')}</small></div>`).join('')}</div><div class="srcline">Tageskennzahlen · Stand ${esc(bhm(I.at))} · Backstage (Jetzt-LIVE-Leser)</div>`:I&&I.reason?`<div class="srcline">Tageskennzahlen: ${esc(I.reason)}</div>`:'';
+ if(!d)return hero+indHtml;
+ return hero+indHtml+srcLine(d,'Backstage Tageskarte '+b.market)+`<div class="tiles">${['hour','diamondsYesterday','active','activeYesterday','newCreators','goLive','validGoLive','validActive','liveNow','total'].map(k=>mtile(pick(M,k))).join('')}</div>`;
  }
  function monthBoard(b){
  const m=b.month,M=m.metrics,cur=pick(M,'monthDiamonds'),vs=pick(M,'monthVsPrev');
@@ -322,18 +344,111 @@ function mount(el,api,opts={}){
  }
  /* ZOE-1.4 D2: unvollständige oder unklare LIVE-Liste ehrlich anzeigen */
  function liveHint(b){const l=b&&pick(b.day.metrics,'liveNow');return l&&l.note&&/geladen|unklar|nicht lesbar/.test(l.note)?`<div class="srcline old">${esc(l.note)}</div>`:''}
+ /* Update 7 · Dashboard "Heute" (Vorgabe Nesip 22.12., Reihenfolge verbindlich):
+    1 Metriken · 2 Anreize · 3 Jetzt LIVE · 4 Heute im Fokus · 5 Backstage · 6 Scouting-Kurzblick.
+    Desktop zwei Spalten (ca. 60/40: 1, 2, 4 links; 3, 5, 6 rechts), mobil eine Spalte in genau
+    dieser Reihenfolge (CSS order). Jeder Bereich hat einen eigenen Zustand; fehlt eine Quelle,
+    steht "nicht verbunden" mit Grund, nie eine 0. Nichts wird gesendet. */
+ let moreOpen=false,leadQ=null,leadToken=0,leadTimer;
+ const TT=/^https:\/\/www\.tiktok\.com\/@[a-z0-9._]{1,64}$/;
+ const doneKey=(h,k)=>'zoe.fokus.done.v1:'+h.viewer+':'+market+':'+h.day+':'+k;
+ function isDone(h,k){try{return window.localStorage.getItem(doneKey(h,k))==='1'}catch{return false}}
+ function sec(id,ord,title,extra,body){return `<section class="u7-sec" id="u7-${id}" style="order:${ord}"><div class="section"><h2>${title}</h2>${extra||''}</div>${body}</section>`}
+ const xstate=X=>X.state==='not_connected'?'Nicht verbunden':X.state==='none'?'Noch kein Stand':'Nicht lesbar';
+ function anreize(h){
+ const X=h&&h.extras;
+ if(!X||X.state!=='ok')return '<p class="u7-off">'+(X?xstate(X)+(X.reason?' · '+esc(X.reason):''):'Nicht verbunden')+'</p>';
+ const I=X.data.incentive;
+ if(!I||!I.rows.length)return '<p class="u7-off">Keine Anreizdaten im aktuellen Backstage-Stand.</p>';
+ return '<div class="u7-inc">'+I.rows.map(r=>`<div class="u7-incrow"><div class="u7-inchead"><strong>${esc(r.label)}</strong><b>${esc(uval(r.ist,r.unit))}</b></div><small>Ziel ${esc(uval(r.ziel,r.unit))} · Rest ${esc(uval(r.rest,r.unit))}${r.pct==null?'':' · '+esc(uval(r.pct,'percent'))}</small>${r.pct==null?'':`<i class="u7-bar" role="progressbar" aria-label="${esc(r.label)}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${esc(r.pct)}"><u style="width:${Math.max(0,Math.min(100,Number(r.pct)||0))}%"></u></i>`}<small class="why">${esc(r.note)}</small></div>`).join('')+'</div>'+
+  `<div class="srcline${I.fresh?'':' old'}">Backstage Anreize ${esc(market)} · Stand ${esc(bhm(I.at))}${I.fresh?'':' · <b>veraltet, letzter verlässlicher Stand</b>'}</div>`;
+ }
+ function focusAction(t){
+ if(!t.action)return '';
+ if(/^\/portal\/admin\/[a-z\/-]+$/.test(t.action))return `<a class="u7-act" href="${esc(t.action)}">${esc(t.actionLabel)}</a>`;
+ if(/^(go-(live|own|mine|today)|leads|notices|abnormal|alerts|month|anreize)$/.test(t.action))return `<button type="button" data-a="${esc(t.action)}" class="u7-act">${esc(t.actionLabel)}</button>`;
+ return '';
+ }
+ function focusItem(t,big){
+ return `<div class="u7-task${big?' big':''}"><div class="u7-taskmain"><strong>${esc(t.title)}</strong>${t.value!=null?`<span class="u7-val"><b class="num">${fmt(t.value)}</b> ${esc(t.unit)}</span>`:'<span class="u7-val">Erinnerung</span>'}<small class="why">Frist: ${esc(t.due)}</small></div><div class="u7-taskbtns">${focusAction(t)}<button type="button" data-a="fokus-done" data-k="${esc(t.key)}" class="u7-done" aria-label="${esc(t.title)} als erledigt markieren">Erledigt</button></div></div>`;
+ }
+ function fokus(h){
+ if(!h)return '<p class="u7-off">Aufgaben nicht verbunden.</p>';
+ const open=(h.focus||[]).filter(t=>!isDone(h,t.key));
+ if(!open.length)return '<p class="u7-off">Heute ist nichts fällig.</p>';
+ const [first,...more]=open;
+ return focusItem(first,true)+(more.length?`<details class="u7-more" id="u7-more"${moreOpen?' open':''}><summary>Weitere (${fmt(more.length)})</summary>${more.map(t=>focusItem(t,false)).join('')}</details>`:'');
+ }
+ function backstage(h){
+ const X=h&&h.extras;
+ if(!X||X.state!=='ok')return '<p class="u7-off">'+(X?xstate(X)+(X.reason?' · '+esc(X.reason):''):'Nicht verbunden')+'</p>';
+ const x=X.data,names=x.applicants.slice(0,3).map(a=>'@'+esc(a.handle)).join(', ');
+ const n=x.notices,unread=n&&Number.isFinite(n.unread)?n.unread:null;
+ const ab=x.abnormal,L=h.leads;
+ return `<div class="rows">`+
+  `<button type="button" data-a="leads" class="line">${ic('UsersRound',21)}<div><strong>Zur Überprüfung <b class="num u7-count">${x.review==null?'–':fmt(x.review)}</b></strong><small>${x.review==null?'Eintrag fehlt im Backstage-Stand':names?'Neueste: '+names:'keine Namen im Stand'}${L&&L.total!=null?' · Lead-Liste '+fmt(L.total):L&&L.reason?' · '+esc(L.reason):''}</small></div><span class="u7-all">Alle ansehen</span>${ic('ChevronRight',18)}</button>`+
+  `<button type="button" data-a="notices" class="line">${ic('Bell',21)}<div><strong>Benachrichtigungen von Backstage ${unread?`<b class="u7-red" aria-label="${fmt(unread)} ungelesen">${fmt(unread)}</b>`:''}</strong><small>${n?(unread==null?'Anzahl ungelesen fehlt':fmt(unread)+' ungelesen')+(n.total!=null?' · '+fmt(n.total)+' gesamt':''):'nicht im Backstage-Stand'}</small></div>${ic('ChevronRight',18)}</button>`+
+  (ab&&ab.total!=null?`<button type="button" data-a="abnormal" class="line">${ic('Eye',21)}<div><strong>Achtung Creator <b class="num u7-count">${fmt(ab.total)}</b></strong><small>Auffälligkeiten laut Backstage</small></div>${ic('ChevronRight',18)}</button>`:'')+
+  `</div><div class="srcline${x.stale?' old':''}">Backstage ${esc(market)} · Stand ${esc(bhm(x.at))}${x.stale?' · <b>veraltet, letzter verlässlicher Stand</b>':''}</div>`;
+ }
+ function scoutShort(){
+ return `<div class="rows">${line('go-live','Radar','Scouting öffnen',(stale||bgFailed?'LIVE-Stand unklar':result.counts.live==null?'Stand unklar'+(result.liveReason?' · '+esc(result.liveReason):''):result.feedOK===false?'LIVE-Stand unklar':fmt(result.counts.live)+' freie LIVE-Profile'))}${!api.demo&&(!Array.isArray(result.alerts)||stale||bgFailed||result.feedOK!==true||result.supportState==='missing')?line('alerts','Bell','Supporter-Hinweise','Verfügbarkeit prüfen'):line('showwatch','Gift','Markierte Supporter',fmt(result.counts.watch)+' Profile mit Geschenken')}${line('go-mine','Bookmark','Meine Auswahl',fmt(result.counts.mine)+' zugeordnet')}</div>`;
+ }
  function today(){
- const s=result.summary,b=s.board;
- const left=b?(month?monthBoard(b):dayBoard(b)):`<div class="hero"><span>${stone()} Diamanten ${month?'im Monat':'heute'}</span><strong>${fmt(month?s.month:s.today)}</strong><span>${month?'Bonus bisher · '+(s.bonus==null?'–':fmt(s.bonus)+' $'):'Letzte Stunde · '+(s.growth==null?'–':'+'+fmt(s.growth))}</span></div>
+ const s=result.summary,b=s.board,h=result.heute;
+ const left=b||h?(month&&b?monthBoard(b):dayBoard(b,h)):`<div class="hero"><span>${stone()} Diamanten ${month?'im Monat':'heute'}</span><strong>${fmt(month?s.month:s.today)}</strong><span>${month?'Bonus bisher · '+(s.bonus==null?'–':fmt(s.bonus)+' $'):'Letzte Stunde · '+(s.growth==null?'–':'+'+fmt(s.growth))}</span></div>
  <div class="kpis"><div><small>${month?'Prognose':'Gestern'}</small><strong>${month?(s.forecast==null?'–':fmt(s.forecast)+' $'):fmt(s.yesterday)}</strong></div><div><small>Aktiv</small><strong>${fmt(s.active)}</strong></div><div><small>Gültig live</small><strong>${s.rate==null?'–':fmt(s.rate)+' %'}</strong></div><div><small>Jetzt live</small><strong>${fmt(stale?null:result.counts.own)}</strong></div></div>`;
- return head('<div class="switch">'+btn('day','Tag',month?'':'on')+btn('month','Monat',month?'on':'')+'</div>')+`<div class="sub">${market} · ${esc(month&&b?.month?.measuredAt?berlin(b.month.measuredAt):s.asOf)}</div>
- <div class="day">
- <div class="daycol">${left}
- <div class="section"><h2>Heute im Fokus</h2></div><div class="rows">${(pushVisible()?line('go-push','CalendarClock','Push-Zeiten anfragen','Mittwoch bis Sonntag'):'')}${line('go-live','Radar','Scouting öffnen',(stale||bgFailed?'LIVE-Stand unklar':result.counts.live==null?'Stand unklar'+(result.liveReason?' · '+esc(result.liveReason):''):result.feedOK===false?'LIVE-Stand unklar':fmt(result.counts.live)+' freie LIVE-Profile'))}${!api.demo&&(!Array.isArray(result.alerts)||stale||bgFailed||result.feedOK!==true||result.supportState==='missing')?line('alerts','Bell','Supporter-Hinweise','Verfügbarkeit prüfen'):line('showwatch','Gift','Markierte Supporter',fmt(result.counts.watch)+' Profile mit Geschenken')}${line('go-mine','Bookmark','Meine Auswahl',fmt(result.counts.mine)+' zugeordnet')}</div>
- </div>
- <div class="daycol"><div class="section"><h2><button type="button" data-a="go-own">Jetzt LIVE</button></h2>${btn('go-own','Alle ansehen','link')}</div>${liveHint(b)}<div class="rows">${result.items.slice(0,6).map(p=>row(p,true)).join('')||'<p>'+ownStatus()+'</p>'}</div></div>
+ const live=`<section class="u7-sec" id="u7-live" style="order:3"><div class="section"><h2><button type="button" data-a="go-own">Jetzt LIVE</button></h2>${btn('go-own','Alle ansehen','link')}</div>${liveHint(b)}<div class="rows">${result.items.slice(0,3).map(p=>row(p,true)).join('')||'<p>'+ownStatus()+'</p>'}</div></section>`;
+ return head('<div class="switch">'+btn('day','Tag',month?'':'on')+btn('month','Monat',month?'on':'')+'</div>')+`<div class="sub">${esc(market)} · ${esc(month&&b?.month?.measuredAt?berlin(b.month.measuredAt):s.asOf)}</div>
+ <div class="day u7">
+ <div class="daycol">${sec('metrics',1,'Metriken','',left)}${sec('anreize',2,'Anreize','',anreize(h))}${sec('fokus',4,'Heute im Fokus','',fokus(h))}</div>
+ <div class="daycol">${live}${sec('backstage',5,'Backstage','',backstage(h))}${sec('scout',6,'Scouting','',scoutShort())}</div>
  </div>`
- }/* ZOE-1.1 U3 + ZOE-1.4 D1: Tageszahlen + Fokus links, Jetzt live rechts; "Stand fehlt" ≠ "Niemand live" */
+ }/* ZOE-1.1 U3 + ZOE-1.4 D1 + Update 7: sechs Bereiche; "Stand fehlt" ≠ "Niemand live" */
+ // Update 7: Lead-Liste "Zur Überprüfung" (vollständig, durchsuchbar, seitenweise à 50, neueste zuerst)
+ function leadList(){
+ const q=leadQ,d=q.data;
+ const list=q.err?`<p class="u7-off">${esc(q.err)}</p>`:!d?'<p role="status">Lead-Liste wird geladen …</p>':!d.items.length?`<p class="u7-off">${q.search?'Keine Treffer.':'Keine Leads gespeichert.'}</p>`:
+  '<div class="rows">'+d.items.map((l,i)=>`<button type="button" class="line" data-a="lead" data-k="${i}"><div><strong>@${esc(l.handle)}</strong><small>${l.appliedAt?'beworben '+esc(berlin(new Date(l.appliedAt).toISOString())):'Bewerbungszeit unbekannt'}${l.gone?' · <b class="u7-gone">nicht mehr in Backstage</b>':''}</small></div>${ic('ChevronRight',18)}</button>`).join('')+'</div>';
+ const pager=d&&d.total>d.pageSize?`<div class="pages">${d.page>0?icon('leads-prev','ChevronLeft','Zurück','square'):''}${fmt(d.page*d.pageSize+1)}–${fmt(d.page*d.pageSize+d.items.length)} von ${fmt(d.total)}${(d.page+1)*d.pageSize<d.total?icon('leads-next','ChevronRight','Weiter','square'):''}</div>`:d?`<small class="why">${fmt(d.total)} Leads</small>`:'';
+ return list+pager+(d&&d.fullAt?`<small class="why">Letzter vollständiger Abgleich ${esc(berlin(new Date(d.fullAt).toISOString()))}</small>`:d?'<small class="why">Noch kein vollständiger Abgleich: „nicht mehr in Backstage“ ist noch nicht bestimmbar.</small>':'');
+ }
+ function leadsSheet(){
+ return bar('Zur Überprüfung')+`<label class="search">${ic('Search')}<input id="leadfind" type="search" autocomplete="off" placeholder="Handle suchen" aria-label="Lead suchen" value="${esc(leadQ.search)}"></label><div id="u7-leadlist">${leadList()}</div>`;
+ }
+ function openLeads(){leadQ=leadQ&&leadQ.market===market?{...leadQ}:{market,search:'',page:0,data:null,err:null};show(leadsSheet(),'u7-leads');loadLeads()}
+ async function loadLeads(){
+ if(!api.leads){leadQ={...leadQ,err:'Lead-Liste ist noch nicht angebunden.',data:null};return paintLeads()}
+ const my=++leadToken,{search,page}=leadQ,m=market;
+ try{const r=await api.leads({market:m,search,page});if(my!==leadToken||m!==market)return;leadQ={...leadQ,data:r,err:null}}
+ catch(e){if(my!==leadToken)return;leadQ={...leadQ,data:null,err:typeof e?.zoe==='string'?e.zoe:'Lead-Liste nicht lesbar.'}}
+ paintLeads();
+ }
+ function paintLeads(){
+ if(!dialog.open||dialog.className!=='u7-leads')return;
+ const box=dialog.querySelector('#u7-leadlist');
+ if(box)box.innerHTML=leadList();
+ }
+ function leadDetail(l){
+ const d=t=>t?esc(berlin(new Date(t).toISOString())):'–';
+ const yn=v=>v==null?'–':v?'ja':'nein';
+ const rows=[['Beworben',d(l.appliedAt)],['Zuerst gesehen',d(l.firstSeen)],['Zuletzt gesehen',d(l.lastSeen)],['In Backstage',l.gone?'nicht mehr in Backstage':'ja (letzter Stand)'],['Der Agentur beigetreten',yn(l.joined)],['Beworben laut Backstage',yn(l.applied)],['Einladungsprüfung (Code)',l.inviteStatus==null?'–':esc(String(l.inviteStatus))]];
+ return bar('@'+esc(l.handle))+`<div class="stats">${rows.map(([k,v])=>`<div><small>${k}</small><strong>${v}</strong></div>`).join('')}</div>`+
+  (TT.test(l.profileUrl||'')?`<a class="u7-act" href="${esc(l.profileUrl)}" target="_blank" rel="noopener noreferrer" title="Externe Seite (TikTok)">Profil öffnen · extern ${ic('ExternalLink',14)}</a>`:'<small>Kein gültiger Profil-Link.</small>')+
+  btn('leads-back',ic('ChevronLeft',16)+'Zur Liste','restore');
+ }
+ function noticesSheet(){
+ const X=result?.heute?.extras,n=X&&X.state==='ok'?X.data.notices:null;
+ if(!n)return bar('Benachrichtigungen von Backstage')+'<p class="u7-off">'+(X&&X.state!=='ok'?xstate(X)+(X.reason?' · '+esc(X.reason):''):'Keine Benachrichtigungen im Backstage-Stand.')+'</p>';
+ return bar('Benachrichtigungen von Backstage')+`<p>${n.unread==null?'Ungelesen: –':fmt(n.unread)+' ungelesen'}${n.total!=null?' · '+fmt(n.total)+' gesamt':''} · Stand ${esc(bhm(X.data.at))}</p>`+
+  (n.items.length?'<div class="rows">'+n.items.map(i=>`<div class="u7-notice"><strong>${esc(i.text)}</strong>${i.translated?(i.original?`<small>Original: ${esc(i.original)}</small>`:''):'<small class="why">nicht übersetzt</small>'}${i.linkText?`<small>${esc(i.linkText)}</small>`:''}<small>${i.at?esc(berlin(new Date(i.at).toISOString())):'Zeit unbekannt'}</small></div>`).join('')+'</div>':'<p class="u7-off">Keine Einträge im Stand.</p>')+
+  '<small class="why">Feste deutsche Texte je Nachrichtentyp, sonst Original. Keine automatische Übersetzung.</small>';
+ }
+ function abnormalSheet(){
+ const X=result?.heute?.extras,a=X&&X.state==='ok'?X.data.abnormal:null;
+ if(!a)return bar('Achtung Creator')+'<p class="u7-off">Nicht im Backstage-Stand.</p>';
+ return bar('Achtung Creator')+`<div class="stats">${[['Beziehung läuft ab',a.expiring],['Ungewöhnlicher Rückgang',a.decrease],['Publikum und Umsatz',a.audience]].map(([k,v])=>`<div><small>${k}</small><strong>${fmt(v)}</strong></div>`).join('')}</div><small class="why">Anzahlen laut Backstage, Stand ${esc(bhm(X.data.at))}. Details nur in Backstage.</small>`;
+ }
  function push(){
  if(!api.readSlots||!api.saveSlots)return head()+'<p>Die Push-Planung ist noch nicht angebunden.</p>';
  return head()+`<div class="sub">Mittwoch bis Sonntag · lokale Zeit · Entwurf</div><div class="rows">${line('request','MessageSquareText','Zeiten anfragen','Erinnerung für Samstag kopieren')}${line('plan','CalendarClock','Plan für Yang','Aus eingetragenen Zeiten erstellen')}</div><h2>Rückmeldungen</h2><div class="rows">${result.items.map(p=>`<div data-id="${esc(p.id)}">${line('edit','Clock3','@'+esc(p.handle),esc(slotMap[p.id]?.join(' · ')||'Zeiten eintragen'))}</div>`).join('')}</div>`
@@ -349,7 +464,7 @@ function mount(el,api,opts={}){
  try{
  // Der Server filtert die eigene LIVE-Liste vor der Seiteneinteilung.
  const source=view==='own'&&liveOnly?'today':view;
- const res=await api.query({view:source,market,search,order,only,support,offset,limit});
+ const res=await api.query(view==='today'?{view:source,market,search,order,only,support,offset,limit,dash:true}:{view:source,market,search,order,only,support,offset,limit});/* Update 7: dash nur für das Dashboard */
  if(token!==now)return;
  if(res.total<=offset&&offset){offset=0;return refresh()}
  if(view==='push'&&api.readSlots){
@@ -390,7 +505,7 @@ function mount(el,api,opts={}){
  $('#stale').innerHTML=stale||bgFailed?esc((stale?'Stand veraltet · zuletzt ':'Aktualisierung fehlgeschlagen · Stand ')+hhmm(lastOk)+(stale?' · LIVE-Angaben unklar':'')):'';
  shell.classList.toggle('stale',stale);
  const body=$('#body');
- if(view==='today')body.innerHTML=today();
+ if(view==='today'){const m=$('#u7-more');if(m)moreOpen=m.open;body.innerHTML=today()}/* Update 7: "Weitere" bleibt beim stillen Refresh offen */
  else if(view==='push')body.innerHTML=push();
  else{
  /* ZOE-Patch P5: still = Kopf, Supporter-Zaehler und Liste neu, Suchfeld unangetastet */
@@ -461,6 +576,15 @@ function mount(el,api,opts={}){
  if(a==='watch'){if(api.demo){only=!only;offset=0}else return show(bar('Supporter · Markierungen und Filter')+supportSheet(result,only?'gift':support))}
  if(a.startsWith('sup-')){support=a.slice(4);only=false;offset=0;close()}
  if((a==='day'||a==='month')&&result){month=a==='month';$('#body').innerHTML=today();return}
+ /* Update 7: Dashboard-Aktionen (nur lesen, kein Versand) */
+ if(a==='fokus-done'&&result?.heute&&b.dataset.k){try{window.localStorage.setItem(doneKey(result.heute,b.dataset.k),'1')}catch{return toast('Nicht gespeichert (Browser-Speicher gesperrt).')}const m=$('#u7-more');if(m)moreOpen=m.open;$('#body').innerHTML=today();return toast('Für heute erledigt')}
+ if(a==='anreize'){root.querySelector('#u7-anreize')?.scrollIntoView?.({behavior:'smooth',block:'start'});return}
+ if(a==='leads'&&result)return openLeads();
+ if((a==='leads-prev'||a==='leads-next')&&leadQ){leadQ={...leadQ,page:Math.max(0,leadQ.page+(a==='leads-next'?1:-1)),data:null};paintLeads();return loadLeads()}
+ if(a==='lead'&&leadQ?.data){const l=leadQ.data.items[Number(b.dataset.k)];if(l){dialog.innerHTML=leadDetail(l);dialog.scrollTop=0}return}
+ if(a==='leads-back'&&leadQ){dialog.innerHTML=leadsSheet();return}
+ if(a==='notices'&&result)return show(noticesSheet());
+ if(a==='abnormal'&&result)return show(abnormalSheet());
  if(a==='clear')return go(view);
  if(a==='prev'||a==='next'){offset+=a==='next'?limit:-limit;window.scrollTo(0,0)}
  if(a==='help')return show(bar('Design-Test')+`<p>Alle Profile, Bilder und LIVE-Werte sind Beispiele. Entscheidungen bleiben in diesem Browser.</p><p>Rot deaktiviert, Grün ordnet dir ein Profil zu. Prüfe den Ausschluss unter Masterliste mit „Import testen“.</p><p>50.000 simulierte Profile einschließlich der eigenen Creator, auf DE und FR verteilt. Kein Versand und keine Verbindung zu TikTok.</p>`);
@@ -488,7 +612,7 @@ function mount(el,api,opts={}){
  },{signal:bindings.signal});
  const listen=(name,fn)=>root.addEventListener(name,fn,{signal:bindings.signal});
  listen('click',click);
- listen('input',e=>{if(e.target.id==='find'){search=e.target.value;offset=0;clearTimeout(throttle);throttle=setTimeout(()=>refresh(true),160)}});
+ listen('input',e=>{if(e.target.id==='leadfind'&&leadQ){leadQ={...leadQ,search:e.target.value,page:0};clearTimeout(leadTimer);leadTimer=setTimeout(loadLeads,250);return}if(e.target.id==='find'){search=e.target.value;offset=0;clearTimeout(throttle);throttle=setTimeout(()=>refresh(true),160)}});
  listen('change',e=>{if(e.target.tagName==='SELECT'){order=e.target.value;offset=0;refresh()}});
  listen('submit',async e=>{e.preventDefault();
  /* ZOE 1.4: globales Deaktivieren (eigene Admin-Aktion), Fehlertext vom Server anzeigen */
@@ -502,6 +626,6 @@ function mount(el,api,opts={}){
  /* ZOE-1.5 M1: Menü und Kopf sofort, Daten folgen */
  header();$('#body').innerHTML='<p class="loading" role="status">Daten werden geladen …</p>';
  refresh();
- return {refresh:reload,destroy(){disposed=true;bindings.abort();removeTiles();++token;close();clearTimeout(notice);clearTimeout(throttle);clearInterval(staleTimer);unsubscribe?.();window.removeEventListener('storage',reload);brandCtl.dispose();root.innerHTML='';window.dispatchEvent(new Event('zoe:refresh-slot'));}};
+ return {refresh:reload,destroy(){disposed=true;bindings.abort();removeTiles();++token;close();clearTimeout(notice);clearTimeout(throttle);clearTimeout(leadTimer);++leadToken;clearInterval(staleTimer);unsubscribe?.();window.removeEventListener('storage',reload);brandCtl.dispose();root.innerHTML='';window.dispatchEvent(new Event('zoe:refresh-slot'));}};
 }
 window.ZoeUI={mount};

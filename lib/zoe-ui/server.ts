@@ -46,11 +46,15 @@ import {
   type ZoeRequest,
   type ZoeResponse,
   type ZoeSummary,
+  type ZoeHeute,
+  type ZoeHeuteState,
   rosterFromRows,
   type RosterRow,
 } from "./model";
 import { buildDashboard, type DashBoard } from "./dashboard";
-import { applyDayValue, latestDayValue, type DayValueRow } from "./day-value";
+import { applyDayValue, dayIndicators, latestDayValue, type DayValueRow } from "./day-value";
+import { indicatorState, loadHeute } from "./heute-load";
+import { countSupport } from "@/lib/heute/aufgaben";
 
 const TZ = "Europe/Berlin";
 const OWN_HISTORY_DAYS = 7;
@@ -236,23 +240,30 @@ export function markRefreshing(info: OwnInfo): OwnInfo {
 
 // Update 6 (0079): Tagesdiamanten-Verlauf lesen (heute und gleicher Wochentag der Vorwoche).
 // Fehlt die Tabelle oder scheitert der Abruf, bleibt die Overview-Kachel unveraendert.
-async function withDayValue(sb: SupabaseClient, info: OwnInfo, snaps: SnapState, market: ZoeMarket, now: number): Promise<OwnInfo> {
+async function withDayValue(sb: SupabaseClient, info: OwnInfo, snaps: SnapState, market: ZoeMarket, now: number): Promise<{ info: OwnInfo; indicators: ZoeHeute["indicators"] }> {
   const board = info.summary.board;
-  if (!board) return info;
   try {
     // Codex-P2: juengster Wert und Vorwochenfenster getrennt (sonst schneidet ein Limit die Vorwoche ab)
-    const { data: top, error } = await sb
+    // Update 7: Kennzahlen (Spalte metrics, 0081 Teil 3) mitlesen; fehlt die Spalte, ohne sie weiter
+    const topQuery = (cols: string) => sb
       .from("live_day_values")
-      .select("market,source_at,day_start,diamonds")
+      .select(cols)
       .eq("market", market)
       .lte("source_at", new Date(now + 2 * 60_000).toISOString())
       .order("source_at", { ascending: false })
       .limit(20);
-    if (error || !top?.length) return info;
+    let metricsState: ZoeHeuteState = "ok";
+    let { data: top, error } = await topQuery("market,source_at,day_start,diamonds,metrics");
+    if (error && (error.code === "42703" || /metrics/.test(error.message ?? "")) && !isMissingRelation(error)) {
+      metricsState = "not_connected";
+      ({ data: top, error } = await topQuery("market,source_at,day_start,diamonds"));
+    }
+    if (error) return { info, indicators: indicatorState(null, [], isMissingRelation(error) ? "not_connected" : "failed") };
     // Codex-P2 R2: erst gueltig filtern, dann den juengsten nehmen (ein ungueltiger neuester
     // Datensatz darf einen gueltigen dahinter nicht verdecken)
-    const cur = latestDayValue(top as DayValueRow[], market, now);
-    if (!cur) return info;
+    const cur = latestDayValue((top ?? []) as unknown as DayValueRow[], market, now);
+    const indicators = indicatorState(cur, cur ? dayIndicators(cur.metrics) : [], metricsState);
+    if (!cur || !board) return { info, indicators };
     const cutoff = Date.parse(cur.source_at) - 7 * 86_400_000;
     const { data: prev } = await sb
       .from("live_day_values")
@@ -265,11 +276,11 @@ async function withDayValue(sb: SupabaseClient, info: OwnInfo, snaps: SnapState,
     const rows = [cur, ...((prev ?? []) as DayValueRow[])];
     const dayStart = snaps.kind === "ok" ? snaps.rows[0].logical_today_start : null;
     const next = applyDayValue(board, rows, market, dayStart, now);
-    if (next === board) return info;
+    if (next === board) return { info, indicators };
     const today = next.day.metrics.find((m) => m.key === "diamonds")?.value ?? info.summary.today;
-    return { ...info, summary: { ...info.summary, today, board: next } };
+    return { info: { ...info, summary: { ...info.summary, today, board: next } }, indicators };
   } catch {
-    return info;
+    return { info, indicators: indicatorState(null, [], "failed") };
   }
 }
 
@@ -648,7 +659,8 @@ export async function zoeQueryData(
   // "wird aktualisiert … (Stand HH:MM)" statt "veraltet". LIVE bleibt unklar (keine Null).
   const refreshing = req.view === "today" || req.view === "own" ? await refreshPending(sb, req.market, now) : false;
   // Update 6 (0079): exakter Tageswert aus dem Jetzt-LIVE-Leser, wenn juenger als der Overview
-  const base = req.view === "today" ? await withDayValue(sb, base0, snaps, req.market, now) : base0;
+  const dv = req.view === "today" ? await withDayValue(sb, base0, snaps, req.market, now) : null;
+  const base = dv ? dv.info : base0;
   const selectedTeam = (req.view === "today" || req.view === "own") && data.connected && !data.problem
     ? teamNow(base, snaps, data.teamBackstage, req.market, now) : base;
   const teamed = guardOverview(base, selectedTeam, snaps, now);
@@ -840,9 +852,21 @@ export async function zoeQueryData(
         : "");
   }
 
+  // Update 7: Dashboard-Bereiche nur fuer die Ansicht "Heute" (dash), Scouting-Zahl und
+  // Supporter-Zuordnung aus diesem Abruf (keine zweite LIVE-Abfrage)
+  const liveOut = showGap ? null : recruiting && feedState !== "ok" ? null : counted.live;
+  const heute = req.view === "today" && req.dash && dv
+    ? await loadHeute(sb, req.market, now, viewer, {
+        indicators: dv.indicators,
+        scoutLive: feedState === "ok" && hides.ready ? liveOut : null,
+        supporter: att ? countSupport(att, req.market, 6)?.gifts ?? null : null,
+      }).catch(() => undefined)
+    : undefined;
+
   return {
     ok: true,
     data: {
+      ...(heute ? { heute } : {}),
       feedOK: feedState === "ok" && hides.ready,
       ...(own.teamAt ? { teamAsOf: formatLocal(new Date(own.teamAt).toISOString(), TZ) } : {}),
       // R2 (03): aktiver Bestand getrennt vom 6-h-Ausschnitt (nur Zahl und Stand, keine Liste)

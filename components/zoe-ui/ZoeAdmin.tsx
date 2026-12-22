@@ -54,7 +54,8 @@ export type ZoeInitial = { req: ZoeRequest; data: ZoeResponse; at: number } | nu
 const INITIAL_MAX_AGE_MS = 15_000;
 const sameRequest = (a: ZoeRequest, b: Partial<ZoeRequest>) =>
   a.view === b.view && a.market === b.market && a.search === (b.search ?? "") && a.order === b.order &&
-  a.only === (b.only ?? false) && (a.support ?? "all") === (b.support ?? "all") && a.offset === b.offset && a.limit === b.limit;
+  a.only === (b.only ?? false) && (a.support ?? "all") === (b.support ?? "all") && a.offset === b.offset && a.limit === b.limit &&
+  (a.dash ?? false) === (b.dash ?? false);
 
 export function ZoeAdmin({ start, market, initial = null }: { start: ZoeView; market: ZoeMarket; initial?: ZoeInitial }) {
   const adapter = useMemo<ZoeAdapter>(() => {
@@ -85,6 +86,14 @@ export function ZoeAdmin({ start, market, initial = null }: { start: ZoeView; ma
         const res = await zoeAdminGlobal({ id, action, version, confirm, reason, market: currentMarket });
         if (!res.ok) throw fail(res.message);
         return { revision: res.revision, previous: res.previous };
+      },
+      // Update 7: vollstaendige Lead-Liste (nur lesen, Admin-Route mit Sitzung + Freigabe)
+      async leads({ market: m, search, page }) {
+        const q = new URLSearchParams({ market: m, q: search ?? "", page: String(page ?? 0) });
+        const r = await fetch("/api/zoe/leads?" + q.toString(), { cache: "no-store", credentials: "same-origin" });
+        const body = await r.json().catch(() => null);
+        if (!r.ok || !body || body.ok !== true) throw fail(body && typeof body.message === "string" ? body.message : "Lead-Liste nicht lesbar.");
+        return body;
       },
       subscribe(invalidate) {
         const tick = () => {

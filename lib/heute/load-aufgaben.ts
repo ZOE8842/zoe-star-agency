@@ -23,7 +23,7 @@ async function pushCard(sb: SupabaseClient, now: Date): Promise<TaskCard> {
   return pushTask(ov, label, pushDeadline(week).getTime(), now.getTime());
 }
 
-async function trainingCard(sb: SupabaseClient, now: Date): Promise<TaskCard> {
+export async function trainingCard(sb: SupabaseClient, now: Date): Promise<TaskCard> {
   const st = await loadAkademie(now.getTime(), sb).catch(() => ({ kind: "failed" as const, message: "Akademie-Datenstand nicht lesbar." }));
   if (st.kind !== "ok") return trainingTask(st);
   const today = berlinDate(now);

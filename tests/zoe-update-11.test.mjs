@@ -118,7 +118,7 @@ test('Bundles entsprechen den Quellen', () => {
   const css = (u) => u + '\n' + z('design-1.1.css') + '\n' + z('theme.css')
   // ZOE 1.4: zoe.js enthaelt zusaetzlich dashboard-1.4.css (nach design-1.1.css, vor theme.css)
   // Integration 1.4: supporter.css direkt nach ui.css, supporter.js nach ui.js (Supporter 1.4)
-  const zoeCss = z('ui.css') + '\n' + z('supporter.css') + '\n' + z('design-1.1.css') + '\n' + z('dashboard-1.4.css') + '\n' + z('creator-detail.css') + '\n' + z('meine-creator.css') + '\n' + z('theme.css') // Meine Creator 1.4
+  const zoeCss = z('ui.css') + '\n' + z('supporter.css') + '\n' + z('design-1.1.css') + '\n' + z('dashboard-1.4.css') + '\n' + z('dashboard-u7.css') /* Update 7 */ + '\n' + z('creator-detail.css') + '\n' + z('meine-creator.css') + '\n' + z('theme.css') // Meine Creator 1.4
   const zoe = '(()=>{\n"use strict";\n' + z('icons.js') + z('brand.js') + z('live-links.js') + 'const styles=' + JSON.stringify(zoeCss) + ';\n' + z('creator-detail.js') + '\n' + z('ui.js') + '\n' + z('supporter.js') + '\n' + z('meine-creator.js') + '\n})();\n'
   const scout = '(()=>{\n"use strict";\n' + s('icons.js') + z('brand.js') + z('live-links.js') + 'const styles=' + JSON.stringify(css(s('ui.css'))) + ';\n' + s('ui.js') + '\n})();\n'
   assert.equal(readRaw('public/zoe-ui/zoe.js'), zoe)
@@ -133,7 +133,7 @@ test('Keine doppelte Leiste: auf ZOE-Seiten nur natives Ersatzmenue, das nach de
   assert.match(read('components/zoe-ui/ZoeSwitch.module.css'), /:global\(html\[data-zoe-ui="ready"\]\) \.bar \{\s*display: none;/)
   for (const f of ['components/zoe-ui/ZoeOverlay.tsx', 'components/scout/ZoeOverlay.tsx']) {
     assert.match(read(f), /document\.documentElement\.dataset\.zoeUi = "ready"/, f)
-    assert.match(read(f), f.includes('scout/') ? /\?v=17-live"/ : /\?v=28-u7-beobachtet"/, f)   // R2: zoe.js neu
+    assert.match(read(f), f.includes('scout/') ? /\?v=17-live"/ : /\?v=30-u7-dashboard"/, f)   // R2: zoe.js neu
   }
   // Rueckwege in den ZOE-Oberflaechen
   assert.match(read('components/zoe-ui/ZoeAdmin.tsx'), /href: ZOE_CLASSIC_ADMIN/)
