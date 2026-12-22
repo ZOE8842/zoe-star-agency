@@ -1,0 +1,112 @@
+// Hotfix 7.1.5 · "Bestaetigen" bei aelterer Pruefung: Server fordert frische Pruefung an (retry "pruefung"),
+// die Oberflaeche wiederholt den Druck alle 30 s bis zur Bestaetigung. Aufruf: node --test tests/bestaetigen-u715.test.mjs
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import {readFileSync} from 'node:fs'
+import vm from 'node:vm'
+
+const read = (p) => readFileSync(new URL('../' + p, import.meta.url), 'utf8')
+const settle = () => new Promise((r) => setImmediate(r))
+
+async function mountScout(decideImpl) {
+  const nodes = {}, handlers = {}, storage = new Map(), timers = []
+  const lookup = (key) => nodes[key] ??= {after() {}, dataset: {}, innerHTML: '', hidden: true, addEventListener() {}, querySelectorAll() { return [] }, querySelector() { return null }, classList: {toggle() {}, remove() {}, add() {}}}
+  nodes.dialog = {open: false, innerHTML: '', dataset: {}, addEventListener() {}, showModal() { this.open = true }, close() { this.open = false }, querySelector() { return null }}
+  const root = {querySelector: lookup, addEventListener: (k, fn) => handlers[k] = fn}
+  const store = {getItem: (k) => storage.get(k), setItem: (k, v) => storage.set(k, v)}
+  const window = {sessionStorage: store, localStorage: store, location: {assign() {}}, scrollTo() {}, addEventListener() {}, removeEventListener() {}, dispatchEvent() {}}
+  const ctx = vm.createContext({window, AbortController, Event, setInterval() {}, clearInterval() {},
+    setTimeout: (f, ms) => { timers.push({f, ms}); return timers.length }, clearTimeout: (i) => { if (timers[i - 1]) timers[i - 1].f = null }})
+  vm.runInContext(read('public/zoe-ui/zoe.js'), ctx)
+  let version = 3
+  const item = () => ({id: 'sec1', market: 'DE', handle: 'anna', live: true, eligible: 'free', status: 'active', version, own: false})
+  const query = async () => ({total: 1, items: [item()], counts: {own: 0, live: 1, mine: 0, watch: 0}, summary: {asOf: 'Test'}})
+  const calls = []
+  const decide = async (args) => { calls.push(args); return decideImpl(calls.length, args) }
+  window.ZoeUI.mount({shadowRoot: root}, {query, decide}, {start: 'live', market: 'DE'})
+  await settle(); await settle()
+  const click = async (a) => {
+    const button = {dataset: {a}, closest: (s) => s === '[data-id]' ? {dataset: {id: 'sec1'}} : null, setAttribute() {}}
+    handlers.click({target: {closest: () => button}})
+    for (let i = 0; i < 6; i++) await settle()
+  }
+  // naechsten 30-s-Timer ausfuehren
+  const tick = async () => {
+    const t = timers.filter((x) => x.f && x.ms === 30000).shift()
+    if (!t) return false
+    const f = t.f; t.f = null; f()
+    for (let i = 0; i < 6; i++) await settle()
+    return true
+  }
+  const pending30 = () => timers.filter((x) => x.f && x.ms === 30000).length
+  // Stand aendern und neu laden (wie der 30-s-Abgleich der App)
+  const setVersion = (v) => { version = v }
+  return {click, tick, calls, toast: () => lookup('.toast').innerHTML, pending30, setVersion}
+}
+
+const retryErr = () => Object.assign(new Error('Frische Prüfung angefordert.'), {zoe: 'Frische Prüfung angefordert.', retry: 'pruefung'})
+
+test('Bestaetigen bei aelterer Pruefung: "wird geprueft", dann automatisch bestaetigt', async () => {
+  const ui = await mountScout((n) => { if (n < 3) throw retryErr(); return {revision: 4, previous: 'active'} })
+  await ui.click('mine')
+  assert.equal(ui.calls.length, 1)
+  assert.match(ui.toast(), /Wird geprüft/)
+  assert.equal(ui.pending30(), 1)
+  await ui.tick()                       // 2. Versuch: weiter Pruefung offen
+  assert.equal(ui.calls.length, 2)
+  assert.equal(ui.pending30(), 1)
+  await ui.tick()                       // 3. Versuch: bestaetigt
+  assert.equal(ui.calls.length, 3)
+  assert.deepEqual({...ui.calls[2]}, {id: 'sec1', state: 'mine', version: 3})
+  assert.match(ui.toast(), /Dir zugeordnet/)
+  assert.equal(ui.pending30(), 0)       // kein weiterer Versuch
+})
+
+test('Ablehnung aus anderem Grund (z. B. schon vergeben) beendet sofort, keine Wiederholung', async () => {
+  const ui = await mountScout((n) => { if (n === 1) throw retryErr(); throw Object.assign(new Error('x'), {zoe: 'Bereits zugeordnet.'}) })
+  await ui.click('mine')
+  await ui.tick()
+  assert.match(ui.toast(), /Bereits zugeordnet/)
+  assert.equal(ui.pending30(), 0)
+})
+
+test('ohne retry-Kennzeichen kein automatischer Versuch; andere Entscheidung bricht ab', async () => {
+  const a = await mountScout(() => { throw Object.assign(new Error('x'), {zoe: 'Abgelehnt.'}) })
+  await a.click('mine')
+  assert.equal(a.pending30(), 0)
+  const b = await mountScout((n) => { if (n === 1) throw retryErr(); return {revision: 4, previous: 'active'} })
+  await b.click('mine')
+  assert.equal(b.pending30(), 1)
+  await b.click('off')                  // Nesip blendet aus -> automatisches Bestaetigen endet
+  assert.equal(b.calls.at(-1).state, 'off')
+  assert.equal(await b.tick(), false)
+})
+
+test('Server und Adapter: retry nur bei fehlender frischer Pruefung, Grenzen 30 s / 25 Min.', () => {
+  const act = read('app/portal/admin/zoe/actions.ts')
+  assert.equal((act.match(/retry: "pruefung"/g) ?? []).length, 2)
+  const adm = read('components/zoe-ui/ZoeAdmin.tsx')
+  assert.match(adm, /throw Object\.assign\(fail\(res\.message\), res\.retry \? \{ retry: res\.retry \} : \{\}\)/)
+  const ui = read('vendor/zoe-ui/src/ui.js')
+  assert.match(ui, /AUTO_GAP_MS_U715=30000,AUTO_MAX_MS_U715=25\*60000/)
+  assert.match(ui, /destroy\(\)\{disposed=true;stopAuto\(\);/)
+})
+
+test('Codex-P2: aendert sich die Version (z. B. zugeordnet und zurueckgenommen), kein Bestaetigen ohne neuen Druck', async () => {
+  const ui = await mountScout((n) => { if (n === 1) throw retryErr(); return {revision: 9, previous: 'active'} })
+  await ui.click('mine')
+  assert.equal(ui.pending30(), 1)
+  ui.setVersion(5)                       // z. B. zwischendurch zugeordnet und zurueckgenommen
+  await ui.tick()
+  assert.equal(ui.calls.length, 1)        // kein zweiter Aufruf mit fremder Version
+  assert.match(ui.toast(), /Status hat sich geändert/)
+  assert.equal(ui.pending30(), 0)
+})
+
+test('Codex-P2: globales Deaktivieren und Entscheidungen beenden das automatische Bestaetigen', () => {
+  const ui = read('vendor/zoe-ui/src/ui.js')
+  assert.match(ui, /if\(e\.target\.dataset\.global==='deactivate'\)\{stopAuto\(\);/)
+  // Abbruch steht VOR der pending-Sperre (auch waehrend eines automatischen Versuchs)
+  const flat = ui.replace(/\r?\n/g, ' ')
+  assert.ok(flat.includes("includes(b.dataset.a))stopAuto();  if(!b||pending)return;"))
+})

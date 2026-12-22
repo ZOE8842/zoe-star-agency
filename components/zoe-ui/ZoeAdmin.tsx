@@ -78,7 +78,8 @@ export function ZoeAdmin({ start, market, initial = null }: { start: ZoeView; ma
       async decide({ id, state, version, confirm }) {
         // ZOE 1.4: confirm nur nach dem Dialog "Ja, global aktivieren"
         const res = await zoeDecide({ id, state, version, market: currentMarket, ...(confirm ? { confirm } : {}) });
-        if (!res.ok) throw fail(res.message);
+        // Hotfix 7.1.5: Kennzeichen "Pruefung laeuft" an die Oberflaeche durchreichen
+        if (!res.ok) throw Object.assign(fail(res.message), res.retry ? { retry: res.retry } : {});
         return { revision: res.revision, previous: res.previous };
       },
       // ZOE 1.4: globales Deaktivieren (Masterliste, Dialog mit Begruendung)

@@ -37,6 +37,12 @@ function mount(el,api,opts={}){
  const shell=$('.shell'),dialog=$('dialog');
  if(api.demo&&opts.portraits)shell.style.setProperty('--sheet','url("'+new URL(opts.portraits,document.baseURI).href+'")');
  let removeTiles=()=>{},disposed=false;
+ /* Hotfix 7.1.5: "Bestaetigen" bei aelterer Pruefung. Nach Nesips Druck fordert der Server eine
+    frische Pruefung an; die Oberflaeche wiederholt GENAU diesen Druck alle 30 s (hoechstens 25 Min.,
+    nur solange die App offen ist) und bestaetigt, sobald die Pruefung frisch ist. Exklusivitaet und
+    alle Regeln prueft weiter der Server (live_decide). Ein zweiter Druck oder Ablehnen bricht ab. */
+ const AUTO_GAP_MS_U715=30000,AUTO_MAX_MS_U715=25*60000;let autoTake=null;
+ function stopAuto(){if(autoTake){clearTimeout(autoTake.timer);autoTake=null}}
  let view=Object.hasOwn(modes,opts.start)?opts.start:'live',market=opts.market==='FR'?'FR':'DE',order='diamonds',only=false,offset=0,search='',layout='grid',result,token=0,undo,notice,throttle,month=false,pending=false,slotMap={},cleanVideo,lastOk=0,stale=false,bgFailed=false,support='all';/* ZOE-Patch P6, S1 */
  if(!api.demo){
    try{const saved=/(?:^|; *)zoe_admin_region=(DE|FR)(?:;|$)/.exec(document.cookie)?.[1];if(saved)market=saved}catch{}
@@ -538,6 +544,7 @@ function mount(el,api,opts={}){
  clearTimeout(throttle);view=v;address(write);offset=0;only=false;support='all';search='';month=false;order='diamonds';resetView();if(watch){if(api.demo)only=true;else support='gift'}window.scrollTo(0,0);return refresh()}
  async function decide(p,state,reverse=false,confirm){
  if(pending||!p)return;
+ stopAuto();/* Hotfix 7.1.5: jede neue Entscheidung beendet ein laufendes automatisches Bestaetigen */
  if(stale||bgFailed)return toast('Stand veraltet. Bitte zuerst aktualisieren.');
  pending=true;
  try{
@@ -547,11 +554,41 @@ function mount(el,api,opts={}){
  /* ZOE-1.1 U4: globales Aktivieren ohne Rückgängig-Knopf (Rückgängig wäre sonst nur persönliches Ausblenden) */
  const global=state==='active'&&p.status==='off'&&!p.hidden;
  close();await refresh();toast(reverse?'Änderung rückgängig gemacht':global?'Global wieder aktiv':({off:'Für dich ausgeblendet',mine:'Dir zugeordnet',active:p.hidden?'Wieder eingeblendet':'Wieder aktiv'})[state],!reverse&&!global);
- }catch(e){close();await refresh();toast(typeof e?.zoe==='string'?e.zoe:'Änderung nicht bestätigt. Bitte Status prüfen.')}/* ZOE-Patch P4 (toast escaped selbst) */
+ }catch(e){
+ if(state==='mine'&&e?.retry==='pruefung'&&!confirm){close();await refresh();pending=false;return startAuto(p.id,p.version)}
+ close();await refresh();toast(typeof e?.zoe==='string'?e.zoe:'Änderung nicht bestätigt. Bitte Status prüfen.')}/* ZOE-Patch P4 (toast escaped selbst) */
  finally{pending=false}
  }
+ function startAuto(id,version){
+ stopAuto();
+ const t0=Date.now();autoTake={id,version,t0,timer:0};
+ toast('Wird geprüft … Bestätigung folgt automatisch, sobald die Prüfung frisch ist (App offen lassen).');
+ const step=async()=>{
+   if(disposed||!autoTake||autoTake.id!==id)return;
+   if(Date.now()-t0>AUTO_MAX_MS_U715){stopAuto();return toast('Prüfung kam nicht rechtzeitig. Bitte erneut bestätigen.')}
+   if(pending||stale||bgFailed){autoTake.timer=setTimeout(step,AUTO_GAP_MS_U715);return}
+   /* aktuellen Stand holen, dann gegen den gedrueckten Stand pruefen */
+   await refresh();if(disposed||!autoTake||autoTake.id!==id)return;
+   const p=result?.items.find(i=>i.id===id);
+   if(!p||p.status!=='active'||p.hidden){stopAuto();return toast('Nicht mehr verfügbar. Nichts bestätigt.')}
+   /* Codex-P2: nur genau der gedrueckte Stand; aendert sich die Version, kein Bestaetigen ohne neuen Druck */
+   if(p.version!==autoTake.version){stopAuto();return toast('Status hat sich geändert. Nichts bestätigt, bitte neu entscheiden.')}
+   pending=true;
+   try{
+     const rc=await api.decide({id:p.id,state:'mine',version:autoTake.version});
+     stopAuto();undo={id:p.id,version:rc.revision,previous:rc.previous};await refresh();toast('Dir zugeordnet',true);
+   }catch(e){
+     if(e?.retry==='pruefung'&&autoTake&&autoTake.id===id){autoTake.timer=setTimeout(step,AUTO_GAP_MS_U715)}
+     else{stopAuto();await refresh();toast(typeof e?.zoe==='string'?e.zoe:'Änderung nicht bestätigt. Bitte Status prüfen.')}
+   }finally{pending=false}
+ };
+ autoTake.timer=setTimeout(step,AUTO_GAP_MS_U715);
+ }
  function click(e){
- const b=e.target.closest('[data-a]');if(!b||pending)return;
+ const b=e.target.closest('[data-a]');
+ /* Hotfix 7.1.5 (Codex-P2): jede Entscheidung beendet ein automatisches Bestaetigen, auch waehrend eines Versuchs */
+ if(b&&['off','mine','active','undo','global-active','confirm-off'].includes(b.dataset.a))stopAuto();
+ if(!b||pending)return;
  const a=b.dataset.a,id=b.closest('[data-id]')?.dataset.id,p=result?.items.find(i=>i.id===id);
  if(a.startsWith('go-'))return go(a.slice(3));
  if(a==='market-DE'||a==='market-FR'){
@@ -620,7 +657,7 @@ function mount(el,api,opts={}){
  listen('change',e=>{if(e.target.tagName==='SELECT'){order=e.target.value;offset=0;refresh()}});
  listen('submit',async e=>{e.preventDefault();
  /* ZOE 1.4: globales Deaktivieren (eigene Admin-Aktion), Fehlertext vom Server anzeigen */
- if(e.target.dataset.global==='deactivate'){if(pending)return;const id=e.target.dataset.id,p=result?.items.find(i=>i.id===id),reason=(e.target.querySelector('textarea')?.value||'').trim();if(!p||reason.length<3||reason.length>200){toast('Bitte eine Begründung mit 3 bis 200 Zeichen eingeben.');return}pending=true;try{await api.global({id:p.id,action:'deactivate',version:p.version,confirm:'GLOBAL:deactivate:'+p.id,reason});close();await refresh();toast('Global deaktiviert',false)}catch(err){close();await refresh();toast(typeof err?.zoe==='string'?err.zoe:'Nicht geändert. Bitte Status prüfen.')}finally{pending=false}return}
+ if(e.target.dataset.global==='deactivate'){stopAuto();if(pending)return;const id=e.target.dataset.id,p=result?.items.find(i=>i.id===id),reason=(e.target.querySelector('textarea')?.value||'').trim();if(!p||reason.length<3||reason.length>200){toast('Bitte eine Begründung mit 3 bis 200 Zeichen eingeben.');return}pending=true;try{await api.global({id:p.id,action:'deactivate',version:p.version,confirm:'GLOBAL:deactivate:'+p.id,reason});close();await refresh();toast('Global deaktiviert',false)}catch(err){close();await refresh();toast(typeof err?.zoe==='string'?err.zoe:'Nicht geändert. Bitte Status prüfen.')}finally{pending=false}return}
  const inputs=[...e.target.querySelectorAll('input')];try{await api.saveSlots(e.target.dataset.id,inputs.flatMap((f,i)=>f.value?[weekdays[i]+' '+f.value]:[]));close();await refresh();toast('Zeiten gespeichert')}catch{close();toast('Nicht gespeichert')}});
  dialog.addEventListener('cancel',e=>{e.preventDefault();close()});
  dialog.addEventListener('click',e=>{if(e.target===dialog&&e.clientX<dialog.getBoundingClientRect().left)close()});
@@ -630,6 +667,6 @@ function mount(el,api,opts={}){
  /* ZOE-1.5 M1: Menü und Kopf sofort, Daten folgen */
  header();$('#body').innerHTML='<p class="loading" role="status">Daten werden geladen …</p>';
  refresh();
- return {refresh:reload,destroy(){disposed=true;bindings.abort();removeTiles();++token;close();clearTimeout(notice);clearTimeout(throttle);clearTimeout(leadTimer);++leadToken;clearInterval(staleTimer);unsubscribe?.();window.removeEventListener('storage',reload);brandCtl.dispose();root.innerHTML='';window.dispatchEvent(new Event('zoe:refresh-slot'));}};
+ return {refresh:reload,destroy(){disposed=true;stopAuto();bindings.abort();removeTiles();++token;close();clearTimeout(notice);clearTimeout(throttle);clearTimeout(leadTimer);++leadToken;clearInterval(staleTimer);unsubscribe?.();window.removeEventListener('storage',reload);brandCtl.dispose();root.innerHTML='';window.dispatchEvent(new Event('zoe:refresh-slot'));}};
 }
 window.ZoeUI={mount};

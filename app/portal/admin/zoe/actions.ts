@@ -191,6 +191,7 @@ export async function zoeDecide(raw: unknown): Promise<DecideOutcome> {
       return {
         ok: false,
         message: "Frische Prüfung angefordert. „Zu mir“ klappt, sobald LIVE-Status und Einladbarkeit danach neu gemeldet sind.",
+        retry: "pruefung",
       };
     }
     try {
@@ -201,13 +202,9 @@ export async function zoeDecide(raw: unknown): Promise<DecideOutcome> {
       );
     } catch (e) {
       if (e instanceof TakeError) {
-        return {
-          ok: false,
-          message:
-            e.reason === "not_fresh"
-              ? `Noch keine frische LIVE- und Einladbarkeitsprüfung nach der Anforderung um ${hhmm(requestedAt)} Uhr.`
-              : DECIDE_MESSAGES.bad_request,
-        };
+        return e.reason === "not_fresh"
+          ? { ok: false, message: `Noch keine frische LIVE- und Einladbarkeitsprüfung nach der Anforderung um ${hhmm(requestedAt)} Uhr.`, retry: "pruefung" }
+          : { ok: false, message: DECIDE_MESSAGES.bad_request };
       }
       throw e;
     }
