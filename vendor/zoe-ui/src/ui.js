@@ -41,8 +41,9 @@ function mount(el,api,opts={}){
     frische Pruefung an; die Oberflaeche wiederholt GENAU diesen Druck alle 30 s (hoechstens 25 Min.,
     nur solange die App offen ist) und bestaetigt, sobald die Pruefung frisch ist. Exklusivitaet und
     alle Regeln prueft weiter der Server (live_decide). Ein zweiter Druck oder Ablehnen bricht ab. */
- const AUTO_GAP_MS_U715=30000,AUTO_MAX_MS_U715=25*60000;let autoTake=null;
- function stopAuto(){if(autoTake){clearTimeout(autoTake.timer);autoTake=null}}
+ const AUTO_GAP_MS_U715=30000,AUTO_MAX_MS_U715=25*60000;let autoTake=null,autoGen=0;
+ /* Codex-P2: autoGen macht auch einen noch ausstehenden Start ungueltig (Abbruch waehrend des ersten Aufrufs) */
+ function stopAuto(){autoGen++;if(autoTake){clearTimeout(autoTake.timer);autoTake=null}}
  let view=Object.hasOwn(modes,opts.start)?opts.start:'live',market=opts.market==='FR'?'FR':'DE',order='diamonds',only=false,offset=0,search='',layout='grid',result,token=0,undo,notice,throttle,month=false,pending=false,slotMap={},cleanVideo,lastOk=0,stale=false,bgFailed=false,support='all';/* ZOE-Patch P6, S1 */
  if(!api.demo){
    try{const saved=/(?:^|; *)zoe_admin_region=(DE|FR)(?:;|$)/.exec(document.cookie)?.[1];if(saved)market=saved}catch{}
@@ -91,6 +92,16 @@ function mount(el,api,opts={}){
  close();dialog.className=cl;dialog.innerHTML=html;dialog.showModal();dialog.scrollTop=0;
  }
  const bar=t=>`<div class="modalbar"><h2>${t}</h2>${icon('close','X','Schließen','square')}</div>`;
+ /* Hotfix 7.1.5 (A8): Kopf-Glocke = Backstage-Benachrichtigungen, rot mit Anzahl ungelesen (letzter
+    bekannter Stand je Markt aus dem Dashboard). Supporter-Hinweise nur noch als eigenes Symbol, wenn es welche gibt. */
+ const unreadSeen={};
+ function bellButton(c){
+   const X=result?.heute?.extras,n=X&&X.state==='ok'?X.data.notices:null;
+   if(n&&Number.isFinite(n.unread))unreadSeen[market]=n.unread;
+   const u=unreadSeen[market];
+   const bell=`<button data-a="bell" class="bell u7-bell" title="Benachrichtigungen von Backstage" aria-label="${u?esc(fmt(u)+' ungelesene Benachrichtigungen von Backstage'):'Benachrichtigungen von Backstage'}">${ic('Bell',21)}${u?`<b class="u7-bellnum">${fmt(u)}</b>`:''}</button>`;
+   return (c.watch?icon('alerts','HeartHandshake','Supporter-Hinweise','bell dot',21):'')+bell;
+ }
  function header(){
  address(false);
  /* ZOE-1.5 M1: Kopf und Menü auch ohne Daten (vor dem ersten Abruf, bei Ausfall) */
@@ -101,7 +112,7 @@ function mount(el,api,opts={}){
  /* ZOE-1.1: EINE kompakte Kopfzeile (Marke, Land, Glocke). Die Marke steht mobil hier, am Desktop in der Seitenleiste. */
  const refreshHost=$('header [data-refresh-slot]')||document.createElement('span');
  refreshHost.dataset.refreshSlot='';
- $('header').innerHTML=`${icon('more','Menu','Menü öffnen','menu-open',22)}${brand()}<div class="crumb">${['today','own','push'].includes(view)?'Agentur':'Recruiting'} ${ic('ChevronRight',15)} <strong>${modes[view]}</strong></div><div class="right">${api.demo?btn('help','Demo','demo'):''}${marketSwitch(market)/* ZOE-1.5: Flaggen statt DE/FR-Text */}${appearanceButton()}${icon('alerts','Bell','Supporter-Hinweise','bell '+(c.watch?'dot':''),21)}</div>`;
+ $('header').innerHTML=`${icon('more','Menu','Menü öffnen','menu-open',22)}${brand()}<div class="crumb">${['today','own','push'].includes(view)?'Agentur':'Recruiting'} ${ic('ChevronRight',15)} <strong>${modes[view]}</strong></div><div class="right">${api.demo?btn('help','Demo','demo'):''}${marketSwitch(market)/* ZOE-1.5: Flaggen statt DE/FR-Text */}${appearanceButton()}${bellButton(c)}</div>`;
  $('header .appearance').after(refreshHost);
  window.dispatchEvent(new Event('zoe:refresh-slot'));
  brandCtl.update(market);
@@ -134,7 +145,7 @@ function mount(el,api,opts={}){
  return `<article data-id="${esc(p.id)}"><button class="cover" data-a="profile" aria-label="Details @${esc(p.handle)}">${photo(p)}<span class="preview"></span><div class="shade"></div>${api.demo?'':'<span class="missing">Kein Videobild</span>'}<div class="badges"><span class="live">${stale?'unklar':'<i></i>LIVE'}</span><span class="viewer">${ic('Eye',15)}${fmt(p.eyes)}</span></div><div class="cardtext">${watch(p)}<strong>@${esc(p.handle)}</strong><div class="facts">${stone()}${fmt(p.diamonds)}<em></em>${ic('Clock3',15)}${time(p.minutes)}</div></div></button>${decisions(p)}${/* ZOE 1.6: neuer Tab, Scroll und Filter bleiben hier erhalten; Einbetten blockiert */liveURL(p)?`<a class="ttlink" href="${esc(liveURL(p))}" target="_blank" rel="noopener noreferrer">LIVE auf TikTok öffnen ${ic('ExternalLink',14)}</a>`:''}</article>`;
  }
  function row(p,compact=false){
- return `<div class="row" data-id="${esc(p.id)}"><button class="person" data-a="profile">${avatar(p)}<div><strong>@${esc(p.handle)}</strong><small class="${cls(p)}">${p.live?(stale?'LIVE unklar · ':'<i class="red"></i>LIVE · '):''}${label(p)}${p.live?' · '+time(p.minutes):''}</small></div></button>${p.live?`<span class="stat">${stone()}${fmt(p.diamonds)}</span>`:''}${!compact&&!p.own?decisions(p):icon('profile','ChevronRight','Profil')}</div>`
+ return `<div class="row" data-id="${esc(p.id)}"><button class="person" data-a="profile">${avatar(p)}<div><strong>@${esc(p.handle)}</strong><small class="${cls(p)}">${/* Hotfix 7.1.5: eigene Creator ohne "Agentur · –"; Startzeit nur, wenn belegt */p.own&&p.live?(stale?'LIVE unklar':'<i class="red"></i>LIVE')+(Number.isFinite(p.minutes)?' · seit '+esc(new Date(Date.now()-p.minutes*60000).toLocaleTimeString('de-DE',{timeZone:'Europe/Berlin',hour:'2-digit',minute:'2-digit'})):''):`${p.live?(stale?'LIVE unklar · ':'<i class="red"></i>LIVE · '):''}${label(p)}${p.live&&Number.isFinite(p.minutes)?' · '+time(p.minutes):''}`}</small></div></button>${p.live?`<span class="stat">${stone()}${fmt(p.diamonds)}</span>`:''}${!compact&&!p.own?decisions(p):icon('profile','ChevronRight','Profil')}</div>`
  }
  function head(extra=''){
  return `<div class="heading"><h1>${modes[view]}</h1>${extra}</div>`;
@@ -247,7 +258,11 @@ function mount(el,api,opts={}){
  function liveSeit(p){
    // FR-Suche: nur das Alter der Sichtung zeigen, nicht 'gerade live'
    if(p.frSuche&&Number.isFinite(p.seenAt))return 'gesichtet vor '+Math.max(0,Math.round((Date.now()-p.seenAt)/60000))+' min';
-   return Number.isFinite(p.minutes)?'seit '+time(p.minutes):'gerade live';
+   /* Hotfix 7.1.5 (C4): "live seit HH:MM" mit Startzeit; ohne belegten Start die erste Sichtung,
+      ehrlich als "gesichtet seit HH:MM" (der Feed kennt den Start oft nicht) */
+   const hm=t=>new Date(t).toLocaleTimeString('de-DE',{timeZone:'Europe/Berlin',hour:'2-digit',minute:'2-digit'});
+   if(Number.isFinite(p.minutes))return 'live seit '+hm(Date.now()-p.minutes*60000);
+   return Number.isFinite(p.session)?'gesichtet seit '+hm(p.session):'live';
  }
  function scoutRow(p){
    const f=typeof zoeFlags==='object'&&zoeFlags[p.market]?zoeFlags[p.market].svg:esc(p.market);
@@ -269,12 +284,12 @@ function mount(el,api,opts={}){
  let stats=[['Diamanten',fmt(p.live?p.diamonds:null)],['Dauer',p.live?time(p.minutes):'–'],['Zuschauer',fmt(p.live?p.eyes:null)],['Aufrufe',fmt(p.live?p.views:null)],['Likes',fmt(p.live?p.likes:null)],['Liga',esc(p.league||'–')]];
  show(`<div data-id="${esc(p.id)}">${bar('Creator-Profil')}<div class="bigperson">${avatar(p)}<div><h2>@${esc(p.handle)}</h2><small>${p.market==='FR'?'Frankreich':'Deutschland'} · ${label(p)} ${p.live?'· LIVE':''}</small></div></div>
  ${p.live?`${p.own?'<div id="preview"></div>':''/* 22.12.: kein Video-Platzhalter fuer fremde LIVEs */}${api.demo?'<small>Beispielprofil · simulierte LIVE-Daten</small>':(liveURL(p)?`<a href="${esc(liveURL(p))}" target="_blank" rel="noopener noreferrer" title="Externe Seite (TikTok)">LIVE öffnen · extern ${ic('ExternalLink',16)}</a>`:'<small>Kein gültiger TikTok-Link (Handle ungeprüft oder Stand unklar).</small>')+(testURL(p)?btn('room-test','LIVE ansehen','restore'):'')}`:''}
- <div class="stats">${stats.map(([txt,val])=>`<div><small>${txt}</small><strong>${val}</strong></div>`).join('')}</div>
+ ${/* Hotfix 7.1.5: Felder ohne Wert ausblenden (kompakt) */(stats=stats.filter(([,v])=>v!=='–'&&v!=='')).length?`<div class="stats">${stats.map(([txt,val])=>`<div><small>${txt}</small><strong>${val}</strong></div>`).join('')}</div>`:''}
  ${p.watch?`<div class="highlight">${ic('Star')}<div><strong>${esc(p.watch)}</strong><small>${p.gift?esc(p.gift.name)+' · '+fmt(p.gift.amount)+' '+esc(p.gift.unit):'Markierter Supporter · Geschenk unbestätigt'}</small></div></div>`:''}
  ${api.demo?'':supportBlock(p,result?.supportState)}
  ${/* ZOE 1.5 (03/09): Profilindex eigener Creator aus creator-detail.js, sonst bisherige Historie */p.detail?creatorDetailPanel(p.detail):!p.own?pruefPanel(p)+(p.masterProfile?masterProfilePanel(p.masterProfile):'<h3>Frühere LIVEs</h3><small>Nicht belegt: Für diesen Creator liegt noch kein Profil aus der Masterliste vor.</small>'):!p.own&&p.sessions==null&&!(p.history||[]).length?`<h3>Frühere LIVEs</h3><small>Nicht belegt: Für fremde Creator liegen im Portal keine früheren LIVE-Termine, Häufigkeit, Diamanten oder Einladungsart vor. Grundlage wäre die Masterliste am Haupt-PC.</small>`:`<h3>Letzte Lives</h3><small>${fmt(p.sessions)} Streams an ${fmt(p.days)} Tagen · letzte 30 Tage</small>
  ${(p.history||[]).map(h=>`<div class="history"><span>${esc(h.date)}</span><span>${time(h.minutes)}</span><b>${stone()}${fmt(h.diamonds)}</b></div>`).join('')}`}
- ${!p.own?`<div class="foot">${decisions(p,true)}${/* ZOE 1.4: globales Deaktivieren nur in der Masterliste, eigene Admin-Aktion mit Begründung */view==='master'&&api.global&&p.status==='active'&&!p.hidden?btn('confirm-off',ic('X',16)+'Global deaktivieren …','restore'):''}<small>${p.status==='off'?'Globaler Ausschluss. Nur manuelles Aktivieren hebt ihn auf.':p.status==='mine'?'Gib das Profil zuerst frei, bevor du es persönlich ausblendest.':p.status==='taken'?'Von jemand anderem reserviert.':'„Ausblenden“ gilt nur für dich. Alle anderen sehen das Profil weiter. „Zu mir“ reserviert es für dich allein.'}</small></div>`:''}</div>`);
+ ${!p.own?`<div class="foot">${decisions(p,true)}${/* ZOE 1.4: globales Deaktivieren nur in der Masterliste, eigene Admin-Aktion mit Begründung */view==='master'&&api.global&&p.status==='active'&&!p.hidden?btn('confirm-off',ic('X',16)+'Global deaktivieren …','restore'):''}<small>${p.status==='off'?'Globaler Ausschluss. Nur manuelles Aktivieren hebt ihn auf.':p.status==='mine'?'Gib das Profil zuerst frei, bevor du es persönlich ausblendest.':p.status==='taken'?'Von jemand anderem reserviert.':'„Ablehnen“ gilt nur für dich, alle anderen sehen das Profil weiter. „Bestätigen“ reserviert es für dich allein.'}</small></div>`:''}</div>`);
  if(p.live&&p.own)cleanVideo=api.attachPreview?.($('#preview'),p);   /* 22.12.: fremde LIVEs nur extern */
  }
  const line=(a,k,title,sub)=>btn(a,`${ic(k,21)}<div><strong>${title}</strong><small>${sub}</small></div>${ic('ChevronRight',18)}`,'line');
@@ -327,6 +342,9 @@ function mount(el,api,opts={}){
  const c='';/* Hotfix 7.1.4: keine Prozent-Veraenderung, Vergleich ist der Vortag laut Backstage (halber gegen ganzen Tag) */
  return 'Vergleich laut Backstage (gestern): '+uval(i.same,i.unit)+c;
  }
+ /* Hotfix 7.1.5: Overview-Kacheln und die Kennzahl, die sie ersetzt ([Kennung, true = Vergleichswert "gestern"]) */
+ const OV_KEYS=['hour','diamondsYesterday','active','activeYesterday','newCreators','goLive','validGoLive','validActive','liveNow','total'];
+ const OV_REPLACE={diamondsYesterday:['agency_income_diamond_cnt_f0d0htn',true],active:['agency_live_ucnt_f0d0htn',false],activeYesterday:['agency_live_ucnt_f0d0htn',true],newCreators:['agency_new_increase_anchor_ucnt_f0d0htn',false],goLive:['agency_live_rate_f0d0htn',false],validGoLive:['agency_valid_live_rate_f0d0htn',false],validActive:['agency_valid_live_ucnt_f0d0htn',false]};
  function dayBoard(b,h){
  const d=b?b.day:null,M=d?d.metrics:[],dia=pick(M,'diamonds'),wk=pick(M,'dayVsLastWeek');
  const I=h&&h.indicators,items=I&&I.state==='ok'?I.items||[]:[],inc=items.find(i=>i.heroOnly);
@@ -334,9 +352,26 @@ function mount(el,api,opts={}){
  const wkTxt=wk?(wk.value==null?'– · '+esc(wk.note||'kein Vergleich'):(wk.value>0?'+':'')+mval(wk)):'– · noch kein Verlauf';
  const hero=`<div class="hero u7-hero"><span>${stone()} Diamanten heute <em class="kind k-ist" title="${esc(d?dayLabel(d,Date.now()):'')}">${esc(stand)}</em>${dia&&dia.state==='rounded'?'<em class="kind k-round">gerundet</em>':''}</span><strong>${mval(dia)}</strong>${/* Hotfix 7.1.4: Vorwochenzeile nur mit echtem Wert */wk&&wk.value!=null?`<span class="u7-cmp"><b>Gegen Vorwoche</b> ${wkTxt}</span>`:''}${inc&&inc.same!=null?'<span class="u7-cmp">'+esc(vsYesterday(inc))+'</span>':''}</div>`;
  const ind=items.filter(i=>!i.heroOnly);
- const indHtml=I&&I.state!=='ok'?`<div class="srcline">Tageskennzahlen: ${I.state==='not_connected'?'nicht verbunden':I.state==='none'?'noch kein Stand':'nicht lesbar'} · ${esc(I.reason||'')}</div>`:ind.length?`<p class="u7-cmphead">Vergleich: Wert von gestern laut Backstage</p><div class="u7-kpis" role="list">${ind.map(i=>`<div class="tile" role="listitem"><small>${esc(i.label)}</small><strong>${esc(uval(i.value,i.unit))}</strong><small class="why" title="${esc(vsYesterday(i))}">${/* Hotfix 7.1.4: nur der Wert von gestern, keine Prozent-Veraenderung */i.value==null?'kein Wert in der Messung':i.same==null?'gestern: –':'gestern '+esc(uval(i.same,i.unit))}</small></div>`).join('')}</div><div class="srcline">Tageskennzahlen · Stand ${esc(bhm(I.at))} · Backstage (Jetzt-LIVE-Leser)</div>`:I&&I.reason?`<div class="srcline">Tageskennzahlen: ${esc(I.reason)}</div>`:'';
- if(!d)return hero+indHtml;
- return hero+indHtml+srcLine(d,'Backstage Tageskarte '+b.market+(d&&d.diamondsAt?' (übrige Kacheln)':''))+`<div class="tiles">${['hour','diamondsYesterday','active','activeYesterday','newCreators','goLive','validGoLive','validActive','liveNow','total'].map(k=>mtile(pick(M,k))).join('')}</div>`;
+ /* Hotfix 7.1.5 (A2 kompakt, Oberchat 14:10): EIN Kennzahlen-Block mit EINER Zeitangabe. Die Overview-Kacheln,
+    die die Kennzahlen doppeln (aktive/neue Creator, Quoten), entfallen, sobald Kennzahlen da sind.
+    "Letzte Stunde" nur mit Wert. Zeit = juengste Messung; aeltere Kennzahlen werden extra genannt. */
+ const tAt=x=>x?Date.parse(x):NaN,iT=I&&Number.isFinite(I.at)?I.at:NaN;
+ const keep=m=>m&&!(m.key==='hour'&&m.value==null);
+ const tilesFor=keys=>keys.map(k=>pick(M,k)).filter(keep).map(mtile).join('');
+ if(I&&I.state!=='ok'||!ind.length){
+   const indHtml=I&&I.state!=='ok'?`<div class="srcline">Tageskennzahlen: ${I.state==='not_connected'?'nicht verbunden':I.state==='none'?'noch kein Stand':'nicht lesbar'} · ${esc(I.reason||'')}</div>`:I&&I.reason?`<div class="srcline">Tageskennzahlen: ${esc(I.reason)}</div>`:'';
+   if(!d)return hero+indHtml;
+   return hero+indHtml+srcLine(d,'Backstage Tageskarte '+b.market)+`<div class="tiles">${tilesFor(OV_KEYS)}</div>`;
+ }
+ const kpis=ind.map(i=>`<div class="tile" role="listitem"><small>${esc(i.label)}</small><strong>${esc(uval(i.value,i.unit))}</strong><small class="why" title="${esc(vsYesterday(i))}">${/* Hotfix 7.1.4: nur der Wert von gestern, keine Prozent-Veraenderung */i.same!=null?'gestern '+esc(uval(i.same,i.unit)):i.value==null?'kein Wert in der Messung':'gestern: –'}</small></div>`).join('');
+ /* Codex-P2: eine Overview-Kachel entfaellt nur, wenn die Kennzahl sie mit Wert ersetzt; uebrige Kacheln
+    behalten ihre eigene (aeltere) Messzeit samt Veraltet-Hinweis */
+ const byKey=Object.fromEntries(items.map(i=>[i.key,i]));
+ const replaced=k=>{const r=OV_REPLACE[k];if(!r)return false;const i=byKey[r[0]];return !!i&&(r[1]?i.same!=null:i.value!=null)};
+ const restKeys=OV_KEYS.filter(k=>!replaced(k)),rest=d?tilesFor(restKeys):'';
+ const kT=Math.max(...[tAt(d&&d.diamondsAt),iT].filter(Number.isFinite),-Infinity);
+ const older=Number.isFinite(iT)&&Number.isFinite(kT)&&kT-iT>2*60000?' · Kennzahlen Stand '+esc(bhm(iT)):'';
+ return hero+`<div class="u7-kpis" role="list">${kpis}</div><div class="srcline">Stand ${esc(bhm(kT))}${older} · Backstage · Vergleich = Wert von gestern laut Backstage</div>`+(rest?srcLine(d,'Backstage Tageskarte '+b.market+' (übrige Kacheln)')+`<div class="tiles">${rest}</div>`:'');
  }
  function monthBoard(b){
  const m=b.month,M=m.metrics,cur=pick(M,'monthDiamonds'),vs=pick(M,'monthVsPrev');
@@ -545,6 +580,7 @@ function mount(el,api,opts={}){
  async function decide(p,state,reverse=false,confirm){
  if(pending||!p)return;
  stopAuto();/* Hotfix 7.1.5: jede neue Entscheidung beendet ein laufendes automatisches Bestaetigen */
+ const gen=autoGen;
  if(stale||bgFailed)return toast('Stand veraltet. Bitte zuerst aktualisieren.');
  pending=true;
  try{
@@ -555,7 +591,7 @@ function mount(el,api,opts={}){
  const global=state==='active'&&p.status==='off'&&!p.hidden;
  close();await refresh();toast(reverse?'Änderung rückgängig gemacht':global?'Global wieder aktiv':({off:'Für dich ausgeblendet',mine:'Dir zugeordnet',active:p.hidden?'Wieder eingeblendet':'Wieder aktiv'})[state],!reverse&&!global);
  }catch(e){
- if(state==='mine'&&e?.retry==='pruefung'&&!confirm){close();await refresh();pending=false;return startAuto(p.id,p.version)}
+ if(state==='mine'&&e?.retry==='pruefung'&&!confirm){close();await refresh();pending=false;if(gen!==autoGen)return;return startAuto(p.id,p.version)}
  close();await refresh();toast(typeof e?.zoe==='string'?e.zoe:'Änderung nicht bestätigt. Bitte Status prüfen.')}/* ZOE-Patch P4 (toast escaped selbst) */
  finally{pending=false}
  }
@@ -625,6 +661,8 @@ function mount(el,api,opts={}){
  if(a==='lead'&&leadQ?.data){const l=leadQ.data.items[Number(b.dataset.k)];if(l){dialog.innerHTML=leadDetail(l);dialog.scrollTop=0}return}
  if(a==='leads-back'&&leadQ){dialog.innerHTML=leadsSheet();return}
  if(a==='notices'&&result)return show(noticesSheet());
+ /* Hotfix 7.1.5: Kopf-Glocke oeffnet die Nachrichten (Daten aus dem Dashboard, sonst erst dorthin) */
+ if(a==='bell'){if(result?.heute?.extras?.state==='ok')return show(noticesSheet());return go('today')}
  if(a==='abnormal'&&result)return show(abnormalSheet());
  if(a==='clear')return go(view);
  if(a==='prev'||a==='next'){offset+=a==='next'?limit:-limit;window.scrollTo(0,0)}

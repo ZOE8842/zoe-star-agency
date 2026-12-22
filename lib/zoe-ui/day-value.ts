@@ -131,14 +131,15 @@ export interface DayIndicatorDef {
   heroOnly?: boolean;
 }
 
+// Hotfix 7.1.5 (Oberchat 14:10): Beschriftung "heute" klar getrennt von "Jetzt LIVE"
 export const DAY_INDICATORS: Record<string, DayIndicatorDef> = {
   // gleich "diamonds" der Messung: nur der Vergleich geht an die Diamanten-Kachel
   agency_income_diamond_cnt_f0d0htn: { label: "Diamanten heute", unit: "diamonds", heroOnly: true },
-  agency_live_ucnt_f0d0htn: { label: "Creator LIVE", unit: "count" },
-  agency_valid_live_ucnt_f0d0htn: { label: "Creator mit gültigem LIVE", unit: "count" },
-  agency_new_increase_anchor_ucnt_f0d0htn: { label: "Neue Creator", unit: "count" },
-  agency_live_rate_f0d0htn: { label: "Quote LIVE", unit: "rate" },
-  agency_valid_live_rate_f0d0htn: { label: "Quote gültig LIVE", unit: "rate" },
+  agency_live_ucnt_f0d0htn: { label: "LIVE heute", unit: "count" },
+  agency_valid_live_ucnt_f0d0htn: { label: "gültig LIVE heute", unit: "count" },
+  agency_new_increase_anchor_ucnt_f0d0htn: { label: "neue Creator heute", unit: "count" },
+  agency_live_rate_f0d0htn: { label: "LIVE-Quote heute", unit: "rate" },
+  agency_valid_live_rate_f0d0htn: { label: "gültige LIVE-Quote heute", unit: "rate" },
 };
 
 export interface DayIndicator {

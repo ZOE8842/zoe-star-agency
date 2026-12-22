@@ -1,0 +1,64 @@
+// Hotfix 7.1.5 · Abweichungen aus Nesips Sichtpruefung 14:10 (A2, A8, C4, Detail, Jetzt LIVE).
+// Aufruf: node --test tests/sicht-u715.test.mjs
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import {readFileSync} from 'node:fs'
+import {stripTypeScriptTypes} from 'node:module'
+
+const read = (p) => readFileSync(new URL('../' + p, import.meta.url), 'utf8').replace(/\r\n/g, '\n')
+const ui = read('vendor/zoe-ui/src/ui.js')
+const bundle = read('public/zoe-ui/zoe.js')
+
+test('A8: Kopf-Glocke = Backstage-Benachrichtigungen, rot mit Anzahl, fuehrt zur Nachrichtenansicht', () => {
+  assert.match(ui, /\$\{appearanceButton\(\)\}\$\{bellButton\(c\)\}<\/div>`/)
+  assert.match(ui, /<b class="u7-bellnum">\$\{fmt\(u\)\}<\/b>/)
+  assert.match(ui, /if\(a==='bell'\)\{if\(result\?\.heute\?\.extras\?\.state==='ok'\)return show\(noticesSheet\(\)\);return go\('today'\)\}/)
+  assert.match(read('vendor/zoe-ui/src/dashboard-u7.css'), /\.u7-bellnum\{/)
+})
+
+test('A2: ein Kennzahlen-Block, eine Zeitangabe, keine doppelten Overview-Kacheln, "Letzte Stunde" nur mit Wert', () => {
+  assert.match(ui, /const keep=m=>m&&!\(m\.key==='hour'&&m\.value==null\);/)
+  assert.match(ui, /<div class="srcline">Stand \$\{esc\(bhm\(kT\)\)\}\$\{older\} · Backstage/)
+  // Codex-P2: nur ersetzte Overview-Kacheln entfallen, uebrige behalten ihre eigene Zeit
+  assert.match(ui, /const restKeys=OV_KEYS\.filter\(k=>!replaced\(k\)\)/)
+  assert.match(ui, /srcLine\(d,'Backstage Tageskarte '\+b\.market\+' \(übrige Kacheln\)'\)/)
+})
+
+test('Beschriftung: "LIVE heute" / "gültig LIVE heute" statt "Creator LIVE"', async () => {
+  const js = stripTypeScriptTypes(read('lib/zoe-ui/day-value.ts')).replace(/^import .*$/gm, '')
+  const D = await import('data:text/javascript;base64,' + Buffer.from(js).toString('base64'))
+  assert.equal(D.DAY_INDICATORS.agency_live_ucnt_f0d0htn.label, 'LIVE heute')
+  assert.equal(D.DAY_INDICATORS.agency_valid_live_ucnt_f0d0htn.label, 'gültig LIVE heute')
+  assert.doesNotMatch(read('lib/zoe-ui/day-value.ts'), /label: "Creator LIVE"/)
+})
+
+test('C4: Zeile "live seit HH:MM" bzw. "gesichtet seit HH:MM", nie "gerade live"; FR-Suche "gesichtet vor n min"', () => {
+  assert.match(ui, /if\(Number\.isFinite\(p\.minutes\)\)return 'live seit '\+hm\(/)
+  assert.match(ui, /return Number\.isFinite\(p\.session\)\?'gesichtet seit '\+hm\(p\.session\):'live';/)
+  assert.match(ui, /if\(p\.frSuche&&Number\.isFinite\(p\.seenAt\)\)return 'gesichtet vor '/)
+  assert.doesNotMatch(ui, /:'gerade live';/)
+})
+
+test('Detail kompakt: leere Felder weg, Fusstext passt zu "Ablehnen"/"Bestätigen", Supporter-Hinweis eine Zeile', () => {
+  assert.match(ui, /stats=stats\.filter\(\(\[,v\]\)=>v!=='–'&&v!==''\)/)
+  assert.match(ui, /„Ablehnen“ gilt nur für dich, alle anderen sehen das Profil weiter\. „Bestätigen“ reserviert es für dich allein\./)
+  assert.doesNotMatch(ui, /„Zu mir“ reserviert/)
+  assert.match(read('vendor/zoe-ui/src/supporter.js'), /Erfassung aus \(Raumverbindung aus\), keine bestätigte Null\./)
+})
+
+test('Jetzt LIVE: eigene Creator ohne "Agentur · –"', () => {
+  assert.match(ui, /p\.own&&p\.live\?\(stale\?'LIVE unklar':'<i class="red"><\/i>LIVE'\)/)
+})
+
+test('Bundle enthaelt die Aenderungen', () => {
+  for (const s of ['u7-bellnum', 'gesichtet seit ', '„Bestätigen“ reserviert', 'Erfassung aus (Raumverbindung aus)']) assert.ok(bundle.includes(s), s)
+})
+
+test('Codex-P2: Abbruch waehrend des ersten Aufrufs verhindert den Auto-Start', () => {
+  assert.match(ui, /function stopAuto\(\)\{autoGen\+\+;/)
+  assert.match(ui, /if\(gen!==autoGen\)return;return startAuto\(p\.id,p\.version\)/)
+})
+
+test('Codex-P2 R2: Vergleichswert "gestern" bleibt sichtbar, auch wenn der heutige Wert fehlt', () => {
+  assert.match(ui, /i\.same!=null\?'gestern '\+esc\(uval\(i\.same,i\.unit\)\):i\.value==null\?'kein Wert in der Messung':'gestern: –'/)
+})

@@ -7,7 +7,8 @@
    - Wert nur als Katalogwert gekennzeichnet, sonst "kein belastbares Feld".
    - Supporter nur als Markierung (Label/Hash), nie mit Klarnamen. */
 const supWhen=iso=>{const t=Date.parse(iso);return Number.isFinite(t)?new Date(t).toLocaleString('de-DE',{timeZone:'Europe/Berlin',day:'2-digit',month:'2-digit',year:'numeric',hour:'2-digit',minute:'2-digit'})+' Uhr':'–'};
-const supInactive='<small class="supnote">Erfassung nicht aktiv: Die Raumverbindung läuft gerade nicht. Neue Geschenke werden nicht erfasst, das ist keine bestätigte Null.</small>';
+/* Hotfix 7.1.5: Hinweis auf eine Zeile gekuerzt */
+const supInactive='<small class="supnote">Erfassung aus (Raumverbindung aus), keine bestätigte Null.</small>';
 const supKnown=k=>k==='team'?'eigener Creator':k==='master'?'Masterliste':'unbekannter Host · nur Hinweis, nicht im Bestand';
 const supFilters={all:'Alle Profile',gift:'Mit Geschenk eines markierten Supporters',visit:'Mit Anwesenheit eines markierten Supporters'};
 
@@ -18,7 +19,7 @@ function supportBlock(p,sourceState){
  const s=p.supporter;
  const head='<h3>Supporter</h3>'+(sourceState==='inactive'?supInactive:'');
  if(sourceState==='missing'||s?.state==='missing')return head+'<div class="support"><small>Daten fehlen · Ereignisquelle nicht lesbar. Das heißt nicht, dass niemand geschenkt hat.</small></div>';
- if(!s)return head+'<div class="support"><small>Keine markierten Ereignisse im aktuellen Datenfenster. Erfasst werden nur verbundene Räume.</small></div>';
+ if(!s)return head+'<div class="support"><small>Keine markierten Ereignisse im Datenfenster.</small></div>';
  const gifts=(s.gifts||[]).map(g=>`<div class="supline" data-event="${esc(g.eventId)}"><strong>${esc(g.supporter)} → ${esc(g.recipient)}</strong><small>${esc(g.gift??'Geschenk (Name fehlt)')} · ${fmt(g.count)}× · ${supWhen(g.at)}${g.room?' · Raum '+esc(g.room):''}</small><small>Wert: ${g.value==null?'kein belastbares Feld':fmt(g.value)+' '+esc(g.unit)} · Quelle: ${esc(g.source)}</small></div>`).join('');
  const more=s.giftTotal>(s.gifts||[]).length?`<small>+${fmt(s.giftTotal-s.gifts.length)} ältere Geschenke</small>`:'';
  const u=s.unassigned||{},open=(u.guest||0);/* Weg A: unbekannt/ohne ID stehen unten als "im Raum geschenkt" */

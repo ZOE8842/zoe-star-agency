@@ -281,8 +281,8 @@ test("1.7: Wechsel Supporter -> Empfaenger und Creator -> Supporter", () => {
 
 test("1.7: fehlende oder inaktive Erfassung klar ausgewiesen, keine falsche Null", () => {
   const html = UI.supportBlock({ handle: "x", supporter: null }, "inactive");
-  assert.match(html, /Erfassung nicht aktiv.*keine bestätigte Null/);
-  assert.match(UI.supportSheet({ markings: [], supportState: "inactive" }, "all"), /Erfassung nicht aktiv/);
+  assert.match(html, /Erfassung aus.*keine bestätigte Null/); // Hotfix 7.1.5: eine Zeile
+  assert.match(UI.supportSheet({ markings: [], supportState: "inactive" }, "all"), /Erfassung aus/);
   assert.match(UI.supportBlock({ handle: "x", supporter: null }, "missing"), /Daten fehlen/);
 });
 
@@ -355,7 +355,7 @@ test("R2: Glocke nennt den belegten Grund statt pauschal 'deaktiviert'", () => {
 
 test("Korrektur Nesip: eigene Creator bekommen denselben Supporter-Block wie alle anderen", () => {
   const leer = UI.supportBlock({ handle: "eigen", own: true, supporter: null }, "ok");
-  assert.match(leer, /Erfasst werden nur verbundene Räume/);
+  assert.match(leer, /Keine markierten Ereignisse im Datenfenster/); // Hotfix 7.1.5: gekuerzt
   assert.doesNotMatch(leer, /nicht verbunden \(Entscheidung/);
   const att = S.attributeEvents([ev("own1")], rooms, now);
   const voll = UI.supportBlock({ handle: "test_host_a", own: true, supporter: S.supportFor(HOST_A, "DE", att, ["7001"], now) }, "ok");

@@ -73,3 +73,5 @@ dialog.u7-leads .search{margin:8px 0}
 @media(max-width:740px){.u7-sec .tiles,.u7-kpis{grid-template-columns:repeat(2,minmax(0,1fr))}}
 dialog.u7-leads .search{display:flex;align-items:center;gap:8px;width:100%;min-height:44px}
 dialog.u7-leads .search input{flex:1;min-width:0;width:100%}
+/* Hotfix 7.1.5 (A8): roter Zaehler an der Kopf-Glocke */
+.u7-bell{position:relative}.u7-bellnum{position:absolute;top:2px;right:0;min-width:18px;height:18px;padding:0 5px;border-radius:999px;background:#d82749;color:#fff;font-size:11px;line-height:18px;text-align:center;font-weight:700}
