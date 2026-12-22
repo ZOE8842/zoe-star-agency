@@ -16,6 +16,8 @@ import { buildFoldOrder, FOLD_MODE, type FoldOrder } from "@/lib/akademie/fold";
 import { berlinDate } from "@/lib/push/time";
 import styles from "@/components/planung/Akademie.module.css";
 import { buildStatusRows, type GradRow } from "@/lib/akademie/status";
+import { buildTabRows } from "@/lib/akademie/tabelle";
+import { AkademieTabelle } from "@/components/planung/AkademieTabelle";
 import type { SupabaseClient } from "@supabase/supabase-js";
 
 // 1.7: Graduierung je Handle aus creator_backstage_meta (0059), nur lesen über die Admin-Sitzung (RLS)
@@ -35,7 +37,6 @@ async function loadGrad(sb: SupabaseClient, handles: string[]): Promise<GradRow[
     return null;
   }
 }
-const monthName = (m: string) => new Date(m + "-01T12:00Z").toLocaleDateString("de-DE", { month: "short", year: "2-digit", timeZone: "UTC" });
 
 export const dynamic = "force-dynamic";
 export const metadata: Metadata = { title: "ZOE · Akademie", robots: { index: false, follow: false } };
@@ -112,69 +113,63 @@ export default async function AkademiePage() {
     return pv.ok ? [{ m, order: buildFoldOrder(pv.batches, facts, m, today) }] : [];
   });
 
+  // Tabelle (Nesip 22.12.): eine Zeile je Streamer. Fälligkeit nur bei frischem Gruppenabgleich.
+  const alleJobs = meta.stale ? null : {
+    today: orders.flatMap(({ order }) => order.jobs.map((x) => ({ id: x.id, lessonId: x.lessonId, dueOn: x.dueOn }))),
+    later: orders.flatMap(({ order }) => order.later.map((x) => ({ id: x.id, lessonId: x.lessonId, dueOn: x.dueOn }))),
+  };
+  const tabRows = buildTabRows(state.profiles, data.lessons, statusRows, alleJobs);
+  // Codex P2: Star-Stand je Markt (DE/FR können unterschiedliche Wochenvergleiche haben), gleiches Datum nur einmal
+  const tagDe = (at?: string) => (at ? `${at.slice(8, 10)}.${at.slice(5, 7)}.` : null);
+  const sDe = tagDe(state.starSource.DE?.at), sFr = tagDe(state.starSource.FR?.at);
+  const starStand = sDe && sFr ? (sDe === sFr ? sDe : `DE ${sDe}, FR ${sFr}`) : sDe ? `DE ${sDe}` : sFr ? `FR ${sFr}` : null;
+  const stand = `Quelle ${meta.source === "datenbank" ? `Datenbank, geliefert ${when(meta.receivedAt ?? null)}` : meta.source === "datei" ? "lokale Datei" : "–"} · Gruppen ${when(meta.rosterAt)}${meta.stale ? " (älter als 48 Std., Fälligkeit nicht berechnet)" : ""} · Versandliste ${when(meta.listAt)} · Star ${state.starSource.DE?.at ?? "–"} · LIVE PRO ohne Quelle je Person`;
+
   return (
     <main data-zoe-surface="">
-      <Akademie snapshot={data} />
+      <AkademieTabelle rows={tabRows} stand={stand} starStand={starStand} />
+      <details className={styles.panel}>
+        <summary>Abgleich, Lektionen und Auftragsvorschau (Simulation)</summary>
+        <Akademie snapshot={data} />
       <section className={styles.panel} aria-label="Z-Fold-Auftrag">
-        <h2>Z-Fold-Auftrag</h2>
-        <small>
-          Modus {FOLD_MODE === "simulation" ? "Simulation" : "–"} · Z Folds gesperrt · kein Versand · Gruppen {when(meta.rosterAt)} · Versandliste {when(meta.listAt)}
-          {" "}· Quelle {meta.source === "datenbank" ? `Datenbank (geliefert ${when(meta.receivedAt ?? null)})` : meta.source === "datei" ? "lokale Datei" : "–"}
-        </small>
-        <p>
-          {meta.blocked} gesperrt · {meta.unresolved} Gruppenname ohne Zuordnung · {meta.unknownHistory} Verlauf unklar · {meta.renamed} umbenannt
-          {meta.multiMarket ? ` · ${meta.multiMarket} in DE und FR` : ""}
-        </p>
-        {/* 1.7: Backstage-Berechtigung und Gruppenmitgliedschaft getrennt, je Handle (nicht nach Anzahl) */}
-        {meta.backstage ? (
-          <details>
-            <summary>
-              Backstage DE {meta.backstage.listed}{meta.backstage.complete ? "" : " (unvollständig)"} · Stand {meta.backstage.at ?? "–"} ·
-              in DE-Gruppen {meta.backstage.inGroups} · Backstage ohne Gruppe {meta.backstage.backstageNotInGroups.length} ·
-              DE-Gruppe ohne Backstage {meta.backstage.groupNotInBackstage.length}
-              {meta.backstage.withoutHandle ? ` · ${meta.backstage.withoutHandle} ohne Benutzername` : ""}
-              {meta.backstage.idChanged.length ? ` · ${meta.backstage.idChanged.length} mit geänderter ID (zurückgestellt)` : ""}
-            </summary>
-            <p>Backstage ohne Gruppe (keine Schulung, außer Ausnahme): {meta.backstage.backstageNotInGroups.map((h) => "@" + h).join(", ") || "–"}</p>
-            <p>DE-Gruppe ohne Backstage-Eintrag: {meta.backstage.groupNotInBackstage.map((h) => "@" + h).join(", ") || "–"}</p>
-            <p>Dauerhafte Ausnahmen: {meta.backstage.exceptions.map((h) => "@" + h).join(", ") || "–"}</p>
-          </details>
-        ) : (
-          <p>Backstage-Abgleich: – (nicht im Datenstand)</p>
-        )}
-        {meta.stale ? (
-          <p><strong>Gruppenabgleich älter als 48 Stunden oder unvollständig.</strong> Vor einem Auftrag die Gruppen neu lesen.</p>
-        ) : (
-          <div className={styles.grid}>
-            {orders.map(({ m, order }) => (
-              <FoldBlock key={m} order={order} label={m === "DE" ? "Deutschland" : "Frankreich"} />
-            ))}
-          </div>
-        )}
-      </section>
+          <h2>Z-Fold-Auftrag</h2>
+          <small>
+            Modus {FOLD_MODE === "simulation" ? "Simulation" : "–"} · Z Folds gesperrt · kein Versand · Gruppen {when(meta.rosterAt)} · Versandliste {when(meta.listAt)}
+            {" "}· Quelle {meta.source === "datenbank" ? `Datenbank (geliefert ${when(meta.receivedAt ?? null)})` : meta.source === "datei" ? "lokale Datei" : "–"}
+          </small>
+          <p>
+            {meta.blocked} gesperrt · {meta.unresolved} Gruppenname ohne Zuordnung · {meta.unknownHistory} Verlauf unklar · {meta.renamed} umbenannt
+            {meta.multiMarket ? ` · ${meta.multiMarket} in DE und FR` : ""}
+          </p>
+          {/* 1.7: Backstage-Berechtigung und Gruppenmitgliedschaft getrennt, je Handle (nicht nach Anzahl) */}
+          {meta.backstage ? (
+            <details>
+              <summary>
+                Backstage DE {meta.backstage.listed}{meta.backstage.complete ? "" : " (unvollständig)"} · Stand {meta.backstage.at ?? "–"} ·
+                in DE-Gruppen {meta.backstage.inGroups} · Backstage ohne Gruppe {meta.backstage.backstageNotInGroups.length} ·
+                DE-Gruppe ohne Backstage {meta.backstage.groupNotInBackstage.length}
+                {meta.backstage.withoutHandle ? ` · ${meta.backstage.withoutHandle} ohne Benutzername` : ""}
+                {meta.backstage.idChanged.length ? ` · ${meta.backstage.idChanged.length} mit geänderter ID (zurückgestellt)` : ""}
+              </summary>
+              <p>Backstage ohne Gruppe (keine Schulung, außer Ausnahme): {meta.backstage.backstageNotInGroups.map((h) => "@" + h).join(", ") || "–"}</p>
+              <p>DE-Gruppe ohne Backstage-Eintrag: {meta.backstage.groupNotInBackstage.map((h) => "@" + h).join(", ") || "–"}</p>
+              <p>Dauerhafte Ausnahmen: {meta.backstage.exceptions.map((h) => "@" + h).join(", ") || "–"}</p>
+            </details>
+          ) : (
+            <p>Backstage-Abgleich: – (nicht im Datenstand)</p>
+          )}
+          {meta.stale ? (
+            <p><strong>Gruppenabgleich älter als 48 Stunden oder unvollständig.</strong> Vor einem Auftrag die Gruppen neu lesen.</p>
+          ) : (
+            <div className={styles.grid}>
+              {orders.map(({ m, order }) => (
+                <FoldBlock key={m} order={order} label={m === "DE" ? "Deutschland" : "Frankreich"} />
+              ))}
+            </div>
+          )}
+        </section>
 
-      {/* 1.7: Status je Person und Markt, jede Angabe mit Quelle und Stand */}
-      <section className={styles.panel} aria-label="Status je Person">
-        <h2>Star Creator · LIVE PRO · Graduierung</h2>
-        <small>
-          Star: Wochenvergleich {state.starSource.DE?.file ?? "–"} / {state.starSource.FR?.file ?? "–"} · LIVE PRO: {"–"} (keine belegte Quelle je Person) ·
-          Graduierung: Backstage-Text, Monate aus dem Betreuungsbeginn abgeleitet
-        </small>
-        <details>
-          <summary>{statusRows.length} Personen anzeigen</summary>
-          <ul>
-            {statusRows.map((r) => (
-              <li key={r.market + r.handle}>
-                <b>@{r.handle}</b> · {r.market} · Star: {r.star.text}{r.star.why ? ` (${r.star.why})` : ""} ·
-                LIVE PRO: {r.livePro.text} · Graduierung: {r.graduation.text}{r.graduation.why ? ` (${r.graduation.why})` : ""}
-                {/* Codex P2: Herkunft der Zuordnung sichtbar (z. B. "ohne Marktfeld, nur DE") */}
-                {r.graduation.text !== "–" || r.months.length ? ` [${r.graduation.source}]` : ""}
-                {r.months.length ? ` · Monate ${r.months.map((m) => monthName(m.month)).join(", ")} (abgeleitet)` : ""}
-              </li>
-            ))}
-          </ul>
-        </details>
-      </section>
+      </details>
     </main>
   );
 }

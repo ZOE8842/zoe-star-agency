@@ -83,6 +83,11 @@ export interface AkademieProfile {
   handle: string;
   market: "DE" | "FR";
   star: { reached: boolean | null; days: number | null; at: string } | null;
+  // Tabelle (Nesip 22.12.): Gruppe, Verlauf und Hinweis je Streamer
+  groups: string[];
+  extra: boolean;
+  sent: string[] | null; // null = Verlauf unklar
+  reason: string | null;
 }
 
 export type AkademieState =
@@ -131,7 +136,8 @@ export function parseAkademie(raw: unknown, now = Date.now()): AkademieState {
     backstage: s.backstage ?? null,
   };
   const profiles: AkademieProfile[] = s.people.filter((p) => !p.blocked)
-    .map((p) => ({ id: p.id, handle: p.handle, market: p.market, star: p.star ?? null }));
+    .map((p) => ({ id: p.id, handle: p.handle, market: p.market, star: p.star ?? null,
+      groups: p.groups, extra: p.extra, sent: p.history === "confirmed" ? p.sent : null, reason: p.reason ?? null }));
   return { kind: "ok", data, facts, meta, profiles, starSource: s.starSource ?? {} };
 }
 
