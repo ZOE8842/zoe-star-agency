@@ -8,7 +8,7 @@ import {pathToFileURL} from 'node:url'
 import {PGlite} from '@electric-sql/pglite'
 
 const read = (p) => readFileSync(new URL('../' + p, import.meta.url), 'utf8')
-const DRAFT = read('supabase/entwurf/0074_akademie_snapshots_ENTWURF.sql')
+const DRAFT = read('supabase/migrations/0074_academy_snapshots.sql')
 const url = (js) => 'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
 const zod = pathToFileURL(createRequire(import.meta.url).resolve('zod')).href
 const core = url(stripTypeScriptTypes(read('lib/planung/core.ts')))
@@ -107,11 +107,31 @@ test('Endpunkt: eigener Schlüssel fail-closed, gleiche Prüfung wie die Seite, 
   assert.equal(/handle|people/.test(r.split('export async function POST')[1].match(/NextResponse\.json\([^)]*\)/g).join(' ')), false)
   assert.ok(page.includes('Schulungsliste nicht verbunden') && page.includes('role="status"'))
   assert.ok(page.includes('loadAkademie(Date.now(), supabase)'))
-  assert.throws(() => read('supabase/migrations/0074_akademie_snapshots.sql')) // Entwurf, nicht unter migrations
+  assert.ok(read('supabase/migrations/0074_academy_snapshots.sql').includes('create table if not exists public.academy_snapshots')) // Einspielpaket unter migrations
 })
 
 test('1.7: Datenstand mit Star-Quelle nur für DE wird angenommen', () => {
   const st = S.parseAkademie({...SNAP, starSource: {DE: {file: 'creator_vergleich_2026-12-12.xlsx', at: '2026-12-12', rows: 71}}}, Date.parse('2026-12-20T03:00:00+01:00'))
   assert.equal(st.kind, 'ok')
   assert.equal(st.starSource.DE.file, 'creator_vergleich_2026-12-12.xlsx')
+})
+
+test('0074: service_role darf ausdrücklich lesen und einfügen (unabhängig von Supabase-Standardrechten)', async () => {
+  const pg = await db()
+  const r = await pg.query(`select has_table_privilege('service_role', 'public.academy_snapshots', 'insert') as ins,
+    has_table_privilege('service_role', 'public.academy_snapshots', 'select') as sel,
+    has_table_privilege('service_role', 'public.academy_snapshots', 'delete') as del`)
+  assert.deepEqual(r.rows[0], {ins: true, sel: true, del: false})
+})
+
+test('0074: fremde Policy auf vorhandener Tabelle -> Migration bricht ab statt die Admin-Prüfung zu umgehen', async () => {
+  const pg = await db()
+  await pg.exec(`create policy alt_offen on public.academy_snapshots for select to authenticated using (true)`)
+  await assert.rejects(pg.exec(DRAFT), /unerwartete Policies/)
+})
+
+test('0074: Größengrenze lässt Platz für JSONB-Aufschlag über der HTTP-Grenze von 600 KB', async () => {
+  const pg = await db()
+  const big = {...SNAP, asOf: 'x'.repeat(150), people: Array.from({length: 1}, () => SNAP.people[0]), pad: 'y'.repeat(580000)}
+  await ins(pg, big, 'd'.repeat(64)) // ca. 580 KB Text: muss gespeichert werden
 })

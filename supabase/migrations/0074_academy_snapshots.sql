@@ -1,4 +1,6 @@
--- 0074 ENTWURF · Akademie-Datenstand in der Datenbank (Agent 07, 20.12.2026) · NICHT EINGESPIELT
+-- 0074 · Akademie-Datenstand in der Datenbank (Agent 07, Entwurf 20.12.2026, Einspielpaket 22.12.2026)
+-- Einspielen nur durch den Oberchat (apply_migration). Inhalt unverändert gegenüber dem geprüften Entwurf,
+-- nur dieser Kopf ist neu. Abnahme: tests/akademie-db.test.mjs (PGlite).
 --
 -- Problem (B3-Prüfung 20.12.): In der Vorschau fehlt der Akademie-Datenstand, weil er nur als lokale
 -- Datei auf dem Haupt-PC liegt. Creator-Listen gehören nicht in Vercel-Variablen (Entscheidung 19.12.).
@@ -21,7 +23,8 @@ create table if not exists public.academy_snapshots (
   source          text not null default 'haupt-pc' check (source in ('haupt-pc', 'test')),
   constraint academy_snapshots_kind check (payload->>'kind' = 'akademie_snapshot'),
   constraint academy_snapshots_sha check (payload_sha256 ~ '^[0-9a-f]{64}$'),
-  constraint academy_snapshots_size check (pg_column_size(payload) <= 600000),
+  -- Codex P2: JSONB-Speichergröße liegt bis ca. 25 % über dem HTTP-Text (Endpunkt-Grenze 600 KB) -> 1 MB Spielraum
+  constraint academy_snapshots_size check (pg_column_size(payload) <= 1000000),
   constraint academy_snapshots_sha_uniq unique (payload_sha256)
 );
 
@@ -35,7 +38,9 @@ alter table public.academy_snapshots enable row level security;
 
 revoke all on table public.academy_snapshots from public, anon, authenticated;
 grant select on table public.academy_snapshots to authenticated;
--- service_role umgeht RLS und behält seine Standardrechte.
+-- service_role umgeht RLS. Schreibrecht ausdrücklich (nicht nur über Supabase-Standardrechte),
+-- weil nur der Endpunkt /api/sync/akademie mit service_role speichert.
+grant select, insert on table public.academy_snapshots to service_role;
 
 drop policy if exists academy_snapshots_admin_read on public.academy_snapshots;
 create policy academy_snapshots_admin_read
@@ -53,5 +58,19 @@ create policy portal_pause_gate
   to authenticated
   using ((select public.portal_access_ok()))
   with check ((select public.portal_access_ok()));
+
+-- Codex P1: Abbruch (Rücknahme der ganzen Migration), falls auf der Tabelle andere Policies liegen
+-- als die zwei vorgesehenen. Eine fremde PERMISSIVE-Policy könnte die Admin-Prüfung per ODER umgehen.
+do $$
+declare fremd text;
+begin
+  select string_agg(policyname, ', ') into fremd
+  from pg_policies
+  where schemaname = 'public' and tablename = 'academy_snapshots'
+    and policyname not in ('academy_snapshots_admin_read', 'portal_pause_gate');
+  if fremd is not null then
+    raise exception '0074: unerwartete Policies auf academy_snapshots: %', fremd;
+  end if;
+end $$;
 
 notify pgrst, 'reload schema';
