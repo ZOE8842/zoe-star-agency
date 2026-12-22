@@ -327,7 +327,8 @@ export function istFrSuche(r: unknown): boolean {
 }
 /** Anzeige-Frist eines Raums: FR-Suche 15 min, sonst die uebergebene Frist. */
 export function raumFrist(r: unknown, ttl: number): number {
-  return istFrSuche(r) ? Math.max(ttl, FR_SUCHE_TTL_MS) : ttl;
+  // Pruefer P2-6: nur die Board-Frist verlaengern, Uebernahme (TAKE_ROOM_TTL_MS) bleibt streng
+  return istFrSuche(r) && ttl === BOARD_ROOM_TTL_MS ? FR_SUCHE_TTL_MS : ttl;
 }
 
 export interface CheckCandidate {

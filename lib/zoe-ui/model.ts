@@ -870,7 +870,7 @@ export function buildCandidates(input: CandInput): ZoeProfile[] {
       const media = eligible === "free" && !hidden.has(id) && (!decision || decision.state === "withdrawn") &&
         proof?.eligible === true && proof.room === r.room && proof.at >= r.start && proof.at <= now &&
         now - proof.at <= input.checkTTL && /^[1-9][0-9]{0,31}$/.test(r.room)
-          ? { videoKey: r.room, scoutUntil: Math.min(r.at + input.roomTTL, proof.at + input.checkTTL) + 1 }
+          ? { videoKey: r.room, scoutUntil: Math.min(r.at + (r.frSuche ? Math.max(input.roomTTL, 15 * 60_000) : input.roomTTL), proof.at + input.checkTTL) + 1 }
           : {};
       out.push({
         id,
