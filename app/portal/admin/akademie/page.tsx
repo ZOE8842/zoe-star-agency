@@ -3,40 +3,17 @@
 // Zugriff: requireAdmin() (Sitzung, Rolle, Portalpause) UND portal_is_allowed_admin().
 // Daten nur lesend aus dem Akademie-Datenstand (lib/akademie/snapshot.ts). Anzeige der
 // Lektionen über die Codex-Komponente Akademie (components/planung/Akademie.tsx).
-// Z-Fold: ausschließlich Simulation. Es gibt keinen Knopf und keinen Endpunkt, der
-// etwas an ein Gerät oder an Creator schickt. Versand macht Nesip selbst.
+// Senden (Nesip 22.12. "Den Senden-Knopf einbauen"): nur Nesip drückt in der App, mit Bestätigungsdialog.
+// Die Seite legt dabei nur Aufträge in 0082 an; ausgeführt werden sie vom Haupt-PC am Akademie-Fold.
 
 import type { Metadata } from "next";
 import { requireAdmin } from "@/lib/supabase/auth-helpers";
 import { hasLiveAccess } from "@/lib/live/access-once";
-import { academyPreview } from "@/lib/planung/akademie";
 import { Akademie } from "@/components/planung/Akademie";
-import { loadAkademie } from "@/lib/akademie/snapshot";
-import { buildFoldOrder, FOLD_MODE, type FoldOrder } from "@/lib/akademie/fold";
-import { berlinDate } from "@/lib/push/time";
+import { FOLD_MODE, type FoldOrder } from "@/lib/akademie/fold";
 import styles from "@/components/planung/Akademie.module.css";
-import { buildStatusRows, type GradRow } from "@/lib/akademie/status";
-import { buildTabRows } from "@/lib/akademie/tabelle";
 import { AkademieTabelle } from "@/components/planung/AkademieTabelle";
-import type { SupabaseClient } from "@supabase/supabase-js";
-
-// 1.7: Graduierung je Handle aus creator_backstage_meta (0059), nur lesen über die Admin-Sitzung (RLS)
-async function loadGrad(sb: SupabaseClient, handles: string[]): Promise<GradRow[] | null> {
-  const out: GradRow[] = [];
-  try {
-    for (let i = 0; i < handles.length; i += 200) {
-      const { data, error } = await sb
-        .from("creator_backstage_meta")
-        .select("tiktok_handle_normalized, graduation_status_label, management_period_start, is_new_creator, synced_at, markt:raw_snapshot->>market, creator_id:raw_snapshot->>creator_id")
-        .in("tiktok_handle_normalized", handles.slice(i, i + 200));
-      if (error) return null;
-      out.push(...((data ?? []) as GradRow[]));
-    }
-    return out;
-  } catch {
-    return null;
-  }
-}
+import { ladeAkademieZeilen, ladeVersand } from "@/lib/akademie/laden";
 
 export const dynamic = "force-dynamic";
 export const metadata: Metadata = { title: "ZOE · Akademie", robots: { index: false, follow: false } };
@@ -82,7 +59,7 @@ export default async function AkademiePage() {
   if (!(await hasLiveAccess(supabase))) {
     return <main style={{ padding: 24, fontFamily: "system-ui, sans-serif" }}>Kein Zugriff. Dieses Konto ist nicht als Admin freigegeben.</main>;
   }
-  const state = await loadAkademie(Date.now(), supabase);
+  const { state, tabRows, orders } = await ladeAkademieZeilen(supabase);
   if (state.kind !== "ok") {
     if (state.kind === "failed") console.info("[akademie]", state.message);
     return (
@@ -104,21 +81,8 @@ export default async function AkademiePage() {
       </div>
     );
   }
-  const { data, facts, meta } = state;
-  const grad = await loadGrad(supabase, state.profiles.map((p) => p.handle.toLowerCase()));
-  const statusRows = buildStatusRows(state.profiles, grad, state.starSource);
-  const today = berlinDate(new Date());
-  const orders = (["DE", "FR"] as const).flatMap((m) => {
-    const pv = academyPreview(data, m);
-    return pv.ok ? [{ m, order: buildFoldOrder(pv.batches, facts, m, today) }] : [];
-  });
-
-  // Tabelle (Nesip 22.12.): eine Zeile je Streamer. Fälligkeit nur bei frischem Gruppenabgleich.
-  const alleJobs = meta.stale ? null : {
-    today: orders.flatMap(({ order }) => order.jobs.map((x) => ({ id: x.id, lessonId: x.lessonId, dueOn: x.dueOn }))),
-    later: orders.flatMap(({ order }) => order.later.map((x) => ({ id: x.id, lessonId: x.lessonId, dueOn: x.dueOn }))),
-  };
-  const tabRows = buildTabRows(state.profiles, data.lessons, statusRows, alleJobs);
+  const { data, meta } = state;
+  const versand = await ladeVersand(supabase);
   // Codex P2: Star-Stand je Markt (DE/FR können unterschiedliche Wochenvergleiche haben), gleiches Datum nur einmal
   const tagDe = (at?: string) => (at ? `${at.slice(8, 10)}.${at.slice(5, 7)}.` : null);
   const sDe = tagDe(state.starSource.DE?.at), sFr = tagDe(state.starSource.FR?.at);
@@ -127,14 +91,14 @@ export default async function AkademiePage() {
 
   return (
     <main data-zoe-surface="">
-      <AkademieTabelle rows={tabRows} stand={stand} starStand={starStand} />
+      <AkademieTabelle rows={tabRows} stand={stand} starStand={starStand} versand={versand} sendenMoeglich={!meta.stale} />
       <details className={styles.panel}>
         <summary>Abgleich, Lektionen und Auftragsvorschau (Simulation)</summary>
         <Akademie snapshot={data} />
       <section className={styles.panel} aria-label="Z-Fold-Auftrag">
           <h2>Z-Fold-Auftrag</h2>
           <small>
-            Modus {FOLD_MODE === "simulation" ? "Simulation" : "–"} · Z Folds gesperrt · kein Versand · Gruppen {when(meta.rosterAt)} · Versandliste {when(meta.listAt)}
+            Vorschau {FOLD_MODE === "simulation" ? "Simulation" : "–"} · gesendet wird nur über den Knopf „Senden“ oben · Gruppen {when(meta.rosterAt)} · Versandliste {when(meta.listAt)}
             {" "}· Quelle {meta.source === "datenbank" ? `Datenbank (geliefert ${when(meta.receivedAt ?? null)})` : meta.source === "datei" ? "lokale Datei" : "–"}
           </small>
           <p>

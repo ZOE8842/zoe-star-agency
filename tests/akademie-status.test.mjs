@@ -71,7 +71,8 @@ test('Codex P2 Update 3: Graduierung nur bei passendem Markt und passender ID, n
 })
 
 test('Loader der Seite liest Quellmarkt und Backstage-ID mit', () => {
-  const page = read('app/portal/admin/akademie/page.tsx')
+  const page = read('lib/akademie/laden.ts') // seit 22.12. gemeinsamer Loader für Seite und Senden-Aktion
+  assert.ok(read('app/portal/admin/akademie/page.tsx').includes('ladeAkademieZeilen(supabase)'))
   assert.ok(page.includes('markt:raw_snapshot->>market') && page.includes('creator_id:raw_snapshot->>creator_id'))
   assert.ok(read('components/planung/AkademieTabelle.tsx').includes('r.gradQuelle')) // Herkunft sichtbar (jetzt in der Tabelle)
 })

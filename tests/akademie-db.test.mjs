@@ -106,7 +106,7 @@ test('Endpunkt: eigener Schlüssel fail-closed, gleiche Prüfung wie die Seite, 
   assert.equal(/console\.(log|info|error)/.test(r), false)
   assert.equal(/handle|people/.test(r.split('export async function POST')[1].match(/NextResponse\.json\([^)]*\)/g).join(' ')), false)
   assert.ok(page.includes('Schulungsliste nicht verbunden') && page.includes('role="status"'))
-  assert.ok(page.includes('loadAkademie(Date.now(), supabase)'))
+  assert.ok(page.includes('ladeAkademieZeilen(supabase)') && read('lib/akademie/laden.ts').includes('loadAkademie(now, sb)'))
   assert.ok(read('supabase/migrations/0074_academy_snapshots.sql').includes('create table if not exists public.academy_snapshots')) // Einspielpaket unter migrations
 })
 

@@ -1,10 +1,14 @@
 "use client";
 // ZOE Akademie · eine Zeile je Streamer (Wunsch Nesip 22.12.2026). Suche, Sortierung, Auswahl und
-// Vorbereitung laufen nur im Browser. Nesip 22.12.: "alles freigeben, aber nichts senden" -> der
-// Senden-Knopf ist dauerhaft deaktiviert, es gibt keinen Aufruf an Server, Fold oder TikTok.
+// Vorbereitung laufen im Browser. Senden (Nesip 22.12. "Den Senden-Knopf einbauen"): erst ein
+// Bestätigungsdialog mit Empfängern, Anzahl und Inhalt, dann legt die Serveraktion Aufträge an.
+// Der Haupt-PC führt sie am Akademie-Fold aus. Ohne 0082 oder mit altem Gruppenstand bleibt Senden aus.
 
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState, useTransition } from "react";
 import { filterRows, sortRows, vorbereiten, type Sort, type TabRow, type Zustand } from "@/lib/akademie/tabelle";
+import { bestaetigungsText, MAX_SENDEN, paketUebersicht, planInhalt, sendenPlan } from "@/lib/akademie/senden";
+import type { Auftrag, Versand } from "@/lib/akademie/laden";
+import { auftragFreigebenAction, auftragStornierenAction, schulungSendenAction, type SendenErgebnis } from "@/app/portal/admin/akademie/actions";
 import styles from "./AkademieTabelle.module.css";
 
 const ZUSTAND_TEXT: Record<Zustand, string> = {
@@ -15,8 +19,16 @@ const ZUSTAND_TEXT: Record<Zustand, string> = {
   unklar: "zurückgestellt",
 };
 const tag = (d: string | null) => (d ? `${d.slice(8, 10)}.${d.slice(5, 7)}.` : "");
+const AUFTRAG_TEXT: Record<Auftrag["status"], string> = {
+  wartet: "wartet auf den Haupt-PC", laeuft: "wird gesendet", gesendet: "gesendet",
+  unklar: "unklar, bleibt gesperrt",
+  fehler: "Fehler", abgebrochen: "abgebrochen", uebersprungen: "übersprungen",
+};
+const zeit = (iso: string) => new Date(iso).toLocaleString("de-DE", { timeZone: "Europe/Berlin", dateStyle: "short", timeStyle: "short" });
 
-export function AkademieTabelle({ rows, stand, starStand }: { rows: TabRow[]; stand: string; starStand?: string | null }) {
+export function AkademieTabelle({ rows, stand, starStand, versand, sendenMoeglich }: {
+  rows: TabRow[]; stand: string; starStand?: string | null; versand: Versand; sendenMoeglich: boolean;
+}) {
   const [q, setQ] = useState("");
   const [sort, setSort] = useState<Sort>("zustand");
   const sichtbar = useMemo(() => sortRows(filterRows(rows, q), sort), [rows, q, sort]);
@@ -30,6 +42,39 @@ export function AkademieTabelle({ rows, stand, starStand }: { rows: TabRow[]; st
   const heuteFaellig = rows.filter((r) => r.auswaehlbar && r.zustand === "faellig").map((r) => r.key);
   const kopieren = async () => {
     try { await navigator.clipboard.writeText(vorbereitung.text); setKopiert("ok"); } catch { setKopiert("fehler"); }
+  };
+  // Senden: Plan ohne schon beauftragte, Dialog, Serveraktion
+  const belegt = useMemo(() => new Set(versand.verbunden ? versand.belegt : []), [versand]);
+  const plan = useMemo(() => sendenPlan(vorbereitung, belegt), [vorbereitung, belegt]);
+  const dialog = useRef<HTMLDialogElement>(null);
+  const [geprueft, setGeprueft] = useState(false);
+  const [laeuft, startTransition] = useTransition();
+  const [ergebnis, setErgebnis] = useState<SendenErgebnis | null>(null);
+  const [storno, setStorno] = useState<string>("");
+  const sendenGrund = !versand.verbunden ? "Sendeweg nicht verbunden (0082 nicht eingespielt)."
+    : !sendenMoeglich ? "Gruppenabgleich älter als 48 Stunden. Erst die Gruppen neu lesen."
+    : plan.zuViele ? `Höchstens ${MAX_SENDEN} Streamer auf einmal.`
+    : plan.items.length === 0 ? "Keiner der ausgewählten Streamer kann gerade eine Schulung bekommen." : "";
+  const oeffnen = () => { setGeprueft(false); setErgebnis(null); dialog.current?.showModal(); };
+  const bestaetigen = () => {
+    const keys = plan.items.map((i) => i.key), text = bestaetigungsText(plan.items.length), inhalt = planInhalt(plan.items);
+    startTransition(async () => {
+      const r = await schulungSendenAction(keys, text, inhalt);
+      setErgebnis(r);
+      dialog.current?.close();
+      if (r.ok) setAuswahl(new Set());
+    });
+  };
+  const stornieren = (id: number) => startTransition(async () => {
+    const r = await auftragStornierenAction(id);
+    setStorno(r.ok ? "Auftrag geschlossen." : r.message ?? "Nicht möglich.");
+  });
+  const freigeben = (id: number) => {
+    if (!window.confirm("Hast du am Fold geprüft, dass bei diesem Streamer von dieser Lektion nichts angekommen ist? Erst dann kann sie neu gesendet werden.")) return;
+    startTransition(async () => {
+      const r = await auftragFreigebenAction(id);
+      setStorno(r.ok ? "Freigegeben. Die Lektion kann neu gesendet werden." : r.message ?? "Nicht möglich.");
+    });
   };
 
   return (
@@ -142,18 +187,82 @@ export function AkademieTabelle({ rows, stand, starStand }: { rows: TabRow[]; st
             {vorbereitung.uebersprungen.length ? (
               <p className={styles.leise}>Nicht vorbereitet: {vorbereitung.uebersprungen.map((u) => `@${u.handle} (${u.grund})`).join(", ")}</p>
             ) : null}
+            {plan.schonBeauftragt.length ? (
+              <p className={styles.leise}>Schon beauftragt oder gesendet (wird nicht noch einmal geschickt): {plan.schonBeauftragt.map((h) => "@" + h).join(", ")}</p>
+            ) : null}
             <div className={styles.vKnoepfe}>
               <button type="button" className={styles.knopf} onClick={kopieren} disabled={vorbereitung.items.length === 0}>Liste kopieren</button>
-              <button type="button" className={styles.knopfGesperrt} disabled aria-describedby="senden-gesperrt">Senden</button>
+              <button type="button" className={styles.knopfSenden} onClick={oeffnen} disabled={!!sendenGrund || laeuft} aria-describedby="senden-hinweis">
+                Senden ({plan.items.length})
+              </button>
             </div>
-            <p id="senden-gesperrt" className={styles.gesperrt}>
-              Senden ist gesperrt: Es geht nichts an Creator raus, auch nicht über den Z Fold, bis Nesip ausdrücklich „senden“ freigibt.
+            <p id="senden-hinweis" className={sendenGrund ? styles.gesperrt : styles.leise}>
+              {sendenGrund || "Vor dem Senden zeigt ein Dialog Empfänger, Anzahl und Inhalt. Gesendet wird erst nach deiner Bestätigung."}
             </p>
             {kopiert === "ok" ? <p className={styles.leise}>Liste in die Zwischenablage kopiert.</p> : null}
             {kopiert === "fehler" ? <p className={styles.gesperrt}>Kopieren nicht möglich. Erlaube die Zwischenablage im Browser und versuche es noch einmal.</p> : null}
           </>
         )}
+        {ergebnis ? (
+          <p role="status" className={ergebnis.ok ? styles.ok : styles.gesperrt}>
+            {ergebnis.ok
+              ? `${ergebnis.angelegt} Schulung${ergebnis.angelegt === 1 ? "" : "en"} an den Haupt-PC übergeben${ergebnis.doppelt ? `, ${ergebnis.doppelt} schon vorhanden` : ""}. Der Stand erscheint unten bei „Aufträge“.`
+              : ergebnis.message}
+          </p>
+        ) : null}
       </section>
+
+      {/* Bestätigungsdialog: Empfänger, Anzahl, Inhalt. Erst "Jetzt senden" legt Aufträge an. */}
+      <dialog ref={dialog} className={styles.dialog} aria-labelledby="senden-titel">
+        <h3 id="senden-titel" className={styles.vTitel}>{plan.items.length} Schulung{plan.items.length === 1 ? "" : "en"} senden?</h3>
+        <p>Der Akademie-Fold schickt jedem Streamer seine nächste Lektion als Album aus der Galerie, eine Person nach der anderen.</p>
+        <h4 className={styles.dTitel}>Inhalt</h4>
+        <ul className={styles.vListe}>
+          {paketUebersicht(plan.items).map((p) => (
+            <li key={p.paket}><b>Album {p.paket}</b><span>{p.titel.replace(/^[A-Z0-9]+ · /, "")} · an {p.anzahl}</span></li>
+          ))}
+        </ul>
+        <h4 className={styles.dTitel}>Empfänger ({plan.items.length})</h4>
+        <ul className={styles.dEmpfaenger}>
+          {plan.items.map((i) => <li key={i.key}>@{i.handle} · {i.market} · {i.paket} · {i.format}</li>)}
+        </ul>
+        <label className={styles.wahl}>
+          <input type="checkbox" checked={geprueft} onChange={(e) => setGeprueft(e.target.checked)} />
+          <span>Ich habe Empfänger und Inhalt geprüft.</span>
+        </label>
+        <div className={styles.vKnoepfe}>
+          <button type="button" className={styles.knopfSenden} onClick={bestaetigen} disabled={!geprueft || laeuft || plan.items.length === 0}>
+            {laeuft ? "Wird übergeben …" : `Jetzt ${plan.items.length} senden`}
+          </button>
+          <button type="button" className={styles.knopfLeise} onClick={() => dialog.current?.close()} disabled={laeuft}>Abbrechen</button>
+        </div>
+      </dialog>
+
+      {versand.verbunden && versand.auftraege.length ? (
+        <section className={styles.vorbereitung} aria-label="Aufträge">
+          <h3 className={styles.vTitel}>Aufträge (letzte 30 Tage)</h3>
+          <ul className={styles.vListe}>
+            {versand.auftraege.map((a) => (
+              <li key={a.id}>
+                <b>@{a.handle} · {a.paket}</b>
+                <span data-auftrag={a.status} className={styles.auftrag}>{AUFTRAG_TEXT[a.status]}{a.note ? ` · ${a.note}` : ""}</span>
+                <span className={styles.leise}>bestellt {zeit(a.created_at)} · Stand {zeit(a.status_at)}</span>
+                {a.status === "wartet" || (a.status === "laeuft" && Date.now() - Date.parse(a.status_at) > 30 * 60_000) ? (
+                  <button type="button" className={styles.knopfLeise} onClick={() => stornieren(a.id)} disabled={laeuft}>
+                    {a.status === "wartet" ? "Stornieren" : "Als unklar schließen"}
+                  </button>
+                ) : null}
+                {a.status === "unklar" ? (
+                  <button type="button" className={styles.knopfLeise} onClick={() => freigeben(a.id)} disabled={laeuft}>
+                    Nichts angekommen, freigeben
+                  </button>
+                ) : null}
+              </li>
+            ))}
+          </ul>
+          {storno ? <p role="status" className={styles.leise}>{storno}</p> : null}
+        </section>
+      ) : null}
     </section>
   );
 }

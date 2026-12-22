@@ -47,15 +47,21 @@ test('Suche und Sortierung', () => {
   assert.equal(T.filterRows(rows, '  ').length, 4)
 })
 
-test('Seite: Tabelle oben, kein Sendeknopf, feste Spalte und seitliches Scrollen nur in der Tabelle', () => {
+test('Seite: Tabelle oben, Senden nur über den Bestätigungsdialog, feste Spalte und seitliches Scrollen nur in der Tabelle', () => {
   const page = read('app/portal/admin/akademie/page.tsx'), comp = read('components/planung/AkademieTabelle.tsx'), css = read('components/planung/AkademieTabelle.module.css')
   assert.ok(page.indexOf('<AkademieTabelle') < page.indexOf('<Akademie snapshot'))
   for (const bad of ['fetch(', 'onSubmit', 'formAction', 'action=', 'sendBeacon', 'XMLHttpRequest']) assert.equal(comp.includes(bad), false, bad)
-  // Nesip 22.12.: Senden sichtbar, aber dauerhaft deaktiviert und ohne Aktion
-  const senden = comp.match(/<button[^>]*>Senden<\/button>/)
+  // Nesip 22.12. "Den Senden-Knopf einbauen": der Knopf öffnet nur den Dialog, die Serveraktion läuft erst
+  // nach Häkchen + "Jetzt senden"; ohne 0082 oder mit altem Gruppenstand bleibt er aus.
+  const senden = comp.match(/<button[^>]*>\s*Senden \(\{plan\.items\.length\}\)\s*<\/button>/)
   assert.ok(senden, 'Senden-Knopf vorhanden')
-  assert.match(senden[0], / disabled[ >]/)
-  assert.equal(/onClick/.test(senden[0]), false)
+  assert.match(senden[0], /onClick=\{oeffnen\}/)
+  assert.match(senden[0], /disabled=\{!!sendenGrund \|\| laeuft\}/)
+  assert.equal((comp.match(/schulungSendenAction\(/g) ?? []).length, 1)
+  assert.match(comp, /const bestaetigen = \(\) => \{[\s\S]*schulungSendenAction\(keys, text, inhalt\)/)
+  assert.match(comp, /onClick=\{bestaetigen\} disabled=\{!geprueft \|\| laeuft/)
+  assert.ok(comp.includes('<dialog ref={dialog}'))
+  assert.ok(comp.includes('Sendeweg nicht verbunden (0082 nicht eingespielt).'))
   assert.match(css, /\.scroll \{ overflow-x: auto/)
   assert.match(css, /\.fix \{ position: sticky; left: 0/)
   assert.ok(comp.includes('r.gradQuelle'))

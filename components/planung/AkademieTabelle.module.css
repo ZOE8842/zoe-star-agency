@@ -71,3 +71,20 @@
 .vListe li { display: grid; gap: 2px; padding-bottom: 8px; border-bottom: 1px solid color-mix(in srgb, currentColor 12%, transparent); }
 .vKnoepfe { display: flex; flex-wrap: wrap; gap: 8px; }
 .gesperrt { margin: 8px 0 0; font-size: 13px; }
+
+/* Senden mit Bestätigungsdialog (22.12.) */
+.knopfSenden { min-height: 44px; padding: 8px 16px; font: inherit; font-size: 14px; font-weight: 700; border-radius: 12px; cursor: pointer;
+  background: #b8860b; color: #fff; border: 1px solid #8a6408; }
+.knopfSenden:disabled { opacity: .45; cursor: not-allowed; }
+.knopfSenden:focus-visible { outline: 2px solid #edbf61; outline-offset: 2px; }
+.ok { margin: 8px 0 0; font-size: 13px; font-weight: 600; }
+.dialog { width: min(560px, calc(100vw - 24px)); max-height: calc(100dvh - 32px); overflow: auto; padding: 18px; border-radius: 16px;
+  border: 1px solid color-mix(in srgb, currentColor 25%, transparent); background: #f6f6f8; color: #16161a; }
+:global(html[data-zoe-theme="black"]) .dialog { background: #0c0c10; color: #f2f2f5; }
+.dialog::backdrop { background: rgb(0 0 0 / .5); }
+.dTitel { margin: 12px 0 6px; font-size: 15px; font-weight: 700; }
+.dEmpfaenger { margin: 0 0 12px; padding-left: 18px; display: grid; gap: 4px; font-size: 14px; }
+.dialog .wahl { margin: 8px 0 12px; }
+.auftrag[data-auftrag="fehler"], .auftrag[data-auftrag="abgebrochen"] { color: #b3261e; }
+:global(html[data-zoe-theme="black"]) .auftrag[data-auftrag="fehler"], :global(html[data-zoe-theme="black"]) .auftrag[data-auftrag="abgebrochen"] { color: #ff8a80; }
+.auftrag[data-auftrag="gesendet"] { font-weight: 600; }

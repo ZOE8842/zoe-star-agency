@@ -39,6 +39,12 @@ export function checkAkademieSyncAuth(request: NextRequest): NextResponse | null
   return checkBearerSecret(request, process.env.AKADEMIE_SYNC_BEARER, "AKADEMIE_SYNC_BEARER");
 }
 
+// Akademie-Sendeaufträge (POST /api/sync/akademie-versand, 0082): eigener Schlüssel AKADEMIE_VERSAND_BEARER,
+// kein Rückfall auf AKADEMIE_SYNC_BEARER (wer Aufträge abholt, steuert den Fold). Ohne Schlüssel: 503.
+export function checkAkademieVersandAuth(request: NextRequest): NextResponse | null {
+  return checkBearerSecret(request, process.env.AKADEMIE_VERSAND_BEARER, "AKADEMIE_VERSAND_BEARER");
+}
+
 function checkBearerSecret(
   request: NextRequest,
   secret: string | undefined,
