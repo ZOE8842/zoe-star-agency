@@ -157,6 +157,9 @@ function mount(el,api,opts={}){
    const rows=[['Status',p.eligible==='free'?'geprüft frei':p.eligible==='bound'?'nicht frei':'Prüfung offen'],['Geprüft um',at],
      ['Einladungsart (Prüfung)',p.invitation==='premium'?'Premium':p.invitation==='regular'?'Regulär':'nicht gemeldet'],['Quelle',quelleText(p)==='Master'?'Masterliste':quelleText(p)==='neu'?'neu aus dem Feed':'Backstage-Vorschlag'],
      ['Zuletzt gesichtet',seen],['LIVE',liveSeit(p)]];
+   const b=p.beobachtet,bSeit=b&&Number.isFinite(b.seit)?new Date(b.seit).toLocaleDateString('de-DE',{timeZone:'Europe/Berlin',day:'2-digit',month:'2-digit'}):'';
+   rows.push(['Beobachtet'+(bSeit?' seit '+bSeit:''),b?fmt(b.lives)+' LIVEs · Ø '+(b.avgZuschauer==null?'–':fmt(b.avgZuschauer))+' Zuschauer (Stichprobe)':'nicht belegt'],
+     ['Follower (Masterliste)',p.masterProfile?fmt(p.masterProfile.follower):'nicht belegt'],['Diamanten 30 Tage','nicht belegt']);
    return '<h3>Prüfung</h3><div class="stats">'+rows.map(([k,v])=>`<div><small>${esc(k)}</small><strong>${esc(String(v))}</strong></div>`).join('')+'</div>'+
      '<small>* in der Liste: Einladungsart aus dem Backstage-Abgleich je Creator, nicht aus der Prüfung dieses LIVE.</small>';
  }

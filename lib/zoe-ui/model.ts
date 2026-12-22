@@ -63,6 +63,7 @@ export interface ZoeProfile {
   invitation?: "regular" | "premium"; // nur aus der Pruefzeile (zoe:invite:*), sonst fehlt das Feld
   // 0078: belegte Profildaten aus der Masterliste (Haupt-PC) mit Stand der Quelle
   masterProfile?: ZoeMasterProfile;
+  beobachtet?: ZoeBeobachtet; // Update 7: eigene Beobachtung (Stichprobe)
   detail?: import("./creator-detail").CreatorDetail;
   // ZOE 1.6 (Raumtest): https://www.tiktok.com/@<aktueller Handle>/live, serverseitig
   // geprueft (lib/live/view.ts tiktokLiveUrl). Nur fuer frisch LIVE gemeldete Profile.
@@ -703,6 +704,12 @@ export function ownListState(shown: number, total: number | null, stale: boolean
   return { state: "complete", shown, total, note: `Vollständig: ${total} von ${total} LIVEs.` };
 }
 
+export interface ZoeBeobachtet {
+  lives: number; // Anzahl verschiedener gesichteter LIVE-Raeume
+  avgZuschauer: number | null; // Mittel der zuletzt gemessenen Zuschauer je Raum
+  seit: number; // Beginn der Aufzeichnung (aeltester gesicherter Raum im Bestand)
+}
+
 export interface ZoeMasterProfile {
   follower: number | null;
   seenCount: number | null;
@@ -736,6 +743,8 @@ export interface CandInput {
   hiddenInfo?: Map<string, { handle: string; market: ZoeMarket }>;
   // 0078: Profil je sec_uid (nur fremde Kandidaten des Markts)
   profiles?: Map<string, ZoeMasterProfile>;
+  // Update 7: eigene Beobachtung je sec_uid (live_rooms, Stichprobe)
+  beobachtet?: Map<string, ZoeBeobachtet>;
 }
 
 // ZOE 1.1: Gruen gehoert dem, der es gesetzt hat. Ist ein Betrachter bekannt,
@@ -853,6 +862,7 @@ export function buildCandidates(input: CandInput): ZoeProfile[] {
         // Update 7: Quelle klein auf der Karte (Masterliste / neu aus dem Feed / Backstage-Vorschlag)
         quelle: r.inMaster ? "master" : r.backstage ? "backstage" : "neu",
         ...(input.profiles?.get(id) ? { masterProfile: input.profiles.get(id) } : {}),
+        ...(input.beobachtet?.get(id) ? { beobachtet: input.beobachtet.get(id) } : {}),
         market,
         own: false,
         live,
