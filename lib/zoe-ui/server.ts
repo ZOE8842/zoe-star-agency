@@ -10,7 +10,7 @@
 import { readPages } from "../live/paged";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { buildBoard, isMissingRelation, loadLiveData, selectInput, type BoardView, type LiveData } from "@/lib/live/data";
-import { BOARD_ROOM_TTL_MS, CHECK_TTL_MS, MARKETS, select } from "@/lib/live/selection";
+import { BOARD_CHECK_TTL_MS, BOARD_FEED_TTL_MS, BOARD_SEEN_TTL_MS, MARKETS, select } from "@/lib/live/selection";
 import { normalizeLiveHandle, sourceLabel, sourceState, tiktokLiveUrl, TEAM_LIVE_STALE_MS } from "@/lib/live/view";
 import { prepareCreatorDetails, type OfficialCreator } from "./creator-detail";
 import { readMonthlyMetrics } from "@/lib/planung/snapshot";
@@ -278,7 +278,10 @@ async function withDayValue(sb: SupabaseClient, info: OwnInfo, snaps: SnapState,
     const next = applyDayValue(board, rows, market, dayStart, now);
     if (next === board) return { info, indicators };
     const today = next.day.metrics.find((m) => m.key === "diamonds")?.value ?? info.summary.today;
-    return { info: { ...info, summary: { ...info.summary, today, board: next } }, indicators };
+    // Hotfix 7.1.4: Kopfzeile/Banner "Tageswerte · Stand" nimmt die juengste Messzeit (Tageswert),
+    // nicht die aeltere Overview-Zeit; "veraltet" nur, wenn auch der Tageswert alt ist
+    const asOf = `${formatLocal(cur.source_at, TZ)}${freshness(cur.source_at, now).stale ? " · veraltet" : ""}`;
+    return { info: { ...info, summary: { ...info.summary, today, board: next, asOf } }, indicators };
   } catch {
     return { info, indicators: indicatorState(null, [], "failed") };
   }
@@ -706,8 +709,8 @@ export async function zoeQueryData(
       // Paket 1.7 (Abgleich): frei nur bei Quellzustand "ok" des Marktes; sonst keine
       // Karten und die Anzeige nennt den Quellzustand (nie eine stille Null)
       new Set(
-        data.connected && !data.problem && sourceState(data.health, "scout_feed", m, now, BOARD_ROOM_TTL_MS) === "ok"
-          ? select(selectInput(data, m, now)).scout.map((s) => s.id)
+        data.connected && !data.problem && sourceState(data.health, "scout_feed", m, now, BOARD_FEED_TTL_MS) === "ok"
+          ? select(selectInput(data, m, now, "board")).scout.map((s) => s.id)
           : [],
       ),
     ]),
@@ -778,8 +781,9 @@ export async function zoeQueryData(
     supportByRoom: true,
     own: ownAll,
     ownStale: { DE: req.market === "DE" ? own.stale : true, FR: req.market === "FR" ? own.stale : true },
-    roomTTL: BOARD_ROOM_TTL_MS,
-    checkTTL: CHECK_TTL_MS,
+    // Hotfix 7.1.4: Anzeige-Fristen (Stichprobe + Pruefdienst-Takt), siehe lib/live/selection.ts
+    roomTTL: BOARD_SEEN_TTL_MS,
+    checkTTL: BOARD_CHECK_TTL_MS,
   };
   if (recruiting) candInput.profiles = await loadScoutProfiles(sb, req.market, candInput.rooms);
   if (recruiting) candInput.beobachtet = await loadBeobachtet(sb, req.market, [...freeIds[req.market]]);

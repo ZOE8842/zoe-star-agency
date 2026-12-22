@@ -90,7 +90,8 @@ export function applyDayValue(
     source: "Backstage today_core_metrics (Jetzt-LIVE-Leser)",
   };
   const cmp = weekCompare(rows, cur);
-  const trend: DashMetric = cmp
+  // Hotfix 7.1.4: ohne Vorwochenwert keine Kachel "Gegen Vorwoche" (statt "zu wenig Verlauf")
+  const trend: DashMetric | null = cmp
     ? {
         key: "dayVsLastWeek",
         label: "Gegen Vorwoche",
@@ -103,22 +104,11 @@ export function applyDayValue(
         period: "heute gegen gleichen Wochentag der Vorwoche, gleiche Uhrzeit",
         source: "Verlauf live_day_values",
       }
-    : {
-        key: "dayVsLastWeek",
-        label: "Gegen Vorwoche",
-        value: null,
-        raw: null,
-        unit: "diamonds",
-        kind: "bezug",
-        state: "missing",
-        note: "zu wenig Verlauf (noch kein Wert vom gleichen Wochentag der Vorwoche)",
-        period: "heute gegen gleichen Wochentag der Vorwoche, gleiche Uhrzeit",
-        source: "Verlauf live_day_values",
-      };
+    : null;
   const metrics = board.day.metrics.filter((m) => m.key !== "dayVsLastWeek").map((m) => (m.key === "diamonds" ? exact : m));
   if (!metrics.some((m) => m.key === "diamonds")) metrics.unshift(exact);
   const at = metrics.findIndex((m) => m.key === "diamonds");
-  metrics.splice(at + 1, 0, trend);
+  if (trend) metrics.splice(at + 1, 0, trend);
   // Hotfix U6: eigene Messzeit des Tageswerts mitgeben, damit die Anzeige "Stand HH:MM"
   // nicht die aeltere Overview-Zeit zeigt
   return { ...board, day: { ...board.day, metrics, diamondsAt: cur.source_at } };

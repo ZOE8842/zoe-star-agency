@@ -9,6 +9,9 @@ import { readPages } from "./paged";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import {
   BOARD_ROOM_TTL_MS,
+  BOARD_SEEN_TTL_MS,
+  BOARD_CHECK_TTL_MS,
+  BOARD_FEED_TTL_MS,
   CHECK_TTL_MS,
   MARKETS,
   select,
@@ -302,7 +305,12 @@ export async function loadLiveData(sb: SupabaseClient, now: number, zoe?: { team
 
 // Eingabe fuer select() in einem Markt. Anzeige-Fristen: Raum unter 6 min
 // (Feed-Takt 5 min), Pruefung 5 min.
-export function selectInput(data: LiveData, market: Market, now: number): SelectInput<LiveRoom> {
+/**
+ * Auswahl-Eingabe. Standard = STRENGE Fristen (Sichtung 6 Min., Pruefung 5 Min.) fuer alles,
+ * was handelt: Pruefauftraege, Alarme, Glocke, Uebernahme. Hotfix 7.1.4 (Codex-P2): nur die
+ * Anzeige (Scouting-Liste, Zaehler) nutzt mode "board" mit den Anzeige-Fristen.
+ */
+export function selectInput(data: LiveData, market: Market, now: number, mode: "strict" | "board" = "strict"): SelectInput<LiveRoom> {
   return {
     market,
     // ZOE 1.6: Raeume vom Vortag ohne neue Meldung zaehlen nirgends (gemeinsame Tagesregel)
@@ -313,8 +321,8 @@ export function selectInput(data: LiveData, market: Market, now: number): Select
     decided: data.decided,
     blocked: data.blocked,
     now,
-    roomTTL: BOARD_ROOM_TTL_MS,
-    checkTTL: CHECK_TTL_MS,
+    roomTTL: mode === "board" ? BOARD_SEEN_TTL_MS : BOARD_ROOM_TTL_MS,
+    checkTTL: mode === "board" ? BOARD_CHECK_TTL_MS : CHECK_TTL_MS,
   };
 }
 
@@ -593,13 +601,13 @@ function mergeByRoom(cards: CardView[]): CardView[] {
 // Rasterkarten, Geschenklisten und sortierten Entscheidungen beider Märkte bauen.
 export function feedStatus(
   data: LiveData, m: Market, now: number,
-  result: { pending: readonly unknown[]; unclear: readonly unknown[] } = select(selectInput(data, m, now)),
+  result: { pending: readonly unknown[]; unclear: readonly unknown[] } = select(selectInput(data, m, now, "board")),
 ) {
   const notes = data.healthNotes.filter((h) => h.service === "scout_feed" && (h.market === m || h.market === "ALL"));
   const feedRows = data.health.filter((h) => h.service === "scout_feed" && (h.market === m || h.market === "ALL"));
   const last = Math.max(...feedRows.map((h) => h.lastSuccessAt ?? -Infinity));
   return {
-    feed: sourceState(data.health, "scout_feed", m, now, BOARD_ROOM_TTL_MS),
+    feed: sourceState(data.health, "scout_feed", m, now, BOARD_FEED_TTL_MS),
     lastSuccessAt: Number.isFinite(last) ? last : null,
     roomsSeen: notes.find((n) => n.market === m)?.roomsSeen ?? notes[0]?.roomsSeen ?? null,
     note: notes.find((n) => n.market === m)?.note ?? notes[0]?.note ?? null,
@@ -626,17 +634,20 @@ export function buildBoard(data: LiveData, now: number): BoardView {
       ? select(selectInput(data, m, now))
       : { scout: [], team: [], pending: [], unclear: [] };
     for (const s of res.scout) scout.push(card(s, now, s.checked, data, eventsByRoom, watch));
+    // Hotfix 7.1.4 (Codex-P2 R2): Zaehler/Diagnose der Scouting-Anzeige aus derselben
+    // Anzeige-Auswahl wie die Liste (sonst "1 frei" und zugleich "1 mit offener Pruefung")
+    const shown = data.connected ? select(selectInput(data, m, now, "board")) : res;
     // ZOE 1.6: Master-Kandidaten heute (eindeutige sec_uid, ohne Team) fuer den Leertext
     const masterToday = new Set(
       todayOnly(data.rooms, now, (r) => r.at)
         .filter((r) => r.market === m && data.master.has(r.id) && !data.roster.has(r.id))
         .map((r) => r.id),
     ).size;
-    const feedNow = sourceState(data.health, "scout_feed", m, now, BOARD_ROOM_TTL_MS);
+    const feedNow = sourceState(data.health, "scout_feed", m, now, BOARD_FEED_TTL_MS);
     const scoutEmpty = scoutEmptyText(
-      { liveFresh: res.scout.length + res.pending.length, master: masterToday },
+      { liveFresh: shown.scout.length + shown.pending.length, master: masterToday },
       { ok: feedNow === "ok", label: sourceLabel(feedNow, now) },
-      res.pending.length,
+      shown.pending.length,
     );
     team.push(...teamCards(m, res.team.map((t) => card(t, now, null, data, eventsByRoom, watch)), data, now));
     // Hotfix 20.12.2026: Die Teamliste schreibt jetzt der Jetzt-LIVE-Leser (Dienst
@@ -647,7 +658,7 @@ export function buildBoard(data: LiveData, now: number): BoardView {
       ? teamLiveState
       : sourceState(data.health, "backstage_overview", m, now, TEAM_STALE_MS);
     markets[m] = {
-      ...feedStatus(data, m, now, res),
+      ...feedStatus(data, m, now, shown),
       scoutEmpty,
       roomWs: sourceState(data.health, "room_ws", m, now),
       team: teamState,

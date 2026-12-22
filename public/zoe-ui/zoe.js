@@ -359,7 +359,7 @@ function mount(el,api,opts={}){
    return '<div class="empty"><strong>'+(n==null?'Gesamtbestand unbekannt':'Aktive Masterliste · '+fmt(n))+'</strong><p>Keine Kandidaten im aktuellen Ausschnitt. Hier erscheinen Sichtungen der letzten 6 Stunden und Entscheidungen.</p>'+btn('retry','Erneut laden','primary')+'</div>';
  }
  if(!total&&view==='own'&&!search&&support==='all')return '<div class="empty"><strong>'+ownStatus()+'</strong>'+btn(liveOnly?'own-all':'retry',liveOnly?'Alle Creator':'Aktualisieren','primary')+'</div>';
- if(!total)return `<div class="empty">${ic('Inbox',32)}<strong>${search||only||support!=='all'?'Keine Treffer':view==='off'?'Keine deaktivierten Profile':view==='hidden'?'Nichts für dich ausgeblendet':view==='mine'?'Deine Auswahl ist leer':view==='live'?(result.counts.live==null?'LIVE-Stand unklar':'Gerade keine bestätigten Lives'):'Keine Profile'}</strong>${/* ZOE 1.4: Grund vom Server (ABNAHME_SCOUT_0003), escaped */view==='live'&&!search&&!only&&support==='all'&&result.emptyText?'<p>'+esc(result.emptyText)+'</p>':''}${btn(search||only||support!=='all'?'clear':'go-'+(view==='live'?'master':'live'),search||only||support!=='all'?'Filter löschen':view==='live'?'Masterliste öffnen':'Zum Scouting','primary')}</div>`;
+ if(!total)return `<div class="empty">${ic('Inbox',32)}<strong>${search||only||support!=='all'?'Keine Treffer':view==='off'?'Keine deaktivierten Profile':view==='hidden'?'Nichts für dich ausgeblendet':view==='mine'?'Deine Auswahl ist leer':view==='live'?(result.counts.live==null?'LIVE-Stand unklar':'Gerade keine bestätigten Lives'):'Keine Profile'}</strong>${/* ZOE 1.4: Grund vom Server (ABNAHME_SCOUT_0003), escaped */view==='live'&&!search&&!only&&support==='all'&&result.emptyText?'<p>'+esc(result.emptyText)+'</p>':''}${/* Hotfix 7.1.4 (C1): im LIVE-Scouting kein Weg zur Masterliste */search||only||support!=='all'?btn('clear','Filter löschen','primary'):view==='live'?'':btn('go-live','Zum Scouting','primary')}</div>`;
  let grid=layout==='grid'&&(view==='live'||view==='own');
  let data=view==='live'?items.filter(p=>p.live===true&&p.eligible==='free'&&!p.own&&!p.hidden&&p.status==='active'&&p.market===market):grid?items.filter(p=>p.live):items;
 
@@ -463,8 +463,8 @@ function mount(el,api,opts={}){
  return n.toLocaleString('de-DE',{maximumFractionDigits:0});
  }
  function vsYesterday(i){
- if(!i||i.same==null&&i.changePct==null)return 'gegenüber gestern: kein Vergleichswert';
- const c=i.changePct==null?'':' · '+(i.changePct>0?'+':'')+Number(i.changePct).toLocaleString('de-DE',{maximumFractionDigits:1})+' %';
+ if(!i||i.same==null)return 'gegenüber gestern: kein Vergleichswert';
+ const c='';/* Hotfix 7.1.4: keine Prozent-Veraenderung, Vergleich ist der Vortag laut Backstage (halber gegen ganzen Tag) */
  return 'Vergleich laut Backstage (gestern): '+uval(i.same,i.unit)+c;
  }
  function dayBoard(b,h){
@@ -472,11 +472,11 @@ function mount(el,api,opts={}){
  const I=h&&h.indicators,items=I&&I.state==='ok'?I.items||[]:[],inc=items.find(i=>i.heroOnly);
  const stand=d&&d.diamondsAt?'Stand '+bhm(Date.parse(d.diamondsAt)):/* Hotfix U6: eigene Messzeit des Tageswerts */dia&&typeof dia.note==='string'&&/^Stand \d\d:\d\d/.test(dia.note)?dia.note.slice(0,11):d&&d.measuredAt?'Stand '+bhm(Date.parse(d.measuredAt)):'Stand unbekannt';
  const wkTxt=wk?(wk.value==null?'– · '+esc(wk.note||'kein Vergleich'):(wk.value>0?'+':'')+mval(wk)):'– · noch kein Verlauf';
- const hero=`<div class="hero u7-hero"><span>${stone()} Diamanten heute <em class="kind k-ist" title="${esc(d?dayLabel(d,Date.now()):'')}">${esc(stand)}</em>${dia&&dia.state==='rounded'?'<em class="kind k-round">gerundet</em>':''}</span><strong>${mval(dia)}</strong><span class="u7-cmp"><b>Gegen Vorwoche</b> ${wkTxt}</span>${inc&&(inc.same!=null||inc.changePct!=null)?'<span class="u7-cmp">'+esc(vsYesterday(inc))+'</span>':''}</div>`;
+ const hero=`<div class="hero u7-hero"><span>${stone()} Diamanten heute <em class="kind k-ist" title="${esc(d?dayLabel(d,Date.now()):'')}">${esc(stand)}</em>${dia&&dia.state==='rounded'?'<em class="kind k-round">gerundet</em>':''}</span><strong>${mval(dia)}</strong>${/* Hotfix 7.1.4: Vorwochenzeile nur mit echtem Wert */wk&&wk.value!=null?`<span class="u7-cmp"><b>Gegen Vorwoche</b> ${wkTxt}</span>`:''}${inc&&inc.same!=null?'<span class="u7-cmp">'+esc(vsYesterday(inc))+'</span>':''}</div>`;
  const ind=items.filter(i=>!i.heroOnly);
- const indHtml=I&&I.state!=='ok'?`<div class="srcline">Tageskennzahlen: ${I.state==='not_connected'?'nicht verbunden':I.state==='none'?'noch kein Stand':'nicht lesbar'} · ${esc(I.reason||'')}</div>`:ind.length?`<p class="u7-cmphead">Vergleich: Wert von gestern laut Backstage</p><div class="u7-kpis" role="list">${ind.map(i=>`<div class="tile" role="listitem"><small>${esc(i.label)}</small><strong>${esc(uval(i.value,i.unit))}</strong><small class="why" title="${esc(vsYesterday(i))}">${i.value==null?'kein Wert in der Messung':i.same==null&&i.changePct==null?'gestern: –':'gestern '+esc(uval(i.same,i.unit))+(i.changePct==null?'':' · '+(i.changePct>0?'+':'')+esc(Number(i.changePct).toLocaleString('de-DE',{maximumFractionDigits:1}))+' %')}</small></div>`).join('')}</div><div class="srcline">Tageskennzahlen · Stand ${esc(bhm(I.at))} · Backstage (Jetzt-LIVE-Leser)</div>`:I&&I.reason?`<div class="srcline">Tageskennzahlen: ${esc(I.reason)}</div>`:'';
+ const indHtml=I&&I.state!=='ok'?`<div class="srcline">Tageskennzahlen: ${I.state==='not_connected'?'nicht verbunden':I.state==='none'?'noch kein Stand':'nicht lesbar'} · ${esc(I.reason||'')}</div>`:ind.length?`<p class="u7-cmphead">Vergleich: Wert von gestern laut Backstage</p><div class="u7-kpis" role="list">${ind.map(i=>`<div class="tile" role="listitem"><small>${esc(i.label)}</small><strong>${esc(uval(i.value,i.unit))}</strong><small class="why" title="${esc(vsYesterday(i))}">${/* Hotfix 7.1.4: nur der Wert von gestern, keine Prozent-Veraenderung */i.value==null?'kein Wert in der Messung':i.same==null?'gestern: –':'gestern '+esc(uval(i.same,i.unit))}</small></div>`).join('')}</div><div class="srcline">Tageskennzahlen · Stand ${esc(bhm(I.at))} · Backstage (Jetzt-LIVE-Leser)</div>`:I&&I.reason?`<div class="srcline">Tageskennzahlen: ${esc(I.reason)}</div>`:'';
  if(!d)return hero+indHtml;
- return hero+indHtml+srcLine(d,'Backstage Tageskarte '+b.market)+`<div class="tiles">${['hour','diamondsYesterday','active','activeYesterday','newCreators','goLive','validGoLive','validActive','liveNow','total'].map(k=>mtile(pick(M,k))).join('')}</div>`;
+ return hero+indHtml+srcLine(d,'Backstage Tageskarte '+b.market+(d&&d.diamondsAt?' (übrige Kacheln)':''))+`<div class="tiles">${['hour','diamondsYesterday','active','activeYesterday','newCreators','goLive','validGoLive','validActive','liveNow','total'].map(k=>mtile(pick(M,k))).join('')}</div>`;
  }
  function monthBoard(b){
  const m=b.month,M=m.metrics,cur=pick(M,'monthDiamonds'),vs=pick(M,'monthVsPrev');

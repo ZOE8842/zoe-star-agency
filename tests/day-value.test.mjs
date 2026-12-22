@@ -38,10 +38,9 @@ test('Vorwoche: gleicher Wochentag bis zur gleichen Uhrzeit, sonst zu wenig Verl
     row('2026-12-15T09:50:00.000Z', 110000, {day_start: dayPrev})] // nach der Uhrzeit: zaehlt nicht
   const t = D.applyDayValue(board('2026-12-22T08:59:00Z'), rows, 'DE', day, now).day.metrics.find((x) => x.key === 'dayVsLastWeek')
   assert.equal(t.value, 23456)
+  // Hotfix 7.1.4: ohne Vorwochenwert keine Kachel
   const none = D.applyDayValue(board('2026-12-22T08:59:00Z'), rows.slice(0, 1), 'DE', day, now).day.metrics.find((x) => x.key === 'dayVsLastWeek')
-  assert.equal(none.value, null)
-  assert.equal(none.state, 'missing')
-  assert.match(none.note, /zu wenig Verlauf/)
+  assert.equal(none, undefined)
 })
 
 test('echte Null nur bei gemessener 0, nie als Ersatz', () => {
@@ -60,8 +59,7 @@ test('Codex-P1: Wert eines abgelaufenen Backstage-Tags wird nie wieder "heute" (
 test('Codex-P2: Vorwochenwert nur bis 30 Min. vor der gleichen Uhrzeit', () => {
   const rows = [row('2026-12-22T09:41:07.000Z', 123456), row('2026-12-15T00:00:00.000Z', 5, {day_start: dayPrev})]
   const t = D.applyDayValue(board('2026-12-22T08:59:00Z'), rows, 'DE', day, now).day.metrics.find((x) => x.key === 'dayVsLastWeek')
-  assert.equal(t.value, null)
-  assert.match(t.note, /zu wenig Verlauf/)
+  assert.equal(t, undefined)
 })
 
 test('Hotfix U6: ersetzte Kachel traegt die eigene Messzeit (diamondsAt), nicht die Overview-Zeit', () => {
@@ -77,4 +75,15 @@ test('U7.1: Tagesvergleich neutral beschriftet (Zeitraum von same_period nicht b
   const ui = readFileSync(new URL('../vendor/zoe-ui/src/ui.js', import.meta.url), 'utf8')
   assert.match(ui, /'Vergleich laut Backstage \(gestern\): '/)
   assert.doesNotMatch(ui, /bis zur gleichen Zeit/)
+})
+
+test('Hotfix 7.1.4: keine Prozent-Veraenderung gegen den Vortag, Banner nimmt Messzeit des Tageswerts', () => {
+  const ui = readFileSync(new URL('../vendor/zoe-ui/src/ui.js', import.meta.url), 'utf8')
+  assert.match(ui, /const c='';\/\* Hotfix 7\.1\.4/)
+  assert.doesNotMatch(ui, /i\.changePct>0\?'\+'/)
+  assert.doesNotMatch(ui, /changePct>0/)
+  assert.match(ui, /wk&&wk\.value!=null\?`<span class="u7-cmp"><b>Gegen Vorwoche<\/b>/)
+  const srv = readFileSync(new URL('../lib/zoe-ui/server.ts', import.meta.url), 'utf8')
+  assert.match(srv, /const asOf = `\$\{formatLocal\(cur\.source_at, TZ\)\}/)
+  assert.match(srv, /summary: \{ \.\.\.info\.summary, today, board: next, asOf \}/)
 })

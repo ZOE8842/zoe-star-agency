@@ -23,6 +23,16 @@ export const MARKETS: readonly Market[] = ["DE", "FR"];
 export const REF_ROOM_TTL_MS = 90_000;
 export const REF_CHECK_TTL_MS = 300_000;
 export const BOARD_ROOM_TTL_MS = 360_000 - 1;
+// Hotfix 7.1.4 (Befund Nesip 22.12. 13:45 "nichts funktioniert"): Der Scout-Feed ist eine
+// Stichprobe (je 5 Min. nur ein Teil der Raeume), der Pruefdienst laeuft alle 10-20 Min.
+// Mit 6 Min. Sichtung UND 5 Min. Pruefung war fast nie ein Creator zugleich frisch gesichtet
+// und frisch geprueft -> 0 freie in der App trotz 18-23 freier je Lauf. Nur fuer die ANZEIGE:
+//   * Sichtung gilt 15 Min. (Takt 5 Min. x Stichprobe), Pruefung 25 Min. (Takt bis 20 Min. + Puffer)
+//   * Feed-Zustand gilt 11 Min. (ein ausgefallener Lauf macht nicht alles "unklar")
+// Unveraendert streng: Uebernahme/Bestaetigung (TAKE_*), neue Pruefauftraege (BOARD_ROOM_TTL_MS).
+export const BOARD_SEEN_TTL_MS = 15 * 60_000;
+export const BOARD_CHECK_TTL_MS = 25 * 60_000;
+export const BOARD_FEED_TTL_MS = 11 * 60_000;
 export const TAKE_ROOM_TTL_MS = 3 * 60_000;
 export const CHECK_TTL_MS = 5 * 60_000;
 // ZOE 1.4 (Update 1.1 Abschnitt 3): bei der Zuordnung (Gruen) hoechstens 3 min
