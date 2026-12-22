@@ -102,13 +102,23 @@ export function daysLeft(periodEnd: number | null, now: number): number | null {
 // ── Backstage-Benachrichtigungen (Glocke) ──────────────────────────────────
 /**
  * Feste deutsche Texte je template_id (zuerst) oder type. KEINE KI, kein externer Dienst.
- * PLATZHALTER: Die echten Kennungen liefert der Haupt-PC noch. Bis dahin passt keine Zeile,
- * und jede Nachricht erscheint im Original mit dem Hinweis "nicht übersetzt".
+ * Stand 22.12.2026: Kennungen aus backstage_extras.notices (DE und FR, Lauf 06:26), die
+ * Ueberschriften sind aus dem Backstage-Wortlaut abgeleitet, OHNE Namen und Zahlen.
+ * Der vollstaendige Wortlaut (mit Namen/Zahlen) steht darunter als "Original".
+ * type (0/1) ist zu grob fuer eine eigene Uebersetzung, deshalb nur template_id.
+ * Unbekannte Kennungen erscheinen weiter im Original mit "nicht übersetzt".
  */
 export const NOTICE_TEXTS: Record<string, string> = {
-  "template:PLATZHALTER_NEUE_BEWERBUNG": "Neue Bewerbung eingegangen",
-  "template:PLATZHALTER_VERTRAG_LAEUFT_AB": "Vertrag eines Creators läuft bald ab",
-  "type:PLATZHALTER_SYSTEM": "Systemhinweis von Backstage",
+  "template:4": "Creator ist der Agentur beigetreten",
+  "template:8": "Creator hat gegen die Community-Richtlinien verstoßen",
+  "template:11": "Creator ist aus der Agentur ausgestiegen",
+  "template:7564753875681722380": "Kampagne: Platz in der Rangliste ansehen",
+  "template:7599510194799820812": "Kampagnenbericht: Diamanten",
+  "template:7615187248434233355": "Weitere Vorteile freischaltbar (Business Essentials)",
+  "template:7616258683126743052": "Kampagnenbericht: Diamanten",
+  "template:7655251361268875271": "Neue Bewerbungen rechtzeitig bewerten",
+  "template:7681492501022228498": "Creator hat gegen Plattformregeln verstoßen",
+  "template:7681503460499456018": "Widerspruch eines Creators abgelehnt",
 };
 
 export interface NoticeView {

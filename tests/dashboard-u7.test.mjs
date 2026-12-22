@@ -276,3 +276,19 @@ test('Codex-P2 Runde 2: Schulungen je Markt ohne Schein-0 und ohne fremde ungekl
   assert.match(s, /st\.meta\.unresolvedByMarket\?\.\[only\]/)
   assert.match(rd('lib/akademie/snapshot.ts'), /unresolvedByMarket: \{\s*DE: s\.unresolved\.filter\(\(u\) => u\.market === "DE"\)\.length/)
 })
+
+test('U7.1: Glocke – echte template_id übersetzt, Original bleibt, Unbekanntes "nicht übersetzt"', async () => {
+  const src = (await import('node:fs')).readFileSync(new URL('../lib/zoe-ui/heute.ts', import.meta.url), 'utf8')
+  const js = (await import('node:module')).stripTypeScriptTypes(src).replace(/^import .*$/gm, '')
+  const H = await import('data:text/javascript;base64,' + Buffer.from(js).toString('base64'))
+  const a = H.translateNotice({id: '1', template_id: '11', type: '0', text: 'X hat eine Ausstiegsanfrage gesendet und ist automatisch aus deiner Agentur ausgestiegen.'})
+  assert.equal(a.translated, true)
+  assert.equal(a.text, 'Creator ist aus der Agentur ausgestiegen')
+  assert.equal(a.original, 'X hat eine Ausstiegsanfrage gesendet und ist automatisch aus deiner Agentur ausgestiegen.')
+  const b = H.translateNotice({id: '2', template_id: '999', type: '0', text: 'neu'})
+  assert.equal(b.translated, false)
+  assert.equal(b.text, 'neu')
+  // keine Namen/Zahlen in der festen Tabelle
+  for (const v of Object.values(H.NOTICE_TEXTS)) assert.doesNotMatch(v, /\d{2,}|@/)
+  assert.equal(Object.keys(H.NOTICE_TEXTS).some((k) => k.startsWith('type:')), false)
+})
