@@ -49,7 +49,7 @@ import {
   type RosterRow,
 } from "./model";
 import { buildDashboard, type DashBoard } from "./dashboard";
-import { applyDayValue, type DayValueRow } from "./day-value";
+import { applyDayValue, latestDayValue, type DayValueRow } from "./day-value";
 
 const TZ = "Europe/Berlin";
 const OWN_HISTORY_DAYS = 7;
@@ -246,9 +246,12 @@ async function withDayValue(sb: SupabaseClient, info: OwnInfo, snaps: SnapState,
       .eq("market", market)
       .lte("source_at", new Date(now + 2 * 60_000).toISOString())
       .order("source_at", { ascending: false })
-      .limit(1);
+      .limit(20);
     if (error || !top?.length) return info;
-    const cur = top[0] as DayValueRow;
+    // Codex-P2 R2: erst gueltig filtern, dann den juengsten nehmen (ein ungueltiger neuester
+    // Datensatz darf einen gueltigen dahinter nicht verdecken)
+    const cur = latestDayValue(top as DayValueRow[], market, now);
+    if (!cur) return info;
     const cutoff = Date.parse(cur.source_at) - 7 * 86_400_000;
     const { data: prev } = await sb
       .from("live_day_values")

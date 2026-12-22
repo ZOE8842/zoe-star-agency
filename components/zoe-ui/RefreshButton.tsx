@@ -164,6 +164,7 @@ export function RefreshButton() {
     if (lastBereich.current === bereich) return;
     lastBereich.current = bereich;
     run.current++;
+    busyRef.current = false; // Codex-P3: sofort, damit der Auto-Start im neuen Bereich nicht ausfaellt
     setView({ kind: "idle" });
   }, [bereich]);
 
