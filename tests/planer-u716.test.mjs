@@ -172,6 +172,8 @@ test('Sync 7.1.8: Protokoll-Weg ueber live_check_attempt, Rueckfall ohne 0085', 
   assert.match(src, /sb\.rpc\("live_check_attempt", \{/)
   assert.match(src, /p_hour_cap: capDb, p_block: CHECK_BLOCK,/)
   assert.match(src, /if \(proto === "unlesbar"\) return 0;/)
+  // Codex-P2 R2: ausgeschoepfte Wiederholungen belegen keine Plaetze im Plan
+  assert.match(src, /const planbar = pending\.filter\(\(c\) => !\(used\.has\(`\$\{c\.room\}\|\$\{c\.id\}`\) && anforderbar\(c, now, UNBEANTWORTET_MIT_PROTOKOLL_MS\) === "unbeantwortet"\)\);/)
   assert.match(src, /if \(error\) break;/)
   assert.match(src, /isMissingRelation\(err\) \|\| err\.code === "PGRST205" \|\| err\.code === "42P01" \? null : "unlesbar"/)
 })

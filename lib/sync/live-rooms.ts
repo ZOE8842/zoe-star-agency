@@ -298,8 +298,24 @@ async function autoRequestChecksMarket(
     const capDb = Math.max(0, CHECK_HOUR_CAP - extra);
     const block = Math.max(0, Math.min(blockLeft, CHECK_BLOCK - proto.block));
     if (!block || !capDb) return 0;
+    // Codex-P2 R2: bereits einmal wiederholte unbeantwortete Raeume vorab ausschliessen, damit sie keine
+    // Plaetze im Plan belegen (die Datenbank wuerde sie mit retry_used ablehnen)
+    const retryRooms = [...new Set(pending.filter((c) => anforderbar(c, now, UNBEANTWORTET_MIT_PROTOKOLL_MS) === "unbeantwortet").map((c) => c.room))];
+    const used = new Set<string>();
+    for (let i = 0; i < retryRooms.length; i += OPEN_CHECK_BATCH) {
+      const { data: part, error } = await sb
+        .from("live_check_attempts")
+        .select("room_id,creator_id")
+        .eq("market", market)
+        .eq("kind", "unbeantwortet")
+        .in("room_id", retryRooms.slice(i, i + OPEN_CHECK_BATCH))
+        .limit(OPEN_CHECK_ROWS);
+      if (error || !Array.isArray(part) || part.length >= OPEN_CHECK_ROWS) return 0; // ohne sicheren Lesewert keine Auftraege
+      for (const r of part as { room_id: string; creator_id: string }[]) used.add(`${r.room_id}|${r.creator_id}`);
+    }
+    const planbar = pending.filter((c) => !(used.has(`${c.room}|${c.id}`) && anforderbar(c, now, UNBEANTWORTET_MIT_PROTOKOLL_MS) === "unbeantwortet"));
     let ok = 0;
-    for (const c of planCheckRequests(pending, hour, { market, block, now, unbeantwortetNach: UNBEANTWORTET_MIT_PROTOKOLL_MS })) {
+    for (const c of planCheckRequests(planbar, hour, { market, block, now, unbeantwortetNach: UNBEANTWORTET_MIT_PROTOKOLL_MS })) {
       const kind = anforderbar(c, now, UNBEANTWORTET_MIT_PROTOKOLL_MS);
       if (!kind || (c.requestedAt !== null && !c.requestedRaw)) continue;
       const { data: res, error } = await sb.rpc("live_check_attempt", {
