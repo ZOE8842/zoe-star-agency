@@ -1,4 +1,4 @@
-# Render-Test 01, Teil 2: ffmpeg h264_nvenc mit synthetischem Testbild (Aura 13-19, 22.12.2026)
+# Render-Test 01, Teil 2 (Diagnoselauf): ffmpeg h264_nvenc mit synthetischem Testbild (nullsrc) (Aura 13-19, 22.12.2026)
 # Einmalig, hoechstens 20 s, nur eigener ffmpeg-Prozess, Nullausgabe, keine Dateien, keine Aenderung.
 # Abbruch (nur eigener Prozess) bei GPU >= 80 Grad, thermischer Drosselung, Fremdlast, VRAM-Rest unter 1 GiB
 # oder ausfallender Ueberwachung.
@@ -27,7 +27,7 @@ $ramFrei = [math]::Round((Get-CimInstance Win32_OperatingSystem).FreePhysicalMem
 if ($ramFrei -lt 24) { throw "RAM nicht frei: $ramFrei GiB" }
 $proz = New-Object System.Diagnostics.Process
 $proz.StartInfo.FileName = $exe
-$proz.StartInfo.Arguments = '-hide_banner -nostdin -benchmark -f lavfi -i testsrc2=s=1080x1920:r=30 -frames:v 300 -c:v h264_nvenc -preset p4 -an -f null -'
+$proz.StartInfo.Arguments = '-hide_banner -nostdin -benchmark -f lavfi -i nullsrc=s=1080x1920:r=30 -vf format=yuv420p -frames:v 300 -c:v h264_nvenc -preset p4 -an -f null -'
 $proz.StartInfo.RedirectStandardError = $true
 $proz.StartInfo.UseShellExecute = $false
 $proz.StartInfo.CreateNoWindow = $true
@@ -71,7 +71,7 @@ $nach = try { Messe } catch { @($null,$null,$null,$null,$null,$null,$null) }
   maximum = @{ temp = $maxTemp; gpu_last = $maxLast; vram_mib = $maxVram; watt = $maxWatt }
   nachher = @{ gpu_last = $nach[1]; vram_belegt_mib = $nach[2]; temp = $nach[4]; watt = $nach[5] }
   eigener_prozess_beendet = $proz.HasExited
-  ffmpeg_meldung_ende = ((($fehler -replace 'C:\\[^\s']+', '<Pfad>') -split "`n" | Where-Object { $_.Trim() } | Select-Object -Last 6) -join ' | ')
+  ffmpeg_meldung_ende = ((($fehler -replace "C:\\\S+", "<Pfad>") -split "`n" | Where-Object { $_.Trim() } | Select-Object -Last 14) -join " | ")
   verlauf = $verlauf
-  hinweis = 'Testbild wird auf der CPU erzeugt, nur h264_nvenc encodiert auf der GPU. Misst nur Videoencoding, keine KI.'
+  hinweis = 'Quelle nullsrc (schwarze Bilder, die Remotion-ffmpeg-Kopie hat keine testsrc/color-Filter), Abweichung von testsrc2. Bilder werden auf der CPU erzeugt, h264_nvenc encodiert auf der GPU. Misst nur Videoencoding, keine KI. Schwarze Bilder sind leichter zu encodieren als echtes Material.'
 } | ConvertTo-Json -Depth 4 -Compress
