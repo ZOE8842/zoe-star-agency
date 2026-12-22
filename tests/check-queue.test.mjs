@@ -82,7 +82,8 @@ test('FR im Sync: eigener Schalter, Quelle je Markt, hoechstens ein Block je 10 
   assert.match(s, /sourceState\(data\.health, "scout_feed", market, now, BOARD_ROOM_TTL_MS\) !== "ok"/)
   assert.match(s, /FR_BLOCK_GAP_MS = 10 \* 60_000/)
   // Hotfix 7.1.6: now fuer erneuerbare Auftraege (anforderbar)
-  assert.match(s, /planCheckRequests\(pending, count, \{ market, block: blockLeft, now \}\)/)
+  // Hotfix 7.1.6 Runde 2: Stundenbudget inkl. verdeckter Versuche
+  assert.match(s, /planCheckRequests\(pending, versucheStunde, \{ market, block: blockLeft, now \}\)/)
   assert.doesNotMatch(s, /\.eq\("market", "DE"\)/)
   // Codex-P2: nur Raeume mit in_master im Zielmarkt; (b) 22.12. zusaetzlich neue Feed-Kandidaten (Label "neu")
   assert.match(s, /s\.row\.creator_id && \(s\.row\.in_master === true \|\| istNeu\(s\)\) && s\.row\.market === market/)
