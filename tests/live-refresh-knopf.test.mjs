@@ -94,3 +94,13 @@ test('Update 6: day_value im Raster-Sync, hoechstens DE und FR, Zeitpruefung, Mi
   assert.match(s, /rpc\("live_day_value_ingest", \{ p: payload\.day_value \}\)/)
   assert.match(s, /markets\.size === payload\.day_value\.length/)
 })
+
+test('Update 7: backstage_extra einzeln geprueft, ungueltige verworfen, Raster-Sync bleibt gueltig', () => {
+  const r = read('app/api/sync/live-rooms/route.ts')
+  assert.match(r, /backstage_extra: z\.array\(z\.unknown\(\)\)\.max\(2\)\.default\(\[\]\)/)
+  assert.match(r, /ExtraSchema\.safeParse\(x\)/)
+  assert.match(r, /JSON\.stringify\(e\)\.length <= 64_000/)
+  assert.match(r, /applicants: z\.object\(\{[\s\S]*?\.max\(50\)/)
+  const s = read('lib/sync/live-rooms.ts')
+  assert.match(s, /rpc\("backstage_extra_ingest", \{ p: payload\.backstage_extra \}\)/)
+})

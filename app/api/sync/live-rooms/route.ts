@@ -157,6 +157,48 @@ const DayValueSchema = z
   .refine((d) => Date.parse(d.day_start) <= Date.parse(d.source_at) && Date.parse(d.source_at) <= Date.parse(d.scraped_at) + MAX_FUTURE_MS,
     "day_start <= source_at <= scraped_at + 2 min");
 
+// 0081 (Update 7): Backstage-Extras je Markt aus dem Jetzt-LIVE-Leser. Zahlen als Zahl,
+// unbekannt = null (nie 0 als Ersatz). Grenzen gegen zu grosse Lieferungen.
+const num = z.number().finite().nullable().optional();
+const txt = (max: number) => z.string().max(max).nullable().optional();
+const opTime = time.nullable().optional();
+const IncentiveFields = {
+  total_diamonds: num, bonus_usd: num, forecast_bonus_usd: num, valid_live_rate: num,
+  live_anchor_1d: num, rookie_graduations: num,
+};
+const ExtraSchema = z
+  .object({
+    market: z.enum(["DE", "FR"]),
+    scraped_at: time,
+    review: z.object({
+      items: z.array(z.object({ item_key: z.number().int(), label: txt(200), count: num })).max(30).optional(),
+      applicants: z.object({
+        scraped_at: time,
+        items: z.array(z.object({
+          handle: z.string().max(80),
+          applied_at: opTime,
+          metrics: z.record(z.string().max(60), num).refine((o) => Object.keys(o).length <= 10, "max 10 metrics").optional(),
+        })).max(50),
+      }).optional(),
+    }).optional(),
+    abnormal: z.object({ relationship_expiring: num, irregular_decrease: num, audience_and_revenue: num }).optional(),
+    notices: z.object({
+      total: num, unread: num,
+      items: z.array(z.object({ id: z.string().max(80), type: txt(80), template_id: txt(80), text: txt(1000), link_text: txt(200), created_at: opTime })).max(30).optional(),
+    }).optional(),
+    announces: z.object({
+      count: num,
+      items: z.array(z.object({ id: z.string().max(80), category: txt(80), text: txt(1000), created_at: opTime })).max(10).optional(),
+    }).optional(),
+    incentive: z.object({
+      period_start: opTime, period_end: opTime, update_time: opTime, ...IncentiveFields,
+      last_month: z.object(IncentiveFields).optional(),
+      stage: z.object({ current: num, list: z.array(z.object({ name: txt(100), target_usd: num })).max(5).optional() }).optional(),
+    }).optional(),
+  })
+  
+  .refine((e) => JSON.stringify(e).length <= 64_000, "backstage_extra > 64 KB");
+
 const BodySchema = z
   .object({
     rooms: z.array(RoomSchema).max(500).default([]),
@@ -167,11 +209,13 @@ const BodySchema = z
     team: z.array(TeamSchema).max(2).default([]),
     profiles: z.array(ProfileSchema).max(500).default([]),
     day_value: z.array(DayValueSchema).max(2).default([]),
+    // ungueltige Extras verwerfen, nie den ganzen Raster-Sync (Raeume) scheitern lassen
+    backstage_extra: z.array(z.unknown()).max(2).default([]),
   })
   .refine(
     (b) =>
       b.rooms.length + b.metrics.length + b.events.length + b.checks.length + b.health.length + b.team.length +
-        b.profiles.length + b.day_value.length > 0,
+        b.profiles.length + b.day_value.length + b.backstage_extra.length > 0,
     "empty payload",
   );
 
@@ -204,7 +248,12 @@ export async function POST(request: NextRequest) {
   }
 
   try {
-    const result = await syncLiveRooms(parsed.data);
+    // 0081: Extras einzeln pruefen, ungueltige still verwerfen (Raeume bleiben gueltig)
+    const extras = parsed.data.backstage_extra.flatMap((x) => {
+      const r = ExtraSchema.safeParse(x);
+      return r.success ? [r.data] : [];
+    });
+    const result = await syncLiveRooms({ ...parsed.data, backstage_extra: extras });
     return NextResponse.json(result, { headers: { "Cache-Control": "no-store" } });
   } catch (e) {
     if (e instanceof LiveMigrationMissing) {
