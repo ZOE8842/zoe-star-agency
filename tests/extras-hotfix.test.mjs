@@ -14,3 +14,10 @@ test('Extras: tolerante Typen und Fehlermeldung ohne Inhalte', () => {
   assert.match(r, /extra_rejected: extraRejected/)
   assert.match(r, /KNOWN\.test\(String\(seg\)\) \? String\(seg\) : "\*"/)
 })
+
+test('Befund 02: Zeitraum-Grenzen duerfen in der Zukunft liegen, stage/items duerfen null sein', () => {
+  assert.match(r, /period_start: periodTime, period_end: periodTime, update_time: opTime/)
+  assert.match(r, /stage: z\.object\([\s\S]*?\)\.nullable\(\)\.optional\(\),/)
+  assert.match(r, /\.max\(30\)\.nullable\(\)\.optional\(\)/)
+  assert.match(r, /\.max\(10\)\.nullable\(\)\.optional\(\)/)
+})
