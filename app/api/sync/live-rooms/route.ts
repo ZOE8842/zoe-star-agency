@@ -153,6 +153,18 @@ const DayValueSchema = z
     scraped_at: time,
     day_start: time,
     source: z.literal("backstage_today_core_metrics").optional(),
+    // 0081 Teil 3: alle Tageskennzahlen derselben Messung (<= 10 Indikatoren)
+    metrics: z
+      .record(
+        z.string().max(60),
+        z.object({
+          value: z.number().finite().nullable().optional(),
+          same_period: z.number().finite().nullable().optional(),
+          change_pct: z.number().finite().nullable().optional(),
+        }),
+      )
+      .refine((o) => Object.keys(o).length <= 10, "max 10 metrics")
+      .optional(),
   })
   .refine((d) => Date.parse(d.day_start) <= Date.parse(d.source_at) && Date.parse(d.source_at) <= Date.parse(d.scraped_at) + MAX_FUTURE_MS,
     "day_start <= source_at <= scraped_at + 2 min");

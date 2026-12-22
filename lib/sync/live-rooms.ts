@@ -38,7 +38,7 @@ export interface LivePayload {
   // 0078: belegte Profildaten aus der Masterliste (optional)
   profiles?: Record<string, unknown>[];
   // 0079: exakter Tageswert je Markt (optional, hoechstens DE und FR)
-  day_value?: { market: string; diamonds: number; source_at: string; scraped_at: string; day_start: string; source?: string }[];
+  day_value?: { market: string; diamonds: number; source_at: string; scraped_at: string; day_start: string; source?: string; metrics?: Record<string, unknown> }[];
   // 0081: Backstage-Extras je Markt (optional, hoechstens DE und FR)
   backstage_extra?: ({ market: string; scraped_at: string } & Record<string, unknown>)[];
   // 0081 Teil 2: vollstaendige Lead-Liste (optional, hoechstens DE und FR je Lieferung)

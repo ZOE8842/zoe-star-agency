@@ -127,3 +127,27 @@ test('Leads: Rueckweg entfernt beide Tabellen und die Funktion', async () => {
     assert.equal((await pg.query(`select to_regclass('public.${t}') t`)).rows[0].t, null)
   assert.equal((await pg.query(`select count(*)::int n from pg_proc where proname = 'backstage_leads_ingest'`)).rows[0].n, 0)
 })
+
+// Teil 3: Tageskennzahlen in live_day_values (setzt 0079 voraus)
+test('Kennzahlen: metrics je Messung gespeichert, Rueckweg stellt 0079-Fassung wieder her', async () => {
+  const pg = new PGlite()
+  await pg.exec(`create role anon; create role authenticated; create role service_role bypassrls; create schema auth;
+    create function auth.uid() returns uuid language sql stable as $$ select null::uuid $$;
+    create function public.portal_is_allowed_admin() returns boolean language sql stable as $$ select true $$;
+    create function public.portal_access_ok() returns boolean language sql stable as $$ select true $$;`)
+  await pg.exec(readFileSync(new URL('../supabase/migrations/0079_live_day_values.sql', import.meta.url), 'utf8'))
+  await pg.exec(M)
+  const day = new Date(Date.now() - 3_600_000).toISOString()
+  const it = (min, metrics) => ({market: 'DE', diamonds: 100, source_at: iso(min), scraped_at: iso(min), day_start: day, metrics})
+  const ing = (p) => pg.query(`select public.live_day_value_ingest($1::jsonb) n`, [JSON.stringify(p)]).then((r) => r.rows[0].n)
+  assert.equal(await ing([it(-3, {active_creators: {value: 43, same_period: 40, change_pct: 7.5}})]), 1)
+  const tooMany = Object.fromEntries(Array.from({length: 11}, (_, i) => ['k' + i, {value: i}]))
+  assert.equal(await ing([it(-2, tooMany)]), 1)
+  const rows = (await pg.query(`select metrics from public.live_day_values order by source_at`)).rows
+  assert.equal(rows[0].metrics.active_creators.value, 43)
+  assert.equal(rows[1].metrics, null) // mehr als 10 Indikatoren: nicht gespeichert, Diamanten schon
+  await pg.exec(BACK)
+  const col = (await pg.query(`select count(*)::int n from information_schema.columns where table_name = 'live_day_values' and column_name = 'metrics'`)).rows[0].n
+  assert.equal(col, 0)
+  assert.equal(await ing([it(-1)]), 1) // 0079-Fassung arbeitet wieder
+})
