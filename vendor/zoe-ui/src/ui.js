@@ -302,7 +302,7 @@ function mount(el,api,opts={}){
  }
  /* Update 7 (Vorgabe Nesip 22.12.): METRIKEN oben. Tagesdiamanten mit "Stand HH:MM" und
     "Gegen Vorwoche", darunter ALLE Tageskennzahlen: Kennzahlen der jüngsten Messung
-    (live_day_values.metrics, Vergleich "gegenüber gestern bis zur gleichen Zeit") und die
+    (live_day_values.metrics, Vergleich = same_period laut Backstage, Zeitraum nicht belegt) und die
     Overview-Kacheln. Fehlende Werte "–" mit Grund, nie 0. Alle Fremdtexte über esc(). */
  const bhm=t=>Number.isFinite(t)?new Date(t).toLocaleTimeString('de-DE',{timeZone:'Europe/Berlin',hour:'2-digit',minute:'2-digit'}):'–';
  function uval(v,unit){
@@ -315,7 +315,7 @@ function mount(el,api,opts={}){
  function vsYesterday(i){
  if(!i||i.same==null&&i.changePct==null)return 'gegenüber gestern: kein Vergleichswert';
  const c=i.changePct==null?'':' · '+(i.changePct>0?'+':'')+Number(i.changePct).toLocaleString('de-DE',{maximumFractionDigits:1})+' %';
- return 'gegenüber gestern bis zur gleichen Zeit: '+uval(i.same,i.unit)+c;
+ return 'Vergleich laut Backstage (gestern): '+uval(i.same,i.unit)+c;
  }
  function dayBoard(b,h){
  const d=b?b.day:null,M=d?d.metrics:[],dia=pick(M,'diamonds'),wk=pick(M,'dayVsLastWeek');
@@ -324,7 +324,7 @@ function mount(el,api,opts={}){
  const wkTxt=wk?(wk.value==null?'– · '+esc(wk.note||'kein Vergleich'):(wk.value>0?'+':'')+mval(wk)):'– · noch kein Verlauf';
  const hero=`<div class="hero u7-hero"><span>${stone()} Diamanten heute <em class="kind k-ist" title="${esc(d?dayLabel(d,Date.now()):'')}">${esc(stand)}</em>${dia&&dia.state==='rounded'?'<em class="kind k-round">gerundet</em>':''}</span><strong>${mval(dia)}</strong><span class="u7-cmp"><b>Gegen Vorwoche</b> ${wkTxt}</span>${inc&&(inc.same!=null||inc.changePct!=null)?'<span class="u7-cmp">'+esc(vsYesterday(inc))+'</span>':''}</div>`;
  const ind=items.filter(i=>!i.heroOnly);
- const indHtml=I&&I.state!=='ok'?`<div class="srcline">Tageskennzahlen: ${I.state==='not_connected'?'nicht verbunden':I.state==='none'?'noch kein Stand':'nicht lesbar'} · ${esc(I.reason||'')}</div>`:ind.length?`<p class="u7-cmphead">Vergleich: gegenüber gestern bis zur gleichen Zeit</p><div class="u7-kpis" role="list">${ind.map(i=>`<div class="tile" role="listitem"><small>${esc(i.label)}</small><strong>${esc(uval(i.value,i.unit))}</strong><small class="why" title="${esc(vsYesterday(i))}">${i.value==null?'kein Wert in der Messung':i.same==null&&i.changePct==null?'gestern: –':'gestern '+esc(uval(i.same,i.unit))+(i.changePct==null?'':' · '+(i.changePct>0?'+':'')+esc(Number(i.changePct).toLocaleString('de-DE',{maximumFractionDigits:1}))+' %')}</small></div>`).join('')}</div><div class="srcline">Tageskennzahlen · Stand ${esc(bhm(I.at))} · Backstage (Jetzt-LIVE-Leser)</div>`:I&&I.reason?`<div class="srcline">Tageskennzahlen: ${esc(I.reason)}</div>`:'';
+ const indHtml=I&&I.state!=='ok'?`<div class="srcline">Tageskennzahlen: ${I.state==='not_connected'?'nicht verbunden':I.state==='none'?'noch kein Stand':'nicht lesbar'} · ${esc(I.reason||'')}</div>`:ind.length?`<p class="u7-cmphead">Vergleich: Wert von gestern laut Backstage</p><div class="u7-kpis" role="list">${ind.map(i=>`<div class="tile" role="listitem"><small>${esc(i.label)}</small><strong>${esc(uval(i.value,i.unit))}</strong><small class="why" title="${esc(vsYesterday(i))}">${i.value==null?'kein Wert in der Messung':i.same==null&&i.changePct==null?'gestern: –':'gestern '+esc(uval(i.same,i.unit))+(i.changePct==null?'':' · '+(i.changePct>0?'+':'')+esc(Number(i.changePct).toLocaleString('de-DE',{maximumFractionDigits:1}))+' %')}</small></div>`).join('')}</div><div class="srcline">Tageskennzahlen · Stand ${esc(bhm(I.at))} · Backstage (Jetzt-LIVE-Leser)</div>`:I&&I.reason?`<div class="srcline">Tageskennzahlen: ${esc(I.reason)}</div>`:'';
  if(!d)return hero+indHtml;
  return hero+indHtml+srcLine(d,'Backstage Tageskarte '+b.market)+`<div class="tiles">${['hour','diamondsYesterday','active','activeYesterday','newCreators','goLive','validGoLive','validActive','liveNow','total'].map(k=>mtile(pick(M,k))).join('')}</div>`;
  }

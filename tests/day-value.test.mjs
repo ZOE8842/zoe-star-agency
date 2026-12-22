@@ -72,3 +72,9 @@ test('Hotfix U6: ersetzte Kachel traegt die eigene Messzeit (diamondsAt), nicht 
   // Update 7: Kopfzeile der Kachel nimmt die Messzeit des Tageswerts
   assert.match(ui, /d&&d\.diamondsAt\?'Stand '\+bhm\(Date\.parse\(d\.diamondsAt\)\)/)
 })
+
+test('U7.1: Tagesvergleich neutral beschriftet (Zeitraum von same_period nicht belegt)', () => {
+  const ui = readFileSync(new URL('../vendor/zoe-ui/src/ui.js', import.meta.url), 'utf8')
+  assert.match(ui, /'Vergleich laut Backstage \(gestern\): '/)
+  assert.doesNotMatch(ui, /bis zur gleichen Zeit/)
+})

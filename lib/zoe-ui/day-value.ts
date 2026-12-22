@@ -128,7 +128,9 @@ export function applyDayValue(
 // Update 7 (0081 Teil 3, Nachtrag Agent 00 vom 22.12.2026): Tageskennzahlen derselben
 // juengsten gueltigen Messung (live_day_values.metrics). Format je Indikator:
 //   {"<indicator_name>": {value, same_period, change_pct}}
-// same_period = gleicher Zeitraum am Vortag (bis zur gleichen Uhrzeit), change_pct = Aenderung in %.
+// same_period = Vergleichswert von Backstage fuer gestern. Ob ganzer Vortag oder bis zur gleichen
+// Uhrzeit, ist nicht belegt (06:26: 3 gegen 50 LIVE spricht fuer ganzen Vortag), deshalb neutrale
+// Beschriftung "Vergleich laut Backstage (gestern)". change_pct = Aenderung in %.
 // Nur die Kennungen aus der Tabelle werden angezeigt (exakt, Gross/Klein wie geliefert).
 // Unbekannte Kennungen (z. B. geaenderte Endung) werden NICHT angezeigt.
 
