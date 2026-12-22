@@ -173,9 +173,21 @@ const DayValueSchema = z
 
 // 0081 (Update 7): Backstage-Extras je Markt aus dem Jetzt-LIVE-Leser. Zahlen als Zahl,
 // unbekannt = null (nie 0 als Ersatz). Grenzen gegen zu grosse Lieferungen.
-const num = z.number().finite().nullable().optional();
+// Hotfix 7.0.1 (Befund 02, 22.12.): Backstage liefert IDs teils als Zahl und Zeiten teils als
+// Unix-Zeit. Beides wird hier verlustfrei in Text bzw. ISO umgewandelt, statt den ganzen Block zu verwerfen.
+// Zahl oder reine Zahl als Text ("424", "-3.5"); alles andere bleibt ungueltig (nie 0 als Ersatz)
+const num = z
+  .union([z.number().finite(), z.string().regex(/^-?\d+(\.\d+)?$/).transform(Number)])
+  .nullable()
+  .optional();
 const txt = (max: number) => z.string().max(max).nullable().optional();
-const opTime = time.nullable().optional();
+const idText = z.union([z.string().max(80), z.number().int()]).transform((v) => String(v));
+const epochToIso = (v: number) => new Date(v < 1e12 ? v * 1000 : v).toISOString();
+const opTime = z
+  .union([time, z.number().int().positive().transform(epochToIso)])
+  .refine((s) => Date.parse(s) <= Date.now() + MAX_FUTURE_MS, "time in the future")
+  .nullable()
+  .optional();
 const IncentiveFields = {
   total_diamonds: num, bonus_usd: num, forecast_bonus_usd: num, valid_live_rate: num,
   live_anchor_1d: num, rookie_graduations: num,
@@ -198,11 +210,11 @@ const ExtraSchema = z
     abnormal: z.object({ relationship_expiring: num, irregular_decrease: num, audience_and_revenue: num }).optional(),
     notices: z.object({
       total: num, unread: num,
-      items: z.array(z.object({ id: z.string().max(80), type: txt(80), template_id: txt(80), text: txt(1000), link_text: txt(200), created_at: opTime })).max(30).optional(),
+      items: z.array(z.object({ id: idText, type: z.union([txt(80), z.number().int().transform(String)]), template_id: z.union([txt(80), z.number().int().transform(String)]), text: txt(1000), link_text: txt(200), created_at: opTime })).max(30).optional(),
     }).optional(),
     announces: z.object({
       count: num,
-      items: z.array(z.object({ id: z.string().max(80), category: txt(80), text: txt(1000), created_at: opTime })).max(10).optional(),
+      items: z.array(z.object({ id: idText, category: z.union([txt(80), z.number().int().transform(String)]), text: txt(1000), created_at: opTime })).max(10).optional(),
     }).optional(),
     incentive: z.object({
       period_start: opTime, period_end: opTime, update_time: opTime, ...IncentiveFields,
@@ -279,8 +291,17 @@ export async function POST(request: NextRequest) {
 
   try {
     // 0081: Extras einzeln pruefen, ungueltige still verwerfen (Raeume bleiben gueltig)
+    // Hotfix 7.0.1: verworfene Extras mit Pfad und Fehlerart (ohne Inhalte) in der Antwort melden,
+    // damit der Haupt-PC sieht, woran es scheitert
+    const extraRejected: { market: unknown; issues: { path: string; code: string }[] }[] = [];
     const extras = parsed.data.backstage_extra.flatMap((x) => {
       const r = ExtraSchema.safeParse(x);
+      if (!r.success) {
+        extraRejected.push({
+          market: (x as { market?: unknown } | null)?.market ?? null,
+          issues: r.error.issues.slice(0, 10).map((i) => ({ path: i.path.join("."), code: i.code })),
+        });
+      }
       return r.success ? [r.data] : [];
     });
     // day_value.metrics: ungueltige Kennzahlen weglassen, Diamanten bleiben gueltig
@@ -294,7 +315,7 @@ export async function POST(request: NextRequest) {
       return r.success ? [r.data] : [];
     });
     const result = await syncLiveRooms({ ...parsed.data, day_value: dayValues, backstage_extra: extras, leads: leadParts });
-    return NextResponse.json(result, { headers: { "Cache-Control": "no-store" } });
+    return NextResponse.json(extraRejected.length ? { ...result, extra_rejected: extraRejected } : result, { headers: { "Cache-Control": "no-store" } });
   } catch (e) {
     if (e instanceof LiveMigrationMissing) {
       return NextResponse.json({ error: "not_connected: migration 0068 missing" }, { status: 503 });
