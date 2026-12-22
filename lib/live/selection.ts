@@ -313,7 +313,8 @@ export const CHECK_HOUR_CAP = 120;
 export function istNeu(r: unknown): boolean {
   const o = (r ?? {}) as { labels?: unknown; row?: { labels?: unknown } };
   const l = Array.isArray(o.labels) ? o.labels : Array.isArray(o.row?.labels) ? o.row?.labels : null;
-  return Array.isArray(l) && l.includes("neu");
+  // Update 7: auch Backstage-Vorschlaege (Label "backstage") ohne Masterliste werden geprueft
+  return Array.isArray(l) && (l.includes("neu") || l.includes("backstage"));
 }
 
 export interface CheckCandidate {

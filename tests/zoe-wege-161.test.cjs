@@ -76,10 +76,18 @@ for(const file of ['zoe.js','scout-1.1.js']){
  test(file+' Direktlink ohne Vorschau und ohne Videoanfrage',async()=>{
   const {app,click,nodes,profile,resolve}=mount(file)
   await resolve()
-  assert.match(nodes['#results'].innerHTML,/https:\/\/www.tiktok.com\/@probe_de\/live"/)
+  if(file==='zoe.js'){
+   // Update 7 (Nesip 22.12.): Liste = eine Zeile je Creator, der Link steht erst im Detail
+   assert.match(nodes['#results'].innerHTML,/class="scout-row"[^>]*data-a="profile"/)
+   assert.doesNotMatch(nodes['#results'].innerHTML,/tiktok\.com|<video|iframe/)
+  }else assert.match(nodes['#results'].innerHTML,/https:\/\/www.tiktok.com\/@probe_de\/live"/)
   click('profile',profile.id)
   assert.doesNotMatch(nodes.dialog.innerHTML,/room-test|iframe/)
   assert.match(nodes.dialog.innerHTML,/noopener noreferrer/)
+  if(file==='zoe.js'){
+   assert.match(nodes.dialog.innerHTML,/LIVE öffnen · extern/)
+   assert.match(nodes.dialog.innerHTML,/<h3>Prüfung<\/h3>/)
+  }
   app.destroy()
  })
  test(file+' Scout: kein Einbettungsversuch, nur Direktlink',async()=>{
@@ -93,13 +101,17 @@ for(const file of ['zoe.js','scout-1.1.js']){
   assert.doesNotMatch(nodes.dialog.innerHTML,/iframe|www.tiktok.com\/@probe_de\/live" title/)
   app.destroy()
  })
- test(file+' Scout-Liste 22.12.: Prüfung fehlt sichtbar, aber ohne Zusage',{skip:file!=='zoe.js'&&'nur ZOE-UI (Scout 1.1 hat eine eigene Oberflaeche)'},async()=>{
-  // Vorgabe Nesip 22.12.: Karte zeigt den Pruefstatus; ohne Pruefung keine Zusage (Gruen), kein Video
-  const {app,resolve,nodes,profile}=mount(file,true)
-  await resolve({...profile,eligible:'pending'})
-  assert.match(nodes['#results'].innerHTML,/<span class="pruef offen">Prüfung fehlt<\/span>/)
-  assert.doesNotMatch(nodes['#results'].innerHTML,/data-a="mine"|room-test|<video|iframe/)
-  app.destroy()
+ test(file+' Scout-Liste Update 7: nur geprüft frei als Karte, Prüfung fehlt nur als Zahl',{skip:file!=='zoe.js'&&'nur ZOE-UI (Scout 1.1 hat eine eigene Oberflaeche)'},async()=>{
+  // Korrektur Nesip 22.12.: keine Karte ohne Pruefung; Quelle klein auf der Karte; kein Video
+  const offen=mount(file,true)
+  await offen.resolve({...offen.profile,eligible:'pending'})
+  assert.doesNotMatch(offen.nodes['#results'].innerHTML,/class="scout-card"|data-a="mine"|<video|iframe/)
+  offen.app.destroy()
+  const frei=mount(file,true)
+  await frei.resolve({...frei.profile,quelle:'neu'})
+  assert.match(frei.nodes['#results'].innerHTML,/<span class="chip q-neu">neu<\/span>/)
+  assert.doesNotMatch(frei.nodes['#results'].innerHTML,/<video|iframe|Prüfung fehlt/)
+  frei.app.destroy()
  })
  test(file+' keine unsicheren Handles oder veralteten Links',async()=>{
   for(const [delta,flags] of [[{handle:'bad?x=3'}],[{hidden:true}],[{}, {feedOK:false}],[{market:'FR'}]]){

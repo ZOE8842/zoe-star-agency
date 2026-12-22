@@ -41,5 +41,6 @@ test('Server: Auftraege auch fuer neu, Karte zeigt "neu"', () => {
   assert.match(sync, /\(s\.row\.in_master === true \|\| istNeu\(s\)\)/)
   assert.match(sync, /neu: s\.row\.in_master !== true,/)
   const ui = readFileSync(new URL('../vendor/zoe-ui/src/ui.js', import.meta.url), 'utf8')
-  assert.match(ui, /\$\{p\.neu\?' · <b class="neu">neu<\/b>':''\}/)
+  // Update 7: Quelle klein in der Zeile (Master / neu / Backstage)
+  assert.match(ui, /function quelleText\(p\)\{return p\.quelle==='backstage'\?'Backstage':p\.quelle==='neu'\?'neu':'Master'\}/)
 })

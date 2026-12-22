@@ -18,12 +18,10 @@ test('81 eigene Lives, alle abrufbar, sortiert, DE und FR getrennt',()=>{
  const result=queryProfiles([...rows,p,{...p,own:true,live:false},{...p,own:true,market:'FR'}],{...req,view:'today'})
  assert.equal(result.total,81);assert.deepEqual(result.items.map(x=>x.diamonds),rows.map(x=>x.diamonds).reverse())
 })
-test('Scouting zeigt aktive LIVE-Profile mit Pruefstatus (Update 5), frei nur geprueft',()=>{
+test('Scouting zeigt nur geprueft freie LIVE-Profile (Update 7, Korrektur Nesip 22.12.)',()=>{
  assert.ok(inView(p,'live'))
- // Update 5 (Vorgabe Nesip 22.12.): nicht frei und Pruefung fehlt erscheinen mit Status, zaehlen aber nicht als frei
- for(const diff of [{eligible:'bound'},{eligible:'unknown'}]){assert.ok(inView({...p,...diff},'live'));assert.ok(!istFreiLive({...p,...diff}))}
  assert.ok(istFreiLive(p))
- for(const diff of [{status:'mine'},{status:'taken'},{status:'off'},{hidden:true},{live:false},{live:null},{own:true},{id:''},{handle:'x'}])assert.ok(!inView({...p,...diff},'live'))
+ for(const diff of [{eligible:'bound'},{eligible:'unknown'},{status:'mine'},{status:'taken'},{status:'off'},{hidden:true},{live:false},{live:null},{own:true},{id:''},{handle:'x'}])assert.ok(!inView({...p,...diff},'live'))
 })
 test('Masterliste mit 50.000 simulierten Datensätzen paginiert bis zum letzten',()=>{
  const all=Array.from({length:50000},(_,i)=>({...p,id:'a'+i,diamonds:i}))
