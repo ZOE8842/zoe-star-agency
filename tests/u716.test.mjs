@@ -49,10 +49,11 @@ test('openChecks: Ergebnis fuer Raum A erledigt keinen Auftrag fuer Raum B (12 F
   }
 })
 
-test('Alarm-Pfad: nur Erstauftrag, im Stundenbudget, atomar; ueberschreibt nie einen Auftrag', () => {
-  assert.match(sync, /if \(reqAt === null\) \{\s*if \(!\(await alarmBudgetLeft\(sb, s\.market, now\)\)\) continue;/)
-  assert.doesNotMatch(sync, /now - reqAt > CHECK_TTL_MS/)
-  assert.match(sync, /\.eq\("room_id", s\.room\)\s*\.is\("check_requested_at", null\)/)
+test('Alarm-Pfad: schreibt keine eigenen Pruefauftraege (ein Weg mit einem Budget)', () => {
+  const alerts = sync.slice(sync.indexOf('async function computeAlerts('), sync.indexOf('// FR (Update 3'))
+  assert.doesNotMatch(alerts, /check_requested_at/)
+  assert.doesNotMatch(alerts, /\.update\(/)
+  assert.doesNotMatch(sync, /alarmBudgetLeft/)
 })
 
 test('C1: keine Masterliste in Menue, Seitenleiste, Tabs; Einstieg und Server leiten auf LIVE-Scouting', () => {

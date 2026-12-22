@@ -363,6 +363,14 @@ export function scoutGap(
   hits: number | null, coverage: ZoeCoverage | undefined, unchecked: number,
 ): string | null {
   if (hits != null && hits > 0) return null;
+  // Hotfix 7.1.6 (P1-2): bei vorhandenen frischen Ergebnissen genau formulieren, mit letzter Pruefung
+  if (unchecked > 0 && coverage && (coverage.checkedFresh > 0 || coverage.checked2h > 0)) {
+    const at = coverage.lastCheckAt;
+    const hm = at != null && Number.isFinite(at)
+      ? new Intl.DateTimeFormat("de-DE", { timeZone: "Europe/Berlin", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(new Date(at))
+      : null;
+    return "Noch kein freies LIVE bestätigt. Weitere Prüfungen offen" + (hm ? ` · letzte Prüfung ${hm}` : "");
+  }
   if (unchecked > 0) return "Aktuelle Freigabeprüfung fehlt";
   if (!coverage || coverage.masterTotal == null) return "Abdeckung unbekannt";
   if (coverage.masterTotal === 0) return "Kein aktiver Masterbestand gemeldet";

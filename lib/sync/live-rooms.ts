@@ -121,16 +121,6 @@ async function teamHandles(sb: SupabaseClient, handles: string[], now: number): 
   return team;
 }
 
-/** Hotfix 7.1.6: freies Stundenbudget fuer eine Alarm-Pruefanforderung (gleicher Zaehler wie Auto-Auftraege). */
-async function alarmBudgetLeft(sb: SupabaseClient, market: string, now: number): Promise<boolean> {
-  const { count, error } = await sb
-    .from("live_rooms")
-    .select("room_id", { count: "exact", head: true })
-    .eq("market", market)
-    .gte("check_requested_at", new Date(now - 3600_000).toISOString());
-  return !error && typeof count === "number" && count < CHECK_HOUR_CAP;
-}
-
 async function computeAlerts(sb: SupabaseClient, now: number): Promise<{ armed: boolean; created: number; requested: number }> {
   const data = await loadLiveData(sb, now);
   if (!data.connected || data.armedAt === null) return { armed: data.armedAt !== null, created: 0, requested: 0 };
@@ -139,7 +129,7 @@ async function computeAlerts(sb: SupabaseClient, now: number): Promise<{ armed: 
   const watch = new Set(events.map((e) => e.sender));
   const byRoom = buildEventsByRoom(events);
   let created = 0;
-  let requested = 0;
+  const requested = 0; // Hotfix 7.1.6: Alarm-Pfad fordert keine Pruefungen mehr an
   for (const m of MARKETS) {
     const res = select(selectInput(data, m, now));
     // nur Raeume mit sec_uid: ohne stabile Identitaet keine Pruefung, kein Alarm
@@ -162,23 +152,11 @@ async function computeAlerts(sb: SupabaseClient, now: number): Promise<{ armed: 
           p_event_id: sig.triggerEventId,
         });
         if (!error && ok === true) created++;
-      } else if (sig.needsCheck) {
-        const reqAt = s.row.check_requested_at ? Date.parse(s.row.check_requested_at) : null;
-        // Hotfix 7.1.6 (Codex-P1): Alarm-Anforderung nur als ERSTauftrag (leerer Zeitstempel), im
-        // Stundenbudget und atomar. Erneuerungen laufen nur ueber den Planer (anforderbar, Budget);
-        // der Alarm ueberschreibt nie einen Auftrag (sonst fiele ein Versuch aus dem Zaehler).
-        if (reqAt === null) {
-          if (!(await alarmBudgetLeft(sb, s.market, now))) continue;
-          const { data: upd, error } = await sb
-            .from("live_rooms")
-            .update({ check_requested_at: new Date(now).toISOString() })
-            .eq("market", s.market)
-            .eq("room_id", s.room)
-            .is("check_requested_at", null)
-            .select("room_id");
-          if (!error && Array.isArray(upd) && upd.length === 1) requested++;
-        }
       }
+      // Hotfix 7.1.6 (Codex-P1/P2): Der Alarm-Pfad schreibt KEINE eigenen Pruefauftraege mehr.
+      // Ein Raum, der fuer einen Alarm eine Pruefung braucht, ist ein frisch LIVE gesichteter Kandidat
+      // und wird im selben Sync von autoRequestChecks angefordert - mit demselben Stunden- und
+      // 10-Min.-Budget, verdeckten Versuchen, FR-Abstand und atomarem Update. So gibt es nur EINEN Weg.
     }
   }
   return { armed: true, created, requested };

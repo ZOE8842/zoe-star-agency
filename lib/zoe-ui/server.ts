@@ -396,7 +396,8 @@ function feedText(full: BoardView | null, market: ZoeMarket, now: number): { tex
     at ? `letzter Abgleich ${formatLocal(new Date(at).toISOString(), TZ)} (${formatAge(Math.max(0, Math.floor((now - at) / 60_000)))})` : "noch kein erfolgreicher Abgleich",
     board.roomsSeen !== null ? `${board.roomsSeen} Räume gesichtet` : null,
     board.note,
-    `${board.pending} mit offener Prüfung, ${board.unclear} unklar (nicht als frei oder offline gezählt)`,
+    // Hotfix 7.1.6 (P1-1): Bezug nennen; "offen" belegt keine Abholung durch den Pruefdienst
+    `${board.pending} in der Auswahl ohne frische Prüfung (alle Nutzer, Abholung nicht belegt), ${board.unclear} unklar (nicht als frei oder offline gezählt)`,
     "Fenster: Räume der letzten 6 Stunden",
   ].filter(Boolean);
   return { text: parts.join(" · ") + ".", asOf };
