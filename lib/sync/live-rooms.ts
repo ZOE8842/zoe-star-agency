@@ -243,6 +243,9 @@ async function autoRequestChecksMarket(
       id: s.id, market: s.market, room: s.room, handle: s.row.handle, at: s.at,
       neu: s.row.in_master !== true,
       requestedAt: s.row.check_requested_at ? Date.parse(s.row.check_requested_at) : null,
+      requestedRaw: s.row.check_requested_at ?? null,
+      // Hotfix 7.1.6: juengstes Ergebnis fuer diesen Creator in diesem Raum (beliebiges Ergebnis)
+      checkedAt: letztesErgebnis(data, market, s.id, s.room),
     }));
   const hourAgo = new Date(now - 3600_000).toISOString();
   const { count, error: countError } = await sb
@@ -252,18 +255,32 @@ async function autoRequestChecksMarket(
     .gte("check_requested_at", hourAgo);
   if (countError || typeof count !== "number") return 0; // ohne sicheren Zaehler keine neuen Auftraege
   let requested = 0;
-  for (const c of planCheckRequests(pending, count, { market, block: blockLeft })) {
-    const { data: upd, error } = await sb
+  for (const c of planCheckRequests(pending, count, { market, block: blockLeft, now })) {
+    // Hotfix 7.1.6: atomar gegen den gelesenen Zeitstempel (leer bzw. exakt der alte Wert);
+    // hat ein anderer Lauf ihn inzwischen gesetzt, trifft das Update keine Zeile
+    const base = sb
       .from("live_rooms")
       .update({ check_requested_at: new Date(now).toISOString() })
       .eq("market", market)
       .eq("room_id", c.room)
-      .eq("creator_id", c.id)
-      .is("check_requested_at", null)
+      .eq("creator_id", c.id);
+    if (c.requestedAt !== null && !c.requestedRaw) continue;
+    const { data: upd, error } = await (c.requestedRaw ? base.eq("check_requested_at", c.requestedRaw) : base.is("check_requested_at", null))
       .select("room_id");
     if (!error && Array.isArray(upd) && upd.length === 1) requested++;
   }
   return requested;
+}
+
+// Hotfix 7.1.6: juengstes Ergebnis (eligible/not_eligible/unklar) fuer Creator+Raum aus den geladenen
+// Pruefungen (2 h); Ergebnisse ohne Raum zaehlen vorsichtshalber fuer jeden Raum (wie openChecks).
+function letztesErgebnis(data: Awaited<ReturnType<typeof loadLiveData>>, market: string, id: string, room: string): number | null {
+  let t: number | null = null;
+  for (const c of data.checks) {
+    if (c.market !== market || c.id !== id || (c.room && c.room !== room)) continue;
+    if (Number.isFinite(c.at) && (t === null || c.at > t)) t = c.at;
+  }
+  return t;
 }
 
 type OpenCheck = { market: string; room_id: string; handle: string; creator_id: string | null; check_requested_at: string };
