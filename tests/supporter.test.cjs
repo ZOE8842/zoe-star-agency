@@ -205,7 +205,8 @@ test("Profilblock: Zuordnung sichtbar, Gast nicht dem Host zugerechnet, Daten fe
   assert.match(html, /Rose · 5× ·/);
   assert.match(html, /5 Diamanten Katalogwert/);
   assert.match(html, /kein belastbares Feld/);
-  assert.match(html, /1 an Gäste ohne ID/);
+  assert.match(html, /1 Geschenk markierter Supporter im Raum nicht zugeordnet \(an Gäste\)/);
+  assert.match(html, /Markiert s1 hat im Raum von @test_host_a geschenkt/); // Weg A
   assert.match(html, /Nicht @test_host_a zugerechnet/);
   assert.match(html, /Anwesenheit \(kein Geschenk\)/);
   assert.match(html, /Wird nie aus Geschenken abgeleitet/);
@@ -359,4 +360,31 @@ test("Korrektur Nesip: eigene Creator bekommen denselben Supporter-Block wie all
   const att = S.attributeEvents([ev("own1")], rooms, now);
   const voll = UI.supportBlock({ handle: "test_host_a", own: true, supporter: S.supportFor(HOST_A, "DE", att, ["7001"], now) }, "ok");
   assert.match(voll, /Markiert s1 → @test_host_a/);
+});
+
+// ── Weg A (Entscheidung Nesip 22.12.2026): Empfaenger nicht belegt ─────────
+test("Weg A: unbekannter Empfaenger wird als 'im Raum geschenkt' gezeigt, nie dem Host zugeordnet", () => {
+  const att = S.attributeEvents([
+    ev("wa1", { recipient_role: "unknown", supporter_ref: "wl:3", event_id: "g:7001:wa1:wl_3" }),
+    ev("wa2", { recipient_role: "host", room_id: "7003", event_id: "g:7003:wa2:wl_3", supporter_ref: "wl:3", occurred_at: iso(4) }), // Raum ohne ID
+    ev("wa3", { recipient_role: "guest", event_id: "g:7001:wa3:wl_3", supporter_ref: "wl:3" }), // Gast: nur Zahl
+    ev("wa1", { recipient_role: "unknown", supporter_ref: "wl:3", event_id: "g:7001:wa1:wl_3" }), // Doppel
+  ], rooms, now);
+  assert.equal(att.gifts.length, 0); // keine Zuordnung
+  assert.deepEqual(att.roomGifts.map((g) => [g.room, g.roomHandle, g.roomCreatorId]).sort(),
+    [["7001", "test_host_a", HOST_A], ["7003", "test_offen", null]]);
+  const s = S.supportFor(HOST_A, "DE", att, ["7001"], now);
+  assert.equal(s.giftTotal, 0);
+  assert.equal(s.inRoomTotal, 1);
+  assert.equal(S.tileHint(s), null); // kein Stern an der Kachel
+  const html = UI.supportBlock({ handle: "test_host_a", supporter: s }, "ok");
+  assert.match(html, /Watchlist #3 hat im Raum von @test_host_a geschenkt/);
+  assert.match(html, /Empfänger nicht belegt/);
+  assert.match(html, /1 Geschenk markierter Supporter im Raum nicht zugeordnet \(an Gäste\)/);
+  assert.doesNotMatch(html, /Watchlist #3 → @test_host_a/);
+  const m = S.markingsFor(att, "DE")[0];
+  assert.deepEqual([m.gifts, m.roomGifts, m.recipients.length, m.inRooms.map((r) => r.handle).sort()],
+    [0, 2, 0, ["@test_host_a", "@test_offen"]]);
+  const sheet = UI.supportSheet({ markings: S.markingsFor(att, "DE"), supportState: "ok" }, "all");
+  assert.match(sheet, /Im Raum geschenkt, Empfänger nicht belegt \(2\)/);
 });

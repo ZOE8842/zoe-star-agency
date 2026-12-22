@@ -98,11 +98,31 @@ export type SkipReason =
   | "future"
   | "room_unknown";
 
+// Weg A (Entscheidung Nesip 22.12.2026): Geschenk eines markierten Supporters in einem Raum,
+// Empfaenger aber nicht belegt (recipient_role "unknown" oder Host ohne stabile ID).
+// Nie einem Creator zugeordnet; Anzeige "hat im Raum von @Y geschenkt, Empfaenger nicht belegt".
+export interface SupportRoomGift {
+  eventId: string;
+  market: SupportMarket;
+  room: string;
+  at: number;
+  supporterRef: string;
+  supporter: string;
+  roomHandle: string; // Host des Raums, nur Ort
+  roomCreatorId: string | null; // stabile ID des Raums, falls vorhanden (nur fuer die Zuordnung zum Profil des Raums)
+  roomKnown: "master" | "team" | null;
+  giftName: string | null;
+  count: number;
+  realtime: boolean;
+  source: string;
+}
+
 export interface Attribution {
   gifts: SupportGift[];
   visits: SupportVisit[];
   // pro Raum: Geschenke, die bewusst NICHT zugeordnet wurden (Gast/unbekannt)
   unassignedByRoom: Map<string, { guest: number; unknown: number; hostWithoutId: number }>;
+  roomGifts: SupportRoomGift[]; // Weg A: Empfaenger nicht belegt, neueste zuerst
   skipped: Record<SkipReason, number>;
 }
 
@@ -157,6 +177,7 @@ export function attributeEvents(rows: SupportEventRow[], rooms: SupportRoom[], n
   const gifts: SupportGift[] = [];
   const visits: SupportVisit[] = [];
   const unassignedByRoom: Attribution["unassignedByRoom"] = new Map();
+  const roomGifts: SupportRoomGift[] = [];
   const seen = new Set<string>();
 
   // Abgeschlossene Serien zuerst, damit bei doppelter Ereignis-ID die finale Meldung gewinnt
@@ -263,6 +284,26 @@ export function attributeEvents(rows: SupportEventRow[], rooms: SupportRoom[], n
         skipped.unknown++;
       }
       unassignedByRoom.set(k, u);
+      // Weg A: unbekannter Empfaenger bzw. Host ohne stabile ID -> im Raum geschenkt, nicht zugeordnet.
+      // Ein erkennbarer Gast bleibt nur Zahl.
+      if (role !== "guest") {
+        const rt = e.realtime === true;
+        roomGifts.push({
+          eventId: e.event_id,
+          market,
+          room: e.room_id,
+          at,
+          supporterRef: e.supporter_ref,
+          supporter: supporterLabel(e.supporter_ref),
+          roomHandle: room.handle,
+          roomCreatorId: isStableCreatorId(room.creatorId) ? room.creatorId : null,
+          roomKnown: room.known ?? null,
+          giftName: typeof e.gift_name === "string" && e.gift_name.trim() ? e.gift_name.trim().slice(0, 64) : null,
+          count: e.gift_count,
+          realtime: rt,
+          source: rt ? SUPPORT_SOURCE_LIVE : SUPPORT_SOURCE_LATE,
+        });
+      }
       continue;
     }
     const realtime = e.realtime === true;
@@ -287,7 +328,8 @@ export function attributeEvents(rows: SupportEventRow[], rooms: SupportRoom[], n
   }
   gifts.sort((a, b) => b.at - a.at || (a.eventId < b.eventId ? -1 : 1));
   visits.sort((a, b) => b.at - a.at || (a.eventId < b.eventId ? -1 : 1));
-  return { gifts, visits, unassignedByRoom, skipped };
+  roomGifts.sort((a, b) => b.at - a.at || (a.eventId < b.eventId ? -1 : 1));
+  return { gifts, visits, unassignedByRoom, roomGifts, skipped };
 }
 
 // R2 §3 (Agent 04): Zustand der Glocke mit belegtem Grund.
@@ -346,8 +388,22 @@ export interface ZoeSupport {
   visits: ZoeSupportVisit[]; // Anwesenheit, getrennt, hoechstens 10
   visitTotal: number;
   unassigned: { guest: number; unknown: number; hostWithoutId: number }; // im Raum dieses Creators
+  // Weg A: im Raum dieses Creators geschenkt, Empfaenger nicht belegt (hoechstens 20, neueste zuerst)
+  inRoom: ZoeSupportRoomGift[];
+  inRoomTotal: number;
   agency: null; // nie aus Geschenken abgeleitet; ohne bestaetigte Quelle null
   checkedAt: string; // Zeitpunkt der Auswertung
+}
+
+export interface ZoeSupportRoomGift {
+  eventId: string;
+  at: string;
+  supporter: string;
+  room: string;
+  roomHandle: string; // "@handle" des Raum-Hosts, nur Ort
+  gift: string | null;
+  count: number;
+  source: string;
 }
 
 export const MAX_GIFTS = 20;
@@ -365,6 +421,8 @@ export function supportFor(
   const roomSet = new Set(creatorRooms);
   const visits = att.visits.filter((v) => v.market === market && roomSet.has(v.room) && v.hostId === creatorId);
   const unassigned = { guest: 0, unknown: 0, hostWithoutId: 0 };
+  // Weg A: nur Raeume dieses Creators, Empfaenger nicht belegt (kein Zuordnungsanspruch)
+  const inRoom = (att.roomGifts ?? []).filter((g) => g.market === market && roomSet.has(g.room));
   for (const r of roomSet) {
     const u = att.unassignedByRoom.get(roomKey(market, r));
     if (!u) continue;
@@ -391,6 +449,17 @@ export function supportFor(
     visits: visits.slice(0, MAX_VISITS).map((v) => ({ at: new Date(v.at).toISOString(), supporter: v.supporter })),
     visitTotal: visits.length,
     unassigned,
+    inRoom: inRoom.slice(0, MAX_GIFTS).map((g) => ({
+      eventId: g.eventId,
+      at: new Date(g.at).toISOString(),
+      supporter: g.supporter,
+      room: g.room,
+      roomHandle: "@" + g.roomHandle,
+      gift: g.giftName,
+      count: g.count,
+      source: g.source,
+    })),
+    inRoomTotal: inRoom.length,
     agency: null,
     checkedAt: new Date(now).toISOString(),
   };
@@ -405,6 +474,8 @@ export function missingSupport(now: number): ZoeSupport {
     visits: [],
     visitTotal: 0,
     unassigned: { guest: 0, unknown: 0, hostWithoutId: 0 },
+    inRoom: [],
+    inRoomTotal: 0,
     agency: null,
     checkedAt: new Date(now).toISOString(),
   };
@@ -434,15 +505,18 @@ export interface ZoeMarking {
   lastAt: string | null;
   // Abgleich 1.7: Empfaengerhistorie (Supporter -> Empfaenger), neueste zuerst, hoechstens 20
   recipients: ZoeMarkingRecipient[];
+  // Weg A: Raeume, in denen der Supporter geschenkt hat, Empfaenger nicht belegt (kein Empfaenger!)
+  inRooms: ZoeMarkingRecipient[];
+  roomGifts: number;
 }
 
 export function markingsFor(att: Attribution, market: SupportMarket): ZoeMarking[] {
   type Rec = { handle: string; known: "master" | "team" | null; gifts: number; last: number };
-  const by = new Map<string, { label: string; hosts: Set<string>; gifts: number; visits: number; last: number; rec: Map<string, Rec> }>();
+  const by = new Map<string, { label: string; hosts: Set<string>; gifts: number; visits: number; last: number; rec: Map<string, Rec>; inr: Map<string, Rec>; rg: number }>();
   const get = (ref: string, label: string) => {
     let m = by.get(ref);
     if (!m) {
-      m = { label, hosts: new Set(), gifts: 0, visits: 0, last: -Infinity, rec: new Map() };
+      m = { label, hosts: new Set(), gifts: 0, visits: 0, last: -Infinity, rec: new Map(), inr: new Map(), rg: 0 };
       by.set(ref, m);
     }
     return m;
@@ -458,6 +532,17 @@ export function markingsFor(att: Attribution, market: SupportMarket): ZoeMarking
     r.last = Math.max(r.last, g.at);
     m.rec.set(g.recipientId, r);
   }
+  for (const g of att.roomGifts ?? []) {
+    if (g.market !== market) continue;
+    const m = get(g.supporterRef, g.supporter);
+    m.rg++;
+    m.last = Math.max(m.last, g.at);
+    const key = g.roomCreatorId ?? "raum:" + g.room;
+    const r = m.inr.get(key) ?? { handle: "@" + g.roomHandle, known: g.roomKnown, gifts: 0, last: -Infinity };
+    r.gifts++;
+    r.last = Math.max(r.last, g.at);
+    m.inr.set(key, r);
+  }
   for (const v of att.visits) {
     if (v.market !== market) continue;
     const m = get(v.supporterRef, v.supporter);
@@ -472,6 +557,11 @@ export function markingsFor(att: Attribution, market: SupportMarket): ZoeMarking
       gifts: m.gifts,
       visits: m.visits,
       lastAt: Number.isFinite(m.last) ? new Date(m.last).toISOString() : null,
+      roomGifts: m.rg,
+      inRooms: [...m.inr.values()]
+        .sort((a, b) => b.last - a.last || (a.handle < b.handle ? -1 : 1))
+        .slice(0, 20)
+        .map((r) => ({ handle: r.handle, known: r.known, gifts: r.gifts, lastAt: new Date(r.last).toISOString() })),
       recipients: [...m.rec.values()]
         .sort((a, b) => b.last - a.last || (a.handle < b.handle ? -1 : 1))
         .slice(0, 20)
@@ -489,13 +579,14 @@ export function roomAttribution(att: Attribution, market: SupportMarket) {
   function bucket(room: string) {
     let entry = rooms.get(room);
     if (!entry) {
-      entry = { ...att, gifts: [], visits: [] };
+      entry = { ...att, gifts: [], visits: [], roomGifts: [] };
       rooms.set(room, entry);
     }
     return entry;
   }
   for (const gift of att.gifts) if (gift.market === market) bucket(gift.room).gifts.push(gift);
   for (const visit of att.visits) if (visit.market === market) bucket(visit.room).visits.push(visit);
+  for (const rg of att.roomGifts ?? []) if (rg.market === market) bucket(rg.room).roomGifts.push(rg);
   return (room: string): Attribution | null =>
     rooms.get(room) ?? (att.unassignedByRoom.has(roomKey(market, room)) ? bucket(room) : null);
 }
