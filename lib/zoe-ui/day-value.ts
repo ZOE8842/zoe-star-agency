@@ -19,6 +19,11 @@ export interface DayValueRow {
 }
 
 const WEEK_MS = 7 * 86_400_000;
+// Codex-P1: ein Tageswert gilt nur, solange sein Backstage-Tag laeuft (hoechstens 24 Std. ab
+// Tagesbeginn; am Tag der Zeitumstellung lieber eine Stunde zu frueh "fehlt" als ein Vortageswert)
+export const DAY_MS = 86_400_000;
+// Codex-P2: Vorwochenvergleich nur mit einem Wert hoechstens 30 Min. vor der gleichen Uhrzeit
+export const WEEK_MATCH_MS = 30 * 60_000;
 const HM = new Intl.DateTimeFormat("de-DE", { timeZone: "Europe/Berlin", hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
 const hm = (iso: string) => HM.format(new Date(iso));
 const n = (v: number | string) => (typeof v === "number" ? v : Number(v));
@@ -29,7 +34,9 @@ export function latestDayValue(rows: DayValueRow[], market: string, now: number)
   for (const r of rows) {
     const t = Date.parse(r.source_at);
     const v = n(r.diamonds);
+    const ds = Date.parse(r.day_start);
     if (r.market !== market || !Number.isFinite(t) || t > now + 2 * 60_000 || !Number.isSafeInteger(v) || v < 0) continue;
+    if (!Number.isFinite(ds) || ds > now || now - ds >= DAY_MS) continue; // nicht der laufende Backstage-Tag
     if (!best || t > Date.parse(best.source_at)) best = r;
   }
   return best;
@@ -43,7 +50,7 @@ export function weekCompare(rows: DayValueRow[], cur: DayValueRow): { prev: numb
   for (const r of rows) {
     if (r.market !== cur.market || Date.parse(r.day_start) !== dayPrev) continue;
     const t = Date.parse(r.source_at);
-    if (!Number.isFinite(t) || t > cutoff) continue;
+    if (!Number.isFinite(t) || t > cutoff || cutoff - t > WEEK_MATCH_MS) continue;
     if (!best || t > Date.parse(best.source_at)) best = r;
   }
   return best ? { prev: n(best.diamonds), at: best.source_at } : null;

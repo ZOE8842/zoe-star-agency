@@ -17,7 +17,8 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { usePathname, useRouter } from "next/navigation";
 
-const AUTO_GAP_MS = 2 * 60_000; // Oeffnen/Rueckkehr: hoechstens einmal je 2 Min.
+const AUTO_GAP_MS = 2 * 60_000; // sichtbar: alle 2 Min. ein Auftrag
+const SHOW_GAP_MS = 30_000; // Oeffnen/Rueckkehr: sofort, aber nicht oefter als alle 30 s
 const WAIT_MS = 2 * 60_000; // ohne Quittung nach 2 Min. "fehlgeschlagen"
 const POLL_MS = 5_000;
 const LAST_KEY = "zoe.refresh.auto.v1";
@@ -56,6 +57,11 @@ export function RefreshButton() {
   const router = useRouter();
   const path = usePathname() ?? "";
   const [view, setView] = useState<View>({ kind: "idle" });
+  // laeuft gerade eine Runde? (fuer die Drossel beim Tab-Wechsel)
+  const busyRef = useRef(false);
+  useEffect(() => {
+    busyRef.current = view.kind === "busy";
+  }, [view]);
   // One controller for the Shadow DOM and the ordinary admin pages.
   const [dock, setDock] = useState<HTMLElement | null>(null);
   useEffect(() => {
@@ -167,8 +173,15 @@ export function RefreshButton() {
   // verhindert der Server (ein offener je Markt), die Drossel am Haupt-PC bleibt (2 Min.).
   useEffect(() => {
     const visible = () => document.visibilityState === "visible";
+    // Codex-P2: haeufige Tab-Wechsel nicht als Anfrageflut - laeuft schon eine Runde oder liegt
+    // der letzte Start unter 30 s zurueck, nichts neu anstossen
     const onShow = () => {
-      if (visible()) void start();
+      if (!visible() || busyRef.current) return;
+      let last = 0;
+      try {
+        last = Number(window.localStorage.getItem(LAST_KEY + "." + currentMarket() + "." + bereich) ?? 0) || 0;
+      } catch {}
+      if (Date.now() - last >= SHOW_GAP_MS) void start();
     };
     const tick = () => {
       if (!visible()) return;

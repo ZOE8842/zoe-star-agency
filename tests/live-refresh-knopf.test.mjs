@@ -77,7 +77,9 @@ test('Codex-P2 Runde 2: Bereichswechsel vor Auto-Start, Anzeige je Markt', () =>
 
 test('Update 6: sofort beim Oeffnen/Zurueckkehren, alle 2 Min. nur bei sichtbarer App', () => {
   const b = read('components/zoe-ui/RefreshButton.tsx')
-  assert.match(b, /const onShow = \(\) => \{\s*if \(visible\(\)\) void start\(\);/)
+  // Codex-P2: Oeffnen/Rueckkehr sofort, aber nicht waehrend einer Runde und nicht oefter als alle 30 s
+  assert.match(b, /if \(!visible\(\) \|\| busyRef\.current\) return;/)
+  assert.match(b, /SHOW_GAP_MS = 30_000/)
   assert.match(b, /document\.addEventListener\("visibilitychange", onShow\)/)
   assert.match(b, /if \(!visible\(\)\) return;/)
   assert.match(b, /window\.clearInterval\(timer\)/)

@@ -239,16 +239,28 @@ async function withDayValue(sb: SupabaseClient, info: OwnInfo, snaps: SnapState,
   const board = info.summary.board;
   if (!board) return info;
   try {
-    const { data, error } = await sb
+    // Codex-P2: juengster Wert und Vorwochenfenster getrennt (sonst schneidet ein Limit die Vorwoche ab)
+    const { data: top, error } = await sb
       .from("live_day_values")
       .select("market,source_at,day_start,diamonds")
       .eq("market", market)
-      .gte("source_at", new Date(now - 8 * 86_400_000).toISOString())
+      .lte("source_at", new Date(now + 2 * 60_000).toISOString())
       .order("source_at", { ascending: false })
-      .limit(3000);
-    if (error || !data?.length) return info;
+      .limit(1);
+    if (error || !top?.length) return info;
+    const cur = top[0] as DayValueRow;
+    const cutoff = Date.parse(cur.source_at) - 7 * 86_400_000;
+    const { data: prev } = await sb
+      .from("live_day_values")
+      .select("market,source_at,day_start,diamonds")
+      .eq("market", market)
+      .gte("source_at", new Date(cutoff - 30 * 60_000).toISOString())
+      .lte("source_at", new Date(cutoff).toISOString())
+      .order("source_at", { ascending: false })
+      .limit(20);
+    const rows = [cur, ...((prev ?? []) as DayValueRow[])];
     const dayStart = snaps.kind === "ok" ? snaps.rows[0].logical_today_start : null;
-    const next = applyDayValue(board, data as DayValueRow[], market, dayStart, now);
+    const next = applyDayValue(board, rows, market, dayStart, now);
     if (next === board) return info;
     const today = next.day.metrics.find((m) => m.key === "diamonds")?.value ?? info.summary.today;
     return { ...info, summary: { ...info.summary, today, board: next } };

@@ -49,3 +49,17 @@ test('echte Null nur bei gemessener 0, nie als Ersatz', () => {
   assert.equal(b.day.metrics.find((x) => x.key === 'diamonds').state, 'zero')
   assert.equal(D.latestDayValue([row('x', 5)], 'DE', now), null)
 })
+
+test('Codex-P1: Wert eines abgelaufenen Backstage-Tags wird nie wieder "heute" (auch keine 0)', () => {
+  const late = Date.parse('2026-12-22T23:05:00Z') // > 24 Std. nach day_start 21.12. 23:00 UTC
+  const b0 = board('2026-12-21T23:00:00Z')
+  assert.equal(D.applyDayValue(b0, [row('2026-12-21T23:30:00.000Z', 0)], 'DE', day, late), b0)
+  assert.equal(D.latestDayValue([row('2026-12-21T23:30:00.000Z', 0)], 'DE', late), null)
+})
+
+test('Codex-P2: Vorwochenwert nur bis 30 Min. vor der gleichen Uhrzeit', () => {
+  const rows = [row('2026-12-22T09:41:07.000Z', 123456), row('2026-12-15T00:00:00.000Z', 5, {day_start: dayPrev})]
+  const t = D.applyDayValue(board('2026-12-22T08:59:00Z'), rows, 'DE', day, now).day.metrics.find((x) => x.key === 'dayVsLastWeek')
+  assert.equal(t.value, null)
+  assert.match(t.note, /zu wenig Verlauf/)
+})
