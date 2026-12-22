@@ -320,7 +320,7 @@ function mount(el,api,opts={}){
  function dayBoard(b,h){
  const d=b?b.day:null,M=d?d.metrics:[],dia=pick(M,'diamonds'),wk=pick(M,'dayVsLastWeek');
  const I=h&&h.indicators,items=I&&I.state==='ok'?I.items||[]:[],inc=items.find(i=>i.heroOnly);
- const stand=dia&&typeof dia.note==='string'&&/^Stand \d\d:\d\d/.test(dia.note)?dia.note.slice(0,11):d&&d.measuredAt?'Stand '+bhm(Date.parse(d.measuredAt)):'Stand unbekannt';
+ const stand=d&&d.diamondsAt?'Stand '+bhm(Date.parse(d.diamondsAt)):/* Hotfix U6: eigene Messzeit des Tageswerts */dia&&typeof dia.note==='string'&&/^Stand \d\d:\d\d/.test(dia.note)?dia.note.slice(0,11):d&&d.measuredAt?'Stand '+bhm(Date.parse(d.measuredAt)):'Stand unbekannt';
  const wkTxt=wk?(wk.value==null?'– · '+esc(wk.note||'kein Vergleich'):(wk.value>0?'+':'')+mval(wk)):'– · noch kein Verlauf';
  const hero=`<div class="hero u7-hero"><span>${stone()} Diamanten heute <em class="kind k-ist" title="${esc(d?dayLabel(d,Date.now()):'')}">${esc(stand)}</em>${dia&&dia.state==='rounded'?'<em class="kind k-round">gerundet</em>':''}</span><strong>${mval(dia)}</strong><span class="u7-cmp"><b>Gegen Vorwoche</b> ${wkTxt}</span>${inc&&(inc.same!=null||inc.changePct!=null)?'<span class="u7-cmp">'+esc(vsYesterday(inc))+'</span>':''}</div>`;
  const ind=items.filter(i=>!i.heroOnly);
