@@ -1,7 +1,8 @@
-// Hotfix 7.1.6 (Testfaelle 03+21 fuer 00, Befund P0-1133/R2 Nachtest): Pruefauftraege je Raum
-// erneuerbar, aber nur nach BEANTWORTETEM Auftrag, abgelaufenem Ergebnis, neuer Sichtung und
-// fruehestens nach einer Stunde (jeder Versuch bleibt im Budget). Unbeantwortete Auftraege werden
-// nie automatisch wiederholt (kein Nachweis). Je Fall DE und FR. Ohne Netz und Datenbank.
+// Hotfix 7.1.6 (Testfaelle 03+21 fuer 00, Befund P0-1133/R2 Nachtest, Korrektur Oberchat): Pruefauftraege
+// je Raum erneuerbar, aber nur nach BEANTWORTETEM Auftrag, mit Ergebnis aelter als 10 Min. (Anzeige-
+// Gueltigkeit 25 Min. minus Antwortzeit) und neuer Sichtung; neue Raeume vorrangig; jeder Versuch im
+// Budget (verdeckteVersuche). Unbeantwortete Auftraege werden nie automatisch wiederholt (kein
+// Nachweis). Je Fall DE und FR. Ohne Netz und Datenbank.
 // Aufruf: node --test tests/planer-u716.test.mjs
 import test from 'node:test'
 import assert from 'node:assert/strict'
@@ -11,6 +12,9 @@ import {stripTypeScriptTypes} from 'node:module'
 const load = async (p) => import('data:text/javascript;base64,' +
   Buffer.from(stripTypeScriptTypes(readFileSync(new URL('../' + p, import.meta.url), 'utf8'))).toString('base64'))
 const S = await load('lib/live/selection.ts')
+// live-rooms.ts ohne Importe laden (wie pruefauftraege-u711), nur fuer verdeckteVersuche
+const Ljs = 'const CHECK_TTL_MS = 5 * 60_000;\n' +stripTypeScriptTypes(readFileSync(new URL('../lib/sync/live-rooms.ts', import.meta.url), 'utf8')).replace(/^import[\s\S]*?from\s+"[^"]+";\s*$/gm, '')
+const L = await import('data:text/javascript;base64,' + Buffer.from(Ljs).toString('base64'))
 
 const now = 1_800_000_000_000
 const min = 60_000
@@ -36,17 +40,17 @@ for (const m of ['DE', 'FR']) {
     assert.deepEqual(plan([k(m, 'a', {reqMin: 90, chkMin: 120})], m), [])
   })
 
-  test(`${m}: beantwortet, abgelaufen, neue Sichtung, Auftrag > 1 h alt -> neuer Zyklus`, () => {
-    assert.deepEqual(plan([k(m, 'a', {reqMin: 61, chkMin: 50})], m), ['a'])
-    assert.equal(S.anforderbar(k(m, 'a', {reqMin: 61, chkMin: 50}), now), 'zyklus')
+  test(`${m}: beantwortet, Ergebnis aelter als 10 Min., neue Sichtung -> Erneuerung`, () => {
+    assert.deepEqual(plan([k(m, 'a', {reqMin: 20, chkMin: 11})], m), ['a'])
+    assert.equal(S.anforderbar(k(m, 'a', {reqMin: 20, chkMin: 11}), now), 'zyklus')
+    assert.equal(S.ERNEUERN_AB_MS, S.BOARD_CHECK_TTL_MS - 15 * min)   // an die Anzeige-Gueltigkeit gekoppelt
   })
 
-  test(`${m}: beantwortet, aber Auftrag juenger als 1 h -> kein Zyklus (Budget-Zaehler)`, () => {
-    for (const reqMin of [10, 30, 59, 60]) assert.deepEqual(plan([k(m, 'a', {reqMin, chkMin: 8})], m), [], `req ${reqMin}`)
+  test(`${m}: Ergebnis 10 Min. alt oder juenger -> keine Erneuerung`, () => {
+    for (const chkMin of [0, 4, 9, 10]) assert.deepEqual(plan([k(m, 'a', {reqMin: 20, chkMin})], m), [], `chk ${chkMin}`)
   })
 
-  test(`${m}: Ergebnis noch frisch oder keine Sichtung danach -> kein Zyklus`, () => {
-    assert.deepEqual(plan([k(m, 'a', {reqMin: 90, chkMin: 4})], m), [])
+  test(`${m}: keine Sichtung nach dem Ergebnis -> keine Erneuerung`, () => {
     assert.deepEqual(plan([k(m, 'a', {reqMin: 90, chkMin: 30, seenMin: 31})], m), [])
     assert.deepEqual(plan([k(m, 'a', {reqMin: 90, chkMin: 30, seenMin: 30})], m), [])
   })
@@ -75,10 +79,10 @@ for (const m of ['DE', 'FR']) {
     assert.equal(plan(viele, m, 0, {block: 4}).length, 4)
   })
 
-  test(`${m}: Reihenfolge - Master vor neu, je Gruppe nie angeforderte vor Zyklen`, () => {
+  test(`${m}: Reihenfolge - neue Raeume vor Erneuerungen, je Art Master vor neu`, () => {
     const p = plan([k(m, 'neuZ', {neu: true, reqMin: 90, chkMin: 30}), k(m, 'neuN', {neu: true}),
       k(m, 'mZ', {reqMin: 90, chkMin: 30}), k(m, 'mN')], m)
-    assert.deepEqual(p, ['mN', 'mZ', 'neuN', 'neuZ'])
+    assert.deepEqual(p, ['mN', 'neuN', 'mZ', 'neuZ'])
   })
 
   test(`${m}: je Creator nur ein Auftrag, der neueste Raum zuerst`, () => {
@@ -91,39 +95,46 @@ for (const m of ['DE', 'FR']) {
     assert.deepEqual(plan([k(anderer, 'a'), k(anderer, 'b', {reqMin: 90, chkMin: 30})], m), [])
   })
 
-  // Mehrere Sync-Laeufe (5-Min.-Takt, 4 h): Zaehler wie in der Datenbank = Zeilen, deren aktueller
-  // check_requested_at im Fenster liegt. Geprueft wird die echte Zahl der Versuche.
-  for (const antwortet of [false, true]) {
-    test(`${m}: 4 h Simulation, Pruefdienst ${antwortet ? 'antwortet nach 7 Min.' : 'antwortet nie'}`, () => {
-      const raeume = Array.from({length: 60}, (_, i) => ({id: 'c' + i, room: 'r' + i, req: null, chk: null}))
-      const versuche = []                                    // alle Auftragszeitpunkte (echte Versuche)
+  // Mehrere Sync-Laeufe (5-Min.-Takt, 4 h) mit der echten Nachzaehlung verdeckteVersuche():
+  // Stundenzaehler = Zeilen mit aktuellem Auftrag in der Stunde + verdeckte Versuche. Geprueft
+  // werden die ECHTEN Versuche gegen Stunde und Block und die Sichtbarkeit (Ergebnis <= 25 Min.).
+  for (const [antwortet, anzahl] of [[false, 60], [true, 30], [true, 200]]) {
+    test(`${m}: 4 h Simulation, ${anzahl} Raeume, Pruefdienst ${antwortet ? 'antwortet nach 15 Min.' : 'antwortet nie'}`, () => {
+      const raeume = Array.from({length: anzahl}, (_, i) => ({id: 'c' + i, room: 'r' + i, req: null, chk: null}))
+      const versuche = [], ergebnisse = []
+      let sichtbar = 0, moeglich = 0
       for (let t = 0; t <= 240; t += 5) {
         const jetzt = now + t * min
-        if (antwortet) for (const r of raeume) if (r.req !== null && r.chk === null && jetzt - r.req >= 7 * min) r.chk = r.req + 7 * min
-        const zaehlerStunde = raeume.filter((r) => r.req !== null && r.req >= jetzt - 3600_000).length
+        if (antwortet) for (const r of raeume) if (r.req !== null && (r.chk === null || r.chk < r.req) && jetzt - r.req >= 15 * min) {
+          r.chk = r.req + 15 * min; ergebnisse.push({market: m, id: r.id, room: r.room, at: r.chk})
+        }
+        const data = {rooms: raeume.map((r) => ({market: m, room: r.room, row: {creator_id: r.id, check_requested_at: r.req === null ? null : new Date(r.req).toISOString()}})),
+          checks: ergebnisse}
+        const zeilen = raeume.filter((r) => r.req !== null && r.req >= jetzt - 3600_000).length
+        const zaehlerStunde = zeilen + L.verdeckteVersuche(data, m, jetzt)
         const zaehlerBlock = raeume.filter((r) => r.req !== null && r.req >= jetzt - 10 * min).length
         const echtStunde = versuche.filter((v) => v >= jetzt - 3600_000).length
-        assert.equal(zaehlerStunde, echtStunde, `t=${t}: Zaehler ${zaehlerStunde} != echt ${echtStunde}`)
+        assert.ok(zaehlerStunde >= echtStunde, `t=${t}: Zaehler ${zaehlerStunde} < echt ${echtStunde}`)
+        assert.ok(zaehlerBlock >= versuche.filter((v) => v >= jetzt - 10 * min).length)
         const pending = raeume.map((r) => ({id: r.id, market: m, room: r.room, handle: r.id, at: jetzt - min,
-          requestedAt: r.req, requestedRaw: r.req === null ? null : String(r.req), checkedAt: r.chk}))
+          requestedAt: r.req, requestedRaw: r.req === null ? null : String(r.req), checkedAt: r.chk !== null && r.chk >= (r.req ?? 0) ? r.chk : null}))
         const geplant = S.planCheckRequests(pending, zaehlerStunde, {market: m, now: jetzt, block: Math.max(0, S.CHECK_BLOCK - zaehlerBlock)})
-        for (const c of geplant) {
-          const r = raeume.find((x) => x.id === c.id)
-          r.req = jetzt; r.chk = null; versuche.push(jetzt)
-        }
-        assert.ok(versuche.filter((v) => v >= jetzt - 3600_000).length <= S.CHECK_HOUR_CAP)
-        assert.ok(versuche.filter((v) => v > jetzt - 10 * min).length <= S.CHECK_BLOCK)
+        for (const c of geplant) { const r = raeume.find((x) => x.id === c.id); r.req = jetzt; versuche.push(jetzt) }
+        assert.ok(versuche.filter((v) => v >= jetzt - 3600_000).length <= S.CHECK_HOUR_CAP, `t=${t}: Stunde`)
+        assert.ok(versuche.filter((v) => v > jetzt - 10 * min).length <= S.CHECK_BLOCK, `t=${t}: Block`)
+        if (t >= 60) for (const r of raeume) { moeglich++; if (r.chk !== null && jetzt - r.chk <= S.BOARD_CHECK_TTL_MS) sichtbar++ }
       }
-      // ohne Antwort: jeder Raum genau einmal; mit Antwort: hoechstens einmal je angefangene Stunde
-      if (!antwortet) assert.equal(versuche.length, 60)
-      else assert.ok(versuche.length <= 60 * 5 && versuche.length > 60, `Versuche ${versuche.length}`)
+      if (!antwortet) assert.equal(versuche.length, anzahl)               // ohne Antwort: genau einmal je Raum
+      else if (anzahl === 30) assert.equal(sichtbar, moeglich)              // im Budget: durchgehend sichtbar
+      else assert.ok(versuche.length <= 4 * S.CHECK_HOUR_CAP + S.CHECK_BLOCK) // ueber Budget: Grenze haelt
     })
   }
 }
 
 test('Sync: Update atomar gegen den alten Zeitstempel, kein pauschales Zuruecksetzen', () => {
   const src = readFileSync(new URL('../lib/sync/live-rooms.ts', import.meta.url), 'utf8')
-  assert.match(src, /planCheckRequests\(pending, count, \{ market, block: blockLeft, now \}\)/)
+  assert.match(src, /const versucheStunde = count \+ verdeckteVersuche\(data, market, now\);/)
+  assert.match(src, /planCheckRequests\(pending, versucheStunde, \{ market, block: blockLeft, now \}\)/)
   assert.match(src, /c\.requestedRaw \? base\.eq\("check_requested_at", c\.requestedRaw\) : base\.is\("check_requested_at", null\)/)
   assert.match(src, /if \(c\.requestedAt !== null && !c\.requestedRaw\) continue;/)
   assert.match(src, /checkedAt: letztesErgebnis\(data, market, s\.id, s\.room\)/)

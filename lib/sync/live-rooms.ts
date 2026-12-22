@@ -254,8 +254,11 @@ async function autoRequestChecksMarket(
     .eq("market", market)
     .gte("check_requested_at", hourAgo);
   if (countError || typeof count !== "number") return 0; // ohne sicheren Zaehler keine neuen Auftraege
+  // Hotfix 7.1.6: Erneuerungen ueberschreiben Zeitstempel aus der letzten Stunde; die dadurch
+  // verdeckten Versuche werden aufgeschlagen, damit alle Versuche im Stundenbudget bleiben
+  const versucheStunde = count + verdeckteVersuche(data, market, now);
   let requested = 0;
-  for (const c of planCheckRequests(pending, count, { market, block: blockLeft, now })) {
+  for (const c of planCheckRequests(pending, versucheStunde, { market, block: blockLeft, now })) {
     // Hotfix 7.1.6: atomar gegen den gelesenen Zeitstempel (leer bzw. exakt der alte Wert);
     // hat ein anderer Lauf ihn inzwischen gesetzt, trifft das Update keine Zeile
     const base = sb
@@ -281,6 +284,31 @@ function letztesErgebnis(data: Awaited<ReturnType<typeof loadLiveData>>, market:
     if (Number.isFinite(c.at) && (t === null || c.at > t)) t = c.at;
   }
   return t;
+}
+
+// Hotfix 7.1.6: Obergrenze der in der letzten Stunde ueberschriebenen (verdeckten) Auftraege.
+// Jede Erneuerung setzt ein Ergebnis NACH dem alten Auftrag voraus; liegt der alte Auftrag in der
+// letzten Stunde, liegt auch dieses Ergebnis dort und vor dem aktuellen Auftrag. Gezaehlt werden je
+// Raum mit aktuellem Auftrag in der Stunde alle Ergebnisse dieses Creators (Raum gleich oder ohne
+// Raum) in [jetzt - 1 h, aktueller Auftrag). Ueberzaehlen ist moeglich und gewollt (konservativ).
+export function verdeckteVersuche(data: Awaited<ReturnType<typeof loadLiveData>>, market: string, now: number): number {
+  const ab = now - 3600_000;
+  const raeume = new Map<string, number>();
+  for (const r of data.rooms) {
+    const req = r.row.check_requested_at ? Date.parse(r.row.check_requested_at) : NaN;
+    if (r.market !== market || !r.row.creator_id || !Number.isFinite(req) || req < ab || req > now) continue;
+    const k = `${r.row.creator_id}\u0000${r.room}`;
+    raeume.set(k, Math.max(raeume.get(k) ?? -Infinity, req));
+  }
+  let n = 0;
+  for (const c of data.checks) {
+    if (c.market !== market || !Number.isFinite(c.at) || c.at < ab) continue;
+    for (const [k, req] of raeume) {
+      const [id, room] = k.split("\u0000");
+      if (id === c.id && (!c.room || c.room === room) && c.at < req) n++;
+    }
+  }
+  return n;
 }
 
 type OpenCheck = { market: string; room_id: string; handle: string; creator_id: string | null; check_requested_at: string };
