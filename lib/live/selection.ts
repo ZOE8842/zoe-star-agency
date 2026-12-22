@@ -321,9 +321,11 @@ export function istNeu(r: unknown): boolean {
 /** FR-Suche 22.12.: Sichtung aus fr_live_search (Label "fr_suche"), Such-Takt 15 min. */
 export const FR_SUCHE_TTL_MS = 15 * 60_000;
 export function istFrSuche(r: unknown): boolean {
-  const o = (r ?? {}) as { labels?: unknown; row?: { labels?: unknown } };
+  const o = (r ?? {}) as { market?: unknown; labels?: unknown; row?: { market?: unknown; labels?: unknown } };
   const l = Array.isArray(o.labels) ? o.labels : Array.isArray(o.row?.labels) ? o.row?.labels : null;
-  return Array.isArray(l) && l.includes("fr_suche");
+  // Codex-P2 (Hotfix 7.1.3): Ausnahme nur fuer FR-Raeume, ein DE-Raum mit dem Label bleibt bei 6 Min.
+  const market = o.market ?? o.row?.market;
+  return market === "FR" && Array.isArray(l) && l.includes("fr_suche");
 }
 /** Anzeige-Frist eines Raums: FR-Suche 15 min, sonst die uebergebene Frist. */
 export function raumFrist(r: unknown, ttl: number): number {

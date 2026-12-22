@@ -133,7 +133,8 @@ async function computeAlerts(sb: SupabaseClient, now: number): Promise<{ armed: 
   for (const m of MARKETS) {
     const res = select(selectInput(data, m, now));
     // nur Raeume mit sec_uid: ohne stabile Identitaet keine Pruefung, kein Alarm
-    const candidates = [...res.scout, ...res.pending].filter((s) => s.row.creator_id);
+    // Hotfix 7.1.3: Alarm-Pruefanforderungen wie Auto-Auftraege nur fuer frische Sichtungen (6 Min.)
+    const candidates = [...res.scout, ...res.pending].filter((s) => s.row.creator_id && s.at <= now && now - s.at <= BOARD_ROOM_TTL_MS);
     for (const s of candidates) {
       const roomEvents = byRoom.get(`${s.market}:${s.room}`);
       if (!roomEvents) continue;
@@ -235,6 +236,9 @@ async function autoRequestChecksMarket(
     // Codex-P2 (Update 3): Masterzugehoerigkeit am Raum im Zielmarkt pruefen. data.master ist
     // marktuebergreifend; eine DE-Masterkennung darf keinen FR-Raum ohne in_master freischalten.
     .filter((s) => s.row.creator_id && (s.row.in_master === true || istNeu(s)) && s.row.market === market)
+    // Codex-P2 (Hotfix 7.1.3): neue Pruefauftraege nur fuer frische Sichtungen (6 Min.); die
+    // 15-Min.-Frist der FR-Suche gilt nur fuer die Anzeige, nicht fuer neue Auftraege
+    .filter((s) => s.at <= now && now - s.at <= BOARD_ROOM_TTL_MS)
     .map((s) => ({
       id: s.id, market: s.market, room: s.room, handle: s.row.handle, at: s.at,
       neu: s.row.in_master !== true,
