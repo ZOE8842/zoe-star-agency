@@ -1,0 +1,4 @@
+libx264 2.093 s
+{"file": "CPU-Referenz.mp4", "seconds": 10.0, "frames": "300", "audio_seconds": 10.0, "review": [], "ok": true}
+{"file": "ohneton.mp4", "seconds": 10.0, "frames": "300", "audio_seconds": -1, "review": ["AAC_stereo_48k", "duration"], "ok": false}
+{"file": "stumm.mp4", "seconds": 10.0, "frames": "300", "audio_seconds": 10.005, "review": ["silence_start", "peak"], "ok": false}
