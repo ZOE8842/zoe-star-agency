@@ -41,6 +41,8 @@ export interface LivePayload {
   day_value?: { market: string; diamonds: number; source_at: string; scraped_at: string; day_start: string; source?: string }[];
   // 0081: Backstage-Extras je Markt (optional, hoechstens DE und FR)
   backstage_extra?: ({ market: string; scraped_at: string } & Record<string, unknown>)[];
+  // 0081 Teil 2: vollstaendige Lead-Liste (optional, hoechstens DE und FR je Lieferung)
+  leads?: { market: string; scraped_at: string; full?: boolean; items: Record<string, unknown>[] }[];
 }
 
 const TEAM_HANDLE_RE = /^[a-z0-9._]{1,64}$/;
@@ -289,6 +291,16 @@ export async function syncLiveRooms(payload: LivePayload): Promise<LiveSyncResul
       const { error: xErr } = await sb.rpc("backstage_extra_ingest", { p: payload.backstage_extra });
       if (xErr && !isMissingRelation(xErr) && xErr.code !== "PGRST202" && xErr.code !== "42883") {
         throw new Error(`backstage_extra_ingest failed: ${xErr.message}`);
+      }
+    }
+  }
+
+  if (payload.leads && payload.leads.length > 0) {
+    const markets = new Set(payload.leads.map((d) => d.market));
+    if (markets.size === payload.leads.length) {
+      const { error: lErr } = await sb.rpc("backstage_leads_ingest", { p: payload.leads });
+      if (lErr && !isMissingRelation(lErr) && lErr.code !== "PGRST202" && lErr.code !== "42883") {
+        throw new Error(`backstage_leads_ingest failed: ${lErr.message}`);
       }
     }
   }

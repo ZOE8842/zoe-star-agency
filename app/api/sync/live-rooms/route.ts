@@ -199,6 +199,21 @@ const ExtraSchema = z
   
   .refine((e) => JSON.stringify(e).length <= 64_000, "backstage_extra > 64 KB");
 
+// 0081 Teil 2: vollstaendige Lead-Liste "Zur Ueberpruefung" (Lead-Leser, Teile <= 1000)
+const LeadSchema = z.object({
+  handle: z.string().max(80),
+  applied_at: time.nullable().optional(),
+  invite_check_status: z.number().int().nullable().optional(),
+  has_joined_agency: z.number().int().nullable().optional(),
+  is_applied: z.number().int().nullable().optional(),
+});
+const LeadsSchema = z.object({
+  market: z.enum(["DE", "FR"]),
+  scraped_at: time,
+  full: z.boolean().optional(),
+  items: z.array(LeadSchema).max(1000),
+});
+
 const BodySchema = z
   .object({
     rooms: z.array(RoomSchema).max(500).default([]),
@@ -211,11 +226,12 @@ const BodySchema = z
     day_value: z.array(DayValueSchema).max(2).default([]),
     // ungueltige Extras verwerfen, nie den ganzen Raster-Sync (Raeume) scheitern lassen
     backstage_extra: z.array(z.unknown()).max(2).default([]),
+    leads: z.array(z.unknown()).max(2).default([]),
   })
   .refine(
     (b) =>
       b.rooms.length + b.metrics.length + b.events.length + b.checks.length + b.health.length + b.team.length +
-        b.profiles.length + b.day_value.length + b.backstage_extra.length > 0,
+        b.profiles.length + b.day_value.length + b.backstage_extra.length + b.leads.length > 0,
     "empty payload",
   );
 
@@ -253,7 +269,11 @@ export async function POST(request: NextRequest) {
       const r = ExtraSchema.safeParse(x);
       return r.success ? [r.data] : [];
     });
-    const result = await syncLiveRooms({ ...parsed.data, backstage_extra: extras });
+    const leadParts = parsed.data.leads.flatMap((x) => {
+      const r = LeadsSchema.safeParse(x);
+      return r.success ? [r.data] : [];
+    });
+    const result = await syncLiveRooms({ ...parsed.data, backstage_extra: extras, leads: leadParts });
     return NextResponse.json(result, { headers: { "Cache-Control": "no-store" } });
   } catch (e) {
     if (e instanceof LiveMigrationMissing) {

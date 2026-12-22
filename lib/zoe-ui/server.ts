@@ -55,8 +55,8 @@ import { applyDayValue, latestDayValue, type DayValueRow } from "./day-value";
 const TZ = "Europe/Berlin";
 const OWN_HISTORY_DAYS = 7;
 // Hotfix start-1: LIVE-Liste gilt nach 15 Min. als veraltet (10-min-Takt + 5 Min. Puffer)
-// Update 6: gleiche Grenze wie TEAM_LIVE_STALE_MS (30-Min.-Grundtakt + 5 Min.)
-const LIVE_LIST_STALE_MIN = 35;
+// Update 7: gleiche Grenze wie TEAM_LIVE_STALE_MS (10-Min.-Takt + 5 Min.)
+const LIVE_LIST_STALE_MIN = 15;
 
 export type QueryOutcome = { ok: true; data: ZoeResponse } | { ok: false; message: string };
 

@@ -44,9 +44,9 @@ export const TEAM_STALE_MS = 75 * 60_000;
 
 // Hotfix start-1 (20.12.2026): Die Teamliste aus dem Jetzt-LIVE-Leser kommt alle 10 min.
 // Nach 10 min Takt plus 5 min Puffer gilt sie als veraltet (statt 75 min wie die Uebersicht).
-// Update 6 (Oberchat 22.12.): Grundtakt des Jetzt-LIVE-Lesers 30 Min. + 5 Min. Puffer.
+// Update 7 (Nesip 22.12.): Jetzt LIVE wieder alle 10 Min. am Haupt-PC -> 10 Min. + 5 Min. Puffer.
 // Beim Oeffnen der App holt der Knopf ohnehin sofort einen frischen Stand.
-export const TEAM_LIVE_STALE_MS = 35 * 60_000;
+export const TEAM_LIVE_STALE_MS = 15 * 60_000;
 
 export function teamFreshness(scrapedAt: number | null, now: number, staleMs: number = TEAM_STALE_MS): "live" | "stale" | "none" {
   if (scrapedAt === null || !Number.isFinite(scrapedAt)) return "none";

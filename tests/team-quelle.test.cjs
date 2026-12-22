@@ -42,18 +42,18 @@ test("buildBoard nutzt die Auswahlregel, Team-Handles kommen auch aus live_team_
   assert.match(sync, /from\("creator_backstage_meta"\)\.select\("tiktok_handle_normalized"\)\.in\("tiktok_handle_normalized", handles\)/);
 });
 
-test("Jetzt-LIVE-Liste ist nach 35 Min. veraltet, die Uebersicht erst nach 75 Min.", () => {
-  // Update 6: 30-Min.-Grundtakt + 5 Min. Puffer
-  assert.equal(L.teamFreshness(now - 34 * 60000, now, L.TEAM_LIVE_STALE_MS), "live");
-  assert.equal(L.teamFreshness(now - 36 * 60000, now, L.TEAM_LIVE_STALE_MS), "stale");
+test("Jetzt-LIVE-Liste ist nach 15 Min. veraltet, die Uebersicht erst nach 75 Min.", () => {
+  // Update 7: 10-Min.-Takt + 5 Min. Puffer
+  assert.equal(L.teamFreshness(now - 14 * 60000, now, L.TEAM_LIVE_STALE_MS), "live");
+  assert.equal(L.teamFreshness(now - 16 * 60000, now, L.TEAM_LIVE_STALE_MS), "stale");
   assert.equal(L.teamFreshness(now - 16 * 60000, now), "live");
   assert.equal(L.teamFreshness(now - 76 * 60000, now), "stale");
 });
 
-// Update 6: 30-Min.-Grundtakt + 5 Min.; waehrend eines Auftrags "wird aktualisiert …"
-test("ZOE-Ansicht: LIVE-Liste aelter als 35 Min. ist nicht 'gerade live' und keine Zahl", () => {
+// Update 7: 10-Min.-Takt + 5 Min.; waehrend eines Auftrags "wird aktualisiert …"
+test("ZOE-Ansicht: LIVE-Liste aelter als 15 Min. ist nicht 'gerade live' und keine Zahl", () => {
   const s = readFileSync("lib/zoe-ui/server.ts", "utf8");
-  assert.match(s, /const LIVE_LIST_STALE_MIN = 35;/);
+  assert.match(s, /const LIVE_LIST_STALE_MIN = 15;/);
   assert.match(s, /const own = refreshing \? markRefreshing\(own0\) : own0;/);
   assert.match(s, /listed: !liveFresh\.stale/);
   assert.match(s, /liveCount: fresh\.stale \|\| liveFresh\.stale \|\|/);

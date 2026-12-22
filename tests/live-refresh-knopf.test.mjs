@@ -104,3 +104,11 @@ test('Update 7: backstage_extra einzeln geprueft, ungueltige verworfen, Raster-S
   const s = read('lib/sync/live-rooms.ts')
   assert.match(s, /rpc\("backstage_extra_ingest", \{ p: payload\.backstage_extra \}\)/)
 })
+
+test('Update 7: leads einzeln geprueft (Teile <= 1000), Raster-Sync bleibt gueltig', () => {
+  const r = read('app/api/sync/live-rooms/route.ts')
+  assert.match(r, /leads: z\.array\(z\.unknown\(\)\)\.max\(2\)\.default\(\[\]\)/)
+  assert.match(r, /LeadsSchema\.safeParse\(x\)/)
+  assert.match(r, /items: z\.array\(LeadSchema\)\.max\(1000\)/)
+  assert.match(read('lib/sync/live-rooms.ts'), /rpc\("backstage_leads_ingest", \{ p: payload\.leads \}\)/)
+})

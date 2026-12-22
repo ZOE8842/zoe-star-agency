@@ -7,7 +7,8 @@
 --   announces, incentive (Anreizfortschritt).
 -- Eine Zeile je Markt, kein Verlauf. Volltext der Benachrichtigungen, nur fuer den Admin.
 --
--- Rein additiv: neue Tabelle und eine neue Funktion, keine bestehende Tabelle geaendert.
+-- Rein additiv: neue Tabellen (backstage_extras, backstage_leads, backstage_lead_runs) und
+-- zwei neue Funktionen, keine bestehende Tabelle geaendert.
 -- RLS an. Lesen nur fuer den freigegebenen Admin (portal_is_allowed_admin), Portalpause-
 -- Gate wie in 0066 (RESTRICTIVE portal_pause_gate). Schreiben nur ueber backstage_extra_ingest,
 -- ausfuehrbar nur fuer service_role (/api/sync/live-rooms). Nur eine neuere Messung ersetzt den
@@ -92,3 +93,116 @@ $$;
 
 revoke execute on function public.backstage_extra_ingest(jsonb) from public, anon, authenticated;
 grant execute on function public.backstage_extra_ingest(jsonb) to service_role;
+
+-- ---------------------------------------------------------------------------
+-- Teil 2 (Vorgabe Nesip 22.12.: Bewerbungen "immer komplett"): vollstaendige Lead-Liste
+-- "Zur Ueberpruefung" je Markt aus dem Lead-Leser des Haupt-PCs (get_leads_v2).
+-- Eine Zeile je (Markt, Handle). Nichts wird geloescht: Was ein vollstaendiger Lauf
+-- (full = true, wirklich alle Seiten gelesen) nicht mehr enthaelt, gilt in der App als
+-- "nicht mehr in Backstage" (last_seen_at aelter als der letzte Komplettlauf).
+-- Keine Kontaktdaten.
+
+create table if not exists public.backstage_leads (
+  market              text not null check (market in ('DE', 'FR')),
+  handle              text not null check (handle ~ '^[a-z0-9._]{1,64}$'),
+  applied_at          timestamptz,
+  invite_check_status integer,
+  has_joined_agency   integer,
+  is_applied          integer,
+  first_seen_at       timestamptz not null,
+  last_seen_at        timestamptz not null,
+  received_at         timestamptz not null default now(),
+  primary key (market, handle)
+);
+create index if not exists backstage_leads_neueste on public.backstage_leads (market, applied_at desc nulls last);
+
+-- Zeitpunkt des letzten vollstaendigen Laufs je Markt
+create table if not exists public.backstage_lead_runs (
+  market      text primary key check (market in ('DE', 'FR')),
+  full_at     timestamptz not null,
+  received_at timestamptz not null default now()
+);
+
+alter table public.backstage_leads enable row level security;
+alter table public.backstage_lead_runs enable row level security;
+revoke all on table public.backstage_leads from public, anon, authenticated;
+revoke all on table public.backstage_lead_runs from public, anon, authenticated;
+grant select on table public.backstage_leads to authenticated;
+grant select on table public.backstage_lead_runs to authenticated;
+grant select, insert, update on table public.backstage_leads to service_role;
+grant select, insert, update on table public.backstage_lead_runs to service_role;
+
+drop policy if exists backstage_leads_admin_read on public.backstage_leads;
+create policy backstage_leads_admin_read on public.backstage_leads
+  for select to authenticated using ((select public.portal_is_allowed_admin()));
+drop policy if exists portal_pause_gate on public.backstage_leads;
+create policy portal_pause_gate on public.backstage_leads
+  as restrictive for all to authenticated
+  using ((select public.portal_access_ok())) with check ((select public.portal_access_ok()));
+
+drop policy if exists backstage_lead_runs_admin_read on public.backstage_lead_runs;
+create policy backstage_lead_runs_admin_read on public.backstage_lead_runs
+  for select to authenticated using ((select public.portal_is_allowed_admin()));
+drop policy if exists portal_pause_gate on public.backstage_lead_runs;
+create policy portal_pause_gate on public.backstage_lead_runs
+  as restrictive for all to authenticated
+  using ((select public.portal_access_ok())) with check ((select public.portal_access_ok()));
+
+-- Schreiben: hoechstens zwei Teile (DE, FR) mit je hoechstens 1000 Eintraegen. Zukunft verworfen.
+-- Aeltere Lieferung ueberschreibt keine neueren Werte. full = true setzt den Komplettlauf-Zeitpunkt.
+create or replace function public.backstage_leads_ingest(p jsonb)
+returns integer
+language plpgsql
+security definer
+set search_path = pg_catalog, public
+as $$
+declare
+  e jsonb;
+  m text;
+  t timestamptz;
+  n integer := 0;
+  k integer;
+begin
+  if jsonb_typeof(coalesce(p, '[]'::jsonb)) <> 'array' or jsonb_array_length(coalesce(p, '[]'::jsonb)) > 2 then
+    raise exception 'bad_payload' using errcode = '22023';
+  end if;
+  for e in select value from jsonb_array_elements(coalesce(p, '[]'::jsonb)) loop
+    m := e->>'market';
+    if m is null or m not in ('DE', 'FR') or jsonb_typeof(e->'scraped_at') <> 'string'
+       or jsonb_typeof(coalesce(e->'items', '[]'::jsonb)) <> 'array' or jsonb_array_length(coalesce(e->'items', '[]'::jsonb)) > 1000 then
+      continue;
+    end if;
+    t := (e->>'scraped_at')::timestamptz;
+    if t > now() + interval '2 minutes' then
+      continue;
+    end if;
+    insert into public.backstage_leads as x (market, handle, applied_at, invite_check_status, has_joined_agency, is_applied, first_seen_at, last_seen_at, received_at)
+    select distinct on (lower(i.handle))
+      m, lower(i.handle), i.applied_at, i.invite_check_status, i.has_joined_agency, i.is_applied, t, t, now()
+    from jsonb_to_recordset(coalesce(e->'items', '[]'::jsonb)) as i(
+      handle text, applied_at timestamptz, invite_check_status integer, has_joined_agency integer, is_applied integer
+    )
+    where i.handle is not null and lower(i.handle) ~ '^[a-z0-9._]{1,64}$'
+    order by lower(i.handle)
+    on conflict (market, handle) do update set
+      applied_at          = excluded.applied_at,
+      invite_check_status = excluded.invite_check_status,
+      has_joined_agency   = excluded.has_joined_agency,
+      is_applied          = excluded.is_applied,
+      last_seen_at        = excluded.last_seen_at,
+      received_at         = now()
+    where excluded.last_seen_at >= x.last_seen_at;
+    get diagnostics k = row_count;
+    n := n + k;
+    if coalesce((e->>'full')::boolean, false) then
+      insert into public.backstage_lead_runs as r (market, full_at, received_at) values (m, t, now())
+      on conflict (market) do update set full_at = excluded.full_at, received_at = now()
+      where excluded.full_at > r.full_at;
+    end if;
+  end loop;
+  return n;
+end;
+$$;
+
+revoke execute on function public.backstage_leads_ingest(jsonb) from public, anon, authenticated;
+grant execute on function public.backstage_leads_ingest(jsonb) to service_role;
