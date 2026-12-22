@@ -17,7 +17,7 @@
 import { createClient as createSrClient, type SupabaseClient } from "@supabase/supabase-js";
 import { writeAudit } from "@/lib/audit/log";
 import { buildEventsByRoom, loadLiveData, selectInput, toLiveEvents, isMissingRelation } from "@/lib/live/data";
-import { BOARD_ROOM_TTL_MS, CHECK_TTL_MS, MARKETS, istNeu, planCheckRequests, select, signals, type CheckCandidate } from "@/lib/live/selection";
+import { BOARD_ROOM_TTL_MS, CHECK_BLOCK, CHECK_TTL_MS, MARKETS, istNeu, planCheckRequests, select, signals, type CheckCandidate } from "@/lib/live/selection";
 import { normalizeLiveHandle, sourceState } from "@/lib/live/view";
 
 import { collectStarts, type StartReply } from "@/lib/scout/start-sync";
@@ -174,6 +174,17 @@ async function computeAlerts(sb: SupabaseClient, now: number): Promise<{ armed: 
 // Es gibt nur einen Sync-Dienst; bei zwei gleichzeitigen Syncs kann einmalig ein Block mehr
 // entstehen. Der Pruefer am Haupt-PC (fr_check) begrenzt zusaetzlich selbst.
 export const FR_BLOCK_GAP_MS = 10 * 60_000;
+// Hotfix 7.1.1 (Befund 02, 22.12.2026): Auch DE hoechstens ein Block je 10 Min. Vorher entstanden
+// im 5-Min-Sync vier Bloecke in 20 Min. (Stundenbudget voll), danach 40 Min. nichts. Der
+// Pruefdienst laeuft alle 10 Min., Auftraege galten nur 5 Min.: Er bekam oft 0 Auftraege und
+// nur 30-60 von 120 je Stunde wurden geprueft.
+export const BLOCK_GAP_MS = FR_BLOCK_GAP_MS;
+// Offene Auftraege bleiben so lange in pending_checks, bis der Pruefdienst (alle 10 Min.)
+// sie sicher einmal sieht; schon gepruefte (Ergebnis nach dem Auftrag) fallen vorher heraus.
+export const PENDING_WINDOW_MS = 15 * 60_000;
+// Abfrage der Ergebnisse in Stapeln (URL-Laenge) mit Obergrenze je Stapel
+export const OPEN_CHECK_BATCH = 25;
+export const OPEN_CHECK_ROWS = 1000;
 // ZOE 1.6 (PRIORITAET_START 2): Pruefauftraege fuer Masterlisten-Profile, die frisch
 // LIVE sind, aber keine frische Pruefung haben. Einmal je Raum (nur solange
 // check_requested_at leer ist, atomar per Filter im UPDATE), nur DE, Durchsatz des
@@ -202,16 +213,19 @@ async function autoRequestChecksMarket(
   // Paket 1.7 (Abgleich): keine Auftraege, solange die Quelle nicht "ok" ist
   // (ausserhalb Fenster, blockiert, veraltet) - keine automatische Wiederholung
   if (sourceState(data.health, "scout_feed", market, now, BOARD_ROOM_TTL_MS) !== "ok") return 0;
-  if (market === "FR") {
-    // hoechstens ein FR-Block je 10 Minuten; ohne sicheren Lesewert keine neuen Auftraege
-    const { data: last, error } = await sb
-      .from("live_rooms")
-      .select("check_requested_at")
-      .eq("market", "FR")
-      .gte("check_requested_at", new Date(now - FR_BLOCK_GAP_MS).toISOString())
-      .limit(1);
-    if (error || !Array.isArray(last) || last.length > 0) return 0;
-  }
+  // Hotfix 7.1.1: hoechstens ein Block (30) je 10 Minuten. FR wie bisher: gar kein neuer Block,
+  // solange in den letzten 10 Min. einer gesetzt wurde. DE: rollierend hoechstens 30 Auftraege je
+  // 10 Min. (Codex-P2: einzelne Alarm-Anforderungen aus computeAlerts sperren so nicht alle
+  // Auto-Bloecke, sie zaehlen nur mit). Ohne sicheren Lesewert keine neuen Auftraege.
+  const { count: recent, error: recentError } = await sb
+    .from("live_rooms")
+    .select("room_id", { count: "exact", head: true })
+    .eq("market", market)
+    .gte("check_requested_at", new Date(now - BLOCK_GAP_MS).toISOString());
+  if (recentError || typeof recent !== "number") return 0;
+  if (market === "FR" && recent > 0) return 0;
+  const blockLeft = Math.max(0, CHECK_BLOCK - recent);
+  if (!blockLeft) return 0;
   const res = select(selectInput(data, market, now));
   const pending: CheckCandidate[] = res.pending
     // Codex-P2 (Update 3): Masterzugehoerigkeit am Raum im Zielmarkt pruefen. data.master ist
@@ -230,7 +244,7 @@ async function autoRequestChecksMarket(
     .gte("check_requested_at", hourAgo);
   if (countError || typeof count !== "number") return 0; // ohne sicheren Zaehler keine neuen Auftraege
   let requested = 0;
-  for (const c of planCheckRequests(pending, count, { market })) {
+  for (const c of planCheckRequests(pending, count, { market, block: blockLeft })) {
     const { data: upd, error } = await sb
       .from("live_rooms")
       .update({ check_requested_at: new Date(now).toISOString() })
@@ -242,6 +256,56 @@ async function autoRequestChecksMarket(
     if (!error && Array.isArray(upd) && upd.length === 1) requested++;
   }
   return requested;
+}
+
+type OpenCheck = { market: string; room_id: string; handle: string; creator_id: string | null; check_requested_at: string };
+
+/**
+ * Hotfix 7.1.1: offene Pruefauftraege der letzten 15 Min. (statt 5), ohne die, fuer die schon
+ * ein Ergebnis NACH dem Auftrag vorliegt. Damit sieht der Pruefdienst (alle 10 Min.) jeden
+ * Block, prueft aber keinen doppelt. Fehlt die Ergebnis-Abfrage, bleibt es beim alten
+ * 5-Min.-Fenster (lieber ein Auftrag weniger als einer doppelt).
+ */
+export async function openChecks(sb: SupabaseClient, now: number): Promise<OpenCheck[]> {
+  const { data } = await sb
+    .from("live_rooms")
+    .select("market,room_id,handle,creator_id,check_requested_at")
+    .gte("check_requested_at", new Date(now - PENDING_WINDOW_MS).toISOString())
+    .in("status", ["live", "unknown", "error"])
+    .order("check_requested_at", { ascending: false })
+    .limit(100);
+  const rows = (data ?? []) as OpenCheck[];
+  if (!rows.length) return [];
+  const ids = [...new Set(rows.map((r) => r.creator_id).filter((x): x is string => !!x))];
+  const oldest = rows.reduce((m, r) => Math.min(m, Date.parse(r.check_requested_at)), now);
+  // Codex-P2: kleine Stapel (kurze URL), abgeschnittene Antwort gilt als Lesefehler
+  const done: { market: string; creator_id: string; checked_at: string }[] = [];
+  let readOk = true;
+  for (let i = 0; i < ids.length && readOk; i += OPEN_CHECK_BATCH) {
+    const { data: part, error } = await sb
+      .from("live_eligibility_checks")
+      .select("market,creator_id,checked_at")
+      .in("creator_id", ids.slice(i, i + OPEN_CHECK_BATCH))
+      .gte("checked_at", new Date(oldest).toISOString())
+      .limit(OPEN_CHECK_ROWS);
+    if (error || !Array.isArray(part) || part.length >= OPEN_CHECK_ROWS) readOk = false;
+    else done.push(...(part as typeof done));
+  }
+  if (!readOk) {
+    return rows.filter((r) => now - Date.parse(r.check_requested_at) <= CHECK_TTL_MS).slice(0, 50);
+  }
+  const last = new Map<string, number>();
+  for (const d of done) {
+    const k = `${d.market}:${d.creator_id}`;
+    const t = Date.parse(d.checked_at);
+    if (Number.isFinite(t) && t > (last.get(k) ?? -Infinity)) last.set(k, t);
+  }
+  return rows
+    .filter((r) => {
+      const t = r.creator_id ? last.get(`${r.market}:${r.creator_id}`) : undefined;
+      return t === undefined || t < Date.parse(r.check_requested_at);
+    })
+    .slice(0, 50);
 }
 
 export async function syncLiveRooms(payload: LivePayload): Promise<LiveSyncResult> {
@@ -308,13 +372,7 @@ export async function syncLiveRooms(payload: LivePayload): Promise<LiveSyncResul
   const alerts = await computeAlerts(sb, now);
   const autoRequested = await autoRequestChecks(sb, now);
 
-  const { data: pending } = await sb
-    .from("live_rooms")
-    .select("market,room_id,handle,creator_id,check_requested_at")
-    .gte("check_requested_at", new Date(now - CHECK_TTL_MS).toISOString())
-    .in("status", ["live", "unknown", "error"])
-    .order("check_requested_at", { ascending: false })
-    .limit(50);
+  const pending = await openChecks(sb, now);
 
   const result: LiveSyncResult = {
     ok: true,

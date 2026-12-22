@@ -304,10 +304,11 @@ export function nextDecision(
 // Durchsatz, damit keine Auftraege verfallen:
 //   * nur DE (der Pruefdienst prueft nur DE)
 //   * je Aufruf hoechstens ein Block (CHECK_BLOCK = 30 Handles)
-//   * offene Auftraege der letzten Stunde hoechstens 4 Bloecke (CHECK_HOUR_CAP = 120)
+//   * offene Auftraege der letzten Stunde hoechstens 6 Bloecke (CHECK_HOUR_CAP = 180,
+//     Nesip C10 "Block 30, 6 pro Stunde"; Hotfix 7.1.1, vorher 120)
 // Reihenfolge: juengste LIVE-Meldung zuerst, bei Gleichstand ID (stabil).
 export const CHECK_BLOCK = 30;
-export const CHECK_HOUR_CAP = 120;
+export const CHECK_HOUR_CAP = 180;
 
 /** (b) 22.12.: Raum eines neuen Feed-Kandidaten (nicht in der Masterliste, Label "neu"). */
 export function istNeu(r: unknown): boolean {
