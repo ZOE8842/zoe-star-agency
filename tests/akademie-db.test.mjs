@@ -115,3 +115,23 @@ test('1.7: Datenstand mit Star-Quelle nur für DE wird angenommen', () => {
   assert.equal(st.kind, 'ok')
   assert.equal(st.starSource.DE.file, 'creator_vergleich_2026-12-12.xlsx')
 })
+
+test('0074: service_role darf ausdrücklich lesen und einfügen (unabhängig von Supabase-Standardrechten)', async () => {
+  const pg = await db()
+  const r = await pg.query(`select has_table_privilege('service_role', 'public.academy_snapshots', 'insert') as ins,
+    has_table_privilege('service_role', 'public.academy_snapshots', 'select') as sel,
+    has_table_privilege('service_role', 'public.academy_snapshots', 'delete') as del`)
+  assert.deepEqual(r.rows[0], {ins: true, sel: true, del: false})
+})
+
+test('0074: fremde Policy auf vorhandener Tabelle -> Migration bricht ab statt die Admin-Prüfung zu umgehen', async () => {
+  const pg = await db()
+  await pg.exec(`create policy alt_offen on public.academy_snapshots for select to authenticated using (true)`)
+  await assert.rejects(pg.exec(DRAFT), /unerwartete Policies/)
+})
+
+test('0074: Größengrenze lässt Platz für JSONB-Aufschlag über der HTTP-Grenze von 600 KB', async () => {
+  const pg = await db()
+  const big = {...SNAP, asOf: 'x'.repeat(150), people: Array.from({length: 1}, () => SNAP.people[0]), pad: 'y'.repeat(580000)}
+  await ins(pg, big, 'd'.repeat(64)) // ca. 580 KB Text: muss gespeichert werden
+})
