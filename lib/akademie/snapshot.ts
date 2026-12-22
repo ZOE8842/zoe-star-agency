@@ -37,6 +37,9 @@ const Snapshot = z.object({
     sentAt: z.record(LessonId, z.string().regex(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2})?[+-]\d{2}:\d{2}$/)),
     history: z.enum(["confirmed", "unknown"]),
     groups: z.array(z.string().max(40)),
+    // Vorbereitung (22.12.): Schulungssprache und Format aus der Versandliste, optional
+    lang: z.string().max(10).optional(),
+    format: z.string().max(40).optional(),
     multiMarket: z.boolean().optional(),
     aliases: z.array(z.string().max(80)).max(10).optional(),
     // 1.7: Star-Status aus dem Wochenvergleich (Stand am Wert), Backstage-Berechtigung (nur DE)
@@ -88,6 +91,8 @@ export interface AkademieProfile {
   extra: boolean;
   sent: string[] | null; // null = Verlauf unklar
   reason: string | null;
+  lang: string | null; // z. B. DE, FR, TR, EN
+  format: string | null; // z. B. "Folien + Video", "nur Folien"
 }
 
 export type AkademieState =
@@ -137,7 +142,8 @@ export function parseAkademie(raw: unknown, now = Date.now()): AkademieState {
   };
   const profiles: AkademieProfile[] = s.people.filter((p) => !p.blocked)
     .map((p) => ({ id: p.id, handle: p.handle, market: p.market, star: p.star ?? null,
-      groups: p.groups, extra: p.extra, sent: p.history === "confirmed" ? p.sent : null, reason: p.reason ?? null }));
+      groups: p.groups, extra: p.extra, sent: p.history === "confirmed" ? p.sent : null, reason: p.reason ?? null,
+      lang: p.lang ?? null, format: p.format ?? null }));
   return { kind: "ok", data, facts, meta, profiles, starSource: s.starSource ?? {} };
 }
 

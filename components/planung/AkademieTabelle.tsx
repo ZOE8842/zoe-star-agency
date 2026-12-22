@@ -1,9 +1,10 @@
 "use client";
-// ZOE Akademie · eine Zeile je Streamer (Wunsch Nesip 22.12.2026). Nur Anzeige: Suche und Sortierung
-// laufen im Browser, es gibt keinen Knopf, der etwas sendet. Daten kommen fertig vom Server.
+// ZOE Akademie · eine Zeile je Streamer (Wunsch Nesip 22.12.2026). Suche, Sortierung, Auswahl und
+// Vorbereitung laufen nur im Browser. Nesip 22.12.: "alles freigeben, aber nichts senden" -> der
+// Senden-Knopf ist dauerhaft deaktiviert, es gibt keinen Aufruf an Server, Fold oder TikTok.
 
 import { useMemo, useState } from "react";
-import { filterRows, sortRows, type Sort, type TabRow, type Zustand } from "@/lib/akademie/tabelle";
+import { filterRows, sortRows, vorbereiten, type Sort, type TabRow, type Zustand } from "@/lib/akademie/tabelle";
 import styles from "./AkademieTabelle.module.css";
 
 const ZUSTAND_TEXT: Record<Zustand, string> = {
@@ -19,6 +20,17 @@ export function AkademieTabelle({ rows, stand, starStand }: { rows: TabRow[]; st
   const [q, setQ] = useState("");
   const [sort, setSort] = useState<Sort>("zustand");
   const sichtbar = useMemo(() => sortRows(filterRows(rows, q), sort), [rows, q, sort]);
+  const [auswahl, setAuswahl] = useState<Set<string>>(new Set());
+  const [kopiert, setKopiert] = useState<"" | "ok" | "fehler">("");
+  const vorbereitung = useMemo(() => vorbereiten(rows, auswahl), [rows, auswahl]);
+  const umschalten = (key: string) => {
+    setKopiert("");
+    setAuswahl((alt) => { const n = new Set(alt); if (n.has(key)) n.delete(key); else n.add(key); return n; });
+  };
+  const heuteFaellig = rows.filter((r) => r.auswaehlbar && r.zustand === "faellig").map((r) => r.key);
+  const kopieren = async () => {
+    try { await navigator.clipboard.writeText(vorbereitung.text); setKopiert("ok"); } catch { setKopiert("fehler"); }
+  };
 
   return (
     <section className={styles.wrap} aria-label="Schulungsstand je Streamer">
@@ -41,7 +53,15 @@ export function AkademieTabelle({ rows, stand, starStand }: { rows: TabRow[]; st
           </select>
         </label>
       </div>
-      <p className={styles.anzahl} aria-live="polite">{sichtbar.length} von {rows.length} Streamern</p>
+      <div className={styles.auswahlLeiste}>
+        <p className={styles.anzahl} aria-live="polite">{sichtbar.length} von {rows.length} Streamern · {auswahl.size} ausgewählt</p>
+        <button type="button" className={styles.knopf} onClick={() => { setAuswahl(new Set(heuteFaellig)); setKopiert(""); }} disabled={heuteFaellig.length === 0}>
+          Alle heute fälligen auswählen ({heuteFaellig.length})
+        </button>
+        <button type="button" className={styles.knopfLeise} onClick={() => { setAuswahl(new Set()); setKopiert(""); }} disabled={auswahl.size === 0}>
+          Auswahl leeren
+        </button>
+      </div>
 
       {sichtbar.length === 0 ? (
         <p className={styles.leer}>Kein Streamer passt zu „{q}“. Suche nach einem anderen Namen oder einer Gruppe.</p>
@@ -64,7 +84,11 @@ export function AkademieTabelle({ rows, stand, starStand }: { rows: TabRow[]; st
               {sichtbar.map((r) => (
                 <tr key={r.key}>
                   <th scope="row" className={styles.fix}>
-                    <span className={styles.handle}>@{r.handle}</span>
+                    <label className={styles.wahl}>
+                      <input type="checkbox" checked={auswahl.has(r.key)} disabled={!r.auswaehlbar} onChange={() => umschalten(r.key)}
+                        aria-label={r.auswaehlbar ? `@${r.handle} für die Schulung vorbereiten` : `@${r.handle} nicht auswählbar (${ZUSTAND_TEXT[r.zustand]})`} />
+                      <span className={styles.handle}>@{r.handle}</span>
+                    </label>
                     <span className={styles.markt} data-markt={r.market}>{r.market}</span>
                   </th>
                   <td>{r.gruppe}</td>
@@ -98,6 +122,38 @@ export function AkademieTabelle({ rows, stand, starStand }: { rows: TabRow[]; st
           </table>
         </div>
       )}
+
+      {/* Vorbereitung je Creator. Nichts wird gesendet: Senden ist bis zu Nesips Freigabe gesperrt. */}
+      <section className={styles.vorbereitung} aria-label="Schulung vorbereiten" aria-live="polite">
+        <h3 className={styles.vTitel}>Schulung vorbereiten</h3>
+        {vorbereitung.items.length === 0 && vorbereitung.uebersprungen.length === 0 ? (
+          <p className={styles.leise}>Wähle in der Tabelle Streamer aus. Hier erscheint dann je Creator die nächste Lektion mit Sprache und Paket.</p>
+        ) : (
+          <>
+            <ul className={styles.vListe}>
+              {vorbereitung.items.map((i) => (
+                <li key={i.key}>
+                  <b>@{i.handle}</b>
+                  <span>{i.lektion} · {i.titel.replace(/^[A-Z0-9]+ · /, "")}</span>
+                  <span className={styles.leise}>Paket {i.paket} · {i.format}{i.faelligAm ? ` · fällig ${tag(i.faelligAm)}` : ""}</span>
+                </li>
+              ))}
+            </ul>
+            {vorbereitung.uebersprungen.length ? (
+              <p className={styles.leise}>Nicht vorbereitet: {vorbereitung.uebersprungen.map((u) => `@${u.handle} (${u.grund})`).join(", ")}</p>
+            ) : null}
+            <div className={styles.vKnoepfe}>
+              <button type="button" className={styles.knopf} onClick={kopieren} disabled={vorbereitung.items.length === 0}>Liste kopieren</button>
+              <button type="button" className={styles.knopfGesperrt} disabled aria-describedby="senden-gesperrt">Senden</button>
+            </div>
+            <p id="senden-gesperrt" className={styles.gesperrt}>
+              Senden ist gesperrt: Es geht nichts an Creator raus, auch nicht über den Z Fold, bis Nesip ausdrücklich „senden“ freigibt.
+            </p>
+            {kopiert === "ok" ? <p className={styles.leise}>Liste in die Zwischenablage kopiert.</p> : null}
+            {kopiert === "fehler" ? <p className={styles.gesperrt}>Kopieren nicht möglich. Erlaube die Zwischenablage im Browser und versuche es noch einmal.</p> : null}
+          </>
+        )}
+      </section>
     </section>
   );
 }

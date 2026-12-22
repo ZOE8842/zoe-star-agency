@@ -50,7 +50,12 @@ test('Suche und Sortierung', () => {
 test('Seite: Tabelle oben, kein Sendeknopf, feste Spalte und seitliches Scrollen nur in der Tabelle', () => {
   const page = read('app/portal/admin/akademie/page.tsx'), comp = read('components/planung/AkademieTabelle.tsx'), css = read('components/planung/AkademieTabelle.module.css')
   assert.ok(page.indexOf('<AkademieTabelle') < page.indexOf('<Akademie snapshot'))
-  for (const bad of ['fetch(', '<button', 'onSubmit', 'formAction']) assert.equal(comp.includes(bad), false, bad)
+  for (const bad of ['fetch(', 'onSubmit', 'formAction', 'action=', 'sendBeacon', 'XMLHttpRequest']) assert.equal(comp.includes(bad), false, bad)
+  // Nesip 22.12.: Senden sichtbar, aber dauerhaft deaktiviert und ohne Aktion
+  const senden = comp.match(/<button[^>]*>Senden<\/button>/)
+  assert.ok(senden, 'Senden-Knopf vorhanden')
+  assert.match(senden[0], / disabled[ >]/)
+  assert.equal(/onClick/.test(senden[0]), false)
   assert.match(css, /\.scroll \{ overflow-x: auto/)
   assert.match(css, /\.fix \{ position: sticky; left: 0/)
   assert.ok(comp.includes('r.gradQuelle'))
@@ -69,4 +74,21 @@ test('Codex P2: leerer Lehrplan -> zurückgestellt mit Hinweis, nie "alles erhal
   const [r] = T.buildTabRows([P('1', 'mila', {sent: ['T1']})], [], [], null)
   assert.deepEqual([r.zustand, r.done, r.next], ['unklar', null, null])
   assert.match(r.hinweis, /kein Lehrplan/)
+})
+
+test('Vorbereitung je Creator: nur auswählbare mit Sprache, Paket wie am Fold, Überspringen mit Grund, nichts gesendet', () => {
+  const rows = T.buildTabRows([
+    P('1', 'mila', {sent: ['T1'], lang: 'DE', format: 'Folien + Video'}),
+    P('2', 'bea', {sent: ['T1', 'R1', 'R2'], lang: 'DE'}),
+    P('3', 'cora', {sent: null, lang: 'DE'}),
+    P('4', 'tr_one', {sent: [], lang: 'TR', format: 'nur Folien'}),
+    P('5', 'ohne_sprache', {sent: ['T1']}),
+  ], L, [], {today: [{id: '1', lessonId: 'R1', dueOn: '2026-12-22'}], later: []})
+  assert.deepEqual(rows.map((r) => r.auswaehlbar), [true, false, false, true, true])
+  const v = T.vorbereiten(rows, new Set(rows.map((r) => r.key)))
+  assert.deepEqual(v.items.map((i) => [i.handle, i.lektion, i.paket, i.format]), [['mila', 'R1', 'DE R1', 'Folien + Video'], ['tr_one', 'T1', 'TR T1', 'nur Folien']])
+  assert.deepEqual(v.uebersprungen.map((u) => [u.handle, u.grund]), [['bea', 'hat alle Lektionen'], ['cora', 'Verlauf unklar oder kein Lehrplan'], ['ohne_sprache', 'Schulungssprache unbekannt']])
+  assert.match(v.text, /^Schulung vorbereitet \(nicht gesendet\): 2 Creator/)
+  assert.match(v.text, /@mila · DE R1 · Folien \+ Video · fällig 22\.12\./)
+  assert.equal(T.vorbereiten(rows, new Set()).items.length, 0)
 })
