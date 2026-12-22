@@ -1,7 +1,8 @@
 // POST /api/sync/akademie-versand · Haupt-PC holt Schulungs-Sendeaufträge ab und meldet Ergebnisse (0082, Agent 07).
 // Auth: Authorization: Bearer <AKADEMIE_VERSAND_BEARER> (eigener Schlüssel, fail-closed 503 wenn nicht gesetzt).
 // Aufträge entstehen NUR durch Nesips Druck in der App (academy_send_request). Dieser Endpunkt kann keine
-// Aufträge anlegen, nur: "claim" (ältesten wartenden übernehmen), "finish" (Ergebnis), "stop" (Stoppregel).
+// Aufträge anlegen, nur: "claim" (ältesten wartenden übernehmen, mit Lease-Token), "heartbeat" (vor JEDEM
+// Sendeschritt, 0083), "finish" (Ergebnis, nur mit Token), "stop" (Stoppregel).
 // Antwort enthält nur den einen übernommenen Auftrag. Nichts wird protokolliert (das Protokoll liegt in 0082).
 
 import { NextRequest, NextResponse } from "next/server";
@@ -17,9 +18,11 @@ const NO_STORE = { "Cache-Control": "no-store" };
 
 const Body = z.discriminatedUnion("action", [
   z.object({ action: z.literal("claim") }).strict(),
+  z.object({ action: z.literal("heartbeat"), id: z.number().int().positive(), token: z.string().uuid() }).strict(),
   z.object({
     action: z.literal("finish"),
     id: z.number().int().positive(),
+    token: z.string().uuid(),
     status: z.enum(["gesendet", "unklar", "fehler", "abgebrochen", "uebersprungen"]),
     note: z.string().max(300).nullable().optional(),
     beleg: z.string().max(200).nullable().optional(),
@@ -47,9 +50,11 @@ export async function POST(request: NextRequest) {
   const d = b.data;
   const res = d.action === "claim"
     ? await sb.rpc("academy_send_claim")
-    : d.action === "finish"
-      ? await sb.rpc("academy_send_finish", { p_id: d.id, p_status: d.status, p_note: d.note ?? null, p_beleg: d.beleg ?? null })
-      : await sb.rpc("academy_send_stop", { p_note: d.note });
+    : d.action === "heartbeat"
+      ? await sb.rpc("academy_send_heartbeat", { p_id: d.id, p_token: d.token })
+      : d.action === "finish"
+        ? await sb.rpc("academy_send_finish", { p_id: d.id, p_token: d.token, p_status: d.status, p_note: d.note ?? null, p_beleg: d.beleg ?? null })
+        : await sb.rpc("academy_send_stop", { p_note: d.note });
   if (res.error) {
     if (isMissingRelation(res.error) || res.error.code === "PGRST202") return NextResponse.json({ ok: false, reason: "store_missing" }, { status: 503 });
     return NextResponse.json({ ok: false, reason: "store_failed" }, { status: 502 });

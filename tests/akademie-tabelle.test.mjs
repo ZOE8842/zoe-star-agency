@@ -89,11 +89,13 @@ test('Vorbereitung je Creator: nur auswählbare mit Sprache, Paket wie am Fold, 
     P('3', 'cora', {sent: null, lang: 'DE'}),
     P('4', 'tr_one', {sent: [], lang: 'TR', format: 'nur Folien'}),
     P('5', 'ohne_sprache', {sent: ['T1']}),
-  ], L, [], {today: [{id: '1', lessonId: 'R1', dueOn: '2026-12-22'}], later: []})
-  assert.deepEqual(rows.map((r) => r.auswaehlbar), [true, false, false, true, true])
+    P('6', 'inaktiv', {sent: ['T1'], lang: 'DE'}), // nicht im Fold-Plan (Codex 00 P2)
+  ], L, [], {today: [{id: '1', lessonId: 'R1', dueOn: '2026-12-22'}],
+    later: [{id: '4', lessonId: 'T1', dueOn: '2026-12-23'}, {id: '5', lessonId: 'R1', dueOn: '2026-12-23'}]})
+  assert.deepEqual(rows.map((r) => r.auswaehlbar), [true, false, false, true, true, false])
   const v = T.vorbereiten(rows, new Set(rows.map((r) => r.key)))
   assert.deepEqual(v.items.map((i) => [i.handle, i.lektion, i.paket, i.format]), [['mila', 'R1', 'DE R1', 'Folien + Video'], ['tr_one', 'T1', 'TR T1', 'nur Folien']])
-  assert.deepEqual(v.uebersprungen.map((u) => [u.handle, u.grund]), [['bea', 'hat alle Lektionen'], ['cora', 'Verlauf unklar oder kein Lehrplan'], ['ohne_sprache', 'Schulungssprache unbekannt']])
+  assert.deepEqual(v.uebersprungen.map((u) => [u.handle, u.grund]), [['bea', 'hat alle Lektionen'], ['cora', 'Verlauf unklar oder kein Lehrplan'], ['ohne_sprache', 'Schulungssprache unbekannt'], ['inaktiv', 'nicht im Fold-Plan (inaktiv, ohne aktuelle Gruppe oder gesperrt)']])
   assert.match(v.text, /^Schulung vorbereitet \(nicht gesendet\): 2 Creator/)
   assert.match(v.text, /@mila · DE R1 · Folien \+ Video · fällig 22\.12\./)
   assert.equal(T.vorbereiten(rows, new Set()).items.length, 0)

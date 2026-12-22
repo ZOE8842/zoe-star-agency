@@ -2,11 +2,13 @@
 
 // Akademie · Senden-Knopf (Nesip 22.12.2026: "Den Senden-Knopf einbauen"). Agent 07.
 // Regeln: Nur ein freigegebener Admin, nur nach Bestätigung im Dialog ("SENDEN <Anzahl>").
-// Die Aktion legt ausschließlich Aufträge in 0082 an (academy_send_request). Sie sendet selbst nichts:
+// Die Aktion legt ausschließlich Aufträge an (academy_send_request, seit 0083 NUR über service_role, damit
+// niemand die Prüfungen hier umgehen kann; die RPC prüft die Admin-ID zusätzlich selbst). Sie sendet nichts:
 // Der Haupt-PC holt die Aufträge ab und sendet am Akademie-Fold je Auftrag genau eine Person.
 // Die Auswahl wird hier aus dem Datenstand NEU berechnet; Daten aus dem Browser zählen nur als Schlüssel.
 
 import { revalidatePath } from "next/cache";
+import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import { requireAdmin } from "@/lib/supabase/auth-helpers";
 import { hasLiveAccess } from "@/lib/live/access-once";
 import { isMissingRelation } from "@/lib/live/data";
@@ -18,11 +20,21 @@ export type SendenErgebnis = { ok: true; angelegt: number; doppelt: number } | {
 
 const KEY_RE = /^(DE|FR):([0-9]{5,25}|@[a-z0-9._]{1,24})$/;
 
+// service_role nur hier auf dem Server, nur für academy_send_request (0083). Ohne Schlüssel: kein Senden.
+function bestellClient(): SupabaseClient | null {
+  const url = process.env.NEXT_PUBLIC_SUPABASE_URL, key = process.env.SUPABASE_SERVICE_ROLE_KEY;
+  return url && key ? createClient(url, key, { auth: { autoRefreshToken: false, persistSession: false } }) : null;
+}
+
 // erwartet: der im Dialog gezeigte Inhalt je Empfänger ("<Markt>:<ID>|<Lektion>|<Paket>", siehe planInhalt).
 // Weicht der neu berechnete Plan auch nur in einem Punkt ab, wird nichts angelegt (Codex R1 P1).
 export async function schulungSendenAction(keys: string[], bestaetigung: string, erwartet: string[]): Promise<SendenErgebnis> {
-  const { supabase } = await requireAdmin();
+  const { supabase, user } = await requireAdmin();
   if (!(await hasLiveAccess(supabase))) return { ok: false, message: "Kein Zugriff. Dieses Konto ist nicht als Admin freigegeben." };
+  const sr = bestellClient();
+  if (!sr) return { ok: false, message: "Sendeweg nicht verbunden (Server-Schlüssel fehlt)." };
+  // nur Protokoll eines abgelehnten Drucks: leere Liste, die Datenbank legt nichts an
+  const ablehnen = () => sr.rpc("academy_send_request", { p_admin: user.id, p_items: [], p_bestaetigung: "STAND GEAENDERT" });
   if (!Array.isArray(keys) || keys.length < 1 || keys.length > 30 || !keys.every((k) => typeof k === "string" && KEY_RE.test(k))) {
     return { ok: false, message: "Auswahl ungültig. Wähle 1 bis 30 Streamer aus." };
   }
@@ -35,14 +47,14 @@ export async function schulungSendenAction(keys: string[], bestaetigung: string,
   const plan = sendenPlan(vorbereiten(tabRows, new Set(keys)), new Set(versand.belegt));
   // Bestätigung muss zur Anzahl passen, die der Server berechnet. Weicht sie ab, hat sich der Stand geändert.
   if (plan.items.length === 0) {
-    await supabase.rpc("academy_send_request", { p_items: [], p_bestaetigung: "STAND GEAENDERT" }); // nur Protokoll
+    await ablehnen();
     return { ok: false, message: "Keiner der ausgewählten Streamer kann gerade eine Schulung bekommen." };
   }
   if (bestaetigung !== `SENDEN ${plan.items.length}` || !Array.isArray(erwartet) || erwartet.length > 30
       || JSON.stringify(planInhalt(plan.items)) !== JSON.stringify([...erwartet].map(String).sort())) {
     // Codex R2 P2: auch dieser Druck kommt ins Protokoll. Absichtlich falscher Bestätigungstext ->
     // die Datenbank legt nichts an und schreibt nur einen Eintrag "abgelehnt" (wer, wann).
-    await supabase.rpc("academy_send_request", { p_items: [], p_bestaetigung: "STAND GEAENDERT" });
+    await ablehnen();
     return { ok: false, message: "Der Stand hat sich geändert. Seite neu laden und noch einmal prüfen." };
   }
   const items = plan.items.map((i) => ({
@@ -53,9 +65,10 @@ export async function schulungSendenAction(keys: string[], bestaetigung: string,
   if (items.some((i) => versand.belegt.includes(belegKey(i.market, i.person_id, i.lesson_id)))) {
     return { ok: false, message: "Der Stand hat sich geändert. Seite neu laden und noch einmal prüfen." };
   }
-  const { data, error } = await supabase.rpc("academy_send_request", { p_items: items, p_bestaetigung: bestaetigung });
+  const { data, error } = await sr.rpc("academy_send_request", { p_admin: user.id, p_items: items, p_bestaetigung: bestaetigung });
   if (error) {
-    return { ok: false, message: isMissingRelation(error) ? "Sendeweg nicht verbunden (0082 nicht eingespielt)." : "Aufträge konnten nicht angelegt werden." };
+    const fehlt = isMissingRelation(error) || error.code === "PGRST202" || error.code === "42883";
+    return { ok: false, message: fehlt ? "Sendeweg nicht verbunden (0083 nicht eingespielt)." : "Aufträge konnten nicht angelegt werden." };
   }
   const d = data as { ok?: boolean; created?: number; duplicates?: number; reason?: string };
   if (!d?.ok) {

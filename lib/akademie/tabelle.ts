@@ -116,7 +116,9 @@ export function buildTabRows(
       hinweis: hinweise.join(" · "),
       lang: p.lang ?? null,
       format: p.format ?? null,
-      auswaehlbar: !!next && !!sent && lessons.length > 0,
+      // Codex 00 P2: nur wer im Fold-Plan steht (heute oder später fällig). Der Plan kommt aus academyPreview und
+      // enthält nur aktive, nicht gesperrte Personen aus aktuellen Gruppen (bzw. bestätigte Ausnahmen).
+      auswaehlbar: !!next && !!sent && lessons.length > 0 && (zustand === "faellig" || zustand === "spaeter"),
     };
   });
 }
@@ -163,7 +165,8 @@ export function vorbereiten(rows: TabRow[], keys: ReadonlySet<string>): Vorberei
   for (const r of rows) {
     if (!keys.has(r.key)) continue;
     if (!r.auswaehlbar || !r.next) {
-      uebersprungen.push({ handle: r.handle, grund: r.zustand === "fertig" ? "hat alle Lektionen" : "Verlauf unklar oder kein Lehrplan" });
+      uebersprungen.push({ handle: r.handle, grund: r.zustand === "fertig" ? "hat alle Lektionen"
+        : r.zustand === "offen" ? "nicht im Fold-Plan (inaktiv, ohne aktuelle Gruppe oder gesperrt)" : "Verlauf unklar oder kein Lehrplan" });
       continue;
     }
     if (!r.lang) {
