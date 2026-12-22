@@ -77,10 +77,10 @@ test('Dashboard: Tageswert, Kennzahlen und Overview-Kacheln aelter als 20 Min. k
 
 test('Codex-P1: Alarm-Nachpruefung ueber denselben Planer (ohne 10-Min.-Sperre, im Budget, nur beantwortet)', async () => {
   const S = await import('data:text/javascript;base64,' + Buffer.from(stripTypeScriptTypes(read('lib/live/selection.ts'))).toString('base64'))
-  const base = {id: 'a', market: 'DE', room: '1', handle: 'a', at: now - 1 * min, requestedAt: now - 7 * min, checkedAt: now - 2 * min}
+  const base = {id: 'a', market: 'DE', room: '1', handle: 'a', at: now - 1 * min, requestedAt: now - 11 * min, checkedAt: now - 2 * min}
   assert.equal(S.anforderbar(base, now), null)                               // ohne Alarm: 10-Min.-Sperre
   assert.equal(S.anforderbar({...base, alarm: true}, now), 'alarm')          // Alarm: Nachpruefung
-  assert.equal(S.anforderbar({...base, alarm: true, requestedAt: now - 3 * min}, now), null) // nicht oefter als 5 Min.
+  assert.equal(S.anforderbar({...base, alarm: true, requestedAt: now - 9 * min, checkedAt: now - 2 * min}, now), null) // im 10-Min.-Block: nie (Blockzaehler)
   assert.equal(S.anforderbar({...base, alarm: true, checkedAt: null}, now), null)            // unbeantwortet: nie
   assert.equal(S.planCheckRequests([{...base, alarm: true}], S.CHECK_HOUR_CAP, {now}).length, 0) // Budget gilt
   assert.match(sync, /const pool = \[\.\.\.res\.pending, \.\.\.res\.scout\.filter\(\(s\) => needs\.has\(alarmKey\(s\)\)\)\];/)
