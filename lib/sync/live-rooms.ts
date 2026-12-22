@@ -331,7 +331,9 @@ async function autoRequestChecksMarket(
       if (error || !Array.isArray(part) || part.length >= OPEN_CHECK_ROWS) return 0; // ohne sicheren Lesewert keine Auftraege
       for (const r of part as { room_id: string; creator_id: string }[]) used.add(`${r.room_id}|${r.creator_id}`);
     }
-    const planbar = pending.filter((c) => !(used.has(`${c.room}|${c.id}`) && anforderbar(c, now, UNBEANTWORTET_MIT_PROTOKOLL_MS) === "unbeantwortet"));
+    const planbar = pending.filter((c) => !(used.has(`${c.room}|${c.id}`) && anforderbar(c, now, UNBEANTWORTET_MIT_PROTOKOLL_MS) === "unbeantwortet") &&
+      // Codex-P2 R4: fremde Auftraege der letzten Stunde vorab ausfiltern (belegen keine Planplaetze)
+      !(c.requestedAt !== null && fremd.has(`${c.room}|${c.id}|${c.requestedAt}`)));
     let ok = 0;
     for (const c of planCheckRequests(planbar, hour, { market, block, now, unbeantwortetNach: UNBEANTWORTET_MIT_PROTOKOLL_MS })) {
       const kind = anforderbar(c, now, UNBEANTWORTET_MIT_PROTOKOLL_MS);
