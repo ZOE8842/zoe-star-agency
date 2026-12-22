@@ -288,18 +288,23 @@ async function autoRequestChecksMarket(
   // Hotfix 7.1.8 (0085): mit Versuchsprotokoll exakter Zaehler und Schreiben ueber live_check_attempt
   // (Budget, Block, Einmaligkeit und atomares Setzen in der Datenbank). Fehlt 0085: Weg wie 7.1.7.
   const proto = await attemptCounts(sb, market, now);
+  if (proto === "unlesbar") return 0; // Codex-P2: Rueckfall nur bei nachweislich fehlender Migration
   if (proto) {
-    // Uebergang: in der ersten Stunde nach dem Einspielen fehlen alte Versuche im Protokoll -> Maximum
-    const hour = Math.max(proto.hour, versucheStunde0);
+    // Codex-P2 Uebergang: solange das Protokoll juenger als eine Stunde ist, fehlen fruehere Versuche;
+    // dann zaehlen die Zeilen aus live_rooms ZUSAETZLICH (konservativ), und die Datenbank bekommt ein
+    // entsprechend kleineres Stundenbudget. Danach zaehlt nur das Protokoll (exakt).
+    const extra = proto.vollStunde ? 0 : versucheStunde0;
+    const hour = proto.hour + extra;
+    const capDb = Math.max(0, CHECK_HOUR_CAP - extra);
     const block = Math.max(0, Math.min(blockLeft, CHECK_BLOCK - proto.block));
-    if (!block) return 0;
+    if (!block || !capDb) return 0;
     let ok = 0;
     for (const c of planCheckRequests(pending, hour, { market, block, now, unbeantwortetNach: UNBEANTWORTET_MIT_PROTOKOLL_MS })) {
       const kind = anforderbar(c, now, UNBEANTWORTET_MIT_PROTOKOLL_MS);
       if (!kind || (c.requestedAt !== null && !c.requestedRaw)) continue;
       const { data: res, error } = await sb.rpc("live_check_attempt", {
         p_market: market, p_room_id: c.room, p_creator_id: c.id, p_old: c.requestedRaw, p_kind: kind,
-        p_hour_cap: CHECK_HOUR_CAP, p_block: CHECK_BLOCK,
+        p_hour_cap: capDb, p_block: CHECK_BLOCK,
       });
       if (error) break; // ohne sichere Antwort keine weiteren Auftraege
       if (res === "ok") ok++;
@@ -326,16 +331,23 @@ async function autoRequestChecksMarket(
   return requested;
 }
 
-/** Hotfix 7.1.8: Versuche der letzten Stunde / 10 Min. aus dem Protokoll (0085); null = Protokoll fehlt/unlesbar. */
-async function attemptCounts(sb: SupabaseClient, market: string, now: number): Promise<{ hour: number; block: number } | null> {
+/**
+ * Hotfix 7.1.8: Versuche der letzten Stunde / 10 Min. aus dem Protokoll (0085).
+ * null = Migration fehlt (Rueckfall auf 7.1.7), "unlesbar" = anderer Fehler (dann keine Auftraege).
+ * vollStunde = das Protokoll reicht mindestens eine Stunde zurueck (sonst Uebergang).
+ */
+async function attemptCounts(sb: SupabaseClient, market: string, now: number): Promise<{ hour: number; block: number; vollStunde: boolean } | null | "unlesbar"> {
   const q = (ms: number) => sb
     .from("live_check_attempts")
     .select("id", { count: "exact", head: true })
     .eq("market", market)
     .gt("attempted_at", new Date(now - ms).toISOString());
-  const [h, b] = await Promise.all([q(3600_000), q(BLOCK_GAP_MS)]);
-  if (h.error || b.error || typeof h.count !== "number" || typeof b.count !== "number") return null;
-  return { hour: h.count, block: b.count };
+  const alt = sb.from("live_check_attempts").select("id").lte("attempted_at", new Date(now - 3600_000).toISOString()).limit(1);
+  const [h, b, o] = await Promise.all([q(3600_000), q(BLOCK_GAP_MS), alt]);
+  const err = h.error ?? b.error ?? o.error;
+  if (err) return isMissingRelation(err) || err.code === "PGRST205" || err.code === "42P01" ? null : "unlesbar";
+  if (typeof h.count !== "number" || typeof b.count !== "number" || !Array.isArray(o.data)) return "unlesbar";
+  return { hour: h.count, block: b.count, vollStunde: o.data.length > 0 };
 }
 
 // Hotfix 7.1.6: juengstes Ergebnis (eligible/not_eligible/unklar) fuer Creator+Raum aus den geladenen

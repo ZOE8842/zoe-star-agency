@@ -73,3 +73,14 @@ test('Eingaben geprueft, Rechte nur service_role, Rueckweg entfernt alles', asyn
   assert.equal((await pg.query("select count(*)::int n from information_schema.tables where table_name='live_check_attempts'")).rows[0].n, 0)
   assert.equal((await pg.query("select count(*)::int n from pg_proc where proname='live_check_attempt'")).rows[0].n, 0)
 })
+
+test('Codex-P2: service_role darf das Protokoll lesen; Nachweis "unbeantwortet" bleibt ueber 2 Tage', async () => {
+  const pg = await db()
+  await pg.exec("insert into public.live_rooms values ('DE','9','c9','2026-12-22T10:00:00Z')")
+  await pg.exec("insert into public.live_check_attempts (market, room_id, creator_id, kind, attempted_at) values ('DE','9','c9','unbeantwortet', now() - interval '3 days'), ('DE','8','c8','neu', now() - interval '3 days')")
+  assert.equal(await call(pg, '9', '2026-12-22T10:00:00Z', 'unbeantwortet'), 'retry_used')
+  const left = (await pg.query("select kind from public.live_check_attempts where attempted_at < now() - interval '2 days'")).rows.map((r) => r.kind)
+  assert.deepEqual(left, ['unbeantwortet'])                       // alter Normalversuch geloescht, Nachweis bleibt
+  await pg.exec('set role service_role')
+  assert.equal((await pg.query('select count(*)::int n from public.live_check_attempts')).rows[0].n >= 1, true)
+})

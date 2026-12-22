@@ -166,9 +166,12 @@ for (const m of ['DE', 'FR']) {
 test('Sync 7.1.8: Protokoll-Weg ueber live_check_attempt, Rueckfall ohne 0085', () => {
   const src = readFileSync(new URL('../lib/sync/live-rooms.ts', import.meta.url), 'utf8')
   assert.match(src, /const proto = await attemptCounts\(sb, market, now\);/)
-  assert.match(src, /const hour = Math\.max\(proto\.hour, versucheStunde0\);/)
+  // Codex-P2: Uebergang konservativ (Summe), DB-Budget entsprechend kleiner; Lesefehler -> keine Auftraege
+  assert.match(src, /const extra = proto\.vollStunde \? 0 : versucheStunde0;/)
+  assert.match(src, /const capDb = Math\.max\(0, CHECK_HOUR_CAP - extra\);/)
   assert.match(src, /sb\.rpc\("live_check_attempt", \{/)
-  assert.match(src, /p_hour_cap: CHECK_HOUR_CAP, p_block: CHECK_BLOCK,/)
+  assert.match(src, /p_hour_cap: capDb, p_block: CHECK_BLOCK,/)
+  assert.match(src, /if \(proto === "unlesbar"\) return 0;/)
   assert.match(src, /if \(error\) break;/)
-  assert.match(src, /if \(h\.error \|\| b\.error \|\| typeof h\.count !== "number" \|\| typeof b\.count !== "number"\) return null;/)
+  assert.match(src, /isMissingRelation\(err\) \|\| err\.code === "PGRST205" \|\| err\.code === "42P01" \? null : "unlesbar"/)
 })

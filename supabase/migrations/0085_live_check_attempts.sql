@@ -9,7 +9,8 @@
 --   * Stundenbudget und 10-Min.-Block werden in der Datenbank geprueft (auch bei parallelen Syncs),
 --   * check_requested_at wird nur gegen den gelesenen alten Wert gesetzt (sonst 'stale'),
 --   * 'unbeantwortet' hoechstens einmal je Markt+Raum+Creator ('retry_used').
--- Schreiben nur service_role (Sync). Keine Leserechte fuer anon/authenticated. Protokoll 2 Tage.
+-- Schreiben nur ueber die Funktion (service_role), Lesen service_role. Keine Rechte fuer anon/authenticated.
+-- Protokoll 2 Tage, Nachweis 'unbeantwortet' 30 Tage.
 
 create table if not exists public.live_check_attempts (
   id bigserial primary key,
@@ -28,6 +29,8 @@ revoke all on table public.live_check_attempts from public;
 revoke all on table public.live_check_attempts from anon, authenticated;
 revoke all on sequence public.live_check_attempts_id_seq from public;
 revoke all on sequence public.live_check_attempts_id_seq from anon, authenticated;
+-- Codex-P2: der Sync liest die Zaehler mit service_role (Schreiben nur ueber live_check_attempt)
+grant select on table public.live_check_attempts to service_role;
 
 create or replace function public.live_check_attempt(
   p_market text,
@@ -59,7 +62,10 @@ begin
   -- eine Sperre je Markt: Zaehlen und Setzen sind damit auch bei parallelen Syncs atomar
   perform pg_advisory_xact_lock(hashtext('live_check_attempt:' || p_market));
 
-  delete from public.live_check_attempts where attempted_at < v_now - interval '2 days';
+  -- Zaehler brauchen 1 Stunde; der Nachweis der EINMALIGEN Wiederholung bleibt 30 Tage (Codex-P2)
+  delete from public.live_check_attempts
+   where (kind <> 'unbeantwortet' and attempted_at < v_now - interval '2 days')
+      or (kind = 'unbeantwortet' and attempted_at < v_now - interval '30 days');
 
   select count(*) into v_hour from public.live_check_attempts
    where market = p_market and attempted_at > v_now - interval '1 hour';
