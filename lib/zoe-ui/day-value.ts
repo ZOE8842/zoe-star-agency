@@ -27,7 +27,8 @@ export const DAY_MS = 86_400_000;
 export const WEEK_MATCH_MS = 30 * 60_000;
 const HM = new Intl.DateTimeFormat("de-DE", { timeZone: "Europe/Berlin", hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
 const hm = (iso: string) => HM.format(new Date(iso));
-const n = (v: number | string) => (typeof v === "number" ? v : Number(v));
+const n = (v: number | string) => typeof v === "number" ? v
+  : typeof v === "string" && /^[0-9]+$/.test(v) ? Number(v) : NaN;
 
 /** Juengster gueltiger Tageswert eines Markts (Zukunft > 2 Min. verworfen). */
 export function latestDayValue(rows: DayValueRow[], market: string, now: number): DayValueRow | null {
@@ -37,7 +38,7 @@ export function latestDayValue(rows: DayValueRow[], market: string, now: number)
     const v = n(r.diamonds);
     const ds = Date.parse(r.day_start);
     if (r.market !== market || !Number.isFinite(t) || t > now + 2 * 60_000 || !Number.isSafeInteger(v) || v < 0) continue;
-    if (!Number.isFinite(ds) || ds > now || now - ds >= DAY_MS) continue; // nicht der laufende Backstage-Tag
+    if (!Number.isFinite(ds) || t < ds || ds > now || now - ds >= DAY_MS) continue; // nicht der laufende Backstage-Tag
     if (!best || t > Date.parse(best.source_at)) best = r;
   }
   return best;

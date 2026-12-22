@@ -13,7 +13,7 @@ const load = async (p) => import('data:text/javascript;base64,' +
   Buffer.from(stripTypeScriptTypes(readFileSync(new URL('../' + p, import.meta.url), 'utf8'))).toString('base64'))
 const S = await load('lib/live/selection.ts')
 // live-rooms.ts ohne Importe laden (wie pruefauftraege-u711), nur fuer verdeckteVersuche
-const Ljs = 'const CHECK_TTL_MS = 5 * 60_000;\n' +stripTypeScriptTypes(readFileSync(new URL('../lib/sync/live-rooms.ts', import.meta.url), 'utf8')).replace(/^import[\s\S]*?from\s+"[^"]+";\s*$/gm, '')
+const Ljs = 'const CHECK_TTL_MS = 5 * 60_000; const UNBEANTWORTET_NACH_MS = 15 * 60_000;\n' +stripTypeScriptTypes(readFileSync(new URL('../lib/sync/live-rooms.ts', import.meta.url), 'utf8')).replace(/^import[\s\S]*?from\s+"[^"]+";\s*$/gm, '')
 const L = await import('data:text/javascript;base64,' + Buffer.from(Ljs).toString('base64'))
 
 const now = 1_800_000_000_000
@@ -34,10 +34,17 @@ for (const m of ['DE', 'FR']) {
     assert.equal(S.anforderbar(k(m, 'a'), now), 'neu')
   })
 
-  test(`${m}: unbeantworteter Auftrag wird nie automatisch wiederholt (kein Nachweis)`, () => {
-    for (const reqMin of [1, 14, 16, 61, 300]) assert.deepEqual(plan([k(m, 'a', {reqMin})], m), [], `req ${reqMin}`)
-    // Ergebnis VOR dem Auftrag ist keine Antwort
-    assert.deepEqual(plan([k(m, 'a', {reqMin: 90, chkMin: 120})], m), [])
+  // Hotfix 7.1.7 (Entscheidung Oberchat 23.12.): Der Pruefdienst verwirft Auftraege > 15 Min. und meldet das;
+  // ein unbeantworteter Auftrag wird nach 15 Min. je NEUER Sichtung neu gestellt (vorher: nie).
+  test(`${m}: unbeantworteter Auftrag -> nach 15 Min. und neuer Sichtung neu, sonst nicht`, () => {
+    for (const reqMin of [1, 14]) assert.deepEqual(plan([k(m, 'a', {reqMin})], m), [], `req ${reqMin}`)
+    for (const reqMin of [16, 61, 300]) assert.deepEqual(plan([k(m, 'a', {reqMin})], m), ['a'], `req ${reqMin}`)
+    assert.equal(S.anforderbar(k(m, 'a', {reqMin: 16}), now), 'unbeantwortet')
+    // keine Sichtung nach dem alten Auftrag -> nicht neu
+    assert.deepEqual(plan([k(m, 'a', {reqMin: 16, seenMin: 17})], m), [])
+    // Ergebnis VOR dem Auftrag ist keine Antwort -> wie unbeantwortet
+    assert.deepEqual(plan([k(m, 'a', {reqMin: 90, chkMin: 120})], m), ['a'])
+    assert.equal(S.UNBEANTWORTET_NACH_MS, 15 * min)
   })
 
   test(`${m}: beantwortet, Ergebnis aelter als 10 Min., neue Sichtung -> Erneuerung`, () => {
@@ -108,10 +115,11 @@ for (const m of ['DE', 'FR']) {
         if (antwortet) for (const r of raeume) if (r.req !== null && (r.chk === null || r.chk < r.req) && jetzt - r.req >= 15 * min) {
           r.chk = r.req + 15 * min; ergebnisse.push({market: m, id: r.id, room: r.room, at: r.chk})
         }
-        const data = {rooms: raeume.map((r) => ({market: m, room: r.room, row: {creator_id: r.id, check_requested_at: r.req === null ? null : new Date(r.req).toISOString()}})),
+        const data = {rooms: raeume.map((r) => ({market: m, room: r.room, row: {creator_id: r.id, first_seen_at: new Date(now).toISOString(), check_requested_at: r.req === null ? null : new Date(r.req).toISOString()}})),
           checks: ergebnisse}
         const zeilen = raeume.filter((r) => r.req !== null && r.req >= jetzt - 3600_000).length
-        const zaehlerStunde = zeilen + L.verdeckteVersuche(data, m, jetzt)
+        // Hotfix 7.1.7: auch ueberschriebene unbeantwortete Versuche (konservative Obergrenze)
+        const zaehlerStunde = zeilen + L.verdeckteVersuche(data, m, jetzt) + L.verdeckteUnbeantwortet(data, m, jetzt)
         const zaehlerBlock = raeume.filter((r) => r.req !== null && r.req >= jetzt - 10 * min).length
         const echtStunde = versuche.filter((v) => v >= jetzt - 3600_000).length
         assert.ok(zaehlerStunde >= echtStunde, `t=${t}: Zaehler ${zaehlerStunde} < echt ${echtStunde}`)
@@ -124,7 +132,8 @@ for (const m of ['DE', 'FR']) {
         assert.ok(versuche.filter((v) => v > jetzt - 10 * min).length <= S.CHECK_BLOCK, `t=${t}: Block`)
         if (t >= 60) for (const r of raeume) { moeglich++; if (r.chk !== null && jetzt - r.chk <= S.BOARD_CHECK_TTL_MS) sichtbar++ }
       }
-      if (!antwortet) assert.equal(versuche.length, anzahl)               // ohne Antwort: genau einmal je Raum
+      // Hotfix 7.1.7: ohne Antwort wird je neuer Sichtung neu gestellt, aber nie ueber das Budget
+      if (!antwortet) assert.ok(versuche.length > anzahl && versuche.length <= 4 * S.CHECK_HOUR_CAP + S.CHECK_BLOCK)
       else if (anzahl === 30) assert.equal(sichtbar, moeglich)              // im Budget: durchgehend sichtbar
       else assert.ok(versuche.length <= 4 * S.CHECK_HOUR_CAP + S.CHECK_BLOCK) // ueber Budget: Grenze haelt
     })
@@ -133,7 +142,7 @@ for (const m of ['DE', 'FR']) {
 
 test('Sync: Update atomar gegen den alten Zeitstempel, kein pauschales Zuruecksetzen', () => {
   const src = readFileSync(new URL('../lib/sync/live-rooms.ts', import.meta.url), 'utf8')
-  assert.match(src, /const versucheStunde = count \+ verdeckteVersuche\(data, market, now\);/)
+  assert.match(src, /const versucheStunde = count \+ verdeckteVersuche\(data, market, now\) \+ verdeckteUnbeantwortet\(data, market, now\);/)
   assert.match(src, /planCheckRequests\(pending, versucheStunde, \{ market, block: blockLeft, now \}\)/)
   assert.match(src, /c\.requestedRaw \? base\.eq\("check_requested_at", c\.requestedRaw\) : base\.is\("check_requested_at", null\)/)
   assert.match(src, /if \(c\.requestedAt !== null && !c\.requestedRaw\) continue;/)

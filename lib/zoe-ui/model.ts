@@ -257,7 +257,8 @@ export interface ZoeFunnel {
   reserved: number; // davon reserviert (Gruen, egal von wem)
   globalOff: number; // davon global ausgeschlossen (altes Rot)
   hiddenMine: number; // davon fuer den Betrachter persoenlich ausgeblendet
-  visible: number; // sichtbar in "LIVE / Scouting"
+  visible: number; // alle persönlich sichtbaren Scout-Profile vor Suche, Supporter-Filter und Seitenteilung
+  visibleBySource?: { master: number; neu: number; backstage: number; unknown: number };
 }
 
 // ── Abdeckung der Masterliste (ZOE 1.6) ─────────────────────────────────────
@@ -330,18 +331,23 @@ export function coverageText(c: ZoeCoverage, now: number): string {
     // Codex P2: der Datenstand reicht nur 6 h zurueck, das steht so in der Anzeige
     ` · heute gesichtet (letzte 6 h) ${c.seenToday}${pct(c.seenToday)}` +
     ` · frisch geprüft ${c.checkedFresh}${pct(c.checkedFresh)}` +
-    ` · geprüft letzte 2 h ${c.checked2h} · ${age}.`
+    ` · davon in 2 h geprüft ${c.checked2h} · Markt insgesamt: ${age}.`
   );
 }
 
 // Zaehlerfolge als eine Zeile fuer den Hinweis (ABNAHME_SCOUT_0003, Fall FR ohne Treffer)
 export function funnelText(f: ZoeFunnel): string {
+  const v = f.visibleBySource;
+  const total = v && f.visible > 0
+    ? ` Scouting vor Suche und Supporter-Filter · ${f.visible} sichtbar insgesamt · ${v.master} Masterliste · ${v.neu} neu · ${v.backstage} Backstage` +
+      (v.unknown ? ` · ${v.unknown} ohne Quelle` : "") + "."
+    : v ? " Kein bestätigtes freies Profil für dich sichtbar." : "";
   return (
     `Zählerfolge ${f.market}: ${f.rows} Raumzeilen` +
     (f.previousDay ? ` (davon ${f.previousDay} vom Vortag ausgeblendet)` : "") +
     ` → ${f.ids} Creator → −${f.team} eigene → −${f.notMaster} nicht Masterliste → ${f.master} Master-Kandidaten` +
     ` → ${f.liveFresh} frisch LIVE → ${f.freeFresh} frisch als frei geprüft` +
-    ` → −${f.reserved} reserviert, −${f.globalOff} global aus, −${f.hiddenMine} für mich ausgeblendet → ${f.visible} sichtbar.` +
+    ` → −${f.reserved} reserviert, −${f.globalOff} global aus, −${f.hiddenMine} für mich ausgeblendet → ${v?.master ?? f.visible} aus der Masterliste angezeigt.` + total +
     // ZOE 1.6: Restfunktionen des alten LIVE-Rasters
     ` Identität offen (ohne stabile ID, nie entscheidbar): ${f.noId} Raumzeilen.` +
     (f.coverage ? " " + coverageText(f.coverage, f.coverageNow ?? Date.now()) : "") +
@@ -374,7 +380,9 @@ export function scoutGap(
   if (unchecked > 0) return "Aktuelle Freigabeprüfung fehlt";
   if (!coverage || coverage.masterTotal == null) return "Abdeckung unbekannt";
   if (coverage.masterTotal === 0) return "Kein aktiver Masterbestand gemeldet";
-  if (coverage.checked2h === 0) return "Keine Prüfung in den letzten 2 Stunden belegt";
+  if (coverage.checked2h === 0) return coverage.lastCheckAt != null
+    ? "Keine Prüfung in den letzten 2 Stunden für die heute gesichteten Masterprofile belegt"
+    : "Keine Prüfung in den letzten 2 Stunden belegt";
   if (coverage.seenToday < coverage.masterTotal || coverage.checkedFresh < coverage.masterTotal)
     return "Masterliste nur teilweise geprüft";
   return null;
@@ -412,6 +420,16 @@ export function funnelFor(input: CandInput, list: ZoeProfile[], market: ZoeMarke
   const master = rest.filter((id) => latest.get(id)!.inMaster);
   const masterSet = new Set(master);
   const byId = new Map(list.filter((p) => p.market === market && !p.own).map((p) => [p.id, p]));
+  // Gleiches Sichtbarkeitskriterium wie countsFor. Die bisherigen Vorstufen
+  // zählen nur die Masterliste. byId enthält den ganzen Markt vor Seitenteilung.
+  const visibleBySource = { master: 0, neu: 0, backstage: 0, unknown: 0 };
+  for (const p of byId.values()) {
+    if (!istFreiLive(p)) continue;
+    if (masterSet.has(p.id)) visibleBySource.master++;
+    else if (p.quelle === "backstage") visibleBySource.backstage++;
+    else if (p.quelle === "neu") visibleBySource.neu++;
+    else visibleBySource.unknown++;
+  }
   const dec = new Map(input.decisions.map((d) => [d.id, d]));
   const hidden = input.hidden ?? new Set<string>();
   const of = (pred: (id: string) => boolean) => master.filter(pred).length;
@@ -452,7 +470,8 @@ export function funnelFor(input: CandInput, list: ZoeProfile[], market: ZoeMarke
     reserved: of((id) => freshFree(id) && dec.get(id)?.state === "green"),
     globalOff: of((id) => freshFree(id) && dec.get(id)?.state === "red"),
     hiddenMine: of((id) => freshFree(id) && hidden.has(id) && dec.get(id)?.state !== "green" && dec.get(id)?.state !== "red"),
-    visible: list.filter((p) => p.market === market && istFreiLive(p) && masterSet.has(p.id)).length,
+    visible: visibleBySource.master + visibleBySource.neu + visibleBySource.backstage + visibleBySource.unknown,
+    visibleBySource,
   };
 }
 
@@ -643,6 +662,7 @@ export interface CandOwn {
   // im neuesten Backstage-Stand gelistet?
   listed: boolean;
   diamonds: number | null;
+  teamMetrics?: { start: number | null; eyes: number | null; views: number | null };
   roomId?: string | null; // aus der vollstaendigen Backstage-Liste, falls geliefert (Text)
 }
 
@@ -685,14 +705,16 @@ export function ownMetrics(
   const noRoom = other
     ? "Feed zeigt einen anderen Raum als Backstage, Werte nicht übernommen"
     : "kein Raum im Feed oder in der Raumverbindung";
-  let minutes: number | null = null;
-  if (!room) notes.minutes = noRoom;
-  else if (!room.startKnown) notes.minutes = "Startzeit unbekannt";
-  else minutes = Math.max(0, Math.floor((now - room.start) / 60_000));
-  const eyes = room ? room.viewersNow : null;
+  // Nur im frischen Team-Snapshot derselben Sitzung. Keine Scout- oder Supporter-Freigabe.
+  // Neue Felder ergaenzen fehlende Raumwerte. Eine echte 0 ist ein Messwert.
+  const team = bsRoom ? o.teamMetrics : undefined;
+  const start = room?.startKnown ? room.start : team?.start;
+  const minutes = start != null && start > 0 && start <= now ? Math.floor((now - start) / 60_000) : null;
+  if (minutes === null) notes.minutes = room ? "Startzeit unbekannt" : noRoom;
+  const eyes = room?.viewersNow ?? team?.eyes ?? null;
   if (eyes === null) notes.eyes = room ? "Raum ohne Zuschauerzahl" : noRoom;
-  const views = room ? room.viewersTotal : null;
-  if (views === null) notes.views = room ? "Aufrufe nur mit Raumverbindung" : noRoom;
+  const views = room?.viewersTotal ?? team?.views ?? null;
+  if (views === null) notes.views = room ? "Aufrufe nicht gemeldet" : noRoom;
   return {
     diamonds,
     eyes,

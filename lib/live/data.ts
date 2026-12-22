@@ -103,6 +103,8 @@ export interface LiveData {
   health: HealthRow[];
   healthNotes: { service: string; market: string; roomsSeen: number | null; note: string | null }[];
   events: EventRow[];
+  // Nur in der ZOE-Anzeige. Fehlende Quellen nie als bestaetigte Null ausgeben.
+  readGaps?: { events: boolean; settings: boolean; alertCount: boolean };
   armedAt: number | null;
   alertsOpen: number;
   teamBackstage: TeamSnapshot[];
@@ -114,7 +116,9 @@ export interface TeamSnapshot {
   liveCount: number | null;
   liveTotal: number | null;
   // roomId: aktuelle Raum-ID als Text, nur wenn die Backstage-Liste sie liefert (Meine Creator 1.4)
-  liveNow: { handle: string; diamonds: number | null; roomId: string | null }[];
+  liveNow: { handle: string; diamonds: number | null; roomId: string | null;
+    teamMetrics?: { start: number | null; eyes: number | null; views: number | null };
+  }[];
 }
 
 const ms = (v: string | null | undefined): number | null => {
@@ -181,7 +185,18 @@ function emptyData(problem: string | null, connected = false): LiveData {
 // Das Raster benötigt die Alarmzahl und beide Teamlisten. ZOE zeigt eigene
 // Supporterhinweise und braucht nur auf Heute/Creator eine aktuelle Teamliste.
 // Leere Abfragen behalten die Prüfung auf fehlende Tabellen und Lesefehler.
-export async function loadLiveData(sb: SupabaseClient, now: number, zoe?: { teamMarket: Market | null }): Promise<LiveData> {
+export async function loadLiveData(sb: SupabaseClient, now: number, zoe?: { teamMarket: Market | null }, mode: "strict" | "zoe-display" = "strict"): Promise<LiveData> {
+  // Nur die Anzeige darf trotz Ausfall optionaler Abfragen weiterarbeiten.
+  // Entscheidungen, Sync und klassisches Raster behalten den strengen Standard.
+  const isolated = mode === "zoe-display";
+  async function optionalRead<T>(request: PromiseLike<T>) {
+    try {
+      return await request;
+    } catch (error) {
+      if (!isolated) throw error;
+      return { data: null, count: null, error: { message: "optional_read_failed" } };
+    }
+  }
   const since = iso(now - 6 * 3600_000);
   const teamQuery = sb.from("live_team_backstage").select("market,scraped_at,live_count,live_total,live_now");
   const [rooms, checks, decisions, health, settings, alerts, events, teamBs, teamRows] = await Promise.all([
@@ -197,19 +212,19 @@ export async function loadLiveData(sb: SupabaseClient, now: number, zoe?: { team
       .select("creator_id,handle,market,room_id,state,version,decided_at,decided_by", {count:"exact"})
       .order("creator_id").range(lo,hi), ["creator_id"]),
     sb.from("live_source_health").select("service,market,state,last_success_at,last_error_at,last_error_kind,rooms_seen,coverage_note,reported_at"),
-    sb.from("live_alert_settings").select("armed_at").maybeSingle(),
-    zoe ? sb.from("live_alerts").select("id", { head: true }).limit(0) : sb
+    optionalRead(sb.from("live_alert_settings").select("armed_at").maybeSingle()),
+    optionalRead(zoe ? sb.from("live_alerts").select("id", { head: true }).limit(0) : sb
       .from("live_alerts")
       .select("id", { count: "exact", head: true })
       .is("seen_at", null)
-      .gte("created_at", iso(now - 24 * 3600_000)),
-    sb
+      .gte("created_at", iso(now - 24 * 3600_000))),
+    optionalRead(sb
       .from("live_room_events")
       .select("market,room_id,event_id,kind,occurred_at,recipient_role,gift_name,gift_count,diamonds,final,realtime,supporter_ref")
       .eq("supporter_marked", true)
       .gte("occurred_at", since)
       .order("occurred_at", { ascending: false })
-      .limit(2000),
+      .limit(2000)),
     !zoe ? teamQuery : zoe.teamMarket ? teamQuery.eq("market", zoe.teamMarket) : teamQuery.limit(0),
     // GELB 1 (Codex P2): Team-Identitaeten getrennt und ohne Quellenfilter laden, damit
     // eigene Creator (z. B. Backstage-Zeile im anderen Markt) nie als Scout-Treffer erscheinen.
@@ -219,7 +234,7 @@ export async function loadLiveData(sb: SupabaseClient, now: number, zoe?: { team
       .order("market").order("room_id").range(lo,hi), ["market","room_id"]),
   ]);
 
-  const errs = [rooms.error, checks.error, decisions.error, health.error, settings.error, alerts.error, events.error, teamBs.error, teamRows.error];
+  const errs = [rooms.error, checks.error, decisions.error, health.error, ...(isolated ? [] : [settings.error, alerts.error, events.error]), teamBs.error, teamRows.error];
   if (errs.some(isMissingRelation)) return emptyData("migration_missing");
   const firstErr = errs.find(Boolean);
   if (firstErr) return emptyData("read_failed", true);
@@ -280,24 +295,44 @@ export async function loadLiveData(sb: SupabaseClient, now: number, zoe?: { team
     });
     data.healthNotes.push({ service: h.service, market: h.market, roomsSeen: h.rooms_seen, note: h.coverage_note });
   }
-  data.armedAt = ms((settings.data as { armed_at: string | null } | null)?.armed_at ?? null);
-  data.alertsOpen = alerts.count ?? 0;
-  data.events = (events.data ?? []) as EventRow[];
+  if (isolated) {
+    const gaps = {
+      events: !!events.error || !Array.isArray(events.data),
+      settings: !!settings.error,
+      alertCount: !!alerts.error || (!zoe && alerts.count == null),
+    };
+    if (gaps.events || gaps.settings || gaps.alertCount) data.readGaps = gaps;
+  }
+  data.armedAt = data.readGaps?.settings ? null : ms((settings.data as { armed_at: string | null } | null)?.armed_at ?? null);
+  data.alertsOpen = data.readGaps?.alertCount ? 0 : (alerts.count ?? 0);
+  data.events = data.readGaps?.events ? [] : (events.data ?? []) as EventRow[];
+  const teamCount = (n: unknown) => typeof n === "number" && Number.isSafeInteger(n) && n >= 0 ? n : null;
   for (const t of (teamBs.data ?? []) as { market: Market; scraped_at: string; live_count: number | null; live_total: number | null; live_now: unknown }[]) {
-    const list = Array.isArray(t.live_now) ? (t.live_now as { handle?: unknown; diamonds?: unknown; room_id?: unknown }[]) : [];
+    const list = Array.isArray(t.live_now) ? (t.live_now as { handle?: unknown; diamonds?: unknown; room_id?: unknown; started_at?: unknown; viewers_now?: unknown; viewers_total?: unknown }[]) : [];
+    const byRoom = new Map<string, number>();
+    for (const e of list) if (typeof e?.room_id === "string") byRoom.set(e.room_id, (byRoom.get(e.room_id) ?? 0) + 1);
+    const sampled = ms(t.scraped_at);
     data.teamBackstage.push({
       market: t.market,
       scrapedAt: ms(t.scraped_at),
       liveCount: num(t.live_count),
       liveTotal: num(t.live_total),
       liveNow: list
-        .filter((e) => typeof e.handle === "string")
-        .map((e) => ({
-          handle: e.handle as string,
-          diamonds: typeof e.diamonds === "number" ? e.diamonds : null,
-          // Raum-ID nie als Number: nur ein String mit reinen Ziffern zaehlt
-          roomId: typeof e.room_id === "string" && /^[1-9][0-9]{0,19}$/.test(e.room_id) ? e.room_id : null,
-        })),
+        .filter((e) => typeof e?.handle === "string")
+        .map((e) => {
+          const roomId = typeof e.room_id === "string" && /^[1-9][0-9]{0,19}$/.test(e.room_id) ? e.room_id : null;
+          const rawStart = typeof e.started_at === "string" && /^\d{4}-\d{2}-\d{2}T.*(?:Z|[+-]\d{2}:?\d{2})$/.test(e.started_at) ? ms(e.started_at) : null;
+          const start = rawStart !== null && rawStart > 0 && sampled !== null && rawStart <= sampled ? rawStart : null;
+          const eyes = teamCount(e.viewers_now);
+          const views = teamCount(e.viewers_total);
+          const hasMetrics = roomId && byRoom.get(roomId) === 1 && (start !== null || eyes !== null || views !== null);
+          return {
+            handle: e.handle as string,
+            diamonds: typeof e.diamonds === "number" ? e.diamonds : null,
+            roomId,
+            ...(hasMetrics ? { teamMetrics: { start, eyes, views } } : {}),
+          };
+        }),
     });
   }
   return data;

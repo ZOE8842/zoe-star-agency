@@ -17,7 +17,7 @@
 import { createClient as createSrClient, type SupabaseClient } from "@supabase/supabase-js";
 import { writeAudit } from "@/lib/audit/log";
 import { buildEventsByRoom, loadLiveData, selectInput, toLiveEvents, isMissingRelation } from "@/lib/live/data";
-import { BOARD_ROOM_TTL_MS, CHECK_BLOCK, CHECK_HOUR_CAP, CHECK_TTL_MS, MARKETS, istNeu, planCheckRequests, select, signals, type CheckCandidate } from "@/lib/live/selection";
+import { BOARD_ROOM_TTL_MS, CHECK_BLOCK, CHECK_HOUR_CAP, CHECK_TTL_MS, MARKETS, UNBEANTWORTET_NACH_MS, istNeu, planCheckRequests, select, signals, type CheckCandidate } from "@/lib/live/selection";
 import { normalizeLiveHandle, sourceState } from "@/lib/live/view";
 
 import { collectStarts, type StartReply } from "@/lib/scout/start-sync";
@@ -33,7 +33,10 @@ export interface LivePayload {
     scraped_at: string;
     live_count?: number | null;
     live_total?: number | null;
-    live_now: { handle: string; diamonds?: number | null; room_id?: string }[];
+    live_now: {
+      handle: string; diamonds?: number | null; room_id?: string;
+      started_at?: string; viewers_now?: number; viewers_total?: number;
+    }[];
   }[];
   // 0078: belegte Profildaten aus der Masterliste (optional)
   profiles?: Record<string, unknown>[];
@@ -51,7 +54,14 @@ const TEAM_HANDLE_RE = /^[a-z0-9._]{1,64}$/;
 function cleanTeam(team: LivePayload["team"]): { rows: LivePayload["team"]; dropped: number } {
   let dropped = 0;
   const rows = team.map((t) => {
-    const seen = new Map<string, { handle: string; diamonds: number | null; room_id?: string }>();
+    const seen = new Map<string, typeof t.live_now[number]>();
+    const handles = new Map<string, number>();
+    const rooms = new Map<string, number>();
+    for (const e of t.live_now) {
+      const h = normalizeLiveHandle(e.handle);
+      handles.set(h, (handles.get(h) ?? 0) + 1);
+      if (e.room_id) rooms.set(e.room_id, (rooms.get(e.room_id) ?? 0) + 1);
+    }
     for (const e of t.live_now) {
       const h = normalizeLiveHandle(e.handle);
       if (!TEAM_HANDLE_RE.test(h)) {
@@ -59,7 +69,20 @@ function cleanTeam(team: LivePayload["team"]): { rows: LivePayload["team"]; drop
         continue;
       }
       // Meine Creator 1.4: Raum-ID unveraendert als Text weitergeben
-      if (!seen.has(h)) seen.set(h, { handle: h, diamonds: e.diamonds ?? null, ...(e.room_id ? { room_id: e.room_id } : {}) });
+      if (seen.has(h)) continue;
+      const item: typeof t.live_now[number] = { handle: h, diamonds: e.diamonds ?? null };
+      if (typeof e.room_id === "string" && /^[1-9][0-9]{0,19}$/.test(e.room_id)) {
+        item.room_id = e.room_id;
+        // Nur eindeutige Sitzungen in diesem Markt und Abruf. Keine Schaetzung aus der ersten Sichtung.
+        if (handles.get(h) === 1 && rooms.get(e.room_id) === 1) {
+          if (e.started_at && Date.parse(e.started_at) <= Date.parse(t.scraped_at)) item.started_at = e.started_at;
+          for (const key of ["viewers_now", "viewers_total"] as const) {
+            const n = e[key];
+            if (typeof n === "number" && Number.isSafeInteger(n) && n >= 0) item[key] = n;
+          }
+        }
+      }
+      seen.set(h, item);
     }
     return { ...t, live_now: [...seen.values()] };
   });
@@ -259,7 +282,8 @@ async function autoRequestChecksMarket(
   if (countError || typeof count !== "number") return 0; // ohne sicheren Zaehler keine neuen Auftraege
   // Hotfix 7.1.6: Erneuerungen ueberschreiben Zeitstempel aus der letzten Stunde; die dadurch
   // verdeckten Versuche werden aufgeschlagen, damit alle Versuche im Stundenbudget bleiben
-  const versucheStunde = count + verdeckteVersuche(data, market, now);
+  // Hotfix 7.1.7: auch ueberschriebene UNBEANTWORTETE Versuche konservativ nachzaehlen (Obergrenze)
+  const versucheStunde = count + verdeckteVersuche(data, market, now) + verdeckteUnbeantwortet(data, market, now);
   let requested = 0;
   for (const c of planCheckRequests(pending, versucheStunde, { market, block: blockLeft, now })) {
     // Hotfix 7.1.6: atomar gegen den gelesenen Zeitstempel (leer bzw. exakt der alte Wert);
@@ -312,6 +336,25 @@ export function verdeckteVersuche(data: Awaited<ReturnType<typeof loadLiveData>>
     }
   }
   return n;
+}
+
+/**
+ * Hotfix 7.1.7: Obergrenze der in der letzten Stunde ueberschriebenen unbeantworteten Versuche.
+ * Ein erneuter Auftrag liegt mindestens UNBEANTWORTET_NACH_MS nach der ersten Sichtung; jede Zeile mit
+ * einem so spaeten Auftrag in der Stunde zaehlt einmal zusaetzlich (Ueberzaehlen ist gewollt: das
+ * Budget wird nie ueberschritten, im Zweifel kommen weniger Auftraege).
+ */
+export function verdeckteUnbeantwortet(data: Awaited<ReturnType<typeof loadLiveData>>, market: string, now: number): number {
+  const ab = now - 3600_000;
+  const seen = new Set<string>();
+  for (const r of data.rooms) {
+    const req = r.row.check_requested_at ? Date.parse(r.row.check_requested_at) : NaN;
+    const first = r.row.first_seen_at ? Date.parse(r.row.first_seen_at) : NaN;
+    if (r.market !== market || !r.row.creator_id || !Number.isFinite(req) || req < ab || req > now) continue;
+    if (!Number.isFinite(first) || req - first < UNBEANTWORTET_NACH_MS) continue;
+    seen.add(`${r.row.creator_id} ${r.room}`);
+  }
+  return seen.size;
 }
 
 type OpenCheck = { market: string; room_id: string; handle: string; creator_id: string | null; check_requested_at: string };

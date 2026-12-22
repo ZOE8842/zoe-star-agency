@@ -10,7 +10,7 @@ import vm from 'node:vm'
 const read = (p) => readFileSync(new URL('../' + p, import.meta.url), 'utf8')
 const settle = () => new Promise((r) => setImmediate(r))
 
-async function mount(queryImpl) {
+async function mount(queryImpl, start='live', market='DE') {
   const nodes = {}, handlers = {}, storage = new Map()
   const lookup = (key) => nodes[key] ??= {after() {}, dataset: {}, innerHTML: '', hidden: true, addEventListener() {}, querySelectorAll() { return [] }, querySelector() { return null }, classList: {toggle() {}, remove() {}, add() {}}}
   nodes.dialog = {open: false, innerHTML: '', dataset: {}, addEventListener() {}, showModal() { this.open = true }, close() { this.open = false }, querySelector() { return null }}
@@ -22,7 +22,7 @@ async function mount(queryImpl) {
   let invalidate = () => {}
   let n = 0
   const query = async () => queryImpl(++n)
-  window.ZoeUI.mount({shadowRoot: root}, {query, decide() {}, subscribe(fn) { invalidate = fn; return () => {} }}, {start: 'live', market: 'DE'})
+  window.ZoeUI.mount({shadowRoot: root}, {query, decide() {}, subscribe(fn) { invalidate = fn; return () => {} }}, {start, market})
   for (let i = 0; i < 4; i++) await settle()
   const tick = async () => { invalidate(); for (let i = 0; i < 6; i++) await settle() }
   return {tick, stale: () => lookup('#stale').innerHTML, body: () => Object.values(nodes).map((x) => x?.innerHTML ?? '').join(' '), calls: () => n}
@@ -62,4 +62,13 @@ test('P1-2: mit frischen Ergebnissen genaue Meldung und letzte Prüfzeit statt "
   assert.equal(M.scoutGap(0, cov, 10), 'Noch kein freies LIVE bestätigt. Weitere Prüfungen offen · letzte Prüfung 23:05')
   assert.equal(M.scoutGap(0, {...cov, checkedFresh: 0, checked2h: 0}, 10), 'Aktuelle Freigabeprüfung fehlt')
   assert.equal(M.scoutGap(3, cov, 10), null)
+})
+
+for(const market of ['DE','FR']) test(market+' Scout ohne leeren Wechsel, eigene Creator mit beiden Ansichten',async()=>{
+ const live=await mount(()=>ok(['testonly']),'live',market)
+ assert.match(live.body(),/data-a="watch"/)
+ assert.doesNotMatch(live.body(),/data-a="(grid|list)"/)
+ const own=await mount(()=>ok([]),'own',market)
+ assert.match(own.body(),/data-a="grid"/)
+ assert.match(own.body(),/data-a="list"/)
 })

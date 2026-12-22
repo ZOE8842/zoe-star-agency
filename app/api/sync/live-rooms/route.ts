@@ -123,7 +123,15 @@ const TeamSchema = z.object({
   live_total: optCount,
   live_now: z
     // Meine Creator 1.4: room_id optional, nur als Ziffern-Text (nie Number, Praezision)
-    .array(z.object({ handle: z.string().max(80), diamonds: optCount, room_id: z.string().regex(/^[1-9][0-9]{0,19}$/).optional() }))
+    .array(z.object({
+      handle: z.string().max(80),
+      diamonds: optCount,
+      room_id: z.string().regex(/^[1-9][0-9]{0,19}$/).optional(),
+      // Optionale Sitzungswerte. Ein defektes Feld verwirft nie das ganze Team.
+      started_at: z.string().max(40).datetime({ offset: true }).optional().catch(undefined),
+      viewers_now: count.optional().catch(undefined),
+      viewers_total: count.optional().catch(undefined),
+    }))
     .max(300),
 });
 

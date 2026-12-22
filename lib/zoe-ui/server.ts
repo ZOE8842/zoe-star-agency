@@ -28,6 +28,7 @@ import {
   type SnapshotLite,
 } from "@/lib/backstage/overview-parse";
 import {
+  berlinDayStart,
   ownListState,
   buildCandidates,
   countsFor,
@@ -281,7 +282,9 @@ async function withDayValue(sb: SupabaseClient, info: OwnInfo, snaps: SnapState,
     // Hotfix 7.1.4: Kopfzeile/Banner "Tageswerte · Stand" nimmt die juengste Messzeit (Tageswert),
     // nicht die aeltere Overview-Zeit; "veraltet" nur, wenn auch der Tageswert alt ist
     const asOf = `${formatLocal(cur.source_at, TZ)}${freshness(cur.source_at, now).stale ? " · veraltet" : ""}`;
-    return { info: { ...info, summary: { ...info.summary, today, board: next, asOf } }, indicators };
+    // Messzeit der Tagesdiamanten ist unabhängig vom Stand der LIVE-Liste.
+    const text = info.text.replace(" · Tagesdiamanten laut Karte gerundet", "") + " Tagesdiamanten · " + asOf + ".";
+    return { info: { ...info, text, summary: { ...info.summary, today, board: next, asOf } }, indicators };
   } catch {
     return { info, indicators: indicatorState(null, [], "failed") };
   }
@@ -476,12 +479,15 @@ function teamNow(info: OwnInfo, snapshots: SnapState, team: LiveData["teamBackst
        (overview.live_count != null && overview.live_count !== latest.liveCount))) {
     // Codex P2: gleicher Stand, Ueberblick gilt; Raum-IDs aus der Teamliste trotzdem
     // ergaenzen, wenn der Handle exakt passt (Raum-ID nur als Ziffern-Text)
-    const ids = new Map<string, string>();
+    const ids = new Map<string, (typeof latest.liveNow)[number] | null>();
     for (const e of latest.liveNow) {
       const h = normalizeLiveHandle(e.handle);
-      if (h && e.roomId) ids.set(h, e.roomId);
+      if (h) ids.set(h, ids.has(h) ? null : e);
     }
-    return ids.size ? { ...info, own: info.own.map((p) => (p.listed && ids.has(p.handle) ? { ...p, roomId: ids.get(p.handle) } : p)) } : info;
+    return ids.size ? { ...info, own: info.own.map((p) => {
+      const e = ids.get(p.handle);
+      return p.listed && e?.roomId ? { ...p, roomId: e.roomId, teamMetrics: e.teamMetrics } : p;
+    }) } : info;
   }
   // Integration 1.4 (Codex-P2 Runde 2): Ein NEUERER, aber unbrauchbarer Team-Stand
   // (unvollstaendig, ungueltige oder doppelte Handles) darf nicht auf die aeltere
@@ -496,7 +502,7 @@ function teamNow(info: OwnInfo, snapshots: SnapState, team: LiveData["teamBackst
     // Codex-P3 Runde 3: nur gueltige TikTok-Handles (wie tiktokLiveUrl in lib/live/view.ts)
     if (!handle || !/^[a-z0-9._]{2,24}$/.test(handle) || handle.startsWith(".") || handle.endsWith(".") || seen.has(handle)) return reject();
     seen.add(handle);
-    live.push({ market, handle, listed: true, diamonds: Number.isFinite(e.diamonds) ? e.diamonds : null, roomId: e.roomId ?? null });
+    live.push({ market, handle, listed: true, diamonds: Number.isFinite(e.diamonds) ? e.diamonds : null, roomId: e.roomId ?? null, teamMetrics: e.teamMetrics });
   }
   const history = info.own.filter(p => !seen.has(p.handle)).map(p => ({...p, listed: false, diamonds: null}));
   const time = formatLocal(new Date(at).toISOString(), TZ);
@@ -575,11 +581,12 @@ async function loadBeobachtet(sb: SupabaseClient, market: ZoeMarket, ids: string
   if (!liste.length) return out;
   const beginn = await sb.from("live_rooms").select("first_seen_at").in("source", ["scout_feed", "room_ws"])
     .order("first_seen_at", { ascending: true }).limit(1);
+  if (beginn.error) throw new Error("history_read_failed");
   const seit = !beginn.error && Array.isArray(beginn.data) && beginn.data[0] ? Date.parse(String((beginn.data[0] as { first_seen_at: unknown }).first_seen_at)) : NaN;
   if (!Number.isFinite(seit)) return out;
   const { data, error } = await sb.from("live_rooms").select("creator_id,room_id,viewers_now")
     .eq("market", market).in("source", ["scout_feed", "room_ws"]).in("creator_id", liste).limit(5000);
-  if (error || !Array.isArray(data)) return out;
+  if (error || !Array.isArray(data)) throw new Error("extra_read_failed");
   const je = new Map<string, Map<string, number | null>>();
   for (const r of data as { creator_id: string | null; room_id: string; viewers_now: number | null }[]) {
     if (!r.creator_id || !r.room_id) continue;
@@ -612,7 +619,7 @@ async function loadScoutProfiles(
       .select("creator_id,follower,seen_count,first_seen,last_seen,ranking_position,creator_type,quelle,quelle_stand")
       .eq("market", market)
       .in("creator_id", ids.slice(i, i + 200));
-    if (error || !Array.isArray(data)) return out;
+    if (error || !Array.isArray(data)) throw new Error("extra_read_failed");
     for (const r of data as Record<string, unknown>[]) {
       const stand = ts(r.quelle_stand);
       if (typeof r.creator_id !== "string" || stand === null) continue;
@@ -643,7 +650,7 @@ export async function zoeQueryData(
 ): Promise<QueryOutcome> {
   const recruiting = RECRUITING.has(req.view);
   const [data, snaps, hides, roster] = await Promise.all([
-    loadLiveData(sb, now),
+    loadLiveData(sb, now, undefined, "zoe-display"),
     loadSnapshots(sb, req.market, now),
     loadHides(sb, viewer),
     // Hotfix start-1: "Alle Creator" braucht den Bestand, nicht nur LIVE-Sichtungen
@@ -723,7 +730,9 @@ export async function zoeQueryData(
   const watch = new Map<string, string>();
   const support = new Map<string, ZoeSupport>();
   const board = data.connected && !data.problem ? buildBoard(data, now) : null;
-  const supportOk = !!board;
+  const gaps = data.readGaps;
+  const supportOk = !!board && !gaps?.events;
+  const alertOk = supportOk && !gaps?.settings;
   const att = supportOk
     ? attributeEvents(
         data.events,
@@ -786,8 +795,18 @@ export async function zoeQueryData(
     roomTTL: BOARD_SEEN_TTL_MS,
     checkTTL: BOARD_CHECK_TTL_MS,
   };
-  if (recruiting) candInput.profiles = await loadScoutProfiles(sb, req.market, candInput.rooms);
-  if (recruiting) candInput.beobachtet = await loadBeobachtet(sb, req.market, [...freeIds[req.market]]);
+  // Profil und Historie sind Zusatzinformationen, keine Freigabequellen.
+  const extrasMissing: string[] = [];
+  if (recruiting) {
+    const [profiles, history] = await Promise.allSettled([
+      loadScoutProfiles(sb, req.market, candInput.rooms),
+      loadBeobachtet(sb, req.market, [...freeIds[req.market]]),
+    ]);
+    if (profiles.status === "fulfilled") candInput.profiles = profiles.value;
+    else extrasMissing.push("Profildaten");
+    if (history.status === "fulfilled") candInput.beobachtet = history.value;
+    else extrasMissing.push("LIVE-Historie");
+  }
   const all = buildCandidates(candInput);
 
   const page = queryProfiles(all, req);
@@ -807,8 +826,8 @@ export async function zoeQueryData(
     ? {
         ...funnelFor(candInput, all, req.market),
         // ZOE 1.6: Alarmstatus wie im alten LIVE-Raster (live_alert_settings / live_alerts)
-        alertsArmed: data.connected && !data.problem ? data.armedAt !== null : null,
-        alertsOpen: data.connected && !data.problem ? data.alertsOpen : null,
+        alertsArmed: data.connected && !data.problem && !gaps?.settings ? data.armedAt !== null : null,
+        alertsOpen: data.connected && !data.problem && !gaps?.alertCount ? data.alertsOpen : null,
         // ZOE 1.6: Abdeckung der aktiven Masterliste (Health service=master_list vom Haupt-PC)
         coverage: coverageFor(candInput, req.market, masterListOf(data, req.market)),
         coverageNow: now,
@@ -820,8 +839,20 @@ export async function zoeQueryData(
   ).length;
   // Dasselbe Ergebnis auf Dashboard und Scouting, keine zweite Datenabfrage.
   const counted = countsFor(all, req.market, own.liveCount);
+  // Tagesgrenze nicht mit einem Pruefausfall verwechseln. Keine alten Raeume freischalten.
+  const onlyPriorDay = () => {
+    const start = berlinDayStart(now);
+    let prior = false;
+    for (const r of candInput.rooms) {
+      if (r.market !== req.market || r.isTeam || !Number.isFinite(r.at) || r.at <= 0 || r.at > now) continue;
+      if (r.at >= start) return false;
+      prior = true;
+    }
+    return prior;
+  };
   const gap = feedState !== "ok" ? sourceLabel(feedState, now)
     : !hides.ready ? "Persönlicher Filter nicht verfügbar"
+    : !counted.live && onlyPriorDay() ? "Tageswechsel · Noch keine neue LIVE-Sichtung seit Mitternacht"
     : scoutGap(counted.live, diag?.coverage ?? (req.view === "today" && !counted.live
         ? coverageFor(candInput, req.market, masterListOf(data, req.market)) : undefined), unchecked);
   const showGap = (req.view === "today" || recruiting) && gap !== null;
@@ -839,7 +870,7 @@ export async function zoeQueryData(
         ? " Masterliste hier = Kandidaten, die in diesem Fenster in Räumen gesichtet wurden, nicht die vollständige Liste vom Haupt-PC."
         : "") +
       (hides.ready ? "" : " Persönliches Ausblenden noch nicht eingerichtet (Migration 0071 offen).") +
-      " Kein Videobild: Profil öffnen, dann „In TikTok öffnen“.";
+      " Profil öffnen und „LIVE öffnen · extern“ wählen.";
   } else if (req.view === "push") {
     summary = own.summary;
     const [y, m, d] = planWeek(now).split("-");
@@ -858,6 +889,15 @@ export async function zoeQueryData(
         : "");
   }
 
+  if (gaps || extrasMissing.length) {
+    const missing = [
+      ...extrasMissing,
+      gaps?.events && "Supporter-Ereignisse",
+      gaps?.settings && "Alarmeinstellungen",
+      gaps?.alertCount && "Anzahl offener Alarme",
+    ].filter(Boolean);
+    notice += " Nicht lesbar: " + missing.join(", ") + ".";
+  }
   // Update 7: Dashboard-Bereiche nur fuer die Ansicht "Heute" (dash), Scouting-Zahl und
   // Supporter-Zuordnung aus diesem Abruf (keine zweite LIVE-Abfrage)
   const liveOut = showGap ? null : recruiting && feedState !== "ok" ? null : counted.live;
@@ -874,7 +914,9 @@ export async function zoeQueryData(
     data: {
       ...(heute ? { heute } : {}),
       feedOK: feedState === "ok" && hides.ready,
-      ...(own.teamAt ? { teamAsOf: formatLocal(new Date(own.teamAt).toISOString(), TZ) } : {}),
+      ...(own.teamAt ? { teamAsOf: formatLocal(new Date(own.teamAt).toISOString(), TZ) }
+        : !own.stale && own.liveCount !== null && snaps.kind === "ok" && snaps.rows[0] && (req.view === "today" || req.view === "own")
+          ? { teamAsOf: formatLocal(snaps.rows[0].scraped_at, TZ) } : {}),
       // R2 (03): aktiver Bestand getrennt vom 6-h-Ausschnitt (nur Zahl und Stand, keine Liste)
       ...(recruiting ? { masterActive: masterListOf(data, req.market) } : {}),
       teamOK: !own.stale && own.liveCount !== null,
@@ -899,10 +941,10 @@ export async function zoeQueryData(
       ...(recruiting && feedState !== "ok" ? { liveReason: sourceLabel(feedState, now) } : showGap && gap ? { liveReason: gap } : {}),
       markings: att ? markingsFor(att, req.market) : [],
       // Glocke: nur bestaetigte, live empfangene Host-Geschenke in geprueft freien Raeumen ab Scharfschaltung
-      alerts: board ? supporterAlerts(data, select(selectInput(data, req.market, now)).scout, req.market, now) : null,
+      alerts: alertOk ? supporterAlerts(data, select(selectInput(data, req.market, now)).scout, req.market, now) : null,
       // Abgleich 1.7: inaktive Erfassung klar ausweisen (Raumverbindung nicht "ok")
       supportState: !supportOk ? "missing" : board.markets[req.market].roomWs === "ok" ? "ok" : "inactive",
-      alertState: alertState(supportOk, data.armedAt, board ? board.markets[req.market].roomWs : null, data.events, req.market, now),
+      alertState: alertState(alertOk, data.armedAt, board ? board.markets[req.market].roomWs : null, data.events, req.market, now),
       // ZOE 1.4: Zaehlerfolge nur fuer die Scouting-Ansichten (Admin-Diagnose)
       ...(diag
         ? {

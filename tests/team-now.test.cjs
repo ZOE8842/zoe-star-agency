@@ -37,7 +37,8 @@ test('Falscher Markt, unvollständige, doppelte, ältere und zukünftige Stände
  }
  // gleicher Zeitstempel wie die Uebersicht: Uebersicht bleibt gueltig
  const same=Date.parse(snapshot.rows[0].scraped_at)
- assert.equal(teamNow(base,snapshot,[{...list,scrapedAt:same,liveCount:82}],'DE',now),base)
+ // Hotfix 7.1.7 (teamAsOf getrennt): Ergebnis inhaltlich gleich der Uebersicht (Kopie statt Referenz)
+ assert.deepEqual(teamNow(base,snapshot,[{...list,scrapedAt:same,liveCount:82}],'DE',now),base)
  // Integration 1.4: abgelaufener, aber neuerer Team-Stand holt keine beendeten Lives zurueck
  const expired=teamNow(base,{kind:'empty'},[{...list,scrapedAt:now-15*60000-1}],'DE',now) // Update 7: Gueltigkeit 15 Min. (10-Min.-Takt + 5, wie teamFreshness)
  assert.equal(expired.liveCount,null)

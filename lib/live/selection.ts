@@ -372,7 +372,10 @@ export interface CheckCandidate {
 // "abgeholt/gescheitert" vs. "nie abgeholt" (Vorgabe: ohne Nachweis keine Wiederholung).
 // Eine echte, einmalige Wiederholung braucht ein Versuchs-/Quittungsfeld (Migration).
 export const ERNEUERN_AB_MS = BOARD_CHECK_TTL_MS - 15 * 60_000;
-export type Anforderung = "neu" | "zyklus" | "alarm";
+export type Anforderung = "neu" | "zyklus" | "alarm" | "unbeantwortet";
+/** Hotfix 7.1.7 (Entscheidung Oberchat 23.12.): unbeantworteter Auftrag darf nach diesem Abstand je
+ *  neuer Sichtung erneut gestellt werden (= Sichtfenster pending_checks; der Pruefdienst verwirft aeltere). */
+export const UNBEANTWORTET_NACH_MS = 15 * 60_000;
 /** Hotfix 7.1.6: fruehestens so lange nach dem alten Auftrag eine Alarm-Nachpruefung (= 10-Min.-Block). */
 export const ALARM_ABSTAND_MS = 10 * 60_000;
 
@@ -381,7 +384,13 @@ export function anforderbar(c: CheckCandidate, now?: number): Anforderung | null
   if (c.requestedAt === null) return "neu";
   if (typeof now !== "number" || !Number.isFinite(now) || !Number.isFinite(c.requestedAt) || c.requestedAt > now) return null;
   const checked = typeof c.checkedAt === "number" && Number.isFinite(c.checkedAt) ? c.checkedAt : null;
-  if (checked === null || checked < c.requestedAt || checked > now) return null; // unbeantwortet/unklar
+  if (checked === null || checked < c.requestedAt) {
+    // Hotfix 7.1.7: unbeantwortet (Pruefdienst verwirft Auftraege > 15 Min. und meldet das als Health).
+    // Neu stellen nur nach UNBEANTWORTET_NACH_MS und nur mit neuer Sichtung NACH dem alten Auftrag;
+    // der alte Zeitstempel liegt dann ausserhalb des 10-Min.-Blocks, die Stunde zaehlt der Sync nach.
+    return now - c.requestedAt > UNBEANTWORTET_NACH_MS && c.at > c.requestedAt ? "unbeantwortet" : null;
+  }
+  if (checked > now) return null; // unklar
   // Hotfix 7.1.6 (00, Codex-P1): Alarm-Nachpruefung ohne die 10-Min.-Erneuerungssperre, aber nur fuer
   // einen BEANTWORTETEN Auftrag (Versuch bleibt ueber verdeckteVersuche im Budget) und nicht oefter als
   // ALARM_ABSTAND_MS: der alte Auftrag liegt dann ausserhalb des 10-Min.-Blockzaehlers (Codex-P2 R3)
