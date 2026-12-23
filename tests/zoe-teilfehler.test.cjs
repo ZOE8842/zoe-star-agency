@@ -520,3 +520,58 @@ test('Historie: exakt sechs Stunden alte Ereignisse belegen keinen der 3000 hist
  assert.deepEqual(calls[0],[true,true])
  assert.ok(calls.length>1 && calls.slice(1).every(([head,exclusive])=>!head && exclusive))
 })
+
+// HISTORIE-AGENTUR-1100 (Codex 23.12.): Die Agenturangabe ist optional. Ihr Ausfall (Ausnahme ODER Fehlerobjekt)
+// darf die 30-Tage-Historie nicht verwerfen, keine Agentur behaupten und nicht still verschwinden.
+// Die Aktivpruefung der Markierung bleibt zwingend.
+function agenturAusfall(sb,art){
+ const from=sb.from.bind(sb)
+ const ctl={failActive:false}
+ sb.from=name=>name!=='recruit_watchlist'?from(name):{select(cols,...args){
+  if(ctl.failActive)return {in:async()=>{throw Error('offline')}}
+  if(cols==='id,supporter_id')return art==='wirft'?{in:async()=>{throw Error('offline')}}:{in:async()=>({error:{code:'TEST',message:'fixture error'},data:null})}
+  return from(name).select(cols,...args)
+ }}
+ return ctl
+}
+test('HISTORIE-AGENTUR-1100: Ausfall der optionalen Agenturabfrage bewahrt aktive Historie, nie die Aktivpruefung umgehen',async()=>{
+ const {supporterHistory}=readModule('./lib/zoe-ui/history')
+ for(const market of ['DE','FR'])for(const art of ['wirft','fehlerobjekt']){
+  const old=new Date(now-86400000).toISOString()
+  const sb=fake(market,null,'bound',undefined,old,old)
+  const data=await loadLiveData(sb,now)
+  data.events=[]
+  data.roster.set('stableTeam',market)
+  const ctl=agenturAusfall(sb,art)
+  const h=await supporterHistory(sb,market,data,now)
+  assert.equal(h.marks[0].gifts,1,art)
+  assert.equal(h.marks[0].visits,1,art)
+  assert.equal(h.marks[0].agency,undefined,art)          // keine Agentur behauptet
+  assert.equal(h.agencyMissing,true,art)                 // Ausfall nicht still
+  ctl.failActive=true
+  await assert.rejects(supporterHistory(sb,market,data,now),/support_history_incomplete/)
+ }
+})
+test('HISTORIE-AGENTUR-1100: ohne Ausfall kein Teilfehler; ohne Team-Bestand keine Abfrage und kein Teilfehler',async()=>{
+ const {supporterHistory}=readModule('./lib/zoe-ui/history')
+ const sb=fake('DE',null,'bound',undefined,at,at)
+ const data=await loadLiveData(sb,now)
+ data.roster.set('stableTeam','DE')
+ const h=await supporterHistory(sb,'DE',data,now)
+ assert.equal(h.marks[0].agency,'ZOE Star Agency')
+ assert.equal(h.agencyMissing,false)
+ data.roster.clear()
+ assert.equal((await supporterHistory(sb,'DE',data,now)).agencyMissing,false)
+})
+test('HISTORIE-AGENTUR-1100: Server meldet den Agenturausfall als Teilfehler, ohne Personendaten, Historie bleibt',async()=>{
+ for(const art of ['wirft','fehlerobjekt']){
+  const sb=fake('DE',null,'bound',undefined,at,at,{live_rooms:[
+   {market:'DE',room_id:'100100',creator_id:mark,handle:'fixture_1',in_master:true,is_team:false,status:'live',status_at:at,started_at:at,first_seen_at:at,source:'scout_feed',diamonds_session:null,likes_total:null,viewers_now:25,viewers_total:50,observed_since:null},
+   {market:'DE',room_id:'300300',creator_id:'stableTeam',handle:'team_fixture',in_master:false,is_team:true,status:'live',status_at:at,started_at:at,first_seen_at:at,source:'scout_feed',diamonds_session:null,likes_total:null,viewers_now:1,viewers_total:1,observed_since:null}]})
+  agenturAusfall(sb,art)
+  const r=await zoeQueryData(sb,{market:'DE',view:'alle',search:'',only:false,order:'diamonds',offset:0,limit:30},now,'test_viewer')
+  assert.match(r.data.notice,/Nicht lesbar: [^.]*Supporter-Agentur/,art)
+  assert.doesNotMatch(r.data.notice,/Supporter-Historie/,art)     // Historie selbst ist da
+  assert.doesNotMatch(r.data.notice,/stableTeam|wl:|999|offline|fixture error/,art)
+ }
+})

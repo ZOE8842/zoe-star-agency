@@ -68,13 +68,24 @@ export async function supporterHistory(sb: SupabaseClient, market: ZoeMarket, da
   const ids = [...new Set(rows.flatMap(e => /^wl:[1-9]\d{0,14}$/.test(e.supporter_ref ?? "")
     ? [e.supporter_ref!.slice(3)] : []))];
   // Only a stable watchlist ID matching the current team roster is evidence.
+  // HISTORIE-AGENTUR-1100: Die Agenturangabe ist optional. Faellt die Abfrage aus (Ausnahme oder Fehlerobjekt),
+  // bleibt die Historie erhalten, es wird keine Agentur behauptet, und agencyMissing meldet den Teilfehler.
+  // Die Aktivpruefung der Markierung (readMarkedEvents) bleibt zwingend und stoppt die Historie weiterhin.
+  let agencyMissing = false;
   if (data.roster.size) {
     for (let i = 0; i < ids.length; i += 100) {
-      const result = await sb.from("recruit_watchlist").select("id,supporter_id").in("id", ids.slice(i, i + 100));
-      if (!result.error) for (const w of result.data ?? []) {
+      let result;
+      try {
+        result = await sb.from("recruit_watchlist").select("id,supporter_id").in("id", ids.slice(i, i + 100));
+      } catch {
+        agencyMissing = true;
+        continue;
+      }
+      if (result.error) { agencyMissing = true; continue; }
+      for (const w of result.data ?? []) {
         if (data.roster.has(w.supporter_id)) agencies.set("wl:" + w.id, "ZOE Star Agency");
       }
     }
   }
-  return { att, agencies, marks: markingsFor(att, market, agencies), rooms: [...rooms.values()] };
+  return { att, agencies, agencyMissing, marks: markingsFor(att, market, agencies), rooms: [...rooms.values()] };
 }

@@ -914,6 +914,8 @@ export async function zoeQueryData(
   const history = supportResult.status === "fulfilled" ? supportResult.value : null;
   if (supportResult.status === "rejected") extrasMissing.push(String((supportResult.reason as Error)?.message) === "support_history_too_large"
     ? "Supporter-Historie (über 3.000 Ereignisse, nur aktuelles 6-Std.-Fenster)" : "Supporter-Historie");
+  // HISTORIE-AGENTUR-1100: Agenturangabe fehlt -> Teilfehler wie die anderen Zusatzquellen, ohne Personendaten
+  if (history?.agencyMissing) extrasMissing.push("Supporter-Agentur");
   if (roomsResult.status === "rejected") extrasMissing.push("Raumhistorie");
   const historyRooms = roomsResult.status === "fulfilled" ? roomsResult.value : data.rooms;
   const getCreatorDetail = prepareCreatorDetails({ ...data, rooms: historyRooms }, now);
