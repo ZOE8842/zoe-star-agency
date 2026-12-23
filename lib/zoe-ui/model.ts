@@ -53,6 +53,7 @@ export interface ZoeProfile {
   handle: string;
   avatar?: string;
   videoKey?: string;
+  scoutReasons?: string[];
   scoutUntil?: number; // excl. expiry of the current pair (room, positive check)
   backstageRoomId?: string; // Nur autorisierte eigene LIVE-Sitzung, nie als JS-Zahl.
   session?: number; // Start oder erste Sichtung als Vergleichswert im Profil. Keine Raum-ID.
@@ -616,12 +617,26 @@ export interface PageResult {
   offset: number;
 }
 
+// Only current room evidence supplied by scout_feed. Missing evidence is neutral.
+// A multilingual stream with DE/FR speech must not be flagged for Arabic speech.
+export function scoutReasons(labels?: readonly string[] | null): string[] {
+  const tags = new Set(Array.isArray(labels) ? labels : []);
+  const reasons = [];
+  if (tags.has("zoe_game_confirmed")) reasons.push("Gaming");
+  if (tags.has("zoe_static_confirmed")) reasons.push("Standbild");
+  if (tags.has("zoe_speech_ar_only") && !tags.has("zoe_speech_de") && !tags.has("zoe_speech_fr"))
+    reasons.push("Nur Arabisch");
+  return reasons;
+}
+
 export function queryProfiles(all: ZoeProfile[], req: ZoeRequest): PageResult {
   const q = normalizeSearch(req.search);
   const hits = all
     .filter((p) => p.market === req.market && inView(p, req.view))
     .filter((p) => supportMatches(p, req) && (!q || p.handle.toLowerCase().includes(q)))
     .sort(compareProfiles(req.order));
+  // Stable partition before pagination. Never change eligibility, totals or alerts.
+  if (req.view === "live") hits.sort((a, b) => Number(!!a.scoutReasons?.length) - Number(!!b.scoutReasons?.length));
   // Alle aktuell eigenen Lives aus einem Stand. Keine zweite Abfrage mit
   // wechselnder Reihenfolge. Masterliste und Scouting bleiben seitenweise.
   if (req.view === "today" || req.view === "push") return { total: hits.length, items: hits, offset: 0 };
@@ -646,6 +661,7 @@ export interface CandRoom {
   inMaster: boolean;
   neu?: boolean; // (b) neuer Feed-Kandidat ohne Masterliste
   backstage?: boolean; // (c) Backstage-Vorschlag (Label "backstage")
+  scoutLabels?: readonly string[] | null;
   frSuche?: boolean; // FR-Suche (Label "fr_suche"), Sichtung bis 15 min frisch
   isTeam: boolean;
   diamonds: number | null;
@@ -948,6 +964,7 @@ export function buildCandidates(input: CandInput): ZoeProfile[] {
       out.push({
         id,
         ...media,
+        ...(media.videoKey && r.scoutLabels?.length ? { scoutReasons: scoutReasons(r.scoutLabels) } : {}),
         ...(media.videoKey && proof?.invitation ? { invitation: proof.invitation } : {}),
         version: decision?.version ?? 0,
         handle: r.handle,
