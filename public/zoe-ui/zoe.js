@@ -704,7 +704,7 @@ function mount(el,api,opts={}){
  lastOk=Date.now();stale=false;bgFailed=false;/* Codex P2 (Abgleich 1.7): vor dem Profil-Neuaufbau */
  if(prior){
    const next=res.items.find(i=>i.id===dialogId);
-   if(!next||['session','live','version','eligible','status','hidden','market','handle','own','videoKey','backstageRoomId'].some(k=>next[k]!==prior[k])){
+   if(!next||['session','live','version','eligible','status','hidden','market','handle','own','videoKey','takeRoom','backstageRoomId'].some(k=>next[k]!==prior[k])){
      close();toast('LIVE oder Verfügbarkeit geändert. Bitte Profil neu öffnen.')
    }else if(dialog.className==='room-test-dialog'){
      if(!testURL(next)||next.backstageRoomId!==prior.backstageRoomId)close();

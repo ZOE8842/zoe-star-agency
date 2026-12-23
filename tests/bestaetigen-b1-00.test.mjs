@@ -83,4 +83,6 @@ test('Codex/Pruefer-P2: automatische Bestaetigung bindet sich an Raum/Sitzung, a
   // Modell: takeRoom nur bei LIVE und gueltiger Raum-ID, unabhaengig von videoKey
   assert.match(read('lib/zoe-ui/model.ts'), /\.\.\.\(live === true && \/\^\[0-9\]\{1,32\}\$\/\.test\(r\.room\) \? \{ takeRoom: r\.room \} : \{\}\),/)
   assert.match(ui, /Eine andere Entscheidung, ein Ansichts- oder Marktwechsel beendet das Warten\./)
+  // Pruefer-P3 (a1f7e7e): Raumwechsel schliesst ein offenes Profil, auch ohne videoKey
+  assert.ok(ui.includes("'own','videoKey','takeRoom','backstageRoomId'") && read('public/zoe-ui/zoe.js').includes("'own','videoKey','takeRoom','backstageRoomId'"))
 })
