@@ -64,16 +64,23 @@ test("Zeitzone: Zeitumstellung Maerz (Luecke) und Oktober (doppelt)", () => {
   assert.equal(berlinToUtcMs("2026-10-25T03:30:00").ambiguous, false);
 });
 
-test("Feed-Fenster 18-00 und ausserhalb", () => {
+// Hotfix 7.1.10 (Nesip 23.12.2026): 24 Std. Betrieb, ein Fenster 00-00 ueber den ganzen Berliner Tag
+test("Feed-Fenster Dauerbetrieb: jede Uhrzeit im Fenster, auch bei Zeitumstellung", () => {
   const w = currentWindow(Date.parse("2026-12-19T18:31:00Z")); // 19:31 Berlin
-  assert.equal(w.label, "18-00");
-  assert.equal(w.from, Date.parse("2026-12-19T17:00:00Z"));
+  assert.equal(w.label, "0-00");
+  assert.equal(w.from, Date.parse("2026-12-18T23:00:00Z"));
   assert.equal(w.to, Date.parse("2026-12-19T23:00:00Z"));
-  assert.equal(currentWindow(Date.parse("2026-12-19T12:30:00Z")), null); // 13:30 Berlin
-  // Tag der Sommerzeit-Umstellung: Fenster 02-03 ist leer, kein Absturz
-  assert.equal(currentWindow(Date.parse("2026-03-29T11:00:00Z")), null); // 13:00 Berlin
-  assert.equal(currentWindow(Date.parse("2026-03-29T01:30:00Z")), null); // 03:30 MESZ
-  assert.equal(currentWindow(Date.parse("2026-10-25T00:30:00Z")).label, "2-3"); // 02:30 MESZ (doppelte Stunde)
+  for (const s of ["2026-12-19T23:00:00Z", "2026-12-20T00:59:00Z", "2026-12-20T01:00:00Z", "2026-12-20T04:00:00Z",
+    "2026-12-20T06:59:00Z", "2026-12-20T07:00:00Z", "2026-12-19T22:59:59Z",
+    "2026-03-29T00:59:00Z", "2026-03-29T01:00:00Z", "2026-03-29T01:30:00Z", // Sommerzeit-Beginn (02:00 faellt aus)
+    "2026-10-25T00:30:00Z", "2026-10-25T01:30:00Z", "2026-10-25T02:30:00Z"]) { // Sommerzeit-Ende (doppelte Stunde)
+    assert.notEqual(currentWindow(Date.parse(s)), null, s);
+  }
+  // Umstellungstage: Fenster 23 bzw. 25 Stunden lang
+  const m = currentWindow(Date.parse("2026-03-29T10:00:00Z"));
+  assert.equal(m.to - m.from, 23 * 3_600_000);
+  const o = currentWindow(Date.parse("2026-10-25T10:00:00Z"));
+  assert.equal(o.to - o.from, 25 * 3_600_000);
 });
 
 // ── Kaputte Zeilen ──────────────────────────────────────────────────────────
@@ -169,12 +176,13 @@ test("Feed-Gesundheit: ok, Ausfall, ausserhalb Fenster, pausiert, ohne Log", () 
   // 19:55 im Fenster 18-00, seit > 6 min kein Lauf im Log → Ausfall
   h = deriveFeedHealth({ runs, feedRows: rows, now: t("2026-12-19T18:55:00Z") });
   assert.deepEqual([h.state, h.ok], ["failure", false]);
-  // 13:56 ausserhalb der Fenster, letzter Lauf SKIP → kein Ausfall
+  // Dauerbetrieb: ein Fenster-SKIP im Log ist ein Ausfall, keine geplante Ruhe
   h = deriveFeedHealth({ runs: runs.slice(0, 1), feedRows: [], now: t("2026-12-19T12:56:00Z") });
-  assert.deepEqual([h.state, h.ok], ["outside_window", false]);
-  // 00:30 nach Fensterende: letzter Lauf alt, ausserhalb → kein Ausfall
-  h = deriveFeedHealth({ runs, feedRows: rows, now: t("2026-12-19T23:30:00Z") });
-  assert.equal(h.state, "outside_window");
+  assert.deepEqual([h.state, h.ok], ["failure", false]);
+  // nachts (00:30, 03:30, 05:00, 08:05 Berlin) ohne Lauf im Log: immer Ausfall
+  for (const s of ["2026-12-19T23:30:00Z", "2026-12-20T02:30:00Z", "2026-12-20T04:00:00Z", "2026-12-20T07:05:00Z"]) {
+    assert.equal(deriveFeedHealth({ runs, feedRows: rows, now: t(s) }).state, "failure", s);
+  }
   // Pause
   const paused = parseScoutLog("[19.12.2026 19:45:01,00] scout_fetch.py --calls 20\n[SKIP] Scout inaktiv: Pause bis 22:00\n[19.12.2026 19:45:01,10] Exit: 0\n");
   assert.equal(deriveFeedHealth({ runs: paused, feedRows: rows, now: t("2026-12-19T18:46:00Z") }).state, "paused");
@@ -200,10 +208,12 @@ test("Feed-Gesundheit: ok, Ausfall, ausserhalb Fenster, pausiert, ohne Log", () 
 test("Ausserhalb Fenster und Ausfall kommen bis zur Antwort durch", async () => {
   const at = Date.parse("2026-12-19T18:30:19Z");
   const rows = parseFeedText(line(sighting())).rows;
-  for (const state of ["outside_window", "failure", "paused"]) {
-    const s = buildSnapshots({ feedRows: rows, master: master([["anna.live", "de", true, ""]]), own: noOwn, feedHealth: { ok: false, at, state } });
+  // Dauerbetrieb (7.1.10): eine gemeldete Fensterpause kommt als Ausfall an, nie als "Kein Ausfall"
+  for (const [state, want] of [["outside_window", "failure"], ["failure", "failure"], ["paused", "paused"]]) {
+    const s = buildSnapshots({ feedRows: rows, master: master([["anna.live", "de", true, ""]]), own: noOwn, feedHealth: { ok: false, at, state, next: at + 3_600_000, since: at - 60_000 } });
     const c = await countMarket(s, "DE", { now: at + 60_000, liveMs: 360_000 });
-    assert.deepEqual([c.sourceOK, c.pending, c.feedState], [false, 0, state]);
+    assert.deepEqual([c.sourceOK, c.pending, c.feedState], [false, 0, want]);
+    if (state === "outside_window") assert.deepEqual([c.feedNext ?? null, c.feedSince ?? null], [null, null]);
   }
 });
 

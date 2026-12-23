@@ -76,13 +76,9 @@ export const PATHS = Object.freeze({
   scoutLogDir: "G:\\Meine Ablage\\TikTok Agency\\05_Archiv\\scout-logs",
 });
 
-// Feed-Fenster laut Scout (Ortszeit Berlin, Stunden): 07-12, 14-16, 18-00, 02-03
-export const WINDOWS = Object.freeze([
-  [7, 12],
-  [14, 16],
-  [18, 24],
-  [2, 3],
-]);
+// Feed-Fenster laut Scout (Ortszeit Berlin, Stunden). Hotfix 7.1.10 (Entscheidung Nesip
+// 23.12.2026): 24 Std. Betrieb ohne Nachtpause, gleich lib/live/view.ts SCOUT_WINDOWS.
+export const WINDOWS = Object.freeze([[0, 24]]);
 export const LIVE_MS = 360_000; // gleich lib/scout/config.ts (Entscheidung Nesip 19.12.)
 export const FEED_MS = 360_000; // gleich defaults.feedMs in lib/scout/scout.mjs
 export const SCOPE_LABEL = "im Feed gesichtet (heute/gestern)";
@@ -699,11 +695,13 @@ export function deriveFeedHealth({ runs, feedRows, now, feedMtime = null }) {
   const lastAny = runs[runs.length - 1];
   let state;
   if (now - lastAny.start > FEED_MS) {
-    // seit mehr als einem Takt kein Lauf im Log: im Fenster Ausfall, ausserhalb kein Ausfall
-    state = currentWindow(now) ? "failure" : "outside_window";
+    // seit mehr als einem Takt kein Lauf im Log: Ausfall (Dauerbetrieb, keine geplante Ruhe)
+    state = "failure";
   } else {
     state = last ? last.state : "unknown";
   }
+  // Dauerbetrieb: ein Fenster-SKIP im Log heisst, der Scout lief nicht. Das ist ein Ausfall.
+  if (state === "outside_window") state = "failure";
   // Datei aelter als der angeblich geschriebene Lauf → nicht vertrauen
   if (state === "ok" && feedMtime !== null && lastOk?.rooms > 0 && feedMtime < okAt - 60_000) state = "failure";
   return { ok: state === "ok", at: okAt, state, lastRunAt: lastAny.start, lastOkAt: okAt || null };
