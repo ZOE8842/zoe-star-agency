@@ -158,6 +158,56 @@ def gift_name(value):
     return None
 
 
+# ROOMINFO-DIAGNOSE (Entwurf 02, QUELLEN-1648): nur diese Feldpfade werden betrachtet; festgehalten werden
+# ausschliesslich Pfad und Datentyp (nie Werte). Unbekannte Felder werden nicht aufgelistet.
+ROOMINFO_BLAETTER = ("id", "id_str", "idStr", "roomId", "room_id", "owner_user_id", "ownerUserId", "create_time",
+                     "createTime", "start_time", "startTime", "status", "is_live", "isLive")
+ROOMINFO_PERSON = ("id", "id_str", "idStr", "numeric_uid", "numericUid", "sec_uid", "secUid", "unique_id",
+                   "uniqueId", "display_id", "displayId", "roomId", "room_id")
+ROOMINFO_PFADE = tuple(
+    pre + name
+    for pre in ("", "data.", "roomInfo.", "room_info.", "room.", "data.room_info.", "data.roomInfo.", "liveRoom.",
+                "data.liveRoom.", "data.room.")
+    for name in ROOMINFO_BLAETTER + tuple(o + "." + f for o in ("owner", "user", "anchor") for f in ROOMINFO_PERSON)
+    + ("owner", "user", "anchor"))
+ROOMINFO_MAX_BYTES = 200_000   # Bytes (UTF-8) der json-Zeichenkette
+
+
+def roominfo_typen(data):
+    """{pfad: typ} nur fuer vorhandene Pfade aus ROOMINFO_PFADE, plus "_form" fuer das Gesamtobjekt.
+    Typen: null, bool, int, float, str, list, dict. Nie ein Wert. Wirft nie."""
+    try:
+        if isinstance(data, str):                       # SDK: customEvent mit json-Zeichenkette
+            if len(data) > ROOMINFO_MAX_BYTES or len(data.encode("utf-8", "surrogatepass")) > ROOMINFO_MAX_BYTES:
+                return {"_form": "zu_gross"}
+            try:
+                data = json.loads(data)
+            except (ValueError, RecursionError):
+                return {"_form": "unlesbar"}
+            form = "json_text"
+        else:
+            form = "objekt"
+        if not isinstance(data, dict):
+            return {"_form": form + "_kein_objekt"}
+        out = {"_form": form}
+        for pfad in ROOMINFO_PFADE:
+            knoten, da = data, True
+            for teil in pfad.split("."):
+                if isinstance(knoten, dict) and teil in knoten:
+                    knoten = knoten[teil]
+                else:
+                    da = False
+                    break
+            if da:
+                out[pfad] = ("null" if knoten is None else "bool" if isinstance(knoten, bool)
+                             else "int" if isinstance(knoten, int) else "float" if isinstance(knoten, float)
+                             else "str" if isinstance(knoten, str) else "list" if isinstance(knoten, list)
+                             else "dict" if isinstance(knoten, dict) else "anders")
+        return out
+    except Exception:                                   # noqa: BLE001 - Diagnose darf nie stoeren
+        return {"_form": "fehler"}
+
+
 class Room:
     """One existing room from the trusted raster. No eligibility decisions here."""
     def __init__(self, market, room_id, creator_id, started_at, host_id=None, host_sec_uid=None, seen=None,
@@ -185,6 +235,7 @@ class Room:
         self.stats = Counter()
         self.seen = seen if isinstance(seen, set) else set()  # Schluessel (market, event_id) wie Tally.seen_ids
         self.watch_complete = None
+        self.roominfo_typen = None   # ROOMINFO-DIAGNOSE: nur die ERSTE roomInfo-Nachricht dieses Raums
 
     def convert(self, bundle, snapshot, now, *, realtime=False, enqueue=None, enqueue_frist_s=None, enqueue_bis=None):
         watch, complete = watch_index(snapshot, now)
@@ -237,6 +288,11 @@ class Room:
             header = data.get("common")
             if isinstance(header, dict) and header.get("roomId") not in (None, self.base["room_id"]):
                 raise RuntimeError("wrong_room")
+        if kind == "roomInfo":
+            # ROOMINFO-DIAGNOSE: nur Pfad + Typ der ersten Nachricht; bleibt kein Raumbeleg, kein Ereignis
+            self.stats["roominfo"] += 1
+            if self.roominfo_typen is None:
+                self.roominfo_typen = roominfo_typen(data)
         if kind not in ("WebcastGiftMessage", "WebcastMemberMessage",
                         "WebcastRoomUserSeqMessage", "WebcastLikeMessage"):
             self.stats["ignored"] += 1
@@ -812,7 +868,8 @@ def probe(room, handle, api_key, *, control_dir, approved, reserve_once, watchli
         beleg = room.stats.get("raumbeleg", 0) > beleg_vorher
         return {"zustand": "verbunden" if beleg else "euler_ungeprueft", "raumbeleg": beleg,
                 "ereignisse": sum(v for k, v in report.items() if k == "visit" or k.startswith("gift_")),
-                "observed": dict(report), "diagnostics": dict(room.stats), **extra}
+                "observed": dict(report), "diagnostics": dict(room.stats),
+                "roominfo_typen": dict(room.roominfo_typen) if room.roominfo_typen else None, **extra}
     try:
         # Never pass the URL, headers, raw exception or raw frames to application logs.
         logger = logging.Logger("zoe.euler.private", level=logging.CRITICAL + 1)
@@ -998,8 +1055,11 @@ def euler_einmal(room, handle, api_key, *, control_dir, approved, watchlist, kon
         if isinstance(erg, (KeyboardInterrupt, SystemExit)):
             raise erg  # Abbruch nach gesetztem Halt weitergeben
         if isinstance(erg, dict):
-            return {k: erg[k] for k in ("zustand", "grund", "raumbeleg", "ereignisse", "observed", "diagnostics", "ende")
-                    if k in erg}
+            aus = {k: erg[k] for k in ("zustand", "grund", "raumbeleg", "ereignisse", "observed", "diagnostics", "ende")
+                   if k in erg}
+            if erg.get("roominfo_typen"):              # ROOMINFO-DIAGNOSE: nur Pfad/Typ, nur wenn vorhanden
+                aus["roominfo_typen"] = erg["roominfo_typen"]
+            return aus
         # Codex-P2: nur feste, eigene Fehlercodes zurueckgeben, nie beliebigen Ausnahmetext (koennte Geheimnis sein)
         text = str(erg)
         aus = {"zustand": z, "grund": text if text in FESTE_GRUENDE or re.fullmatch(r"source_stop_[0-9]{1,5}", text)
