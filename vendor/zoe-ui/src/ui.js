@@ -114,8 +114,16 @@ function mount(el,api,opts={}){
  let perfLast=-Infinity;
  /* Folgecommit 0ad025b (Pruefer B P3-1): laeuft performance.now rueckwaerts, gilt die Zeitbasis als verloren
     (srvBase verworfen -> grau bis zu neuen Serverdaten), statt sie einzufrieren */
- const perfNow=()=>{const v=typeof performance!=='undefined'&&typeof performance.now==='function'?performance.now():NaN;if(!Number.isFinite(v))return NaN;if(v<perfLast){srvBase=null;srvLo=null;perfLast=v;return NaN}perfLast=v;return v};
- /* Folgecommit 23a2cf1: zwei Schaetzungen der Serverzeit. srvBase (oben, Anker = Anfragestart) ueberschaetzt die
+ /* Folgecommit 479e701 (Codex P3): jeder Rueckschritt zaehlt hoch; eine Antwort setzt nur dann eine Basis, wenn sich
+    der Zaehler seit dem Anfragestart nicht geaendert hat (auch wenn die Uhr bis zum Eingang wieder steigt) */
+ let perfGen=0;
+ const perfNow=()=>{const v=typeof performance!=='undefined'&&typeof performance.now==='function'?performance.now():NaN;if(!Number.isFinite(v))return NaN;if(v<perfLast){srvBase=null;srvLo=null;perfLast=v;perfGen++;return NaN}perfLast=v;return v};
+ /* Folgecommit 479e701 (Pruefer B P2): steht performance.now im Ruhezustand still, laeuft die Browseruhr weiter.
+    Waechst die Browseruhr seit der letzten Messung um mehr als 2 s staerker als performance.now, gilt die Basis
+    als verloren (grau bis zu neuen Serverdaten). Nur Differenzen der Browseruhr, ihr Versatz wirkt nicht. */
+ let wallMark=null;
+ function schlafPruefen(){const w=Date.now(),v=perfNow();if(wallMark&&Number.isFinite(v)&&Number.isFinite(w)&&(w-wallMark.w)-(v-wallMark.v)>2000){srvBase=null;srvLo=null;perfGen++}wallMark=Number.isFinite(v)&&Number.isFinite(w)?{w,v}:null}
+ /* Folgecommit 479e701: zwei Schaetzungen der Serverzeit. srvBase (oben, Anker = Anfragestart) ueberschaetzt die
     vergangene Zeit -> 180-s-Grenze konservativ; srvLo (unten, Anker = Eingang der Antwort) unterschaetzt sie ->
     Zukunftspruefung streng. Vorab-Daten setzen nie einen Anker (Weg A, Oberchat): genau ein stiller Startabruf. */
  let srvBase=null,srvLo=null,startAbruf=0;/* 0 = keiner, 1 = laeuft, 2 = gescheitert, 3 = erledigt */
@@ -125,7 +133,9 @@ function mount(el,api,opts={}){
  /* Hinweis, wenn "Bestätigen" wegen zu alter, zukuenftiger oder fehlender Sichtung ruht; null = Knopf aktiv. Nur bei takeWindow. */
  function takeShut(p){
   if(!result||result.takeWindow!==true||!p)return null;
-  const n=srvNow(),lo=srvLow();
+  schlafPruefen();/* Folgecommit f20535e: auch im Klickweg (kein Warten auf den Takt) */
+  const v=perfNow();/* Folgecommit 479e701: einmal lesen, n und lo aus demselben Wert */
+  const n=srvBase&&Number.isFinite(v)?srvBase.t+(v-srvBase.p):NaN,lo=srvLo&&Number.isFinite(v)?srvLo.t+(v-srvLo.p):NaN;
   if(!Number.isFinite(n)||!Number.isFinite(lo))return startAbruf===1?'Stand wird aktualisiert …':'Aktueller Stand fehlt noch. Bestätigen geht nach der nächsten Aktualisierung.';
   if(!p.takeRoom||!Number.isFinite(p.takeUntil)||!Number.isFinite(p.seenAt)||p.seenAt>lo)return 'LIVE-Sichtung fehlt. Bestätigen geht erst nach der nächsten Sichtung.';
   if(n>p.takeUntil)return 'Zuletzt vor '+Math.max(0,Math.floor((n-p.seenAt)/60000))+' Min. LIVE gesehen. Bestätigen geht erst nach der nächsten Sichtung.';
@@ -585,7 +595,7 @@ function mount(el,api,opts={}){
  try{
  // Der Server filtert die eigene LIVE-Liste vor der Seiteneinteilung.
  const source=view==='own'&&liveOnly?'today':view;
- const reqPerf=perfNow();/* Klickfenster: Zeitanker ab Start der Anfrage (serverNow entsteht danach -> konservativ) */
+ schlafPruefen();const reqPerf=perfNow(),reqGen=perfGen,reqWall=Date.now();/* Folgecommit f20535e: Schlaf vor und waehrend der Anfrage erkennen *//* Klickfenster: Zeitanker ab Start der Anfrage (serverNow entsteht danach -> konservativ) */
  const res=await api.query(view==='today'?{view:source,market,search,order,only,support,offset,limit,dash:true}:{view:source,market,search,order,only,support,offset,limit});/* Update 7: dash nur für das Dashboard */
  if(token!==now)return;
  if(res.total<=offset&&offset){offset=0;return refresh()}
@@ -596,11 +606,16 @@ function mount(el,api,opts={}){
  const dialogId=dialog.open&&dialog.querySelector('[data-id]')?.dataset.id;
  const prior=dialogId&&result?.items.find(i=>i.id===dialogId);
  result=res;
- /* Folgecommit 23a2cf1: Vorab-Daten (Adapter, vorab:true) setzen keinen Anker. Sonst oben = Anfragestart, unten =
+ /* Folgecommit 479e701: Vorab-Daten (Adapter, vorab:true) setzen keinen Anker. Sonst oben = Anfragestart, unten =
     Eingang; ist performance.now seit dem Anfragestart zurueckgelaufen, setzt die Antwort keine Zeitbasis. */
- const recvPerf=perfNow(),gueltig=res&&res.vorab!==true&&Number.isFinite(res.serverNow)&&Number.isFinite(reqPerf)&&Number.isFinite(recvPerf)&&recvPerf>=reqPerf;
+ const recvPerf=perfNow(),gueltig=res&&res.vorab!==true&&Number.isFinite(res.serverNow)&&Number.isFinite(reqPerf)&&Number.isFinite(recvPerf)&&recvPerf>=reqPerf&&perfGen===reqGen
+  /* Folgecommit f20535e (Codex P2): Schlaf waehrend der Anfrage (Browseruhr laeuft > 2 s weiter als performance.now) */
+  &&Number.isFinite(reqWall)&&(Date.now()-reqWall)-(recvPerf-reqPerf)<=2000;
  srvBase=gueltig?{t:res.serverNow,p:reqPerf}:null;srvLo=gueltig?{t:res.serverNow,p:recvPerf}:null;
  if(gueltig&&startAbruf!==0)startAbruf=3;
+ if(gueltig)wallMark={w:Date.now(),v:recvPerf};
+ /* Folgecommit 479e701 (Pruefer A P3-2): Antwort ohne gueltige Basis beendet "wird aktualisiert" */
+ else if(startAbruf===1&&res&&res.vorab!==true)startAbruf=2;
  const startNoetig=res&&res.vorab===true&&res.takeWindow===true&&startAbruf===0;if(startNoetig)startAbruf=1;
  takeKey=takeShutKey();
  lastOk=Date.now();stale=false;bgFailed=false;/* Codex P2 (Abgleich 1.7): vor dem Profil-Neuaufbau */
@@ -610,9 +625,9 @@ function mount(el,api,opts={}){
      close();toast('LIVE oder Verfügbarkeit geändert. Bitte Profil neu öffnen.')
    }else if(dialog.className==='room-test-dialog'){
      if(!testURL(next)||next.backstageRoomId!==prior.backstageRoomId)close();
-   }else if(dialog.querySelector('.bigperson')&&!api.demo){
+   }else if(dialog.querySelector('.bigperson')&&!api.demo&&!pending){
      const y=dialog.scrollTop;profile(next);dialog.scrollTop=y
-   }
+   }else if(dialog.querySelector('.bigperson')&&!api.demo&&pending){profilStand=null}/* Folgecommit f20535e (Pruefer B P3-4): neue Daten nach pending nachholen */
  }
  busy=false;paint(quiet);
  /* Weg A: genau ein stiller Startabruf je Mount, nur bei Vorab-Daten und takeWindow; ein schon laufender
@@ -660,6 +675,7 @@ function mount(el,api,opts={}){
  function takeShutKey(){return result&&result.takeWindow===true&&Array.isArray(result.items)?result.items.filter(i=>!i.own&&takeShut(i)).map(i=>i.id).join(','):''}
  function checkTake(){
   if(disposed||!result)return;
+  schlafPruefen();
   /* Liste sofort neu, wenn sich die Menge ruhender Karten aendert (auch waehrend pending) */
   const k=takeShutKey();if(k!==takeKey){takeKey=k;paint(true)}
   /* PROFIL-1904: offenes Profil (.bigperson, nicht Demo) neu, sobald sein gezeichneter Stand nicht mehr stimmt und
