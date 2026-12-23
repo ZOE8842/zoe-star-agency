@@ -578,10 +578,18 @@ function mergeTeamFields(info: OwnInfo, latest: LiveData["teamBackstage"][number
     // Ist bereits ein Raum bekannt, nur genau diesen ergaenzen.
     const a = p.teamMetrics, b = e.teamMetrics;
     // aelterer Team-Stand: nur Felder ergaenzen, die die Uebersicht nicht hat (Uebersicht ist neuer).
-    // Kommt die Dauer aus dem Team-Stand, gilt dessen Messzeit ("seit ca." = Messzeit - Dauer).
     if (at < stamp && !b) return p;
+    // Codex-P2 (Sitzung): kennt die Uebersicht einen Start, muss der Team-Start (Messzeit - Dauer)
+    // auf 5 Min. dazu passen. Sonst ist es vermutlich eine beendete Sitzung: nichts mischen.
+    const bStart = b?.start ?? (b?.duration != null ? at - b.duration * 1000 : null);
+    if (at < stamp && a?.start != null && bStart != null && Math.abs(a.start - bStart) > 5 * 60_000) return p;
     changed = true;
-    return { ...p, roomId: e.roomId, teamMeasuredAt: at < stamp && a && !(b?.duration != null && a.duration == null) ? p.teamMeasuredAt ?? at : at, teamMetrics: a && b ? {
+    // Codex-P2 (Messzeit): die Messzeit der Uebersichtswerte bleibt; kommt die Dauer aus dem
+    // aelteren Team-Stand, bekommt sie eine eigene Messzeit ("seit ca." = Messzeit - Dauer).
+    const older = at < stamp && !!a;
+    const durFromTeam = older && b?.duration != null && a!.duration == null;
+    return { ...p, roomId: e.roomId, teamMeasuredAt: older ? p.teamMeasuredAt ?? at : at,
+      ...(durFromTeam ? { teamDurationAt: at } : {}), teamMetrics: a && b ? {
       start: a.start ?? b.start, eyes: a.eyes ?? b.eyes, views: a.views ?? b.views,
       // 7.1.9 (Codex-Patch): Backstage-Zuschauer/Aufrufe/Likes/Dauer ebenso je Feld ergaenzen
       average: a.average ?? b.average ?? null, plays: a.plays ?? b.plays ?? null,

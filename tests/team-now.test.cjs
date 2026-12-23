@@ -86,3 +86,25 @@ test('7.1.10: neuere Übersicht behält LIVE-Liste, Team-Felder derselben Sitzun
   const dup = {...teamList, liveNow:[teamList.liveNow[0], {...teamList.liveNow[0], roomId:'7000000000000000004'}]}
   assert.equal(teamNow(info, snap, [dup], 'DE', now), info)
 })
+
+test('7.1.10 Codex-P2: Übersichtswerte behalten ihre Messzeit, Dauer eigene; beendete Sitzung wird nicht gemischt', () => {
+  const ovAt = now - 60_000, teamAt = now - 6 * 60_000, roomAt = now - 3 * 60_000
+  const m = (o) => ({start:null,eyes:null,views:null,average:null,plays:null,likes:null,duration:null,totalEst:null,avgEst:null,...o})
+  const ovStart = teamAt - 3600_000
+  const own = [{market:'DE',handle:'anna',listed:true,diamonds:500,teamMeasuredAt:ovAt,teamMetrics:m({start:ovStart,eyes:100,views:1000})}]
+  const info = {own, liveCount:1, summary:{asOf:'Stand'}, text:'Übersicht'}
+  const snap = {kind:'ok',rows:[{scraped_at:new Date(ovAt).toISOString(),live_status:'listed',live_list_complete:true,live_count:1}]}
+  const teamList = {market:'DE',scrapedAt:teamAt,liveCount:1,liveNow:[{handle:'anna',diamonds:400,roomId:'7000000000000000001',teamMetrics:m({eyes:50,views:500,duration:3600,totalEst:1200})}]}
+  const out = teamNow(info, snap, [teamList], 'DE', now)
+  const a = out.own[0]
+  assert.deepEqual([a.teamMeasuredAt, a.teamDurationAt], [ovAt, teamAt])
+  assert.deepEqual([a.teamMetrics.eyes, a.teamMetrics.views, a.teamMetrics.duration], [100, 1000, 3600])
+  const room = {market:'DE',room:'7000000000000000001',handle:'anna',start:ovStart,startKnown:true,live:true,at:roomAt,measuredAt:roomAt,viewersNow:70,viewersTotal:700,likes:null,diamonds:null}
+  const all = buildCandidates({now,rooms:[room],checks:[],freeIds:{DE:new Set(),FR:new Set()},decisions:[],watch:new Map(),own:out.own,ownStale:{DE:false,FR:false},roomTTL:360000,checkTTL:300000})
+  const item = queryProfiles(all,{market:'DE',view:'own',search:'anna',only:false,order:'diamonds',offset:0,limit:24}).items.find(i => i.handle === 'anna')
+  assert.deepEqual([item.eyes, item.views], [100, 1000])          // Übersicht 1 Min. alt ist neuer als Raum 3 Min.
+  assert.equal(item.seitCa, teamAt - 3600_000)
+  // Neustart: Übersicht-Start 2 Min. vor jetzt, Team-Stand zeigt 60 Min. Dauer -> nicht mischen
+  const restart = {...info, own:[{...own[0], teamMetrics:m({start:now-2*60_000,eyes:3})}]}
+  assert.equal(teamNow(restart, snap, [teamList], 'DE', now), restart)
+})
