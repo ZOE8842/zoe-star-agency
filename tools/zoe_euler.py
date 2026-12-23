@@ -270,7 +270,14 @@ class Room:
         return rows
 
     def _read(self, message, now, watch, realtime, metrics, events):
-        kind, data = message["type"], message["data"]
+        kind = message["type"]
+        # ROOMINFO-1848 (TESTHYPOTHESE aus SDK-Typ TikTokJsonEvent, nicht belegt, dass Euler roomInfo so schickt):
+        # fehlt "data", gilt bei roomInfo eine Zeichenkette in "json" als Nutzlast. "data" gewinnt immer; alle
+        # anderen Typen und json ohne Zeichenkette wie bisher (KeyError -> ungueltig). Kein Wert, kein Raumbeleg.
+        if kind == "roomInfo" and "data" not in message and isinstance(message.get("json"), str):
+            data = message["json"]
+        else:
+            data = message["data"]
         if kind == "workerInfo" and (not isinstance(data, dict) or data.get("schemaVersion") != "v3"):
             raise RuntimeError("wrong_schema")
         if kind == "room.status":
