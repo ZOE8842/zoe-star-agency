@@ -298,6 +298,31 @@ try {
     for (const p of polls) await p.end()
     await ck.end(); await cr.end()
   }
+  // 10) B1-RASTER-1301: Auftrag wartet auf Budget; der Raster fordert denselben Raum an (Marktsperre in offener
+  // Transaktion, ohne Creator-Sperre). finish wartet auf die Marktsperre und haengt sich danach an, ueberschreibt nie.
+  await reset()
+  {
+    const ck = await conn(A), cr = await conn(null), cf = await conn(A)
+    await admin.query(`insert into public.live_check_attempts (market,room_id,creator_id,kind,attempted_at)
+      select 'DE',(8000+g)::text,'c'||g,'neu',now()-interval '8 minutes 45 seconds' from generate_series(1,30) g`)
+    const k = await asAuth(ck, `select public.live_take_click('sec_anna','DE','7001',$1,0) r`, [ms])
+    await admin.query(`update public.live_check_attempts set attempted_at=attempted_at-interval '31 seconds' where market='DE'`)
+    await admin.query(`update public.live_take_orders set attempt_at=attempt_at-interval '31 seconds' where id=$1`, [k.order])
+    await cr.query('begin')
+    const rr = (await cr.query(`select public.live_check_attempt('DE','7001','sec_anna',null,'neu',180,30) r`)).rows[0].r
+    const pf = (async () => { await cf.query('set role authenticated'); try { return (await cf.query(`select public.live_take_finish($1) r`, [k.order])).rows[0].r } finally { await cf.query('reset role') } })()
+    const wartet = await blocked(pf)
+    const reqRaster = (await cr.query(`select check_requested_at t from public.live_rooms where room_id='7001'`)).rows[0].t
+    await cr.query('commit')
+    const f = await pf
+    const nach = (await admin.query(`select check_requested_at t from public.live_rooms where room_id='7001'`)).rows[0].t
+    const o = (await admin.query(`select request_kind, request_at from public.live_take_orders where id=$1`, [k.order])).rows[0]
+    const att = (await admin.query(`select count(*)::int n from public.live_check_attempts where market='DE'`)).rows[0].n
+    ok('10 finish gegen Raster-Anforderung: wartet auf Marktsperre, haengt sich an, ueberschreibt nicht, kein zweiter Versuch',
+      k.waiting === 'kein_pruefbudget' && rr === 'ok' && wartet && +nach === +reqRaster && o.request_kind === 'angehaengt' && +o.request_at === +reqRaster && att === 31 && f.state === 'offen',
+      JSON.stringify({k: k.waiting, rr, wartet, f, o: o.request_kind, att, gleich: +nach === +reqRaster}))
+    await ck.end(); await cr.end(); await cf.end()
+  }
   await admin.end()
 } catch (e) {
   console.log('ABBRUCH ' + (e?.stack || e))

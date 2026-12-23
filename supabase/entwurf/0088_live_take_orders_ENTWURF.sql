@@ -22,6 +22,8 @@
 --   * Budget ausgeschöpft (budget/block/Übergang): Auftrag wartet; finish versucht die Anforderung höchstens alle
 --     30 s erneut (nie über das Budget). Ohne Prüfung endet der Auftrag nach 15 Min. mit „kein_pruefbudget“.
 --     Andere Ablehnungen von live_check_attempt (retry_used, stale, bad_request) gelten auch für den Klick.
+--     Fordert inzwischen jemand anderes denselben Raum an (Raster oder live_request_check), hängt sich der wartende
+--     Auftrag an diese Anforderung (wie b) und fordert NICHT selbst an (B1-RASTER-1301); Zukunftszeit -> Ablehnung.
 --     Abgelehnte Versuche schreiben kein Versuchsprotokoll und verbrauchen kein Budget (live_check_attempt
 --     kehrt vor dem INSERT zurück). Nebenwirkung je Aufruf: Aufräumen alter Zeilen + kurze Marktsperre.
 --   * Budget-Zählung wie der Raster: „fremde“ Anforderungen der letzten Stunde (nicht im Versuchsprotokoll,
@@ -383,7 +385,25 @@ begin
     perform public.live_take_close(o.id, 'abgelehnt', 'nicht_einladbar');
     return jsonb_build_object('ok', false, 'state', 'abgelehnt', 'reason', 'nicht_einladbar'); end if;
 
-  -- noch keine Anforderung (Budget): höchstens alle 30 s erneut budgetiert anfordern
+  -- noch keine Anforderung (Budget). B1-RASTER-1301 (Codex): erst unter Marktsperre (wie live_check_attempt, Raster
+  -- wartet) und Zeilensperre (live_request_check wartet) prüfen, ob inzwischen jemand anderes angefordert hat. Dann wie
+  -- Fall b anhängen, nie selbst überschreiben. Zukunftszeit: ablehnen, nicht überschreiben. Frist und Belegregeln unverändert.
+  if o.request_at is null then
+    perform pg_advisory_xact_lock(hashtext('live_check_attempt:' || o.market));
+    select check_requested_at into v_req from public.live_rooms
+     where market = o.market and room_id = o.room_id and creator_id = o.creator_id for update;
+    v_now := clock_timestamp();
+    if v_req is not null and v_req > v_now then
+      perform public.live_take_close(o.id, 'abgelehnt', 'anforderung_zukunft');
+      return jsonb_build_object('ok', false, 'state', 'abgelehnt', 'reason', 'anforderung_zukunft');
+    end if;
+    if v_req is not null and v_req >= o.clicked_at then
+      update public.live_take_orders set request_at = v_req, request_kind = 'angehaengt' where id = o.id;
+      o.request_at := v_req; o.request_kind := 'angehaengt';
+      select * into r from public.live_rooms where market = o.market and room_id = o.room_id and creator_id = o.creator_id;
+    end if;
+  end if;
+  -- weiterhin keine Anforderung: höchstens alle 30 s erneut budgetiert anfordern
   if o.request_at is null then
     if o.attempt_at is null or o.attempt_at <= v_now - public.live_take_versuch_abstand() then
       select x.p_res, x.p_kind into v_res, v_kind from public.live_take_anfordern(o.market, o.room_id, o.creator_id) x;

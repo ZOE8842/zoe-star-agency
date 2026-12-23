@@ -411,3 +411,84 @@ test('Rueckweg entfernt nur die neuen Objekte; eingespielte Funktionen bleiben b
   assert.equal((await pg.query(`select to_regclass('public.live_take_orders') t`)).rows[0].t, null)
   await pg.exec(BACK)
 })
+
+// B1-RASTER-1301 (Codex 23.12.): wartet ein Auftrag auf Budget und fordert inzwischen jemand anderes denselben Raum an
+// (Raster ueber live_check_attempt oder klassisch ueber live_request_check), haengt sich der Auftrag an diese Anforderung
+// (wie Fall b). finish fordert dann NICHT erneut an und ueberschreibt check_requested_at nie.
+async function budgetWartend(h) {
+  await h.room()
+  // Block voll (30 Versuche in den letzten 9 Min.), Stundenbudget frei
+  await h.pg.query("insert into public.live_check_attempts (market,room_id,creator_id,kind,attempted_at) select 'DE',(8000+g)::text,'c'||g,'neu',now()-interval '8 minutes 45 seconds' from generate_series(1,30) g")
+  const c = await h.click()
+  assert.equal(c.waiting, 'kein_pruefbudget')
+  // 31 s spaeter: Block wieder frei, 30-s-Abstand des Auftrags erreicht
+  await h.pg.query("update public.live_check_attempts set attempted_at=attempted_at-interval '31 seconds' where market='DE'")
+  await h.pg.query("update public.live_take_orders set clicked_at=clicked_at-interval '31 seconds', expires_at=expires_at-interval '31 seconds', attempt_at=attempt_at-interval '31 seconds' where id=$1", [c.order])
+  return c
+}
+
+test('B1-RASTER-1301 (Codex): Raster fordert denselben Raum an, der Klick ueberschreibt den frischen Befund nicht', async () => {
+  const h = await db()
+  const c = await budgetWartend(h)
+  assert.equal((await h.pg.query("select public.live_check_attempt('DE',$1,$2,null,'neu',180,30) as res", [ROOM, SEC])).rows[0].res, 'ok')
+  await h.befund('eligible')
+  await h.seen()
+  const before = await h.req()
+  const response = await h.finish(c.order)
+  assert.equal(await h.attempts(), 31)
+  assert.equal(+(await h.req()), +before)
+  assert.equal(response.ok, true, JSON.stringify(response))
+  assert.equal((await h.order(c.order)).request_kind, 'angehaengt')
+})
+
+test('B1-RASTER-1301: Rasteranforderung noch unbeantwortet -> anhaengen und warten, kein zweiter Versuch', async () => {
+  const h = await db()
+  const c = await budgetWartend(h)
+  await h.pg.query("select public.live_check_attempt('DE',$1,$2,null,'neu',180,30)", [ROOM, SEC])
+  const before = await h.req()
+  const f = await h.finish(c.order)
+  assert.deepEqual([f.state, f.reason], ['offen', 'wartet'])
+  assert.equal(await h.attempts(), 31)
+  assert.equal(+(await h.req()), +before)
+  const o = await h.order(c.order)
+  assert.deepEqual([o.request_kind, +o.request_at], ['angehaengt', +before])
+  await h.pg.query("update public.live_take_orders set attempt_at = attempt_at - interval '31 seconds' where id=$1", [c.order])
+  await h.finish(c.order)
+  assert.equal(await h.attempts(), 31)                    // auch nach 30 s kein eigener Versuch
+})
+
+test('B1-RASTER-1301: Rasteranforderung beantwortet mit not_eligible/unknown/error -> Auftrag endet mit Grund', async () => {
+  for (const res of ['not_eligible', 'unknown', 'error']) {
+    const h = await db()
+    const c = await budgetWartend(h)
+    await h.pg.query("select public.live_check_attempt('DE',$1,$2,null,'neu',180,30)", [ROOM, SEC])
+    await h.befund(res)
+    const f = await h.finish(c.order)
+    assert.deepEqual([f.state, f.reason], ['abgelehnt', 'nicht_einladbar'], res)
+    assert.equal(await h.attempts(), 31, res)
+  }
+})
+
+test('B1-RASTER-1301: Anforderung ueber live_request_check statt Raster -> gleiches Verhalten', async () => {
+  const h = await db()
+  const c = await budgetWartend(h)
+  await h.as('authenticated', B, "select public.live_request_check('DE', $1)", [ROOM])
+  await h.befund('eligible')
+  await h.seen()
+  const before = await h.req()
+  const f = await h.finish(c.order)
+  assert.equal(f.ok, true, JSON.stringify(f))
+  assert.equal(await h.attempts(), 30)                    // live_request_check schreibt kein Protokoll, finish auch nicht
+  assert.equal(+(await h.req()), +before)
+})
+
+test('B1-RASTER-1301: check_requested_at in der Zukunft -> nicht anhaengen, nicht ueberschreiben, mit Grund ablehnen', async () => {
+  const h = await db()
+  const c = await budgetWartend(h)
+  await h.pg.query("update public.live_rooms set check_requested_at = clock_timestamp() + interval '2 minutes' where room_id = $1", [ROOM])
+  const before = await h.req()
+  const f = await h.finish(c.order)
+  assert.deepEqual([f.state, f.reason], ['abgelehnt', 'anforderung_zukunft'])
+  assert.equal(+(await h.req()), +before)
+  assert.equal(await h.attempts(), 30)
+})

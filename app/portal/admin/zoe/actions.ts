@@ -334,6 +334,7 @@ const TAKE_END_MESSAGES: Record<string, string> = {
   pruefung_gesperrt: "Keine weitere Prüfung möglich. Nicht reserviert.",
   anforderung_geaendert: "Prüfanforderung hat sich geändert. Nicht reserviert, bitte erneut bestätigen.",
   bad_request: "Ungültige Anfrage. Nicht reserviert.",
+  anforderung_zukunft: "Prüfanforderung mit ungültiger Zeit. Nicht reserviert, bitte später erneut bestätigen.",
 };
 
 // 0088 v6: Gruende, mit denen der Server den Auftrag offen laesst (weiter warten)
