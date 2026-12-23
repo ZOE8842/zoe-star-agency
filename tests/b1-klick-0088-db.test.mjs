@@ -455,6 +455,22 @@ test('Pruefer-P3 (statisch): benannte Belegfrist, Rechte service_role nur lesend
   assert.match(BACK, /VORHER die App zurückrollen/)
 })
 
+test('Pruefer-P2 (c82fdfc): live_take_open liefert keine Auftraege mit Negativbefund, Ende oder Ausblendung', async () => {
+  const open = (t) => t.as('service_role', null, `select order_id from public.live_take_open('DE')`).then((r) => r.length)
+  for (const change of [
+    (t) => t.auto('not_eligible', '0 seconds'),
+    (t) => t.pg.query(`update public.live_rooms set status = 'ended'`),
+    (t) => t.pg.query(`insert into public.live_personal_hides values ($1,$2,'DE','anna')`, [A, SEC]),
+  ]) {
+    const t = await db()
+    await t.room()
+    await t.click()
+    assert.equal(await open(t), 1)
+    await change(t)
+    assert.equal(await open(t), 0)
+  }
+})
+
 test('Pruefer-P3 (7054c37): im zweiten Tab ausgeblendet -> nicht reserviert, Grund ausgeblendet', async () => {
   const t = await db()
   await t.room()
