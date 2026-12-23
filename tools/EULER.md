@@ -162,5 +162,8 @@ Grenzen der Zustandsmeldung (Prüfer 76922ec, P3):
 - Bis dahin bleibt `diamonds=None`.
 
 **Nachtrag 759afdf-Befunde:**
-- Ein Halt nach einer Euler-Ablehnung (eigene `GESPERRT.txt` von `euler_sperren`) wird über `sperrgrund(control_dir)` = `euler_halt` als `blocked`/`euler_halt` gemeldet. Eine von Hand angelegte Sperre ergibt `lokal` und wird als `degraded`/`lokale_startsperre` gemeldet. Nur das ist der Rückweg auf `room_ws`, und nur, wenn keine Euler-Zeile (auch ALL) `blocked` ist.
+- `sperrgrund(control_dir)` arbeitet fail-closed. `euler_halt` steht für jeden automatischen Halt: eine von `euler_sperren` geschriebene `GESPERRT.txt` mit beliebigem festem Grund oder Zustand, `versuche.json.halt`, `pruefung_noetig` im Buch oder einen Lesefehler. Das wird als `blocked`/`euler_halt` gemeldet. `lokal` steht nur für eine von Hand angelegte `GESPERRT.txt` und wird als `degraded`/`lokale_startsperre` gemeldet. Nur das ist der Rückweg auf `room_ws`, und nur, wenn keine Euler-Zeile (auch ALL) `blocked` ist.
+- `euler_einmal` liefert bei `lokale_startsperre` die Sperrart als `sperre` mit. Der Aufrufer (02) MUSS sie an `health_row(..., sperre=...)` weitergeben.
+- `no_queue` (Aufrufer ohne Ablage) meldet `euler_ungeprueft`/`degraded`, keinen Rückweg, keinen Halt, keinen Euler-Kontakt.
+- Die Ablage-Frist ist auf die Restzeit des Laufs begrenzt (`enqueue_frist_s`), damit die Gesamtfrist hält.
 - Eine Euler-Zeile mit ALL zählt ausschließlich als Sperre.

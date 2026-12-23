@@ -103,19 +103,50 @@ class QueueTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp, patch('websockets.sync.client.connect') as connect:
             out = e.euler_einmal(context(), 'test', 'dummy', control_dir=tmp, approved=lambda *_: True,
                                  watchlist=lambda: LIST, kontingent=lambda: True)
-            self.assertEqual(out, {'zustand': 'lokale_startsperre', 'grund': 'no_queue'})
+            self.assertEqual(out, {'zustand': 'euler_ungeprueft', 'grund': 'no_queue'})
             connect.assert_not_called()
             import os
             self.assertEqual(os.listdir(tmp), [])                # kein Versuch, keine Sperre, kein Lock
+        row = e.health_row('DE', out['zustand'], NOW, grund=out['grund'])
+        self.assertEqual((row['state'], row['last_error_kind']), ('degraded', 'no_queue'))   # kein Rueckweg
 
-    def test_sperrgrund_und_health(self):
+    @patch('websockets.sync.client.connect')
+    @patch('zoe_euler.time.time_ns', return_value=NOW * 1000000)
+    def test_echter_halt_nach_queue_failed(self, clock, connect):
+        # ECHTER Weg: euler_einmal -> queue_failed -> euler_sperren(z) -> naechster Lauf meldet euler_halt
+        ws = connect.return_value.__enter__.return_value
+        ws.recv.side_effect = [json.dumps(sample())]
+        with tempfile.TemporaryDirectory() as tmp:
+            buch = e.VersuchsBuch(__import__('pathlib').Path(tmp) / 'versuche.json')
+            buch.anlegen()
+            erst = e.euler_einmal(context(), 'test', 'dummy', control_dir=tmp, approved=lambda *_: True,
+                                  watchlist=lambda: LIST, kontingent=lambda: True, enqueue=lambda _: False)
+            self.assertEqual((erst['zustand'], erst['grund']), ('euler_ungeprueft', 'queue_failed'))
+            self.assertEqual(e.sperrgrund(tmp), 'euler_halt')
+            zweit = e.euler_einmal(context(), 'test', 'dummy', control_dir=tmp, approved=lambda *_: True,
+                                   watchlist=lambda: LIST, kontingent=lambda: True, enqueue=lambda _: True)
+            self.assertEqual((zweit['zustand'], zweit['sperre']), ('lokale_startsperre', 'euler_halt'))
+            row = e.health_row('DE', zweit['zustand'], NOW, grund=zweit['grund'], sperre=zweit['sperre'])
+            self.assertEqual((row['state'], row['last_error_kind']), ('blocked', 'euler_halt'))
+
+    def test_sperrgrund_failclosed(self):
+        import os
         with tempfile.TemporaryDirectory() as tmp:
             self.assertIsNone(e.sperrgrund(tmp))
-            e.euler_sperren(tmp, 'queue_failed')
+            for z in ('euler_ungeprueft', 'euler_abgelehnt', 'halt_nicht_gespeichert', 'queue_failed'):
+                with tempfile.TemporaryDirectory() as t2:
+                    e.euler_sperren(t2, z)
+                    self.assertEqual(e.sperrgrund(t2), 'euler_halt', z)
+        with tempfile.TemporaryDirectory() as tmp:                  # Halt nur im Versuchsbuch (Sperrdatei scheiterte)
+            open(os.path.join(tmp, 'versuche.json.halt'), 'w').write('euler_abgelehnt')
             self.assertEqual(e.sperrgrund(tmp), 'euler_halt')
-        with tempfile.TemporaryDirectory() as tmp:
-            open(tmp + '/GESPERRT.txt', 'w', encoding='utf-8').write('von Hand gesperrt\n')
+        with tempfile.TemporaryDirectory() as tmp:                  # GESPERRT.txt ist ein Ordner -> Lesefehler
+            os.mkdir(os.path.join(tmp, 'GESPERRT.txt'))
+            self.assertEqual(e.sperrgrund(tmp), 'euler_halt')
+        with tempfile.TemporaryDirectory() as tmp:                  # von Hand
+            open(os.path.join(tmp, 'GESPERRT.txt'), 'w', encoding='utf-8').write('von Hand gesperrt\n')
             self.assertEqual(e.sperrgrund(tmp), 'lokal')
+        self.assertEqual(e.sperrgrund('Z:/gibt/es/nicht'), 'euler_halt')   # Lesefehler -> fail-closed
         halt = e.health_row('DE', 'lokale_startsperre', NOW, sperre='euler_halt')
         self.assertEqual((halt['state'], halt['last_error_kind']), ('blocked', 'euler_halt'))
         lok = e.health_row('DE', 'lokale_startsperre', NOW, grund='locked_or_unauthorized', sperre='lokal')
@@ -123,6 +154,15 @@ class QueueTest(unittest.TestCase):
         ab = e.health_row('DE', 'euler_abgelehnt', NOW, grund='lokale_startsperre')
         self.assertEqual((ab['state'], ab['last_error_kind']), ('blocked', 'euler_abgelehnt'))
 
+    def test_frist_aus_restzeit(self):
+        import threading, time as _t
+        stop = threading.Event()
+        r = context()
+        t0 = _t.monotonic()
+        with self.assertRaisesRegex(e.EulerUngeprueft, '^queue_failed$'):
+            r.convert(sample(), LIST, NOW, enqueue=lambda _: stop.wait(5), enqueue_frist_s=0.1)
+        stop.set()
+        self.assertLess(_t.monotonic() - t0, 1.0)                    # nicht die vollen 5 s
 
 if __name__ == '__main__':
     unittest.main()
