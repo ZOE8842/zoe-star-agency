@@ -24,6 +24,7 @@ async function setup() {
   `)
   await pg.exec(r('0070_push_planung.sql'))
   await pg.exec(r('0077_push_geraeteversand.sql'))
+  await pg.exec(`grant all on all tables in schema public to service_role;`)   // Supabase-Standardrechte nachbilden
   await pg.exec(r('0086_push_send_orders.sql'))
   await pg.exec(`create or replace function public.push_clock() returns timestamptz language sql stable as
     $$ select coalesce(nullif(current_setting('test.now', true), '')::timestamptz, now()) $$;`)
@@ -35,7 +36,11 @@ async function setup() {
   const rows = JSON.stringify([[A, 'test_a'], [B, 'test_b']].map(([creator_id, handle]) => ({creator_id, handle, language: 'DE', origin: 'test', eligible: true})))
   assert.equal((await one(`select public.push_admin_roster($1, $2::jsonb, now(), true, 'test')`, [camp.campaign_id, rows])).ok, true)
   await uid(null)
-  const req = (ids, best, admin = ADMIN) => one(`select public.push_send_request($1, $2::date, $3::text[], $4)`, [admin, week, ids, best])
+  // Anlegen nur in einer Admin-Sitzung: auth.uid() wird gesetzt, danach wieder geleert (Worker hat keine Sitzung)
+  const req = async (ids, best, admin = ADMIN) => {
+    await uid(admin)
+    try { return await one(`select public.push_send_request($1::date, $2::text[], $3)`, [week, ids, best]) } finally { await uid(null) }
+  }
   const claim = () => one(`select public.push_send_claim()`)
   const hb = (id, t) => one(`select public.push_send_heartbeat($1, $2)`, [id, t])
   const fin = (id, t, s) => one(`select public.push_send_finish($1, $2, $3, 'test')`, [id, t, s])
@@ -91,7 +96,7 @@ test('Abgelaufene Lease: Storno erst nach +5 Min. als unklar; Heartbeat danach f
 
 test('Rechte: Anlegen/Abholen/Heartbeat/Abschluss nur service_role; Storno nur authenticated (Admin)', async () => {
   const d = await setup()
-  for (const f of ['push_send_request(uuid, date, text[], text)', 'push_send_claim()', 'push_send_heartbeat(bigint, uuid)', 'push_send_finish(bigint, uuid, text, text)']) {
+  for (const f of ['push_send_claim()', 'push_send_heartbeat(bigint, uuid)', 'push_send_finish(bigint, uuid, text, text)']) {
     for (const role of ['anon', 'authenticated']) assert.equal(await d.one(`select has_function_privilege($1, $2, 'execute')`, [role, 'public.' + f]), false, role + f)
     assert.equal(await d.one(`select has_function_privilege('service_role', $1, 'execute')`, ['public.' + f]), true)
   }
@@ -143,8 +148,10 @@ test('0086 Migration und Rückweg: laufen, wiederholbar, push_device_plan danach
     await pg.exec(r('0086_push_send_orders.sql'))
     await pg.exec(r('0086_push_send_orders.sql'))
     assert.notEqual(await planHash(), vorher)                     // 0086 erweitert den Plan
-    for (const f of ['push_send_request(uuid, date, text[], text)', 'push_send_claim()', 'push_send_heartbeat(bigint, uuid)',
-                     'push_send_finish(bigint, uuid, text, text)', 'push_send_stand(date)', 'push_device_plan(text, date)', 'push_send_admin_ok(uuid)']) {
+    assert.equal(await q1(`select has_function_privilege('service_role', 'public.push_send_request(date, text[], text)', 'execute')`), false)
+    assert.equal(await q1(`select has_function_privilege('authenticated', 'public.push_send_request(date, text[], text)', 'execute')`), true)
+    for (const f of ['push_send_claim()', 'push_send_heartbeat(bigint, uuid)',
+                     'push_send_finish(bigint, uuid, text, text)', 'push_send_stand(date)', 'push_device_plan(text, date)']) {
       for (const role of ['anon', 'authenticated']) assert.equal(await q1(`select has_function_privilege('${role}', 'public.${f}', 'execute')`), false, role + f)
       assert.equal(await q1(`select has_function_privilege('service_role', 'public.${f}', 'execute')`), true, f)
     }
@@ -185,4 +192,40 @@ test('Codex P1: Gerätewege nur mit laufendem Auftrag + Token; alter Weg ohne Au
   assert.equal((await d.one(`select public.push_send_device_mark($1, $2, 'unklar')`, [o.id, o.token])).reason, 'no_order')
   assert.equal(await d.one(`select has_function_privilege('service_role', 'public.push_send_device_claim(bigint, uuid, text, text)', 'execute')`), true)
   assert.equal(await d.one(`select has_function_privilege('authenticated', 'public.push_send_device_claim(bigint, uuid, text, text)', 'execute')`), false)
+})
+
+
+test('Codex-P1 7.2 R2: Anlegen nur in Admin-Sitzung - service_role/Worker ohne Sitzung kann keinen Auftrag anlegen', async () => {
+  const d = await setup()
+  assert.equal(await d.one(`select has_function_privilege('service_role', 'public.push_send_request(date, text[], text)', 'execute')`), false)
+  assert.equal(await d.one(`select to_regprocedure('public.push_send_request(uuid, date, text[], text)')`), null)   // alte Variante mit Admin-ID weg
+  await d.uid(null)                                               // keine Sitzung (wie der Worker mit service_role)
+  const r = await d.one(`select public.push_send_request($1::date, $2::text[], 'SENDEN 1')`, [d.week, [A]])
+  assert.equal(r.reason, 'forbidden')
+  assert.equal((await d.req([A], 'SENDEN 1', FREMD)).reason, 'forbidden')   // angemeldet, aber kein Admin
+  assert.equal(await d.one(`select count(*)::int from public.push_send_orders`), 0)
+  assert.equal((await d.claim()).order, null)                     // also auch keine Lease
+  assert.equal((await d.req([A], 'SENDEN 1')).created, 1)        // nur Nesips Sitzung legt an
+})
+
+
+test('Codex-P1 7.2 R3: Worker-Schlüssel (service_role) ohne direkten Schreibzugriff auf Aufträge und Push-Tabellen', async () => {
+  const d = await setup()
+  for (const t of ['push_send_orders', 'push_send_log', 'push_send_settings']) {
+    for (const p of ['select', 'insert', 'update', 'delete']) {
+      assert.equal(await d.one(`select has_table_privilege('service_role', $1, $2)`, ['public.' + t, p]), false, t + ' ' + p)
+    }
+  }
+  for (const t of ['push_campaigns', 'push_recipients', 'push_plan_slots', 'push_plan_log', 'push_device_sends']) {
+    for (const p of ['insert', 'update', 'delete']) {
+      assert.equal(await d.one(`select has_table_privilege('service_role', $1, $2)`, ['public.' + t, p]), false, t + ' ' + p)
+    }
+    assert.equal(await d.one(`select has_table_privilege('service_role', $1, 'select')`, ['public.' + t]), true, t + ' lesen')
+  }
+  // Nachstellung: als service_role direkt einen Auftrag eintragen -> verweigert
+  await d.pg.exec(`set role service_role`)
+  await assert.rejects(() => d.pg.query(`insert into public.push_send_orders (campaign_id, creator_id, handle, created_by)
+    values ($1, $2, 'test_a', gen_random_uuid())`, [d.cid, A]), /permission denied/)
+  await assert.rejects(() => d.pg.query(`update public.push_recipients set token_hash = $1 where creator_id = $2`, [hash('z'.repeat(40)), A]), /permission denied/)
+  await d.pg.exec(`reset role`)
 })

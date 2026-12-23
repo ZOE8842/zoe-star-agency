@@ -14,6 +14,7 @@ drop function if exists public.push_send_cancel(bigint);
 drop function if exists public.push_send_finish(bigint, uuid, text, text);
 drop function if exists public.push_send_heartbeat(bigint, uuid);
 drop function if exists public.push_send_claim();
+drop function if exists public.push_send_request(date, text[], text);
 drop function if exists public.push_send_request(uuid, date, text[], text);
 drop function if exists public.push_send_admin_ok(uuid);
 drop table if exists public.push_send_log;
@@ -40,4 +41,7 @@ grant execute on function public.push_device_plan(text, date) to service_role;
 grant execute on function public.push_device_claim(uuid, text, text, text) to service_role;
 grant execute on function public.push_device_issue(uuid, text, text, integer) to service_role;
 grant execute on function public.push_device_mark(uuid, text, text, text) to service_role;
+-- Schreibrechte von service_role auf die 0070/0077-Tabellen wie vor 0086 (Supabase-Standard)
+grant insert, update, delete, truncate on public.push_campaigns, public.push_recipients, public.push_plan_slots,
+  public.push_plan_log, public.push_device_sends to service_role;
 commit;

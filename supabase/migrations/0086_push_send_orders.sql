@@ -39,25 +39,26 @@ create table if not exists public.push_send_log (
 
 alter table public.push_send_orders enable row level security;
 alter table public.push_send_log enable row level security;
-revoke all on public.push_send_orders, public.push_send_log from public, anon, authenticated;
+-- Codex-P1 (7.2 Runde 3): auch service_role (= Worker-Schlüssel) hat KEINEN direkten Tabellenzugriff;
+-- alle Schreibwege laufen über die security-definer-Funktionen (Eigentümer), Supabase-Standardrechte entzogen.
+revoke all on public.push_send_orders, public.push_send_log from public, anon, authenticated, service_role;
 
-create or replace function public.push_send_admin_ok(p_admin uuid)
-returns boolean language sql stable security definer set search_path = pg_catalog, public as $$
-  select p_admin is not null and exists (
-    select 1 from public.portal_settings s join public.profiles p on p.id = p_admin
-     where p.role = 'admin' and p.id = any (s.admin_ids));
-$$;
+-- Codex-P1 (7.2 Runde 2): KEINE Admin-ID als Parameter. Anlegen nur in einer angemeldeten Admin-Sitzung.
+drop function if exists public.push_send_admin_ok(uuid);
+drop function if exists public.push_send_request(uuid, date, text[], text);
 
--- Anlegen: NUR service_role (die Serveraktion prüft Admin, Plan und Bestätigung; hier noch einmal).
+-- Anlegen: NUR authenticated in einer Admin-Sitzung (auth.uid() = freigegebener Admin, portal_is_allowed_admin()).
+-- service_role (auch der Worker-Schlüssel) darf NICHT anlegen. Die Serveraktion ruft mit dem Sitzungs-Client.
 -- p_creator_ids: höchstens 100, je Eintrag Prüfung über push__device_ok (DE, Abgleich frisch, Frist offen,
 -- berechtigt, keine Antwort) und Gerätestand (kein laufender/unklarer/gesendeter Geräteversand).
-create or replace function public.push_send_request(p_admin uuid, p_week_start date, p_creator_ids text[], p_bestaetigung text)
+create or replace function public.push_send_request(p_week_start date, p_creator_ids text[], p_bestaetigung text)
 returns jsonb language plpgsql security definer set search_path = public as $$
 declare
-  v_actor text := 'admin:' || coalesce(p_admin::text, '-');
+  v_admin uuid := auth.uid();
+  v_actor text := 'admin:' || coalesce(auth.uid()::text, '-');
   v_camp uuid; v_n int; v_cid text; v_r public.push_recipients%rowtype; v_neu int := 0; v_doppelt int := 0; v_grund text; v_id bigint;
 begin
-  if public.push_send_admin_ok(p_admin) is not true then
+  if v_admin is null or public.portal_is_allowed_admin() is not true then
     return jsonb_build_object('ok', false, 'reason', 'forbidden');
   end if;
   v_n := coalesce(array_length(p_creator_ids, 1), 0);
@@ -89,7 +90,7 @@ begin
     end if;
     begin
       insert into public.push_send_orders (campaign_id, creator_id, handle, created_by)
-      values (v_camp, v_cid, v_r.handle, p_admin) returning id into v_id;
+      values (v_camp, v_cid, v_r.handle, v_admin) returning id into v_id;
       v_neu := v_neu + 1;
       insert into public.push_send_log (order_id, event, actor) values (v_id, 'bestellt', v_actor);
     exception when unique_violation then
@@ -220,15 +221,13 @@ returns jsonb language sql stable security definer set search_path = public as $
            where c.market = 'DE' and c.week_start = p_week_start group by status) o;
 $$;
 
-revoke all on function public.push_send_admin_ok(uuid) from public, anon, authenticated;
-revoke all on function public.push_send_request(uuid, date, text[], text) from public, anon, authenticated;
+revoke all on function public.push_send_request(date, text[], text) from public, anon, service_role;
 revoke all on function public.push_send_claim() from public, anon, authenticated;
 revoke all on function public.push_send_heartbeat(bigint, uuid) from public, anon, authenticated;
 revoke all on function public.push_send_finish(bigint, uuid, text, text) from public, anon, authenticated;
 revoke all on function public.push_send_cancel(bigint) from public, anon, service_role;
 revoke all on function public.push_send_stand(date) from public, anon, authenticated;
-grant execute on function public.push_send_admin_ok(uuid) to service_role;
-grant execute on function public.push_send_request(uuid, date, text[], text) to service_role;
+grant execute on function public.push_send_request(date, text[], text) to authenticated;
 grant execute on function public.push_send_claim() to service_role;
 grant execute on function public.push_send_heartbeat(bigint, uuid) to service_role;
 grant execute on function public.push_send_finish(bigint, uuid, text, text) to service_role;
@@ -247,7 +246,13 @@ create table if not exists public.push_send_settings (
 );
 insert into public.push_send_settings (id, absender) values (1, 'zoelandoo') on conflict (id) do nothing;
 alter table public.push_send_settings enable row level security;
-revoke all on public.push_send_settings from public, anon, authenticated;
+revoke all on public.push_send_settings from public, anon, authenticated, service_role;
+
+-- Codex-P1 (7.2 Runde 3): Der Worker-Schlüssel darf die Push-Tabellen aus 0070/0077 nicht direkt beschreiben
+-- (sonst ließen sich Linkprüfsummen, Gerätestand oder Antworten an den Funktionen vorbei setzen). Lesen bleibt
+-- (lokale Auswertungen wie der Yang-Export). Alle Schreibwege gehen über security-definer-Funktionen.
+revoke insert, update, delete, truncate on public.push_campaigns, public.push_recipients, public.push_plan_slots,
+  public.push_plan_log, public.push_device_sends from service_role;
 
 -- laufender Auftrag mit passendem Token und gültiger Lease, sonst null
 create or replace function public.push__send_order(p_id bigint, p_token uuid)

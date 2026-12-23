@@ -171,9 +171,9 @@ export async function foldVersandPlanAction(): Promise<Fail | { ok: true; week: 
 }
 
 export async function foldVersandAction(ids: unknown, bestaetigung: unknown, vorschauWoche: unknown): Promise<Fail | { ok: true; angelegt: number; doppelt: number }> {
-  const { supabase, user } = await requireAdmin();
+  const { supabase } = await requireAdmin();
   if (!(await hasLiveAccess(supabase))) return { ok: false, message: "Kein Zugriff." };
-  const sr = foldClient();
+  const sr = foldClient();                       // nur zum LESEN des Plans; angelegt wird mit der Admin-Sitzung
   if (!sr) return { ok: false, message: "Sendeweg nicht verbunden (Server-Schlüssel fehlt)." };
   if (!Array.isArray(ids) || ids.length < 1 || ids.length > 100 || !ids.every((x) => typeof x === "string" && /^[0-9]{5,25}$/.test(x))) {
     return { ok: false, message: "Auswahl ungültig." };
@@ -187,10 +187,11 @@ export async function foldVersandAction(ids: unknown, bestaetigung: unknown, vor
   const ist = [...(ids as string[])].sort();
   // Codex-Muster Akademie: weicht der neu berechnete Plan ab oder passt die Bestätigung nicht, wird nichts angelegt
   if (JSON.stringify(soll) !== JSON.stringify(ist) || bestaetigung !== `SENDEN ${soll.length}`) {
-    await sr.rpc("push_send_request", { p_admin: user.id, p_week_start: week, p_creator_ids: [], p_bestaetigung: "STAND GEAENDERT" });
+    await supabase.rpc("push_send_request", { p_week_start: week, p_creator_ids: [], p_bestaetigung: "STAND GEAENDERT" });
     return { ok: false, message: "Der Stand hat sich geändert oder die Bestätigung passt nicht. Neu laden und noch einmal prüfen." };
   }
-  const { data, error } = await sr.rpc("push_send_request", { p_admin: user.id, p_week_start: week, p_creator_ids: soll, p_bestaetigung: bestaetigung });
+  // Codex-P1 7.2: Anlegen NUR mit dem Sitzungs-Client (auth.uid() = Admin), nie mit service_role
+  const { data, error } = await supabase.rpc("push_send_request", { p_week_start: week, p_creator_ids: soll, p_bestaetigung: bestaetigung });
   if (error) return { ok: false, message: "Aufträge abgelehnt (Stand geändert). Es wurde nichts angelegt." };
   const d = data as { ok?: boolean; created?: number; duplicates?: number; reason?: string };
   if (!d?.ok) return { ok: false, message: d?.reason === "forbidden" ? "Kein Zugriff." : "Nicht bestätigt. Es wurde nichts angelegt." };
