@@ -43,7 +43,8 @@ test('Detail kompakt: leere Felder weg, Fusstext passt zu "Ablehnen"/"Bestätige
   assert.match(ui, /stats=stats\.filter\(\(\[,v\]\)=>v!=='–'&&v!==''\)/)
   assert.match(ui, /„Ablehnen“ gilt nur für dich, alle anderen sehen das Profil weiter\. „Bestätigen“ reserviert es für dich allein\./)
   assert.doesNotMatch(ui, /„Zu mir“ reserviert/)
-  assert.match(read('vendor/zoe-ui/src/supporter.js'), /Erfassung aus \(Raumverbindung aus\), keine bestätigte Null\./)
+  // 7.1.11: differenzierter Grund, weiterhin eine Zeile mit "Keine bestätigte Null"
+  assert.match(read('vendor/zoe-ui/src/supporter.js'), /Erfassung '\+esc\(supWhy\(rw\)\.k\)\+' · '\+esc\(supWhy\(rw\)\.t\)\+' Keine bestätigte Null\./)
 })
 
 test('Jetzt LIVE: eigene Creator ohne "Agentur · –"', () => {
@@ -51,7 +52,7 @@ test('Jetzt LIVE: eigene Creator ohne "Agentur · –"', () => {
 })
 
 test('Bundle enthaelt die Aenderungen', () => {
-  for (const s of ['u7-bellnum', 'gesichtet seit ', '„Bestätigen“ reserviert', 'Erfassung aus (Raumverbindung aus)']) assert.ok(bundle.includes(s), s)
+  for (const s of ['u7-bellnum', 'gesichtet seit ', '„Bestätigen“ reserviert', 'Die Raumverbindung ist aus.', 'noch nicht verbunden']) assert.ok(bundle.includes(s), s)
 })
 
 test('Codex-P2: Abbruch waehrend des ersten Aufrufs verhindert den Auto-Start', () => {

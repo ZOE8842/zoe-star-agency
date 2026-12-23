@@ -62,14 +62,52 @@ export const ROOM_COLUMNS =
   "followers_new,comments_count,follower_count,guest_count,observed_since,measured_at,source," +
   "labels,check_requested_at";
 
-export async function readMarkedEvents(sb: SupabaseClient, since: string, until: string, market?: Market) {
-  return readPages((lo, hi) => {
+export async function readMarkedEvents(sb: SupabaseClient, since: string, until: string, market?: Market,
+  onWatchFail: "error" | "empty" = "error") {
+  const read = await readPages((lo, hi) => {
     const query = sb.from("live_room_events")
       .select("market,room_id,event_id,kind,occurred_at,recipient_role,gift_name,gift_count,diamonds,final,realtime,supporter_ref", {count:"exact"})
       .eq("supporter_marked", true).gte("occurred_at", since).lte("occurred_at", until);
     if (market) query.eq("market", market);
     return query.order("occurred_at", { ascending: false }).order("market").order("event_id").range(lo,hi);
   }, ["market", "event_id"]);
+  if (read.error || !Array.isArray(read.data)) return read;
+  // Hotfix 7.1.11 (Pruefer B): eine Markierung gilt nur, solange der Watchlist-Eintrag AKTIV ist,
+  // und nur fuer Ereignisse ab activated_at (Migration 0069). Deaktivierte oder unbekannte
+  // Eintraege zaehlen nicht mehr, auch nicht rueckwirkend im 6-Std.- oder 30-Tage-Fenster.
+  const active = await activeWatch(sb, (read.data as EventRow[]).map((e) => e.supporter_ref));
+  if (active === null) {
+    // Ohne lesbare Watchlist keine Markierung: Anzeige meldet "nicht lesbar", der Sync arbeitet
+    // ohne Markierungen weiter (keine Alarme), statt ganz zu stoppen.
+    return onWatchFail === "empty" ? { data: [], error: null } : { data: null, error: { code: "watchlist_read_failed" } };
+  }
+  return { ...read, data: (read.data as EventRow[]).filter((e) => {
+    const from = active.get(e.supporter_ref ?? "");
+    const at = Date.parse(e.occurred_at);
+    return from !== undefined && Number.isFinite(at) && at >= from;
+  }) };
+}
+
+/** Aktive Watchlist-Eintraege (Schluessel "wl:<id>") mit activated_at in ms; null bei Lesefehler. */
+export async function activeWatch(sb: SupabaseClient, refs: readonly (string | null)[]): Promise<Map<string, number> | null> {
+  const ids = [...new Set(refs.flatMap((r) => (r && /^wl:[1-9]\d{0,14}$/.test(r) ? [r.slice(3)] : [])))];
+  const out = new Map<string, number>();
+  for (let i = 0; i < ids.length; i += 100) {
+    // Codex-P2 (7.1.11): auch eine abgelehnte Abfrage (Exception) gilt als "nicht lesbar"
+    let res: { data: unknown; error: unknown };
+    try {
+      res = await sb.from("recruit_watchlist").select("id,active,activated_at").in("id", ids.slice(i, i + 100));
+    } catch {
+      return null;
+    }
+    const { data, error } = res;
+    if (error || !Array.isArray(data)) return null;
+    for (const w of data as { id: number | string; active: boolean; activated_at: string | null }[]) {
+      const at = w.activated_at ? Date.parse(w.activated_at) : NaN;
+      if (w.active === true && Number.isFinite(at)) out.set("wl:" + String(w.id), at);
+    }
+  }
+  return out;
 }
 
 export interface EventRow {
@@ -235,7 +273,7 @@ export async function loadLiveData(sb: SupabaseClient, now: number, zoe?: { team
       .select("id", { count: "exact", head: true })
       .is("seen_at", null)
       .gte("created_at", iso(now - 24 * 3600_000))),
-    optionalRead(readMarkedEvents(sb, since, iso(now))),
+    optionalRead(readMarkedEvents(sb, since, iso(now), undefined, isolated ? "error" : "empty")),
     !zoe ? teamQuery : zoe.teamMarket ? teamQuery.eq("market", zoe.teamMarket) : teamQuery.limit(0),
     // GELB 1 (Codex P2): Team-Identitaeten getrennt und ohne Quellenfilter laden, damit
     // eigene Creator (z. B. Backstage-Zeile im anderen Markt) nie als Scout-Treffer erscheinen.

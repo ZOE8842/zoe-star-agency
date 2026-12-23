@@ -8,16 +8,22 @@
    - Supporter nur als Markierung (Label/Hash), nie mit Klarnamen. */
 const supWhen=iso=>{const t=Date.parse(iso);return Number.isFinite(t)?new Date(t).toLocaleString('de-DE',{timeZone:'Europe/Berlin',day:'2-digit',month:'2-digit',year:'numeric',hour:'2-digit',minute:'2-digit'})+' Uhr':'–'};
 /* Hotfix 7.1.5: Hinweis auf eine Zeile gekuerzt */
-const supInactive='<small class="supnote">Erfassung aus (Raumverbindung aus), keine bestätigte Null.</small>';
+/* Hotfix 7.1.11: Grund der inaktiven Erfassung aus dem Zustand der Raumverbindung (room_ws) */
+const supWhy=rw=>rw==='blocked'?{k:'gesperrt',t:'Die Raumverbindung wurde nach einer Sperre gestoppt.'}
+ :rw==='stale'?{k:'veraltet',t:'Die letzte Meldung der Raumverbindung ist zu alt.'}
+ :rw==='unreachable'||rw==='outside_window'?{k:'Fehler',t:'Die Raumverbindung meldet einen Fehler.'}
+ :rw==='not_connected'?{k:'noch nicht verbunden',t:'Die Raumverbindung hat noch keinen Raum verbunden.'}
+ :{k:'aus',t:'Die Raumverbindung ist aus.'};
+const supInactiveNote=rw=>'<small class="supnote">Erfassung '+esc(supWhy(rw).k)+' · '+esc(supWhy(rw).t)+' Keine bestätigte Null.</small>';
 const supKnown=k=>k==='team'?'eigener Creator':k==='master'?'Masterliste':'unbekannter Host · nur Hinweis, nicht im Bestand';
 const supFilters={all:'Alle Profile',gift:'Mit Geschenk eines markierten Supporters',visit:'Mit Anwesenheit eines markierten Supporters'};
 
 // Supporter-Block im Creator-Profil
 // Korrektur Nesip 20.12.2026: Supporter-Erfassung immer in ALLEN Raeumen, auch eigenen Creatorn.
 // Eigene Creator bekommen denselben Block (ohne verbundenen Raum: "nur verbundene Raeume").
-function supportBlock(p,sourceState){
+function supportBlock(p,sourceState,roomWs){
  const s=p.supporter;
- const head='<h3>Supporter</h3>'+(sourceState==='inactive'?supInactive:'');
+ const head='<h3>Supporter</h3>'+(sourceState==='inactive'?supInactiveNote(roomWs):'');
  if(sourceState==='missing'||s?.state==='missing')return head+'<div class="support"><small>Daten fehlen · Ereignisquelle nicht lesbar. Das heißt nicht, dass niemand geschenkt hat.</small></div>';
  if(!s)return head+'<div class="support"><small>Keine markierten Ereignisse im Datenfenster.</small></div>';
  const gifts=(s.gifts||[]).map(g=>`<div class="supline" data-event="${esc(g.eventId)}"><strong>${esc(g.supporter)} → ${esc(g.recipient)}</strong><small>${esc(g.gift??'Geschenk (Name fehlt)')} · ${fmt(g.count)}× · ${supWhen(g.at)}${g.room?' · Raum '+esc(g.room):''}</small><small>Wert: ${g.value==null?'kein belastbares Feld':fmt(g.value)+' '+esc(g.unit)} · Quelle: ${esc(g.source)}</small></div>`).join('');
@@ -34,7 +40,7 @@ function supportSheet(res,current){
  const marks=res.markings||[];
  const opts=Object.entries(supFilters).map(([k,t])=>`<button data-a="sup-${k}" class="supopt ${current===k?'on':''}" aria-pressed="${current===k}">${esc(t)}</button>`).join('');
  const list=res.supportState==='missing'?'<p>Daten fehlen · Ereignisquelle nicht lesbar.</p>':marks.length?marks.map(m=>`<div class="supline"><strong>${esc(m.supporter)}</strong>${m.agency?'<small>'+esc(m.agency)+'</small>':''}<small>Geschenke an ${fmt(m.creatorsWithGift)} Creator · ${fmt(m.gifts)} Ereignisse · ${fmt(m.visits)}× anwesend${m.lastAt?' · zuletzt '+supWhen(m.lastAt):''}</small>${(m.inRooms||[]).length?`<details class="suprec"><summary>Im Raum geschenkt, Empfänger nicht belegt (${fmt(m.inRooms.length)})</summary>${m.inRooms.map(r=>`<small>im Raum von ${esc(r.handle)} · ${fmt(r.gifts)}× · ${supWhen(r.lastAt)} · ${esc(supKnown(r.known))}</small>`).join('')}</details>`:''}${(m.recipients||[]).length?`<details class="suprec"><summary>Empfänger (${fmt(m.recipients.length)})</summary>${m.recipients.map(r=>`<small>${esc(r.handle)} · ${fmt(r.gifts)}× · ${fmt(r.units)} Geschenke · ${r.diamonds==null?'Wert unvollständig':fmt(r.diamonds)+' Katalogdiamanten'} · ${supWhen(r.lastAt)} · ${esc(supKnown(r.known))}</small>`).join('')}</details>`:''}</div>`).join(''):'<p>Keine markierten Ereignisse im Datenfenster. Watchlist leer oder keine Raumverbindung.</p>';
- return `<h3>Filter</h3><div class="supopts">${opts}</div><h3>Markierte Supporter · ${res.supportDays===30?'30 Tage':'aktueller Ausschnitt'}</h3>${res.supportState==='inactive'?supInactive:''}<small>Nur verbundene Räume, keine Vollständigkeit für fremde Räume. Gäste ohne ID werden nie dem Host zugerechnet.</small><div class="support">${list}</div>`;
+ return `<h3>Filter</h3><div class="supopts">${opts}</div><h3>Markierte Supporter · ${res.supportDays===30?'30 Tage':'aktueller Ausschnitt'}</h3>${res.supportState==='inactive'?supInactiveNote(res.supportRoomWs):''}<small>Nur verbundene Räume, keine Vollständigkeit für fremde Räume. Gäste ohne ID werden nie dem Host zugerechnet.</small><div class="support">${list}</div>`;
 }
 
 // ── Glocke "Supporter-Hinweise" aus CODE_04 (Codex 1.4, 20.12.2026), unverändert übernommen ──
