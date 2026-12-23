@@ -83,6 +83,14 @@ class TestScout(unittest.TestCase):
         self.assertIn('zoe_ar_sample', out)
         self.assertEqual(m.merge_labels(None, None), [])
         self.assertEqual(len(m.merge_labels(['a%d' % i for i in range(20)], ['zoe_de_sample'])), 10)
+        # Pruefer-P2: V1-Signale anderer Quellen bleiben, alte Probe-Namen fallen weg
+        self.assertEqual(m.merge_labels(['zoe_speech_ar_only','neu','zoe_speech_de'], ['zoe_de_sample']),
+                         ['neu','zoe_speech_ar_only','zoe_de_sample'])
+        full = m.merge_labels(['zoe_static_confirmed'] + ['a%d' % i for i in range(9)], ['zoe_de_sample','zoe_speech_ar_only'])
+        self.assertEqual(full[:2], ['zoe_static_confirmed','zoe_de_sample'])
+        self.assertNotIn('zoe_speech_ar_only', m.merge_labels([], ['zoe_speech_ar_only']))   # Probe erzeugt keine V1-Signale
+        # Pruefer-P3: String ist keine Liste
+        self.assertEqual(m.merge_labels('neu', ['zoe_de_sample']), ['zoe_de_sample'])
     def test_language_consensus(self):
         from unittest.mock import Mock
         with patch('faster_whisper.vad.get_speech_timestamps',return_value=[dict(start=0,end=m.RATE*3)]):

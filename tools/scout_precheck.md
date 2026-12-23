@@ -9,7 +9,7 @@ Die Quelle muss einen vollständigen Clip von 15 bis 16 Sekunden liefern (maxima
 
 ## Anbindung nach Quellenprüfung durch 02 und Review durch 00
 
-Die aufrufende Instanz hält Markt, Raum, Creator, Sitzung und Beobachtungszeit zusammen. Sie darf nur labels aus einem erfolgreichen Ergebnis an dieselbe aktuelle scout_feed-Zeile anhängen. Vorhandene Labels einschließlich neu bewahren, deduplizieren, nie mehr als zehn liefern. Bei einer neuen Beobachtung alle alten Vorcheck-Labels verwerfen. Kein Eingriff in Agenturstatus, Auftragswarteschlange oder Supporter-Erfassung.
+Die aufrufende Instanz hält Markt, Raum, Creator, Sitzung und Beobachtungszeit zusammen. Sie darf nur labels aus einem erfolgreichen Ergebnis an dieselbe aktuelle scout_feed-Zeile anhängen. Vorhandene Labels einschließlich neu bewahren, deduplizieren, nie mehr als zehn liefern. Bei einer neuen Beobachtung die alten Vorcheck-Hinweise verwerfen. Dafür muss die aufrufende Instanz `merge_labels(vorhandene, neue)` aus scout_precheck.py nutzen: neu/backstage/fr_suche bleiben, nur die eigenen Hinweise (OWN) werden ersetzt, V1-Signale anderer Quellen bleiben, höchstens zehn. Das Tool selbst ruft die Funktion nicht auf. Kein Eingriff in Agenturstatus, Auftragswarteschlange oder Supporter-Erfassung.
 
 --verified-gaming-category ausschließlich bei belegter Gaming-Kategorie der aktuellen Sitzung verwenden. Ein Spiel im Titel oder Nutzername reicht nicht. Keine automatische Bildklassifikation von Spielen. Bei fehlender Medienquelle die belegte Gaming-Kategorie separat über V1 liefern.
 

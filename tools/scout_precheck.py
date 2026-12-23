@@ -102,18 +102,28 @@ def assess(image, lang, gaming=False):
 # Labels, die andere Teile der App tragen (Quelle/Herkunft) und immer erhalten bleiben muessen
 KEEP = ("neu", "backstage", "fr_suche")
 MAX_LABELS = 10
+# Hinweise, die NUR dieser Vorcheck erzeugt (assess); nur diese werden bei neuer Probe ersetzt
+OWN = ("zoe_de_sample", "zoe_fr_sample", "zoe_ar_sample", "zoe_still_review", "zoe_black_review", "zoe_loop_review",
+       "zoe_game_confirmed")
+# zoe_game_confirmed wird NICHT ersetzt (kann aus anderer Quelle stammen), alte Probe-Namen fallen weg
+REPLACED = tuple(l for l in OWN if l != "zoe_game_confirmed") + ("zoe_speech_de", "zoe_speech_fr")
 
 
 def merge_labels(existing, new):
     """00 (Oberchat 07:01): Labels fuer dieselbe aktuelle scout_feed-Zeile zusammenfuehren.
-    neu/backstage/fr_suche bleiben IMMER erhalten, alte Vorcheck-Labels (zoe_*) der vorigen Beobachtung
-    fallen weg, Ergebnis hart auf 10 begrenzt (die Import-API lehnt sonst die ganze Lieferung ab)."""
-    existing = [l for l in (existing or []) if isinstance(l, str)]
+    neu/backstage/fr_suche bleiben IMMER erhalten. Ersetzt werden NUR die Hinweise, die dieser Vorcheck
+    selbst erzeugt (OWN, dazu die alten Probe-Namen zoe_speech_de/fr). V1-Signale anderer Quellen
+    (z.B. zoe_speech_ar_only, zoe_static_confirmed) bleiben und gehen beim Kuerzen vor den Hinweisen
+    (Pruefer-P2: sonst wuerde eine Probe die V1-Reihenfolge indirekt aendern). Hart hoechstens 10."""
+    # Pruefer-P3: ein String ist keine Labelliste (sonst Zerlegung in Einzelbuchstaben)
+    existing = [l for l in existing if isinstance(l, str)] if isinstance(existing, (list, tuple)) else []
+    new = [l for l in new if isinstance(l, str)] if isinstance(new, (list, tuple)) else []
     keep = [l for l in KEEP if l in existing]
+    signals = [l for l in existing if l.startswith("zoe_") and l not in REPLACED]
+    fresh = [l for l in new if l in OWN]
     other = [l for l in existing if l not in KEEP and not l.startswith("zoe_")]
-    fresh = [l for l in (new or []) if isinstance(l, str) and l.startswith("zoe_")]
     out = []
-    for l in keep + fresh + other:
+    for l in keep + signals + fresh + other:
         if l not in out:
             out.append(l)
     return out[:MAX_LABELS]
