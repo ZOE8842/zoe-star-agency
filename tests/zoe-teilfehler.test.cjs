@@ -26,7 +26,7 @@ function fake(market,fail,mode='error',snapshot,atTime=at,seen=atTime,extra={}){
  const event={market,room_id:room.room_id,event_id:'test-a',kind:'gift',occurred_at:atTime,recipient_role:'host',gift_name:'fixture',gift_count:1,diamonds:1,final:true,realtime:true,supporter_ref:'wl:999'}
  const data={
   live_personal_hides:mode==='hidden'?[{creator_id:mark,market,handle:room.handle}]:[],
-  live_room_events:[event,{...event},{...event,kind:'visit',event_id:'test-b'}],
+  live_room_events:[event,{...event,kind:'visit',event_id:'test-b'}],
   live_rooms:[room],
   live_eligibility_checks:[{market,creator_id:mark,room_id:'100100',result:mode==='bound'?'not_eligible':'eligible',checked_at:atTime,source:'test_fixture',reason:market==='DE'?'zoe:invite:premium':'zoe:invite:regular'}],
   live_source_health:['scout_feed','room_ws','backstage_team_live'].map(service=>({market,service,state:service==='room_ws'&&mode==='blocked'?'blocked':'ok',last_success_at:atTime,reported_at:atTime})),

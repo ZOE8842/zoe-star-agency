@@ -55,11 +55,21 @@ export interface RoomRow {
   check_requested_at: string | null;
 }
 
-const ROOM_COLUMNS =
+export const ROOM_COLUMNS =
   "market,room_id,handle,creator_id,started_at,first_seen_at,status,status_at," +
   "in_master,is_team,viewers_now,viewers_total,likes_total,diamonds_session,gifters_count," +
   "followers_new,comments_count,follower_count,guest_count,observed_since,measured_at,source," +
   "labels,check_requested_at";
+
+export async function readMarkedEvents(sb: SupabaseClient, since: string, until: string, market?: Market) {
+  return readPages((lo, hi) => {
+    const query = sb.from("live_room_events")
+      .select("market,room_id,event_id,kind,occurred_at,recipient_role,gift_name,gift_count,diamonds,final,realtime,supporter_ref", {count:"exact"})
+      .eq("supporter_marked", true).gte("occurred_at", since).lte("occurred_at", until);
+    if (market) query.eq("market", market);
+    return query.order("occurred_at", { ascending: false }).order("market").order("event_id").range(lo,hi);
+  }, ["market", "event_id"]);
+}
 
 export interface EventRow {
   market: Market;
@@ -145,7 +155,7 @@ export async function hasLiveAccess(sb: SupabaseClient): Promise<boolean> {
   return !error && data === true;
 }
 
-function toRoom(row: RoomRow): LiveRoom | null {
+export function toRoom(row: RoomRow): LiveRoom | null {
   const at = ms(row.status_at);
   const start = ms(row.started_at) ?? ms(row.first_seen_at);
   if (at === null || start === null) return null;
@@ -218,13 +228,7 @@ export async function loadLiveData(sb: SupabaseClient, now: number, zoe?: { team
       .select("id", { count: "exact", head: true })
       .is("seen_at", null)
       .gte("created_at", iso(now - 24 * 3600_000))),
-    optionalRead(sb
-      .from("live_room_events")
-      .select("market,room_id,event_id,kind,occurred_at,recipient_role,gift_name,gift_count,diamonds,final,realtime,supporter_ref")
-      .eq("supporter_marked", true)
-      .gte("occurred_at", since)
-      .order("occurred_at", { ascending: false })
-      .limit(2000)),
+    optionalRead(readMarkedEvents(sb, since, iso(now))),
     !zoe ? teamQuery : zoe.teamMarket ? teamQuery.eq("market", zoe.teamMarket) : teamQuery.limit(0),
     // GELB 1 (Codex P2): Team-Identitaeten getrennt und ohne Quellenfilter laden, damit
     // eigene Creator (z. B. Backstage-Zeile im anderen Markt) nie als Scout-Treffer erscheinen.
