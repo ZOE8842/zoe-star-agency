@@ -530,7 +530,9 @@ class VersuchsBuch:
         """Halt bis zur Pruefung durch einen Menschen nach jedem Ergebnis ausser "verbunden" oder eigener
         lokaler Sperre (Codex-P2: auch ein euler_ungeprueft-Ergebnis ohne Raumbeleg haelt an)."""
         z = zustand(exc_or_result)
-        lokal = isinstance(exc_or_result, (LokaleStartsperre, EulerNichtVersucht))
+        # Codex-P2: nur "verbunden" und die eigene lokale Sperre halten NICHT an; alles andere (auch
+        # EulerNichtVersucht wie leere Watchlist) haelt bis zur Pruefung durch einen Menschen (sichere Seite)
+        lokal = isinstance(exc_or_result, LokaleStartsperre)
         if z == "verbunden" or lokal:
             return z
         self._halt = True

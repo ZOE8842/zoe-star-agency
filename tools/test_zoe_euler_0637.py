@@ -212,8 +212,12 @@ class TestVersuchsBuch(unittest.TestCase):
             e.VersuchsBuch(p2).anlegen()
             c = e.VersuchsBuch(p2)
             c.nach_ergebnis(e.LokaleStartsperre("locked_or_unauthorized"))
-            c.nach_ergebnis(e.EulerNichtVersucht("empty_watchlist"))
             self.assertTrue(e.VersuchsBuch(p2).reserve_once(dict(market="DE", room_id="3")))
+            # Codex-P2: EulerNichtVersucht (z. B. leere Watchlist) haelt dagegen an
+            d = Path(tmp) / "d.json"
+            e.VersuchsBuch(d).anlegen()
+            e.VersuchsBuch(d).nach_ergebnis(e.EulerNichtVersucht("empty_watchlist"))
+            self.assertFalse(e.VersuchsBuch(d).reserve_once(dict(market="DE", room_id="5")))
             # P1: liegt die Sperrdatei (anderer Prozess), gibt es keinen Versuch
             (Path(tmp) / "c.json.lock").write_text("")
             self.assertFalse(e.VersuchsBuch(p2).reserve_once(dict(market="DE", room_id="4")))
