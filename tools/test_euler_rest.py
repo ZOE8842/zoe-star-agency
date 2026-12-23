@@ -247,6 +247,24 @@ class PrueferB(Basis):
             self.assertEqual(E.suche_agenturen(c2, "ccc")[0], "empty")
             self.assertEqual(st2["anfragen"], 1)
 
+    def test_abweisungen_im_protokoll_und_katalog_bindung(self):
+        c, st = self.client()
+        E.raum_geschenke(c, R, zugelassen_aktiv=lambda r: False, katalog=RaumKatalog("l1", "s1"),
+                         lauf_id="l1", sitzung_id="s1")
+        self.assertEqual(E.raum_geschenke(c, R, zugelassen_aktiv=lambda r: True, katalog=RaumKatalog("l9", "s9"),
+                                          lauf_id="l1", sitzung_id="s1"), ("katalog_falsch", None))
+        E.raum_geschenke(c, R, zugelassen_aktiv=lambda r: True, katalog=RaumKatalog("l1", "s2"),
+                         lauf_id="l1", sitzung_id="s2")
+        self.assertEqual([e["zustand"] for e in c.protokoll], ["nicht_zugelassen", "katalog_falsch", "sitzung_wechsel"])
+        self.assertEqual(st["anfragen"], 0)
+
+    def test_sperrdatei_schreibfehler(self):
+        c, st = self.client()
+        with mock.patch.object(E.os, "write", side_effect=OSError("voll")):
+            self.assertEqual(E.suche_agenturen(c, "ZOE STAR"), ("gesperrt_sperre_unmoeglich", None))
+        self.assertEqual(st["anfragen"], 0)
+        self.assertTrue((self.ordner / E.SPERR_LOCK).exists())  # bleibt liegen -> fail-closed
+
     def test_schluessel_fehlt_verbraucht_kein_kontingent(self):
         v, st = attrappe()
         c = E.EulerRest(lambda: None, self.ordner, lauf_id="l1", sitzung_id="s1", verbindung=v, uhr=UHR)

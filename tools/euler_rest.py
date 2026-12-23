@@ -111,8 +111,12 @@ class EulerRest:
             raise KatalogGesperrt("belegt") from None
         except OSError:
             raise KatalogGesperrt("sperre_unmoeglich") from None
-        os.write(fd, str(os.getpid()).encode())
-        os.close(fd)
+        try:
+            os.write(fd, str(os.getpid()).encode())
+        except OSError:
+            raise KatalogGesperrt("sperre_unmoeglich") from None  # Datei bleibt liegen -> fail-closed
+        finally:
+            os.close(fd)
         return pfad
 
     def _kontingent_buchen(self, route):
@@ -280,12 +284,17 @@ def raum_geschenke(client: EulerRest, room: str, *, zugelassen_aktiv, katalog: R
     if KATALOGE_AKTIV is not True:
         return "aus", None
     if client.bindung != (lauf_id, sitzung_id):
+        client._log("room_gifts", "ohne_anfrage", None, None, 0, "sitzung_wechsel")
         return "sitzung_wechsel", None  # Pruefer B P2: alter Client darf nicht in neuer Sitzung antworten
+    if getattr(katalog, "_schluessel", None) != client.bindung:
+        client._log("room_gifts", "ohne_anfrage", None, None, 0, "katalog_falsch")
+        return "katalog_falsch", None  # Pruefer B P3: Katalog muss zu Lauf und Sitzung des Clients passen
     try:
         frei = zugelassen_aktiv(room) is True
     except Exception:
         frei = False
     if not frei:
+        client._log("room_gifts", "ohne_anfrage", None, None, 0, "nicht_zugelassen")
         return "nicht_zugelassen", None
     start = len(client.protokoll)
     g = _GetMitSperre(client)
