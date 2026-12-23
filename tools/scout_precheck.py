@@ -88,13 +88,35 @@ def assess(image, lang, gaming=False):
     # A sample never establishes an exclusive language or a permanently static LIVE.
     labels = ["zoe_game_confirmed"] if gaming is True else []
     if lang in ("de", "fr"):
-        labels.append("zoe_speech_" + lang)
+        # 00 (Oberchat 07:01): eine 15-s-Probe ist nur ein Hinweis und darf die V1-Reihenfolge nicht
+        # beeinflussen. Daher eigener Hinweisname (Muster zoe_ar_sample), NIE zoe_speech_de/fr.
+        labels.append("zoe_" + lang + "_sample")
     if image in ("still_review", "black_review", "loop_review"):
         labels.append("zoe_" + image)
     if lang == "ar":
         labels.append("zoe_ar_sample")
     return dict(visual=image, speech_sample=lang, labels=labels,
                 review=image != "changing" or lang not in ("de", "fr"))
+
+
+# Labels, die andere Teile der App tragen (Quelle/Herkunft) und immer erhalten bleiben muessen
+KEEP = ("neu", "backstage", "fr_suche")
+MAX_LABELS = 10
+
+
+def merge_labels(existing, new):
+    """00 (Oberchat 07:01): Labels fuer dieselbe aktuelle scout_feed-Zeile zusammenfuehren.
+    neu/backstage/fr_suche bleiben IMMER erhalten, alte Vorcheck-Labels (zoe_*) der vorigen Beobachtung
+    fallen weg, Ergebnis hart auf 10 begrenzt (die Import-API lehnt sonst die ganze Lieferung ab)."""
+    existing = [l for l in (existing or []) if isinstance(l, str)]
+    keep = [l for l in KEEP if l in existing]
+    other = [l for l in existing if l not in KEEP and not l.startswith("zoe_")]
+    fresh = [l for l in (new or []) if isinstance(l, str) and l.startswith("zoe_")]
+    out = []
+    for l in keep + fresh + other:
+        if l not in out:
+            out.append(l)
+    return out[:MAX_LABELS]
 
 
 def main():

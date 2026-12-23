@@ -1,4 +1,4 @@
-﻿# Scout-Vorcheck V2 (nach V1)
+# Scout-Vorcheck V2 (nach V1)
 
 Offline-Test auf Linux oder Windows mit Python, av 19.0.2, numpy 2.2.3 und faster-whisper 1.2.1 samt lokalem mehrsprachigem CTranslate2-Modell. Kein Webserver. Ein Prozess pro autorisierter Probe. Im Testsystem ohne Netz mit begrenztem RAM und Zeitlimit ausführen.
 

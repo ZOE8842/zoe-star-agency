@@ -48,3 +48,18 @@ for (const market of ['DE', 'FR']) test(market + ': Hinweise aendern weder Reihe
   }
   assert.deepEqual(a.find((p) => p.id === 'sec0').scoutHints, ['15 s ohne Bildwechsel', 'Arabisch in Tonprobe'])
 })
+
+for (const market of ['DE', 'FR']) test(market + ': Tonprobe Deutsch/Franzoesisch ist nur Hinweis, hebt V1 "Nur Arabisch" nicht auf', () => {
+  assert.deepEqual(M.scoutReasons(['zoe_speech_ar_only', 'zoe_de_sample']), ['Nur Arabisch'])
+  assert.deepEqual(M.scoutReasons(['zoe_speech_ar_only', 'zoe_fr_sample']), ['Nur Arabisch'])
+  assert.deepEqual(M.scoutHints(['zoe_de_sample', 'zoe_fr_sample']), ['Deutsch in Tonprobe', 'Französisch in Tonprobe'])
+  const now = Date.parse('2026-12-23T09:00:00Z')
+  const rooms = [['zoe_speech_ar_only', 'zoe_de_sample'], []].map((scoutLabels, i) => ({market, scoutLabels, id: 's' + i, room: String(911 + i),
+    handle: 'h' + i, status: 'live', at: now - 1000, start: now - 10000, startKnown: true, inMaster: true, isTeam: false, diamonds: 10 - i,
+    viewersNow: null, viewersTotal: null, likes: null}))
+  const all = M.buildCandidates({now, rooms, checks: rooms.map(({id, room}) => ({id, room, market, eligible: true, at: now - 2000})),
+    freeIds: {DE: new Set(), FR: new Set(), [market]: new Set(rooms.map((r) => r.id))}, decisions: [], watch: new Map(), own: [],
+    ownStale: {DE: true, FR: true}, roomTTL: 60000, checkTTL: 60000})
+  const live = M.queryProfiles(all, {market, view: 'live', search: '', only: false, order: 'diamonds', offset: 0, limit: 10})
+  assert.deepEqual(live.items.map((p) => p.id), ['s1', 's0'])   // Nur-Arabisch bleibt hinten trotz Deutsch-Probe
+})

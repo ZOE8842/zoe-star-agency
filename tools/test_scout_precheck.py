@@ -55,7 +55,10 @@ class TestScout(unittest.TestCase):
                 if lang == 'ar':
                     expected.append('zoe_ar_sample')
                 self.assertEqual(result['labels'], expected)
-        self.assertEqual(m.assess('changing','fr',True)['labels'],['zoe_game_confirmed','zoe_speech_fr'])
+        self.assertEqual(m.assess('changing','fr',True)['labels'],['zoe_game_confirmed','zoe_fr_sample'])
+        self.assertEqual(m.assess('changing','de')['labels'],['zoe_de_sample'])
+        for lang in ('de','fr','ar','mixed','other','unknown'):
+            self.assertFalse([l for l in m.assess('changing',lang)['labels'] if l.startswith('zoe_speech_')], lang)
         self.assertEqual(m.assess('changing','ar',1)['labels'],['zoe_ar_sample'])
 
     def test_vad_ohne_polster(self):
@@ -70,6 +73,16 @@ class TestScout(unittest.TestCase):
             self.assertEqual(m.speech(np.zeros(m.RATE*15, np.float32), model), 'unknown')
             model.detect_language.assert_not_called()
         self.assertEqual(calls[0], {'speech_pad_ms': 0})
+    def test_merge_labels(self):
+        # neu/backstage/fr_suche bleiben, alte zoe_* fallen weg, hoechstens 10
+        old = ['x1','neu','zoe_still_review','x2','backstage','x3','x4','x5','x6','fr_suche']
+        out = m.merge_labels(old, ['zoe_ar_sample','zoe_black_review','zoe_de_sample','zoe_loop_review'])
+        self.assertEqual(len(out), 10)
+        self.assertEqual(out[:3], ['neu','backstage','fr_suche'])
+        self.assertNotIn('zoe_still_review', out)
+        self.assertIn('zoe_ar_sample', out)
+        self.assertEqual(m.merge_labels(None, None), [])
+        self.assertEqual(len(m.merge_labels(['a%d' % i for i in range(20)], ['zoe_de_sample'])), 10)
     def test_language_consensus(self):
         from unittest.mock import Mock
         with patch('faster_whisper.vad.get_speech_timestamps',return_value=[dict(start=0,end=m.RATE*3)]):

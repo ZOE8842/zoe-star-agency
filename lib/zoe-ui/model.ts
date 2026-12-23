@@ -637,6 +637,9 @@ export function scoutHints(labels: readonly string[]): string[] {
   else if (labels.includes("zoe_black_review")) hints.push("Dunkles Bild");
   else if (labels.includes("zoe_loop_review")) hints.push("Mögliche Schleife");
   if (labels.includes("zoe_ar_sample")) hints.push("Arabisch in Tonprobe");
+  // 00 (Oberchat 07:01): Deutsch/Franzoesisch aus der Probe nur als Hinweis, nie als V1-Gegensignal
+  if (labels.includes("zoe_de_sample")) hints.push("Deutsch in Tonprobe");
+  if (labels.includes("zoe_fr_sample")) hints.push("Französisch in Tonprobe");
   return hints;
 }
 
