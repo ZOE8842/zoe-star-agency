@@ -83,7 +83,7 @@ class EulerRest:
     Anfragen nur ueber suche_agenturen / raum_geschenke; _get ist privat und prueft die Schranken selbst."""
 
     def __init__(self, api_key_fn, kontroll_ordner, *, lauf_id, sitzung_id, verbindung=HTTPSConnection, uhr=_jetzt,
-                 aufloesen=socket.getaddrinfo, oeffnen=None):
+                 aufloesen=None, oeffnen=None):
         # Pruefer B P2: ein Client gehoert genau zu einem Lauf und einer Sitzung (Dedup gilt nur dort)
         if not lauf_id or not sitzung_id:
             raise ValueError("lauf_und_sitzung_noetig")
@@ -91,7 +91,8 @@ class EulerRest:
         self._key_fn = api_key_fn  # liefert den Schluessel erst bei Bedarf, wird nie gespeichert oder ausgegeben
         self._ordner = Path(kontroll_ordner)
         self._verbindung = verbindung  # fuer Tests ersetzbar
-        self._aufloesen = aufloesen  # Namensaufloesung (fuer Tests ersetzbar)
+        # Namensaufloesung (fuer Tests ersetzbar); Standard erst beim Aufruf nachschlagen
+        self._aufloesen = aufloesen or (lambda *a: socket.getaddrinfo(*a))
         self._oeffnen = oeffnen or (lambda s, adresse: s.connect(adresse))  # Verbindungsaufbau je Adresse
         self._uhr = uhr
         self._gemerkt = {}  # Deduplizierung je Lauf
@@ -263,11 +264,15 @@ class EulerRest:
         wecker = threading.Timer(GESAMT_FRIST_S, abbrechen)
         wecker.daemon = True
         fehler_name = None
+        sperr_grund = None
         try:
             conn = self._verbindung(HOST, timeout=TIMEOUT_S)  # Codex P2: auch Konstruktorfehler filtern
             wecker.start()
             # Pruefer A R4: erst verbinden (inkl. TLS-Handshake), dann Frist pruefen, dann senden
             if isinstance(conn, http.client.HTTPConnection):
+                # Pruefer A R5: unverschluesselt nur zu einem lokalen Testserver, sonst immer TLS
+                if not isinstance(conn, http.client.HTTPSConnection) and conn.host not in ("127.0.0.1", "localhost"):
+                    raise KatalogGesperrt("tls_pflicht")
                 self._verbinden(conn, ende, abgelaufen, gehaltene)  # eigener, fristgebundener Aufbau
             else:
                 verbinden = getattr(conn, "connect", None)  # Test-Attrappen
@@ -275,6 +280,16 @@ class EulerRest:
                     verbinden()
             if abgelaufen.is_set() or time.monotonic() > ende:
                 raise TimeoutError  # Frist schon im Aufbau verbraucht -> gar nicht erst senden
+            # HALT-1747: direkt vor dem Versand erneut Haltdatei, GESPERRT.txt, Prozessmerker und Schalter.
+            # Erscheint ein Halt waehrend des Aufbaus: nichts senden, keine neue Haltdatei, Budget bleibt gebucht.
+            try:
+                self._pruefe_halt()
+                if _HALT_IM_PROZESS is not None or KATALOGE_AKTIV is not True:
+                    raise KatalogGesperrt("halt")
+            except (KatalogGesperrt, OSError):
+                raise KatalogGesperrt("halt") from None
+            if abgelaufen.is_set() or time.monotonic() > ende:
+                raise TimeoutError
             gesendet = True  # Pruefer A R4: VOR dem Senden setzen (Teilversand zaehlt als gesendet)
             conn.request("GET", ziel, headers=kopf)
             if abgelaufen.is_set():
@@ -301,14 +316,20 @@ class EulerRest:
             if abgelaufen.is_set() or time.monotonic() > ende:
                 raise TimeoutError  # Codex P2: EOF erst nach Fristablauf zaehlt nicht
         except BaseException as exc:  # Pruefer A R4: auch KeyboardInterrupt/SystemExit nach dem Senden halten
-            if gesendet:
-                # Review 4ce45f9 Punkt 1: Anfrage abgeschickt, Ausgang unklar (z. B. 401/403/429 und danach
-                # Header-Timeout, Verbindungsabbruch, zu grosse Header) -> wie ein Sperrstatus dauerhaft halten
-                self._halt_schreiben(route, "unklar")
-            self._log(route, "netzfehler", None, verbrauch)
-            if not isinstance(exc, Exception):
-                raise  # Abbruch des Prozesses nicht verschlucken (Halt ist schon gesetzt)
-            fehler_name = type(exc).__name__
+            if not gesendet and isinstance(exc, KatalogGesperrt):
+                # HALT-1747: vor dem Versand gesperrt -> kein netzfehler, kein neuer Halt, Meldung gesperrt_<grund>
+                self._log(route, "halt_vor_versand", None, verbrauch)
+                sperr_grund = str(exc)
+            else:
+                if gesendet:
+                    # Review 4ce45f9 Punkt 1: Anfrage abgeschickt, Ausgang unklar (z. B. 401/403/429 und danach
+                    # Header-Timeout, Verbindungsabbruch, zu grosse Header) -> wie ein Sperrstatus dauerhaft halten
+                    self._halt_schreiben(route, "unklar")
+                self._log(route, "netzfehler", None, verbrauch)
+                if not isinstance(exc, Exception):
+                    # Abbruch des Prozesses nicht verschlucken (Halt ist schon gesetzt); Pruefer A R5: ohne Frames
+                    raise exc.with_traceback(None)
+                fehler_name = type(exc).__name__
             exc.__traceback__ = None  # Pruefer A R4: keine Frames mit dem Schluessel aufbewahren
             del exc
         finally:
@@ -318,7 +339,14 @@ class EulerRest:
                     conn.close()
                 except Exception:
                     pass  # Codex P2: Fehler beim Schliessen nicht nach aussen
+            for sock in gehaltene:  # Pruefer A/B R5: eigene Sockets auf jedem Weg schliessen
+                try:
+                    sock.close()
+                except Exception:
+                    pass
             del kopf  # Schluessel nicht laenger als noetig im Frame halten
+        if sperr_grund is not None:
+            raise KatalogGesperrt(sperr_grund)  # ausserhalb des except: keine Verkettung
         if fehler_name is not None:
             # Pruefer A R4: ausserhalb des except-Blocks erzeugt -> kein __context__ mit Original-Ausnahme
             raise RuntimeError(f"netz_{fehler_name}")

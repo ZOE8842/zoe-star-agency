@@ -647,7 +647,7 @@ class Codex5619bc3(LokalerTropfServer):
             return []
 
         def verbindung(host, timeout=None):
-            return http.client.HTTPConnection("api.eulerstream.com", 443, timeout=timeout)
+            return http.client.HTTPSConnection("api.eulerstream.com", 443, timeout=timeout)
         c = self._client(verbindung, aufloesen=aufloesen,
                          oeffnen=lambda s, a: gesendet.__setitem__("n", gesendet["n"] + 1))
         erg, dauer = self._mit_frist(c)
@@ -672,7 +672,7 @@ class Codex5619bc3(LokalerTropfServer):
             raise socket.timeout("haengt")
 
         def verbindung(host, timeout=None):
-            return http.client.HTTPConnection("api.eulerstream.com", 443, timeout=timeout)
+            return http.client.HTTPSConnection("api.eulerstream.com", 443, timeout=timeout)
         c = self._client(verbindung, aufloesen=aufloesen, oeffnen=oeffnen)
         erg, dauer = self._mit_frist(c)
         self.assertEqual(erg, ("client_error", None))
@@ -680,6 +680,127 @@ class Codex5619bc3(LokalerTropfServer):
         self.assertLessEqual(sum(versuche), 1.0 + 0.2)  # Summe der Zeitlimits bleibt in der Frist
         self.assertFalse((self.ordner / E.HALT_DATEI).exists())
         self.assertFalse((self.ordner / E.SPERR_LOCK).exists())
+
+
+    def test_haengendes_getaddrinfo_ohne_einstiegspunkt(self):
+        # Pruefer B R5: echtes socket.getaddrinfo haengt (gepatcht), keine Einstiegspunkte des Clients
+        import http.client
+        import time as t
+
+        def haengt(*a, **kw):
+            t.sleep(8)
+            raise OSError("dns")
+
+        def verbindung(host, timeout=None):
+            return http.client.HTTPSConnection("api.eulerstream.com", 443, timeout=timeout)
+        c = self._client(verbindung)
+        with mock.patch("socket.getaddrinfo", haengt):
+            erg, dauer = self._mit_frist(c)
+        self.assertEqual(erg, ("client_error", None))
+        self.assertLess(dauer, 1.0 + self.TOLERANZ)
+        self.assertFalse((self.ordner / E.HALT_DATEI).exists())
+
+    def test_tls_pflicht_ausser_lokal(self):
+        import http.client
+        c = self._client(lambda host, timeout=None: http.client.HTTPConnection("api.eulerstream.com", 80, timeout=timeout))
+        self.assertEqual(E.suche_agenturen(c, "ZOE STAR"), ("gesperrt_tls_pflicht", None))  # vor dem Netz
+        self.assertFalse((self.ordner / E.HALT_DATEI).exists())
+
+    def test_halt_1747_echter_aufbau_gegen_lokalen_server(self):
+        # HALT-1747 ueber den echten Weg _verbinden: Haltdatei erscheint waehrend connect -> nichts senden
+        import http.client
+        import socket
+        import threading
+        srv = socket.socket()
+        srv.bind(("127.0.0.1", 0))
+        srv.listen(1)
+        empfangen = {"bytes": b""}
+
+        def lauf():
+            try:
+                for _ in range(2):  # zwei Unterfaelle
+                    conn, _ = srv.accept()
+                    conn.settimeout(1)
+                    try:
+                        empfangen["bytes"] += conn.recv(65536)
+                    except OSError:
+                        pass
+                    conn.close()
+            except OSError:
+                pass
+            finally:
+                srv.close()
+        th = threading.Thread(target=lauf, daemon=True)
+        th.start()
+        port = srv.getsockname()[1]
+        for name in ("GESPERRT.txt", E.HALT_DATEI):
+            with self.subTest(stop=name):
+                flag = self.ordner / name
+
+                def oeffnen(s, adresse):
+                    s.connect(adresse)
+                    flag.touch()  # Halt erscheint waehrend des Verbindungsaufbaus
+
+                def verbindung(host, timeout=None):
+                    return http.client.HTTPConnection("127.0.0.1", port, timeout=timeout)
+                c = self._client(verbindung, oeffnen=oeffnen)
+                try:
+                    self.assertEqual(E.suche_agenturen(c, "ZOE STAR"), ("gesperrt_halt", None))
+                    if name == E.HALT_DATEI:
+                        self.assertEqual(flag.read_text(encoding="utf-8"), "")  # unveraendert, keine neue Datei
+                finally:
+                    flag.unlink(missing_ok=True)
+        th.join(3)
+        self.assertEqual(empfangen["bytes"], b"")  # der Server hat keine Anfrage erhalten
+
+
+class Halt1747(Basis):
+    """HALT-1747 (Codex Buero): Halt erscheint waehrend connect() -> nichts senden."""
+
+    def test_stop_during_connect(self):
+        for stop in ("GESPERRT.txt", E.HALT_DATEI):
+            with self.subTest(stop=stop):
+                base, counts = attrappe()
+                flag = self.ordner / stop
+
+                class Local(base):
+                    def connect(conn):
+                        super().connect()
+                        flag.touch()
+                c = E.EulerRest(lambda: KEY, self.ordner, lauf_id="l1", sitzung_id="s1", verbindung=Local, uhr=UHR)
+                try:
+                    self.assertEqual(E.suche_agenturen(c, "Test"), ("gesperrt_halt", None))
+                    self.assertEqual(counts["anfragen"], 0)
+                    self.assertTrue(flag.exists())
+                    self.assertFalse((self.ordner / E.SPERR_LOCK).exists())
+                    self.assertIsNone(E._HALT_IM_PROZESS)  # kein neuer Halt
+                    self.assertEqual(c.protokoll[-1]["art"], "halt_vor_versand")
+                    d = json.loads((self.ordner / E.KONTINGENT_DATEI).read_text(encoding="utf-8"))
+                    self.assertGreaterEqual(d["2026-12-23"]["agencies"], 1)  # Budget bleibt gebucht
+                finally:
+                    flag.unlink(missing_ok=True)
+
+    def test_merker_waehrend_connect(self):
+        base, counts = attrappe()
+
+        class Local(base):
+            def connect(conn):
+                super().connect()
+                E._HALT_IM_PROZESS = "anderer:429"
+        c = E.EulerRest(lambda: KEY, self.ordner, lauf_id="l1", sitzung_id="s1", verbindung=Local, uhr=UHR)
+        self.assertEqual(E.suche_agenturen(c, "Test"), ("gesperrt_halt", None))
+        self.assertEqual(counts["anfragen"], 0)
+
+    def test_schalter_faellt_waehrend_connect(self):
+        base, counts = attrappe()
+
+        class Local(base):
+            def connect(conn):
+                super().connect()
+                E.KATALOGE_AKTIV = False  # tearDown stellt den Originalwert wieder her
+        c = E.EulerRest(lambda: KEY, self.ordner, lauf_id="l1", sitzung_id="s1", verbindung=Local, uhr=UHR)
+        self.assertEqual(E.suche_agenturen(c, "Test"), ("gesperrt_halt", None))
+        self.assertEqual(counts["anfragen"], 0)
 
 
 class DedupKontingent(Basis):
