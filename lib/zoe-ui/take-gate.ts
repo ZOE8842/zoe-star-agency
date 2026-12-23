@@ -1,4 +1,4 @@
-// Zweig 1 (Oberchat/Nesip 23.12.2026): "Bestätigen" in Frankreich vorerst nicht anbieten.
+// Zweig 1 (Oberchat, Entwurf, keine Entscheidung von Nesip, 23.12.2026): "Bestätigen" in Frankreich vorerst nicht anbieten.
 // Grund (Rechnung 02, TAKT-1720): Die FR-Suche liefert Sichtungen zu selten fuer die 3-Minuten-Regel von
 // live_decide/0088, ein Klick endet dort praktisch nie mit einer Reservierung.
 // Schalter: Vercel-Variable ZOE_TAKE_FR. NUR der genaue Wert "1" schaltet FR frei; fehlend, leer oder jeder

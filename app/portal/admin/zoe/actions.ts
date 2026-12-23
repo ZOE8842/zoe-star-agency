@@ -197,7 +197,7 @@ export async function zoeDecide(raw: unknown): Promise<DecideOutcome> {
     if (room.room !== expectRoom || room.start !== expectSession) {
       return { ok: false, message: "Status hat sich geändert. Nichts bestätigt, bitte neu entscheiden." };
     }
-    // Zweig 1 (Oberchat/Nesip 23.12.): FR vorerst ohne "Bestätigen" (Schalter ZOE_TAKE_FR, Standard AUS).
+    // Zweig 1 (Oberchat, Entwurf, keine Entscheidung von Nesip, 23.12.): FR vorerst ohne "Bestätigen" (Schalter ZOE_TAKE_FR, Standard AUS).
     // Markt aus dem geprueften Raumdatensatz des Servers, nie aus der Browsereingabe. Kein Auftrag, keine Pruefung.
     const frGesperrt = takeBlockedText(room.market);
     if (frGesperrt) return { ok: false, message: frGesperrt };

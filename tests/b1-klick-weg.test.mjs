@@ -434,7 +434,7 @@ test('0088 v6.6 (Pruefer A P3-3): Budget wartet, Sichtung veraltet -> eigener Wa
   assert.equal(ui.pending(), 1)
 })
 
-// ---- Zweig 1 (Oberchat/Nesip 23.12.): FR vorerst ohne "Bestätigen", Schalter ZOE_TAKE_FR (Standard AUS) ----
+// ---- Zweig 1 (Oberchat, Entwurf, keine Entscheidung von Nesip, 23.12.): FR vorerst ohne "Bestätigen", Schalter ZOE_TAKE_FR (Standard AUS) ----
 const GATE = await import('data:text/javascript;base64,' + Buffer.from(stripTypeScriptTypes(read('lib/zoe-ui/take-gate.ts'))).toString('base64'))
 const FR_TEXT = 'Bestätigen ist für Frankreich derzeit nicht verfügbar, weil LIVE-Sichtungen dort zu selten ankommen. Es wurde nichts reserviert und keine Prüfung angefordert.'
 
