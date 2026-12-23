@@ -187,6 +187,8 @@ function lite(r: SnapRow): SnapshotLite {
 interface OwnInfo {
   // ZOE 1.4: Messzeit der vollstaendigen Team-Liste (ms), wenn teamNow sie verwendet
   teamAt?: number;
+  // 23.12.: Zeit der Uebersicht (Seite 1), wenn fillPartialOverview sie aus dem Team-Stand ergaenzt hat
+  pageOneAt?: number;
   own: CandOwn[];
   stale: boolean;
   liveCount: number | null;
@@ -524,7 +526,14 @@ function teamNow(info: OwnInfo, snapshots: SnapState, team: LiveData["teamBackst
   // bleibt ihre LIVE-Liste massgeblich. Die Team-Felder (Dauer, Schaetzwerte, Raum-ID) gingen
   // bisher komplett verloren ("kein Raum"). Jetzt je Profil ergaenzt, nur aus einem frischen
   // Team-Stand (hoechstens 15 Min.) und nur fuer dieselbe Sitzung.
-  if (at < stamp && !(metricsOnly && at >= dayStart)) return mergeTeamFields(info, latest, at, now, stamp);
+  if (at < stamp && !(metricsOnly && at >= dayStart)) {
+    const merged = mergeTeamFields(info, latest, at, now, stamp);
+    // Befund 23.12. 20:59: Die Uebersicht liest nur Seite 1 des Kastens (8 von 13). Nur ERGAENZEN,
+    // nie ersetzen: die gelisteten Profile der Uebersicht bleiben (neuere Daten, Raum, Sitzung), dazu kommen die
+    // fehlenden Profile eines frischen, vollstaendigen Team-Stands, der dieselbe Gesamtzahl meldet und jedes
+    // gelistete Profil der Uebersicht enthaelt. Sonst bleibt alles wie bisher.
+    return fillPartialOverview(merged, overview, latest, at, now, dayStart, market, stamp) ?? merged;
+  }
   // Integration 1.4 (Codex-P2 aus 1.3): Ein abgelaufener Team-Stand ist neuer als die
   // Uebersicht. Ein Rueckfall auf die aeltere Uebersicht wuerde dort noch gelistete,
   // inzwischen beendete Lives zurueckholen. Deshalb: niemand gilt als LIVE, Zahl unklar
@@ -565,6 +574,54 @@ function teamNow(info: OwnInfo, snapshots: SnapState, team: LiveData["teamBackst
   return { ...info, own: [...live, ...history], liveCount: n, stale: false, teamAt: at,
     text: "Jetzt LIVE · Team " + market + " · " + time + " · " + n + " Profile. Tageswerte · " + info.summary.asOf + ".",
   };
+}
+
+// Befund 23.12. 20:59: unvollstaendige, neuere Uebersicht um die fehlenden Profile eines aelteren, aber
+// frischen und vollstaendigen Team-Stands ergaenzen. null = Bedingungen nicht erfuellt (Aufrufer behaelt "info").
+function fillPartialOverview(info: OwnInfo, overview: SnapRow | null, latest: LiveData["teamBackstage"][number],
+                             at: number, now: number, dayStart: number, market: ZoeMarket, stamp: number): OwnInfo | null {
+  if (!overview || overview.live_status !== "listed" || overview.live_list_complete !== false) return null;
+  if (now - at > TEAM_LIVE_STALE_MS || !Number.isFinite(dayStart) || at < dayStart) return null;
+  // R2 (Codex/Pruefer P2): Uebersicht nicht in der Zukunft (sonst greift guardOverview nicht mehr) und
+  // hoechstens TEAM_LIVE_STALE_MS nach dem Team-Stand (wie mergeTeamFields)
+  if (!Number.isFinite(stamp) || stamp > now || stamp - at > TEAM_LIVE_STALE_MS) return null;
+  const n = latest.liveCount;
+  if (n === null || !Number.isSafeInteger(n) || n <= 0 || latest.liveNow.length !== n) return null;
+  if (overview.live_count !== n) return null;                 // gleiche Gesamtzahl wie der Kasten (z. B. 13)
+  const team = new Map<string, (typeof latest.liveNow)[number]>();
+  for (const e of latest.liveNow) {
+    const h = normalizeLiveHandle(e.handle);
+    if (!h || !/^[a-z0-9._]{2,24}$/.test(h) || h.startsWith(".") || h.endsWith(".") || team.has(h)) return null;
+    team.set(h, e);
+  }
+  const listed = info.own.filter(p => p.listed && p.market === market);
+  if (!listed.length || listed.some(p => !team.has(p.handle))) return null;   // jedes gelistete Profil enthalten
+  const shown = new Set(listed.map(p => p.handle));
+  if (shown.size !== listed.length) return null;                // R2 P3: doppelte Handles auf Seite 1
+  const extra: CandOwn[] = [];
+  for (const [handle, e] of team) {
+    if (shown.has(handle)) continue;
+    extra.push({ market, handle, listed: true, diamonds: Number.isFinite(e.diamonds) ? e.diamonds : null,
+      roomId: e.roomId ?? null, teamMeasuredAt: at, teamMetrics: e.teamMetrics });
+  }
+  if (!extra.length) return null;                               // R2 P3: nichts zu ergaenzen, nichts aendern
+  const rest = info.own.filter(p => !(p.listed && p.market === market) && !team.has(p.handle));
+  // R2 P2: teamAt = aeltere Team-Zeit (vorsichtige Quellenzeit fuer teamAsOf/guardOverview), pageOneAt fuer die Kachel
+  return { ...info, own: [...listed, ...extra, ...rest], liveCount: n, stale: false, teamAt: at, pageOneAt: stamp,
+    text: "Jetzt LIVE · Team " + market + " · Übersicht " + formatLocal(new Date(stamp).toISOString(), TZ) +
+      " (Seite 1) ergänzt aus Team-Stand " + formatLocal(new Date(at).toISOString(), TZ) + " · " + n +
+      " Profile. Tageswerte · " + info.summary.asOf + ".",
+  };
+}
+
+// Quellenangabe der Kachel "Jetzt LIVE", wenn teamNow die Liste ersetzt oder ergaenzt hat.
+// R2 (Codex/Pruefer P2): ergaenzte Liste nicht als "vollstaendige Team-Liste, Stand unbekannt" ausgeben.
+function teamTileSource(t: OwnInfo): { note: string; source: string } {
+  const at = (ms?: number) => ms ? formatLocal(new Date(ms).toISOString(), TZ) : "unbekannt";
+  return t.pageOneAt
+    ? { note: `Übersicht ${at(t.pageOneAt)} (Seite 1) ergänzt aus Team-Liste, Stand ${at(t.teamAt)}`,
+        source: "Backstage Jetzt LIVE (Übersicht Seite 1 + Team)" }
+    : { note: `vollständige Team-Liste, Stand ${at(t.teamAt)}`, source: "Backstage Jetzt LIVE (Team, alle Seiten)" };
 }
 
 // Team-Felder je Profil aus dem Team-Stand ergaenzen (gleicher oder aelterer Stand als die
@@ -793,8 +850,7 @@ export async function zoeQueryData(
               : teamed.liveCount !== null
                 ? { ...m, value: teamed.liveCount, raw: null, state: teamed.liveCount === 0 ? "zero" as const : "exact" as const,
                     // Codex R2 P2: eigene Messzeit der Team-Liste, nicht die des Tagesstands
-                    note: `vollständige Team-Liste, Stand ${teamed.teamAt ? formatLocal(new Date(teamed.teamAt).toISOString(), TZ) : "unbekannt"}`,
-                    source: "Backstage Jetzt LIVE (Team, alle Seiten)" }
+                    ...teamTileSource(teamed) }
                 // Integration 1.4 (Codex-P2 Runde 3): neuerer, aber unbrauchbarer oder
                 // abgelaufener Team-Stand -> auch die Kachel zeigt "unklar", nicht den alten Wert
                 : { ...m, value: null, raw: null, state: "missing" as const, note: "LIVE unklar (Messung fehlt, ist unvollständig oder abgelaufen)" }),
