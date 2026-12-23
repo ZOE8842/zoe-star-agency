@@ -219,6 +219,12 @@ class Room:
                 raise RuntimeError("room_stopped")
         if kind in ("tiktok.disconnect", "decodeError"):
             raise RuntimeError("source_stopped")
+        # EULER-RAUMGRENZE-0657: JEDE Webcast-Nachricht (auch nicht ausgewertete wie Chat) muss zum Raum passen,
+        # sonst Stopp. Raumbeleg zaehlt weiter nur aus den unterstuetzten Typen.
+        if isinstance(kind, str) and kind.startswith("Webcast") and isinstance(data, dict):
+            header = data.get("common")
+            if isinstance(header, dict) and header.get("roomId") not in (None, self.base["room_id"]):
+                raise RuntimeError("wrong_room")
         if kind not in ("WebcastGiftMessage", "WebcastMemberMessage",
                         "WebcastRoomUserSeqMessage", "WebcastLikeMessage"):
             self.stats["ignored"] += 1
@@ -559,7 +565,7 @@ class VersuchsBuch:
         return z
 
 
-def probe(room, handle, api_key, *, control_dir, approved, reserve_once, watchlist):
+def probe(room, handle, api_key, *, control_dir, approved, reserve_once, watchlist, frist_s=60):
     """Isolated diagnostic only. No room switching, retry, database or raw event output.
 
     The host worker owns approval and its persistent, atomic single-attempt ledger.
@@ -579,6 +585,8 @@ def probe(room, handle, api_key, *, control_dir, approved, reserve_once, watchli
 
     if not re.fullmatch(r"[a-z0-9._]{1,64}", handle) or not api_key or not api_key.strip():
         raise ValueError("invalid_session")
+    if not (isinstance(frist_s, (int, float)) and 5 <= frist_s <= 60):
+        raise ValueError("invalid_frist")  # hoechstens 60 s gesamt, mindestens Aufbau + Abbau
     guard()
     now = lambda: time.time_ns() // 1000000
     snapshot = watchlist()
@@ -606,14 +614,16 @@ def probe(room, handle, api_key, *, control_dir, approved, reserve_once, watchli
         # Never pass the URL, headers, raw exception or raw frames to application logs.
         logger = logging.Logger("zoe.euler.private", level=logging.CRITICAL + 1)
         logger.propagate = False
-        with connect("wss://ws.eulerstream.com?" + query, open_timeout=8,
+        # P2 (Codex-Review Startskript): frist_s ist die GESAMTFRIST ab Verbindungsaufbau, inklusive Aufbau
+        # (open_timeout) und Abbau (close_timeout 2 s). Danach endet der Lauf regulaer.
+        until = time.monotonic() + frist_s - 2
+        with connect("wss://ws.eulerstream.com?" + query, open_timeout=max(0.1, min(8, until - time.monotonic())),
                      close_timeout=2, max_size=1000000, proxy=None, logger=logger) as ws:
             opened = True
-            until = time.monotonic() + 60
             while time.monotonic() < until:
                 guard()
                 try:
-                    raw = ws.recv(timeout=1)
+                    raw = ws.recv(timeout=max(0.05, min(1, until - time.monotonic())))
                 except TimeoutError:
                     continue
                 guard()
@@ -649,6 +659,75 @@ def probe(room, handle, api_key, *, control_dir, approved, reserve_once, watchli
             raise EulerAbgelehnt(f"source_stop_{code}") from None
         raise EulerUngeprueft("source_stop_unknown") from None
     return ergebnis()
+
+
+def euler_sperren(control_dir, grund):
+    """Eigene Euler-Sperre im Euler-Kontrollordner anlegen, nie ueberschreiben (Stoppregel)."""
+    from pathlib import Path
+    try:
+        with open(Path(control_dir) / "GESPERRT.txt", "x", encoding="utf-8") as f:
+            f.write(f"Euler {datetime.now(timezone.utc).isoformat(timespec='seconds')}: {grund}\n"
+                    "Kein weiterer Euler-Versuch, bis ein Mensch entscheidet.\n")
+    except FileExistsError:
+        pass
+
+
+def euler_einmal(room, handle, api_key, *, control_dir, approved, watchlist, kontingent=None, frist_s=60):
+    """Produktiver Einzellauf NUR ueber Euler (Entscheidung Nesip 23.12.2026 06:45, ENTSCHEIDUNGEN_NESIP.md):
+
+    * control_dir ist der EIGENE Euler-Kontrollordner (z. B. %LOCALAPPDATA%\\zoe_euler) mit eigener
+      GESPERRT.txt und Versuchsbuch. Die GESPERRT.txt des alten Lesers (Raster) wird hier nie gelesen,
+      geaendert oder geloescht; sie gilt unveraendert fuer den alten Leser.
+    * Eine Instanz: exklusive Instanzsperre <control_dir>/instanz.lock; liegt sie, kein Versuch.
+    * Kontingent: kontingent() muss True liefern (sonst kein Versuch); Fehler gilt als False.
+    * Ein Versuch je Raum dauerhaft (VersuchsBuch <control_dir>/versuche.json, muss angelegt sein).
+    * Jedes Ergebnis ausser "verbunden" (mit Raumbeleg) oder eigener lokaler Sperre: sofortiger Halt
+      (eigene Euler-GESPERRT.txt + Halt im Versuchsbuch). Kein zweiter Versuch, kein anderer Leser.
+    Rueckgabe: nur Zustand und Summen, nie Schluessel, URL, Rohdaten oder Personen."""
+    import os
+    from pathlib import Path
+    ordner = Path(control_dir)
+    if not ordner.is_absolute() or not ordner.is_dir():
+        raise LokaleStartsperre("kontrollordner")
+    instanz = ordner / "instanz.lock"
+    try:
+        fd = os.open(instanz, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+    except OSError:
+        raise EulerNichtVersucht("andere_instanz") from None
+    os.close(fd)
+    try:
+        if kontingent is not None:
+            try:
+                frei = kontingent() is True
+            except Exception:
+                frei = False
+            if not frei:
+                return {"zustand": "euler_ungeprueft", "grund": "kontingent"}
+        buch = VersuchsBuch(ordner / "versuche.json")
+        try:
+            erg = probe(room, handle, api_key, control_dir=str(ordner), approved=approved,
+                        reserve_once=buch.reserve_once, watchlist=watchlist, frist_s=frist_s)
+        except BaseException as exc:  # auch Abbruch per Strg+C endet mit Zustand und Halt
+            erg = exc
+        z = zustand(erg)
+        if z != "verbunden" and not isinstance(erg, LokaleStartsperre):
+            euler_sperren(ordner, z)
+        try:
+            buch.nach_ergebnis(erg)
+        except RuntimeError:
+            euler_sperren(ordner, "halt_nicht_gespeichert")
+        if isinstance(erg, (KeyboardInterrupt, SystemExit)):
+            raise erg  # Abbruch nach gesetztem Halt weitergeben
+        if isinstance(erg, dict):
+            return {k: erg[k] for k in ("zustand", "raumbeleg", "ereignisse", "observed", "diagnostics", "ende")
+                    if k in erg}
+        text = str(erg)
+        return {"zustand": z, "grund": text if re.fullmatch(r"[a-z0-9_]{1,40}", text) else type(erg).__name__}
+    finally:
+        try:
+            os.unlink(instanz)
+        except OSError:
+            pass
 
 
 if __name__ == "__main__":
