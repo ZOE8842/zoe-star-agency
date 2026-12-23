@@ -302,3 +302,15 @@ test('P2-3 Profil: Zuschauer, Gesamt, Diamanten, Dauer immer sichtbar; fehlend "
 test('Cache-Kennung 72-karten in ZoeOverlay', () => {
   assert.match(read('components/zoe-ui/ZoeOverlay.tsx'), /src="\/zoe-ui\/zoe\.js\?v=72-karten"/)
 })
+
+test('Folgecommit b0c0a43 (Codex P2): geschaetzte Gesamtzuschauer tragen die Messzeit des Team-Stands', () => {
+  const own = {market: 'DE', handle: 'a', listed: true, diamonds: 5, roomId: ROOM, teamMeasuredAt: at,
+    teamMetrics: {start: null, eyes: 3, views: null, totalEst: 1200}}
+  const m = M.ownMetrics(own, true, undefined, now)
+  assert.equal(m.views, null)
+  assert.equal(m.viewsEst, 1200)
+  assert.deepEqual(m.stand.views, {at, src: 'team'})
+  // ohne Schaetzung und ohne Messwert: kein Stand
+  const n = M.ownMetrics({...own, teamMetrics: {start: null, eyes: 3, views: null}}, true, undefined, now)
+  assert.equal(n.stand.views, undefined)
+})

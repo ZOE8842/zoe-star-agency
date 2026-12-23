@@ -815,6 +815,9 @@ export function ownMetrics(
   const viewsStand = pickSrc(team?.views, room?.viewersTotal);
   if (eyesStand) stand.eyes = eyesStand;
   if (viewsStand) stand.views = viewsStand;
+  // Folgecommit b0c0a43 (Codex P2): ohne Messwert zeigt das Profil die Backstage-Schaetzung; sie stammt aus
+  // demselben Team-Stand und traegt dessen Messzeit
+  else if (views === null && team?.totalEst != null) stand.views = { at: teamAt(o.teamMeasuredAt), src: "team" };
   return {
     diamonds,
     eyes,
