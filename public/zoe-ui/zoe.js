@@ -791,7 +791,8 @@ function mount(el,api,opts={}){
    el.hidden=false;
    el.innerHTML='<div class="sub"><strong>@'+esc(original.handle)+'</strong> · '+esc(text)+(cancel?' '+btn('cancel-take','Abbrechen','filter'):'')+'</div>';
  };
- const waiting='Prüfung angefordert. Noch nicht reserviert. App offen lassen. Eine andere Entscheidung beendet das Warten.';
+ /* 00 (Oberchat 23.12.): ehrlich, solange die Fristen nicht angepasst sind (Fenster heute 0 s) */
+ const waiting='Prüfung angefordert. Noch nicht reserviert. Das kann mehr als 10 Minuten dauern und gelingt mit den aktuellen Prüffristen oft nicht. App offen lassen. Eine andere Entscheidung beendet das Warten.';
  showWait(waiting);
  toast('Wird geprüft … Noch nicht reserviert.');
  const expired=()=>Date.now()-t0>=AUTO_MAX_MS_U715;
