@@ -622,8 +622,11 @@ def probe(room, handle, api_key, *, control_dir, approved, reserve_once, watchli
             opened = True
             while time.monotonic() < until:
                 guard()
+                rest = until - time.monotonic()  # Codex-P2: Restzeit NACH guard(), kein Mindestwert ueber die Frist
+                if rest <= 0:
+                    break
                 try:
-                    raw = ws.recv(timeout=max(0.05, min(1, until - time.monotonic())))
+                    raw = ws.recv(timeout=min(1, rest))
                 except TimeoutError:
                     continue
                 guard()
@@ -661,6 +664,10 @@ def probe(room, handle, api_key, *, control_dir, approved, reserve_once, watchli
     return ergebnis()
 
 
+FESTE_GRUENDE = frozenset({"locked_or_unauthorized", "stopped", "empty_watchlist", "no_attempt", "andere_instanz",
+                           "kontrollordner", "source_stop_unknown", "invalid_session", "invalid_frist"})
+
+
 def euler_sperren(control_dir, grund):
     """Eigene Euler-Sperre im Euler-Kontrollordner anlegen, nie ueberschreiben (Stoppregel)."""
     from pathlib import Path
@@ -696,19 +703,25 @@ def euler_einmal(room, handle, api_key, *, control_dir, approved, watchlist, kon
         raise EulerNichtVersucht("andere_instanz") from None
     os.close(fd)
     try:
+        # vorhandene eigene Euler-Sperre zuerst: lokale Startsperre, kein Kontingentabruf, kein neuer Halt
+        if any(f.name.casefold() == "gesperrt.txt" for f in ordner.iterdir()):
+            return {"zustand": "lokale_startsperre", "grund": "locked_or_unauthorized"}
+        frei = True
         if kontingent is not None:
             try:
                 frei = kontingent() is True
             except Exception:
                 frei = False
-            if not frei:
-                return {"zustand": "euler_ungeprueft", "grund": "kontingent"}
         buch = VersuchsBuch(ordner / "versuche.json")
-        try:
-            erg = probe(room, handle, api_key, control_dir=str(ordner), approved=approved,
-                        reserve_once=buch.reserve_once, watchlist=watchlist, frist_s=frist_s)
-        except BaseException as exc:  # auch Abbruch per Strg+C endet mit Zustand und Halt
-            erg = exc
+        if not frei:
+            # Codex-P2: auch ein Kontingentfehler laeuft durch die gemeinsame Haltbehandlung
+            erg = {"zustand": "euler_ungeprueft", "grund": "kontingent"}
+        else:
+            try:
+                erg = probe(room, handle, api_key, control_dir=str(ordner), approved=approved,
+                            reserve_once=buch.reserve_once, watchlist=watchlist, frist_s=frist_s)
+            except BaseException as exc:  # auch Abbruch per Strg+C endet mit Zustand und Halt
+                erg = exc
         z = zustand(erg)
         if z != "verbunden" and not isinstance(erg, LokaleStartsperre):
             euler_sperren(ordner, z)
@@ -719,10 +732,12 @@ def euler_einmal(room, handle, api_key, *, control_dir, approved, watchlist, kon
         if isinstance(erg, (KeyboardInterrupt, SystemExit)):
             raise erg  # Abbruch nach gesetztem Halt weitergeben
         if isinstance(erg, dict):
-            return {k: erg[k] for k in ("zustand", "raumbeleg", "ereignisse", "observed", "diagnostics", "ende")
+            return {k: erg[k] for k in ("zustand", "grund", "raumbeleg", "ereignisse", "observed", "diagnostics", "ende")
                     if k in erg}
+        # Codex-P2: nur feste, eigene Fehlercodes zurueckgeben, nie beliebigen Ausnahmetext (koennte Geheimnis sein)
         text = str(erg)
-        return {"zustand": z, "grund": text if re.fullmatch(r"[a-z0-9_]{1,40}", text) else type(erg).__name__}
+        return {"zustand": z, "grund": text if text in FESTE_GRUENDE or re.fullmatch(r"source_stop_[0-9]{1,5}", text)
+                else type(erg).__name__}
     finally:
         try:
             os.unlink(instanz)

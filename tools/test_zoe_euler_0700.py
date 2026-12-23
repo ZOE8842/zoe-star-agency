@@ -134,11 +134,40 @@ class TestEinzellaeufer(unittest.TestCase):
         with self.assertRaises(e.EulerNichtVersucht):
             self.lauf()
         (self.euler / "instanz.lock").unlink()
-        for k in (lambda: False, lambda: (_ for _ in ()).throw(RuntimeError("x")), lambda: 1):
+        out = self.lauf(kontingent=lambda: False)
+        self.assertEqual((out["zustand"], out["grund"]), ("euler_ungeprueft", "kontingent"))
+        # Codex-P2: Kontingentfehler haelt ebenfalls an (eigene Sperre + Buch-Halt)
+        self.assertTrue((self.euler / "GESPERRT.txt").exists())
+        self.assertTrue((self.euler / "versuche.json.halt").exists())
+        for k in (lambda: (_ for _ in ()).throw(RuntimeError("x")), lambda: 1):
             out = self.lauf(kontingent=k)
-            self.assertEqual((out["zustand"], out["grund"]), ("euler_ungeprueft", "kontingent"))
+            self.assertEqual(out["zustand"], "lokale_startsperre")   # vorhandene Euler-Sperre greift zuerst
         connect.assert_not_called()
         self.assertFalse((self.euler / "instanz.lock").exists())
+
+    def test_kein_geheimnis_in_grund(self, clock, connect):
+        geheim = "abcdef_geheimer_schluessel_123"
+        def wl():
+            raise RuntimeError(geheim)
+        out = e.euler_einmal(context(), "test", "testschluessel", control_dir=str(self.euler),
+                             approved=lambda *_: True, watchlist=wl)
+        self.assertNotIn(geheim, json.dumps(out))
+        self.assertEqual(out["grund"], "RuntimeError")
+
+    def test_frist_ohne_mindest_recv(self, clock, connect):
+        # Codex-P2: ist die Frist nach guard() aufgebraucht, kein weiteres recv
+        t = [0.0]
+        def mono():
+            t[0] += 30
+            return t[0]
+        ws = MagicMock()
+        ws.recv.side_effect = TimeoutError()
+        connect.return_value.__enter__.return_value = ws
+        with patch("zoe_euler.time.monotonic", side_effect=mono):
+            self.lauf()
+        for call in ws.recv.call_args_list:
+            self.assertGreater(call.kwargs["timeout"], 0)
+            self.assertLessEqual(call.kwargs["timeout"], 1)
 
     def test_kontrollordner_pflicht(self, clock, connect):
         for bad in ("relativ", str(Path(self.tmp.name) / "fehlt")):
