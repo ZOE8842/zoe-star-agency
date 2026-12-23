@@ -85,6 +85,24 @@ def _eindeutig(paare):
     return obj
 
 
+def _abbruch_einordnen(exc):
+    """Codex 614b168: Abbruchausnahme einordnen (Klasse, Code), ohne Meldung oder Kette zu uebernehmen.
+    SystemExit-Code nur, wenn int oder None."""
+    if isinstance(exc, SystemExit):
+        code = exc.code
+        return SystemExit, (code if code is None or type(code) is int else None)
+    if isinstance(exc, KeyboardInterrupt):
+        return KeyboardInterrupt, None
+    return BaseException, None
+
+
+def _abbruch_werfen(abbruch, code):
+    # nur ausserhalb von except-Bloecken aufrufen: neue Ausnahme gleicher Art, ohne Meldung, ohne Kette
+    if abbruch is SystemExit:
+        raise SystemExit(code)
+    raise abbruch()
+
+
 def _jetzt():
     return datetime.now(timezone.utc)
 
@@ -182,17 +200,34 @@ class EulerRest:
             raise KatalogGesperrt("kontingent_unschreibbar")  # ohne Buchung keine Anfrage
         return n + 1
 
-    def _halt_schreiben(self, route, status):
-        # Nur Route, Status, Zeit. Kein Inhalt, kein Schluessel. Zuerst der Merker im Prozess (fail-closed).
+    def _halt_vormerken(self, route, status):
+        # Ohne Dateizugriff (darf auch im except laufen): Merker im Prozess und Sperre behalten
         global _HALT_IM_PROZESS
-        # Codex 8bfaf12 P2-1: zuerst Sperre behalten und Merker setzen, dann schreiben. Bricht das Schreiben
-        # ab (auch KeyboardInterrupt/SystemExit), bleibt katalog.lock liegen und stoppt alle Prozesse.
         self._sperre_behalten = True
         _HALT_IM_PROZESS = f"{route}:{status}"
+
+    def _halt_schreiben(self, route, status):
+        # Nur Route, Status, Zeit. Kein Inhalt, kein Schluessel. Zuerst der Merker im Prozess (fail-closed).
+        # Codex 8bfaf12 P2-1: zuerst Sperre behalten und Merker setzen, dann schreiben. Bricht das Schreiben
+        # ab (auch KeyboardInterrupt/SystemExit), bleibt katalog.lock liegen und stoppt alle Prozesse.
+        # Codex 614b168: wird nur noch ausserhalb von except-Bloecken aufgerufen (keine Verkettung).
+        self._halt_vormerken(route, status)
+        geschrieben = False
+        abbruch, abbruch_code = None, None
         try:
             self._halt_datei(route, status)
+            geschrieben = True
         except Exception:
-            return  # Datei fehlt -> Sperrdatei bleibt liegen (fail-closed)
+            pass  # Datei fehlt -> Sperrdatei bleibt liegen (fail-closed)
+        except BaseException as exc:
+            # Codex 614b168 Punkt 3/4: Abbruch beim Schreiben nur einordnen, ausserhalb neu und ohne Meldung werfen
+            abbruch, abbruch_code = _abbruch_einordnen(exc)
+            exc.__traceback__ = None
+            del exc
+        if abbruch is not None:
+            _abbruch_werfen(abbruch, abbruch_code)  # Sperre bleibt liegen (fail-closed)
+        if not geschrieben:
+            return
         self._sperre_behalten = False  # Halt ist als Datei belegt, die Sperrdatei darf frei werden
 
     def _halt_datei(self, route, status):
@@ -288,6 +323,9 @@ class EulerRest:
         wecker.daemon = True
         fehler_name = None
         sperr_grund = None
+        halt_noetig = False
+        abbruch = None  # Klasse der Abbruchausnahme (KeyboardInterrupt, SystemExit, ...) oder None
+        abbruch_code = None
         r = None
         try:
             conn = self._verbindung(HOST, timeout=TIMEOUT_S)  # Codex P2: auch Konstruktorfehler filtern
@@ -339,20 +377,18 @@ class EulerRest:
             if abgelaufen.is_set() or time.monotonic() > ende:
                 raise TimeoutError  # Codex P2: EOF erst nach Fristablauf zaehlt nicht
         except BaseException as exc:  # Pruefer A R4: auch KeyboardInterrupt/SystemExit nach dem Senden halten
+            # Codex 614b168 (Rest P2-4): hier NUR einordnen und den Halt ohne Dateizugriff vormerken.
+            # Halt schreiben, Log und Werfen erst ausserhalb des except, damit keine neue Ausnahme die
+            # Netzausnahme (Meldung koennte den Schluessel tragen) als __context__ mitnimmt.
             if not gesendet and isinstance(exc, KatalogGesperrt):
-                # HALT-1747: vor dem Versand gesperrt -> kein netzfehler, kein neuer Halt, Meldung gesperrt_<grund>
-                self._log(route, "halt_vor_versand", None, verbrauch)
-                sperr_grund = str(exc)
+                sperr_grund = str(exc)  # HALT-1747: vor dem Versand gesperrt
             else:
                 if gesendet:
-                    # Review 4ce45f9 Punkt 1: Anfrage abgeschickt, Ausgang unklar (z. B. 401/403/429 und danach
-                    # Header-Timeout, Verbindungsabbruch, zu grosse Header) -> wie ein Sperrstatus dauerhaft halten
-                    self._halt_schreiben(route, "unklar")
-                self._log(route, "netzfehler", None, verbrauch)
-                if not isinstance(exc, Exception):
-                    # Abbruch des Prozesses nicht verschlucken (Halt ist schon gesetzt); Pruefer A R5: ohne Frames
-                    raise exc.with_traceback(None)
+                    self._halt_vormerken(route, "unklar")  # fail-closed schon vor dem Verlassen des except
+                    halt_noetig = True
                 fehler_name = type(exc).__name__
+                if not isinstance(exc, Exception):
+                    abbruch, abbruch_code = _abbruch_einordnen(exc)
             exc.__traceback__ = None  # Pruefer A R4: keine Frames mit dem Schluessel aufbewahren
             del exc
         finally:
@@ -374,8 +410,16 @@ class EulerRest:
                     pass
             del kopf  # Schluessel nicht laenger als noetig im Frame halten
         if sperr_grund is not None:
+            self._log(route, "halt_vor_versand", None, verbrauch)
             raise KatalogGesperrt(sperr_grund)  # ausserhalb des except: keine Verkettung
         if fehler_name is not None:
+            if halt_noetig:
+                # Review 4ce45f9 Punkt 1: Anfrage abgeschickt, Ausgang unklar -> dauerhaft halten. Merker und
+                # Sperre sind schon vorgemerkt; ein Abbruch hier bleibt fail-closed und hat keinen __context__.
+                self._halt_schreiben(route, "unklar")
+            self._log(route, "netzfehler", None, verbrauch)
+            if abbruch is not None:
+                _abbruch_werfen(abbruch, abbruch_code)  # neu, ohne Originalmeldung, ohne Kette
             # Pruefer A R4: ausserhalb des except-Blocks erzeugt -> kein __context__ mit Original-Ausnahme
             raise RuntimeError(f"netz_{fehler_name}")
         try:
@@ -426,16 +470,20 @@ class EulerRest:
             s = socket.socket(fam, typ, proto)
             gehaltene.append(s)  # sofort, damit der Zeitgeber auch einen haengenden connect abbricht
             s.settimeout(min(TIMEOUT_S, rest()))
+            verbunden = False
             try:
                 self._oeffnen(s, adresse)
+                verbunden = True
+            except OSError:
+                pass
+            if verbunden:
                 roh = s
                 break
-            except OSError:
-                try:
-                    s.close()
-                except Exception:
-                    pass
-                rest()  # Frist abgelaufen -> TimeoutError statt naechster Adresse
+            try:
+                s.close()
+            except Exception:
+                pass
+            rest()  # ausserhalb des except (Codex 614b168): Frist abgelaufen -> TimeoutError ohne Kette
         if roh is None:
             raise OSError("keine_adresse")
         roh.settimeout(min(TIMEOUT_S, rest()))

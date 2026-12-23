@@ -1007,6 +1007,65 @@ class Json1803(Basis):
         self.assertEqual(str(ctx.exception), "mehrdeutiges_json")
 
 
+class Codex614b168(Basis):
+    """Rest von P2-4 (Codex zu 614b168): Abbruch waehrend des Halt-Schreibens darf die Netzausnahme
+    (mit Testschluessel in der Meldung) nicht als __context__ mitnehmen."""
+
+    def _bericht(self, exc):
+        import traceback
+        return "".join(traceback.format_exception(exc))
+
+    def _fall(self, wo, abbruch):
+        v, st = attrappe()
+        if wo == "request":
+            alt = v.request
+
+            def request(selbst, *a, **kw):
+                alt(selbst, *a, **kw)
+                raise OSError("netz " + KEY)
+            v.request = request
+        else:
+            v.getresponse = lambda selbst: (_ for _ in ()).throw(OSError("netz " + KEY))
+        c = E.EulerRest(lambda: KEY, self.ordner, lauf_id="l1", sitzung_id="s1", verbindung=v, uhr=UHR)
+        with mock.patch.object(E.EulerRest, "_halt_datei", side_effect=abbruch):
+            with self.assertRaises(type(abbruch)) as ctx:
+                c._get("/webcast/agencies/catalog/search", {"query": "ZOE STAR", "page": 1})
+        return ctx.exception, st
+
+    def test_abbruch_beim_halt_schreiben_ohne_schluessel(self):
+        for wo in ("request", "getresponse"):
+            for abbruch in (KeyboardInterrupt(), SystemExit(3)):
+                with self.subTest(wo=wo, abbruch=type(abbruch).__name__):
+                    for f in self.ordner.iterdir():
+                        f.unlink()
+                    E._HALT_IM_PROZESS = None
+                    exc, st = self._fall(wo, abbruch)
+                    self.assertNotIn(KEY, self._bericht(exc))
+                    self.assertIsNone(exc.__context__)
+                    self.assertIsNone(exc.__cause__)
+                    self.assertTrue((self.ordner / E.SPERR_LOCK).exists())  # fail-closed
+                    self.assertIsNotNone(E._HALT_IM_PROZESS)
+                    self.assertEqual(st["anfragen"], 1)  # keine zweite Anfrage
+                    if isinstance(abbruch, SystemExit):
+                        self.assertEqual(exc.code, 3)
+
+    def test_systemexit_ohne_int_code_wird_none(self):
+        exc, st = self._fall("getresponse", SystemExit("code " + KEY))
+        self.assertIsNone(exc.code)
+        self.assertNotIn(KEY, self._bericht(exc))
+
+    def test_abbruch_waehrend_netz_ohne_halt_fehler(self):
+        # KeyboardInterrupt direkt aus getresponse (nach dem Senden): weitergereicht ohne Kette, Halt gesetzt
+        v, st = attrappe()
+        v.getresponse = lambda selbst: (_ for _ in ()).throw(KeyboardInterrupt("x " + KEY))
+        c = E.EulerRest(lambda: KEY, self.ordner, lauf_id="l1", sitzung_id="s1", verbindung=v, uhr=UHR)
+        with self.assertRaises(KeyboardInterrupt) as ctx:
+            c._get("/webcast/agencies/catalog/search", {"query": "ZOE STAR", "page": 1})
+        self.assertNotIn(KEY, self._bericht(ctx.exception))
+        self.assertIsNone(ctx.exception.__context__)
+        self.assertTrue((self.ordner / E.HALT_DATEI).exists())
+
+
 class DedupKontingent(Basis):
     def test_dedup_im_lauf(self):
         c, st = self.client(body={"code": 200, "agencies": [], "has_more": False})
