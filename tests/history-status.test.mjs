@@ -48,3 +48,18 @@ test('HISTORIE-1015: mit handle (Supporter-Ansicht) bleibt die Nennung @handle e
   assert.match(html,/2 Geschenke markierter Supporter im Raum nicht zugeordnet \(an Gäste\)\. Nicht @abc\.de zugerechnet\./)
   assert.doesNotMatch(html,/diesem Creator/)
 })
+
+test('Besuche und Raumgeschenke stehen auch ohne Host-Beleg in der geschlossenen Historie',()=>{
+  for(const own of [true,false]){
+    const summary=(state,support)=>panel({...detail,own,support},state,'blocked').split('<summary>')[1].split('</summary>')[0]
+    const s={giftTotal:0,inRoomTotal:2,visitTotal:1,gifts:[],visits:[],inRoom:[]}
+    for(const state of ['ok','inactive']){
+      const text=summary(state,s)
+      assert.match(text,/1 Eintritt · 2 Geschenkereignisse im Raum \(Empfänger offen\)/)
+      assert.doesNotMatch(text,/0 Geschenkereignisse/)
+      if(state==='inactive')assert.match(text,/Erfassung gesperrt/)
+    }
+    assert.doesNotMatch(summary('missing',s),/Eintritt|Geschenk/)
+    assert.match(summary('ok',{...s,giftTotal:3,visitTotal:2}),/3 Geschenkereignisse an den Creator · 2 Eintritte · 2 Geschenkereignisse im Raum/)
+  }
+})

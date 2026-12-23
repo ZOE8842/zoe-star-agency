@@ -20,9 +20,14 @@ function creatorDetailPanel(detail,sourceState,roomWs) {
   });
   // H2: Belegte Geschenke bleiben sichtbar, bei Ausfall ist eine Null nicht belastbar.
   const total = detail.support?.giftTotal;
-  const summary = sourceState==='missing' ? 'Daten fehlen'
-    : sourceState==='inactive' && !total ? 'Erfassung '+esc(supWhy(roomWs).k)
-    : fmt(total)+' Geschenkereignisse'+(sourceState==='inactive'?' (unvollständig)':'');
+  const visits=detail.support?.visitTotal, room=detail.support?.inRoomTotal;
+  const counts=[
+    total?fmt(total)+(total===1?' Geschenkereignis':' Geschenkereignisse')+(sourceState==='inactive'?' (unvollständig)':'')+' an den Creator':'',
+    visits?fmt(visits)+(visits===1?' Eintritt':' Eintritte'):'',
+    room?fmt(room)+(room===1?' Geschenkereignis':' Geschenkereignisse')+' im Raum (Empfänger offen)':'',
+    sourceState==='inactive'?'Erfassung '+esc(supWhy(roomWs).k):''
+  ].filter(Boolean);
+  const summary=sourceState==='missing'?'Daten fehlen':counts.join(' · ')||'0 Geschenkereignisse';
   const tips = (!detail.connected?'Raumdaten nicht verbunden.':detail.ambiguous?'Widersprüchliche Einträge ausgeblendet.':rows.length?'':'Kein bestätigter Raum im geladenen Zeitraum.');
   return '<section class="creator-detail" aria-label="Creator-Entwicklung">'+official+
     (detail.support?'<details><summary>Supporter-Historie · 30 Tage · '+summary+'</summary>'+supportBlock({supporter:detail.support},sourceState,roomWs)+'</details>':'')+
