@@ -1,0 +1,60 @@
+// B1 · Zusatzpruefungen des Integrators (00). Aufruf: node --test tests/bestaetigen-b1-00.test.mjs
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import {readFileSync} from 'node:fs'
+import {stripTypeScriptTypes} from 'node:module'
+
+const read = (p) => readFileSync(new URL('../' + p, import.meta.url), 'utf8').replace(/\r\n/g, '\n')
+const M = await import('data:text/javascript;base64,' + Buffer.from(stripTypeScriptTypes(read('lib/zoe-ui/model.ts'))).toString('base64'))
+
+function input(market, now, checkAt, free = true) {
+  const base = Date.parse('2026-12-23T08:50:00Z')
+  const rooms = [0, 1, 2].map((i) => ({market, id: 'sec' + i, room: String(711 + i), handle: 'creator_' + i, status: 'live',
+    at: now - 1000, start: base - i, startKnown: true, inMaster: true, isTeam: false, diamonds: 10 - i,
+    viewersNow: null, viewersTotal: null, likes: null}))
+  return {now, rooms, checks: rooms.map(({id, room}) => ({id, room, market, eligible: true, at: checkAt})),
+    freeIds: {DE: new Set(), FR: new Set(), [market]: new Set(free ? rooms.map((r) => r.id) : [])}, decisions: [], watch: new Map(),
+    own: [], ownStale: {DE: true, FR: true}, roomTTL: 6 * 60000, checkTTL: 5 * 60000}
+}
+
+for (const market of ['DE', 'FR']) {
+  test(market + ': gedrueckter und neu geladener Eintrag haben videoKey/session/version im selben Format', () => {
+    const now = Date.parse('2026-12-23T09:00:00Z')
+    const a = M.buildCandidates(input(market, now, now - 60000)).find((p) => p.id === 'sec1')
+    const b = M.buildCandidates(input(market, now + 30000, now - 60000)).find((p) => p.id === 'sec1')
+    assert.equal(typeof a.videoKey, 'string')
+    assert.deepEqual([a.videoKey, a.session, a.version, a.handle], [b.videoKey, b.session, b.version, b.handle])
+  })
+
+  test(market + ': Suche nach Handle findet genau das Profil seitenunabhaengig; abgelaufene Pruefung = nicht gelistet (warten)', () => {
+    const now = Date.parse('2026-12-23T09:00:00Z')
+    const all = M.buildCandidates(input(market, now, now - 60000))
+    const q = (cands) => M.queryProfiles(cands, {market, view: 'live', search: 'creator_2', only: false, order: 'name', offset: 0, limit: 48})
+    assert.deepEqual(q(all).items.map((p) => p.id), ['sec2'])
+    // Pruefung aelter als Anzeigefrist: Profil faellt aus der LIVE-Liste (ui.js wartet dann, bricht nicht ab)
+    // (select() liefert dann keinen frei-Treffer mehr; hier nachgebildet)
+    const expired = M.buildCandidates(input(market, now, now - 6 * 60000, false))
+    assert.equal(q(expired).items.length, 0)
+  })
+}
+
+test('ui.js: nicht gefunden = warten; gefunden aber anderer Stand = Abbruch; Markt- oder Ansichtswechsel stoppt', () => {
+  const ui = read('vendor/zoe-ui/src/ui.js')
+  assert.match(ui, /if\(!p\)\{showWait\('Warte auf aktuelle LIVE- und Agenturprüfung\. Noch nicht reserviert\.'\);return later\(\)\}/)
+  assert.match(ui, /p\.version!==version\|\|p\.videoKey!==original\.videoKey\|\|p\.session!==original\.session/)
+  assert.match(ui, /if\(autoTake\)\{stopAuto\(\);toast\('Markt gewechselt\. Automatische Bestätigung beendet\.'\)\}/)
+  assert.match(ui, /search:original\.handle,order:'name',only:false,support:'all',offset:0,limit:48/)
+  // Quelle und Bundle gleich (nur Zeilenenden)
+  const bundle = read('public/zoe-ui/zoe.js')
+  assert.ok(bundle.includes("const waiting='Prüfung angefordert. Noch nicht reserviert. App offen lassen. Eine andere Entscheidung beendet das Warten.';"))
+  assert.match(read('components/zoe-ui/ZoeOverlay.tsx'), /zoe\.js\?v=44-b1/)
+})
+
+test('zoeDecide: frisches verspaetetes Ergebnis wird erst geprueft, bevor die Anforderung erneuert wird', () => {
+  const a = read('app/portal/admin/zoe/actions.ts')
+  const i = a.indexOf('let ready = false;')
+  assert.ok(i > 0)
+  const block = a.slice(i, a.indexOf('const { data: res, error } = await supabase.rpc("live_decide"', i))
+  assert.ok(block.indexOf('validateTake(') < block.indexOf('live_request_check'))
+  assert.match(block, /roomTTL: TAKE_ROOM_TTL_MS, checkTTL: TAKE_CHECK_TTL_MS/)   // 3-Minuten-Grenzen bleiben
+})
