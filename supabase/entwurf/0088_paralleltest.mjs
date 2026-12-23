@@ -180,6 +180,9 @@ try {
     await asAuth(c1, `select public.live_take_click('sec_anna','DE','7001',$1,0) r`, [ms])
     await asAuth(c1, `select public.live_take_click('sec_bert','DE','7101',$1,0) r`, [ms])
     await admin.query(`update public.live_take_orders set clicked_at = clicked_at - interval '20 minutes', expires_at = expires_at - interval '20 minutes'`)
+    // Protokolleintrag mitverschieben, sonst wirkt die eigene Anforderung fremd (v6.2/v6.3-Schutzregeln)
+    await admin.query(`update public.live_check_attempts a set attempted_at = attempted_at - interval '20 minutes' from public.live_rooms r
+      where a.room_id = r.room_id and a.creator_id = r.creator_id and a.attempted_at = r.check_requested_at`)
     await admin.query(`update public.live_rooms set check_requested_at = check_requested_at - interval '20 minutes'`)
     // v6: jeder RPC-Aufruf ist eine eigene Transaktion (wie PostgREST); die Marktsperre gilt bis zum Ende des Aufrufs.
     // Beide Klicks gleichzeitig ohne offene Transaktion: der zweite wartet hoechstens kurz, kein Deadlock.

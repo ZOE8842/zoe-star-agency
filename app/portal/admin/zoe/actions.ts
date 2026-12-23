@@ -228,10 +228,14 @@ export async function zoeDecide(raw: unknown): Promise<DecideOutcome> {
           ? "Ausgewählt. Prüfbudget gerade ausgeschöpft, Prüfung wird nachgeholt. Noch nicht reserviert."
           : "Ausgewählt. Prüfung läuft. Noch nicht reserviert." };
     }
-    // 0088 v6: gerade geprueft -> Wartezeit bis zur naechsten Anforderung nennen
+    // 0088 v6/v6.3: Wartezeit bis zur naechsten moeglichen Anforderung nennen
+    const minuten = typeof c.retry_in_s === "number" && Number.isFinite(c.retry_in_s) ? Math.max(1, Math.ceil(c.retry_in_s / 60)) : null;
+    const spaeter = minuten ? " In etwa " + minuten + " Min. erneut versuchen." : "";
     if (c.reason === "gerade_geprueft") {
-      const s = typeof c.retry_in_s === "number" && Number.isFinite(c.retry_in_s) ? Math.max(1, Math.ceil(c.retry_in_s / 60)) : null;
-      return { ok: false, message: "Gerade geprüft, Ergebnis reicht nicht für eine Reservierung. Nichts angefordert." + (s ? " In etwa " + s + " Min. erneut versuchen." : "") };
+      return { ok: false, message: "Kürzlich geprüft, Ergebnis reicht nicht für eine Reservierung. Nichts angefordert." + spaeter };
+    }
+    if (c.reason === "pruefung_nicht_moeglich") {
+      return { ok: false, message: "Für dieses LIVE steht noch eine ältere Prüfanforderung ohne Antwort. Eine neue Prüfung ist gerade nicht möglich, nichts angefordert." + spaeter };
     }
     return { ok: false, message: TAKE_CLICK_MESSAGES[String(c.reason)] ?? "Nichts angefordert. Bitte Status prüfen." };
   }
@@ -309,6 +313,7 @@ const TAKE_CLICK_MESSAGES: Record<string, string> = {
   anforderung_zukunft: "Prüfanforderung mit ungültiger Zeit. Nichts angefordert, bitte später erneut versuchen.",
   pruefung_gesperrt: "Für dieses LIVE wurde schon einmal ohne Antwort nachgefragt. Keine weitere Prüfung möglich, nichts angefordert.",
   anforderung_geaendert: "Prüfanforderung hat sich gerade geändert. Nichts angefordert, bitte erneut versuchen.",
+  befund_zukunft: "Prüfergebnis mit ungültiger Zeit. Nichts angefordert, bitte später erneut versuchen.",
 };
 
 // ENTWURF 0088 · Meldungen zu live_take_finish (Auftrag geschlossen)
@@ -335,6 +340,8 @@ const TAKE_END_MESSAGES: Record<string, string> = {
   anforderung_geaendert: "Prüfanforderung hat sich geändert. Nicht reserviert, bitte erneut bestätigen.",
   bad_request: "Ungültige Anfrage. Nicht reserviert.",
   anforderung_zukunft: "Prüfanforderung mit ungültiger Zeit. Nicht reserviert, bitte später erneut bestätigen.",
+  befund_zukunft: "Prüfergebnis mit ungültiger Zeit. Nicht reserviert, bitte später erneut bestätigen.",
+  pruefung_nicht_moeglich: "Für dieses LIVE steht noch eine ältere Prüfanforderung ohne Antwort. Nicht reserviert, bitte später erneut bestätigen.",
 };
 
 // 0088 v6: Gruende, mit denen der Server den Auftrag offen laesst (weiter warten)
