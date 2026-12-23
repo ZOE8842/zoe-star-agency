@@ -150,7 +150,7 @@ test('zoeQueryData: Feldwerte gebuendelt nach der Seitenteilung, Fehler = Teilfe
   const s = read('lib/zoe-ui/server.ts')
   const body = s.slice(s.indexOf('export async function zoeQueryData('))
   assert.match(body, /Promise\.allSettled\(\[\s*pageRooms\(sb, req\.market, page\.items, now\),[\s\S]*?loadFieldMetrics\(sb, req\.market, page\.items, now\)/)
-  assert.match(body, /if \(fieldsResult\.status === "fulfilled"\) applyFieldMetrics\(page\.items, fieldsResult\.value, now\);\s*else extrasMissing\.push\("Messwerte je Feld"\);/)
+  assert.match(body, /if \(fieldsResult\.status === "fulfilled"\) applyFieldMetrics\(page\.items, fieldsResult\.value, now, fieldWindowStart\(page\.items, now\) \?\? now\);\s*else \{ dropTeamAlt\(page\.items\); extrasMissing\.push\("Messwerte je Feld"\); \}/)
   assert.ok(body.indexOf('const page = queryProfiles(all, req);') < body.indexOf('loadFieldMetrics('))
 })
 
@@ -185,4 +185,66 @@ test('Zeilenlimit unter der PostgREST-Grenze (1000): volle 1000 Zeilen gelten al
   const SRC = readFileSync(new URL('../lib/zoe-ui/field-metrics.ts', import.meta.url), 'utf8')
   const n = Number(SRC.match(/export const FIELD_METRICS_LIMIT = (\d+);/)[1])
   assert.ok(n + 1 <= 1000, 'limit(n+1) darf die Server-Grenze von 1000 Zeilen nicht ueberschreiten')
+})
+
+// ── Folgeauftrag: Team-Wert, langes Fenster, Zeitlimit ──────────────────
+const M = await load('lib/zoe-ui/model.ts')
+const ROOM = '7700000000000000001'
+const teamOwn = (rows) => {
+  // Team 40 von 21:06, live_rooms 50 mit (coalesce-)Stand 21:08
+  const t = now - 4 * 60_000, r = now - 2 * 60_000, s = now - 60 * 60_000
+  const room = {id: null, market: 'DE', room: ROOM, handle: 'a', status: 'live', at: now, start: s, startKnown: true, inMaster: false, isTeam: true,
+    diamonds: null, viewersNow: 50, viewersTotal: null, likes: null, measuredAt: r}
+  const o = {handle: 'a', market: 'DE', listed: true, diamonds: 100, roomId: ROOM, teamMeasuredAt: t, teamMetrics: {start: null, eyes: 40, views: 500, duration: null}}
+  const p = {id: 'bs:DE:a', handle: 'a', market: 'DE', own: true, live: true, session: s, ...M.ownMetrics(o, true, room, now)}
+  assert.equal(p.eyes, 50)                                      // Ausgangslage: Raumwert gewaehlt
+  need('applyFieldMetrics')([p], rows.map((x) => ({...x, market: 'DE', room_id: ROOM})), now)
+  return {p, t}
+}
+
+test('Team-Wert neuer als Feldwert: Team-Wert mit Team-Zeit, auch ohne Feldwert; interne Hilfe nicht ausgeliefert', () => {
+  const a = teamOwn([m(2), m(30, {viewers_now: 7})])
+  assert.equal(a.p.eyes, 40)
+  assert.deepEqual(a.p.stand.eyes, {at: a.t, src: 'team'})
+  assert.equal(a.p.notes.eyes, undefined)
+  assert.equal(a.p.teamAlt, undefined)
+  const b = teamOwn([m(2)])
+  assert.equal(b.p.eyes, 40)
+  assert.deepEqual(b.p.stand.eyes, {at: b.t, src: 'team'})
+  // Feldwert juenger als der Team-Stand: Feldwert gilt
+  const c = teamOwn([m(1, {viewers_now: 9})])
+  assert.equal(c.p.eyes, 9)
+  assert.deepEqual(c.p.stand.eyes, {at: now - 60_000, src: 'room', older: false})
+})
+
+test('Fenster: ab Sitzungsbeginn bis hoechstens 24 h; lange Sitzung ohne Feldwert im Fenster bleibt wie bisher', async () => {
+  const loadF = need('loadFieldMetrics'), apply = need('applyFieldMetrics'), win = need('fieldWindowStart')
+  const s8 = now - 8 * 3600_000
+  const {sb, calls} = stubSb({data: [], error: null})
+  await loadF(sb, 'FR', [scout({session: s8})], now)
+  const ops = Object.fromEntries(calls[0].ops.map(([k, ...a]) => [k, a]))
+  assert.deepEqual(ops.gte, ['measured_at', iso(s8)])           // 8 h Sitzung voll gelesen
+  assert.equal(win([scout({session: s8})], now), s8)
+  // Sitzung 8 h, letzter Wert vor 7 h: wird angezeigt
+  const p = scout({session: s8})
+  apply([p], [m(7 * 60, {viewers_now: 11})], now, s8)
+  assert.equal(p.eyes, 11)
+  // Sitzung laenger als 24 h: Fenster 24 h, fehlender Feldwert -> bisheriger Wert bleibt (kein "–")
+  const s30 = now - 30 * 3600_000
+  assert.equal(win([scout({session: s30})], now), now - 24 * 3600_000)
+  const q = scout({session: s30}), o = own({session: s30})
+  apply([q, o], [m(2)], now, now - 24 * 3600_000)
+  assert.deepEqual([q.eyes, q.views, q.diamonds], [1, 50, 300])
+  assert.equal(o.eyes, 3)
+  assert.equal(o.notes.eyes, undefined)
+})
+
+test('Zeitlimit: Abfrage mit abortSignal; Zeitueberschreitung wird abgelehnt (Teilfehler)', async () => {
+  const loadF = need('loadFieldMetrics')
+  const {sb, calls} = stubSb({data: null, error: {message: 'AbortError: The operation was aborted.'}})
+  await assert.rejects(loadF(sb, 'FR', [scout()], now))
+  assert.ok(calls[0].ops.some(([k, a]) => k === 'abortSignal' && a && typeof a.aborted === 'boolean'))
+  // Server: Grenze im Aufruf und Teilfehler unveraendert
+  assert.match(read('lib/zoe-ui/field-metrics.ts'), /abortSignal\(AbortSignal\.timeout\(FIELD_METRICS_TIMEOUT_MS\)\)/)
+  assert.match(read('lib/zoe-ui/server.ts'), /applyFieldMetrics\(page\.items, fieldsResult\.value, now, fieldWindowStart\(page\.items, now\) \?\? now\)/)
 })

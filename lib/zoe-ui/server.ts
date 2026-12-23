@@ -13,7 +13,7 @@ import { buildBoard, isMissingRelation, loadLiveData, selectInput, type BoardVie
 import { BOARD_CHECK_TTL_MS, BOARD_FEED_TTL_MS, BOARD_SEEN_TTL_MS, MARKETS, select } from "@/lib/live/selection";
 import { normalizeLiveHandle, sourceLabel, sourceState, tiktokLiveUrl, TEAM_LIVE_STALE_MS } from "@/lib/live/view";
 import { pageRooms, supporterHistory } from "./history";
-import { applyFieldMetrics, loadFieldMetrics } from "./field-metrics";
+import { applyFieldMetrics, dropTeamAlt, fieldWindowStart, loadFieldMetrics } from "./field-metrics";
 import { prepareCreatorDetails, type OfficialCreator } from "./creator-detail";
 import { readMonthlyMetrics } from "@/lib/planung/snapshot";
 import { alertState, roomAttribution, attributeEvents, markingsFor, supportFor, tileHint, type ZoeSupport } from "@/lib/supporter/events";
@@ -924,8 +924,8 @@ export async function zoeQueryData(
     loadFieldMetrics(sb, req.market, page.items, now),
   ]);
   // Fehler: Werte bleiben wie bisher (Raumzeile mit ihrer Messzeit), dazu ein Teilfehler-Hinweis
-  if (fieldsResult.status === "fulfilled") applyFieldMetrics(page.items, fieldsResult.value, now);
-  else extrasMissing.push("Messwerte je Feld");
+  if (fieldsResult.status === "fulfilled") applyFieldMetrics(page.items, fieldsResult.value, now, fieldWindowStart(page.items, now) ?? now);
+  else { dropTeamAlt(page.items); extrasMissing.push("Messwerte je Feld"); }
   const history = supportResult.status === "fulfilled" ? supportResult.value : null;
   if (supportResult.status === "rejected") extrasMissing.push(String((supportResult.reason as Error)?.message) === "support_history_too_large"
     ? "Supporter-Historie (über 3.000 Ereignisse, nur aktuelles 6-Std.-Fenster)" : "Supporter-Historie");

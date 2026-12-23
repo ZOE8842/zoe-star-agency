@@ -97,6 +97,9 @@ export interface ZoeProfile {
   diamondsPartial?: boolean;
   /** Karten-Korrektur P1-2: Messzeit und Quelle je Wert (fehlt = kein Wert) */
   stand?: ZoeStandMap;
+  /** P1-1 (nur Server, wird vor der Auslieferung entfernt): Team-Wert mit Team-Zeit, wenn ownMetrics
+   *  den Raumwert gewaehlt hat. applyFieldMetrics vergleicht ihn mit dem echten Feldwert. */
+  teamAlt?: Partial<Record<"eyes" | "views", { value: number; at: number }>>;
   /** Hotfix 7.1.9: Schaetzwerte laut Backstage (nie Messwert, nie zum Sortieren) */
   viewsEst?: number | null;
   averageEst?: number | null;
@@ -752,7 +755,7 @@ export function ownMetrics(
   live: boolean | null,
   room: CandRoom | undefined,
   now: number,
-): Pick<ZoeProfile, "diamonds" | "eyes" | "minutes" | "views" | "likes" | "notes" | "backstageRoomId" | "plays" | "average" | "measuredDuration" | "seitCa" | "viewsEst" | "averageEst" | "diamondsCalc" | "diamondsRounded" | "diamondsPartial" | "stand"> {
+): Pick<ZoeProfile, "diamonds" | "eyes" | "minutes" | "views" | "likes" | "notes" | "backstageRoomId" | "plays" | "average" | "measuredDuration" | "seitCa" | "viewsEst" | "averageEst" | "diamondsCalc" | "diamondsRounded" | "diamondsPartial" | "stand" | "teamAlt"> {
   const notes: ZoeNotes = {};
   // Codex P2: liefert Backstage eine Raum-ID, gilt nur ein Feed-Raum mit GENAU dieser ID.
   // Sonst keine Kennzahlen aus einem anderen LIVE mischen.
@@ -817,6 +820,14 @@ export function ownMetrics(
   const eyesStand = pickSrc(team?.eyes, room?.viewersNow);
   const viewsStand = pickSrc(team?.views, room?.viewersTotal);
   if (eyesStand) stand.eyes = eyesStand;
+  // P1-1: Wurde der Raumwert gewaehlt (gemeinsames measured_at von live_rooms wirkt durch coalesce
+  // neuer), den Team-Wert mit Team-Zeit fuer den Vergleich mit dem echten Feldwert behalten.
+  const teamAlt: NonNullable<ZoeProfile["teamAlt"]> = {};
+  const tAt = teamAt(o.teamMeasuredAt);
+  if (tAt !== null && tAt <= now) {
+    if (eyesStand?.src === "room" && team?.eyes != null) teamAlt.eyes = { value: team.eyes, at: tAt };
+    if (viewsStand?.src === "room" && team?.views != null) teamAlt.views = { value: team.views, at: tAt };
+  }
   if (viewsStand) stand.views = viewsStand;
   // Folgecommit b0c0a43 (Codex P2): ohne Messwert zeigt das Profil die Backstage-Schaetzung; sie stammt aus
   // demselben Team-Stand und traegt dessen Messzeit
@@ -833,6 +844,7 @@ export function ownMetrics(
     ...(diamondsCalc && room?.diamondsPartial ? { diamondsPartial: true } : {}),
     ...(!diamondsCalc && diamonds !== null && o.diamondsRounded ? { diamondsRounded: true } : {}),
     stand,
+    ...(teamAlt.eyes || teamAlt.views ? { teamAlt } : {}),
     ...(team?.totalEst != null ? { viewsEst: team.totalEst } : {}),
     ...(team?.avgEst != null ? { averageEst: team.avgEst } : {}),
     ...(team?.duration != null && durAt != null && durAt <= now ? { seitCa: durAt - team.duration * 1000 } : {}),

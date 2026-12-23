@@ -26,7 +26,10 @@ const COLUMN: Record<FieldKey, "viewers_now" | "viewers_total" | "diamonds_sessi
 // weil sonst aeltere Feldwerte fehlen und faelschlich "–" erschiene. 00: unter der PostgREST-Grenze von
 // 1000 Zeilen bleiben (Supabase max_rows), sonst kaeme ein stilles Abschneiden ohne Teilfehler.
 export const FIELD_METRICS_LIMIT = 999;
-const SIX_HOURS = 6 * 3600_000;
+// Fenster ab Sitzungsbeginn, hoechstens 24 h zurueck (Folgeauftrag: 6 h schnitt lange Sitzungen ab)
+export const FIELD_METRICS_WINDOW_MS = 24 * 3600_000;
+// Zeitlimit der Abfrage; Ueberschreitung = Teilfehler "Messwerte je Feld", Werte wie bisher
+export const FIELD_METRICS_TIMEOUT_MS = 4000;
 
 const num = (v: unknown): number | null => {
   const n = typeof v === "string" && v.trim() !== "" ? Number(v) : v;
@@ -69,13 +72,21 @@ export function pickFields(rows: MetricRow[], ref: { market: string; room: strin
   return out;
 }
 
+// Beginn des gelesenen Fensters: aeltester Sitzungsbeginn der Seite, hoechstens 24 h zurueck.
+// null = kein Raum auf der Seite.
+export function fieldWindowStart(items: ZoeProfile[], now: number): number | null {
+  const refs = items.map(roomOf).filter((r): r is { room: string; start: number } => r !== null);
+  if (!refs.length) return null;
+  return Math.max(Math.min(...refs.map((r) => r.start)), now - FIELD_METRICS_WINDOW_MS);
+}
+
 // Eine gebuendelte Abfrage fuer alle Raeume der ausgelieferten Seite. Fehler oder zu viele
 // Zeilen werfen; der Aufrufer (Promise.allSettled) meldet dann einen Teilfehler.
 export async function loadFieldMetrics(sb: SupabaseClient, market: ZoeMarket, items: ZoeProfile[], now: number): Promise<MetricRow[]> {
   const refs = items.map(roomOf).filter((r): r is { room: string; start: number } => r !== null);
   if (!refs.length) return [];
   const ids = [...new Set(refs.map((r) => r.room))];
-  const since = Math.max(Math.min(...refs.map((r) => r.start)), now - SIX_HOURS);
+  const since = fieldWindowStart(items, now) as number;
   const res = await sb
     .from("live_room_metrics")
     .select("market,room_id,source,measured_at,viewers_now,viewers_total,diamonds_session")
@@ -84,7 +95,8 @@ export async function loadFieldMetrics(sb: SupabaseClient, market: ZoeMarket, it
     .gte("measured_at", new Date(since).toISOString())
     .lte("measured_at", new Date(now).toISOString())
     .order("measured_at", { ascending: false })
-    .limit(FIELD_METRICS_LIMIT + 1);
+    .limit(FIELD_METRICS_LIMIT + 1)
+    .abortSignal(AbortSignal.timeout(FIELD_METRICS_TIMEOUT_MS));
   if (res.error || !Array.isArray(res.data)) throw new Error("field_metrics_failed");
   if (res.data.length > FIELD_METRICS_LIMIT) throw new Error("field_metrics_truncated");
   return res.data as MetricRow[];
@@ -93,12 +105,22 @@ export async function loadFieldMetrics(sb: SupabaseClient, market: ZoeMarket, it
 const CALC_NOTE = "berechnet (Geschenke × Katalogpreis), kein Backstage-Wert";
 const NO_VALUE = "kein Messwert in dieser Sitzung";
 
+// Interne Hilfe (teamAlt) nie ausliefern; auch im Fehlerfall aufrufen.
+export function dropTeamAlt(items: ZoeProfile[]): void {
+  for (const p of items) delete p.teamAlt;
+}
+
 // Ersetzt je Feld nur Raumwerte (Scouts immer, eigene Creator nur mit Herkunft "Raum" oder ohne Wert).
-// Team-Werte bleiben unveraendert. Ohne Messwert in der Sitzung: null ("–"), keine Messzeit.
-export function applyFieldMetrics(items: ZoeProfile[], rows: MetricRow[], now: number): void {
+// Team-Werte bleiben unveraendert; ein Team-Wert, der neuer ist als der Feldwert, gewinnt (teamAlt).
+// Ohne Messwert: null ("–") nur, wenn das Fenster (since) die ganze Sitzung abdeckt; sonst bleibt
+// der bisherige Wert (fail-safe).
+export function applyFieldMetrics(items: ZoeProfile[], rows: MetricRow[], now: number, since = -Infinity): void {
   for (const p of items) {
+    const alt = p.teamAlt;
+    delete p.teamAlt;
     const ref = roomOf(p);
     if (!ref) continue;
+    const covered = ref.start >= since;
     const picks = pickFields(rows, { market: p.market, room: ref.room, start: ref.start, now });
     const stand = { ...(p.stand ?? {}) };
     for (const k of Object.keys(COLUMN) as FieldKey[]) {
@@ -106,7 +128,13 @@ export function applyFieldMetrics(items: ZoeProfile[], rows: MetricRow[], now: n
       if (st && st.src !== "room") continue;          // Team-Wert: unveraendert
       if (!st && p[k] != null) continue;              // Wert ohne belegte Raumherkunft: nicht anfassen
       const pick = picks[k];
-      if (pick) {
+      const t = k === "diamonds" ? undefined : alt?.[k];
+      if (t && (!pick || pick.at < t.at)) {
+        // Team-Wert neuer als der Feldwert (oder kein Feldwert): Team-Wert mit Team-Zeit
+        p[k] = t.value;
+        stand[k] = { at: t.at, src: "team" } satisfies ZoeStand;
+        if (p.own && p.notes) { p.notes = { ...p.notes }; delete p.notes[k]; }
+      } else if (pick) {
         p[k] = pick.value;
         stand[k] = { at: pick.at, src: "room", older: pick.older } satisfies ZoeStand;
         if (k === "diamonds") p.diamondsCalc = true;
@@ -115,8 +143,8 @@ export function applyFieldMetrics(items: ZoeProfile[], rows: MetricRow[], now: n
           if (k === "diamonds") p.notes.diamonds = p.notes.diamonds && /berechnet/.test(p.notes.diamonds) ? p.notes.diamonds : CALC_NOTE;
           else delete p.notes[k];
         }
-      } else if (st) {
-        // Raumwert ohne Beleg in dieser Sitzung: nicht zeigen
+      } else if (st && covered) {
+        // Raumwert ohne Beleg in der ganz gelesenen Sitzung: nicht zeigen
         p[k] = null;
         delete stand[k];
         if (k === "diamonds") { delete p.diamondsCalc; delete p.diamondsPartial; }
