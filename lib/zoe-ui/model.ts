@@ -91,6 +91,12 @@ export interface ZoeProfile {
   seitCa?: number;
   /** Hotfix 7.1.9: Diamantenwert ist berechnet (Geschenke × Katalogpreis), kein Backstage-Messwert */
   diamondsCalc?: boolean;
+  /** Karten-Korrektur P2-1: Backstage meldet nur eine gerundete K/M-Angabe (z. B. "1.2K"), Anzeige "ca." */
+  diamondsRounded?: boolean;
+  /** Karten-Korrektur P2-2: berechneter Raumwert erst ab Beobachtungsbeginn (Teilwert) */
+  diamondsPartial?: boolean;
+  /** Karten-Korrektur P1-2: Messzeit und Quelle je Wert (fehlt = kein Wert) */
+  stand?: ZoeStandMap;
   /** Hotfix 7.1.9: Schaetzwerte laut Backstage (nie Messwert, nie zum Sortieren) */
   viewsEst?: number | null;
   averageEst?: number | null;
@@ -108,6 +114,10 @@ export interface ZoeProfile {
 }
 
 export type ZoeNoteKey = "diamonds" | "minutes" | "eyes" | "views";
+// Karten-Korrektur P1-2: Messzeit (ms UTC, null = unbekannt) und Herkunft eines Werts.
+// team = Backstage-Stand (Team-Liste oder Uebersicht), room = Raumzeile aus live_rooms.
+export interface ZoeStand { at: number | null; src: "team" | "room" }
+export type ZoeStandMap = Partial<Record<"diamonds" | "eyes" | "views", ZoeStand>>;
 export type ZoeNotes = Partial<Record<ZoeNoteKey, string>>;
 
 // Meine Creator 1.4: Zustand der eigenen LIVE-Liste je Markt.
@@ -712,6 +722,10 @@ export interface CandOwn {
   // im neuesten Backstage-Stand gelistet?
   listed: boolean;
   diamonds: number | null;
+  /** Karten-Korrektur P2-1: diamonds stammt aus einer gerundeten K/M-Angabe der Uebersicht */
+  diamondsRounded?: boolean;
+  /** Karten-Korrektur P1-2: Messzeit des Diamantenwerts (Stand der Uebersicht oder Team-Liste) */
+  diamondsAt?: number;
   teamMeasuredAt?: number;
   /** 7.1.10: eigene Messzeit der Dauer, wenn sie aus einem aelteren Team-Stand ergaenzt wurde. */
   teamDurationAt?: number;
@@ -734,7 +748,7 @@ export function ownMetrics(
   live: boolean | null,
   room: CandRoom | undefined,
   now: number,
-): Pick<ZoeProfile, "diamonds" | "eyes" | "minutes" | "views" | "likes" | "notes" | "backstageRoomId" | "plays" | "average" | "measuredDuration" | "seitCa" | "viewsEst" | "averageEst" | "diamondsCalc"> {
+): Pick<ZoeProfile, "diamonds" | "eyes" | "minutes" | "views" | "likes" | "notes" | "backstageRoomId" | "plays" | "average" | "measuredDuration" | "seitCa" | "viewsEst" | "averageEst" | "diamondsCalc" | "diamondsRounded" | "diamondsPartial" | "stand"> {
   const notes: ZoeNotes = {};
   // Codex P2: liefert Backstage eine Raum-ID, gilt nur ein Feed-Raum mit GENAU dieser ID.
   // Sonst keine Kennzahlen aus einem anderen LIVE mischen.
@@ -750,10 +764,17 @@ export function ownMetrics(
   }
   let diamonds: number | null = o.diamonds;
   let diamondsCalc = false;
+  // Karten-Korrektur P1-2: Messzeit je Wert. Raumwerte tragen die Zeit der Raummessung
+  // (measured_at), ohne sie "Stand unbekannt". Nie die Zeit eines anderen Werts uebernehmen.
+  const stand: ZoeStandMap = {};
+  const roomStand = (): ZoeStand => ({ at: room?.measuredAt != null && room.measuredAt > 0 ? room.measuredAt : null, src: "room" });
+  const teamAt = (t: number | null | undefined): number | null => (t != null && Number.isFinite(t) && t > 0 ? t : null);
+  if (diamonds !== null) stand.diamonds = { at: teamAt(o.diamondsAt ?? o.teamMeasuredAt), src: "team" };
   if (diamonds === null) {
     if (room && room.diamonds !== null) {
       diamonds = room.diamonds;
       diamondsCalc = true;
+      stand.diamonds = roomStand();
       // Hotfix 7.1.9 (02): diamonds_session war Anzahl x Katalogpreis, kein Messwert -> klar "berechnet"
       notes.diamonds = room.diamondsPartial
         ? "berechnet (Geschenke × Katalogpreis), erst ab Beobachtungsbeginn, kein Backstage-Wert"
@@ -780,6 +801,17 @@ export function ownMetrics(
   if (eyes === null) notes.eyes = room ? "Raum ohne Zuschauerzahl" : noRoom;
   const views = newerTeam ? team.views ?? room?.viewersTotal ?? null : room?.viewersTotal ?? team?.views ?? null;
   if (views === null) notes.views = room ? "Gesamtzuschauer nicht gemeldet" : noRoom;
+  // Karten-Korrektur P1-2: Herkunft genau wie die Auswahl oben bestimmen (bei newerTeam gewinnt ein
+  // Team-Wert != null, sonst der Raum zuerst). Ersetzt ein Raumwert den fehlenden Team-Wert, steht das dabei.
+  const pickSrc = (teamVal: number | null | undefined, roomVal: number | null | undefined): ZoeStand | undefined => {
+    const fromTeam = newerTeam ? teamVal != null : roomVal == null && teamVal != null;
+    if (fromTeam) return { at: teamAt(o.teamMeasuredAt), src: "team" };
+    return roomVal != null ? roomStand() : undefined;
+  };
+  const eyesStand = pickSrc(team?.eyes, room?.viewersNow);
+  const viewsStand = pickSrc(team?.views, room?.viewersTotal);
+  if (eyesStand) stand.eyes = eyesStand;
+  if (viewsStand) stand.views = viewsStand;
   return {
     diamonds,
     eyes,
@@ -789,6 +821,9 @@ export function ownMetrics(
     average: team?.average ?? null,
     measuredDuration: team?.duration != null,
     ...(diamondsCalc ? { diamondsCalc: true } : {}),
+    ...(diamondsCalc && room?.diamondsPartial ? { diamondsPartial: true } : {}),
+    ...(!diamondsCalc && diamonds !== null && o.diamondsRounded ? { diamondsRounded: true } : {}),
+    stand,
     ...(team?.totalEst != null ? { viewsEst: team.totalEst } : {}),
     ...(team?.avgEst != null ? { averageEst: team.avgEst } : {}),
     ...(team?.duration != null && durAt != null && durAt <= now ? { seitCa: durAt - team.duration * 1000 } : {}),
@@ -797,6 +832,16 @@ export function ownMetrics(
     // ZOE 1.7: Feldname backstageRoomId (Text), nur eigene laufende Lives
     backstageRoomId: bsRoom ?? (room ? roomIdText(room.room) : null) ?? undefined,
   };
+}
+
+// Karten-Korrektur P1-2: Scout-Werte stammen alle aus der Raumzeile (measured_at, sonst unbekannt)
+function scoutStand(r: CandRoom): ZoeStandMap {
+  const s: ZoeStand = { at: r.measuredAt != null && r.measuredAt > 0 ? r.measuredAt : null, src: "room" };
+  const out: ZoeStandMap = {};
+  if (r.diamonds !== null) out.diamonds = s;
+  if (r.viewersNow !== null) out.eyes = s;
+  if (r.viewersTotal !== null) out.views = s;
+  return out;
 }
 
 function noRoomShort(other: boolean): string {
@@ -1002,6 +1047,10 @@ export function buildCandidates(input: CandInput): ZoeProfile[] {
         hidden: hidden.has(id),
         eligible,
         diamonds: live === true ? r.diamonds : null,
+        // Karten-Korrektur P2-2: Scout-Diamanten sind immer berechnet (diamonds_session); Teilwert mitgeben
+        ...(live === true && r.diamonds !== null ? { diamondsCalc: true, ...(r.diamondsPartial ? { diamondsPartial: true } : {}) } : {}),
+        // Karten-Korrektur P1-2: Messzeit der Raumzeile je vorhandenem Wert
+        ...(live === true ? { stand: scoutStand(r) } : {}),
         eyes: live === true ? r.viewersNow : null,
         minutes: live === true && r.startKnown ? Math.max(0, Math.floor((now - r.start) / 60_000)) : null,
         days: null,
