@@ -527,8 +527,32 @@ class Codex4ce45f9(Basis):
 CRLF = bytes([13, 10]).decode()
 
 
+_TLS_ORIGINAL = E.EulerRest._tls_pruefen  # Produktionsmethode, vor jeder Test-Einspeisung gemerkt
+
+
+def _nur_loopback_klartext(selbst, conn):
+    """Nur in den Tests: Klartext zu einem lokalen Testserver erlauben, wenn das Ziel eine Loopback-Adresse ist.
+    Im Produktionscode gibt es keine Klartext-Ausnahme (Codex 8bfaf12 P2-3)."""
+    import http.client
+    import ipaddress
+    if isinstance(conn, http.client.HTTPSConnection):
+        return
+    try:
+        loopback = ipaddress.ip_address(conn.host).is_loopback
+    except ValueError:
+        loopback = False  # Hostname statt Loopback-Adresse -> kein Klartext
+    if not loopback:
+        raise E.KatalogGesperrt("tls_pflicht")
+
+
 class LokalerTropfServer(Basis):
     """Echter http.client gegen einen lokalen Server auf 127.0.0.1, der byteweise troepfelt (kein Internet)."""
+
+    def setUp(self):
+        super().setUp()
+        p = mock.patch.object(E.EulerRest, "_tls_pruefen", _nur_loopback_klartext)
+        p.start()
+        self.addCleanup(p.stop)
 
     def _server(self, kopf, rumpf_stuecke):
         import http.client
@@ -668,7 +692,9 @@ class Codex5619bc3(LokalerTropfServer):
 
         def oeffnen(s, adresse):
             versuche.append(s.gettimeout())
-            t.sleep(s.gettimeout())  # jede Adresse haengt bis zu ihrem Timeout
+            if len(versuche) == 1:
+                raise ConnectionRefusedError("erste Adresse sofort abgelehnt")  # Codex 8bfaf12 P3
+            t.sleep(s.gettimeout())  # weitere Adressen haengen bis zu ihrem Timeout
             raise socket.timeout("haengt")
 
         def verbindung(host, timeout=None):
@@ -677,7 +703,8 @@ class Codex5619bc3(LokalerTropfServer):
         erg, dauer = self._mit_frist(c)
         self.assertEqual(erg, ("client_error", None))
         self.assertLess(dauer, 1.0 + self.TOLERANZ)
-        self.assertLessEqual(sum(versuche), 1.0 + 0.2)  # Summe der Zeitlimits bleibt in der Frist
+        self.assertGreaterEqual(len(versuche), 2)  # die zweite Adresse wurde tatsaechlich versucht
+        self.assertLessEqual(sum(versuche[1:]), 1.0 + 0.2)  # Summe der Zeitlimits bleibt in der Frist
         self.assertFalse((self.ordner / E.HALT_DATEI).exists())
         self.assertFalse((self.ordner / E.SPERR_LOCK).exists())
 
@@ -701,6 +728,7 @@ class Codex5619bc3(LokalerTropfServer):
         self.assertFalse((self.ordner / E.HALT_DATEI).exists())
 
     def test_tls_pflicht_ausser_lokal(self):
+        # mit Test-Einspeisung: Klartext zu einem Nicht-Loopback-Ziel bleibt verboten
         import http.client
         c = self._client(lambda host, timeout=None: http.client.HTTPConnection("api.eulerstream.com", 80, timeout=timeout))
         self.assertEqual(E.suche_agenturen(c, "ZOE STAR"), ("gesperrt_tls_pflicht", None))  # vor dem Netz
@@ -801,6 +829,157 @@ class Halt1747(Basis):
         c = E.EulerRest(lambda: KEY, self.ordner, lauf_id="l1", sitzung_id="s1", verbindung=Local, uhr=UHR)
         self.assertEqual(E.suche_agenturen(c, "Test"), ("gesperrt_halt", None))
         self.assertEqual(counts["anfragen"], 0)
+
+
+class Codex8bfaf12(LokalerTropfServer):
+    """Befunde Codex-Review zu 8bfaf12, je bestaetigtem Punkt ein Test."""
+    test_429_dann_troepfelnde_header = None
+    test_200_dann_troepfelnder_body = None
+    test_200_chunked_troepfelt = None
+    test_schnelle_gueltige_antwort_ok = None
+
+    def _c(self, verbindung, **kw):
+        return E.EulerRest(lambda: KEY, self.ordner, lauf_id="l1", sitzung_id="s1", verbindung=verbindung, uhr=UHR, **kw)
+
+    def test_p2_1_abbruch_waehrend_halt_schreiben(self):
+        c, st = self.client(status=403, body={"code": 403})
+        with mock.patch.object(E.EulerRest, "_halt_datei", side_effect=KeyboardInterrupt()):
+            with self.assertRaises(KeyboardInterrupt):
+                c._get("/webcast/agencies/catalog/search", {"query": "ZOE STAR", "page": 1})
+        self.assertTrue((self.ordner / E.SPERR_LOCK).exists())  # Sperrdatei bleibt -> alle Prozesse gestoppt
+        self.assertIsNotNone(E._HALT_IM_PROZESS)
+        E._HALT_IM_PROZESS = None  # "anderer Prozess"
+        c2, st2 = self.client()
+        self.assertEqual(E.suche_agenturen(c2, "andere"), ("gesperrt_belegt", None))
+        self.assertEqual(st2["anfragen"], 0)
+
+    def test_p2_1_halt_belegt_sperre_frei(self):
+        c, st = self.client(status=429, body={"code": 429})
+        self.assertEqual(E.suche_agenturen(c, "ZOE STAR"), ("limited", None))
+        self.assertTrue((self.ordner / E.HALT_DATEI).exists())
+        self.assertFalse((self.ordner / E.SPERR_LOCK).exists())  # Halt als Datei belegt -> Sperre frei
+
+    def test_p2_2_frist_vor_tls_handshake(self):
+        # TLS-Uebergang: Frist laeuft zwischen wrap_socket und Handshake ab -> kein Handshake, kein Senden
+        import http.client
+        import socket
+        srv = socket.socket()
+        srv.bind(("127.0.0.1", 0))
+        srv.listen(1)
+        self.addCleanup(srv.close)
+        port = srv.getsockname()[1]
+        uhr = {"t": 0.0}
+        handshake = {"n": 0}
+
+        class FakeTls:
+            def __init__(self, roh):
+                self.roh = roh
+
+            def settimeout(self, x):
+                pass
+
+            def do_handshake(self):
+                handshake["n"] += 1
+
+            def shutdown(self, how):
+                pass
+
+            def close(self):
+                self.roh.close()
+
+        class FakeCtx:
+            def wrap_socket(self, roh, server_hostname=None, do_handshake_on_connect=True):
+                uhr["t"] += 5.0  # Frist laeuft genau im Uebergang ab
+                return FakeTls(roh)
+        c = self._c(lambda host, timeout=None: http.client.HTTPSConnection("api.eulerstream.com", 443, timeout=timeout),
+                    aufloesen=lambda *a: [(socket.AF_INET, socket.SOCK_STREAM, 0, "", ("127.0.0.1", port))])
+        with mock.patch.object(E.ssl, "create_default_context", lambda: FakeCtx()), \
+                mock.patch.object(E.time, "monotonic", side_effect=lambda: uhr["t"]), \
+                mock.patch.object(E, "GESAMT_FRIST_S", 1.0):
+            self.assertEqual(E.suche_agenturen(c, "ZOE STAR"), ("client_error", None))
+        self.assertEqual(handshake["n"], 0)
+        self.assertFalse((self.ordner / E.HALT_DATEI).exists())  # nichts gesendet
+
+    def test_p2_3_kein_klartext_im_produktionsweg(self):
+        # ohne Test-Einspeisung (Originalmethode) auch zu 127.0.0.1 kein Klartext
+        import http.client
+        with mock.patch.object(E.EulerRest, "_tls_pruefen", _TLS_ORIGINAL):
+            c = self._c(lambda host, timeout=None: http.client.HTTPConnection("127.0.0.1", 9, timeout=timeout))
+            self.assertEqual(E.suche_agenturen(c, "ZOE STAR"), ("gesperrt_tls_pflicht", None))
+
+    def test_p2_4_keine_verkettung_bei_sperren(self):
+        def boom():
+            raise RuntimeError("geheim " + KEY)
+        v, st = attrappe()
+        c = E.EulerRest(boom, self.ordner, lauf_id="l1", sitzung_id="s1", verbindung=v, uhr=UHR)
+        with self.assertRaises(E.KatalogGesperrt) as ctx:
+            c._get("/webcast/agencies/catalog/search", {"query": "ZOE STAR", "page": 1})
+        self.assertIsNone(ctx.exception.__context__)
+        self.assertIsNone(ctx.exception.__cause__)
+        # kaputtes Kontingent, belegte Sperre, Halt vor dem Versand: ebenfalls ohne Kette
+        (self.ordner / E.KONTINGENT_DATEI).write_text("{kaputt", encoding="utf-8")
+        c, st = self.client()
+        with self.assertRaises(E.KatalogGesperrt) as ctx:
+            c._get("/webcast/agencies/catalog/search", {"query": "ZOE STAR", "page": 1})
+        self.assertIsNone(ctx.exception.__context__)
+        (self.ordner / E.KONTINGENT_DATEI).unlink()
+        (self.ordner / E.SPERR_LOCK).write_text("1", encoding="utf-8")
+        with self.assertRaises(E.KatalogGesperrt) as ctx:
+            c._get("/webcast/agencies/catalog/search", {"query": "ZOE STAR", "page": 1})
+        self.assertIsNone(ctx.exception.__context__)
+        (self.ordner / E.SPERR_LOCK).unlink()
+        base, counts = attrappe()
+        flag = self.ordner / E.HALT_DATEI
+
+        class Local(base):
+            def connect(conn):
+                super().connect()
+                flag.touch()
+        c = E.EulerRest(lambda: KEY, self.ordner, lauf_id="l1", sitzung_id="s1", verbindung=Local, uhr=UHR)
+        with self.assertRaises(E.KatalogGesperrt) as ctx:
+            c._get("/webcast/agencies/catalog/search", {"query": "ZOE STAR", "page": 1})
+        self.assertEqual(str(ctx.exception), "halt")
+        self.assertIsNone(ctx.exception.__context__)
+        self.assertEqual(counts["anfragen"], 0)
+
+    def test_p2_5_antwort_wird_geschlossen(self):
+        geschlossen = {"n": 0}
+        orig = Antwort.__dict__.get("close")
+
+        def close(selbst):
+            geschlossen["n"] += 1
+        with mock.patch.object(Antwort, "close", close, create=True):
+            c, st = self.client(body=b"x" * (E.MAX_BYTES + 10))  # Groessenlimit
+            self.assertEqual(E.suche_agenturen(c, "ZOE STAR"), ("client_error", None))
+            self.assertEqual(geschlossen["n"], 1)
+            E._HALT_IM_PROZESS = None
+            (self.ordner / E.HALT_DATEI).unlink(missing_ok=True)
+            c, st = self.client(body={"code": 200, "agencies": [], "has_more": False})  # Normalfall
+            self.assertEqual(E.suche_agenturen(c, "andere")[0], "empty")
+            self.assertEqual(geschlossen["n"], 2)
+
+    def test_p2_5_connection_close_antwort_geschlossen(self):
+        import http.client
+        geschlossen = {"n": 0}
+        echt = http.client.HTTPResponse.close
+
+        def close(selbst):
+            geschlossen["n"] += 1
+            return echt(selbst)
+        body = json.dumps({"code": 200, "agencies": [], "has_more": False}).encode()
+        kopf = [("HTTP/1.1 200 OK" + CRLF + "Connection: close" + CRLF + "Content-Length: " + str(len(body))
+                 + CRLF + CRLF).encode() + body]
+        with mock.patch.object(http.client.HTTPResponse, "close", close):
+            erg, dauer = self._lauf(self._server(kopf, lambda: []))
+        self.assertEqual(erg, ("empty", ((), False)))
+        self.assertGreaterEqual(geschlossen["n"], 1)
+
+    def test_p3_abbruch_beim_header_lesen(self):
+        # Statuszeile kommt vollstaendig, dann scheitert das Header-Lesen (zu lange Headerzeile) -> gesendet -> Halt
+        kopf = [("HTTP/1.1 429 Too Many Requests" + CRLF + "X-Gross: " + "a" * 70000 + CRLF + CRLF).encode()]
+        erg, dauer = self._lauf(self._server(kopf, lambda: []))
+        self.assertEqual(erg[0], "client_error")
+        self.assertIn("http=unklar", (self.ordner / E.HALT_DATEI).read_text(encoding="utf-8"))
 
 
 class DedupKontingent(Basis):

@@ -119,29 +119,35 @@ class EulerRest:
         # Exklusive Sperrdatei: nur EIN Prozess fragt gleichzeitig an. Liegt sie schon (auch nach Absturz),
         # wird nicht angefragt (fail-closed); ein Mensch entfernt eine verwaiste Sperre.
         pfad = self._ordner / SPERR_LOCK
+        grund = None
         try:
             fd = os.open(pfad, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
         except FileExistsError:
-            raise KatalogGesperrt("belegt") from None
+            grund = "belegt"
         except OSError:
-            raise KatalogGesperrt("sperre_unmoeglich") from None
+            grund = "sperre_unmoeglich"
+        if grund:
+            raise KatalogGesperrt(grund)  # Codex 8bfaf12 P2-4: ausserhalb des except, ohne Verkettung
         try:
             os.write(fd, str(os.getpid()).encode())
         except OSError:
-            raise KatalogGesperrt("sperre_unmoeglich") from None  # Datei bleibt liegen -> fail-closed
+            grund = "sperre_unmoeglich"  # Datei bleibt liegen -> fail-closed
         finally:
             os.close(fd)
+        if grund:
+            raise KatalogGesperrt(grund)
         return pfad
 
     def _kontingent_buchen(self, route):
         pfad = self._ordner / KONTINGENT_DATEI
         tag = self._uhr().strftime("%Y-%m-%d")
+        d = None
         try:
             d = json.loads(pfad.read_text(encoding="utf-8")) if pfad.exists() else {}
-            if type(d) is not dict:
-                raise ValueError
         except (OSError, ValueError):
-            raise KatalogGesperrt("kontingent_unlesbar") from None  # fail-closed
+            d = None
+        if type(d) is not dict:
+            raise KatalogGesperrt("kontingent_unlesbar")  # fail-closed, ausserhalb des except
         # KATALOG-1718: ein beschaedigter Tageswert (z. B. Liste) darf das Budget nicht zuruecksetzen
         heute = d.get(tag, {})
         if type(heute) is not dict:
@@ -154,23 +160,29 @@ class EulerRest:
         heute[route] = n + 1
         neu = {tag: heute}  # nur der aktuelle Tag bleibt erhalten
         tmp = pfad.with_name(f"{pfad.stem}.{os.getpid()}.tmp")  # Pruefer A: Name je Prozess
+        geschrieben = False
         try:
             tmp.write_text(json.dumps(neu), encoding="utf-8")
             os.replace(tmp, pfad)  # atomar
+            geschrieben = True
         except OSError:
-            raise KatalogGesperrt("kontingent_unschreibbar") from None  # ohne Buchung keine Anfrage
+            pass
+        if not geschrieben:
+            raise KatalogGesperrt("kontingent_unschreibbar")  # ohne Buchung keine Anfrage
         return n + 1
 
     def _halt_schreiben(self, route, status):
         # Nur Route, Status, Zeit. Kein Inhalt, kein Schluessel. Zuerst der Merker im Prozess (fail-closed).
         global _HALT_IM_PROZESS
+        # Codex 8bfaf12 P2-1: zuerst Sperre behalten und Merker setzen, dann schreiben. Bricht das Schreiben
+        # ab (auch KeyboardInterrupt/SystemExit), bleibt katalog.lock liegen und stoppt alle Prozesse.
+        self._sperre_behalten = True
         _HALT_IM_PROZESS = f"{route}:{status}"
         try:
             self._halt_datei(route, status)
         except Exception:
-            # Codex P2 / Pruefer A R3: jeder Fehler (nicht nur OSError) -> Sperrdatei bleibt liegen,
-            # damit auch andere Prozesse nicht anfragen
-            self._sperre_behalten = True
+            return  # Datei fehlt -> Sperrdatei bleibt liegen (fail-closed)
+        self._sperre_behalten = False  # Halt ist als Datei belegt, die Sperrdatei darf frei werden
 
     def _halt_datei(self, route, status):
         (self._ordner / HALT_DATEI).write_text(
@@ -265,14 +277,13 @@ class EulerRest:
         wecker.daemon = True
         fehler_name = None
         sperr_grund = None
+        r = None
         try:
             conn = self._verbindung(HOST, timeout=TIMEOUT_S)  # Codex P2: auch Konstruktorfehler filtern
             wecker.start()
             # Pruefer A R4: erst verbinden (inkl. TLS-Handshake), dann Frist pruefen, dann senden
             if isinstance(conn, http.client.HTTPConnection):
-                # Pruefer A R5: unverschluesselt nur zu einem lokalen Testserver, sonst immer TLS
-                if not isinstance(conn, http.client.HTTPSConnection) and conn.host not in ("127.0.0.1", "localhost"):
-                    raise KatalogGesperrt("tls_pflicht")
+                self._tls_pruefen(conn)  # Codex 8bfaf12 P2-3: im Betrieb nur HTTPSConnection
                 self._verbinden(conn, ende, abgelaufen, gehaltene)  # eigener, fristgebundener Aufbau
             else:
                 verbinden = getattr(conn, "connect", None)  # Test-Attrappen
@@ -282,12 +293,13 @@ class EulerRest:
                 raise TimeoutError  # Frist schon im Aufbau verbraucht -> gar nicht erst senden
             # HALT-1747: direkt vor dem Versand erneut Haltdatei, GESPERRT.txt, Prozessmerker und Schalter.
             # Erscheint ein Halt waehrend des Aufbaus: nichts senden, keine neue Haltdatei, Budget bleibt gebucht.
+            halt_vor_versand = False
             try:
                 self._pruefe_halt()
-                if _HALT_IM_PROZESS is not None or KATALOGE_AKTIV is not True:
-                    raise KatalogGesperrt("halt")
             except (KatalogGesperrt, OSError):
-                raise KatalogGesperrt("halt") from None
+                halt_vor_versand = True
+            if halt_vor_versand or _HALT_IM_PROZESS is not None or KATALOGE_AKTIV is not True:
+                raise KatalogGesperrt("halt")  # ausserhalb des except (Codex 8bfaf12 P2-4)
             if abgelaufen.is_set() or time.monotonic() > ende:
                 raise TimeoutError
             gesendet = True  # Pruefer A R4: VOR dem Senden setzen (Teilversand zaehlt als gesendet)
@@ -334,6 +346,11 @@ class EulerRest:
             del exc
         finally:
             wecker.cancel()  # Zeitgeber auf jedem Weg beenden
+            if r is not None:  # Codex 8bfaf12 P2-5: Antwort (auch bei Connection: close) immer schliessen
+                try:
+                    r.close()
+                except Exception:
+                    pass
             if conn is not None:
                 try:
                     conn.close()
@@ -360,6 +377,12 @@ class EulerRest:
         self._gemerkt[schluessel] = ergebnis
         self._log(route, "abgerufen", status, verbrauch)
         return ergebnis
+
+    def _tls_pruefen(self, conn):
+        # Codex 8bfaf12 P2-3: kein Klartext im Produktionsweg. Tests mit lokalem Klartext-Server ersetzen
+        # genau diese Methode in der Testdatei (und pruefen dort die aufgeloeste Loopback-Adresse).
+        if not isinstance(conn, http.client.HTTPSConnection):
+            raise KatalogGesperrt("tls_pflicht")
 
     def _verbinden(self, conn, ende, abgelaufen, gehaltene):
         """Codex-Review 5619bc3 Punkt 2: Aufbau vollstaendig unter der Gesamtfrist.
@@ -409,6 +432,9 @@ class EulerRest:
             tls = ssl.create_default_context().wrap_socket(roh, server_hostname=conn.host,
                                                             do_handshake_on_connect=False)
             gehaltene.append(tls)
+            # Codex 8bfaf12 P2-2: hat der Zeitgeber vor dem Eintragen gefeuert, kannte er nur den abgetrennten
+            # Rohsocket -> jetzt Frist pruefen; danach erreicht er den TLS-Socket sicher
+            tls.settimeout(min(TIMEOUT_S, rest()))
             tls.do_handshake()
             roh = tls
         rest()
@@ -416,11 +442,12 @@ class EulerRest:
 
     def _kopf(self):
         # Pruefer A P3: Schluessel nur in dieser kurzen Hilfsfunktion; Codex P2: Fehler des Providers filtern
+        key, kaputt = None, False
         try:
             key = self._key_fn()
         except Exception:
-            raise KatalogGesperrt("schluessel_fehlt") from None
-        if type(key) is not str or not re.fullmatch(r"[\x21-\x7e]{8,200}", key):
+            kaputt = True  # Originalmeldung kann den Schluessel enthalten -> nicht verketten
+        if kaputt or type(key) is not str or not re.fullmatch(r"[\x21-\x7e]{8,200}", key):
             raise KatalogGesperrt("schluessel_fehlt")
         return {"x-api-key": key, "Accept": "application/json"}
 
