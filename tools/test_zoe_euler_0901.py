@@ -28,14 +28,18 @@ class TestWert0901(unittest.TestCase):
 
 class TestHealth0901(unittest.TestCase):
     def test_abbildung(self):
-        ok = e.health_row("DE", "verbunden", NOW)
+        ok = e.health_row("DE", "verbunden", NOW, importiert=True)
         self.assertEqual((ok["service"], ok["market"], ok["state"], ok["last_error_kind"]), ("room_euler", "DE", "ok", None))
         self.assertEqual(ok["last_success_at"], e.iso(NOW))
+        # Pruefer-2 P1: Verbindung ohne angenommenen Import ist KEIN ok
+        ohne = e.health_row("DE", "verbunden", NOW)
+        self.assertEqual((ohne["state"], ohne["last_error_kind"], ohne["last_success_at"]), ("degraded", "kein_import", None))
         ab = e.health_row("FR", "euler_abgelehnt", NOW, grund="handshake_403")
         self.assertEqual((ab["state"], ab["last_error_kind"], ab["last_success_at"]), ("blocked", "handshake_403", None))
         un = e.health_row("DE", "euler_ungeprueft", NOW, grund="ungueltig Grund!")   # unzulaessiger Grund -> Zustand
         self.assertEqual((un["state"], un["last_error_kind"]), ("degraded", "euler_ungeprueft"))
-        self.assertIsNone(e.health_row("DE", "lokale_startsperre", NOW))            # lokale Sperre: keine Meldung
+        lok = e.health_row("DE", "lokale_startsperre", NOW)                          # Pruefer-2 P3: meldet "aus"
+        self.assertEqual((lok["state"], lok["last_error_kind"]), ("degraded", "lokale_startsperre"))
         for bad in (("XX", "verbunden"), ("DE", "irgendwas")):
             with self.assertRaises(ValueError):
                 e.health_row(*bad, NOW)

@@ -216,9 +216,26 @@ function hasOpenRealError(own: HealthRow[]): boolean {
  * Fehler und veraltete Meldungen bleiben sichtbar (sourceState: blocked vor allem anderen, dann Alter).
  * Ohne Euler-Zeile gilt unveraendert room_ws (heutiges Verhalten).
  */
+export const EULER_ABANDON_MS = 60 * 60_000; // Euler meldet so lange nichts mehr -> gilt als abgeschaltet (Rueckweg)
+export const WS_BLOCK_FRESH_MS = 30 * 60_000; // frische Sperre des alten Lesers bleibt immer sichtbar
+
 export function captureState(rows: HealthRow[], market: string, now: number): SourceState {
+  const ws = sourceState(rows, "room_ws", market, now);
+  const own = rows.filter((r) => r.service === "room_euler" && (r.market === market || r.market === "ALL"));
+  const lastReport = Math.max(...own.map((r) => r.reportedAt ?? r.lastSuccessAt ?? r.lastErrorAt ?? -Infinity));
+  // Pruefer-2 P2 (Rueckweg): Euler-Zeilen werden nie geloescht; meldet Euler 60 Min. nichts, gilt wieder room_ws
+  if (!own.length || !Number.isFinite(lastReport) || now - lastReport > EULER_ABANDON_MS) return ws;
   const euler = sourceState(rows, "room_euler", market, now);
-  return euler === "not_connected" ? sourceState(rows, "room_ws", market, now) : euler;
+  if (ws === "blocked") {
+    // Pruefer-2 P2: eine FRISCHE Sperre des alten Lesers bleibt sichtbar. Massgeblich ist der Zeitpunkt der Sperre
+    // (last_error_at), nicht reported_at: der Raster meldet die alte Sperre von 04:56 bei jedem Lauf erneut.
+    const blockAt = Math.max(...rows
+      .filter((r) => r.service === "room_ws" && r.state === "blocked" && (r.market === market || r.market === "ALL"))
+      .map((r) => r.lastErrorAt ?? r.reportedAt ?? -Infinity));
+    const eulerOk = Math.max(...own.map((r) => (r.state === "ok" ? r.lastSuccessAt ?? -Infinity : -Infinity)));
+    if (!Number.isFinite(blockAt) || now - blockAt <= WS_BLOCK_FRESH_MS || blockAt >= eulerOk) return "blocked";
+  }
+  return euler;
 }
 
 function healthBase(own: HealthRow[], now: number, staleMs: number): SourceState {

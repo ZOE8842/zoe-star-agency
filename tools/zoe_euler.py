@@ -432,20 +432,29 @@ ZUSTAND_TEXT = {
 }
 
 
-def health_row(market, zustand, now_ms, *, grund=None, last_success_ms=None):
+def health_row(market, zustand, now_ms, *, importiert=False, grund=None, last_success_ms=None):
     """ENTWURF (EULER-WERT-0901 Punkt 4): eigene Zustandsmeldung fuer /api/sync/live-rooms (health[]),
-    service "room_euler". Abbildung: verbunden -> ok, euler_abgelehnt -> blocked, euler_ungeprueft -> degraded.
-    lokale_startsperre -> KEINE Meldung (None): die lokale Sperre ist kein Euler-Zustand; die Anzeige bleibt dann
-    beim bisherigen Weg (room_ws). Keine Personendaten, nur feste Gruende."""
+    service "room_euler". Abbildung: verbunden UND Import angenommen (importiert=True) -> ok;
+    verbunden ohne angenommenen Import -> degraded "kein_import" (Pruefer-2 P1: Verbindung ist noch keine Erfassung);
+    euler_abgelehnt -> blocked; euler_ungeprueft -> degraded; lokale_startsperre -> degraded "lokale_startsperre"
+    (kein Euler-Fehler, aber die Erfassung laeuft nicht; Pruefer-2 P3). Keine Personendaten, nur feste Gruende."""
     if market not in ("DE", "FR") or zustand not in ZUSTAENDE:
         raise ValueError("invalid_health")
-    if zustand == "lokale_startsperre":
-        return None
-    state = {"verbunden": "ok", "euler_abgelehnt": "blocked", "euler_ungeprueft": "degraded"}[zustand]
-    kind = None if zustand == "verbunden" else (grund if isinstance(grund, str) and re.fullmatch("[a-z0-9_]{1,40}", grund) else zustand)
+    erfasst = zustand == "verbunden" and importiert is True
+    if erfasst:
+        state, kind = "ok", None
+    elif zustand == "verbunden":
+        state, kind = "degraded", "kein_import"
+    elif zustand == "euler_abgelehnt":
+        state = "blocked"
+        kind = grund if isinstance(grund, str) and re.fullmatch("[a-z0-9_]{1,40}", grund) else zustand
+    else:
+        state = "degraded"
+        kind = grund if isinstance(grund, str) and re.fullmatch("[a-z0-9_]{1,40}", grund) else zustand
+    success = now_ms if erfasst else last_success_ms
     return dict(service="room_euler", market=market, state=state,
-                last_success_at=iso(now_ms if zustand == "verbunden" else last_success_ms) if (zustand == "verbunden" or last_success_ms) else None,
-                last_error_at=None if zustand == "verbunden" else iso(now_ms), last_error_kind=kind, reported_at=iso(now_ms))
+                last_success_at=iso(success) if success else None,
+                last_error_at=None if erfasst else iso(now_ms), last_error_kind=kind, reported_at=iso(now_ms))
 
 
 # Schliesscodes ohne Ablehnung (Abgleich Agent 04, BEFUND_EULER_WS_2026-12-23.md 6.8)

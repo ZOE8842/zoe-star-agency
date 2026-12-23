@@ -88,12 +88,14 @@ Gleichheitstests: `tools/test_zoe_euler_angleich.py` lädt `supporter_gifts.py` 
 - Belegt werden kann er erst an einem echten Euler-Ereignis mit bekanntem Geschenk. Das ist nur im freigegebenen Betrieb möglich, nicht im Test.
 
 **Eigene Zustandsmeldung (Entwurf):**
-- `health_row(market, zustand, now_ms, grund=…)` erzeugt eine `health[]`-Zeile mit `service="room_euler"`. Abbildung:
-  - `verbunden` → `ok`
+- `health_row(market, zustand, now_ms, importiert=…, grund=…)` erzeugt eine `health[]`-Zeile mit `service="room_euler"`. Abbildung:
+  - `verbunden` und Import angenommen (`importiert=True`) → `ok`
+  - `verbunden` ohne angenommenen Import → `degraded`/`kein_import` (Verbindung ist noch keine Erfassung)
   - `euler_abgelehnt` → `blocked`
   - `euler_ungeprueft` → `degraded`
-  - `lokale_startsperre` → keine Meldung
-- Die App (`lib/live/view.ts captureState`, eingebaut in `lib/live/data.ts`) nimmt für die Supporter-Erfassung die Euler-Zeile, sobald es eine gibt. Ohne Euler-Zeile gilt unverändert `room_ws`.
+  - `lokale_startsperre` → `degraded`/`lokale_startsperre` (kein Euler-Fehler, aber Erfassung aus)
+- Die App (`lib/live/view.ts captureState`, eingebaut in `lib/live/data.ts`) nimmt für die Supporter-Erfassung die Euler-Zeile, solange Euler höchstens 60 Minuten alt gemeldet hat. Sonst und ohne Euler-Zeile gilt unverändert `room_ws`.
+- Eine Sperre des alten Lesers bleibt sichtbar, wenn sie frisch ist (`last_error_at` höchstens 30 Minuten alt) oder nach dem letzten Euler-Erfolg liegt. Maßgeblich ist der Sperrzeitpunkt, nicht `reported_at`, weil der Raster die alte Sperre von 04:56 bei jedem Lauf erneut meldet.
 - Damit überlagert die alte Sperre des alten Lesers (`room_ws`/ALL, 04:56) keinen neuen Euler-Stand. Echte Euler-Sperren, Fehler und veraltete Meldungen bleiben sichtbar (`tests/euler-anzeige.test.mjs`).
 
 **Anschluss an den Sender, Stand: nicht betriebsbereit.** Konkrete Blocker:
@@ -111,4 +113,9 @@ Gleichheitstests: `tools/test_zoe_euler_angleich.py` lädt `supporter_gifts.py` 
 
 Rückweg unverändert:
 - Den Euler-Weg nicht starten bzw. eine `GESPERRT.txt` im Euler-Ordner anlegen.
-- Die App-Anzeige fällt ohne `room_euler`-Zeilen automatisch auf `room_ws` zurück.
+- Die App-Anzeige fällt auf `room_ws` zurück, sobald Euler 60 Minuten nichts mehr meldet. Die Zeilen in `live_source_health` werden nie gelöscht, deshalb wird der Rückfall über das Alter gesteuert und nicht darüber, ob eine Zeile vorhanden ist.
+
+Grenzen der Zustandsmeldung (Prüfer 76922ec, P3):
+- Gründe ohne Euler-Kontakt (`kontingent`, `empty_watchlist`, `no_attempt`) erscheinen als `degraded` („nicht erreichbar“). Gemeint ist „nicht versucht“, nicht „Euler-Fehler“.
+- „ok“ für einen Markt bedeutet: Für mindestens einen Raum wurde ein Import angenommen. Eine vollständige Erfassung aller Räume belegt es nicht.
+- `health_row` erzeugt nur DE/FR. Eine Euler-Zeile mit ALL (nur von einem anderen Schreiber) würde als Sperre für jeden Markt gelten (fail-closed).
