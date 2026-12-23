@@ -87,6 +87,10 @@ grant select on table public.live_take_results to service_role;
 -- Frist ab Klick (Entwurf: 15 Min., Wert mit 02/Nesip festlegen)
 create or replace function public.live_take_frist() returns interval
   language sql immutable set search_path to 'pg_catalog' as $$ select interval '15 minutes' $$;
+-- Sichtungsfrist beim Klick: wie alt die letzte LIVE-Sichtung beim Klick hoechstens sein darf.
+-- Standard 3 Min. (geltende Regel). Eine Lockerung (z. B. 15 Min. wie die Anzeigefrist) entscheidet Nesip.
+create or replace function public.live_take_klick_frist() returns interval
+  language sql immutable set search_path to 'pg_catalog' as $$ select interval '3 minutes' $$;
 -- LIVE-Regel beim Abschluss: 'streng' (Standard) oder 'beim_klick' (Variante B, nur nach Nesips Entscheidung)
 create or replace function public.live_take_live_rule() returns text
   language sql immutable set search_path to 'pg_catalog' as $$ select 'streng'::text $$;
@@ -138,8 +142,9 @@ begin
   if not r.in_master or exists (select 1 from public.live_rooms t where t.creator_id = p_creator_id and t.is_team) then
     return jsonb_build_object('ok', false, 'reason', 'not_candidate');
   end if;
-  -- LIVE beim Klick: geltende 3-Minuten-Regel, keine Lockerung
-  if r.status <> 'live' or r.status_at > v_now or r.status_at < v_now - interval '3 minutes' then
+  -- LIVE beim Klick: Sichtung hoechstens live_take_klick_frist() alt (Standard 3 Min., keine Lockerung).
+  -- Aeltere Sichtung: KEIN Auftrag, nichts angefordert, Grund live_not_fresh.
+  if r.status <> 'live' or r.status_at > v_now or r.status_at < v_now - public.live_take_klick_frist() then
     return jsonb_build_object('ok', false, 'reason', 'live_not_fresh');
   end if;
 
@@ -320,6 +325,7 @@ $$;
 
 revoke all on function public.live_take_frist() from public, anon, authenticated;
 revoke all on function public.live_take_live_rule() from public, anon, authenticated;
+revoke all on function public.live_take_klick_frist() from public, anon, authenticated;
 revoke all on function public.live_take_click(text, text, text, bigint, integer) from public, anon;
 revoke all on function public.live_take_finish(bigint) from public, anon;
 revoke all on function public.live_take_cancel(bigint) from public, anon;

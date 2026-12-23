@@ -303,3 +303,15 @@ test('Codex-P2 (3c0a3eb, statisch): Aufraeumen beim Klick nur fuer den gesperrte
   assert.match(body, /where user_id = v_uid and creator_id = p_creator_id and state = 'offen' and expires_at <= clock_timestamp\(\);/)
   assert.ok(body.lastIndexOf('v_now := clock_timestamp();') > body.indexOf("state = 'offen' for update;"))
 })
+
+test('Sichtung beim Klick zwischen 3 und 15 Min. alt: kein Auftrag, Grund live_not_fresh; Frist ist ein benannter Wert', async () => {
+  for (const age of ['3 minutes 30 seconds', '10 minutes', '14 minutes 59 seconds']) {
+    const t = await db()
+    await t.room({ago: age})
+    const r = await t.click()
+    assert.deepEqual({...r}, {ok: false, reason: 'live_not_fresh'}, age)
+    assert.equal((await t.pg.query(`select count(*)::int n from public.live_take_orders`)).rows[0].n, 0, age)
+  }
+  assert.match(M, /live_take_klick_frist\(\) returns interval\s+language sql immutable set search_path to 'pg_catalog' as \$\$ select interval '3 minutes' \$\$/)
+  assert.match(M, /r\.status_at < v_now - public\.live_take_klick_frist\(\)/)
+})
