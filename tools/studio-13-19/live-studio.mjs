@@ -19,6 +19,22 @@ export function quelleStatus(snap, jetzt = new Date()) {
   return { zustand: "aktuell", grund: "ok", alterS: Math.max(0, Math.round(alter)) };
 }
 
+// Gruende, mit denen der LIVE-Raster-Dienst (live_raster_sync.py, Signaturweg ueber EulerStream) Verbindungen verweigert.
+// Quelle der Namen: euler_grund im Dienst. Nur der Grund wird angezeigt, nie Schluessel oder Adressen.
+export const EULER_GRUENDE = Object.freeze({
+  sign_key_missing: { zustand: "ausfall", text: "Signaturschluessel fehlt (Dienst darf keine Verbindung aufbauen)" },
+  sign_quota_unreadable: { zustand: "ausfall", text: "Kontingentdatei nicht lesbar (aus Sicherheit keine neuen Verbindungen)" },
+  sign_quota_exhausted: { zustand: "ausfall", text: "Tageskontingent der Signatur aufgebraucht" },
+  sign_quota_unsaved: { zustand: "ausfall", text: "Kontingent konnte nicht gespeichert werden (keine neuen Verbindungen)" },
+});
+
+// Datenquelle plus Ausfallgrund des Signaturwegs zusammenfuehren. Unbekannter Grund = Ausfall mit neutralem Text, nie "ok".
+export function quelleMitGrund(snap, grund, jetzt = new Date()) {
+  const q = quelleStatus(snap, jetzt);
+  if (!grund) return q;
+  const g = EULER_GRUENDE[grund] ?? { zustand: "ausfall", text: "Signaturweg meldet einen unbekannten Grund" };
+  return { zustand: "ausfall", grund: g.text, ursache: Object.hasOwn(EULER_GRUENDE, grund) ? grund : "unbekannt" };
+}
 // Beispiel-Spiele (eigene, rein anzeigend). Jedes liest nur Felder aus snap.
 export const SPIELE = [
   { id: "ziel", name: "Münzen-Ziel", feld: "muenzen_session", ziel: 5000, einheit: "Münzen" },

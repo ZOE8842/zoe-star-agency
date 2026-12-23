@@ -281,6 +281,21 @@ test("LIVE Studio: Simulator-Kopie ist bytegleich zum Original oder bewusst doku
   }
 });
 
+test("LIVE Studio: Signatur-Ausfallgruende des Raster-Dienstes werden als Ausfall gezeigt, nie als ok", () => {
+  const snap = { status: "live", muenzen_session: 10, measured_at: vor(5) };
+  assert.equal(ls.quelleMitGrund(snap, null, JETZT).zustand, "aktuell");
+  for (const g of ["sign_key_missing", "sign_quota_unreadable", "sign_quota_exhausted", "sign_quota_unsaved"]) {
+    const q = ls.quelleMitGrund(snap, g, JETZT);
+    assert.equal(q.zustand, "ausfall");
+    assert.equal(q.ursache, g);
+    assert.ok(!/https?:|key=|[A-Za-z0-9]{32,}/.test(q.grund)); // nie Schluessel oder Adresse
+  }
+  const unb = ls.quelleMitGrund(snap, "etwas_neues", JETZT);
+  assert.equal(unb.zustand, "ausfall");
+  assert.equal(unb.ursache, "unbekannt");
+  assert.equal(ls.quelleMitGrund(snap, "__proto__", JETZT).ursache, "unbekannt");
+});
+
 test("LIVE Studio: HTML maskiert fremde Zeichen", () => {
   const html = ls.baueVorschauHtml([{ name: "<b>x</b>", snap: null }], JETZT);
   assert.ok(!html.includes("<b>x</b>"));
