@@ -70,8 +70,29 @@ SPERR_LOCK = "katalog.lock"  # exklusiv je Anfrage (Pruefer A P2: Kontingent-Wet
 _HALT_IM_PROZESS = None
 
 
+# Codex d587e82 Punkt 3: Sperrcodes nur aus dieser festen Liste; alles andere wird "unbekannt"
+SPERR_CODES = frozenset({
+    "halt", "belegt", "sperre_unmoeglich", "kontingent_erschoepft", "kontingent_unlesbar",
+    "kontingent_unschreibbar", "kontrollordner_fehlt", "ohne_sperre", "parameter_ungueltig",
+    "raum_nicht_zugelassen", "route_nicht_freigegeben", "schalter_aus", "schluessel_fehlt", "tls_pflicht",
+    "unverified_code", "unbekannt",
+})
+
+
 class KatalogGesperrt(Exception):
-    """Anfrage vor dem Netz abgewiesen (Grund als kurzer Code, nie mit Inhalt)."""
+    """Anfrage vor dem Netz abgewiesen. Die Meldung ist immer ein Code aus SPERR_CODES (nie ein Inhalt),
+    schon beim Erzeugen gefiltert: so liegt nirgends eine Originalmeldung in einer lokalen Variable."""
+
+    def __init__(self, code="unbekannt"):
+        super().__init__(code if type(code) is str and code in SPERR_CODES else "unbekannt")
+
+
+class _NetzFehler(RuntimeError):
+    """Interner Netz- bzw. Ausgangsfehler. Meldung nur "netz_<Bezeichner>", schon beim Erzeugen gefiltert."""
+
+    def __init__(self, name):
+        sicher = name if type(name) is str and re.fullmatch(r"[A-Za-z][A-Za-z0-9_]{0,59}", name) else "unbekannt"
+        super().__init__("netz_" + sicher)
 
 
 def _eindeutig(paare):
@@ -298,15 +319,16 @@ class EulerRest:
         try:
             return self._anfrage_innen(route, path, params, schluessel, halter)
         except KatalogGesperrt as exc:
-            art, wert = "sperre", str(exc)  # nur eigene, kurze Codes
+            art, wert = "sperre", exc.args[0]  # schon beim Erzeugen auf SPERR_CODES gefiltert
             exc.__traceback__ = None
-        except RuntimeError as exc:
-            m = str(exc)
-            art, wert = "netz", (m if re.fullmatch(r"netz_[A-Za-z0-9_]{1,60}", m) else "netz_unbekannt")
+        except _NetzFehler as exc:
+            art, wert = "netz", exc.args[0]  # schon beim Erzeugen auf "netz_<Bezeichner>" gefiltert
             exc.__traceback__ = None
         except BaseException as exc:
             if isinstance(exc, Exception):
-                art, wert = "intern", "intern_" + type(exc).__name__
+                # Codex d587e82 Punkt 3: andere Ausnahmen (z. B. RuntimeError mit Schluessel aus einem Callback)
+                # nur mit ihrem Typnamen, nie mit ihrer Meldung
+                art, wert = "intern", "intern_" + _NetzFehler(type(exc).__name__).args[0][len("netz_"):]
             else:
                 art = "abbruch"
                 wert, code = _abbruch_einordnen(exc)
@@ -366,6 +388,7 @@ class EulerRest:
         abbruch_code = None
         r = None
         sperrstatus = False
+        vollstaendig = False
         schliess_abbruch = None
         teile, groesse = [], 0
         try:
@@ -418,6 +441,11 @@ class EulerRest:
                     teile.append(stueck)
                 if abgelaufen.is_set() or time.monotonic() > ende:
                     raise TimeoutError  # Codex P2: EOF erst nach Fristablauf zaehlt nicht
+                # Codex d587e82 Punkt 1: vollstaendig nur, wenn belegt: Content-Length genau erfuellt
+                # (http.client: length == 0) oder chunked ohne Fehler bis zum Ende gelesen. Ein Verbindungsende
+                # ohne Laengenangabe ist KEIN Beleg.
+                laenge = getattr(r, "length", None)
+                vollstaendig = getattr(r, "chunked", False) is True or (type(laenge) is int and laenge == 0)
         except BaseException as exc:  # Pruefer A R4: auch KeyboardInterrupt/SystemExit nach dem Senden halten
             # Codex 614b168 (Rest P2-4): hier NUR einordnen und den Halt ohne Dateizugriff vormerken.
             # Halt schreiben, Log und Werfen erst ausserhalb des except, damit keine neue Ausnahme die
@@ -465,19 +493,25 @@ class EulerRest:
             _abbruch_werfen(abbruch, abbruch_code)  # neu, ohne Originalmeldung, ohne Kette
         if fehler_name is not None:
             # Pruefer A R4: ausserhalb des except-Blocks erzeugt -> kein __context__ mit Original-Ausnahme
-            raise RuntimeError(f"netz_{fehler_name}")
+            raise _NetzFehler(fehler_name)
         if sperrstatus:
             self._gemerkt[schluessel] = (status, None)
             self._log(route, "abgerufen", status, verbrauch)
             return status, None
+        doc = None
         try:
             doc = json.loads(b"".join(teile), object_pairs_hook=_eindeutig)
         except (ValueError, RecursionError):
             doc = None
-        if type(doc) is not dict:
-            doc = None
+        if not vollstaendig or type(doc) is not dict:
+            # Codex d587e82 Punkt 1/2: abgeschnitten, ohne Laengenbeleg, leer, unlesbar, mehrdeutig oder kein
+            # Objekt -> Ausgang unklar: Halt bleibt und wird als Datei belegt (gleich welcher HTTP-Status)
+            self._halt_schreiben(route, "unklar")
+            self._log(route, "unklare_antwort", status, verbrauch)
+            raise _NetzFehler("unklare_antwort")
         ergebnis = (status, doc)
-        self._halt_zuruecknehmen(route)  # eindeutiger Ausgang: Vormerkung "unklar" zuruecknehmen
+        # einzige Stelle, die den Halt zuruecknimmt: nur nach vollstaendiger, eindeutiger Antwort (JSON-Objekt)
+        self._halt_zuruecknehmen(route)
         self._gemerkt[schluessel] = ergebnis
         self._log(route, "abgerufen", status, verbrauch)
         return ergebnis

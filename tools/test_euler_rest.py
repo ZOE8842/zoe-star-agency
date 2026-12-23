@@ -2,6 +2,7 @@
 """Tests euler_rest.py: Schalter, Freigabeliste, Halt, Deduplizierung, Kontingent, Groesse, Stopp, Protokoll.
 Kein Netz: die Verbindung ist eine Attrappe. Aufruf: cd tools && python -B test_euler_rest.py"""
 import json
+import os
 import tempfile
 import unittest
 from datetime import datetime, timezone
@@ -20,9 +21,13 @@ class Antwort:
     def __init__(self, status, body):
         self.status = status
         self._b = body if isinstance(body, bytes) else json.dumps(body).encode()
+        self.length = len(self._b)  # wie http.client: Restlaenge laut Content-Length
+        self.chunked = False
 
     def read(self, n=-1):
         b, self._b = self._b[:n], self._b[n:]
+        if self.length is not None:
+            self.length -= len(b)
         return b
 
 
@@ -110,8 +115,14 @@ class Weg(Basis):
 
     def test_weiterleitung_wird_nicht_verfolgt(self):
         c, st = self.client(status=302, body=b"")
-        self.assertEqual(E.suche_agenturen(c, "ZOE STAR"), ("http_error", None))
+        # keine Weiterleitung verfolgt; leerer Body ist kein eindeutiger Ausgang -> unklar mit Halt
+        self.assertEqual(E.suche_agenturen(c, "ZOE STAR"), ("client_error", None))
         self.assertEqual(st["anfragen"], 1)
+        self.assertIn("http=unklar", (self.ordner / E.HALT_DATEI).read_text(encoding="utf-8"))
+        E._HALT_IM_PROZESS = None
+        (self.ordner / E.HALT_DATEI).unlink()
+        c, st = self.client(status=302, body={"code": 302})
+        self.assertEqual(E.suche_agenturen(c, "andere"), ("http_error", None))  # eindeutig, aber nicht verfolgt
 
 
 class Stopp(Basis):
@@ -995,11 +1006,14 @@ class Json1803(Basis):
         self.assertEqual(st["anfragen"], 0)
 
     def test_antwort_mit_doppeltem_schluessel_ungueltig(self):
+        # seit Codex d587e82: mehrdeutig = Ausgang unklar -> client_error und Halt (nicht mehr "invalid")
         c, st = self.client(body=b'{"code":404,"code":200,"agencies":[],"has_more":false}')
-        self.assertEqual(E.suche_agenturen(c, "Test")[0], "invalid")
+        self.assertEqual(E.suche_agenturen(c, "Test")[0], "client_error")
+        self.assertIn("http=unklar", (self.ordner / E.HALT_DATEI).read_text(encoding="utf-8"))
         E._HALT_IM_PROZESS = None
+        (self.ordner / E.HALT_DATEI).unlink()
         c, st = self.client(body=b'{"code":200,"agencies":[{"agency_id":5,"name":"A","name":"B"}],"has_more":false}')
-        self.assertEqual(E.suche_agenturen(c, "Test2")[0], "invalid")  # auch verschachtelt
+        self.assertEqual(E.suche_agenturen(c, "Test2")[0], "client_error")  # auch verschachtelt
 
     def test_meldung_ohne_inhalt(self):
         with self.assertRaises(ValueError) as ctx:
@@ -1077,8 +1091,9 @@ class Codex2fb3957(Basis):
         self.assertNotIn(KEY, repr(exc.args))
         tb = exc.__traceback__
         while tb is not None:
-            for name, wert in tb.tb_frame.f_locals.items():
-                self.assertNotIn(KEY, repr(wert), f"Frame {tb.tb_frame.f_code.co_name}: {name}")
+            if os.path.basename(tb.tb_frame.f_code.co_filename) == "euler_rest.py":
+                for name, wert in tb.tb_frame.f_locals.items():
+                    self.assertNotIn(KEY, repr(wert), f"Frame {tb.tb_frame.f_code.co_name}: {name}")
             tb = tb.tb_next
 
     def _fang(self, c):
@@ -1168,6 +1183,113 @@ class Codex2fb3957(Basis):
         exc = self._fang(c)
         self.assertIsInstance(exc, RuntimeError)
         self._ohne_schluessel(exc)
+
+
+class Codexd587e82(LokalerTropfServer):
+    """Codex-Review zu d587e82: Halt nur bei nachweislich vollstaendiger und eindeutiger Antwort zuruecknehmen;
+    keine Originalmeldung in Frame-Lokalen."""
+    test_429_dann_troepfelnde_header = None
+    test_200_dann_troepfelnder_body = None
+    test_200_chunked_troepfelt = None
+    test_schnelle_gueltige_antwort_ok = None
+
+    def _antwort(self, kopf_zeilen, body=b""):
+        return [(("HTTP/1.1 " + kopf_zeilen[0] + CRLF) + "".join(z + CRLF for z in kopf_zeilen[1:]) + CRLF).encode()
+                + body]
+
+    def _unklar(self, erg):
+        self.assertEqual(erg[0], "client_error")
+        self.assertIn("http=unklar", (self.ordner / E.HALT_DATEI).read_text(encoding="utf-8"))
+        self.assertIsNotNone(E._HALT_IM_PROZESS)
+
+    # 1) vorzeitiges Verbindungsende
+    def test_1_content_length_nicht_erfuellt(self):
+        kopf = self._antwort(["200 OK", "Content-Length: 1000"], b'{"code":200}')
+        erg, _ = self._lauf(self._server(kopf, lambda: []))
+        self._unklar(erg)
+
+    def test_1_ohne_laenge_und_ohne_chunked(self):
+        body = json.dumps({"code": 200, "agencies": [], "has_more": False}).encode()
+        kopf = self._antwort(["200 OK", "Connection: close"], body)
+        erg, _ = self._lauf(self._server(kopf, lambda: []))
+        self._unklar(erg)  # Verbindungsende allein ist kein Vollstaendigkeitsbeleg
+
+    def test_1_chunked_vollstaendig_ok(self):
+        body = json.dumps({"code": 200, "agencies": [], "has_more": False}).encode()
+        stueck = (format(len(body), "x") + CRLF).encode() + body + CRLF.encode() + ("0" + CRLF + CRLF).encode()
+        kopf = self._antwort(["200 OK", "Transfer-Encoding: chunked"], stueck)
+        erg, _ = self._lauf(self._server(kopf, lambda: []))
+        self.assertEqual(erg, ("empty", ((), False)))
+        self.assertIsNone(E._HALT_IM_PROZESS)
+
+    def test_1_chunked_abgeschnitten(self):
+        kopf = self._antwort(["200 OK", "Transfer-Encoding: chunked"], ("64" + CRLF + '{"code":').encode())
+        erg, _ = self._lauf(self._server(kopf, lambda: []))
+        self._unklar(erg)
+
+    # 2) mehrdeutiger, unlesbarer, kein Objekt, leer
+    def test_2_body_faelle_je_status(self):
+        faelle = [("200 OK", b'{"code":404,"code":200}'), ("200 OK", b'[1,2]'), ("200 OK", b'nicht json'),
+                  ("200 OK", b''), ("404 Not Found", b''), ("500 Internal Server Error", b''),
+                  ("503 Service Unavailable", b'"text"')]
+        for status, body in faelle:
+            with self.subTest(status=status, body=body):
+                for f in self.ordner.iterdir():
+                    f.unlink()
+                E._HALT_IM_PROZESS = None
+                kopf = self._antwort([status, "Content-Length: " + str(len(body))], body)
+                erg, _ = self._lauf(self._server(kopf, lambda: []))
+                self._unklar(erg)
+
+    def test_2_eindeutige_fehlerantwort_nimmt_halt_zurueck(self):
+        # 500 mit vollstaendigem, eindeutigem JSON-Objekt: Ausgang eindeutig -> kein Halt (http_error)
+        body = b'{"code":500,"message":"x"}'
+        kopf = self._antwort(["500 Internal Server Error", "Content-Length: " + str(len(body))], body)
+        erg, _ = self._lauf(self._server(kopf, lambda: []))
+        self.assertEqual(erg, ("http_error", None))
+        self.assertIsNone(E._HALT_IM_PROZESS)
+        self.assertFalse((self.ordner / E.HALT_DATEI).exists())
+
+    # 3) keine Originalmeldung in Frame-Lokalen
+    def _ohne_schluessel(self, exc):
+        import traceback
+        self.assertIsNone(exc.__context__)
+        self.assertNotIn(KEY, "".join(traceback.format_exception(exc)))
+        tb = exc.__traceback__
+        while tb is not None:
+            if os.path.basename(tb.tb_frame.f_code.co_filename) == "euler_rest.py":
+                for name, wert in tb.tb_frame.f_locals.items():
+                    self.assertNotIn(KEY, repr(wert), f"Frame {tb.tb_frame.f_code.co_name}: {name}")
+            tb = tb.tb_next
+
+    def test_3_runtimeerror_mit_schluessel_aus_uhr(self):
+        aufrufe = {"n": 0}
+
+        def uhr():
+            aufrufe["n"] += 1
+            if aufrufe["n"] > 1:  # erster Aufruf: Kontingent; danach beim Protokollieren
+                raise RuntimeError("uhr " + KEY)
+            return UHR()
+        v, st = attrappe()
+        c = E.EulerRest(lambda: KEY, self.ordner, lauf_id="l1", sitzung_id="s1", verbindung=v, uhr=uhr)
+        try:
+            c._get("/webcast/agencies/catalog/search", {"query": "ZOE STAR", "page": 1})
+            self.fail("keine Ausnahme")
+        except BaseException as exc:
+            self.assertIsInstance(exc, RuntimeError)
+            self._ohne_schluessel(exc)
+
+    def test_3_sperrcode_nur_aus_fester_liste(self):
+        v, st = attrappe()
+        c = E.EulerRest(lambda: KEY, self.ordner, lauf_id="l1", sitzung_id="s1", verbindung=v, uhr=UHR)
+        with mock.patch.object(E.EulerRest, "_pruefe_halt", side_effect=E.KatalogGesperrt("x " + KEY)):
+            try:
+                c._get("/webcast/agencies/catalog/search", {"query": "ZOE STAR", "page": 1})
+                self.fail("keine Ausnahme")
+            except E.KatalogGesperrt as exc:
+                self.assertEqual(str(exc), "unbekannt")
+                self._ohne_schluessel(exc)
+        self.assertEqual(str(E.KatalogGesperrt("halt")), "halt")
 
 
 class DedupKontingent(Basis):
