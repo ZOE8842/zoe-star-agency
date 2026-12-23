@@ -64,3 +64,15 @@ test('zoeDecide: frisches verspaetetes Ergebnis wird erst geprueft, bevor die An
   assert.ok(block.indexOf('validateTake(') < block.indexOf('live_request_check'))
   assert.match(block, /roomTTL: TAKE_ROOM_TTL_MS, checkTTL: TAKE_CHECK_TTL_MS/)   // 3-Minuten-Grenzen bleiben
 })
+
+test('Codex/Pruefer-P2: automatische Bestaetigung bindet sich an Raum/Sitzung, ausgeblendet wird nie zugeordnet', () => {
+  const ui = read('vendor/zoe-ui/src/ui.js')
+  assert.match(ui, /api\.decide\(\{id,state:'mine',version,expectRoom:original\.videoKey,expectSession:original\.session\}\)/)
+  assert.ok(read('public/zoe-ui/zoe.js').includes("expectRoom:original.videoKey,expectSession:original.session"))
+  const a = read('app/portal/admin/zoe/actions.ts')
+  assert.match(a, /expectRoom: z\.string\(\)\.regex\(\/\^\[0-9\]\{1,32\}\$\/\)\.optional\(\),/)
+  const i = a.indexOf('(expectRoom !== undefined && room.room !== expectRoom)')
+  assert.ok(i > 0 && i < a.indexOf('live_request_check'))                 // vor jeder Anforderung
+  assert.ok(a.indexOf('if (state === "mine" && hides.ids.has(id))') < a.indexOf('planDecision(id, current'))
+  assert.match(read('components/zoe-ui/ZoeAdmin.tsx'), /typeof expectRoom === "string" \? \{ expectRoom \}/)
+})

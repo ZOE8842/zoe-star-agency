@@ -822,7 +822,8 @@ function mount(el,api,opts={}){
    pending=true;
    showWait('Bestätigung wird geprüft …',false);
    try{
-     const rc=await api.decide({id,state:'mine',version});
+     /* 00 (Codex/Pruefer-P2): Server prueft gedrueckten Raum und Sitzung, auch ohne gefundenen Eintrag */
+     const rc=await api.decide({id,state:'mine',version,expectRoom:original.videoKey,expectSession:original.session});
      stopAuto();undo={id,version:rc.revision,previous:rc.previous};await refresh();toast('Dir zugeordnet',true);
    }catch(e){
      if(e?.retry==='pruefung'&&current()){showWait(waiting);later()}

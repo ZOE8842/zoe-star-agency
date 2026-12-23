@@ -75,9 +75,11 @@ export function ZoeAdmin({ start, market, initial = null }: { start: ZoeView; ma
         if (!res.ok) throw fail(res.message);
         return res.data;
       },
-      async decide({ id, state, version, confirm }) {
+      async decide({ id, state, version, confirm, expectRoom, expectSession }) {
         // ZOE 1.4: confirm nur nach dem Dialog "Ja, global aktivieren"
-        const res = await zoeDecide({ id, state, version, market: currentMarket, ...(confirm ? { confirm } : {}) });
+        // B1: automatische Bestaetigung bindet sich an gedrueckten Raum und Sitzung
+        const res = await zoeDecide({ id, state, version, market: currentMarket, ...(confirm ? { confirm } : {}),
+          ...(typeof expectRoom === "string" ? { expectRoom } : {}), ...(typeof expectSession === "number" ? { expectSession } : {}) });
         // Hotfix 7.1.5: Kennzeichen "Pruefung laeuft" an die Oberflaeche durchreichen
         if (!res.ok) throw Object.assign(fail(res.message), res.retry ? { retry: res.retry } : {});
         return { revision: res.revision, previous: res.previous };

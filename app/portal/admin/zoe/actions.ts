@@ -73,6 +73,9 @@ const DecideInput = z.object({
   market: z.enum(["DE", "FR"]),
   // ZOE 1.4: Bestaetigungstext aus dem Dialog "Ja, global aktivieren"
   confirm: z.string().max(200).optional(),
+  // B1 (Codex/Pruefer-P2): automatische Bestaetigung bindet sich an den gedrueckten Raum und die Sitzung
+  expectRoom: z.string().regex(/^[0-9]{1,32}$/).optional(),
+  expectSession: z.number().int().min(0).optional(),
 });
 
 const hhmm = (t: number) =>
@@ -83,7 +86,7 @@ export async function zoeDecide(raw: unknown): Promise<DecideOutcome> {
   if (!(await hasLiveAccess(supabase))) return { ok: false, message: NO_ACCESS };
   const parsed = DecideInput.safeParse(raw);
   if (!parsed.success) return { ok: false, message: DECIDE_MESSAGES.bad_request };
-  const { id, state, version, market, confirm } = parsed.data;
+  const { id, state, version, market, confirm, expectRoom, expectSession } = parsed.data;
 
   // Ohne stabile ID (sec_uid) weder zuordnen noch ausschliessen
   if (!hasStableId(id)) return { ok: false, message: DECIDE_MESSAGES.no_stable_id };
@@ -104,6 +107,8 @@ export async function zoeDecide(raw: unknown): Promise<DecideOutcome> {
   } | null;
   const current = row ? { ...row, by: row.decided_by } : null;
   // ZOE 1.1: Besitzer kommt aus der Sitzung (user.id), nie aus dem Browser
+  // B1 (Pruefer-P2): ein fuer mich ausgeblendetes Profil wird nie (automatisch) zugeordnet
+  if (state === "mine" && hides.ids.has(id)) return { ok: false, message: "Für dich ausgeblendet. Nichts bestätigt." };
   const plan = planDecision(id, current, state, version, { viewer: user.id, hidden: hides.ids.has(id) });
   if (!plan.ok) return { ok: false, message: DECIDE_MESSAGES[plan.reason] };
 
@@ -185,6 +190,10 @@ export async function zoeDecide(raw: unknown): Promise<DecideOutcome> {
       .sort((a, b) => b.at - a.at)[0];
     if (!room) return { ok: false, message: DECIDE_MESSAGES.room_unknown };
     roomId = room.room;
+    // B1 (Codex-P2): anderer Raum oder andere Sitzung als gedrueckt -> nichts bestaetigen, nichts anfordern
+    if ((expectRoom !== undefined && room.room !== expectRoom) || (expectSession !== undefined && room.start !== expectSession)) {
+      return { ok: false, message: "Status hat sich geändert. Nichts bestätigt, bitte neu entscheiden." };
+    }
     // B1-Ursache (02/Oberchat 07:1x): live_decide (0068) lehnt Raeume ohne in_master als not_candidate ab.
     // Bis zur Freischaltung per Migration sofort klarer Grund, KEINE Pruefung anfordern (fuehrt nicht zum Ziel).
     if (room.row.in_master !== true) {
