@@ -1088,3 +1088,26 @@ test('v6.7 Codex NACHWEIS-1635: Sichtung 359,90 s alt, 250 ms Sperrwartezeit -> 
     assert.equal(await h.attempts(), 30)
   } finally { await h.pg.exec('rollback') }
 })
+
+test('v6.7 Pruefer A P3-2: Folge-finish nach dem Anhaengen in Fall c - positiv reserviert, negativ nicht_einladbar', async () => {
+  for (const [ergebnis, erwartet] of [['eligible', [true, 'erledigt']], ['not_eligible', [false, 'abgelehnt', 'nicht_einladbar']]]) {
+    const h = await db()
+    const r0 = new Date(Date.now() - 20 * 60_000).toISOString()
+    await h.room({req: r0})                                        // fremd, unter 60 Min.
+    await h.befund('eligible', {ago: '12 minutes'})                // alte Antwort, Beleg nicht mehr frisch
+    await h.pg.exec('begin')
+    let c
+    try {
+      await h.pg.query(`select pg_sleep(0.3)`)
+      await h.befund(ergebnis)                                     // neue Antwort im Wartefenster
+      await h.seen()
+      c = await h.click()
+      await h.pg.exec('commit')
+    } catch (e) { await h.pg.exec('rollback'); throw e }
+    assert.equal((await h.order(c.order)).request_kind, 'angehaengt', ergebnis)
+    const f = await h.finish(c.order)                              // naechste Transaktion: Folge-finish
+    const ist = erwartet.length === 2 ? [f.ok, f.state] : [f.ok, f.state, f.reason]
+    assert.deepEqual(ist, erwartet, ergebnis + ' ' + JSON.stringify(f))
+    assert.equal((await h.decision()) !== undefined, ergebnis === 'eligible', ergebnis)
+  }
+})
