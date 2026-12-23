@@ -13,8 +13,20 @@ test('Quelle und Bundle: Grund nur in der LIVE-Ansicht, in ui.js UND zoe.js (kei
   assert.match(read('public/zoe-ui/zoe.js'), pat)
 })
 
-test('Labels nur aus scout_feed-Zeilen, nie aus room_ws', () => {
-  assert.match(read('lib/zoe-ui/server.ts'), /scoutLabels: r\.row\.source === "scout_feed" \? r\.row\.labels : null,/)
+test('Codex-P2: zoe_*-Labels nur aus scout_feed-Meldungen (Import filtert), Anzeige unabhaengig von row.source', async () => {
+  const {z} = await import('zod')
+  const route = read('app/api/sync/live-rooms/route.ts')
+  const src = route.slice(route.indexOf('const MAX_FUTURE_MS'), route.indexOf('const MetricSchema'))
+  const RoomSchema = new Function('z', 'normalizeLiveHandle', stripTypeScriptTypes(src) + '; return RoomSchema')(z, (h) => String(h).toLowerCase())
+  const base = {market: 'DE', room_id: '7001', handle: 'x1', status: 'live', status_at: new Date(Date.now() - 60000).toISOString()}
+  const labels = ['neu', 'zoe_game_confirmed', 'zoe_speech_ar_only', 'backstage']
+  assert.deepEqual(RoomSchema.parse({...base, source: 'scout_feed', labels}).labels, labels)
+  for (const source of ['room_ws', 'backstage', 'fr_search', 'test']) {
+    const r = RoomSchema.safeParse({...base, source, labels})
+    if (r.success) assert.deepEqual(r.data.labels, ['neu', 'backstage'], source)   // nur zoe_* entfernt, Rest bleibt
+  }
+  assert.equal(RoomSchema.parse({...base, source: 'room_ws'}).labels, undefined)
+  assert.match(read('lib/zoe-ui/server.ts'), /scoutLabels: Array\.isArray\(r\.row\.labels\) \? r\.row\.labels : null,/)
 })
 
 test('nur exakte Kennzeichen zaehlen, keine Ableitung aus Namen, Titel, Schrift oder alten Tags', () => {

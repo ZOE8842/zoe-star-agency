@@ -466,7 +466,9 @@ function candRooms(data: LiveData): CandRoom[] {
     startKnown: r.row.started_at !== null,
     inMaster: r.row.in_master || master.has(r.market + ":" + r.row.creator_id),
     isTeam: r.row.is_team,
-    scoutLabels: r.row.source === "scout_feed" ? r.row.labels : null,
+    // V1-0630 (Codex-P2): zoe_*-Labels erreichen die Datenbank nur aus scout_feed-Meldungen (route.ts filtert),
+    // deshalb nicht mehr an row.source binden (source folgt measured_at, labels folgen status_at).
+    scoutLabels: Array.isArray(r.row.labels) ? r.row.labels : null,
     neu: !r.row.in_master && Array.isArray(r.row.labels) && (r.row.labels.includes("neu") || r.row.labels.includes("backstage")),
     backstage: !r.row.in_master && Array.isArray(r.row.labels) && r.row.labels.includes("backstage"),
     frSuche: r.row.market === "FR" && Array.isArray(r.row.labels) && r.row.labels.includes("fr_suche"),

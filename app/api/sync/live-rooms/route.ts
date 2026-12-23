@@ -59,7 +59,11 @@ const RoomSchema = z.object({
   measured_at: time.nullable().optional(),
   source,
   labels: z.array(z.string().regex(/^[\p{L}\p{N} *._-]{1,40}$/u)).max(10).optional(),
-});
+}).transform((r) =>
+  // V1-0630 (Codex-P2): Vorcheck-Kennzeichen (zoe_*) nur aus scout_feed-Meldungen annehmen. live_rooms.labels
+  // wird je Meldung GANZ ersetzt (0068), source aber nach measured_at; so belegt ein zoe_*-Label in der
+  // Datenbank immer eine scout_feed-Meldung, ohne eigene Label-Herkunftsspalte (keine Migration).
+  r.source === "scout_feed" || !r.labels ? r : { ...r, labels: r.labels.filter((l) => !l.startsWith("zoe_")) });
 
 const MetricSchema = z.object({
   market,
