@@ -738,3 +738,95 @@ for (const name of ['Sichtung', 'Befund']) {
     assert.deepEqual(await h.finish(c.order).then((f) => [f.ok, f.state]), [true, 'erledigt'], name)
   })
 }
+
+// ---- v6.4 (Codex P2/P3, Pruefer B P3-1, Pruefer A P3-1 zu 4f8fde1) ----
+test('v6.4 Codex P2: wartender Auftrag haengt sich nicht an eine tote fremde Anforderung (> 15 Min.) -> pruefung_nicht_moeglich', async () => {
+  const h = await db()
+  const c = await budgetWartend(h)
+  await h.pg.query(`update public.live_rooms set check_requested_at = now() - interval '20 minutes' where room_id = $1`, [ROOM])
+  const before = await h.req()
+  const f = await h.finish(c.order)
+  assert.deepEqual([f.state, f.reason], ['abgelehnt', 'pruefung_nicht_moeglich'], JSON.stringify(f))
+  assert.equal(+(await h.req()), +before)
+  assert.equal(await h.attempts(), 30)
+})
+
+test('v6.4 Codex P3: Befund in der Zukunft auch ohne bestehende Anforderung -> befund_zukunft, nichts angefordert', async () => {
+  const h = await db()
+  await h.room()
+  await h.pg.query(`insert into public.live_eligibility_checks (market, creator_id, room_id, result, checked_at, source) values ('DE',$1,$2,'eligible',clock_timestamp() + interval '2 minutes','backstage_pruefdienst')`, [SEC, ROOM])
+  const c = await h.click()
+  assert.deepEqual([c.ok, c.reason], [false, 'befund_zukunft'], JSON.stringify(c))
+  assert.equal(await h.req(), null)
+  assert.equal(await h.attempts(), 0)
+})
+
+test('v6.4 Pruefer B P3-1: Sperrwartezeit verschiebt die 60-Min.-Grenze nicht (Schutz und Zaehlung gegen now())', async () => {
+  {
+    // fremde unbeantwortete Anforderung 59:59 vor Transaktionsbeginn, 2 s Wartezeit: bleibt geschuetzt
+    const h = await db()
+    await h.room()
+    await h.pg.exec('begin')
+    try {
+      await h.pg.query(`update public.live_rooms set check_requested_at = now() - interval '59 minutes 59 seconds' where room_id = $1`, [ROOM])
+      await h.seen()
+      await h.pg.query(`select pg_sleep(2)`)
+      const before = await h.req()
+      const c = await h.click()
+      assert.deepEqual([c.ok, c.reason], [false, 'pruefung_nicht_moeglich'], JSON.stringify(c))
+      assert.equal(+(await h.req()), +before)
+    } finally { await h.pg.exec('rollback') }
+  }
+  {
+    // 179 Versuche + 1 fremde Anforderung bei -59:59 (anderer Raum), 2 s Wartezeit: Budget voll, kein 181.
+    const h = await db()
+    await h.room()
+    await h.pg.query(`insert into public.live_check_attempts (market, room_id, creator_id, kind, attempted_at)
+      select 'DE', (8000 + g)::text, 'c' || g, 'neu', now() - interval '30 minutes' from generate_series(1,179) g`)
+    await h.pg.exec('begin')
+    try {
+      await h.pg.query(`insert into public.live_rooms (market, room_id, creator_id, handle, first_seen_at, status, status_at, in_master, check_requested_at)
+        values ('DE','7100','sec_bert','bert', now(), 'live', now(), true, now() - interval '59 minutes 59 seconds')`)
+      await h.seen()
+      await h.pg.query(`select pg_sleep(2)`)
+      const c = await h.click()
+      assert.deepEqual([c.ok, c.waiting], [true, 'kein_pruefbudget'], JSON.stringify(c))
+      assert.equal((await h.pg.query(`select count(*)::int n from public.live_check_attempts where market='DE'`)).rows[0].n, 179)
+    } finally { await h.pg.exec('rollback') }
+  }
+})
+
+test('v6.4 Pruefer A P3-1: Blockfenster zaehlt eine fremde Anforderung genau an der 9-Min.-Grenze mit (wie Raster .gte)', async () => {
+  const h = await db()
+  await h.room()
+  await h.pg.exec('begin')
+  try {
+    await h.pg.query(`insert into public.live_check_attempts (market, room_id, creator_id, kind, attempted_at)
+      select 'DE', (8000 + g)::text, 'c' || g, 'neu', now() - interval '5 minutes' from generate_series(1,29) g`)
+    await h.pg.query(`insert into public.live_rooms (market, room_id, creator_id, handle, first_seen_at, status, status_at, in_master, check_requested_at)
+      values ('DE','7100','sec_bert','bert', now(), 'live', now(), true, now() - interval '9 minutes')`)
+    await h.seen()
+    const c = await h.click()
+    assert.deepEqual([c.ok, c.waiting], [true, 'kein_pruefbudget'], JSON.stringify(c))
+  } finally { await h.pg.exec('rollback') }
+})
+
+test('v6.4 Randfall (Oberchat): Antwort > 10 Min. ohne Sichtung danach erreicht den Klick nicht; gerade_geprueft hat immer retry_in_s > 0', async () => {
+  // Antwort 11 Min. alt, letzte Sichtung 12 Min. alt (vor der Antwort): die Klickregel (Sichtung <= 3 Min.) lehnt vorher ab
+  const h = await db()
+  const r0 = new Date(Date.now() - 20 * 60_000).toISOString()
+  await h.room({req: r0, ago: '12 minutes'})
+  await h.pg.query(`insert into public.live_check_attempts (market, room_id, creator_id, kind, attempted_at) values ('DE',$1,$2,'neu',$3)`, [ROOM, SEC, r0])
+  await h.befund('not_eligible', {ago: '11 minutes'})
+  const c = await h.click()
+  assert.deepEqual([c.ok, c.reason], [false, 'live_not_fresh'], JSON.stringify(c))
+  // jede gerade_geprueft-Antwort nennt eine Wartezeit > 0 (Antwort 9:50 alt -> ca. 10 s)
+  const g = await db()
+  const r1 = new Date(Date.now() - 15 * 60_000).toISOString()
+  await g.room({req: r1, ago: '20 seconds'})
+  await g.pg.query(`insert into public.live_check_attempts (market, room_id, creator_id, kind, attempted_at) values ('DE',$1,$2,'neu',$3)`, [ROOM, SEC, r1])
+  await g.befund('not_eligible', {ago: '9 minutes 50 seconds'})
+  const d = await g.click()
+  assert.equal(d.reason, 'gerade_geprueft', JSON.stringify(d))
+  assert.ok(d.retry_in_s > 0 && d.retry_in_s <= 15, String(d.retry_in_s))
+})
