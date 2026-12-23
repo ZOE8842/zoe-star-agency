@@ -1,0 +1,192 @@
+// ENTWURF 0088 · ganzer Weg mit Testdaten: Klick (Oberflaeche zoe.js) -> zoeDecide-Gruenpfad (Originalquelltext
+// aus actions.ts) -> live_take_click -> Pruefdienst (live_take_open/live_take_report) -> zoeTakeStatus
+// (Originalquelltext) -> live_take_finish. Datenbank: PGlite im Speicher mit dem Entwurf. Keine Produktion.
+// Aufruf: node --test tests/b1-klick-weg.test.mjs
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import {readFileSync} from 'node:fs'
+import {stripTypeScriptTypes} from 'node:module'
+import vm from 'node:vm'
+import {PGlite} from '@electric-sql/pglite'
+
+const read = (p) => readFileSync(new URL('../' + p, import.meta.url), 'utf8').replace(/\r\n/g, '\n')
+const M = read('supabase/entwurf/0088_live_take_orders_ENTWURF.sql')
+const T = read('tests/b1-klick-0088-db.test.mjs')
+const BASE = T.slice(T.indexOf('const BASE = `') + 14, T.indexOf('`\n', T.indexOf('const BASE = `') + 14))
+const ACT = read('app/portal/admin/zoe/actions.ts')
+const A = '00000000-0000-4000-8000-00000000000a'
+const SEC = 'sec_anna', ROOM = '7001', START = Date.parse('2026-12-23T08:00:00Z')
+const settle = () => new Promise((r) => setImmediate(r))
+
+// --- Originalquelltext aus actions.ts (Gruen-Ende von zoeDecide, Meldungen, zoeTakeStatus) ---------------
+const slice = (from, to) => { const i = ACT.indexOf(from); const j = ACT.indexOf(to, i); assert.ok(i > 0 && j > i, from); return ACT.slice(i, j) }
+const msgs = stripTypeScriptTypes(slice('const TAKE_CLICK_MESSAGES', 'export type TakeStatus'))
+const clickBody = slice('    const { data: click, error: clickError }', '\n  }\n\n  const { data: res, error } = await supabase.rpc("live_decide"')
+const statusBody = slice('  const { data, error } = await supabase.rpc("live_take_finish"', '\n}\n\n// Abbrechen')
+const lib = new Function(stripTypeScriptTypes(`function __lib() {
+  ${msgs}
+  async function greenTail(supabase: any, id: string, market: string, roomId: string, expectSession: number, plan: any) {
+${clickBody}
+  }
+  async function takeStatus(supabase: any, parsed: any, revalidatePath: any, NO_ACCESS: string, DECIDE_MESSAGES: any) {
+${statusBody}
+  }
+  return {greenTail, takeStatus, TAKE_CLICK_MESSAGES, TAKE_END_MESSAGES}
+}`) + '\nreturn __lib()')()
+
+async function setup({inMaster = true, labels = []} = {}) {
+  const pg = new PGlite()
+  await pg.exec(BASE)
+  await pg.exec('alter table public.live_rooms add column labels text[] not null default \'{}\'')
+  await pg.exec(M)
+  await pg.query(`select set_config('test.admins', $1, false)`, [A])
+  await pg.query(`insert into public.live_rooms (market, room_id, creator_id, handle, started_at, first_seen_at, status, status_at, in_master, labels)
+    values ('DE',$1,$2,'anna',$3,$3,'live',clock_timestamp() - interval '20 seconds',$4,$5)`, [ROOM, SEC, new Date(START).toISOString(), inMaster, labels])
+  const as = async (role, uid, sql, params = []) => {
+    await pg.query(`select set_config('test.uid', $1, false)`, [uid ?? ''])
+    await pg.exec(`set role ${role}`)
+    try { return (await pg.query(sql, params)).rows } finally { await pg.exec('reset role') }
+  }
+  // Supabase-Client-Ersatz: rpc() ruft die Entwurfsfunktion als angemeldeter Admin auf
+  const supabase = {rpc: async (name, args) => {
+    const keys = Object.keys(args)
+    try {
+      const rows = await as('authenticated', A, `select public.${name}(${keys.map((k, i) => `${k} => $${i + 1}`).join(', ')}) r`, keys.map((k) => args[k]))
+      return {data: rows[0].r, error: null}
+    } catch (e) { return {data: null, error: e} }
+  }}
+  const worker = async (result = 'eligible') => {
+    const open = await as('service_role', null, `select * from public.live_take_open('DE')`)
+    const out = []
+    for (const o of open) if (o.needs_check)
+      out.push((await as('service_role', null, `select public.live_take_report($1,$2,clock_timestamp(),$3,'pruefdienst_de',null) r`, [o.order_id, result, o.room_id]))[0].r)
+    return out
+  }
+  const seen = () => pg.query(`update public.live_rooms set status_at = clock_timestamp()`)
+  const decision = () => pg.query(`select state, decided_by from public.live_decisions where creator_id = $1`, [SEC]).then((r) => r.rows[0])
+  const orders = () => pg.query(`select id, state, reason from public.live_take_orders order by id`).then((r) => r.rows)
+  return {pg, supabase, worker, seen, decision, orders, as}
+}
+
+// Oberflaeche: echtes Bundle, Adapter wie ZoeAdmin.tsx, Server-Teil aus dem Originalquelltext
+async function mountUi(db) {
+  const nodes = {}, handlers = {}, storage = new Map(), timers = []
+  const lookup = (key) => nodes[key] ??= {after() {}, dataset: {}, innerHTML: '', hidden: true, addEventListener() {}, querySelectorAll() { return [] }, querySelector() { return null }, classList: {toggle() {}, remove() {}, add() {}}}
+  nodes.dialog = {open: false, innerHTML: '', dataset: {}, addEventListener() {}, showModal() { this.open = true }, close() { this.open = false }, querySelector() { return null }}
+  const root = {querySelector: lookup, addEventListener: (k, fn) => handlers[k] = fn}
+  const store = {getItem: (k) => storage.get(k), setItem: (k, v) => storage.set(k, v)}
+  const window = {sessionStorage: store, localStorage: store, location: {assign() {}}, scrollTo() {}, addEventListener() {}, removeEventListener() {}, dispatchEvent() {}}
+  const ctx = vm.createContext({window, AbortController, Event, setInterval() {}, clearInterval() {},
+    setTimeout: (f, ms) => { timers.push({f, ms}); return timers.length }, clearTimeout: (i) => { if (timers[i - 1]) timers[i - 1].f = null }})
+  vm.runInContext(read('public/zoe-ui/zoe.js'), ctx)
+  const item = () => ({id: SEC, market: 'DE', handle: 'anna', live: true, eligible: 'free', status: 'active', version: 0, own: false, takeRoom: ROOM, session: START})
+  const fail = (m) => Object.assign(new Error(m), {zoe: m})
+  const calls = {decide: 0, status: 0, cancel: 0}
+  const api = {
+    query: async () => ({total: 1, items: [item()], counts: {own: 0, live: 1, mine: 0, watch: 0}, summary: {asOf: 'Test'}}),
+    async decide({state, version, expectRoom, expectSession}) {
+      calls.decide++
+      assert.equal(state, 'mine')
+      const res = await lib.greenTail(db.supabase, SEC, 'DE', expectRoom, expectSession, {expectedVersion: version})
+      throw Object.assign(fail(res.message), res.retry ? {retry: res.retry} : {}, 'order' in res ? {order: res.order, expiresAt: res.expiresAt} : {})
+    },
+    async takeStatus({order}) {
+      calls.status++
+      const res = await lib.takeStatus(db.supabase, {data: {order}}, () => {}, 'kein Zugriff', {bad_request: 'bad'})
+      if (!res.ok) throw fail(res.message)
+      return res.done ? {done: true, revision: res.revision} : {done: false, reason: res.reason}
+    },
+    async takeCancel({order}) { calls.cancel++; await db.as('authenticated', A, `select public.live_take_cancel($1)`, [order]) },
+  }
+  window.ZoeUI.mount({shadowRoot: root}, api, {start: 'live', market: 'DE'})
+  for (let i = 0; i < 4; i++) await settle()
+  const click = async (a, id = SEC) => {
+    const button = {dataset: {a}, closest: (s) => s === '[data-id]' ? {dataset: {id}} : null, setAttribute() {}}
+    handlers.click({target: {closest: () => button}})
+    for (let i = 0; i < 12; i++) await settle()
+  }
+  const tick = async () => {
+    const t = timers.filter((x) => x.f && x.ms === 30000).shift()
+    if (!t) return false
+    const f = t.f; t.f = null; f()
+    for (let i = 0; i < 12; i++) await settle()
+    return true
+  }
+  return {click, tick, calls, status: () => lookup('#take-status'), toast: () => lookup('.toast').innerHTML,
+    pending: () => timers.filter((x) => x.f && x.ms === 30000).length}
+}
+
+test('Weg 1: Klick -> Auftrag -> Pruefdienst -> Sichtung -> Abschluss reserviert genau einmal', async () => {
+  const db = await setup()
+  const ui = await mountUi(db)
+  await ui.click('mine')
+  assert.match(ui.status().innerHTML, /@anna.*Ausgewählt \(bei Auswahl LIVE\)\. Prüfung läuft, noch nicht reserviert\. Frist bis \d\d:\d\d Uhr/)
+  assert.deepEqual((await db.orders()).map((o) => o.state), ['offen'])
+  await ui.tick()                                        // noch kein Ergebnis
+  assert.equal(await db.decision(), undefined)
+  assert.deepEqual(await db.worker(), ['ok'])            // Pruefdienst holt den Auftrag und meldet
+  await ui.tick()                                        // streng: Sichtung nach Klick fehlt noch
+  assert.match(ui.status().innerHTML, /Warte auf neue LIVE-Sichtung nach der Auswahl/)
+  await db.seen()
+  await ui.tick()
+  assert.match(ui.toast(), /Dir zugeordnet/)
+  assert.equal(ui.pending(), 0)
+  assert.deepEqual({...(await db.decision())}, {state: 'green', decided_by: A})
+  assert.deepEqual((await db.orders()).map((o) => o.state), ['erledigt'])
+  assert.deepEqual(await db.worker(), [])                // erledigter Auftrag wird nicht mehr geliefert
+})
+
+test('Weg 2: Frist laeuft ab -> sichtbar abgelaufen, keine Reservierung, Pruefdienst bekommt ihn nicht mehr', async () => {
+  const db = await setup()
+  const ui = await mountUi(db)
+  await ui.click('mine')
+  await db.pg.query(`update public.live_take_orders set clicked_at = clicked_at - interval '16 minutes', expires_at = expires_at - interval '16 minutes'`)
+  assert.deepEqual(await db.worker(), [])
+  await ui.tick()
+  assert.match(ui.toast(), /Prüfung kam nicht rechtzeitig\. Nicht reserviert/)
+  assert.equal(ui.pending(), 0)
+  assert.deepEqual((await db.orders()).map((o) => [o.state, o.reason]), [['abgelaufen', 'frist']])
+  assert.equal(await db.decision(), undefined)
+})
+
+test('Weg 3: Abbrechen -> Auftrag abgebrochen, spaetere Meldung reserviert nichts', async () => {
+  const db = await setup()
+  const ui = await mountUi(db)
+  await ui.click('mine')
+  await ui.click('cancel-take')
+  for (let i = 0; i < 6; i++) await settle()
+  assert.equal(ui.calls.cancel, 1)
+  assert.deepEqual((await db.orders()).map((o) => [o.state, o.reason]), [['abgebrochen', 'nutzer']])
+  assert.deepEqual(await db.worker(), [])                // nicht mehr offen
+  const late = await db.as('service_role', null, `select public.live_take_report(1,'eligible',clock_timestamp(),$1,'pruefdienst_de',null) r`, [ROOM])
+  assert.equal(late[0].r, 'stored_closed')
+  assert.equal(await ui.tick(), false)                   // kein Warten mehr
+  assert.equal(await db.decision(), undefined)
+})
+
+test('Weg 4: Ansichtswechsel bricht den Auftrag ab (stopAuto -> takeCancel)', async () => {
+  const db = await setup()
+  const ui = await mountUi(db)
+  await ui.click('mine')
+  await ui.click('go-mine')
+  for (let i = 0; i < 6; i++) await settle()
+  assert.equal(ui.calls.cancel, 1)
+  assert.deepEqual((await db.orders()).map((o) => o.state), ['abgebrochen'])
+})
+
+test('Weg 5: neu/Backstage ohne Master bleibt gesperrt: Server-Sperre vor jeder Anforderung, DB ebenfalls not_candidate', async () => {
+  // App: in_master-Sperre steht vor live_take_click (unveraendert bis Nesip entscheidet)
+  assert.ok(ACT.indexOf('if (room.row.in_master !== true)') < ACT.indexOf('supabase.rpc("live_take_click"'))
+  for (const labels of [['neu'], ['backstage']]) {
+    const db = await setup({inMaster: false, labels})
+    const res = await lib.greenTail(db.supabase, SEC, 'DE', ROOM, START, {expectedVersion: 0})
+    assert.equal(res.message, lib.TAKE_CLICK_MESSAGES.not_candidate, labels[0])
+    assert.deepEqual(await db.orders(), [], labels[0])
+  }
+})
+
+test('Weg 6: ohne Migration 0088 kein Rueckfall (nichts angefordert)', async () => {
+  const supabase = {rpc: async () => ({data: null, error: {message: 'function public.live_take_click does not exist'}})}
+  const res = await lib.greenTail(supabase, SEC, 'DE', ROOM, START, {expectedVersion: 0})
+  assert.deepEqual(res, {ok: false, message: 'Bestätigen per Auftrag ist noch nicht eingerichtet (Migration 0088 offen). Nichts angefordert.'})
+})
