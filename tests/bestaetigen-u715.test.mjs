@@ -57,7 +57,10 @@ test('Bestaetigen bei aelterer Pruefung: "wird geprueft", dann automatisch besta
   assert.equal(ui.pending30(), 1)
   await ui.tick()                       // 3. Versuch: bestaetigt
   assert.equal(ui.calls.length, 3)
-  assert.deepEqual({...ui.calls[2]}, {id: 'sec1', state: 'mine', version: 3})
+  const {id, state, version, expectRoom, expectSession} = ui.calls[2]
+  assert.deepEqual({id, state, version}, {id: 'sec1', state: 'mine', version: 3})
+  // B1 (00): automatische Bestaetigung bindet sich an gedrueckten Raum und Sitzung
+  assert.ok('expectRoom' in ui.calls[2] && 'expectSession' in ui.calls[2]); void expectRoom; void expectSession
   assert.match(ui.toast(), /Dir zugeordnet/)
   assert.equal(ui.pending30(), 0)       // kein weiterer Versuch
 })
