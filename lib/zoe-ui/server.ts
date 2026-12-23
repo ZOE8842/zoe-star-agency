@@ -58,7 +58,7 @@ import {
 import { buildDashboard, type DashBoard } from "./dashboard";
 import { applyDayValue, dayIndicators, latestDayValue, type DayValueRow } from "./day-value";
 import { indicatorState, loadHeute } from "./heute-load";
-import { zeitmesser, type Zeitmesser } from "./zeitmessung";
+import { mitZeitmessung, type Zeitmesser } from "./zeitmessung";
 
 const TZ = "Europe/Berlin";
 const OWN_HISTORY_DAYS = 7;
@@ -817,12 +817,7 @@ export async function zoeQueryData(
   now: number,
   viewer: string,
 ): Promise<QueryOutcome> {
-  const zeit = zeitmesser();
-  try {
-    return await zoeQueryDataInner(sb, req, now, viewer, zeit);
-  } finally {
-    console.info(zeit.zeile(req.view, req.market));
-  }
+  return mitZeitmessung((zeit) => zoeQueryDataInner(sb, req, now, viewer, zeit));
 }
 
 async function zoeQueryDataInner(
