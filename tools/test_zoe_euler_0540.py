@@ -130,8 +130,21 @@ class TestLaufrahmen(unittest.TestCase):
         self.assertEqual(lauf.convert("DE", ROOM, dict(messages=[msg(2, groupId="5")]), LIST, NOW)["events"], [])
         with self.assertRaises(PermissionError):
             lauf.convert("FR", ROOM, dict(messages=[]), LIST, NOW)                  # nicht geoeffnet
-        self.assertEqual(lauf.stats["paralleler_leser"], 1)
+        # Codex-P2: dieselbe Raum-ID unter anderem Markt ist ebenfalls ein zweiter Leser
+        with self.assertRaises(PermissionError):
+            lauf.open_room("FR", ROOM, HOST, e.iso(NOW - 10000))
+        self.assertEqual(lauf.stats["paralleler_leser"], 2)
         self.assertEqual(lauf.stats["fremde_quelle"], 1)
+
+    def test_kommazahl_ist_unbelegt(self):
+        # Codex-P2: 1.9 darf keine belegte 1 werden
+        for i, raw in enumerate((1.9, 2.0, "1.5", "1e3", float("nan"))):
+            m = msg(30 + i)
+            m["data"]["repeatCount"] = raw
+            self.assertEqual(one(m)[0]["gift_count"], None, raw)
+        m = msg(40)
+        m["data"]["repeatCount"] = " 12 "
+        self.assertEqual(one(m)[0]["gift_count"], 12)
 
 
 if __name__ == "__main__":

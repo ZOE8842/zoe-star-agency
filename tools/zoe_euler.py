@@ -126,12 +126,13 @@ def source_ms(value):
 
 def as_count(value):
     """EULER-ONLY-0540 Punkt 6 (bewusste Abweichung von supporter_gifts, dort 0 -> 1): Menge nur, wenn
-    sie belegt ist. Fehlend, leer, 0, negativ, bool oder nicht wandelbar -> None (Menge unbelegt)."""
-    if value is None or isinstance(value, bool):
-        return None
-    try:
+    sie belegt ist. Fehlend, leer, 0, negativ, bool, Kommazahl oder nicht wandelbar -> None (Menge unbelegt).
+    Codex-P2: nur echte Ganzzahl oder reiner Ziffern-String, kein int(1.9) -> 1."""
+    if type(value) is int:
+        n = value
+    elif isinstance(value, str) and re.fullmatch(r"\s*[0-9]{1,16}\s*", value):
         n = int(value)
-    except (TypeError, ValueError):
+    else:
         return None
     return n if n > 0 else None
 
@@ -330,7 +331,8 @@ class EulerLauf:
             self.stats["fremde_quelle"] += 1
             raise PermissionError("only_euler")
         key = (market, room_id)
-        if key in self.rooms:
+        # Codex-P2: Raum-ID laufweit eindeutig, auch ueber Maerkte (sonst zwei Leser fuer denselben Raum)
+        if any(r == room_id for _, r in self.rooms):
             self.stats["paralleler_leser"] += 1
             raise PermissionError("room_already_open")
         room = Room(market, room_id, creator_id, started_at, host_id=host_id, host_sec_uid=host_sec_uid,
