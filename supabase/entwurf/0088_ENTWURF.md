@@ -1,4 +1,12 @@
-# 0088 ENTWURF v6.3 · „Bestätigen“ als gebundener Klick-Auftrag (einheitlicher Weg)
+# 0088 ENTWURF v6.4 · „Bestätigen“ als gebundener Klick-Auftrag (einheitlicher Weg)
+
+**v6.4 (Codex P2/P3, Prüfer B P3-1, Prüfer A P3 zu 4f8fde1):**
+- Hängt sich ein wartender Auftrag in finish an eine geänderte Anforderung, beachtet er die Schutzregel. Bei einer toten fremden Anforderung oder einem Zukunftsbefund endet er mit Grund.
+- Ein Zukunftsbefund wird auch ohne Anforderung erkannt.
+- Schutzregel und Budgetzählung laufen gegen `now()` wie `live_check_attempt`. Eine Sperrwartezeit verschiebt damit keine Fenster mehr.
+- Für das Blockfenster gibt es einen Grenztest.
+- Bleibende, sehr kleine Eigenschaft der eingespielten `live_check_attempt`: Ein Versuch fällt um die Sperrwartezeit früher aus dem Stundenfenster, das sind Millisekunden.
+- Prüfstand v6.3 (4f8fde1): Prüfer A PASS, Prüfer B PASS (Fuzz ohne Gegenbeispiel), Codex FAIL mit P2/P3. Behoben in v6.4.
 
 **v6.3 (Prüfer B P1/P2/P3, Prüfer A P3, Codex P2/P3 zu 78d26f9):**
 - **Gültige Belege bleiben:** Ist eine Anforderung beantwortet und reichen die Belege nach `live_decide`, hängt sich der Klick immer an. finish reserviert dann damit. Ein gültiger Beleg wird nie mehr durch eine Erneuerung zerstört.
@@ -51,14 +59,18 @@ Entscheidung Oberchat: **einheitlicher Weg**.
    - LIVE beim Klick höchstens `live_take_klick_frist()` alt, Standard 3 Minuten.
    - Nur der neueste Raum des Creators ist klickbar.
    - Die Frist beträgt 15 Minuten ab Klick. Ein Doppel-Tab bekommt denselben Auftrag, ohne neue Frist und ohne neue Anforderung.
-   - Die Anforderung wird unter Creator- und Marktsperre bestimmt. Die 5-Minuten-Regel gilt wie bei `live_request_check`: Eine Anforderung bis einschließlich 5 Minuten bleibt bestehen.
-     - **a)** Keine Anforderung oder älter als 5 Minuten: über `live_check_attempt` budgetiert anfordern.
-       - Art `neu`.
-       - Art `zyklus`, wenn die alte Anforderung beantwortet ist.
-       - Art `unbeantwortet`, wenn nicht. Dort greift `retry_used` der Datenbank.
-     - **b)** Höchstens 5 Minuten alt und unbeantwortet: an diese Anforderung anhängen, nichts ändern.
-     - **c)** Höchstens 5 Minuten alt und beantwortet: Reichen die Belege nach `live_decide`, wird ein Auftrag angelegt, und finish reserviert damit. Sonst sofort `gerade_geprueft` mit `retry_in_s`, kein Auftrag.
-     - **d)** Raumzeile oder creator_id fehlt (`room_unknown`), oder die Anforderung liegt in der Zukunft (`anforderung_zukunft`): kein Auftrag.
+   - Die Anforderung wird unter Creator-, Markt- und Zeilensperre bestimmt (Stand v6.4). Die Reihenfolge der Prüfungen:
+     - **Zukunft:** Liegt die Anforderung in der Zukunft, kommt `anforderung_zukunft`. Liegt ein Befund in der Zukunft, kommt `befund_zukunft`, auch wenn es noch gar keine Anforderung gibt. In beiden Fällen entsteht kein Auftrag.
+     - **Gültige Belege:** Ist die Anforderung beantwortet und reichen die Belege nach `live_decide`, hängt sich der Klick an. finish reserviert damit. Ein gültiger Beleg wird nie durch eine Erneuerung zerstört.
+     - **Schutzregel wie im Raster** (`live_take_halten`, gegen `now()` wie `live_check_attempt`). Eine Anforderung wird nicht erneuert, wenn einer dieser Fälle vorliegt:
+       - frisch, höchstens 5 Minuten alt (wie `live_request_check`)
+       - eigene (protokollierte) Anforderung, unbeantwortet und höchstens 15 Minuten alt
+       - beantwortet, die Antwort ist höchstens 10 Minuten alt oder seither gab es keine neue Sichtung (Raster-`zyklus`)
+       - fremd (nicht protokolliert) und höchstens 60 Minuten alt
+
+       Ist sie unbeantwortet, hängt sich der Klick an. Ist sie beantwortet und reichen die Belege nicht, kommt sofort `gerade_geprueft` mit `retry_in_s` bis zum Ende des Schutzes. Ist sie fremd, unbeantwortet und älter als 15 Minuten, holt der Prüfdienst sie nicht mehr. Dann kommt `pruefung_nicht_moeglich` mit `retry_in_s` bis 60 Minuten. In keinem dieser Fälle entsteht ein Auftrag.
+     - **Sonst** wird über `live_check_attempt` budgetiert angefordert. Die Art ist `neu`, wenn es keine Anforderung gibt, `zyklus`, wenn die Anforderung beantwortet ist, und `unbeantwortet` sonst. Bei `unbeantwortet` greift `retry_used` der Datenbank, also einmal je Raum.
+     - Raumzeile oder creator_id fehlt: `room_unknown`, kein Auftrag.
    - Ablehnungen von `live_check_attempt` außer Budget gelten auch für den Klick, mit eigenem Text:
      - `retry_used` → `pruefung_gesperrt`
      - `stale` → `anforderung_geaendert`
@@ -123,7 +135,7 @@ Eine Gegenreihenfolge kommt nicht vor. Jeder RPC-Aufruf ist eine eigene Transakt
 
 ## Tests
 
-**DB-Test** `tests/b1-klick-0088-db.test.mjs` (PGlite): 39 von 39 bestanden (Stand v6.3. Mutationen v6.3 bei Zeitbasis Sichtung und Befund, P1 beide Teile, P2 und P3 Zukunftsbefund fallen alle auf. Davor v6.2: 33 von 33, darunter 11 neue Fälle zu den v6.2-Befunden, 8 davon zuerst rot). Mutationsproben v6.2: Befund vor der Anforderung, nur Zielraum, Widerspruch, Zeitbasis, fremde Anforderung überschreiben und Block ohne fremde fallen alle auf. „Anhängen nach clicked_at“ fängt zusätzlich die Schutzregel ab (doppelte Absicherung, Verhalten bleibt richtig). Stand v6.1: 22 von 22. Dazu gehören fünf Fälle zu B1-RASTER-1301: Raster beantwortet positiv (Codex-Test), Raster unbeantwortet, Raster negativ/unknown/error, Anforderung über `live_request_check`, Zukunftszeit. Vier davon liefen vor dem Fix rot.
+**DB-Test** `tests/b1-klick-0088-db.test.mjs` (PGlite): 43 von 43 bestanden (Stand v6.4, vier neue Fälle, alle zuerst rot. v6.3: 39 von 39. Mutationen v6.3 bei Zeitbasis Sichtung und Befund, P1 beide Teile, P2 und P3 Zukunftsbefund fallen alle auf. Davor v6.2: 33 von 33, darunter 11 neue Fälle zu den v6.2-Befunden, 8 davon zuerst rot). Mutationsproben v6.2: Befund vor der Anforderung, nur Zielraum, Widerspruch, Zeitbasis, fremde Anforderung überschreiben und Block ohne fremde fallen alle auf. „Anhängen nach clicked_at“ fängt zusätzlich die Schutzregel ab (doppelte Absicherung, Verhalten bleibt richtig). Stand v6.1: 22 von 22. Dazu gehören fünf Fälle zu B1-RASTER-1301: Raster beantwortet positiv (Codex-Test), Raster unbeantwortet, Raster negativ/unknown/error, Anforderung über `live_request_check`, Zukunftszeit. Vier davon liefen vor dem Fix rot.
 - Grundlage sind die Originalfunktionen aus Produktion, die Tabellen mit den Constraints aus Produktion und die Rechte wie in Produktion.
 - Gegen v5 (cd94d66) laufen 15 von 17 rot.
 - Abgedeckt sind:
