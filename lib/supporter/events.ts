@@ -382,7 +382,7 @@ export interface ZoeSupportVisit {
 
 export interface ZoeSupport {
   state: "ok" | "missing"; // missing = Quelle nicht lesbar, also "Daten fehlen"
-  gifts: ZoeSupportGift[]; // neueste zuerst, hoechstens 20
+  gifts: ZoeSupportGift[]; // neueste zuerst
   giftTotal: number; // alle zugeordneten Geschenkereignisse (vor Kuerzung)
   supporters: number; // verschiedene markierte Supporter mit Geschenk an diesen Creator
   visits: ZoeSupportVisit[]; // Anwesenheit, getrennt, hoechstens 10
@@ -391,7 +391,7 @@ export interface ZoeSupport {
   // Weg A: im Raum dieses Creators geschenkt, Empfaenger nicht belegt (hoechstens 20, neueste zuerst)
   inRoom: ZoeSupportRoomGift[];
   inRoomTotal: number;
-  agency: null; // nie aus Geschenken abgeleitet; ohne bestaetigte Quelle null
+  agency: string | null; // nie aus Geschenken abgeleitet; ohne bestaetigte Quelle null
   checkedAt: string; // Zeitpunkt der Auswertung
 }
 
@@ -416,6 +416,7 @@ export function supportFor(
   att: Attribution,
   creatorRooms: string[],
   now: number,
+  agency: string | null = null,
 ): ZoeSupport {
   const gifts = att.gifts.filter((g) => g.market === market && g.recipientId === creatorId);
   const roomSet = new Set(creatorRooms);
@@ -460,7 +461,7 @@ export function supportFor(
       source: g.source,
     })),
     inRoomTotal: inRoom.length,
-    agency: null,
+    agency,
     checkedAt: new Date(now).toISOString(),
   };
 }
@@ -491,6 +492,8 @@ export function tileHint(s: ZoeSupport | null | undefined): string | null {
 // ── Markierungen fuer den Filterdialog ──────────────────────────────────────
 
 export interface ZoeMarkingRecipient {
+  diamonds?: number | null;
+  units?: number;
   handle: string; // @handle des Empfaengers (Host)
   known: "master" | "team" | null; // null = unbekannter Host: nur Hinweis
   gifts: number;
@@ -498,20 +501,21 @@ export interface ZoeMarkingRecipient {
 }
 
 export interface ZoeMarking {
+  agency?: string;
   supporter: string;
   creatorsWithGift: number; // verschiedene Hosts mit zugeordnetem Geschenk
   gifts: number;
   visits: number; // Anwesenheiten, getrennt
   lastAt: string | null;
-  // Abgleich 1.7: Empfaengerhistorie (Supporter -> Empfaenger), neueste zuerst, hoechstens 20
+  // Abgleich 1.7: Empfaengerhistorie (Supporter -> Empfaenger), neueste zuerst
   recipients: ZoeMarkingRecipient[];
   // Weg A: Raeume, in denen der Supporter geschenkt hat, Empfaenger nicht belegt (kein Empfaenger!)
   inRooms: ZoeMarkingRecipient[];
   roomGifts: number;
 }
 
-export function markingsFor(att: Attribution, market: SupportMarket): ZoeMarking[] {
-  type Rec = { handle: string; known: "master" | "team" | null; gifts: number; last: number };
+export function markingsFor(att: Attribution, market: SupportMarket, agencies = new Map<string, string>()): ZoeMarking[] {
+  type Rec = { diamonds?: number | null; units?: number; handle: string; known: "master" | "team" | null; gifts: number; last: number };
   const by = new Map<string, { label: string; hosts: Set<string>; gifts: number; visits: number; last: number; rec: Map<string, Rec>; inr: Map<string, Rec>; rg: number }>();
   const get = (ref: string, label: string) => {
     let m = by.get(ref);
@@ -530,6 +534,9 @@ export function markingsFor(att: Attribution, market: SupportMarket): ZoeMarking
     const r = m.rec.get(g.recipientId) ?? { handle: "@" + g.recipientHandle, known: g.recipientKnown, gifts: 0, last: -Infinity };
     r.gifts++;
     r.last = Math.max(r.last, g.at);
+    r.units = (r.units ?? 0) + g.count;
+    const total = (r.diamonds ?? 0) + (g.catalogDiamonds ?? 0);
+    r.diamonds = r.diamonds === null || g.catalogDiamonds === null || !Number.isSafeInteger(total) ? null : total;
     m.rec.set(g.recipientId, r);
   }
   for (const g of att.roomGifts ?? []) {
@@ -553,6 +560,7 @@ export function markingsFor(att: Attribution, market: SupportMarket): ZoeMarking
     .map(([ref, m]) => ({
       ref,
       supporter: m.label,
+      ...(agencies.has(ref) ? {agency: agencies.get(ref)} : {}),
       creatorsWithGift: m.hosts.size,
       gifts: m.gifts,
       visits: m.visits,
@@ -564,8 +572,7 @@ export function markingsFor(att: Attribution, market: SupportMarket): ZoeMarking
         .map((r) => ({ handle: r.handle, known: r.known, gifts: r.gifts, lastAt: new Date(r.last).toISOString() })),
       recipients: [...m.rec.values()]
         .sort((a, b) => b.last - a.last || (a.handle < b.handle ? -1 : 1))
-        .slice(0, 20)
-        .map((r) => ({ handle: r.handle, known: r.known, gifts: r.gifts, lastAt: new Date(r.last).toISOString() })),
+        .map((r) => ({ diamonds: r.diamonds, units: r.units, handle: r.handle, known: r.known, gifts: r.gifts, lastAt: new Date(r.last).toISOString() })),
     }))
     .sort((a, b) => b.gifts - a.gifts || b.visits - a.visits || (a.ref < b.ref ? -1 : 1))
     .map(({ ref: _ref, ...rest }) => rest);

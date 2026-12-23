@@ -231,3 +231,32 @@ test('Tageswert: leere oder zeitlich falsche Werte ersetzen keinen belastbaren S
  assert.equal(latestDayValue([{...valid,source_at:'2026-12-21T23:59:59Z'}],'DE',now),null)
  for(const diamonds of [0,'0','10301'])assert.equal(latestDayValue([{...valid,diamonds}],'DE',now).diamonds,diamonds)
 })
+
+test('Markierte Ereignisse auch bei kleinem Seitenlimit vollständig lesen',async()=>{
+ const {readMarkedEvents}=readModule('./lib/live/data')
+ const rows=Array.from({length:2351},(_,i)=>({market:'FR',event_id:String(i)}))
+ const sb={from(name){
+   assert.equal(name,'live_room_events')
+   const q=new Proxy({},{get(_,key){
+     if(key==='range')return lo=>({data:rows.slice(lo,lo+399),count:rows.length,error:null})
+     return ()=>q
+   }})
+   return q
+ }}
+ const result=await readMarkedEvents(sb,at,at,'FR')
+ assert.deepEqual(result.data,rows)
+})
+test('Historie ohne Scouting-Freigabe, Agentur nur mit stabiler Watchlist-Zuordnung',async()=>{
+ const {supporterHistory}=readModule('./lib/zoe-ui/history')
+ const sb=fake('DE',null,'bound',undefined,at,at,{recruit_watchlist:[{id:999,supporter_id:'stableTeam'}]})
+ const data=await loadLiveData(sb,now)
+ data.roster.set('stableTeam','DE')
+ const {marks}=await supporterHistory(sb,'DE',data,now)
+ assert.equal(marks[0].agency,'ZOE Star Agency')
+ assert.equal(marks[0].recipients[0].diamonds,1)
+ assert.equal(marks[0].recipients[0].units,1)
+ assert.equal(marks[0].gifts,1)
+ assert.equal(JSON.stringify(marks).includes('stableTeam'),false)
+ data.roster.clear()
+ assert.equal((await supporterHistory(sb,'DE',data,now)).marks[0].agency,undefined)
+})

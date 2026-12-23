@@ -34,6 +34,9 @@ interface Session {
 }
 
 export interface CreatorDetail {
+  days?: number | null;
+  support?: import("../supporter/events").ZoeSupport;
+  own?: boolean;
   official: Omit<Required<OfficialCreator>, "handle" | "market"> | null;
   history: Session[];
   ambiguous: boolean;
@@ -70,29 +73,29 @@ function confirmed(p: Profile, now: number, entry?: OfficialCreator): CreatorDet
 }
 
 type Rooms = Data["rooms"];
-type Lookup = (market: Market, handle: string) => Rooms;
+type Lookup = (market: Market, handle: string, id?: string) => Rooms;
 const roomMatches = (r: Rooms[number], now: number) =>
-  r.market === r.row.market && r.row.is_team === true && r.room && r.row.room_id === r.room &&
+  r.market === r.row.market && typeof r.row.is_team === "boolean" && r.room && r.row.room_id === r.room &&
   (r.row.source === "scout_feed" || r.row.source === "room_ws") &&
-  Number.isSafeInteger(r.at) && r.at <= now && now - r.at <= 6 * 3600000;
+  Number.isSafeInteger(r.at) && r.at <= now && now - r.at <= 30 * 86400000;
 
 // Use this only within one server response. Keep all rows for the identity
 // checks below, including duplicate or conflicting observations. Neither a
 // profile's ID check nor the returned detail object can be shared by handle.
 export function prepareCreatorDetails(data: Data, now: number) {
   let index: Map<string, Rooms> | undefined;
-  const lookup: Lookup = (market, handle) => {
+  const lookup: Lookup = (market, handle, id) => {
     if (!index) {
       index = new Map<string, Rooms>();
       for (const r of data.rooms) {
         if (!roomMatches(r, now)) continue;
-        const key = r.market + ":" + normalize(r.row.handle);
+        const key = r.market + (r.row.is_team ? ":team:" + normalize(r.row.handle) : ":id:" + r.row.creator_id);
         const bucket = index.get(key);
         if (bucket) bucket.push(r);
         else index.set(key, [r]);
       }
     }
-    return index.get(market + ":" + handle) ?? [];
+    return index.get(market + (id ? ":id:" + id : ":team:" + handle)) ?? [];
   };
   return (p: Profile, official?: OfficialCreator) => detail(p, data, now, lookup, official);
 }
@@ -101,23 +104,25 @@ export function prepareCreatorDetails(data: Data, now: number) {
 export function creatorDetail(
   p: Profile, data: Data, now: number, official?: OfficialCreator,
 ): CreatorDetail | undefined {
-  return detail(p, data, now, (market, handle) => data.rooms.filter(r =>
-    r.market === market && roomMatches(r, now) && normalize(r.row.handle) === handle), official);
+  return detail(p, data, now, (market, handle, id) => data.rooms.filter(r =>
+    r.market === market && roomMatches(r, now) && (id ? r.row.creator_id === id : normalize(r.row.handle) === handle)), official);
 }
 
 function detail(
   p: Profile, data: Data, now: number, lookup: Lookup, official?: OfficialCreator,
 ): CreatorDetail | undefined {
-  if (!p.own || !Number.isSafeInteger(now) || now <= 0) return undefined;
+  if ((!p.own && (!p.id || p.id.startsWith("bs:"))) || !Number.isSafeInteger(now) || now <= 0) return undefined;
   const handle = normalize(p.handle);
   if (!handle) return undefined;
   const result: CreatorDetail = {
-    official: confirmed(p, now, official),
+    own: p.own,
+    official: p.own ? confirmed(p, now, official) : null,
     connected: data.connected && !data.problem,
     history: [], ambiguous: false,
   };
   if (!result.connected) return result;
-  const relevant = lookup(p.market, handle);
+  const relevant = lookup(p.market, handle, p.own ? undefined : p.id).filter(r => r.row.is_team === p.own &&
+    (p.own || r.row.creator_id === p.id));
   // A reused handle must never join two different creators' histories.
   const ids = new Set(relevant.map(r => r.row.creator_id).filter(Boolean));
   if (ids.size > 1 || (ids.size === 1 && !p.id.startsWith("bs:") && !ids.has(p.id))) {

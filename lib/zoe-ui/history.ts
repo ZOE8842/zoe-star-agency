@@ -1,0 +1,70 @@
+import type { SupabaseClient } from "@supabase/supabase-js";
+import { readPages } from "../live/paged";
+import { ROOM_COLUMNS, readMarkedEvents, toRoom, type LiveData, type LiveRoom, type RoomRow } from "../live/data";
+import { attributeEvents, markingsFor } from "../supporter/events";
+import type { ZoeMarket, ZoeProfile } from "./model";
+
+const iso = (ms: number) => new Date(ms).toISOString();
+const month = 30 * 86400000;
+
+async function roomsFor(sb: SupabaseClient, market: ZoeMarket, field: "room_id" | "creator_id" | "handle",
+  keys: string[], now: number): Promise<LiveRoom[]> {
+  const rooms: LiveRoom[] = [];
+  for (let i = 0; i < keys.length; i += 32) {
+    const part = keys.slice(i, i + 32);
+    const result = await readPages((lo, hi) => {
+      const q = sb.from("live_rooms").select(ROOM_COLUMNS, {count:"exact"})
+        .eq("market", market).in("source", ["room_ws", "scout_feed"]).in(field, part);
+      if (field !== "room_id") q.gte("status_at", iso(now - month)).lte("status_at", iso(now));
+      if (field === "handle") q.eq("is_team", true);
+      return q.order("room_id").range(lo, hi);
+    }, ["market", "room_id"]);
+    if (!result.data) throw new Error("room_history_incomplete");
+    for (const row of result.data as RoomRow[]) {
+      const r = toRoom(row);
+      if (r && r.market === market && r.at <= now) rooms.push(r);
+    }
+  }
+  return rooms;
+}
+
+export async function pageRooms(sb: SupabaseClient, market: ZoeMarket, profiles: ZoeProfile[], now: number) {
+  const [team, scouts] = await Promise.all([
+    roomsFor(sb, market, "handle", profiles.filter(p => p.own).map(p => p.handle.toLowerCase()), now),
+    roomsFor(sb, market, "creator_id", profiles.filter(p => !p.own).map(p => p.id), now),
+  ]);
+  return [...team, ...scouts];
+}
+
+// Separate from current-room filters, alerts and eligibility. Use a single bounded
+// time interval so an older event cannot become a new notification.
+export async function supporterHistory(sb: SupabaseClient, market: ZoeMarket, data: LiveData, now: number) {
+  const boundary = now - 6 * 3600000;
+  const events = await readMarkedEvents(sb, iso(now - month), iso(boundary), market);
+  if (!events.data) throw new Error("support_history_incomplete");
+  const rows = [
+    ...data.events.filter(e => e.market === market),
+    ...(events.data as LiveData["events"]).filter(e => Date.parse(e.occurred_at) < boundary),
+  ];
+  const rooms = new Map(data.rooms.filter(r => r.market === market).map(r => [r.room, r]));
+  const missing = [...new Set(rows.map(e => e.room_id).filter(id => !rooms.has(id)))];
+  for (const r of await roomsFor(sb, market, "room_id", missing, now)) rooms.set(r.room, r);
+  const att = attributeEvents(rows, [...rooms.values()].map(r => ({
+    market, room: r.room, creatorId: r.row.creator_id, handle: r.row.handle,
+    start: r.row.started_at ? r.start : null,
+    known: r.row.is_team ? "team" : r.row.in_master ? "master" : null,
+  })), now);
+  const agencies = new Map<string, string>();
+  const ids = [...new Set(rows.flatMap(e => /^wl:[1-9]\d{0,14}$/.test(e.supporter_ref ?? "")
+    ? [e.supporter_ref!.slice(3)] : []))];
+  // Only a stable watchlist ID matching the current team roster is evidence.
+  if (data.roster.size) {
+    for (let i = 0; i < ids.length; i += 100) {
+      const result = await sb.from("recruit_watchlist").select("id,supporter_id").in("id", ids.slice(i, i + 100));
+      if (!result.error) for (const w of result.data ?? []) {
+        if (data.roster.has(w.supporter_id)) agencies.set("wl:" + w.id, "ZOE Star Agency");
+      }
+    }
+  }
+  return { att, agencies, marks: markingsFor(att, market, agencies), rooms: [...rooms.values()] };
+}

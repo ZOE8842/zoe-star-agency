@@ -163,6 +163,7 @@ export interface ZoeResponse {
   // P0 RK-0535 (20.12.): Grund, wenn counts.live null ist (Pause ausserhalb Fenster,
   // Ausfall/nicht erreichbar, nicht verbunden). Bei aktueller Quelle nicht gesetzt.
   liveReason?: string;
+  supportDays?: number | null;
   markings?: ZoeMarking[]; // Supporter 1.4: markierte Supporter im Markt (ohne Klarnamen)
   // Glocke (CODE_04, lib/zoe-ui/supporter.ts): null = aus/keine Verbindung, [] = keine
   alerts?: { creatorId: string; handle: string; supporter: string; giftName: string | null; count: number; at: number }[] | null;

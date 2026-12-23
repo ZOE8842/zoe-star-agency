@@ -12,6 +12,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { buildBoard, isMissingRelation, loadLiveData, selectInput, type BoardView, type LiveData } from "@/lib/live/data";
 import { BOARD_CHECK_TTL_MS, BOARD_FEED_TTL_MS, BOARD_SEEN_TTL_MS, MARKETS, select } from "@/lib/live/selection";
 import { normalizeLiveHandle, sourceLabel, sourceState, tiktokLiveUrl, TEAM_LIVE_STALE_MS } from "@/lib/live/view";
+import { pageRooms, supporterHistory } from "./history";
 import { prepareCreatorDetails, type OfficialCreator } from "./creator-detail";
 import { readMonthlyMetrics } from "@/lib/planung/snapshot";
 import { alertState, roomAttribution, attributeEvents, markingsFor, supportFor, tileHint, type ZoeSupport } from "@/lib/supporter/events";
@@ -763,7 +764,7 @@ export async function zoeQueryData(
       if (r.market !== req.market || !id) continue;
       const events = getRoom(r.room);
       if (!events) continue;
-      const s = supportFor(id, req.market, events, [r.room], now);
+      const s = supportFor(id, req.market, events, [r.room], now, data.roster.has(id) ? "ZOE Star Agency" : null);
       if (s.giftTotal === 0 && s.visitTotal === 0 && !s.unassigned.guest && !s.unassigned.unknown && !s.unassigned.hostWithoutId) continue;
       const key = JSON.stringify([req.market, id, r.room]);
       support.set(key, s);
@@ -814,9 +815,40 @@ export async function zoeQueryData(
 
   // ZOE 1.5 (03/09): Profilindex eigener Creator, ein Index je Anfrage, nur die
   // ausgelieferte Seite. Mehrdeutige Handles werden nie zusammengefuehrt.
-  const getCreatorDetail = prepareCreatorDetails(data, now);
+  const ownHandles = page.items.filter(p => p.own).map(p => p.handle.toLowerCase());
+  const [roomsResult, supportResult, portraits] = await Promise.allSettled([
+    pageRooms(sb, req.market, page.items, now),
+    supportOk ? supporterHistory(sb, req.market, data, now) : Promise.resolve(null),
+    ownHandles.length ? sb.from("profiles").select("tiktok_username,avatar_url")
+      .eq("role", "creator").eq("status", "active").in("tiktok_username", ownHandles) : null,
+  ]);
+  const history = supportResult.status === "fulfilled" ? supportResult.value : null;
+  if (supportResult.status === "rejected") extrasMissing.push("Supporter-Historie");
+  if (roomsResult.status === "rejected") extrasMissing.push("Raumhistorie");
+  const historyRooms = roomsResult.status === "fulfilled" ? roomsResult.value : data.rooms;
+  const getCreatorDetail = prepareCreatorDetails({ ...data, rooms: historyRooms }, now);
   const official = await monthlyFor(sb, page.items, now);
-  for (const p of page.items) if (p.own) p.detail = getCreatorDetail(p, official.get(p.handle.toLowerCase()));
+  for (const p of page.items) {
+    if (p.own && portraits.status === "fulfilled" && !portraits.value?.error) {
+      const url = portraits.value?.data?.find(r => r.tiktok_username === p.handle.toLowerCase())?.avatar_url;
+      if (typeof url === "string" && /^https:\/\//.test(url)) p.avatar = url;
+    }
+    p.detail = getCreatorDetail(p, p.own ? official.get(p.handle.toLowerCase()) : undefined);
+    if (!p.detail) continue;
+    p.detail.days = roomsResult.status === "fulfilled" ? 30 : null;
+    if (!history || p.detail.ambiguous) continue;
+    const matches = history.rooms.filter(r => p.own
+      ? r.row.is_team && r.row.handle.toLowerCase() === p.handle.toLowerCase()
+      : !r.row.is_team && r.row.creator_id === p.id);
+    const ids = new Set(matches.map(r => r.row.creator_id).filter(Boolean));
+    const [id] = ids;
+    if (id && ids.size === 1) {
+      const roomIds = new Set(matches.filter(r => r.row.creator_id === id).map(r => r.room));
+      p.detail.support = supportFor(id, req.market, {
+        ...history.att, gifts: history.att.gifts.filter(g => roomIds.has(g.room)),
+      }, [...roomIds], now, data.roster.has(id) ? "ZOE Star Agency" : null);
+    }
+  }
   // ZOE 1.6 (Raumtest 20.12.): Link auf die oeffentliche LIVE-Seite nur fuer frisch LIVE
   // gemeldete Profile der ausgelieferten Seite. Handle = juengste Raumzeile der stabilen
   // ID (Namenswechsel folgt automatisch). Einbetten ist blockiert (X-Frame-Options,
@@ -941,7 +973,8 @@ export async function zoeQueryData(
       ...(noticeMore ? { noticeMore } : {}),
       // P0 RK-0535: Pause, Ausfall und bestaetigt leer getrennt; ohne aktuelle Quelle keine Zahl
       ...(recruiting && feedState !== "ok" ? { liveReason: sourceLabel(feedState, now) } : showGap && gap ? { liveReason: gap } : {}),
-      markings: att ? markingsFor(att, req.market) : [],
+      markings: history?.marks ?? (att ? markingsFor(att, req.market) : []),
+      supportDays: history ? 30 : null,
       // Glocke: nur bestaetigte, live empfangene Host-Geschenke in geprueft freien Raeumen ab Scharfschaltung
       alerts: alertOk ? supporterAlerts(data, select(selectInput(data, req.market, now)).scout, req.market, now) : null,
       // Abgleich 1.7: inaktive Erfassung klar ausweisen (Raumverbindung nicht "ok")

@@ -40,7 +40,7 @@ test('Creator · Monatswerte nur aus datiertem, passendem Backstage-Stand, inklu
 })
 test('Creator · fehlende Daten, falscher Markt, Fremdprofile und veraltete oder zukünftige Meldungen',()=>{
   assert.equal(creatorDetail({...p,own:false},source(room()),now),undefined)
-  const d=creatorDetail(p,source(room('A',1,{market:'FR'}),room('B',1,{is_team:false}),room('C',-1),room('D',361)),now)
+  const d=creatorDetail(p,source(room('A',1,{market:'FR'}),room('B',1,{is_team:false}),room('C',-1),room('D',43201)),now)
   assert.deepEqual(d.history,[])
   assert.match(render(d),/Monatswerte .* fehlen/)
   assert.match(render(d),/Kein bestätigter Raum/)
@@ -74,7 +74,7 @@ test('Creator · Index trennt Märkte, IDs, Quellen und Abfragen derselben Perso
     room('A',1,{handle:' @Example '}),
     room('A',1,{market:'FR',creator_id:'fr-id'},{market:'FR',diamonds:42}),
     room('B',1,{handle:'other'}),room('C',1,{source:'test'}),room('D',1,{is_team:false}),
-    room('E',1,{room_id:'wrong'}),room('F',1,{market:'FR'}),room('G',361),room('H',-1),
+    room('E',1,{room_id:'wrong'}),room('F',1,{market:'FR'}),room('G',43201),room('H',-1),
   )
   const get=prepareCreatorDetails(data,now)
   const first=get(p,official)
@@ -93,7 +93,7 @@ test('Creator · Index trennt Märkte, IDs, Quellen und Abfragen derselben Perso
 })
 
 test('Creator · kein geteilter Cache zwischen Zeitpunkten oder Datenständen',()=>{
-  const data=source(room('A',360))
+  const data=source(room('A',43200))
   assert.equal(prepareCreatorDetails(data,now)(p).history.length,1)
   assert.deepEqual(prepareCreatorDetails(data,now+1)(p).history,[])
   data.rooms[0]=room('B',1,{}, {diamonds:99})
@@ -141,4 +141,18 @@ test('Creator · Monatswerte Diamanten und Agenturanteil, Status fehlt ausdrueck
   assert.equal(bad.official.revenueUsd, null)
   // ohne Monatswerte: klarer Hinweis
   assert.match(render(creatorDetail(p, source(), now)), /Monatswerte und Status aus Backstage fehlen noch/)
+})
+
+test('Scouting: 30 Tage je stabiler ID trotz Namenswechsel, ohne Team-Umsatz',()=>{
+ const scout={...p,own:false,id:'scout-a'}
+ const data=source(room('old',43200,{creator_id:'scout-a',handle:'oldname',is_team:false}),
+  room('older',43201,{creator_id:'scout-a',is_team:false}),
+  room('other',20,{creator_id:'scout-b',is_team:false}),room('team',10))
+ for(const d of [creatorDetail(scout,data,now,official),prepareCreatorDetails(data,now)(scout,official)]){
+   assert.equal(d.official,null)
+   assert.equal(d.history.length,1)
+   assert.equal(d.history[0].at,now-43200*60000)
+   assert.doesNotMatch(render({...d,days:30}),/Agenturanteil/)
+   assert.match(render({...d,days:30}),/30 Tage/)
+ }
 })
