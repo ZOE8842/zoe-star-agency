@@ -158,8 +158,9 @@ class EulerRest:
         _HALT_IM_PROZESS = f"{route}:{status}"
         try:
             self._halt_datei(route, status)
-        except OSError:
-            # Codex P2: ohne Haltdatei bleibt die Sperrdatei liegen -> auch andere Prozesse fragen nicht an
+        except Exception:
+            # Codex P2 / Pruefer A R3: jeder Fehler (nicht nur OSError) -> Sperrdatei bleibt liegen,
+            # damit auch andere Prozesse nicht anfragen
             self._sperre_behalten = True
 
     def _halt_datei(self, route, status):

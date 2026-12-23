@@ -396,6 +396,12 @@ class Codex27c0325(Basis):
         self.assertEqual(E.suche_agenturen(c2, "andere"), ("gesperrt_belegt", None))
         self.assertEqual(st2["anfragen"], 0)
 
+    def test_r3_haltdatei_beliebiger_fehler_sperrdatei_bleibt(self):
+        c, st = self.client(status=401, body={"code": 401})
+        with mock.patch.object(E.EulerRest, "_halt_datei", side_effect=ValueError("uhr")):
+            self.assertEqual(E.suche_agenturen(c, "ZOE STAR"), ("denied", None))
+        self.assertTrue((self.ordner / E.SPERR_LOCK).exists())
+
     def test_p2_merker_unter_sperre_erneut_geprueft(self):
         c, st = self.client()
         echt = E.EulerRest._sperre_nehmen
