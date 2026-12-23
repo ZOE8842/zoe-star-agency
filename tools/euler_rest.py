@@ -21,8 +21,10 @@ from __future__ import annotations
 
 import json
 import os
+import http.client
 import re
 import socket
+import ssl
 import threading
 import time
 from datetime import datetime, timezone
@@ -80,7 +82,8 @@ class EulerRest:
     """Ein Objekt je Lauf und Sitzung. Nicht threadsicher (Codex P3): ein Client je Lauf, Sitzung und Thread.
     Anfragen nur ueber suche_agenturen / raum_geschenke; _get ist privat und prueft die Schranken selbst."""
 
-    def __init__(self, api_key_fn, kontroll_ordner, *, lauf_id, sitzung_id, verbindung=HTTPSConnection, uhr=_jetzt):
+    def __init__(self, api_key_fn, kontroll_ordner, *, lauf_id, sitzung_id, verbindung=HTTPSConnection, uhr=_jetzt,
+                 aufloesen=socket.getaddrinfo, oeffnen=None):
         # Pruefer B P2: ein Client gehoert genau zu einem Lauf und einer Sitzung (Dedup gilt nur dort)
         if not lauf_id or not sitzung_id:
             raise ValueError("lauf_und_sitzung_noetig")
@@ -88,6 +91,8 @@ class EulerRest:
         self._key_fn = api_key_fn  # liefert den Schluessel erst bei Bedarf, wird nie gespeichert oder ausgegeben
         self._ordner = Path(kontroll_ordner)
         self._verbindung = verbindung  # fuer Tests ersetzbar
+        self._aufloesen = aufloesen  # Namensaufloesung (fuer Tests ersetzbar)
+        self._oeffnen = oeffnen or (lambda s, adresse: s.connect(adresse))  # Verbindungsaufbau je Adresse
         self._uhr = uhr
         self._gemerkt = {}  # Deduplizierung je Lauf
         self._erlaubter_raum = None  # nur waehrend raum_geschenke gesetzt (Codex P1)
@@ -238,11 +243,15 @@ class EulerRest:
         conn = None
         gesendet = False
         abgelaufen = threading.Event()
+        # Codex-Review 5619bc3 Punkt 1: eigene Referenzen auf alle Sockets (roh und TLS). http.client setzt bei
+        # "Connection: close" conn.sock auf None, liest den Body aber weiter ueber denselben Socket.
+        gehaltene = []
 
         def abbrechen():
             abgelaufen.set()
-            sock = getattr(conn, "sock", None)
-            if sock is not None:
+            for sock in list(gehaltene) + [getattr(conn, "sock", None)]:
+                if sock is None:
+                    continue
                 try:
                     sock.shutdown(socket.SHUT_RDWR)
                 except Exception:
@@ -258,9 +267,12 @@ class EulerRest:
             conn = self._verbindung(HOST, timeout=TIMEOUT_S)  # Codex P2: auch Konstruktorfehler filtern
             wecker.start()
             # Pruefer A R4: erst verbinden (inkl. TLS-Handshake), dann Frist pruefen, dann senden
-            verbinden = getattr(conn, "connect", None)
-            if callable(verbinden):
-                verbinden()
+            if isinstance(conn, http.client.HTTPConnection):
+                self._verbinden(conn, ende, abgelaufen, gehaltene)  # eigener, fristgebundener Aufbau
+            else:
+                verbinden = getattr(conn, "connect", None)  # Test-Attrappen
+                if callable(verbinden):
+                    verbinden()
             if abgelaufen.is_set() or time.monotonic() > ende:
                 raise TimeoutError  # Frist schon im Aufbau verbraucht -> gar nicht erst senden
             gesendet = True  # Pruefer A R4: VOR dem Senden setzen (Teilversand zaehlt als gesendet)
@@ -320,6 +332,59 @@ class EulerRest:
         self._gemerkt[schluessel] = ergebnis
         self._log(route, "abgerufen", status, verbrauch)
         return ergebnis
+
+    def _verbinden(self, conn, ende, abgelaufen, gehaltene):
+        """Codex-Review 5619bc3 Punkt 2: Aufbau vollstaendig unter der Gesamtfrist.
+        * Namensaufloesung in einem Hilfsthread, gewartet wird nur bis zum Fristende (getaddrinfo ist nicht
+          unterbrechbar; der Thread laeuft als Daemon aus, es wurde nichts gesendet).
+        * jede Zieladresse nur mit der Restzeit, nacheinander, bis eine verbindet
+        * TLS getrennt (do_handshake_on_connect=False), damit der Zeitgeber auch den Handshake abbricht
+        Setzt conn.sock; danach nutzt http.client diesen Socket und verbindet nicht erneut."""
+        def rest():
+            r = ende - time.monotonic()
+            if r <= 0 or abgelaufen.is_set():
+                raise TimeoutError
+            return r
+        ergebnis = {}
+
+        def aufloesen():
+            try:
+                ergebnis["adressen"] = self._aufloesen(conn.host, conn.port, 0, socket.SOCK_STREAM)
+            except Exception as exc:
+                ergebnis["fehler"] = type(exc).__name__
+        th = threading.Thread(target=aufloesen, daemon=True)
+        th.start()
+        th.join(rest())
+        if th.is_alive():
+            raise TimeoutError  # Namensaufloesung haengt
+        if "fehler" in ergebnis or not ergebnis.get("adressen"):
+            raise OSError("aufloesung")
+        roh = None
+        for fam, typ, proto, _name, adresse in ergebnis["adressen"]:
+            s = socket.socket(fam, typ, proto)
+            gehaltene.append(s)  # sofort, damit der Zeitgeber auch einen haengenden connect abbricht
+            s.settimeout(min(TIMEOUT_S, rest()))
+            try:
+                self._oeffnen(s, adresse)
+                roh = s
+                break
+            except OSError:
+                try:
+                    s.close()
+                except Exception:
+                    pass
+                rest()  # Frist abgelaufen -> TimeoutError statt naechster Adresse
+        if roh is None:
+            raise OSError("keine_adresse")
+        roh.settimeout(min(TIMEOUT_S, rest()))
+        if isinstance(conn, http.client.HTTPSConnection):
+            tls = ssl.create_default_context().wrap_socket(roh, server_hostname=conn.host,
+                                                            do_handshake_on_connect=False)
+            gehaltene.append(tls)
+            tls.do_handshake()
+            roh = tls
+        rest()
+        conn.sock = roh
 
     def _kopf(self):
         # Pruefer A P3: Schluessel nur in dieser kurzen Hilfsfunktion; Codex P2: Fehler des Providers filtern

@@ -607,6 +607,81 @@ class LokalerTropfServer(Basis):
         self.assertIsNone(E._HALT_IM_PROZESS)
 
 
+class Codex5619bc3(LokalerTropfServer):
+    """Befunde Codex-Review zu 5619bc3: Gesamtfrist auch bei Connection: close, haengender Namensaufloesung
+    und mehreren haengenden Zieladressen. Nur lokaler Server bzw. Attrappen fuer Aufloesung/Aufbau."""
+
+    TOLERANZ = 2.5
+    # nur den Server-Helfer erben, die Tests der Basisklasse nicht doppelt ausfuehren
+    test_429_dann_troepfelnde_header = None
+    test_200_dann_troepfelnder_body = None
+    test_200_chunked_troepfelt = None
+    test_schnelle_gueltige_antwort_ok = None
+
+    def _client(self, verbindung, **kw):
+        return E.EulerRest(lambda: KEY, self.ordner, lauf_id="l1", sitzung_id="s1", verbindung=verbindung, uhr=UHR, **kw)
+
+    def _mit_frist(self, c):
+        import time as t
+        start = t.monotonic()
+        with mock.patch.object(E, "GESAMT_FRIST_S", 1.0), mock.patch.object(E, "TIMEOUT_S", 5):
+            erg = E.suche_agenturen(c, "ZOE STAR")
+        return erg, t.monotonic() - start
+
+    def test_connection_close_troepfelnder_body(self):
+        kopf = [("HTTP/1.1 200 OK" + CRLF + "Connection: close" + CRLF + "Content-Type: application/json" + CRLF
+                 + "Content-Length: 1000000" + CRLF + CRLF).encode()]
+        erg, dauer = self._mit_frist(self._client(self._server(kopf, lambda: [b" "] * 600)))
+        self.assertEqual(erg, ("client_error", None))
+        self.assertLess(dauer, 1.0 + self.TOLERANZ)
+        self.assertTrue((self.ordner / E.HALT_DATEI).exists())  # gesendet -> unklar
+        self.assertFalse((self.ordner / E.SPERR_LOCK).exists())
+
+    def test_haengende_namensaufloesung(self):
+        import http.client
+        import time as t
+        gesendet = {"n": 0}
+
+        def aufloesen(*a, **kw):
+            t.sleep(8)  # DNS haengt
+            return []
+
+        def verbindung(host, timeout=None):
+            return http.client.HTTPConnection("api.eulerstream.com", 443, timeout=timeout)
+        c = self._client(verbindung, aufloesen=aufloesen,
+                         oeffnen=lambda s, a: gesendet.__setitem__("n", gesendet["n"] + 1))
+        erg, dauer = self._mit_frist(c)
+        self.assertEqual(erg, ("client_error", None))
+        self.assertLess(dauer, 1.0 + self.TOLERANZ)
+        self.assertEqual(gesendet["n"], 0)  # nie verbunden
+        self.assertFalse((self.ordner / E.HALT_DATEI).exists())  # nichts gesendet -> kein Dauerhalt
+        self.assertFalse((self.ordner / E.SPERR_LOCK).exists())
+
+    def test_mehrere_haengende_zieladressen(self):
+        import http.client
+        import socket
+        import time as t
+        versuche = []
+
+        def aufloesen(*a, **kw):
+            return [(socket.AF_INET, socket.SOCK_STREAM, 0, "", ("127.0.0.1", 9)) for _ in range(5)]
+
+        def oeffnen(s, adresse):
+            versuche.append(s.gettimeout())
+            t.sleep(s.gettimeout())  # jede Adresse haengt bis zu ihrem Timeout
+            raise socket.timeout("haengt")
+
+        def verbindung(host, timeout=None):
+            return http.client.HTTPConnection("api.eulerstream.com", 443, timeout=timeout)
+        c = self._client(verbindung, aufloesen=aufloesen, oeffnen=oeffnen)
+        erg, dauer = self._mit_frist(c)
+        self.assertEqual(erg, ("client_error", None))
+        self.assertLess(dauer, 1.0 + self.TOLERANZ)
+        self.assertLessEqual(sum(versuche), 1.0 + 0.2)  # Summe der Zeitlimits bleibt in der Frist
+        self.assertFalse((self.ordner / E.HALT_DATEI).exists())
+        self.assertFalse((self.ordner / E.SPERR_LOCK).exists())
+
+
 class DedupKontingent(Basis):
     def test_dedup_im_lauf(self):
         c, st = self.client(body={"code": 200, "agencies": [], "has_more": False})

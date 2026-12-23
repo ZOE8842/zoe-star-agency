@@ -6,7 +6,7 @@ Entscheidung TAKT-1732: Die Agentursuche läuft über eine Warteschlange, die de
 
 1. **Admin stellt eine Anfrage** (Web-App, serverseitige Prüfung der Adminrolle). Der Server legt eine Zeile mit `status = offen` an.
 2. **Der Haupt-PC holt offene Anfragen** im nächsten Lauf über den bestehenden Sync-Bearer ab.
-3. **Der Haupt-PC übernimmt atomar** (`offen → in_arbeit`, mit Übernahme-Token). Nur wer übernommen hat, darf ein Ergebnis melden.
+3. **Der Haupt-PC übernimmt atomar** (`offen → in_arbeit`, mit Übernahme-Token), und zwar **jeweils erst direkt vor der einzelnen Abfrage**, nicht alle Anfragen am Laufanfang. Nur wer übernommen hat, darf ein Ergebnis melden.
 4. **Der Haupt-PC fragt genau einmal ab**, mit `euler_rest.suche_agenturen` (Kontingent 50 pro Tag am Haupt-PC maßgeblich, Halt, Sperre, Schalter).
 5. **Der Haupt-PC meldet das Ergebnis** mit Token. Der Server übernimmt es nur einmal (idempotent).
 6. **Die Admin-Ansicht zeigt** die Treffer bzw. den Endzustand, mit dem Hinweis „Katalogtreffer, kein Mitgliedschaftsbeleg“.
@@ -49,7 +49,7 @@ Es gibt **keine automatischen Mehrfachabrufe**. Der Server setzt `in_arbeit` nie
 | `ungueltig` | ja | Suchtext verstößt gegen die Regeln | `invalid_query` bzw. Serverprüfung |
 | `abgelaufen` | ja | `gueltig_bis` überschritten, nie übernommen | Server |
 
-Erlaubte Übergänge: `offen → in_arbeit | abgelaufen | ungueltig`, `in_arbeit → <ein Endzustand>`. Alles andere lehnt der Server ab.
+Erlaubte Übergänge: `offen → in_arbeit | abgelaufen | ungueltig`, `in_arbeit → <ein Endzustand>` und **einmalig `unklar → <Endzustand>`**, wenn ein verspätetes Ergebnis mit dem gültigen Übernahme-Token eintrifft, nachdem der Server die Übernahme nach 3 min auf `unklar` gesetzt hat. Dann ist der Abruf schon verbraucht, und das Ergebnis soll nicht verloren gehen. Danach ist die Zeile endgültig. Alles andere lehnt der Server ab.
 
 **Zuordnung `client_error` → `unklar`:** Sie ist bewusst vorsichtig. `client_error` entsteht auch, wenn schon das Senden scheiterte. Weil der Haupt-PC das nach außen nicht sicher unterscheiden kann, gilt der vorsichtigere Endzustand.
 
@@ -66,7 +66,7 @@ Erlaubte Übergänge: `offen → in_arbeit | abgelaufen | ungueltig`, `in_arbeit
 | --- | --- | --- |
 | `GET …/euler-agenturen/offen` | `{items:[{id, query, gueltig_bis}], count}` | nur `offen` und gültig, höchstens 3; `count == len(items)` |
 | `POST …/euler-agenturen/uebernahme {id}` | `{id, token}` oder 409 | atomar: nur `offen` und gültig → `in_arbeit` |
-| `POST …/euler-agenturen/ergebnis {id, token, status, grund?, treffer?, has_more?, erledigt_at}` | 200 bzw. 409 | nur bei `in_arbeit` und passendem Token. **Idempotent:** gleicher Token und gleicher Inhalt ergibt 200 ohne Änderung, abweichender Inhalt ergibt 409 |
+| `POST …/euler-agenturen/ergebnis {id, token, status, grund?, treffer?, has_more?, erledigt_at}` | 200 bzw. 409 | nur bei `in_arbeit`, oder einmalig bei `unklar` durch Fristablauf der Übernahme, jeweils mit passendem Token. **Idempotent:** gleicher Token und gleicher Inhalt ergibt 200 ohne Änderung, abweichender Inhalt ergibt 409 |
 | `POST …/euler-agenturen/zustand {zugang, grund?, zeit}` | 200 | `zugang ∈ {bereit, aus, halt, kontingent_erschoepft}`, damit die Ansicht einen Halt erkennbar zeigt |
 
 Der Server prüft die Ergebnisfelder gegen Abschnitt 2 und verwirft alles andere (keine Zusatzfelder, `treffer` höchstens 25, `agency_id` nur Ziffern, `name` 1 bis 256 druckbare Zeichen).
@@ -87,4 +87,4 @@ Der Server prüft die Ergebnisfelder gegen Abschnitt 2 und verwirft alles andere
 
 ## 8 · Teil am Haupt-PC (04, erst nach Zustimmung von 00)
 
-Ein kleines Modul ruft im bestehenden Lauf auf: offen holen, übernehmen, je Anfrage einmal `suche_agenturen` mit einem Client je Lauf, Ergebnis mit Token melden und den Zugangszustand melden. Schlägt das Melden fehl, wiederholt das Modul nur das **Melden** mit demselben Token und Inhalt, nie die Abfrage bei Euler. Der Schalter bleibt AUS, bis Nesip direkt Ja sagt.
+Ein kleines Modul ruft im bestehenden Lauf auf: offen holen, dann **je Anfrage nacheinander** übernehmen und sofort einmal `suche_agenturen` mit einem Client je Lauf, Ergebnis mit Token melden und den Zugangszustand melden. Schlägt das Melden fehl, wiederholt das Modul nur das **Melden** mit demselben Token und Inhalt, nie die Abfrage bei Euler. Der Schalter bleibt AUS, bis Nesip direkt Ja sagt.
