@@ -182,3 +182,17 @@ Grenzen der Zustandsmeldung (Prüfer 76922ec, P3):
   - Geht die PC-Uhr gegenüber TikTok nach, fallen echte Live-Geschenke aus den Echtzeit-Hinweisen. In der Historie bleiben sie, `occurred_at = min(Quellzeit, Ankunft)`.
   - Vorschlag: eine benannte Toleranz für Zukunftszeiten von z. B. 2 s, vergleichbar mit der 2-Minuten-Grenze der Import-API, nur nach Entscheidung. Vorher die PC-Uhr per NTP prüfen.
 - Der Diamantwert bleibt `None`.
+
+**Nachtrag d65b94d-Befunde (Codex, Prüfer A/B):**
+- **Frist am Laufende:** Das Lesen endet `ENQUEUE_RESERVE_S` (1 s) vor der Gesamtfrist. Die Ablage bekommt die absolute Frist (`enqueue_bis`) und rechnet die Restzeit erst unmittelbar vor dem Warten aus. Ein spät empfangener Frame führt damit nicht mehr zu einem falschen Dauer-Halt.
+- **Fail-closed:**
+  - Ein fehlender oder nicht lesbarer Kontrollordner, ein fehlendes Versuchsbuch und eine leere `GESPERRT.txt` gelten als Sperre (`euler_halt`).
+  - `health_row(lokale_startsperre)` ohne mitgegebene Sperrart meldet `blocked`/`sperre_unbekannt`.
+  - `no_queue` überdeckt keinen bestehenden Halt.
+  - Ein Stopp während des Laufs liefert ebenfalls `sperre`.
+- **Eine Euler-Sperre verschwindet nicht durch Alter.** Der 60-Minuten-Rückweg gilt nur ohne Sperre. Aufheben: Ein Mensch setzt den Halt zurück, legt bei Bedarf eine eigene Handsperre an, und Euler meldet dann `lokale_startsperre`/`lokal`.
+- **Handsperren:** Eine von Hand angelegte `GESPERRT.txt` muss Text in UTF-8 enthalten (z. B. `gesperrt von Nesip`). Leer, in UTF-16 (PowerShell 5.1 `>`) oder ANSI mit Umlaut gilt sie als automatischer Halt und damit als Sperre. Das ist fail-closed.
+- **Uhrabweichung, Ergänzung:** Die Grenze liegt schon bei +1 ms (`0 ≤ jetzt − Quellzeit`).
+  - Geht die PC-Uhr um X > 5 s vor, gelten Ereignisse der ersten X − 5 s nach dem Verbinden als nachträglich. Bei X > 60 s gelten alle als nachträglich.
+  - Geht sie nach, gelten Live-Geschenke mit Quellzeit nach PC-Zeit als nachträglich.
+  - Eine Toleranz bleibt eine Entscheidung. Vorher die NTP-Synchronisierung des PCs prüfen.

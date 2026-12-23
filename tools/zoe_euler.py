@@ -186,7 +186,7 @@ class Room:
         self.seen = seen if isinstance(seen, set) else set()  # Schluessel (market, event_id) wie Tally.seen_ids
         self.watch_complete = None
 
-    def convert(self, bundle, snapshot, now, *, realtime=False, enqueue=None, enqueue_frist_s=None):
+    def convert(self, bundle, snapshot, now, *, realtime=False, enqueue=None, enqueue_frist_s=None, enqueue_bis=None):
         watch, complete = watch_index(snapshot, now)
         self.watch_complete = complete
         # Pruefer-B P3: fuer den Importabgleich zaehlt der GANZE Lauf (einmal unvollstaendig -> bleibt False)
@@ -208,7 +208,7 @@ class Room:
         # True belegt nur die lokale Annahme, NICHT den Import beim Server (dafuer import_abgleich).
         rows = {"events": list(events.values()), "metrics": list(metrics.values()), "watch_complete": complete}
         if enqueue is not None and (events or metrics):
-            accepted = _enqueue_mit_frist(enqueue, tuple(batches(rows)), enqueue_frist_s)
+            accepted = _enqueue_mit_frist(enqueue, tuple(batches(rows)), enqueue_frist_s, enqueue_bis)
             if not accepted:
                 self.stats["queue_failed"] += 1
                 raise EulerUngeprueft("queue_failed")
@@ -359,7 +359,10 @@ class Room:
 ENQUEUE_FRIST_S = 5  # Pruefer-B P2: haengende Ablage stoppt nach 5 s (queue_failed), statt Frist/Sperren zu umgehen
 
 
-def _enqueue_mit_frist(enqueue, teile, frist_s=None):
+ENQUEUE_RESERVE_S = 1.0  # Pruefer A/B P2 (d65b94d): letzte Sekunde der Gesamtfrist nur fuer die Ablage, nicht zum Lesen
+
+
+def _enqueue_mit_frist(enqueue, teile, frist_s=None, bis=None):
     """enqueue in eigenem Thread mit fester Frist. Nur genau True gilt; Ausnahmetexte werden nie weitergegeben.
     Laeuft die Ablage ueber die Frist weiter, gilt queue_failed; der Aufrufer (02) muss Teile idempotent ablegen
     (Server dedupliziert ueber event_id)."""
@@ -373,7 +376,13 @@ def _enqueue_mit_frist(enqueue, teile, frist_s=None):
             box["ok"] = False
     t = threading.Thread(target=run, name="zoe-euler-enqueue", daemon=True)
     t.start()
-    t.join(ENQUEUE_FRIST_S if frist_s is None else max(0.0, min(ENQUEUE_FRIST_S, frist_s)))
+    # Codex-P2 (d65b94d): absolute Frist (bis, monotonic) erst JETZT in eine Restzeit umrechnen
+    rest = ENQUEUE_FRIST_S
+    if frist_s is not None:
+        rest = min(rest, frist_s)
+    if bis is not None:
+        rest = min(rest, bis - time.monotonic())
+    t.join(max(0.0, rest))
     return (not t.is_alive()) and box.get("ok") is True
 
 
@@ -433,11 +442,13 @@ class EulerLauf:
             self.stats.update(room.stats)
         return room is not None
 
-    def convert(self, market, room_id, bundle, snapshot, now, *, realtime=False, enqueue=None):
+    def convert(self, market, room_id, bundle, snapshot, now, *, realtime=False, enqueue=None, enqueue_frist_s=None,
+                enqueue_bis=None):
         room = self.rooms.get((market, room_id))
         if room is None:
             raise PermissionError("room_not_open")
-        return room.convert(bundle, snapshot, now, realtime=realtime, enqueue=enqueue)
+        return room.convert(bundle, snapshot, now, realtime=realtime, enqueue=enqueue, enqueue_frist_s=enqueue_frist_s,
+                            enqueue_bis=enqueue_bis)
 
 
 def batches(rows):
@@ -531,18 +542,23 @@ def sperrgrund(control_dir):
         buch = VersuchsBuch(ordner / "versuche.json")
         if buch.halt.exists():
             return "euler_halt"
-        if buch.path.exists():
-            try:
-                if buch._lesen()["pruefung_noetig"]:
-                    return "euler_halt"
-            except Exception:
-                return "euler_halt"  # unlesbares Buch: fail-closed
+        if not buch.path.exists():
+            return "euler_halt"  # Codex/Pruefer-B P2/P3 (d65b94d): fehlendes Buch = kein Versuch moeglich -> Sperre
+        try:
+            if buch._lesen()["pruefung_noetig"]:
+                return "euler_halt"
+        except Exception:
+            return "euler_halt"  # unlesbares Buch: fail-closed
         for f in ordner.iterdir():
             if f.name.casefold() == "gesperrt.txt":
                 if not f.is_file():
                     return "euler_halt"
-                kopf = f.read_text(encoding="utf-8", errors="strict").splitlines()[:1]
-                return "euler_halt" if kopf and re.match(r"^Euler \S+: [a-z0-9_]{1,40}$", kopf[0]) else "lokal"
+                text = f.read_text(encoding="utf-8", errors="strict")
+                kopf = text.splitlines()[:1]
+                # Pruefer-B P3: leere Datei (z. B. Schreibfenster von euler_sperren) gilt als automatischer Halt
+                if not text.strip() or (kopf and re.match(r"^Euler \S+: [a-z0-9_]{1,40}$", kopf[0])):
+                    return "euler_halt"
+                return "lokal"
     except (OSError, ValueError):
         return "euler_halt"  # Lesefehler (Scanner, Sync, Rechte): nie Rueckweg
     return None
@@ -578,9 +594,12 @@ def health_row(market, zustand, now_ms, *, importiert=False, abdeckung=None, gru
         # Pruefer-B P2: Halt NACH einer Euler-Ablehnung bleibt eine Sperre (sonst ueberschreibt der naechste Lauf
         # die blocked-Zeile und die Anzeige faellt auf room_ws zurueck)
         state, kind = "blocked", "euler_halt"
-    elif zustand == "lokale_startsperre":
+    elif zustand == "lokale_startsperre" and sperre == "lokal":
         # Codex/Pruefer-A P2: fester Grund, unabhaengig vom durchgereichten grund (Rueckweg in der Anzeige)
         state, kind = "degraded", "lokale_startsperre"
+    elif zustand == "lokale_startsperre":
+        # d65b94d-Befunde: Sperrart unbekannt (nicht mitgegeben) -> nie Rueckweg
+        state, kind = "blocked", "sperre_unbekannt"
     else:
         state = "degraded"
         kind = grund if isinstance(grund, str) and re.fullmatch("[a-z0-9_]{1,40}", grund) else zustand
@@ -781,9 +800,12 @@ def probe(room, handle, api_key, *, control_dir, approved, reserve_once, watchli
             # EULER-ECHTZEIT-0930 (Codex-Patch, von 00 geprueft): Beginn DIESER Verbindung, keine alte Zeit aus der
             # Raumzuteilung. self.connected wird nur in der Echtzeitpruefung (_read) gelesen.
             room.connected = now()
-            while time.monotonic() < until:
+            lese_ende = until - (ENQUEUE_RESERVE_S if enqueue is not None else 0)
+            while time.monotonic() < lese_ende:
                 guard()
-                rest = until - time.monotonic()  # Codex-P2: Restzeit NACH guard(), kein Mindestwert ueber die Frist
+                # Codex-P2: Restzeit NACH guard(); Pruefer A/B P2 (d65b94d): Lesen endet eine Reserve vor der Frist,
+                # damit ein spaet empfangener Frame noch abgelegt werden kann (kein falscher Dauer-Halt)
+                rest = lese_ende - time.monotonic()
                 if rest <= 0:
                     break
                 try:
@@ -793,8 +815,7 @@ def probe(room, handle, api_key, *, control_dir, approved, reserve_once, watchli
                 guard()
                 # Codex-P2 (c848774): Ablage nur mit der RESTFRIST, damit die Gesamtfrist haelt
                 # nur der direkte Empfangspfad ist Echtzeit; Nachlauf/Replay (convert direkt, EulerLauf) bleibt False
-                rows = room.convert(json.loads(raw), snapshot, now(), realtime=True, enqueue=enqueue,
-                                    enqueue_frist_s=until - time.monotonic())
+                rows = room.convert(json.loads(raw), snapshot, now(), realtime=True, enqueue=enqueue, enqueue_bis=until)
                 for event in rows["events"]:
                     if event["event_id"] in unique:
                         continue
@@ -865,11 +886,15 @@ def euler_einmal(room, handle, api_key, *, control_dir, approved, watchlist, kon
     from pathlib import Path
     # Pruefer-A P2 (759afdf): ohne Ablage keine Verbindung (sonst gelten IDs als gesehen, Zeilen gehen verloren).
     # Konfigurationsfehler des Aufrufers: kein Euler-Kontakt, kein Versuch verbraucht, kein Halt.
-    if enqueue is None or not callable(enqueue):
-        return {"zustand": "euler_ungeprueft", "grund": "no_queue"}  # Pruefer-A P3: kein Rueckweg, kein Halt
     ordner = Path(control_dir)
     if not ordner.is_absolute() or not ordner.is_dir():
-        raise LokaleStartsperre("kontrollordner")
+        # Pruefer-A P2 (d65b94d): nicht lesbarer/fehlender Kontrollordner ist fail-closed eine Sperre (kein Rueckweg)
+        return {"zustand": "lokale_startsperre", "grund": "kontrollordner", "sperre": "euler_halt"}
+    if enqueue is None or not callable(enqueue):
+        # Codex-P2 (d65b94d): ein bestehender Halt bleibt sichtbar, no_queue ueberdeckt ihn nicht
+        if sperrgrund(ordner) == "euler_halt":
+            return {"zustand": "lokale_startsperre", "grund": "no_queue", "sperre": "euler_halt"}
+        return {"zustand": "euler_ungeprueft", "grund": "no_queue"}  # Pruefer-A P3: kein Rueckweg, kein Halt
     instanz = ordner / "instanz.lock"
     try:
         fd = os.open(instanz, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
@@ -925,8 +950,11 @@ def euler_einmal(room, handle, api_key, *, control_dir, approved, watchlist, kon
                     if k in erg}
         # Codex-P2: nur feste, eigene Fehlercodes zurueckgeben, nie beliebigen Ausnahmetext (koennte Geheimnis sein)
         text = str(erg)
-        return {"zustand": z, "grund": text if text in FESTE_GRUENDE or re.fullmatch(r"source_stop_[0-9]{1,5}", text)
-                else type(erg).__name__}
+        aus = {"zustand": z, "grund": text if text in FESTE_GRUENDE or re.fullmatch(r"source_stop_[0-9]{1,5}", text)
+               else type(erg).__name__}
+        if z == "lokale_startsperre":  # Codex/Pruefer-A P2/P3: auch beim Stopp waehrend des Laufs die Sperrart
+            aus["sperre"] = sperrgrund(ordner) or "lokal"
+        return aus
     finally:
         try:
             os.unlink(instanz)

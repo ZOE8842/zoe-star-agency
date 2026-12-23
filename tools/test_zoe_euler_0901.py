@@ -43,7 +43,7 @@ class TestHealth0901(unittest.TestCase):
             teil = e.health_row("DE", "verbunden", NOW, importiert=True, abdeckung=abd)
             self.assertEqual(teil["state"], "degraded", abd)
         self.assertEqual(e.health_row("DE", "verbunden", NOW, importiert=True, abdeckung=(1, 2))["last_error_kind"], "teilabdeckung")
-        lok = e.health_row("DE", "lokale_startsperre", NOW)                          # Pruefer-2 P3: meldet "aus"
+        lok = e.health_row("DE", "lokale_startsperre", NOW, sperre="lokal")          # Pruefer-2 P3: meldet "aus"
         self.assertEqual((lok["state"], lok["last_error_kind"]), ("degraded", "lokale_startsperre"))
         for bad in (("XX", "verbunden"), ("DE", "irgendwas")):
             with self.assertRaises(ValueError):

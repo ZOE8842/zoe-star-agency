@@ -101,12 +101,13 @@ class QueueTest(unittest.TestCase):
 
     def test_euler_einmal_ohne_ablage(self):
         with tempfile.TemporaryDirectory() as tmp, patch('websockets.sync.client.connect') as connect:
+            e.VersuchsBuch(__import__('pathlib').Path(tmp) / 'versuche.json').anlegen()
             out = e.euler_einmal(context(), 'test', 'dummy', control_dir=tmp, approved=lambda *_: True,
                                  watchlist=lambda: LIST, kontingent=lambda: True)
             self.assertEqual(out, {'zustand': 'euler_ungeprueft', 'grund': 'no_queue'})
             connect.assert_not_called()
             import os
-            self.assertEqual(os.listdir(tmp), [])                # kein Versuch, keine Sperre, kein Lock
+            self.assertEqual(os.listdir(tmp), ['versuche.json'])  # kein Versuch, keine Sperre, kein Lock
         row = e.health_row('DE', out['zustand'], NOW, grund=out['grund'])
         self.assertEqual((row['state'], row['last_error_kind']), ('degraded', 'no_queue'))   # kein Rueckweg
 
@@ -132,18 +133,26 @@ class QueueTest(unittest.TestCase):
     def test_sperrgrund_failclosed(self):
         import os
         with tempfile.TemporaryDirectory() as tmp:
+            self.assertEqual(e.sperrgrund(tmp), 'euler_halt')           # fehlendes Buch: fail-closed
+            e.VersuchsBuch(__import__('pathlib').Path(tmp) / 'versuche.json').anlegen()
             self.assertIsNone(e.sperrgrund(tmp))
             for z in ('euler_ungeprueft', 'euler_abgelehnt', 'halt_nicht_gespeichert', 'queue_failed'):
                 with tempfile.TemporaryDirectory() as t2:
+                    e.VersuchsBuch(__import__('pathlib').Path(t2) / 'versuche.json').anlegen()
                     e.euler_sperren(t2, z)
                     self.assertEqual(e.sperrgrund(t2), 'euler_halt', z)
         with tempfile.TemporaryDirectory() as tmp:                  # Halt nur im Versuchsbuch (Sperrdatei scheiterte)
             open(os.path.join(tmp, 'versuche.json.halt'), 'w').write('euler_abgelehnt')
             self.assertEqual(e.sperrgrund(tmp), 'euler_halt')
+        with tempfile.TemporaryDirectory() as tmp:                  # leere Sperrdatei -> automatischer Halt
+            e.VersuchsBuch(__import__('pathlib').Path(tmp) / 'versuche.json').anlegen()
+            open(os.path.join(tmp, 'GESPERRT.txt'), 'w').close()
+            self.assertEqual(e.sperrgrund(tmp), 'euler_halt')
         with tempfile.TemporaryDirectory() as tmp:                  # GESPERRT.txt ist ein Ordner -> Lesefehler
             os.mkdir(os.path.join(tmp, 'GESPERRT.txt'))
             self.assertEqual(e.sperrgrund(tmp), 'euler_halt')
         with tempfile.TemporaryDirectory() as tmp:                  # von Hand
+            e.VersuchsBuch(__import__('pathlib').Path(tmp) / 'versuche.json').anlegen()
             open(os.path.join(tmp, 'GESPERRT.txt'), 'w', encoding='utf-8').write('von Hand gesperrt\n')
             self.assertEqual(e.sperrgrund(tmp), 'lokal')
         self.assertEqual(e.sperrgrund('Z:/gibt/es/nicht'), 'euler_halt')   # Lesefehler -> fail-closed
@@ -163,6 +172,39 @@ class QueueTest(unittest.TestCase):
             r.convert(sample(), LIST, NOW, enqueue=lambda _: stop.wait(5), enqueue_frist_s=0.1)
         stop.set()
         self.assertLess(_t.monotonic() - t0, 1.0)                    # nicht die vollen 5 s
+
+    def test_sperrart_unbekannt_nie_rueckweg(self):
+        row = e.health_row('DE', 'lokale_startsperre', NOW)
+        self.assertEqual((row['state'], row['last_error_kind']), ('blocked', 'sperre_unbekannt'))
+
+    def test_no_queue_ueberdeckt_halt_nicht(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            e.VersuchsBuch(__import__('pathlib').Path(tmp) / 'versuche.json').anlegen()
+            e.euler_sperren(tmp, 'euler_abgelehnt')
+            out = e.euler_einmal(context(), 't', 'd', control_dir=tmp, approved=lambda *_: True,
+                                 watchlist=lambda: LIST, kontingent=lambda: True)
+            self.assertEqual(out, {'zustand': 'lokale_startsperre', 'grund': 'no_queue', 'sperre': 'euler_halt'})
+
+    @patch('websockets.sync.client.connect')
+    @patch('zoe_euler.time.time_ns', return_value=NOW * 1000000)
+    def test_probe_reserve_und_absolute_frist(self, clock, connect):
+        # Pruefer A/B, Codex P2 (d65b94d): probe reicht die ABSOLUTE Frist weiter; Lesen endet eine Reserve vorher
+        gesehen = []
+        echt = e._enqueue_mit_frist
+
+        def spion(enqueue, teile, frist_s=None, bis=None):
+            gesehen.append(bis)
+            return echt(enqueue, teile, frist_s, bis)
+        ws = connect.return_value.__enter__.return_value
+        end = RuntimeError(); end.rcvd = MagicMock(code=1000)
+        ws.recv.side_effect = [json.dumps(sample()), end]
+        with patch.object(e, '_enqueue_mit_frist', spion), tempfile.TemporaryDirectory() as tmp:
+            e.probe(context(), 't', 'd', control_dir=tmp, approved=lambda *_: True, reserve_once=lambda *_: True,
+                    watchlist=lambda: LIST, enqueue=lambda _: True)
+        self.assertEqual(len(gesehen), 1)
+        self.assertIsNotNone(gesehen[0])
+        src = open(e.__file__, encoding='utf-8').read()
+        self.assertIn('lese_ende = until - (ENQUEUE_RESERVE_S if enqueue is not None else 0)', src)
 
 if __name__ == '__main__':
     unittest.main()

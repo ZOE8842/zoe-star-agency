@@ -126,7 +126,7 @@ import zoe_euler as e
 NOW = int(sys.argv[2])
 print(json.dumps([e.health_row("DE", "verbunden", NOW, importiert=True, abdeckung=(1, 1)),
                   e.health_row("FR", "euler_abgelehnt", NOW, grund="handshake_403"),
-                  e.health_row("DE", "lokale_startsperre", NOW + 1)]))
+                  e.health_row("DE", "lokale_startsperre", NOW + 1, sperre="lokal")]))
 `
   const r = spawnSync('python', ['-I', '-c', code, TOOLS, String(NOW)], {encoding: 'utf8'})
   assert.equal(r.status, 0, r.stderr)

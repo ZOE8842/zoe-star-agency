@@ -226,7 +226,10 @@ export function captureState(rows: HealthRow[], market: string, now: number): So
   const own = rows.filter((r) => r.service === "room_euler" && (r.market === market || (r.market === "ALL" && r.state === "blocked")));
   const lastReport = Math.max(...own.map((r) => r.reportedAt ?? r.lastSuccessAt ?? r.lastErrorAt ?? -Infinity));
   // Pruefer-2 P2 (Rueckweg): Euler-Zeilen werden nie geloescht; meldet Euler 60 Min. nichts, gilt wieder room_ws
-  if (!own.length || !Number.isFinite(lastReport) || now - lastReport > EULER_ABANDON_MS) return ws;
+  // Codex-P2 (d65b94d): eine Euler-Sperre (auch ALL) verschwindet NICHT durch Alter; nur ohne Sperre gilt der
+  // 60-Minuten-Rueckweg. Aufheben: Mensch setzt den Halt zurueck, Euler meldet dann lokale_startsperre/lokal.
+  if (!own.length || !Number.isFinite(lastReport)) return ws;
+  if (now - lastReport > EULER_ABANDON_MS && !own.some((r) => r.state === "blocked")) return ws;
   // Pruefer-B P2 (Rueckweg): meldet Euler zuletzt die eigene lokale Sperre, ist Euler bewusst aus -> room_ws
   // Pruefer-B P2/P3: nur eine echte lokale Sperre (degraded + fester Grund) ist der Rueckweg, und nur wenn keine
   // Euler-Zeile (auch ALL) blocked ist. Gleichstand der Zeiten -> keine Rueckweg-Annahme (fail-closed).

@@ -67,6 +67,9 @@ test('Pruefer-2 P2 (Rueckweg): Euler meldet 60 Min. nichts -> wieder room_ws', (
   const ok = [{service: 'room_ws', market: 'DE', state: 'ok', lastSuccessAt: min(1), lastErrorAt: null, lastErrorKind: null, reportedAt: min(1)}]
   assert.equal(V.captureState([...ok, euler('DE', 'ok', {ok: 61, rep: 61})], 'DE', NOW), 'ok')
   assert.equal(V.captureState([...altLeser, euler('DE', 'ok', {ok: 61, rep: 61})], 'DE', NOW), 'blocked')
+  // Codex-P2 (d65b94d): eine Euler-SPERRE verschwindet nicht durch Alter, auch nicht neben frischem room_ws-ok
+  assert.equal(V.captureState([...ok, euler('DE', 'blocked', {err: 61, kind: 'euler_halt', rep: 61})], 'DE', NOW), 'blocked')
+  assert.equal(V.captureState([...ok, euler('ALL', 'blocked', {err: 90, kind: 'euler_abgelehnt', rep: 90})], 'DE', NOW), 'blocked')
   assert.equal(V.captureState([...ok, euler('DE', 'ok', {ok: 30, rep: 30})], 'DE', NOW), 'stale')   // innerhalb 60 Min.: Euler-Stand
 })
 

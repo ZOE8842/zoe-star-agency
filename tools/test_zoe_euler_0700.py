@@ -182,9 +182,10 @@ class TestEinzellaeufer(unittest.TestCase):
 
     def test_kontrollordner_pflicht(self, clock, connect):
         for bad in ("relativ", str(Path(self.tmp.name) / "fehlt")):
-            with self.assertRaises(e.LokaleStartsperre):
-                _mit_ablage(context(), "test", "testschluessel", control_dir=bad, approved=lambda *_: True,
-                               watchlist=lambda: LIST, kontingent=lambda: True)
+            # d65b94d-Befund: statt Ausnahme jetzt feste Rueckgabe mit Sperrart (fail-closed, kein Rueckweg)
+            out = _mit_ablage(context(), "test", "testschluessel", control_dir=bad, approved=lambda *_: True,
+                              watchlist=lambda: LIST, kontingent=lambda: True)
+            self.assertEqual(out, {"zustand": "lokale_startsperre", "grund": "kontrollordner", "sperre": "euler_halt"})
         connect.assert_not_called()
 
 
