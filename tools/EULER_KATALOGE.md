@@ -1,0 +1,57 @@
+# Euler-Zusatzpakete in ZOE · Agent 04 · PAKETE-1639 · 23.12.2026
+
+**Stand:** Nur Entwurf. Schalter `KATALOGE_AKTIV = False`. Kein Echtabruf, keine neue Probe, kein Merge, kein Deploy.
+Echtbetrieb erst nach Nesips direktem Ja.
+
+## Dateien (neu, keine bestehende Datei geändert)
+
+| Datei | Inhalt |
+| --- | --- |
+| `tools/euler_catalogs.py` | Adapter `room_gifts`, `agencies`, `gift_listed` (Vorlage Codex, geprüft) und `RaumKatalog` (nur ein Lauf und eine Sitzung) |
+| `tools/euler_rest.py` | abgesicherter Client `EulerRest.get(path, params)` sowie `suche_agenturen` und `raum_geschenke` |
+| `tools/test_euler_catalogs.py`, `tools/test_euler_rest.py` | Tests ohne Netz |
+
+Die Dateien von 02 (v37: Spool, Aufrufer, Adapter `zoe_euler.py`) sind nicht angefasst.
+
+## Schutz je Anfrage (`EulerRest.get`)
+
+1. Schalter AUS: keine Anfrage. Er gilt nur als Modulkonstante, ein Aufruf kann ihn nicht übersteuern, und nur ein echtes `True` schaltet ein.
+2. Freigabeliste: Nur `/webcast/rooms/<id>/gifts` und `/webcast/agencies/catalog/search` sind erlaubt. Der Host `api.eulerstream.com` ist fest. `http.client` folgt keiner Weiterleitung, ein 3xx gilt als `http_error`.
+3. Liegt `KATALOG_HALT.txt` oder `GESPERRT.txt` im Euler-Kontrollordner, gibt es keine Anfrage.
+4. Deduplizierung: Gleiche Route und Parameter im selben Lauf liefern das gemerkte Ergebnis, es geht keine zweite Anfrage raus.
+5. Lokales Tageskontingent je Route (`katalog_kontingent.json`, UTC-Tag, atomar): agencies 50, room_gifts 100. Ist die Datei unlesbar, wird gesperrt.
+6. Ein Versuch, Timeout 10 s je Socket-Operation, Gesamtfrist 20 s, höchstens 1 MB Antwort.
+7. Bei 401, 403 oder 429 wird `KATALOG_HALT.txt` geschrieben (nur Route, Status, Zeit). Danach gibt es keine Anfrage mehr, bis ein Mensch die Datei entfernt. Es gibt keine Wiederholung.
+8. Netzfehler kommen nur als `netz_<Typ>`, ohne Pfad, Parameter oder Schlüssel und ohne verkettete Ausnahme.
+
+**Protokoll** (`client.protokoll`) je Route nur: Zeit, HTTP-Status, Art (abgerufen/dedupliziert/netzfehler), Zustand, Nutzanzahl und Verbrauch heute. Keine Rohdaten, keine Suchbegriffe, keine Namen, keine Schlüssel.
+
+## Erfolgscode je Route (HTTP 200 allein ist kein Erfolg)
+
+| Route | Erfolgscode | Fundstelle |
+| --- | --- | --- |
+| agencies | 200 | lokaler Statusbeleg 23.12. 06:31:56: HTTP 200, code 200, 2 Treffer (BEFUND_EULER_WS 6.6/6.11). Die Doku nennt `code` nur als „number“. |
+| room_gifts | **None (kein Abruf)** | Probe 23.12. ~15:16: HTTP 200, `code` durch den Ausgabefehler verloren (BEFUND 6.11). Die Doku (md/RetrieveRoomGifts) nennt `code` nur als „number“. Freischalten erst mit einem Beleg. |
+
+## Fachliche Grenzen
+
+- **room_gifts (Premium):** nur für einen Raum, den der Aufrufer schon zugelassen hat und der aktiv ist (`zugelassen_aktiv(room) is True`). Das Ergebnis gilt nur im selben Lauf und in derselben Sitzung (`RaumKatalog`), bei einem Wechsel wird es verworfen. Es ist reine Kataloginformation: Daraus werden keine Ereignisse abgeleitet und keine echten Ereignisse gefiltert, kein Hochrechnen. `gift_listed` gibt ohne erfolgreichen Katalog `None` zurück (keine Aussage).
+- **agencies (Catalog):** gezielte Suche, nur Seite 1 mit höchstens 25 Treffern. `has_more` wird mitgeliefert und muss angezeigt werden. Ausgabe nur `agency_id` und Name, keine Kontakte, URLs oder Anker-IDs. Ein Treffer ist **keine** Creator-Mitgliedschaft und ändert keine Freigabe oder Agenturprüfung. Maßgeblich bleibt Backstage.
+
+## Weg bis zur App (Beschreibung, nichts angelegt)
+
+**Wo der Abruf läuft:** nur am Haupt-PC im vorhandenen Euler-Dienstkontext (`EULERSTREAM_API_KEY` aus der Dienstumgebung bzw. `secrets.env`), wie Aufrufer und Adapter von 02. Der Schlüssel verlässt den Dienstrechner nicht.
+
+**room_gifts:** Das Ergebnis bleibt **im Speicher des Laufs** (`RaumKatalog`) und geht nicht in die App. Dafür braucht es keine Migration und keinen Schlüssel auf Vercel. Soll die App später „Geschenk im Raumkatalog: ja/nein“ zeigen, wäre das ein eigener offener Punkt.
+
+**agencies (Admin-Ansicht):** Hier gibt es zwei mögliche Wege, beide **offen**, nichts davon ist angelegt:
+1. *Abruf in der App (Vercel):* Eine Admin-Route ruft Euler serverseitig ab. **Offen:** `EULERSTREAM_API_KEY` müsste als Server-Variable auf Vercel liegen (Schlüssel außerhalb des Dienstrechners), und Kontingent sowie Haltdatei bräuchten dort einen eigenen Speicher (Datenbank statt lokaler Datei).
+2. *Abruf am Haupt-PC, Ergebnis über den vorhandenen authentifizierten Sync (Empfehlung 04):* Der Admin stellt eine Suchanfrage in eine Warteschlange, der Haupt-PC fragt ab und schickt nur `(agency_id, name)`, `has_more`, Zustand und Zeit über den bestehenden Sync-Bearer zurück. Die App zeigt das nur in der geschützten Admin-Ansicht. **Offen:** Dafür braucht es eine Tabelle oder Spalte für Anfrage und Ergebnis, also eine **Migration** (nicht angelegt), dazu einen Sync-Endpunkt und die Absicherung über die Admin-Rolle.
+
+Ohne einen dieser Schritte kommt **nichts** aus den Zusatzpaketen in ZOE an.
+
+## Tests
+
+    cd tools
+    python -B test_euler_catalogs.py
+    python -B test_euler_rest.py
