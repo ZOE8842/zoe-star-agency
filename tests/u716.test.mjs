@@ -68,8 +68,10 @@ test('C1: keine Masterliste in Menue, Seitenleiste, Tabs; Einstieg und Server le
 
 test('Dashboard: Tageswert, Kennzahlen und Overview-Kacheln aelter als 20 Min. klar als veraltet', () => {
   const ui = read('vendor/zoe-ui/src/ui.js')
-  assert.match(ui, /diaOld\?'<em class="kind k-old">veraltet<\/em>':''/)
-  assert.match(ui, /iOld\?' · <b>veraltet, letzter verlässlicher Stand<\/b>':''/)
+  // 7.1.9 (A3): Schwelle 12 Min., bei laufendem Auftrag "wird aktualisiert"
+  assert.match(ui, /const DAY_OLD_MS=12\*60000,REFRESHING=!!\(result&&result\.refreshing\),/)
+  assert.match(ui, /diaOld\?\(REFRESHING\?'<em class="kind">wird aktualisiert …<\/em>':'<em class="kind k-old">veraltet<\/em>'\):''/)
+  assert.match(ui, /iOld\?\(REFRESHING\?' · wird aktualisiert …':' · <b>veraltet, letzter verlässlicher Stand<\/b>'\):''/)
   assert.equal((ui.match(/stale:d\.stale\|\|Number\.isFinite\(tAt\(d\.measuredAt\)\)&&Date\.now\(\)-tAt\(d\.measuredAt\)>DAY_OLD_MS/g) ?? []).length, 2)
   const b = read('public/zoe-ui/zoe.js')
   assert.ok(b.includes('k-old') && b.includes('NO_MASTER'))

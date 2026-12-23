@@ -134,7 +134,8 @@ const TeamSchema = z.object({
       viewers_avg: z.number().finite().nonnegative().optional().catch(undefined),
       views_total: count.optional().catch(undefined),
       likes_total: count.optional().catch(undefined),
-      duration_seconds: count.optional().catch(undefined),
+      // Messwert in Sekunden (Kalibrierung 02, 23.12.): 0 bis 48 Std.
+      duration_seconds: z.number().int().min(0).max(172800).optional().catch(undefined),
       // Hotfix 7.1.9 (Kalibrierung 02): Backstage-Zuschauerindikatoren sind SCHAETZWERTE (Endung _es)
       viewers_total_est: z.number().finite().nonnegative().optional().catch(undefined),
       viewers_avg_est: z.number().finite().nonnegative().optional().catch(undefined),

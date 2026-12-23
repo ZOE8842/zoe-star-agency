@@ -363,9 +363,11 @@ function mount(el,api,opts={}){
  const I=h&&h.indicators,items=I&&I.state==='ok'?I.items||[]:[],inc=items.find(i=>i.heroOnly);
  const stand=d&&d.diamondsAt?'Stand '+bhm(Date.parse(d.diamondsAt)):/* Hotfix U6: eigene Messzeit des Tageswerts */dia&&typeof dia.note==='string'&&/^Stand \d\d:\d\d/.test(dia.note)?dia.note.slice(0,11):d&&d.measuredAt?'Stand '+bhm(Date.parse(d.measuredAt)):'Stand unbekannt';
  /* Hotfix 7.1.6: alte Werte klar als veraltet zeigen (Tageswert/Kennzahlen aelter als 20 Min.) */
- const DAY_OLD_MS=20*60000,diaAt=d&&d.diamondsAt?Date.parse(d.diamondsAt):d&&d.measuredAt?Date.parse(d.measuredAt):NaN,diaOld=Number.isFinite(diaAt)&&Date.now()-diaAt>DAY_OLD_MS;
+ /* Hotfix 7.1.9 (A3, Oberchat): Hintergrundtakt 10 Min. -> "veraltet" erst nach 12 Min. ohne neuen Wert;
+    laeuft ein Aktualisierungsauftrag, "wird aktualisiert" statt "veraltet" */
+ const DAY_OLD_MS=12*60000,REFRESHING=!!(result&&result.refreshing),diaAt=d&&d.diamondsAt?Date.parse(d.diamondsAt):d&&d.measuredAt?Date.parse(d.measuredAt):NaN,diaOld=Number.isFinite(diaAt)&&Date.now()-diaAt>DAY_OLD_MS;
  const wkTxt=wk?(wk.value==null?'– · '+esc(wk.note||'kein Vergleich'):(wk.value>0?'+':'')+mval(wk)):'– · noch kein Verlauf';
- const hero=`<div class="hero u7-hero"><span>${stone()} Diamanten heute <em class="kind k-ist" title="${esc(d?dayLabel(d,Date.now()):'')}">${esc(stand)}</em>${diaOld?'<em class="kind k-old">veraltet</em>':''}${dia&&dia.state==='rounded'?'<em class="kind k-round">gerundet</em>':''}</span><strong>${mval(dia)}</strong>${/* Hotfix 7.1.4: Vorwochenzeile nur mit echtem Wert */wk&&wk.value!=null?`<span class="u7-cmp"><b>Gegen Vorwoche</b> ${wkTxt}</span>`:''}${inc&&inc.same!=null?'<span class="u7-cmp">'+esc(vsYesterday(inc))+'</span>':''}</div>`;
+ const hero=`<div class="hero u7-hero"><span>${stone()} Diamanten heute <em class="kind k-ist" title="${esc(d?dayLabel(d,Date.now()):'')}">${esc(stand)}</em>${diaOld?(REFRESHING?'<em class="kind">wird aktualisiert …</em>':'<em class="kind k-old">veraltet</em>'):''}${dia&&dia.state==='rounded'?'<em class="kind k-round">gerundet</em>':''}</span><strong>${mval(dia)}</strong>${/* Hotfix 7.1.4: Vorwochenzeile nur mit echtem Wert */wk&&wk.value!=null?`<span class="u7-cmp"><b>Gegen Vorwoche</b> ${wkTxt}</span>`:''}${inc&&inc.same!=null?'<span class="u7-cmp">'+esc(vsYesterday(inc))+'</span>':''}</div>`;
  const ind=items.filter(i=>!i.heroOnly);
  /* Hotfix 7.1.5 (A2 kompakt, Oberchat 14:10): EIN Kennzahlen-Block mit EINER Zeitangabe. Die Overview-Kacheln,
     die die Kennzahlen doppeln (aktive/neue Creator, Quoten), entfallen, sobald Kennzahlen da sind.
@@ -388,7 +390,7 @@ function mount(el,api,opts={}){
  const kT=Math.max(...[tAt(d&&d.diamondsAt),iT].filter(Number.isFinite),-Infinity);
  const older=Number.isFinite(iT)&&Number.isFinite(kT)&&kT-iT>2*60000?' · Kennzahlen Stand '+esc(bhm(iT)):'';
  const iOld=Number.isFinite(iT)&&Date.now()-iT>DAY_OLD_MS;
- return hero+`<div class="u7-kpis${iOld?' old':''}" role="list">${kpis}</div><div class="srcline${iOld?' old':''}">Stand ${esc(bhm(kT))}${older}${iOld?' · <b>veraltet, letzter verlässlicher Stand</b>':''} · Backstage · Vergleich = Wert von gestern laut Backstage</div>`+(rest?srcLine({...d,stale:d.stale||Number.isFinite(tAt(d.measuredAt))&&Date.now()-tAt(d.measuredAt)>DAY_OLD_MS},'Backstage Tageskarte '+b.market+' (übrige Kacheln)')+`<div class="tiles">${rest}</div>`:'');
+ return hero+`<div class="u7-kpis${iOld?' old':''}" role="list">${kpis}</div><div class="srcline${iOld?' old':''}">Stand ${esc(bhm(kT))}${older}${iOld?(REFRESHING?' · wird aktualisiert …':' · <b>veraltet, letzter verlässlicher Stand</b>'):''} · Backstage · Vergleich = Wert von gestern laut Backstage</div>`+(rest?srcLine({...d,stale:d.stale||Number.isFinite(tAt(d.measuredAt))&&Date.now()-tAt(d.measuredAt)>DAY_OLD_MS},'Backstage Tageskarte '+b.market+' (übrige Kacheln)')+`<div class="tiles">${rest}</div>`:'');
  }
  function monthBoard(b){
  const m=b.month,M=m.metrics,cur=pick(M,'monthDiamonds'),vs=pick(M,'monthVsPrev');

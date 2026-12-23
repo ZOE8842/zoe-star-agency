@@ -160,6 +160,8 @@ export interface ZoeSummary {
 
 export interface ZoeResponse {
   total: number;
+  /** Hotfix 7.1.9 (A3): offener Aktualisierungsauftrag (live_refresh_requests) -> "wird aktualisiert" statt "veraltet" */
+  refreshing?: boolean;
   items: ZoeProfile[];
   counts: ZoeCounts;
   // R2 (03): aktiver Bestand der Masterliste (Haupt-PC, Health master_list) getrennt vom

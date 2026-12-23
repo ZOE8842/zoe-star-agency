@@ -1027,6 +1027,7 @@ export async function zoeQueryData(
         return ownListState(unique, own.liveCount, own.stale, own.text, raw.length - unique);
       })(),
       summary,
+      ...(refreshing ? { refreshing: true } : {}),
       notice,
       ...(noticeMore ? { noticeMore } : {}),
       // P0 RK-0535: Pause, Ausfall und bestaetigt leer getrennt; ohne aktuelle Quelle keine Zahl
