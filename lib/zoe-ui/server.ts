@@ -17,6 +17,7 @@ import { prepareCreatorDetails, type OfficialCreator } from "./creator-detail";
 import { readMonthlyMetrics } from "@/lib/planung/snapshot";
 import { alertState, roomAttribution, attributeEvents, markingsFor, supportFor, tileHint, type ZoeSupport } from "@/lib/supporter/events";
 import { supporterAlerts } from "@/lib/zoe-ui/supporter";
+import { takeUntilFor, takeWindowEnabled } from "@/lib/zoe-ui/take-window";
 import {
   computeDelta,
   formatAge,
@@ -896,6 +897,11 @@ export async function zoeQueryData(
   const extrasMissing: string[] = [];
   const all = buildCandidates(candInput);
   const page = queryProfiles(all, req);
+  // Klickfenster: Ende aus derselben Frist wie live_take_click (take-window.ts); eigene Creator haben kein "Bestätigen"
+  for (const p of page.items) {
+    const bis = p.own ? undefined : takeUntilFor(p);
+    if (bis !== undefined) p.takeUntil = bis;
+  }
   if (recruiting) {
     const [profiles, history] = await Promise.allSettled([
       loadScoutProfiles(sb, req.market, page.items.map(p => ({ id: p.id, market: p.market, isTeam: p.own }))),
@@ -1056,6 +1062,9 @@ export async function zoeQueryData(
       // R2 (03): aktiver Bestand getrennt vom 6-h-Ausschnitt (nur Zahl und Stand, keine Liste)
       ...(recruiting ? { masterActive: masterListOf(data, req.market) } : {}),
       teamOK: !own.stale && own.liveCount !== null,
+      // Klickfenster: Schalter und Serverzeit fuer die Karte
+      takeWindow: takeWindowEnabled(),
+      serverNow: Date.now(),
       total: page.total,
       items: page.items,
       // B3 (20.12.): ohne aktuelle Quelle keine 0, sondern "Stand unklar" (null)

@@ -70,7 +70,7 @@ export function ZoeAdmin({ start, market, initial = null }: { start: ZoeView; ma
         const pre = pending;
         pending = null;
         // Codex P3: Alter ab dem Serverabruf (at) UND ab dem Laden pruefen
-        if (pre && Date.now() - pre.at < INITIAL_MAX_AGE_MS && Date.now() - born < INITIAL_MAX_AGE_MS && sameRequest(pre.req, input)) return pre.data;
+        if (pre && Date.now() - pre.at < INITIAL_MAX_AGE_MS && Date.now() - born < INITIAL_MAX_AGE_MS && sameRequest(pre.req, input)) return { ...pre.data, vorab: true }; // Klickfenster-Anker (ui.js)
         const res = await zoeQuery(input);
         if (!res.ok) throw fail(res.message);
         return res.data;

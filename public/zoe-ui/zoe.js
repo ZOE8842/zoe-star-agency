@@ -261,6 +261,20 @@ function mount(el,api,opts={}){
      return fmt(result.total)+' von '+fmt(count)+' LIVE-Profilen verfügbar';
    return fmt(count)+' gerade live';
  }
+ /* Klickfenster: Serverzeit = serverNow der Antwort + vergangene Zeit (performance.now, nie rueckwaerts).
+    Eine verstellte oder nachtraeglich geaenderte Browseruhr wirkt damit nicht. */
+ let perfMax=-Infinity;
+ const perfNow=()=>{const v=typeof performance!=='undefined'&&typeof performance.now==='function'?performance.now():NaN;if(!Number.isFinite(v))return NaN;if(v>perfMax)perfMax=v;return perfMax};
+ let srvBase=null;
+ const srvNow=()=>srvBase?srvBase.t+(perfNow()-srvBase.p):NaN;
+ /* Hinweis, wenn "Bestätigen" wegen zu alter, zukuenftiger oder fehlender Sichtung ruht; null = Knopf aktiv. Nur bei takeWindow. */
+ function takeShut(p){
+  if(!result||result.takeWindow!==true||!p)return null;
+  const n=srvNow();
+  if(!p.takeRoom||!Number.isFinite(p.takeUntil)||!Number.isFinite(p.seenAt)||!Number.isFinite(n)||p.seenAt>n)return 'LIVE-Sichtung fehlt. Bestätigen geht erst nach der nächsten Sichtung.';
+  if(n>p.takeUntil)return 'Zuletzt vor '+Math.max(0,Math.floor((n-p.seenAt)/60000))+' Min. LIVE gesehen. Bestätigen geht erst nach der nächsten Sichtung.';
+  return null;
+ }
  function toast(msg,allow=false){if(disposed)return;clearTimeout(notice);let t=$('.toast');t.hidden=false;t.innerHTML=esc(msg)+(allow?btn('undo','Rückgängig'):'');notice=setTimeout(()=>t.hidden=true,5200)}
  function close(){if(dialog.open)dialog.close();cleanVideo?.();cleanVideo=null;dialog.innerHTML=''}
  function show(html,cl=''){
@@ -306,7 +320,7 @@ function mount(el,api,opts={}){
  /* ZOE-1.1 U4: von jemand anderem reserviert → keine Aktion, nur Hinweis */
  if(p.status==='taken')return '<div class="blocked">Reserviert</div>';
  /* ZOE-1.1 U4: Rot blendet nur für mich aus (keine globale Deaktivierung) */
- return `<div class="decisions ${wide?'wide':''}" data-id="${id}">${/* R2: bei eigener Reservierung kein Ausblenden, nur Zurück */mine?'':`<button data-a="off" class="no" aria-label="@${esc(p.handle)} für mich ausblenden" title="Ablehnen (nur für mich)">${ic('X',21)}<span>Ablehnen</span></button>`}${wide?'':icon('profile','Info','Profil von @'+p.handle,'info',19)}${mine||p.eligible==='free'?`<button data-a="${mine?'active':'mine'}" class="yes" title="${mine?'Freigeben':'Mir zuordnen'}" aria-label="@${esc(p.handle)} ${mine?'freigeben':'mir zuordnen'}">${ic(mine?'RotateCcw':'Check',21)}<span>${mine?'Zurück':'Bestätigen'}</span></button>`:wide?'<div class="blocked">Zusage erst nach Prüfung</div>':''/* 22.12.: Status steht auf der Karte */}</div>`;
+ return `<div class="decisions ${wide?'wide':''}" data-id="${id}">${/* R2: bei eigener Reservierung kein Ausblenden, nur Zurück */mine?'':`<button data-a="off" class="no" aria-label="@${esc(p.handle)} für mich ausblenden" title="Ablehnen (nur für mich)">${ic('X',21)}<span>Ablehnen</span></button>`}${wide?'':icon('profile','Info','Profil von @'+p.handle,'info',19)}${/* Klickfenster: Hinweis statt Knopf, eigene Auswahl ("Zurück") bleibt */!mine&&p.eligible==='free'&&takeShut(p)?`<div class="blocked">${esc(takeShut(p))}</div>`:mine||p.eligible==='free'?`<button data-a="${mine?'active':'mine'}" class="yes" title="${mine?'Freigeben':'Mir zuordnen'}" aria-label="@${esc(p.handle)} ${mine?'freigeben':'mir zuordnen'}">${ic(mine?'RotateCcw':'Check',21)}<span>${mine?'Zurück':'Bestätigen'}</span></button>`:wide?'<div class="blocked">Zusage erst nach Prüfung</div>':''/* 22.12.: Status steht auf der Karte */}</div>`;
  }
  const watch=p=>p.watch?`<span class="watch">${ic('Star',14)} ${esc(p.watch)}</span>`:'';
  function liveURL(p){
@@ -712,6 +726,7 @@ function mount(el,api,opts={}){
  try{
  // Der Server filtert die eigene LIVE-Liste vor der Seiteneinteilung.
  const source=view==='own'&&liveOnly?'today':view;
+ const reqPerf=perfNow();/* Klickfenster: Zeitanker ab Start der Anfrage (serverNow entsteht danach -> konservativ) */
  const res=await api.query(view==='today'?{view:source,market,search,order,only,support,offset,limit,dash:true}:{view:source,market,search,order,only,support,offset,limit});/* Update 7: dash nur für das Dashboard */
  if(token!==now)return;
  if(res.total<=offset&&offset){offset=0;return refresh()}
@@ -722,6 +737,10 @@ function mount(el,api,opts={}){
  const dialogId=dialog.open&&dialog.querySelector('[data-id]')?.dataset.id;
  const prior=dialogId&&result?.items.find(i=>i.id===dialogId);
  result=res;
+ /* Klickfenster: vorab geladene Startdaten (Adapter, vorab:true) entstanden nach dem Navigationsbeginn =
+    performance-Nullpunkt -> Anker 0, sonst Start der Anfrage. Beides ueberschaetzt die vergangene Zeit nur
+    (Knopf eher zu frueh grau, nie zu spaet), ohne Browseruhr. */
+ srvBase=Number.isFinite(res&&res.serverNow)&&Number.isFinite(reqPerf)?{t:res.serverNow,p:res.vorab===true?0:reqPerf}:null;takeKey=takeShutKey();
  lastOk=Date.now();stale=false;bgFailed=false;/* Codex P2 (Abgleich 1.7): vor dem Profil-Neuaufbau */
  if(prior){
    const next=res.items.find(i=>i.id===dialogId);
@@ -768,7 +787,18 @@ function mount(el,api,opts={}){
  const s=Date.now()-lastOk>staleAfter;
  if(s!==stale||force){stale=s;if(s&&dialog.open&&dialog.querySelector('[data-id]'))close();paint(true)}
  }
- const staleTimer=setInterval(()=>checkStale(),15000);
+ /* Klickfenster: Schluessel der ruhenden Karten; aendert er sich, Liste und ggf. offenes Profil neu zeichnen */
+ let takeKey='';
+ function takeShutKey(){return result&&result.takeWindow===true&&Array.isArray(result.items)?result.items.filter(i=>!i.own&&takeShut(i)).map(i=>i.id).join(','):''}
+ function checkTake(){
+  if(disposed||!result)return;
+  const k=takeShutKey();if(k===takeKey)return;const alt=new Set(takeKey.split(',')),neu=new Set(k.split(','));takeKey=k;paint(true);
+  /* nur ein offenes Profil (.bigperson, nicht Demo), nur wenn sich genau dieses aendert; Scrollposition bleibt */
+  if(!dialog.open||api.demo||!dialog.querySelector('.bigperson'))return;
+  const id=dialog.querySelector('[data-id]')?.dataset?.id,p=id&&result.items.find(i=>i.id===id);
+  if(p&&!pending&&alt.has(id)!==neu.has(id)){const y=dialog.scrollTop;profile(p);dialog.scrollTop=y}
+ }
+ const staleTimer=setInterval(()=>{checkStale();checkTake()},15000);
  function resetView(){
  removeTiles();close();result=null;undo=undefined;clearTimeout(notice);$('.toast').hidden=true;
  stale=false;bgFailed=false;$('#notice').innerHTML='';$('#stale').innerHTML='';shell.classList.remove('stale');
@@ -786,6 +816,10 @@ function mount(el,api,opts={}){
  if(v==='own'&&view!=='own')liveOnly=!api.demo;
  clearTimeout(throttle);view=v;address(write);offset=0;only=false;support='all';search='';month=false;order='diamonds';resetView();if(watch){if(api.demo)only=true;else support='gift'}window.scrollTo(0,0);return refresh()}
  async function decide(p,state,reverse=false,confirm){
+ /* Klickfenster: gegen das aktuelle Profil aus den Serverdaten pruefen - das gespeicherte undo-Objekt traegt
+    kein takeUntil (sonst waere "Rückgängig" immer gesperrt). Abgelaufen -> nichts an den Server. */
+ const cur=state==='mine'&&p&&Array.isArray(result?.items)?result.items.find(i=>i.id===p.id)||p:p;
+ if(state==='mine'&&cur&&takeShut(cur)){toast(takeShut(cur));return}
  if(pending||!p)return;
  stopAuto();/* Hotfix 7.1.5: jede neue Entscheidung beendet ein laufendes automatisches Bestaetigen */
  const gen=autoGen;
@@ -937,6 +971,8 @@ function mount(el,api,opts={}){
  if(b?.dataset.a==='mine'){const did=b.closest('[data-id]')?.dataset.id;if(pending||(autoTake&&autoTake.id===did))return toast('Auswahl läuft bereits. Noch nicht reserviert.')}
  if(b?.dataset.a==='warn-ok'){const w=$('#take-warn');if(w){w.hidden=true;w.innerHTML=''}return}
  /* Hotfix 7.1.5 (Codex-P2): jede Entscheidung beendet ein automatisches Bestaetigen, auch waehrend eines Versuchs */
+ /* Klickfenster: abgelaufenes "Bestätigen" vor stopAuto abfangen (bricht sonst einen laufenden Auftrag ab) */
+ if(b?.dataset.a==='mine'){const did=b.closest('[data-id]')?.dataset.id,q=result?.items.find(i=>i.id===did);const w=q&&takeShut(q);if(w)return toast(w)}
  if(b&&['off','mine','active','undo','global-active','confirm-off'].includes(b.dataset.a))stopAuto();
  /* ENTWURF 0088 (Pruefer-P2 7054c37): Abbrechen wirkt auch waehrend einer laufenden Abfrage */
  if(b?.dataset.a==='cancel-take'){stopAuto();return toast('Automatische Bestätigung abgebrochen.')}
@@ -954,7 +990,8 @@ function mount(el,api,opts={}){
    try{opts.onMarket?.(market)}catch{};
    return go(view)
  }/* ZOE-1.1 U6 + 1.3: veraltete Anfragen verwirft token in refresh() */
- if((a==='profile'||a==='mine')&&p&&p.scoutUntil!=null&&Date.now()>=p.scoutUntil){close();refresh(true);return toast('Prüfung abgelaufen. Daten werden neu geladen.')}
+ /* Klickfenster: Ablauf der Pruefung ueber die Serverzeit, solange bekannt (nicht ueber die Browseruhr) */
+ if((a==='profile'||a==='mine')&&p&&p.scoutUntil!=null&&(Number.isFinite(srvNow())?srvNow():Date.now())>=p.scoutUntil){close();refresh(true);return toast('Prüfung abgelaufen. Daten werden neu geladen.')}
  if(a==='profile'&&p&&(stale||bgFailed))return toast('Stand veraltet. Bitte zuerst aktualisieren.');
  if(a==='room-test'&&p&&testURL(p)){
    return show(bar('LIVE-Ansicht')+roomTestMarkup(p,testURL(p),liveURL(p)),'room-test-dialog');
@@ -1005,6 +1042,10 @@ function mount(el,api,opts={}){
  refresh()
  }
  const bindings=new AbortController();
+ /* Klickfenster: nach Ruhezustand oder Tabwechsel sofort neu bewerten (kein Datenabruf) */
+ window.addEventListener?.('focus',()=>checkTake(),{signal:bindings.signal});
+ window.addEventListener?.('pageshow',()=>checkTake(),{signal:bindings.signal});
+ if(typeof document!=='undefined'&&typeof document.addEventListener==='function')document.addEventListener('visibilitychange',()=>{if(document.visibilityState!=='hidden')checkTake()},{signal:bindings.signal});
  if(navURL)window.addEventListener('popstate',()=>{
    if(disposed)return;
    if(routeView()!==view)go(routeView(),false,false);
