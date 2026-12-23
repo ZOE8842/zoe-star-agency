@@ -1,4 +1,6 @@
--- 0088 ENTWURF v6.6 · B1 „Bestätigen“: manueller Klick als eigener, gebundener Auftrag (einheitlicher Weg)
+-- 0088 ENTWURF v6.7 · B1 „Bestätigen“: manueller Klick als eigener, gebundener Auftrag (einheitlicher Weg)
+-- v6.7 (Codex P3, Pruefer B P3-1/P3-2 zu 4333a0d): Nachholweg prueft das Sichtungsalter gegen die Uhrzeit;
+-- eigene Anforderung mit verbrauchter Wiederholung bis 21 Min. gehalten; neue Antwort aus der Sperrwartezeit -> anhaengen.
 -- v6.6 (Codex P2/P3 zu 9685996): Antwort aus der Sperrwartezeit schuetzt die Anforderung (Schutzregel und Totpruefung
 -- bis zur Uhrzeit, Belegpruefung bleibt bei now()); Nachholweg ohne Zukunftssichtung und erst unter 6 Min.
 -- v6.5 (Codex P2/P3, Prüfer B P2-1/P3, Prüfer A P3 zu 200cd31): angehängter Auftrag endet, wenn seine unbeantwortete
@@ -240,6 +242,13 @@ begin
     if v_prot and p_req >= p_now - interval '15 minutes' then
       p_grund := coalesce(p_grund, 'unbeantwortet'); p_bis := greatest(p_bis, p_req + interval '15 minutes');
     end if;
+    -- v6.7 (Pruefer B P3-1): eigene Anforderung mit verbrauchter Wiederholung (retry_used, der Raster erneuert sie
+    -- nie mehr) bis live_take_tot_ab() halten - die Antwort kann per Sync noch kommen; danach gilt sie als tot
+    if v_prot and p_req >= p_now - public.live_take_tot_ab()
+       and exists (select 1 from public.live_check_attempts a where a.market = p_market and a.room_id = p_room
+                     and a.creator_id = p_creator and a.kind = 'unbeantwortet') then
+      p_grund := coalesce(p_grund, 'unbeantwortet'); p_bis := greatest(p_bis, p_req + public.live_take_tot_ab());
+    end if;
   else
     -- v6.3 (Pruefer B P1): beantwortet -> wie Raster 'zyklus' erst, wenn die Antwort aelter als ERNEUERN_AB_MS ist und
     -- danach erneut gesichtet wurde. Die Sichtungsklausel ist beim Klick gleichwertig (Klick verlangt Sichtung <= 3 Min.,
@@ -408,7 +417,11 @@ begin
     return jsonb_build_object('ok', false, 'reason', 'pruefung_nicht_moeglich',
       'retry_in_s', greatest(1, ceil(extract(epoch from (v_bis - now()))))::integer);
   elsif v_grund is not null then
-    if v_beant then
+    -- v6.7 (Pruefer B P3-2): liegt eine neue Antwort aus der Sperrwartezeit vor (nach now(), bis zur Uhrzeit),
+    -- anhaengen - finish prueft sie in der naechsten Transaktion; sonst gaebe es gerade_geprueft mit ~10 Min.
+    if v_beant and not exists (select 1 from public.live_eligibility_checks x where x.market = p_market
+                                 and x.creator_id = p_creator_id and (x.room_id = p_room_id or x.room_id is null)
+                                 and x.checked_at > now() and x.checked_at <= clock_timestamp()) then
       -- Fall c: beantwortet, Belege reichen nicht: sofort ablehnen (Wartezeit bis Ende der Sperre)
       return jsonb_build_object('ok', false, 'reason', 'gerade_geprueft', 'detail', v_b,
         'retry_in_s', greatest(1, ceil(extract(epoch from (v_bis - now()))))::integer);
@@ -558,7 +571,8 @@ begin
   -- weiterhin keine Anforderung: höchstens alle 30 s erneut budgetiert anfordern.
   -- v6.5 (Pruefer B P3-3): nur mit LIVE und Sichtung <= 6 Min. (wie Raster BOARD_ROOM_TTL_MS), sonst warten
   -- v6.6 (Codex P3): wie Raster s.at <= now und Alter < BOARD_ROOM_TTL_MS (genau 6 Min. zaehlt nicht mehr)
-  if o.request_at is null and (r.status <> 'live' or r.status_at <= now() - interval '6 minutes'
+  -- v6.7 (Codex P3): Alter gegen die Uhrzeit, die Sichtung altert auch in der Sperrwartezeit
+  if o.request_at is null and (r.status <> 'live' or r.status_at <= clock_timestamp() - interval '6 minutes'
                                or r.status_at > clock_timestamp()) then
     -- v6.6 (Pruefer A P3-3): eigener Grund, denn hier wurde noch nicht geprueft
     return jsonb_build_object('ok', false, 'state', 'offen', 'reason', 'wartet_sichtung_fuer_anforderung');

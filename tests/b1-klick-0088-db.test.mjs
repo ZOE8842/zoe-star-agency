@@ -1027,3 +1027,64 @@ test('v6.6 Pruefer B P2-2: fremde unbeantwortete Anforderung 20 Min. alt -> Klic
   assert.equal(c.ok, true, JSON.stringify(c))
   assert.equal((await h.order(c.order)).request_kind, 'angehaengt')
 })
+
+// ---- v6.7 (Codex P3 zu 4333a0d) ----
+test('v6.7 Codex P3: Nachholweg prueft das Sichtungsalter gegen die Uhrzeit (Sichtung altert in der Sperrwartezeit)', async () => {
+  const h = await db()
+  const c = await budgetWartend(h)
+  await h.pg.exec('begin')
+  try {
+    await h.pg.query(`update public.live_rooms set status_at = now() - interval '5 minutes 59 seconds' where room_id = $1`, [ROOM])
+    await h.pg.query(`select pg_sleep(2)`)                          // Sichtung ist jetzt ueber 6 Min. alt
+    const f = await h.finish(c.order)
+    assert.deepEqual([f.state, f.reason], ['offen', 'wartet_sichtung_fuer_anforderung'], JSON.stringify(f))
+    assert.equal(await h.attempts(), 30)
+    assert.equal(await h.req(), null)
+  } finally { await h.pg.exec('rollback') }
+})
+
+test('v6.7 Pruefer B P3-1: eigene Anforderung mit verbrauchter Wiederholung 16 Min. -> Klick haengt an, nach 21 Min. pruefung_gesperrt', async () => {
+  for (const [min, erwartet] of [[16, 'angehaengt'], [22, 'pruefung_gesperrt']]) {
+    const h = await db()
+    const r0 = new Date(Date.now() - min * 60_000).toISOString()
+    await h.room({req: r0})
+    await h.pg.query(`insert into public.live_check_attempts (market, room_id, creator_id, kind, attempted_at) values ('DE',$1,$2,'unbeantwortet',$3)`, [ROOM, SEC, r0])
+    const c = await h.click()
+    if (erwartet === 'angehaengt') {
+      assert.equal(c.ok, true, JSON.stringify(c))
+      assert.equal((await h.order(c.order)).request_kind, 'angehaengt')
+    } else assert.deepEqual([c.ok, c.reason], [false, 'pruefung_gesperrt'], JSON.stringify(c))
+    assert.equal(await h.attempts(), 1)
+    assert.equal((await h.req()).toISOString(), r0)
+  }
+})
+
+test('v6.7 Pruefer B P3-2: neue Antwort aus der Sperrwartezeit -> Klick haengt an statt gerade_geprueft mit ~10 Min.', async () => {
+  const h = await db()
+  const r0 = new Date(Date.now() - 20 * 60_000).toISOString()
+  await h.room({req: r0})                                          // fremd, unter 60 Min.
+  await h.befund('eligible', {ago: '12 minutes'})                  // alte Antwort, Beleg nicht mehr frisch
+  await h.pg.exec('begin')
+  try {
+    await h.pg.query(`select pg_sleep(0.3)`)
+    await h.befund('eligible')                                     // neue Antwort im Wartefenster
+    await h.seen()
+    const c = await h.click()
+    assert.equal(c.ok, true, JSON.stringify(c))
+    assert.equal((await h.order(c.order)).request_kind, 'angehaengt')
+    assert.equal((await h.req()).toISOString(), r0)
+  } finally { await h.pg.exec('rollback') }
+})
+
+test('v6.7 Codex NACHWEIS-1635: Sichtung 359,90 s alt, 250 ms Sperrwartezeit -> Nachholweg fordert nicht an', async () => {
+  const h = await db()
+  const c = await budgetWartend(h)
+  await h.pg.exec('begin')
+  try {
+    await h.pg.query(`update public.live_rooms set status_at = now() - interval '359.90 seconds' where room_id = $1`, [ROOM])
+    await h.pg.query(`select pg_sleep(0.25)`)
+    const f = await h.finish(c.order)
+    assert.deepEqual([f.state, f.reason], ['offen', 'wartet_sichtung_fuer_anforderung'], JSON.stringify(f))
+    assert.equal(await h.attempts(), 30)
+  } finally { await h.pg.exec('rollback') }
+})
