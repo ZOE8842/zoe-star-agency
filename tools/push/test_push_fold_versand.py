@@ -42,7 +42,7 @@ class FakeApi:
 
 
 class FakeGeraet:
-    def __init__(self, eigen="zoe_sender", chat="test_a", fehler=None, header_ok=True):
+    def __init__(self, eigen="zoelandoo", chat="test_a", fehler=None, header_ok=True):
         self.eigen, self.chat, self.fehler, self.header_ok = eigen, chat, fehler, header_ok
         self.gesendet, self.ablage_geleert = [], False
 
@@ -72,7 +72,7 @@ ROW = {"creator_id": "7100000000000000001", "handle": "test_a", "eligible": True
 class Tests(unittest.TestCase):
     def test_normalfall_genau_eine_nachricht(self):
         api, g = FakeApi(), FakeGeraet()
-        self.assertEqual(pv.person_versenden(api, g, dict(ROW), "zoe_sender"), "gesendet_unbestaetigt")
+        self.assertEqual(pv.person_versenden(api, g, dict(ROW), "zoelandoo", lambda: True), "gesendet_unbestaetigt")
         self.assertEqual(len(g.gesendet), 1)
         self.assertTrue(g.ablage_geleert)
         self.assertEqual(api.calls, ["claim", "issue", "mark:gesendet_unbestaetigt"])
@@ -80,49 +80,49 @@ class Tests(unittest.TestCase):
     def test_falscher_absender_stoppt_vor_jedem_serveraufruf(self):
         api, g = FakeApi(), FakeGeraet(eigen="anderer")
         with self.assertRaises(pv.Stopp):
-            pv.person_versenden(api, g, dict(ROW), "zoe_sender")
+            pv.person_versenden(api, g, dict(ROW), "zoelandoo", lambda: True)
         self.assertEqual(api.calls, [])
         self.assertEqual(g.gesendet, [])
 
     def test_vertauschter_chat_kein_link_kein_versand(self):
         api, g = FakeApi(), FakeGeraet(chat="test_b")
         with self.assertRaises(pv.Stopp):
-            pv.person_versenden(api, g, dict(ROW), "zoe_sender")
+            pv.person_versenden(api, g, dict(ROW), "zoelandoo", lambda: True)
         self.assertNotIn("issue", api.calls)
         self.assertEqual(g.gesendet, [])
 
     def test_fehler_vor_dem_senden_ist_fehlgeschlagen(self):
         api, g = FakeApi(), FakeGeraet(fehler=pv.VorDemSenden("Eingabefeld nicht gefunden"))
-        r = pv.person_versenden(api, g, dict(ROW), "zoe_sender")
+        r = pv.person_versenden(api, g, dict(ROW), "zoelandoo", lambda: True)
         self.assertTrue(r.startswith("fehlgeschlagen"))
         self.assertEqual(api.status, "fehlgeschlagen")
         self.assertTrue(g.ablage_geleert)
 
     def test_abbruch_nach_senden_ist_unklar_und_wird_nicht_wiederholt(self):
         api, g = FakeApi(), FakeGeraet(fehler=RuntimeError("Text wurde nicht abgeschickt"))
-        r = pv.person_versenden(api, g, dict(ROW), "zoe_sender")
+        r = pv.person_versenden(api, g, dict(ROW), "zoelandoo", lambda: True)
         self.assertTrue(r.startswith("UNKLAR"))
         self.assertEqual(api.status, "unklar")
         # zweiter Start: Plan meldet device_status=unklar -> übersprungen, kein claim
         row2 = dict(ROW, device_status="unklar")
         api.calls.clear()
-        self.assertTrue(pv.person_versenden(api, FakeGeraet(), row2, "zoe_sender").startswith("übersprungen"))
+        self.assertTrue(pv.person_versenden(api, FakeGeraet(), row2, "zoelandoo", lambda: True).startswith("übersprungen"))
         self.assertEqual(api.calls, [])
 
     def test_kopfzeile_vor_einfuegen_falsch(self):
         api, g = FakeApi(), FakeGeraet(header_ok=False)
-        self.assertTrue(pv.person_versenden(api, g, dict(ROW), "zoe_sender").startswith("fehlgeschlagen"))
+        self.assertTrue(pv.person_versenden(api, g, dict(ROW), "zoelandoo", lambda: True).startswith("fehlgeschlagen"))
         self.assertEqual(g.gesendet, [])
 
     def test_antwort_da_oder_nicht_berechtigt_wird_uebersprungen(self):
         for row in (dict(ROW, submitted=True), dict(ROW, eligible=False), dict(ROW, device_status="gesendet_unbestaetigt")):
             api = FakeApi()
-            self.assertTrue(pv.person_versenden(api, FakeGeraet(), row, "zoe_sender").startswith("übersprungen"))
+            self.assertTrue(pv.person_versenden(api, FakeGeraet(), row, "zoelandoo", lambda: True).startswith("übersprungen"))
             self.assertEqual(api.calls, [])
 
     def test_kein_link_im_protokoll(self):
         api, g = FakeApi(), FakeGeraet(fehler=RuntimeError("Fehler mit " + LINK))
-        r = pv.person_versenden(api, g, dict(ROW), "zoe_sender")
+        r = pv.person_versenden(api, g, dict(ROW), "zoelandoo", lambda: True)
         self.assertNotIn("GEHEIMEKENNUNG", r)
         self.assertNotIn("GEHEIMEKENNUNG", api.note or "")
         self.assertNotIn("GEHEIMEKENNUNG", pv.sicher("x /push#GEHEIMEKENNUNG_abcdefghijklmnop y"))
@@ -186,29 +186,66 @@ class WorkerTests(unittest.TestCase):
     def test_ohne_auftrag_kein_geraet(self):
         api = FakeAuftragApi([])
         erzeugt = []
-        pv.worker(api, {"skripte": "x"}, "zoe_sender", geraet_fabrik=lambda a: erzeugt.append(a), schlafen=lambda s: None)
+        pv.worker(api, {"skripte": "x"}, "zoelandoo", geraet_fabrik=lambda a: erzeugt.append(a), schlafen=lambda s: None)
         self.assertEqual(erzeugt, []); self.assertEqual(api.calls, [])
 
     def test_ein_auftrag_genau_eine_nachricht(self):
         api, g = FakeAuftragApi([dict(AUFTRAG)]), WorkerGeraet()
-        pv.worker(api, {"skripte": "x"}, "zoe_sender", geraet_fabrik=lambda a: g, schlafen=lambda s: None)
+        pv.worker(api, {"skripte": "x"}, "zoelandoo", geraet_fabrik=lambda a: g, schlafen=lambda s: None)
         self.assertEqual(len(g.gesendet), 1); self.assertEqual(api.fertig, [(7, "gesendet")])
         self.assertGreaterEqual(api.beats, 4)          # vor Profil, vor claim, vor issue, vor dem Tipp
 
     def test_lease_weg_vor_tipp_nichts_gesendet(self):
         api, g = FakeAuftragApi([dict(AUFTRAG)], beat_ok=lambda n: n < 4), WorkerGeraet()
-        pv.worker(api, {"skripte": "x"}, "zoe_sender", geraet_fabrik=lambda a: g, schlafen=lambda s: None)
+        pv.worker(api, {"skripte": "x"}, "zoelandoo", geraet_fabrik=lambda a: g, schlafen=lambda s: None)
         self.assertEqual(g.gesendet, []); self.assertEqual(api.fertig, [(7, "fehler")])
 
     def test_testeintrag_nur_mit_praefix(self):
         api, g = FakeAuftragApi([dict(AUFTRAG)], plan_origin="test"), WorkerGeraet()
-        pv.worker(api, {"skripte": "x"}, "zoe_sender", geraet_fabrik=lambda a: g, schlafen=lambda s: None)
+        pv.worker(api, {"skripte": "x"}, "zoelandoo", geraet_fabrik=lambda a: g, schlafen=lambda s: None)
         self.assertEqual(g.gesendet, []); self.assertEqual(api.fertig, [(7, "fehler")])
         api2, g2 = FakeAuftragApi([dict(AUFTRAG)], plan_origin="test"), WorkerGeraet()
-        pv.worker(api2, {"skripte": "x"}, "zoe_sender", test_praefix=True, geraet_fabrik=lambda a: g2, schlafen=lambda s: None)
+        pv.worker(api2, {"skripte": "x"}, "zoelandoo", test_praefix=True, geraet_fabrik=lambda a: g2, schlafen=lambda s: None)
         self.assertTrue(g2.gesendet[0].startswith("TEST – bitte ignorieren"))
 
     def test_ohne_worker_kein_versand_moeglich(self):
         self.assertFalse(hasattr(pv, "alle_versenden"))
         with self.assertRaises(pv.Stopp):
             pv.FoldGeraet(r"C:\gibt\es\nicht", True)
+
+
+# ---------------------------------------------------------------- Codex-P1 Update 7.2: feste Allowlist, Pflicht-Auftrag
+class P1Tests(unittest.TestCase):
+    def test_nur_der_de_fold(self):
+        ok = {"ro.serialno": "R3GL60D0VQV", "ro.product.model": "SM-F976B"}
+        pv.geraet_pruefen(ok.get)                                          # kein Fehler
+        for falsch in ({"ro.serialno": "R3GL708RYXB", "ro.product.model": "SM-F976B"},   # Fold France
+                       {"ro.serialno": "R58MA213J3K", "ro.product.model": "SM-A525F"},   # anderes Handy (z. B. Stiive)
+                       {"ro.serialno": "R3GL60D0VQV", "ro.product.model": "X"}, {}):
+            with self.assertRaises(pv.Stopp):
+                pv.geraet_pruefen(falsch.get)
+
+    def test_absender_fest_und_stiive_gesperrt(self):
+        self.assertTrue(pv.absender_erlaubt("@zoelandoo"))
+        for h in ("stiive42", "@stiive42", "zoe.star.agency", "", None):
+            self.assertFalse(pv.absender_erlaubt(h))
+        with self.assertRaises(pv.Stopp):
+            pv.person_versenden(FakeApi(), FakeGeraet(), dict(ROW), "stiive42", lambda: True)
+
+    def test_ohne_herzschlag_kein_versand(self):
+        api, g = FakeApi(), FakeGeraet()
+        with self.assertRaises(pv.Stopp):
+            pv.person_versenden(api, g, dict(ROW), "zoelandoo")
+        self.assertEqual(api.calls, []); self.assertEqual(g.gesendet, [])
+
+    def test_db_aufrufe_nur_mit_auftrag(self):
+        api = object.__new__(pv.DbApi)                                      # ohne Netz/Schlüssel
+        api._rpc = lambda fn, args: self.fail("darf ohne Auftrag nicht aufgerufen werden")
+        for f in (lambda: api.claim("1", "zoelandoo", "test_a"), lambda: api.issue("1", 0), lambda: api.mark("1", "unklar")):
+            with self.assertRaises(pv.Stopp):
+                f()
+
+    def test_geraet_nur_mit_gueltigem_auftrag(self):
+        for p in (None, "", True, 7, lambda: False):
+            with self.assertRaises(pv.Stopp):
+                pv.FoldGeraet("kein_ordner", p)

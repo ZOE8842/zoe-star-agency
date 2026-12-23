@@ -234,3 +234,72 @@ grant execute on function public.push_send_heartbeat(bigint, uuid) to service_ro
 grant execute on function public.push_send_finish(bigint, uuid, text, text) to service_role;
 grant execute on function public.push_send_cancel(bigint) to authenticated;
 grant execute on function public.push_send_stand(date) to service_role;
+
+-- =========================================================================================================
+-- Codex P1 (Update 7.2): Gerätewege NUR mit laufendem Auftrag + Token. Der alte Weg ohne Auftrag wird gesperrt.
+-- push_device_claim/issue/mark (0077) sind ab hier für service_role NICHT mehr ausführbar; der Haupt-PC (und die
+-- Route push-device) gehen über push_send_device_* mit Auftrags-ID und Lease-Token. Empfänger und Runde kommen
+-- aus dem Auftrag, nicht aus dem Aufruf. Absender fest (Tabelle, nur per Migration änderbar), @stiive42 gesperrt.
+-- =========================================================================================================
+create table if not exists public.push_send_settings (
+  id        int primary key default 1 check (id = 1),
+  absender  text not null check (absender ~ '^[a-zA-Z0-9._]{1,24}$' and lower(absender) <> 'stiive42')
+);
+insert into public.push_send_settings (id, absender) values (1, 'zoelandoo') on conflict (id) do nothing;
+alter table public.push_send_settings enable row level security;
+revoke all on public.push_send_settings from public, anon, authenticated;
+
+-- laufender Auftrag mit passendem Token und gültiger Lease, sonst null
+create or replace function public.push__send_order(p_id bigint, p_token uuid)
+returns public.push_send_orders language sql stable security definer set search_path = public as $$
+  select * from public.push_send_orders
+   where id = p_id and status = 'laeuft' and p_token is not null and lease_token = p_token and lease_until > now()
+$$;
+
+create or replace function public.push_send_device_claim(p_id bigint, p_token uuid, p_sender_handle text, p_chat_handle text)
+returns jsonb language plpgsql security definer set search_path = public as $$
+declare o public.push_send_orders%rowtype; v_abs text;
+begin
+  select * into o from public.push__send_order(p_id, p_token);
+  if o.id is null then return jsonb_build_object('ok', false, 'reason', 'no_order'); end if;
+  select absender into v_abs from public.push_send_settings where id = 1;
+  if v_abs is null or p_sender_handle is null or lower(p_sender_handle) <> lower(v_abs) or lower(p_sender_handle) = 'stiive42' then
+    return jsonb_build_object('ok', false, 'reason', 'wrong_sender');
+  end if;
+  if p_chat_handle is null or lower(p_chat_handle) <> lower(o.handle) then
+    return jsonb_build_object('ok', false, 'reason', 'wrong_recipient');
+  end if;
+  return public.push_device_claim(o.campaign_id, o.creator_id, p_sender_handle, p_chat_handle);
+end $$;
+
+create or replace function public.push_send_device_issue(p_id bigint, p_token uuid, p_token_hash text, p_expected_revision integer)
+returns jsonb language plpgsql security definer set search_path = public as $$
+declare o public.push_send_orders%rowtype;
+begin
+  select * into o from public.push__send_order(p_id, p_token);
+  if o.id is null then return jsonb_build_object('ok', false, 'reason', 'no_order'); end if;
+  -- Codex P2: Woche für den Nachrichtentext kommt aus dem Auftrag, nie vom Aufrufer
+  return public.push_device_issue(o.campaign_id, o.creator_id, p_token_hash, p_expected_revision)
+         || jsonb_build_object('week_start', (select week_start from public.push_campaigns where id = o.campaign_id));
+end $$;
+
+create or replace function public.push_send_device_mark(p_id bigint, p_token uuid, p_status text, p_note text default null)
+returns jsonb language plpgsql security definer set search_path = public as $$
+declare o public.push_send_orders%rowtype;
+begin
+  select * into o from public.push__send_order(p_id, p_token);
+  if o.id is null then return jsonb_build_object('ok', false, 'reason', 'no_order'); end if;
+  return public.push_device_mark(o.campaign_id, o.creator_id, p_status, p_note);
+end $$;
+
+-- alter Weg ohne Auftrag: entzogen (nur noch intern über die Wrapper oben nutzbar)
+revoke all on function public.push_device_claim(uuid, text, text, text) from public, anon, authenticated, service_role;
+revoke all on function public.push_device_issue(uuid, text, text, integer) from public, anon, authenticated, service_role;
+revoke all on function public.push_device_mark(uuid, text, text, text) from public, anon, authenticated, service_role;
+revoke all on function public.push__send_order(bigint, uuid) from public, anon, authenticated, service_role;
+revoke all on function public.push_send_device_claim(bigint, uuid, text, text) from public, anon, authenticated;
+revoke all on function public.push_send_device_issue(bigint, uuid, text, integer) from public, anon, authenticated;
+revoke all on function public.push_send_device_mark(bigint, uuid, text, text) from public, anon, authenticated;
+grant execute on function public.push_send_device_claim(bigint, uuid, text, text) to service_role;
+grant execute on function public.push_send_device_issue(bigint, uuid, text, integer) to service_role;
+grant execute on function public.push_send_device_mark(bigint, uuid, text, text) to service_role;

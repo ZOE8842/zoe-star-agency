@@ -4,6 +4,11 @@
 -- Antworten liegen in push_plan_slots, der Geräteversandstand in push_device_sends bleibt).
 -- Vorher sicherstellen, dass am Haupt-PC kein Worker läuft (kein Auftrag im Status 'laeuft').
 begin;
+drop function if exists public.push_send_device_mark(bigint, uuid, text, text);
+drop function if exists public.push_send_device_issue(bigint, uuid, text, integer);
+drop function if exists public.push_send_device_claim(bigint, uuid, text, text);
+drop function if exists public.push__send_order(bigint, uuid);
+drop table if exists public.push_send_settings;
 drop function if exists public.push_send_stand(date);
 drop function if exists public.push_send_cancel(bigint);
 drop function if exists public.push_send_finish(bigint, uuid, text, text);
@@ -31,4 +36,8 @@ begin
 end $$;
 revoke all on function public.push_device_plan(text, date) from public, anon, authenticated;
 grant execute on function public.push_device_plan(text, date) to service_role;
+-- Rechte der 0077-Gerätefunktionen wie in 0077 wiederherstellen (0086 hatte sie service_role entzogen)
+grant execute on function public.push_device_claim(uuid, text, text, text) to service_role;
+grant execute on function public.push_device_issue(uuid, text, text, integer) to service_role;
+grant execute on function public.push_device_mark(uuid, text, text, text) to service_role;
 commit;

@@ -170,7 +170,7 @@ export async function foldVersandPlanAction(): Promise<Fail | { ok: true; week: 
   return { ok: true, week, offen: p.offen, stand: p.stand };
 }
 
-export async function foldVersandAction(ids: unknown, bestaetigung: unknown): Promise<Fail | { ok: true; angelegt: number; doppelt: number }> {
+export async function foldVersandAction(ids: unknown, bestaetigung: unknown, vorschauWoche: unknown): Promise<Fail | { ok: true; angelegt: number; doppelt: number }> {
   const { supabase, user } = await requireAdmin();
   if (!(await hasLiveAccess(supabase))) return { ok: false, message: "Kein Zugriff." };
   const sr = foldClient();
@@ -179,6 +179,8 @@ export async function foldVersandAction(ids: unknown, bestaetigung: unknown): Pr
     return { ok: false, message: "Auswahl ungültig." };
   }
   const week = testWeek(new Date());
+  // Codex P2: nur für genau die Woche, die in der Vorschau stand (kein stiller Wochenwechsel)
+  if (vorschauWoche !== week) return { ok: false, message: "Die Woche hat inzwischen gewechselt. Neu laden und noch einmal prüfen." };
   const p = await foldPlan(sr, week);
   if (!p || !p.vollstaendig) return { ok: false, message: "Sendeweg oder Wochenliste nicht bereit." };
   const soll = p.offen.map((o) => o.creatorId);

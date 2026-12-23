@@ -16,7 +16,7 @@ eindeutige Chats in Folge. Links/Texte nie im Protokoll, nie gespeichert; Zwisch
 Aufrufe:
   python -I -B push_fold_versand.py --woche 2026-12-23 --plan
   python -I -B push_fold_versand.py --worker [--max N]          (FOLD_ADB = Adresse des DE-Folds)
-  python -I -B push_fold_versand.py --woche 2026-12-23 --bestaetigen <handle> --zustand zugestellt|unklar
+  Unklare Fälle löst Nesip in der Planung (Admin), nicht das Skript.
 Konfiguration (nicht im Repo): C:\ZOE_RUNTIME\pushold_versand\konfig.json
   {"absender": "<DE-Absender-Handle>", "skripte": "G:\Meine Ablage\Onboarding Streamer\03_Skripte",
    "origin": "https://www.zoe-star.de", "supabase_url": "https://<projekt>.supabase.co"}
@@ -29,6 +29,28 @@ LAUFZEIT = Path(r"C:\ZOE_RUNTIME\push\fold_versand")
 KONFIG = LAUFZEIT / "konfig.json"
 PROTOKOLL = LAUFZEIT / "versand.log"
 HANDLE_RE = re.compile(r"^[a-zA-Z0-9._]{1,24}$")
+# Codex-P1 Update 7.2: FESTE Allowlist, bewusst nicht über Konfiguration oder Umgebung überschreibbar.
+# Nur der DE-Fold (Nesips „Z Fold8 Ultra“, gelesen per adb am 20.12.2026) und nur das DE-Absenderkonto.
+DE_FOLD = {"ro.serialno": "R3GL60D0VQV", "ro.product.model": "SM-F976B"}
+ABSENDER = "zoelandoo"
+# ausdrücklich gesperrt (Gedächtnisregeln): Fold France und alle Stiive-Geräte bzw. das Konto @stiive42
+GESPERRTE_SERIEN = {"R3GL708RYXB": "Fold France"}
+GESPERRTE_KONTEN = {"stiive42"}
+
+
+def geraet_pruefen(getprop) -> None:
+    """Gerät MUSS genau der DE-Fold sein. getprop(name) -> str (adb getprop). Sonst Stopp."""
+    serie = (getprop("ro.serialno") or "").strip()
+    if serie in GESPERRTE_SERIEN:
+        raise Stopp(f"gesperrtes Gerät ({GESPERRTE_SERIEN[serie]})")
+    for k, soll in DE_FOLD.items():
+        if (getprop(k) or "").strip() != soll:
+            raise Stopp("Gerät ist nicht der freigegebene DE-Fold")
+
+
+def absender_erlaubt(handle: str) -> bool:
+    h = (handle or "").lstrip("@").strip().lower()
+    return h == ABSENDER and h not in GESPERRTE_KONTEN
 # Warn-/Sperrhinweise von TikTok (Stopp des ganzen Laufs)
 WARN_RE = re.compile(r"captcha|schieberegler|drag the slider|zu schnell|zu viele|vorübergehend|eingeschränkt|gesperrt|spam|verifizier|nachrichtenlimit|kannst (derzeit|keine) nachrichten|limit erreicht|ungewöhnliche aktivität", re.I)
 # Harte TikTok-Sperrtexte (Oberchat 20.12.): immer erkennen, unabhängig von der Länge (außer in Chatblasen)
@@ -159,21 +181,29 @@ class DbApi:
             raise Stopp("Plan zuerst lesen")
         return self.campaign_id
 
+    def _auftrag(self):
+        a = getattr(self, "auftrag", None)
+        if not a or not isinstance(a[0], int) or not a[1]:
+            raise Stopp("kein laufender Versandauftrag")         # kein permissiver Standard
+        return a
+
     def claim(self, cid, absender, chat):
-        return self._rpc("push_device_claim", {"p_campaign_id": self._c(), "p_creator_id": cid,
-                                               "p_sender_handle": absender, "p_chat_handle": chat})
+        aid, tok = self._auftrag()
+        return self._rpc("push_send_device_claim", {"p_id": aid, "p_token": tok,
+                                                    "p_sender_handle": absender, "p_chat_handle": chat})
 
     def issue(self, cid, rev):
         import hashlib, secrets, subprocess
         token = secrets.token_urlsafe(32)
-        r = self._rpc("push_device_issue", {"p_campaign_id": self._c(), "p_creator_id": cid,
-                                            "p_token_hash": hashlib.sha256(token.encode()).hexdigest(), "p_expected_revision": rev})
+        aid, tok = self._auftrag()
+        r = self._rpc("push_send_device_issue", {"p_id": aid, "p_token": tok,
+                                                 "p_token_hash": hashlib.sha256(token.encode()).hexdigest(), "p_expected_revision": rev})
         if not r.get("ok"):
             return r
         lang = r.get("language") if r.get("language") in ("DE", "FR", "TR") else "DE"
         try:
             out = subprocess.run(["node", "--no-warnings", str(Path(__file__).with_name("push_nachricht.mjs"))],
-                                 input=json.dumps({"week": self.woche, "lang": lang, "link": f"{self.origin}/push#{token}"}),
+                                 input=json.dumps({"week": r.get("week_start") or self.woche, "lang": lang, "link": f"{self.origin}/push#{token}"}),  # Woche aus dem Auftrag
                                  capture_output=True, text=True, encoding="utf-8", timeout=30)
             text = out.stdout if out.returncode == 0 else ""
         except Exception:  # noqa: BLE001
@@ -183,7 +213,8 @@ class DbApi:
                 "handle": r.get("handle"), "message": text}
 
     def mark(self, cid, status, note=None):
-        return self._rpc("push_device_mark", {"p_campaign_id": self._c(), "p_creator_id": cid, "p_status": status, "p_note": note})
+        aid, tok = self._auftrag()
+        return self._rpc("push_send_device_mark", {"p_id": aid, "p_token": tok, "p_status": status, "p_note": note})
 
     # 0086: Versandaufträge (nur von Nesip in der App angelegt). Ohne gültigen Auftrag kein Versand.
     def auftrag_holen(self):
@@ -217,9 +248,13 @@ def sendbar(row: dict) -> str | None:
     return None
 
 
-def person_versenden(api, geraet, row: dict, absender: str, herzschlag=lambda: True) -> str:
+def person_versenden(api, geraet, row: dict, absender: str, herzschlag=None) -> str:
     """Ein Versand. Rückgabe = Endzustand für das Protokoll. Text/Link verlassen diese Funktion nie.
     herzschlag(): Auftrag (0086) noch gültig? Vor jedem Sendeschritt geprüft; False = sofort aufhören."""
+    if not callable(herzschlag):
+        raise Stopp("kein Auftrags-Herzschlag (Versand nur über Aufträge aus der App)")
+    if not absender_erlaubt(absender):
+        raise Stopp("Absender nicht freigegeben")
     grund = sendbar(row)
     if grund:
         return "übersprungen: " + grund
@@ -271,24 +306,28 @@ VOR_DEM_SENDEN = ("Eingabefeld nicht gefunden", "eingefügter Text stimmt nicht"
 class FoldGeraet:
     """Nutzt die erprobten Schulungsfunktionen (schulung_senden / tiktok_ui). AM GERÄT NOCH NICHT GETESTET."""
 
-    def __init__(self, skripte: str, auftrag_id):
-        # 23.12. (Codex-P1 00): Gerät nur mit einem von Nesip angelegten, abgeholten Auftrag (0086), kein Freitext
-        if not isinstance(auftrag_id, int) or isinstance(auftrag_id, bool) or auftrag_id < 1:
+    def __init__(self, skripte: str, pruefung):
+        # Codex-P1 7.2: nur mit gültigem, laufendem Auftrag (Herzschlag in der DB), kein Freitext, keine bloße Nummer
+        if not callable(pruefung) or pruefung() is not True:
             raise Stopp("kein gültiger Versandauftrag")
-        self.herzschlag = lambda: False
+        self.herzschlag = pruefung
         sys.path.insert(0, skripte)
         import fold_sperre  # noqa: E402
         import schulung_senden as ss  # noqa: E402
         import tiktok_ui as ui  # noqa: E402
         self.ss, self.ui = ss, ui
+        # feste Geräteidentität: genau der DE-Fold (Seriennummer + Modell), sonst Stopp vor jedem weiteren Schritt
+        geraet_pruefen(lambda k: ui.adb("shell", "getprop", k))
         # 20.12.: chat_oeffnen trägt sonst den Benutzernamen in die SCHULUNGS-Liste (Drive-Excel) ein bzw. beendet
         # bei unbekanntem Namen das Programm (sys.exit). Für den Push-Versand abschalten; die Identität sichert der
         # @Benutzername-Abgleich in chat_oeffnen und der Server-Abgleich in claim.
         ss.vl.username_setzen = lambda *a, **k: None
         self._sperre = fold_sperre.holen("Push-Linkversand")   # gerätweite Sperre (kein zweites Sende-Programm)
-        log(f"Gerät für Auftrag {auftrag_id}")
+        log("Gerät geprüft: DE-Fold")
 
     def absender_pruefen(self, absender: str) -> None:
+        if not absender_erlaubt(absender):
+            raise Stopp("Absender nicht freigegeben")
         self.ui.tiktok_vorne()
         # 20.12.: TikTok kommt im zuletzt offenen Chat nach vorne -> mit "Zurück" bis zur unteren Leiste (max. 5)
         for _ in range(5):
@@ -300,7 +339,7 @@ class FoldGeraet:
         except RuntimeError:
             raise Stopp("Profil-Reiter nicht erreichbar, Absender nicht prüfbar") from None
         eigen = (self.ui.profil_username() or "").lstrip("@")
-        if eigen.lower() != absender.lower():
+        if eigen.lower() in GESPERRTE_KONTEN or not absender_erlaubt(eigen) or eigen.lower() != absender.lower():
             raise Stopp("falscher Absender am Gerät")
 
     def chat_oeffnen(self, handle: str) -> str:
@@ -458,6 +497,7 @@ def worker(api, konf, absender, test_praefix=False, max_auftraege=0, schlafen=ti
 
         status, notiz, stopp = "fehler", "", None
         api.issue = roh_issue
+        api.auftrag = (aid, tok)                                 # Gerätewege nur mit diesem Auftrag (DB prüft)
         try:
             api.woche, api.campaign_id = o["week_start"], None
             row = auswaehlen(api.plan(), o["handle"])
@@ -469,7 +509,7 @@ def worker(api, konf, absender, test_praefix=False, max_auftraege=0, schlafen=ti
                 api.issue = lambda c, r: (lambda i: {**i, "message": "TEST – bitte ignorieren\n\n" + i["message"]}
                                           if i.get("ok") and i.get("message") else i)(roh_issue(c, r))
             if geraet is None:
-                geraet = (geraet_fabrik or (lambda x: FoldGeraet(konf["skripte"], x)))(aid)
+                geraet = (geraet_fabrik or (lambda x: FoldGeraet(konf["skripte"], x)))(beat)
             geraet.zur_uebersicht()
             w = geraet.warnung(voll=True)
             if w:
@@ -486,6 +526,7 @@ def worker(api, konf, absender, test_praefix=False, max_auftraege=0, schlafen=ti
             api.issue = roh_issue
         folge_chat = folge_chat + 1 if notiz.startswith("Chat nicht eindeutig geöffnet") else 0
         api.auftrag_abschliessen(aid, tok, status, notiz)
+        api.auftrag = None
         zahl[status] = zahl.get(status, 0) + 1
         log(f"Auftrag {aid} {o['handle']}: {status} ({sicher(notiz)[:120]})")
         folge = 0 if status in ("gesendet", "uebersprungen") else folge + 1
@@ -514,15 +555,13 @@ def main(argv=None) -> int:
     ap.add_argument("--worker", action="store_true")      # Aufträge aus der App abholen und senden
     ap.add_argument("--max", type=int, default=0)         # höchstens so viele Aufträge in diesem Lauf (0 = alle)
     ap.add_argument("--test-praefix", action="store_true")
-    ap.add_argument("--bestaetigen")
-    ap.add_argument("--zustand", choices=["zugestellt", "unklar"])
     a = ap.parse_args(argv)
-    if (a.plan or a.bestaetigen) and not re.match(r"^\d{4}-\d{2}-\d{2}$", a.woche):
+    if a.plan and not re.match(r"^\d{4}-\d{2}-\d{2}$", a.woche):
         log("Woche ungültig"); return 2
     try:
         konf = json.loads(KONFIG.read_text(encoding="utf-8"))
         absender = konf["absender"]
-        if not HANDLE_RE.match(absender):
+        if not absender_erlaubt(absender):                    # Konfiguration darf nur das feste DE-Konto nennen
             raise ValueError
     except Exception:
         log(f"Konfiguration fehlt oder ungültig: {KONFIG}"); return 2
@@ -536,16 +575,9 @@ def main(argv=None) -> int:
             log(f"Plan {a.woche}: {len(rows)} Empfänger, sendbar {len(offen)}, "
                 f"Geräteversand {sum(1 for r in rows if r.get('device_status'))}, Antworten {sum(1 for r in rows if r.get('submitted'))}")
             return 0
-        if a.bestaetigen:
-            if not a.zustand:
-                log("--zustand fehlt"); return 2
-            row = auswaehlen(api.plan(), a.bestaetigen)
-            m = api.mark(row["creator_id"], a.zustand, "Sichtprüfung")
-            log(f"{row['handle']}: {a.zustand} -> {m.get('ok')} {m.get('reason') or ''}")
-            return 0 if m.get("ok") else 1
         if a.worker:
             return worker(api, konf, absender, a.test_praefix, a.max)
-        log("Nichts zu tun: --plan, --worker oder --bestaetigen. Gesendet wird nur über Aufträge aus der App.")
+        log("Nichts zu tun: --plan oder --worker. Gesendet wird nur über Aufträge aus der App; Auflösen unklarer Fälle in der Planung.")
         return 2
     except Stopp as e:
         log(f"STOPP: {e}"); return 3

@@ -66,7 +66,7 @@ export function PushRunde({ connected, canSync, storageReady, listStatus }: { st
                 const ein = prompt(`An ${fold.offen.length} Creator je eine persönliche Nachricht mit Link vom DE-Fold senden?
 Zum Bestätigen genau eingeben: ${soll}`);
                 if (ein === null) return;
-                run(() => foldVersandAction(fold.offen.map((o) => o.creatorId), ein.trim()), (r) => { setMsg(r.ok ? `${r.angelegt} Sendeaufträge angelegt${r.doppelt ? `, ${r.doppelt} schon beauftragt` : ""}. Der Haupt-PC arbeitet sie einzeln ab.` : r.message); if (r.ok) setFold(null); });
+                run(() => foldVersandAction(fold.offen.map((o) => o.creatorId), ein.trim(), fold.week), (r) => { setMsg(r.ok ? `${r.angelegt} Sendeaufträge angelegt${r.doppelt ? `, ${r.doppelt} schon beauftragt` : ""}. Der Haupt-PC arbeitet sie einzeln ab.` : r.message); if (r.ok) setFold(null); });
               }}>
               {fold.offen.length} Sendeaufträge anlegen
             </button>

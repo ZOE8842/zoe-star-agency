@@ -154,5 +154,35 @@ test('0086 Migration und Rückweg: laufen, wiederholbar, push_device_plan danach
     assert.equal(await q1(`select to_regclass('public.push_send_orders')`), null)
     assert.equal(await q1(`select count(*)::int from pg_proc where proname like 'push_send%'`), 0)
     assert.equal(await q1(`select has_function_privilege('authenticated', 'public.push_device_plan(text, date)', 'execute')`), false)
+    assert.equal(await q1(`select has_function_privilege('service_role', 'public.push_device_claim(uuid, text, text, text)', 'execute')`), true)   // Rechte wie 0077
+    assert.equal(await q1(`select to_regclass('public.push_send_settings')`), null)
   }
+})
+
+test('Codex P1: Gerätewege nur mit laufendem Auftrag + Token; alter Weg ohne Auftrag für service_role gesperrt', async () => {
+  const d = await setup()
+  for (const f of ['push_device_claim(uuid, text, text, text)', 'push_device_issue(uuid, text, text, integer)', 'push_device_mark(uuid, text, text, text)']) {
+    assert.equal(await d.one(`select has_function_privilege('service_role', $1, 'execute')`, ['public.' + f]), false, f)
+  }
+  // 0 Aufträge: nichts geht
+  assert.equal((await d.one(`select public.push_send_device_claim(1, $1, 'zoelandoo', 'test_a')`, [randomUUID()])).reason, 'no_order')
+  assert.equal((await d.one(`select public.push_send_device_issue(1, $1, $2, 0)`, [randomUUID(), hash('x'.repeat(40))])).reason, 'no_order')
+  await d.req([A], 'SENDEN 1')
+  const o = (await d.claim()).order
+  const dc = (sender, chat, tok = o.token) => d.one(`select public.push_send_device_claim($1, $2, $3, $4)`, [o.id, tok, sender, chat])
+  assert.equal((await dc('zoelandoo', 'test_a', randomUUID())).reason, 'no_order')     // falscher Token
+  assert.equal((await dc('stiive42', 'test_a')).reason, 'wrong_sender')                 // Stiive gesperrt
+  assert.equal((await dc('anderes_konto', 'test_a')).reason, 'wrong_sender')           // nur festes DE-Konto
+  assert.equal((await dc('zoelandoo', 'test_b')).reason, 'wrong_recipient')            // Empfänger aus dem Auftrag
+  const ok = await dc('ZOELANDOO', 'TEST_A')
+  assert.equal(ok.ok, true)
+  const iss = await d.one(`select public.push_send_device_issue($1, $2, $3, $4)`, [o.id, o.token, hash('y'.repeat(40)), ok.link_revision])
+  assert.equal(iss.ok, true)
+  assert.equal(iss.week_start, d.week)                                    // Woche aus dem Auftrag
+  assert.equal((await d.one(`select public.push_send_device_mark($1, $2, 'gesendet_unbestaetigt')`, [o.id, o.token])).ok, true)
+  // nach Abschluss oder abgelaufener Lease: kein Gerätezugriff mehr
+  await d.fin(o.id, o.token, 'gesendet')
+  assert.equal((await d.one(`select public.push_send_device_mark($1, $2, 'unklar')`, [o.id, o.token])).reason, 'no_order')
+  assert.equal(await d.one(`select has_function_privilege('service_role', 'public.push_send_device_claim(bigint, uuid, text, text)', 'execute')`), true)
+  assert.equal(await d.one(`select has_function_privilege('authenticated', 'public.push_send_device_claim(bigint, uuid, text, text)', 'execute')`), false)
 })
