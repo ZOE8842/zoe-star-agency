@@ -90,9 +90,11 @@ test('ohne retry-Kennzeichen kein automatischer Versuch; andere Entscheidung bri
 
 test('Server und Adapter: retry nur bei fehlender frischer Pruefung, Grenzen 30 s / 25 Min.', () => {
   const act = read('app/portal/admin/zoe/actions.ts')
-  assert.equal((act.match(/retry: "pruefung"/g) ?? []).length, 2)
+  // ENTWURF 0088: zoeDecide liefert fuer Gruen nur noch retry "auftrag" (kein "pruefung" mehr)
+  assert.equal((act.match(/retry: "pruefung"/g) ?? []).length, 0)
+  assert.equal((act.match(/retry: "auftrag"/g) ?? []).length, 1)
   const adm = read('components/zoe-ui/ZoeAdmin.tsx')
-  assert.match(adm, /throw Object\.assign\(fail\(res\.message\), res\.retry \? \{ retry: res\.retry \} : \{\}\)/)
+  assert.match(adm, /"order" in res \? \{ order: res\.order, expiresAt: res\.expiresAt \} : \{\}/)
   const ui = read('vendor/zoe-ui/src/ui.js')
   assert.match(ui, /AUTO_GAP_MS_U715=30000,AUTO_MAX_MS_U715=25\*60000/)
   assert.match(ui, /destroy\(\)\{disposed=true;stopAuto\(\);/)

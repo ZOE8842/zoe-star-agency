@@ -197,7 +197,7 @@ function mount(el,api,opts={}){
     alle Regeln prueft weiter der Server (live_decide). Ein zweiter Druck oder Ablehnen bricht ab. */
  const AUTO_GAP_MS_U715=30000,AUTO_MAX_MS_U715=25*60000;let autoTake=null,autoGen=0;
  /* Codex-P2: autoGen macht auch einen noch ausstehenden Start ungueltig (Abbruch waehrend des ersten Aufrufs) */
- function stopAuto(){autoGen++;if(autoTake){clearTimeout(autoTake.timer);autoTake=null;$('#take-status').hidden=true}}
+ function stopAuto(){autoGen++;if(autoTake){clearTimeout(autoTake.timer);/* ENTWURF 0088: offener Auftrag wird abgebrochen */if(autoTake.order&&api.takeCancel)Promise.resolve(api.takeCancel({order:autoTake.order})).catch(()=>{});autoTake=null;$('#take-status').hidden=true}}
  let view=Object.hasOwn(modes,opts.start)?NO_MASTER(opts.start):'live',market=opts.market==='FR'?'FR':'DE',order='diamonds',only=false,offset=0,search='',layout='grid',result,token=0,undo,notice,throttle,month=false,pending=false,slotMap={},cleanVideo,lastOk=0,stale=false,bgFailed=false,support='all';/* ZOE-Patch P6, S1 */
  if(!api.demo){
    try{const saved=/(?:^|; *)zoe_admin_region=(DE|FR)(?:;|$)/.exec(document.cookie)?.[1];if(saved)market=saved}catch{}
@@ -779,9 +779,50 @@ function mount(el,api,opts={}){
  const global=state==='active'&&p.status==='off'&&!p.hidden;
  close();await refresh();toast(reverse?'Änderung rückgängig gemacht':global?'Global wieder aktiv':({off:'Für dich ausgeblendet',mine:'Dir zugeordnet',active:p.hidden?'Wieder eingeblendet':'Wieder aktiv'})[state],!reverse&&!global);
  }catch(e){
+ /* ENTWURF 0088: Klick wurde gebundener Auftrag, Abschluss nur ueber takeStatus */
+ if(state==='mine'&&e?.retry==='auftrag'&&Number.isSafeInteger(e?.order)&&!confirm){close();await refresh();pending=false;if(gen!==autoGen)return;return startOrder(p,e.order,e.expiresAt)}
  if(state==='mine'&&e?.retry==='pruefung'&&!confirm){close();await refresh();pending=false;if(gen!==autoGen)return;return startAuto(p.id,p.version,p)}
  close();await refresh();toast(typeof e?.zoe==='string'?e.zoe:'Änderung nicht bestätigt. Bitte Status prüfen.')}/* ZOE-Patch P4 (toast escaped selbst) */
  finally{pending=false}
+ }
+ /* ENTWURF 0088: Warten auf den Abschluss genau eines Auftrags. Abfragen verlaengern nichts; reserviert
+    wird nur, wenn der Server (live_take_finish) alles belegt. Abbruch, andere Entscheidung, Ansichts- oder
+    Marktwechsel brechen den Auftrag ab (stopAuto -> takeCancel). */
+ function startOrder(p,orderId,expiresAt){
+ stopAuto();
+ const target=market,job={id:p.id,order:orderId,timer:0};
+ autoTake=job;
+ const current=()=>!disposed&&autoTake===job&&market===target;
+ const until=Number.isFinite(expiresAt)?new Date(expiresAt).toLocaleTimeString('de-DE',{hour:'2-digit',minute:'2-digit'}):'';
+ const wait='Ausgewählt (bei Auswahl LIVE). Prüfung läuft, noch nicht reserviert'+(until?'. Frist bis '+until+' Uhr':'')+'. App offen lassen und in dieser Ansicht bleiben. Abbrechen, eine andere Entscheidung, ein Ansichts- oder Marktwechsel beendet den Auftrag.';
+ const show=(text,cancel=true)=>{
+   const el=$('#take-status');
+   el.hidden=false;
+   el.innerHTML='<div class="sub"><strong>@'+esc(p.handle)+'</strong> · '+esc(text)+(cancel?' '+btn('cancel-take','Abbrechen','filter'):'')+'</div>';
+ };
+ show(wait);
+ toast('Ausgewählt. Noch nicht reserviert.');
+ const later=()=>{if(current())job.timer=setTimeout(step,AUTO_GAP_MS_U715)};
+ const step=async()=>{
+   if(!current())return;
+   if(pending||!api.takeStatus)return later();
+   pending=true;
+   try{
+     const r=await api.takeStatus({order:orderId});
+     if(r&&r.done){
+       /* reserviert ist reserviert: auch nach Ansichtswechsel melden (Pruefer-P3 B1) */
+       if(autoTake===job)job.order=0;
+       if(autoTake===job)stopAuto();
+       undo={id:p.id,version:r.revision,previous:'active'};await refresh();toast('Dir zugeordnet',true);return;
+     }
+     if(!current())return;
+     show(r&&r.reason==='live_nicht_frisch'?'Warte auf neue LIVE-Sichtung nach der Auswahl. Noch nicht reserviert.':wait);
+     later();
+   }catch(e){
+     if(current()){job.order=0;stopAuto();await refresh();toast(typeof e?.zoe==='string'?e.zoe:'Nicht reserviert. Bitte Status prüfen.')}
+   }finally{pending=false}
+ };
+ later();
  }
  function startAuto(id,version,original){
  stopAuto();
