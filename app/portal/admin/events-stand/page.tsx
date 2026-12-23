@@ -124,6 +124,10 @@ export default async function EventsStandPage({ searchParams }: { searchParams: 
         {q.nichtZugeordnet > 0 && <p style={sub}>{q.nichtZugeordnet} TikTok-Eintrag im Portal ohne belegte Kampagnen-ID, nicht zugeordnet</p>}
       </section>
 
+      {/* Entscheidung Nesip E2 (22.12.2026): LIVE-FEST-Rangliste aus. Wieder an nur mit ZOE_EVENTS_LIVEFEST_RANGLISTE=an. */}
+      {process.env.ZOE_EVENTS_LIVEFEST_RANGLISTE !== "an" ? (
+        <section style={box}><h2 style={h2}>TikTok · LIVE Fest</h2><p style={sub}>Rangliste ausgeschaltet (Entscheidung Nesip 22.12.).</p></section>
+      ) : (
       <section style={{ ...box, borderLeft: "4px solid #875608" }}>
         <h2 style={h2}>TikTok · LIVE Fest (Agenturrangliste)</h2>
         {!lf ? <p>Datenstand nicht verbunden.</p> : (
@@ -150,6 +154,7 @@ export default async function EventsStandPage({ searchParams }: { searchParams: 
           </>
         )}
       </section>
+      )}
 
       {!k ? <section style={box}><h2 style={h2}>Kampagnen</h2><p>Datenstand nicht verbunden.</p></section> : (
         <>
