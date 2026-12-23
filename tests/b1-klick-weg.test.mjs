@@ -28,7 +28,7 @@ const clickBody = slice('    const { data: click, error: clickError }', '\n  }\n
 const statusBody = slice('  const { data, error } = await supabase.rpc("live_take_finish"', '\n}\n\n// Abbrechen')
 const lib = new Function(stripTypeScriptTypes(`function __lib() {
   ${msgs}
-  async function greenTail(supabase: any, id: string, market: string, roomId: string, expectSession: number, plan: any) {
+  async function greenTail(supabase: any, id: string, market: string, roomId: string, expectSession: number, plan: any, recheckFrom?: number) {
 ${clickBody}
   }
   async function takeStatus(supabase: any, parsed: any, revalidatePath: any, NO_ACCESS: string, DECIDE_MESSAGES: any) {
@@ -77,7 +77,7 @@ async function setup({inMaster = true, labels = []} = {}) {
 }
 
 // Oberflaeche: echtes Bundle, Adapter wie ZoeAdmin.tsx, Server-Teil aus dem Originalquelltext
-async function mountUi(db, {hold = null, cancelFails = false, storage: shared = null, statusHold = null, nav = false, itemOver = {}, resultOver = {}, perf = null, queryFn = null, extraItems = [], wall = null} = {}) {
+async function mountUi(db, {hold = null, cancelFails = false, storage: shared = null, statusHold = null, nav = false, itemOver = {}, resultOver = {}, perf = null, queryFn = null, extraItems = [], wall = null, recheckFrom = undefined} = {}) {
   const nodes = {}, handlers = {}, storage = shared ?? new Map(), timers = []
   const lookup = (key) => nodes[key] ??= {after() {}, dataset: {}, innerHTML: '', hidden: true, addEventListener() {}, removeEventListener() {}, querySelectorAll() { return [] }, querySelector() { return null }, classList: {toggle() {}, remove() {}, add() {}}}
   nodes.dialog = {open: false, innerHTML: '', dataset: {}, addEventListener() {}, showModal() { this.open = true }, close() { this.open = false },
@@ -109,15 +109,16 @@ async function mountUi(db, {hold = null, cancelFails = false, storage: shared = 
     async decide({state, version, expectRoom, expectSession}) {
       calls.decide++
       assert.equal(state, 'mine')
-      const res = await lib.greenTail(db.supabase, SEC, 'DE', expectRoom, expectSession, {expectedVersion: version})
+      const res = await lib.greenTail(db.supabase, SEC, 'DE', expectRoom, expectSession, {expectedVersion: version}, recheckFrom)
       if (hold) await hold                                  // Antwort zurueckhalten (Codex B1-0831)
-      throw Object.assign(fail(res.message), res.retry ? {retry: res.retry} : {}, 'order' in res ? {order: res.order, expiresAt: res.expiresAt} : {})
+      throw Object.assign(fail(res.message), res.retry ? {retry: res.retry} : {}, 'order' in res ? {order: res.order, expiresAt: res.expiresAt} : {},
+        'recheckFrom' in res ? {recheckFrom: res.recheckFrom} : {}, 'recheckIn' in res ? {recheckIn: res.recheckIn} : {})
     },
     async takeStatus({order}) {
       calls.status++
       if (statusHold) await statusHold                     // Statusabfrage laeuft, Antwort steht aus
       const res = await lib.takeStatus(db.supabase, {data: {order}}, () => {}, 'kein Zugriff', {bad_request: 'bad'})
-      if (!res.ok) throw Object.assign(fail(res.message), res.closed ? {closed: true} : {})
+      if (!res.ok) throw Object.assign(fail(res.message), res.closed ? {closed: true} : {}, res.reason ? {reason: res.reason} : {})
       return res.done ? {done: true, revision: res.revision} : {done: false, reason: res.reason}
     },
     // adaptertreu wie ZoeAdmin.tsx: {ok:false} ist ein Fehler (Pruefer-P3 9a7ca39)
@@ -720,7 +721,8 @@ test('PROFIL-1904: jedes Zuruecksetzen von pending holt checkTake nach (auch die
   assert.match(UI_SRC, /function pendingAus\(\)\{pending=false;if\(!disposed\)checkTake\(\)\}/)
   assert.ok((UI_SRC.match(/pendingAus\(\)/g) || []).length >= 6)
   // das offene Profil merkt sich seinen gezeichneten Stand; nachgeholt wird nur ohne pending
-  assert.match(UI_SRC, /profilStand=\{id:p\.id,shut:!!takeShut\(p\)\}/)
+  // 30-min-Hinweis (Folgecommit 76c05e5): auch der Hinweisstand gehoert zum gezeichneten Stand
+  assert.match(UI_SRC, /profilStand=\{id:p\.id,shut:!!takeShut\(p\),hint:recheckOffen\(p\)\}/)
 })
 
 test('PROFIL-1904: nach dem Schliessen der Ansicht (destroy) zeichnet checkTake nichts mehr', async () => {
@@ -910,4 +912,219 @@ test('Folgecommit f20535e (Pruefer B P3-4): bei pending verpasste Profil-Aktuali
   assert.match(UI_SRC, /\}else if\(dialog\.querySelector\('\.bigperson'\)&&!api\.demo&&pending\)\{profilStand=null\}/)
   assert.match(UI_SRC, /function takeShut\(p\)\{\n  if\(!result\|\|result\.takeWindow!==true\|\|!p\)return null;\n  schlafPruefen\(\);/)
   assert.match(UI_SRC, / schlafPruefen\(\);const reqPerf=perfNow\(\),reqGen=perfGen,reqWall=Date\.now\(\);/)
+})
+
+
+// ---- 30-min-Hinweis (Oberchat 23.12., a+c): Pruefzeit je Profil, nur Text, Knopf unveraendert ----
+const MJ = await import('data:text/javascript;base64,' + Buffer.from(stripTypeScriptTypes(read('lib/zoe-ui/model.ts'))).toString('base64'))
+const uhr = (ms) => new Date(ms).toLocaleTimeString('de-DE', {timeZone: 'Europe/Berlin', hour: '2-digit', minute: '2-digit'})
+
+test('30-min-Hinweis: PRUEF_FRISCHE_MS = 30 Min. (FRISCHE_MIN im Pruefdienst); juengste Pruefzeit <= now, gleich welches Ergebnis', () => {
+  assert.equal(MJ.PRUEF_FRISCHE_MS, 30 * 60_000)
+  const now = SRV_NOW
+  const checks = [
+    {id: SEC, market: 'DE', room: ROOM, eligible: false, at: now - 20 * 60_000},
+    {id: SEC, market: 'DE', room: '1', eligible: null, at: now - 5 * 60_000},     // juengste, unklar, anderer Raum
+    {id: SEC, market: 'DE', room: ROOM, eligible: true, at: now + 60_000},        // Zukunft zaehlt nicht
+    {id: SEC, market: 'FR', room: ROOM, eligible: true, at: now - 60_000},        // anderer Markt
+    {id: 'x', market: 'DE', room: ROOM, eligible: true, at: now - 60_000},        // anderer Creator
+    {id: SEC, market: 'DE', room: ROOM, eligible: true, at: Number.NaN},
+  ]
+  assert.equal(MJ.lastCheckFor(checks, SEC, 'DE', now), now - 5 * 60_000)
+  assert.equal(MJ.lastCheckFor(checks, 'y', 'DE', now), undefined)
+  assert.deepEqual(MJ.recheckFor(now - 5 * 60_000), {lastCheckAt: now - 5 * 60_000, recheckFrom: now + 25 * 60_000})
+  assert.deepEqual(MJ.recheckFor(undefined), {})
+  assert.deepEqual(MJ.recheckFor(Number.NaN), {})
+  // Modell gibt NUR die Zeit weiter (kein Ergebnis eines negativen/unklaren Befunds)
+  const MODEL = read('lib/zoe-ui/model.ts')
+  assert.match(MODEL, /\.\.\.recheckFor\(lastAt\.get\(id\)\),/)
+  assert.match(MODEL, /if \(check\.market !== market\) continue;\n      noteLastCheck\(lastAt, check\.id, check\.at, now\);/)
+  // Folgecommit 76c05e5 (Codex P2): Zukunftswert verdraengt keine aeltere gueltige Zeit
+  const la = new Map()
+  for (const c of [{id: 'a', at: now - 5 * 60_000}, {id: 'a', at: now + 3_000}, {id: 'a', at: Number.NaN}, {id: 'a', at: now - 9 * 60_000}])
+    MJ.noteLastCheck(la, c.id, c.at, now)
+  assert.equal(la.get('a'), now - 5 * 60_000)
+  MJ.noteLastCheck(la, 'b', now + 1, now)
+  assert.equal(la.has('b'), false)
+  assert.match(MODEL, /lastCheckAt\?: number; \/\/ 30-min-Hinweis/)
+})
+
+test('30-min-Hinweis: gerade_geprueft nennt bei bekannter Pruefzeit die Uhrzeit (spaeterer Wert aus Sperre und recheckFrom)', async () => {
+  const sb = (retry) => ({rpc: async () => ({data: {ok: false, reason: 'gerade_geprueft', detail: 'live_not_fresh', retry_in_s: retry}, error: null})})
+  const rf = Date.now() + 22 * 60_000
+  const m = (await lib.greenTail(sb(130), SEC, 'DE', ROOM, START, {expectedVersion: 0}, rf)).message
+  assert.match(m, /^Kürzlich geprüft, Ergebnis reicht nicht für eine Reservierung\. Nichts angefordert\. Neue Prüfung voraussichtlich ab (\d\d:\d\d) Uhr\. Erneut bestätigen frühestens in etwa 3 Min\., sobald das LIVE neu gesehen wurde\.$/)
+  assert.equal(m.match(/ab (\d\d:\d\d) Uhr/)[1], uhr(rf))
+  // Sperre laenger als recheckFrom: spaeterer Zeitpunkt
+  const m2 = (await lib.greenTail(sb(40 * 60), SEC, 'DE', ROOM, START, {expectedVersion: 0}, Date.now() + 60_000)).message
+  const rf2 = Date.now() + 60_000
+  const m3 = (await lib.greenTail(sb(40 * 60), SEC, 'DE', ROOM, START, {expectedVersion: 0}, rf2)).message
+  assert.ok(m2 && m3.includes('voraussichtlich ab ' + uhr(rf2) + ' Uhr. Erneut bestätigen frühestens in etwa 40 Min.'), m3)
+  const ohne = {rpc: async () => ({data: {ok: false, reason: 'gerade_geprueft'}, error: null})}
+  assert.match((await lib.greenTail(ohne, SEC, 'DE', ROOM, START, {expectedVersion: 0}, rf)).message, /Uhr\. Dann erneut bestätigen, sobald das LIVE neu gesehen wurde\.$/)
+  // recheckFrom vorbei oder unbekannt: heutiger Text
+  for (const r of [undefined, Date.now() - 1000])
+    assert.match((await lib.greenTail(sb(130), SEC, 'DE', ROOM, START, {expectedVersion: 0}, r)).message, /Frühestens in etwa 3 Min\. erneut versuchen/)
+})
+
+test('30-min-Hinweis: Auftrag vor recheckFrom -> Wartetext ohne "Prüfung läuft", mit Uhrzeit und Frist; Knopf bleibt aktiv', async () => {
+  const db = await setup()
+  const rf = Date.now() + 10 * 60_000
+  const ui = await mountUi(db, {recheckFrom: rf, itemOver: {lastCheckAt: rf - MJ.PRUEF_FRISCHE_MS, recheckFrom: rf}})
+  await ui.click('profile')
+  // Karte/Profil: Hinweis steht, Knopf unveraendert da
+  assert.ok(ui.html().includes('Kürzlich geprüft. Neue Prüfung voraussichtlich ab ' + uhr(rf) + ' Uhr.'))
+  assert.ok(ui.html().includes('data-a="mine"'), 'Knopf ruht nicht')
+  await ui.click('mine')
+  const st = ui.status().innerHTML
+  assert.ok(!st.includes('Prüfung läuft'), st)
+  assert.match(st, new RegExp('Ausgewählt, noch nicht reserviert\\. Neue Prüfung voraussichtlich ab ' + uhr(rf) + ' Uhr, Frist bis \\d\\d:\\d\\d Uhr\\. Seite bitte offen lassen'))
+  assert.ok(!st.includes('nach der Frist'), 'recheckFrom vor der Frist (15 Min.)')
+})
+
+test('30-min-Hinweis: recheckFrom nach der Auftragsfrist wird ehrlich dazugesagt; ohne Pruefzeit heutiger Text', async () => {
+  {
+    const db = await setup()
+    const rf = Date.now() + 25 * 60_000
+    const ui = await mountUi(db, {recheckFrom: rf, itemOver: {lastCheckAt: rf - MJ.PRUEF_FRISCHE_MS, recheckFrom: rf}})
+    await ui.click('mine')
+    assert.match(ui.status().innerHTML, /Die neue Prüfung liegt voraussichtlich nach der Frist, in diesem Auftrag ist dann keine Reservierung zu erwarten\./)
+  }
+  {
+    const db = await setup()
+    const ui = await mountUi(db)
+    await ui.click('profile')
+    assert.ok(ui.html().includes('data-a="mine"'))
+    assert.ok(!ui.html().includes('Kürzlich geprüft. Neue Prüfung'))
+    await ui.click('mine')
+    assert.match(ui.status().innerHTML, /Ausgewählt \(bei Auswahl LIVE\)\. Prüfung läuft, noch nicht reserviert\. Frist bis/)
+  }
+})
+
+test('30-min-Hinweis: Fristende nennt die voraussichtliche neue Pruefung; Hinweis nicht bei gueltigem Beleg (videoKey) oder abgelaufenem recheckFrom', async () => {
+  const db = await setup()
+  const rf = Date.now() + 25 * 60_000
+  const ui = await mountUi(db, {recheckFrom: rf, itemOver: {lastCheckAt: rf - MJ.PRUEF_FRISCHE_MS, recheckFrom: rf}})
+  await ui.click('mine')
+  await db.pg.query(`update public.live_take_orders set clicked_at = clicked_at - interval '16 minutes', expires_at = expires_at - interval '16 minutes'`)
+  await ui.tick()
+  assert.match(ui.toast(), new RegExp('Nicht reserviert.*Neue Prüfung voraussichtlich ab ' + uhr(rf) + ' Uhr\\.'))
+  const jung = Date.now() - 60_000
+  for (const over of [{checkedAt: jung, lastCheckAt: jung, recheckFrom: jung + MJ.PRUEF_FRISCHE_MS}, {recheckFrom: Date.now() - 1000, lastCheckAt: Date.now() - MJ.PRUEF_FRISCHE_MS - 1000}]) {
+    const ui2 = await mountUi(await setup(), {itemOver: {lastCheckAt: rf - MJ.PRUEF_FRISCHE_MS, recheckFrom: rf, ...over}})
+    await ui2.click('profile')
+    assert.ok(ui2.html().includes('data-a="mine"'), 'Profil offen, Knopf da')
+    assert.ok(!ui2.html().includes('Kürzlich geprüft. Neue Prüfung'), JSON.stringify(over))
+  }
+  // Server: geschlossener Auftrag nennt seinen Grund; Adapter reicht recheckFrom und reason durch
+  const ACT2 = read('app/portal/admin/zoe/actions.ts'), ADM = read('components/zoe-ui/ZoeAdmin.tsx')
+  assert.match(ACT2, /closed: true, reason: String\(r\.reason\) \};/)
+  assert.match(ADM, /"recheckFrom" in res && typeof res\.recheckFrom === "number" \? \{ recheckFrom: res\.recheckFrom \} : \{\}/)
+  assert.match(ADM, /res\.closed \? \{ closed: true, \.\.\.\(res\.reason \? \{ reason: res\.reason \} : \{\}\) \} : \{\}/)
+})
+
+
+// ---- 30-min-Hinweis, Folgecommit zu 76c05e5 (Codex P2, Pruefer A/B) ----
+test('Folgecommit 76c05e5 (Pruefer B P2): Hinweis auch bei videoKey, solange kein Beleg <= 3 Min. (= live_take_beleg_frist)', async () => {
+  const m = M.match(/function public\.live_take_beleg_frist\(\) returns interval\s+language sql immutable[^$]*\$\$ select interval '(\d+) minutes' \$\$/)
+  assert.ok(m)
+  assert.equal(Number(read('vendor/zoe-ui/src/ui.js').match(/const TAKE_BELEG_MS=([0-9]+);/)[1]), Number(m[1]) * 60_000)
+  const alt = Date.now() - 10 * 60_000                                   // positive Pruefung vor 10 Min.: Klick braucht neue Pruefung
+  const ui = await mountUi(await setup(), {itemOver: {videoKey: ROOM, checkedAt: alt, lastCheckAt: alt, recheckFrom: alt + MJ.PRUEF_FRISCHE_MS}})
+  await ui.click('profile')
+  assert.ok(ui.html().includes('Kürzlich geprüft. Neue Prüfung voraussichtlich ab ' + uhr(alt + MJ.PRUEF_FRISCHE_MS) + ' Uhr.'))
+  assert.ok(ui.html().includes('data-a="mine"'))
+})
+
+test('Folgecommit 76c05e5 (Codex P2): Browseruhr 5 h vor -> Wartetext bleibt beim Hinweis (Restdauer vom Server)', async () => {
+  const db = await setup()
+  const rf = Date.now() + 10 * 60_000
+  const wall = {t: Date.now() + 5 * 3_600_000}
+  const ui = await mountUi(db, {wall, recheckFrom: rf, itemOver: {lastCheckAt: rf - MJ.PRUEF_FRISCHE_MS, recheckFrom: rf}})
+  await ui.click('profile')
+  await ui.click('mine')
+  const st = ui.status().innerHTML
+  assert.ok(!st.includes('Prüfung läuft'), st)
+  assert.ok(st.includes('Neue Prüfung voraussichtlich ab ' + uhr(rf) + ' Uhr'), st)
+})
+
+test('Folgecommit 76c05e5 (Codex P2): Wartegrund des Servers behaelt den Hinweis (z. B. Pruefbudget)', async () => {
+  const db = await setup()
+  await db.pg.query(`insert into public.live_check_attempts (market, room_id, creator_id, kind, attempted_at)
+    select 'DE', (8000 + g)::text, 'c' || g, 'neu', now() - interval '30 minutes' from generate_series(1,180) g`)
+  const rf = Date.now() + 25 * 60_000
+  const ui = await mountUi(db, {recheckFrom: rf, itemOver: {lastCheckAt: rf - MJ.PRUEF_FRISCHE_MS, recheckFrom: rf}})
+  await ui.click('profile')
+  await ui.click('mine')
+  await ui.tick()
+  const st = ui.status().innerHTML
+  assert.match(st, /Prüfbudget gerade ausgeschöpft, Prüfung wird nachgeholt\. Noch nicht reserviert\. Neue Prüfung voraussichtlich ab \d\d:\d\d Uhr, Frist bis \d\d:\d\d Uhr\. Die neue Prüfung liegt voraussichtlich nach der Frist/)
+})
+
+test('Folgecommit 76c05e5 (Pruefer A P2-1/P2-2): Frist in Berliner Zeit; offenes Profil verliert abgelaufenen Hinweis', async () => {
+  const UI_SRC = read('vendor/zoe-ui/src/ui.js')
+  assert.match(UI_SRC, /const until=Number\.isFinite\(expiresAt\)\?uhrBerlin\(expiresAt\):'';/)
+  const rf = Date.now() + 5 * 60_000
+  const wall = {t: Date.now()}
+  const ui = await mountUi(await setup(), {wall, itemOver: {lastCheckAt: rf - MJ.PRUEF_FRISCHE_MS, recheckFrom: rf}})
+  await ui.click('profile')
+  assert.ok(ui.nodes.dialog.innerHTML.includes('Kürzlich geprüft. Neue Prüfung'))
+  wall.t = rf + 1_000
+  ui.winHandlers.focus()
+  for (let i = 0; i < 6; i++) await settle()
+  assert.ok(!ui.nodes.dialog.innerHTML.includes('Kürzlich geprüft. Neue Prüfung'), 'Profil neu gezeichnet')
+})
+
+// Oberchat 22:14 (Codex-Befund, AN_CLAUDE_DIREKT_AURA_ZOEPC_PROFIL_2312_2206.md): Test uebernommen
+test('Hinweisablauf im offenen Profil ohne Aenderung des Klickfensters', async () => {
+  const {ui,clock,db}=await fenster(10000,{over:{lastCheckAt:SRV_NOW-1799000,recheckFrom:SRV_NOW+1000}})
+  const dialog=ui.nodes.dialog
+  assert.ok(dialog.innerHTML.includes('voraussichtlich ab'),'vor Ablauf fehlt Hinweis')
+  dialog.scrollTop=70
+  clock.t+=2000
+  ui.winHandlers.focus()
+  assert.ok(dialog.innerHTML.includes('data-a="mine"'))
+  assert.ok(!dialog.innerHTML.includes('voraussichtlich ab'),'abgelaufene Uhrzeit bleibt im offenen Profil stehen')
+  assert.equal(dialog.scrollTop,70)
+  await db.pg.close()
+})
+
+test('Folgecommit c57a209 (Codex P2): Restdauer monoton (performance.now) - Uhrsprung der Browseruhr im Auftrag wirkt nicht', async () => {
+  const db = await setup()
+  const rf = Date.now() + 10 * 60_000
+  const clock = {t: 1_000}
+  const wall = {t: Date.now()}
+  const ui = await mountUi(db, {perf: {now: () => clock.t}, wall, recheckFrom: rf, itemOver: {lastCheckAt: rf - MJ.PRUEF_FRISCHE_MS, recheckFrom: rf}})
+  await ui.click('profile')
+  await ui.click('mine')
+  assert.ok(ui.status().innerHTML.includes('Neue Prüfung voraussichtlich ab ' + uhr(rf) + ' Uhr'))
+  wall.t += 3_600_000                                              // Browseruhr springt 1 h vor, perf laeuft normal
+  clock.t += 30_000
+  await ui.tick()
+  let st = ui.status().innerHTML
+  assert.ok(!st.includes('Prüfung läuft') && st.includes('Neue Prüfung voraussichtlich ab'), st)
+  clock.t += 10 * 60_000                                           // Restdauer wirklich abgelaufen
+  await ui.tick()
+  st = ui.status().innerHTML
+  assert.ok(!st.includes('Neue Prüfung voraussichtlich ab'), st)
+})
+
+test('Folgecommit 57a52f4 (Codex P2): Rueckschritt von performance.now beendet den Hinweis endgueltig, abgelaufener Hinweis kehrt nie zurueck', async () => {
+  for (const art of ['rueckschritt', 'ablauf']) {
+    const db = await setup()
+    const rf = Date.now() + 10 * 60_000
+    const clock = {t: 1_000_000}
+    const ui = await mountUi(db, {perf: {now: () => clock.t}, recheckFrom: rf, itemOver: {lastCheckAt: rf - MJ.PRUEF_FRISCHE_MS, recheckFrom: rf}})
+    await ui.click('profile')
+    await ui.click('mine')
+    assert.ok(ui.status().innerHTML.includes('Neue Prüfung voraussichtlich ab'), art)
+    if (art === 'rueckschritt') clock.t -= 900_000                 // performance.now springt zurueck
+    else clock.t += 11 * 60_000                                    // Restdauer abgelaufen
+    await ui.tick()
+    assert.ok(!ui.status().innerHTML.includes('Neue Prüfung voraussichtlich ab'), art + ' 1')
+    clock.t = art === 'rueckschritt' ? clock.t + 30_000 : 1_000_000 + 60_000   // danach: weiter bzw. zurueck in die Restdauer
+    await ui.tick()
+    await ui.tick()
+    assert.ok(!ui.status().innerHTML.includes('Neue Prüfung voraussichtlich ab'), art + ' 2: kehrt nicht zurueck')
+  }
 })
