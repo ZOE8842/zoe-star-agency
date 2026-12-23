@@ -149,3 +149,46 @@ class TestLaufrahmen(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestPrueferBefunde(unittest.TestCase):
+    def snap(self, items):
+        return dict(generated_at=e.iso(NOW), count=len(items), items=items)
+
+    def test_widerspruch_ueber_ungueltige_zeile(self):
+        # Pruefer-P2 1: id 19 mit gueltiger SENDER-Zeile und einer zweiten, sonst ungueltigen Zeile anderer sec_uid
+        for bad in (dict(id=19, supporter_id="F" * 24, activated_at="kaputt"),
+                    dict(id=19, supporter_id="f" * 24, activated_at=e.iso(NOW - 5000))):
+            items = [dict(id=19, supporter_id=SENDER, activated_at=e.iso(NOW - 5000)), bad]
+            self.assertEqual(e.watch_index(self.snap(items), NOW), ({}, False))
+            self.assertEqual(one(msg(), snapshot=self.snap(items)), [])
+        # gleiche sec_uid mit zweiter ID in ungueltiger Zeile
+        items = [dict(id=19, supporter_id=SENDER, activated_at=e.iso(NOW - 5000)),
+                 dict(id=20, supporter_id=SENDER, activated_at="kaputt")]
+        self.assertEqual(e.watch_index(self.snap(items), NOW), ({}, False))
+
+    def test_marktwechsel_im_lauf(self):
+        # Pruefer-P2 2: Raum schliessen und unter anderem Markt neu oeffnen -> abgewiesen, kein Doppel
+        lauf = e.EulerLauf()
+        lauf.open_room("DE", ROOM, HOST, e.iso(NOW - 10000), host_id=HOST_ID, host_sec_uid=HOST)
+        self.assertEqual(len(lauf.convert("DE", ROOM, dict(messages=[msg(1, groupId="3")]), LIST, NOW)["events"]), 1)
+        lauf.close_room("DE", ROOM)
+        with self.assertRaises(PermissionError):
+            lauf.open_room("FR", ROOM, HOST, e.iso(NOW - 10000))
+        self.assertEqual(lauf.stats["marktwechsel"], 1)
+        # auch ohne Laufrahmen: gemeinsame Menge verhindert das Doppel ueber Maerkte
+        seen = set()
+        self.assertEqual(len(one(msg(1, groupId="3"), room=context("DE", seen=seen))), 1)
+        self.assertEqual(one(msg(2, groupId="3"), room=context("FR", seen=seen)), [])
+
+    def test_ohne_geschenkobjekt_nichts(self):
+        # Pruefer-P3 3: fehlendes gift-Objekt -> kein Ereignis (sonst Menge zu niedrig / Alarm zu frueh)
+        for g in (None, "x"):
+            m = msg(gift=g) if g is not None else msg()
+            if g is None:
+                del m["data"]["gift"]
+            r = context()
+            self.assertEqual(one(m, room=r), [])
+            self.assertEqual(r.stats["no_gift"], 1)
+        # repeatEnd "1" beendet die Serie wie 1
+        self.assertEqual(len(one(msg(5, repeatEnd="1", gift=dict(name="Rose", type=1)))), 1)

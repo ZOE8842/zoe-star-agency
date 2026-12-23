@@ -80,14 +80,19 @@ def watch_index(snapshot, now):
         return {}, False
     complete = True
     by_sec, by_ref = {}, {}
+    ids_sec, sec_ids = {}, {}  # Pruefer-P2: Identitaeten AUCH aus sonst ungueltigen Zeilen (Widerspruch erkennen)
     for item in items:
+        key = item.get("supporter_id") if isinstance(item, dict) else None
+        wid = item.get("id") if isinstance(item, dict) else None
+        ref = str(wid) if type(wid) is int else wid
+        if isinstance(key, str) and key and isinstance(ref, str) and ref:
+            ids_sec.setdefault(ref, set()).add(key)
+            sec_ids.setdefault(key, set()).add(ref)
         try:
-            key, wid = item["supporter_id"], item["id"]
             active = timestamp(item["activated_at"])
         except (TypeError, KeyError, ValueError, AttributeError):
             complete = False
             continue
-        ref = str(wid) if type(wid) is int else wid
         if (not isinstance(key, str) or not SEC_UID_RE.match(key) or not re.search(r"[A-Z]", key)
                 or not digits(ref, 18) or item.get("active", True) is not True or active > generated):
             complete = False
@@ -98,13 +103,13 @@ def watch_index(snapshot, now):
         by_ref.setdefault(ref, set()).add(key)
     refs = {}
     for key, entries in by_sec.items():
-        if len({r for r, _ in entries}) != 1:
-            complete = False  # eine sec_uid mit zwei IDs
+        if len({r for r, _ in entries}) != 1 or len(sec_ids.get(key, ())) != 1:
+            complete = False  # eine sec_uid mit zwei IDs (auch wenn eine Zeile sonst ungueltig ist)
             continue
         # gleiche ID mehrfach: die SPAETESTE Aktivierung gilt (strenger, nichts vor einer Aktivierung)
         ref, active = max(entries, key=lambda e: e[1])
-        if len(by_ref[ref]) != 1:
-            complete = False  # eine ID mit zwei sec_uid
+        if len(by_ref[ref]) != 1 or len(ids_sec.get(ref, ())) != 1:
+            complete = False  # eine ID mit zwei sec_uid (auch wenn eine Zeile sonst ungueltig ist)
             continue
         refs[key] = (ref, active)
     return refs, complete
@@ -195,6 +200,8 @@ class Room:
                 self.stats["invalid"] += 1
         # erst nach vollstaendigem Buendel als gesehen merken (Abbruch -> nichts verloren markiert)
         self.seen.update((self.base["market"], k) for k in events)
+        # Pruefer-P2: derselbe Raum unter anderem Markt im selben Lauf -> kein zweites Ereignis
+        self.seen.update(("*", k) for k in events)
         return {"events": list(events.values()), "metrics": list(metrics.values()), "watch_complete": complete}
 
     def _read(self, message, now, watch, realtime, metrics, events):
@@ -247,14 +254,17 @@ class Room:
             event_id = f"v:{self.base['room_id']}:wl_{ref}"
         else:
             category = "gift"
-            gift = data.get("gift") or {}
+            gift = data.get("gift")
+            if not isinstance(gift, dict):
+                self.stats["no_gift"] += 1  # Pruefer-P3: ohne Geschenkobjekt keine Serienpruefung -> nichts
+                return
             # Punkt 5: offen ist eine Serie NUR, wenn das Geschenk serienfaehig ist und noch laeuft
             # (supporter_gifts: gift.streakable and ev.streaking). Alles andere gilt als abgeschlossen.
             # Euler v3 wie TikTokLive: serienfaehig = gift.type == 1 (kein combo-Zusatz, Codex-Review),
             # laeuft = repeatEnd nicht 1. Noch nicht an echten v3-Aufzeichnungen belegt.
             streakable = gift.get("type") in (1, "1")
             end = data.get("repeatEnd")
-            if streakable and not (end == 1 or end is True):
+            if streakable and not (end in (1, "1") or end is True):
                 self.stats["open_series"] += 1
                 return
             # Empfaenger wie supporter_gifts.gift_event (Weg A, P1 Pruefer 02):
@@ -284,21 +294,24 @@ class Room:
                 self.stats["no_event_id"] += 1
                 return
             event_id = f"g:{self.base['room_id']}:{series}:wl_{ref}"
-            if (self.base["market"], event_id) in self.seen or event_id in events:
+            if ("*", event_id) in self.seen or (self.base["market"], event_id) in self.seen or event_id in events:
                 self.stats["duplicate"] += 1  # erstes Ereignis gilt (wie Tally.seen_ids)
                 return
             # Punkt 6 neu (EULER-ONLY-0540): Menge nur, wenn belegt, sonst None (nicht als 1 gezaehlt).
             # Punkt 7: Grenzen 1..1.000.000 und Anzahl x Katalogpreis 0..100.000.000, nur bei belegter Menge.
             count = as_count(data.get("repeatCount"))
+            per = as_int(gift.get("diamondCount")) or 0  # Pruefer-P3: immer pruefen (ungueltig -> invalid)
+            if per < 0:
+                self.stats["limit"] += 1
+                return
             if count is None:
                 self.stats["count_unbelegt"] += 1
             else:
-                per = as_int(gift.get("diamondCount")) or 0
                 if not 1 <= count <= 1000000 or not 0 <= count * per <= 100000000:
                     self.stats["limit"] += 1
                     return
             name = gift_name(gift.get("name"))
-        if (self.base["market"], event_id) in self.seen or event_id in events:
+        if ("*", event_id) in self.seen or (self.base["market"], event_id) in self.seen or event_id in events:
             self.stats["duplicate"] += 1  # erstes Ereignis gilt (wie Tally.seen_ids)
             return
         events[event_id] = dict(self.base, event_id=event_id, occurred_at=when, kind=category,
@@ -323,6 +336,7 @@ class EulerLauf:
     def __init__(self):
         self.seen = set()
         self.rooms = {}
+        self.room_market = {}
         self.stats = Counter()
 
     def open_room(self, market, room_id, creator_id, started_at, *, host_id=None, host_sec_uid=None,
@@ -335,9 +349,14 @@ class EulerLauf:
         if any(r == room_id for _, r in self.rooms):
             self.stats["paralleler_leser"] += 1
             raise PermissionError("room_already_open")
+        # Pruefer-P2: ein Raum gehoert im ganzen Lauf zu EINEM Markt (kein Marktwechsel nach close_room)
+        if self.room_market.get(room_id, market) != market:
+            self.stats["marktwechsel"] += 1
+            raise PermissionError("room_market_changed")
         room = Room(market, room_id, creator_id, started_at, host_id=host_id, host_sec_uid=host_sec_uid,
                     seen=self.seen, connected_at=connected_at)
         self.rooms[key] = room
+        self.room_market[room_id] = market
         return room
 
     def close_room(self, market, room_id):

@@ -69,8 +69,8 @@ class TestAngleichung(unittest.TestCase):
         self.assertEqual(len(one(msg(1, groupId="44"), room=context(seen=seen))), 1)
         self.assertEqual(one(msg(2, groupId="44"), room=context(seen=seen)), [])
         self.assertIn(("DE", f"g:{ROOM}:44:wl_19"), seen)
-        # anderer Markt ist ein eigener Schluessel (wie (market, event_id))
-        self.assertEqual(len(one(msg(3, groupId="44"), room=context("FR", seen=seen))), 1)
+        # Pruefer-P2 (0540): derselbe Raum unter anderem Markt im selben Lauf -> kein zweites Ereignis
+        self.assertEqual(len(one(msg(3, groupId="44"), room=context("FR", seen=seen))), 0)
         # ohne gemeinsame Menge bleibt es je Instanz (bisheriges Verhalten)
         self.assertEqual(len(one(msg(4, groupId="44"), room=context())), 1)
 
