@@ -826,7 +826,7 @@ function mount(el,api,opts={}){
  autoTake=job;
  const current=()=>!disposed&&autoTake===job&&market===target;
  const until=Number.isFinite(expiresAt)?new Date(expiresAt).toLocaleTimeString('de-DE',{hour:'2-digit',minute:'2-digit'}):'';
- const wait='Ausgewählt (bei Auswahl LIVE). Prüfung läuft, noch nicht reserviert'+(until?'. Frist bis '+until+' Uhr':'')+'. App offen lassen und in dieser Ansicht bleiben. Abbrechen, eine andere Entscheidung, ein Ansichts- oder Marktwechsel beendet den Auftrag.';
+ const wait='Ausgewählt (bei Auswahl LIVE). Prüfung läuft, noch nicht reserviert'+(until?'. Frist bis '+until+' Uhr':'')+'. Seite bitte offen lassen, bis das Ergebnis da ist. Wird sie geschlossen, endet der Auftrag ohne Reservierung. Abbrechen, eine andere Entscheidung, ein Ansichts- oder Marktwechsel beendet ihn ebenfalls.';
  const show=(text,cancel=true)=>{
    const el=$('#take-status');
    el.hidden=false;
@@ -848,9 +848,15 @@ function mount(el,api,opts={}){
        undo={id:p.id,version:r.revision,previous:'active'};await refresh();toast('Dir zugeordnet',true);return;
      }
      if(!current())return;
-     show(r&&r.reason==='live_nicht_frisch'?'Warte auf neue LIVE-Sichtung nach der Auswahl. Noch nicht reserviert.'
-       :r&&r.reason==='beleg_alt'?'Prüfergebnis zu alt, neue Prüfung angefordert. Noch nicht reserviert.'
-       :r&&r.reason==='status_unklar'?'LIVE-Status gerade unklar. Noch nicht reserviert.':wait);
+     /* 0088 v6: Wartegruende des Servers verstaendlich zeigen */
+     const why=r&&r.reason;
+     show(why==='live_nicht_frisch'||why==='wartet_sichtung_fehlt'?'Warte auf neue LIVE-Sichtung nach der Prüfung. Noch nicht reserviert.'
+       :why==='beleg_alt'?'Prüfergebnis zu alt. Noch nicht reserviert.'
+       :why==='status_unklar'?'LIVE-Status gerade unklar. Noch nicht reserviert.'
+       :why==='kein_pruefbudget'?'Prüfbudget gerade ausgeschöpft, Prüfung wird nachgeholt. Noch nicht reserviert.'
+       :why==='anforderung_erneuert'?'Prüfung wurde neu angefordert, warte auf das neue Ergebnis. Noch nicht reserviert.'
+       :why==='wartet_anderer_raum'||why==='wartet_beleg_ungueltig'?'Prüfergebnis passt noch nicht zu diesem LIVE. Noch nicht reserviert.'
+       :why==='anforderung_unklar'?'Prüfanforderung gerade unklar. Noch nicht reserviert.':wait);
      later();
    }catch(e){
      if(current()){

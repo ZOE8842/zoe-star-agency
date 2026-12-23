@@ -1,5 +1,6 @@
-// ENTWURF 0088 · ganzer Weg mit Testdaten: Klick (Oberflaeche zoe.js) -> zoeDecide-Gruenpfad (Originalquelltext
-// aus actions.ts) -> live_take_click -> Pruefdienst (live_take_open/live_take_report) -> zoeTakeStatus
+// ENTWURF 0088 v6 · ganzer Weg mit Testdaten: Klick (Oberflaeche zoe.js) -> zoeDecide-Gruenpfad (Originalquelltext
+// aus actions.ts) -> live_take_click (budgetiert ueber live_check_attempt) -> Pruefdienst wie heute
+// (check_requested_at -> live_eligibility_checks) -> zoeTakeStatus
 // (Originalquelltext) -> live_take_finish. Datenbank: PGlite im Speicher mit dem Entwurf. Keine Produktion.
 // Aufruf: node --test tests/b1-klick-weg.test.mjs
 import test from 'node:test'
@@ -13,6 +14,8 @@ const read = (p) => readFileSync(new URL('../' + p, import.meta.url), 'utf8').re
 const M = read('supabase/entwurf/0088_live_take_orders_ENTWURF.sql')
 const T = read('tests/b1-klick-0088-db.test.mjs')
 const BASE = T.slice(T.indexOf('const BASE = `') + 14, T.indexOf('`\n', T.indexOf('const BASE = `') + 14))
+const FIX = read('tests/fixtures/0088_eingespielt_2026-12-23.sql')
+const FIX_GRANTS = T.slice(T.indexOf('const FIX_GRANTS = `') + 20, T.indexOf('`\n', T.indexOf('const FIX_GRANTS = `') + 20))
 const ACT = read('app/portal/admin/zoe/actions.ts')
 const A = '00000000-0000-4000-8000-00000000000a'
 const SEC = 'sec_anna', ROOM = '7001', START = Date.parse('2026-12-23T08:00:00Z')
@@ -37,8 +40,11 @@ ${statusBody}
 async function setup({inMaster = true, labels = []} = {}) {
   const pg = new PGlite()
   await pg.exec(BASE)
-  await pg.exec('alter table public.live_rooms add column labels text[] not null default \'{}\'')
+  await pg.exec(FIX)
+  await pg.exec(FIX_GRANTS)
   await pg.exec(M)
+  // Versuchsprotokoll laeuft laenger als eine Stunde (Raster: vollStunde)
+  await pg.query(`insert into public.live_check_attempts (market, room_id, creator_id, kind, attempted_at) values ('FR','9999','sec_alt','neu', now() - interval '2 hours')`)
   await pg.query(`select set_config('test.admins', $1, false)`, [A])
   await pg.query(`insert into public.live_rooms (market, room_id, creator_id, handle, started_at, first_seen_at, status, status_at, in_master, labels)
     values ('DE',$1,$2,'anna',$3,$3,'live',clock_timestamp() - interval '20 seconds',$4,$5)`, [ROOM, SEC, new Date(START).toISOString(), inMaster, labels])
@@ -55,12 +61,14 @@ async function setup({inMaster = true, labels = []} = {}) {
       return {data: rows[0].r, error: null}
     } catch (e) { return {data: null, error: e} }
   }}
+  // Pruefdienst wie heute: offene Anforderung (check_requested_at, noch nicht beantwortet) -> Befund in live_eligibility_checks
   const worker = async (result = 'eligible') => {
-    const open = await as('service_role', null, `select * from public.live_take_open('DE')`)
-    const out = []
-    for (const o of open) if (o.needs_check)
-      out.push((await as('service_role', null, `select public.live_take_report($1,$2,clock_timestamp(),$3,'pruefdienst_de',null) r`, [o.order_id, result, o.room_id]))[0].r)
-    return out
+    const open = (await pg.query(`select r.room_id, r.creator_id from public.live_rooms r where r.market = 'DE' and r.check_requested_at is not null
+      and not exists (select 1 from public.live_eligibility_checks x where x.market = r.market and x.creator_id = r.creator_id
+        and (x.room_id = r.room_id or x.room_id is null) and x.checked_at >= r.check_requested_at)`)).rows
+    for (const o of open) await pg.query(`insert into public.live_eligibility_checks (market, creator_id, room_id, result, checked_at, source)
+      values ('DE',$1,$2,$3,clock_timestamp(),'backstage_pruefdienst')`, [o.creator_id, o.room_id, result])
+    return open.map(() => 'ok')
   }
   const seen = () => pg.query(`update public.live_rooms set status_at = clock_timestamp()`)
   const decision = () => pg.query(`select state, decided_by from public.live_decisions where creator_id = $1`, [SEC]).then((r) => r.rows[0])
@@ -129,24 +137,23 @@ test('Weg 1: Klick -> Auftrag -> Pruefdienst -> Sichtung -> Abschluss reserviert
   assert.deepEqual((await db.orders()).map((o) => o.state), ['offen'])
   await ui.tick()                                        // noch kein Ergebnis
   assert.equal(await db.decision(), undefined)
-  assert.deepEqual(await db.worker(), ['ok'])            // Pruefdienst holt den Auftrag und meldet
-  await ui.tick()                                        // streng: Sichtung nach Klick fehlt noch
-  assert.match(ui.status().innerHTML, /Warte auf neue LIVE-Sichtung nach der Auswahl/)
+  assert.deepEqual(await db.worker(), ['ok'])            // Pruefdienst beantwortet die Anforderung des Klicks
+  await ui.tick()                                        // Sichtung nach der Anforderung fehlt noch
+  assert.match(ui.status().innerHTML, /Warte auf neue LIVE-Sichtung nach der Prüfung/)
   await db.seen()
   await ui.tick()
   assert.match(ui.toast(), /Dir zugeordnet/)
   assert.equal(ui.pending(), 0)
   assert.deepEqual({...(await db.decision())}, {state: 'green', decided_by: A})
   assert.deepEqual((await db.orders()).map((o) => o.state), ['erledigt'])
-  assert.deepEqual(await db.worker(), [])                // erledigter Auftrag wird nicht mehr geliefert
+  assert.deepEqual(await db.worker(), [])                // Anforderung ist beantwortet, keine zweite Pruefung
 })
 
-test('Weg 2: Frist laeuft ab -> sichtbar abgelaufen, keine Reservierung, Pruefdienst bekommt ihn nicht mehr', async () => {
+test('Weg 2: Frist laeuft ab -> sichtbar abgelaufen, keine Reservierung', async () => {
   const db = await setup()
   const ui = await mountUi(db)
   await ui.click('mine')
   await db.pg.query(`update public.live_take_orders set clicked_at = clicked_at - interval '16 minutes', expires_at = expires_at - interval '16 minutes'`)
-  assert.deepEqual(await db.worker(), [])
   await ui.tick()
   assert.match(ui.toast(), /Prüfung kam nicht rechtzeitig\. Nicht reserviert/)
   assert.equal(ui.pending(), 0)
@@ -162,9 +169,7 @@ test('Weg 3: Abbrechen -> Auftrag abgebrochen, spaetere Meldung reserviert nicht
   for (let i = 0; i < 6; i++) await settle()
   assert.equal(ui.calls.cancel, 1)
   assert.deepEqual((await db.orders()).map((o) => [o.state, o.reason]), [['abgebrochen', 'nutzer']])
-  assert.deepEqual(await db.worker(), [])                // nicht mehr offen
-  const late = await db.as('service_role', null, `select public.live_take_report(1,'eligible',clock_timestamp(),$1,'pruefdienst_de',null) r`, [ROOM])
-  assert.equal(late[0].r, 'stored_closed')
+  await db.worker(); await db.seen()                     // Pruefdienst antwortet trotzdem (wie heute)
   assert.equal(await ui.tick(), false)                   // kein Warten mehr
   assert.equal(await db.decision(), undefined)
 })
@@ -213,24 +218,48 @@ test('Codex B1-0831: Ansicht wird abgebaut, waehrend die Klick-Antwort aussteht 
   const [o] = await db.orders()
   assert.deepEqual(ui.calls.cancelled, [Number(o.id)])      // nur der eigene Auftrag dieses Klicks
   assert.deepEqual([o.state, o.reason], ['abgebrochen', 'nutzer'])
-  assert.deepEqual(await db.worker(), [])                   // Pruefdienst bekommt ihn nicht mehr
+  await db.worker(); await db.seen()                        // spaetere Antwort reserviert nichts
   assert.equal(await db.decision(), undefined)
 })
 
-test('Pruefer-P2 (7054c37): beleg_alt laesst weiter warten; neue Pruefung reserviert danach', async () => {
+test('0088 v6 (Bed. 4/5): positiv ohne frische Sichtung -> warten, dann sichtung_fehlt; keine zweite Pruefung', async () => {
   const db = await setup()
   const ui = await mountUi(db)
   await ui.click('mine')
   await db.worker()
-  await db.pg.query(`update public.live_take_results set checked_at = checked_at - interval '5 minutes'`)
-  await db.pg.query(`update public.live_take_orders set clicked_at = clicked_at - interval '6 minutes'`)
-  await db.seen()
   await ui.tick()
-  assert.match(ui.status().innerHTML, /Prüfergebnis zu alt, neue Prüfung angefordert/)
-  assert.equal(ui.pending(), 1)                           // wartet weiter
-  assert.deepEqual(await db.worker(), ['ok'])             // needs_check liefert ihn erneut
+  assert.match(ui.status().innerHTML, /Warte auf neue LIVE-Sichtung nach der Prüfung/)
+  assert.equal(ui.pending(), 1)
+  // Befund wird aelter als 3 Min. (Anforderung, Auftrag und Sichtung mitverschoben, Frist offen)
+  await db.pg.query(`update public.live_eligibility_checks set checked_at = checked_at - interval '4 minutes'`)
+  await db.pg.query(`update public.live_rooms set check_requested_at = check_requested_at - interval '4 minutes', status_at = status_at - interval '4 minutes'`)
+  await db.pg.query(`update public.live_take_orders set request_at = request_at - interval '4 minutes', clicked_at = clicked_at - interval '4 minutes', click_live_at = click_live_at - interval '4 minutes'`)
   await ui.tick()
-  assert.match(ui.toast(), /Dir zugeordnet/)
+  assert.match(ui.toast(), /Prüfung positiv, aber keine frische LIVE-Sichtung danach\. Nicht reserviert/)
+  assert.equal(ui.pending(), 0)
+  assert.deepEqual(await db.worker(), [])                 // keine zweite Pruefung
+  assert.equal(await db.decision(), undefined)
+})
+
+test('0088 v6: Pruefbudget ausgeschoepft -> Klick zeigt Warten, kein Protokoll, Ende mit verstaendlichem Grund', async () => {
+  const db = await setup()
+  await db.pg.query(`insert into public.live_check_attempts (market, room_id, creator_id, kind, attempted_at)
+    select 'DE', (8000 + g)::text, 'c' || g, 'neu', now() - interval '30 minutes' from generate_series(1,180) g`)
+  const ui = await mountUi(db)
+  await ui.click('mine')
+  assert.equal((await db.pg.query(`select check_requested_at from public.live_rooms where room_id = $1`, [ROOM])).rows[0].check_requested_at, null)
+  await ui.tick()
+  assert.match(ui.status().innerHTML, /Prüfbudget gerade ausgeschöpft, Prüfung wird nachgeholt/)
+  await db.pg.query(`update public.live_take_orders set clicked_at = clicked_at - interval '16 minutes', expires_at = expires_at - interval '16 minutes'`)
+  await ui.tick()
+  assert.match(ui.toast(), /Prüfbudget war die ganze Zeit ausgeschöpft\. Nicht reserviert/)
+  assert.equal((await db.pg.query(`select count(*)::int n from public.live_check_attempts where market = 'DE'`)).rows[0].n, 180)
+})
+
+test('0088 v6: Hinweis Seite offen lassen steht im Wartetext; gerade geprueft nennt die Wartezeit', async () => {
+  assert.match(read('vendor/zoe-ui/src/ui.js'), /Seite bitte offen lassen, bis das Ergebnis da ist\. Wird sie geschlossen, endet der Auftrag ohne Reservierung\./)
+  const supabase = {rpc: async () => ({data: {ok: false, reason: 'gerade_geprueft', detail: 'live_not_fresh', retry_in_s: 130}, error: null})}
+  assert.match((await lib.greenTail(supabase, SEC, 'DE', ROOM, START, {expectedVersion: 0})).message, /Gerade geprüft.*In etwa 3 Min\. erneut versuchen\./)
 })
 
 test('Pruefer-P2 (7054c37): Abbrechen waehrend laufender Statusabfrage wirkt (Auftrag abgebrochen, nichts reserviert)', async () => {
@@ -308,7 +337,8 @@ test('Pruefer-P2 (c82fdfc): Fehler in der Statusabfrage bricht den Auftrag ab (k
   assert.match(ui.toast(), /Statusabfrage fehlgeschlagen, Auswahl abgebrochen\. Nicht reserviert\./)
   assert.equal(ui.calls.cancel, 1)
   assert.deepEqual((await db.orders()).map((o) => o.state), ['abgebrochen'])
-  assert.deepEqual(await db.worker(), [])
+  await db.worker(); await db.seen()
+  assert.equal(await db.decision(), undefined)
 })
 
 test('Pruefer-1 P2 (9a7ca39): vom Server geschlossener Auftrag (Frist/Negativ) -> richtiger Grund, KEIN Abbruch, keine Fehlwarnung', async () => {

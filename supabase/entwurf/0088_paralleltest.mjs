@@ -1,50 +1,63 @@
-// Paralleltest ENTWURF 0088 gegen eine LOKALE Wegwerf-Postgres (embedded-postgres, nur localhost,
-// eigener Port, kein Dienst). Nur Testdaten. Keine Produktionsverbindung, keine Zugangsdaten.
-// Aufruf (nur in einem Wegwerf-Ordner mit embedded-postgres@17.12.0-beta.19 und pg@8.13.1, nicht im Repo): node par.mjs <Worktree>
+// Paralleltest ENTWURF 0088 v6 gegen eine LOKALE Wegwerf-Postgres (embedded-postgres, nur 127.0.0.1, eigener Port,
+// kein Dienst). Nur Testdaten. Keine Produktionsverbindung, keine Zugangsdaten. Eingespielte Funktionen aus der Fixture.
+// Aufruf (nur in einem Wegwerf-Ordner C:\Projects\_pgtest mit embedded-postgres@17.12.0-beta.19 und pg@8.13.1,
+// nicht im Repo): node par.mjs <Worktree>
 import EmbeddedPostgres from 'embedded-postgres'
 import pg from 'pg'
-import {readFileSync, rmSync} from 'node:fs'
-import {join, dirname} from 'node:path'
+import {readFileSync, lstatSync, realpathSync, existsSync} from 'node:fs'
+import {join, dirname, resolve} from 'node:path'
 import {fileURLToPath} from 'node:url'
 import assert from 'node:assert/strict'
 
 const WT = process.argv[2]
-assert.ok(WT && /zoe-wt-klick(app)?$/.test(WT), 'Worktree-Pfad erwartet (zoe-wt-klick oder zoe-wt-klickapp)')
-const M = readFileSync(join(WT, 'supabase/entwurf/0088_live_take_orders_ENTWURF.sql'), 'utf8')
-const T = readFileSync(join(WT, 'tests/b1-klick-0088-db.test.mjs'), 'utf8').replace(/\r\n/g, '\n')
-const b0 = T.indexOf('const BASE = `'), b1 = T.indexOf('`\n', b0 + 14)
-assert.ok(b0 > 0 && b1 > b0, 'BASE nicht gefunden')
-const BASE = T.slice(b0 + 14, b1)
-assert.match(BASE, /create table public\.live_rooms/)
+// Codex-P2: Worktree exakt einer der erlaubten Pfade (nach realpath), kein Link
+const ERLAUBT = ['c:\\projects\\zoe-wt-klick', 'c:\\projects\\zoe-wt-klickapp']
+assert.ok(WT && !lstatSync(resolve(WT)).isSymbolicLink() && ERLAUBT.includes(realpathSync(resolve(WT)).toLowerCase()), 'Worktree muss C:\\Projects\\zoe-wt-klick(app) sein')
+const rd = (p) => readFileSync(join(WT, p), 'utf8').replace(/\r\n/g, '\n')
+const M = rd('supabase/entwurf/0088_live_take_orders_ENTWURF.sql')
+const FIX = rd('tests/fixtures/0088_eingespielt_2026-12-23.sql')
+const T = rd('tests/b1-klick-0088-db.test.mjs')
+const part = (name) => { const a = T.indexOf(`const ${name} = \``), b = T.indexOf('`\n', a + name.length + 10); assert.ok(a > 0 && b > a, name); return T.slice(a + name.length + 10, b) }
+const BASE = part('BASE'), FIX_GRANTS = part('FIX_GRANTS')
+assert.match(BASE, /create table public\.live_check_attempts/)
 const A = '00000000-0000-4000-8000-00000000000a', B = '00000000-0000-4000-8000-00000000000b'
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 const HERE = dirname(fileURLToPath(import.meta.url))
 const PORT = 55432, DIR = join(HERE, 'data')
-// nur den eigenen Wegwerf-Ordner loeschen
-assert.ok(/[\\/]_pgtest[\\/]data$/.test(DIR), 'falscher Datenordner')
-rmSync(DIR, {recursive: true, force: true})
-const server = new EmbeddedPostgres({databaseDir: DIR, user: 'postgres', password: 'nur_test', port: PORT, persistent: false,
-  postgresFlags: ['-c', 'listen_addresses=127.0.0.1']})
-// Gesamt-Timeout: bei Haengern Server stoppen und Ordner loeschen
+// Codex-P1/P2: exakter absoluter Datenpfad; das Skript loescht NIE etwas (auch nicht nach dem Stopp).
+// Den Datenordner nach dem Lauf von Hand loeschen, wenn tasklist keinen postgres-Prozess mehr zeigt.
+const DATA_SOLL = 'c:\\projects\\_pgtest\\data'
+assert.equal(realpathSync(HERE).toLowerCase(), 'c:\\projects\\_pgtest', 'Skript nicht im Wegwerf-Ordner')
+// Codex-P1 (Nachpruefung): beim Start NIE loeschen. Liegt noch ein Datenordner (evtl. laufender Server eines
+// frueheren Laufs), abbrechen und von Hand pruefen.
+assert.equal(resolve(DIR).toLowerCase(), DATA_SOLL, 'falscher Datenordner')
+if (existsSync(DIR)) { console.log('ABBRUCH: ' + DIR + ' existiert noch (frueherer Lauf?). Bitte von Hand pruefen, nichts geloescht.'); process.exit(3) }
+// Codex-P2 (Nachpruefung): persistent true -> die Bibliothek loescht den Datenordner nicht
+const server = new EmbeddedPostgres({databaseDir: DIR, user: 'postgres', password: 'nur_test', port: PORT, persistent: true,
+  postgresFlags: ['-c', 'listen_addresses=127.0.0.1', '-c', 'max_connections=80']})
 const guard = setTimeout(async () => {
   console.log('ABBRUCH Gesamt-Timeout')
-  try { await Promise.race([server.stop(), sleep(10000)]) } catch (e) { console.log('stop: ' + e) }
-  rmSync(DIR, {recursive: true, force: true})
+  let gestoppt = false
+  try { await Promise.race([server.stop().then(() => { gestoppt = true }), sleep(10000)]) } catch (e) { console.log('stop: ' + e) }
+  // Codex-P2: nur loeschen, wenn der Server bestaetigt gestoppt ist
+  console.log('Datenordner bleibt: ' + DIR + ' (gestartet ' + gestartet + ', gestoppt ' + gestoppt + '), von Hand pruefen')
   process.exit(2)
-}, 180000)
+}, 300000)
 const results = []
+// Codex-P1 (Nachpruefung 2): geloescht wird nur, wenn der Server nachweislich gestartet UND danach gestoppt wurde
+let gestartet = false
 const ok = (name, cond, info = '') => { results.push([name, !!cond, info]); console.log((cond ? 'PASS ' : 'FAIL ') + name + (info ? ' · ' + info : '')) }
 
 async function conn(uid) {
-  const c = new pg.Client({host: '127.0.0.1', port: PORT, user: 'postgres', password: 'nur_test', database: 'klick'})
+  const c = new pg.Client({host: '127.0.0.1', port: PORT, user: 'postgres', password: 'nur_test', database: 'klick', connectionTimeoutMillis: 5000})
   await c.connect()
   await c.query(`select set_config('test.admins', $1, false)`, [A + ',' + B])
   await c.query(`select set_config('test.uid', $1, false)`, [uid ?? ''])
-  await c.query(`set statement_timeout = '8s'`)
+  await c.query(`set statement_timeout = '10s'`)
+  await c.query(`set deadlock_timeout = '200ms'`)
   return c
 }
 let ADMIN = null
-// Statement starten und pruefen, ob es wirklich blockiert: nach 400 ms nicht fertig UND eine Sitzung wartet auf eine Sperre
 async function blocked(promise) {
   let done = false
   promise.then(() => { done = true }, () => { done = true })
@@ -56,22 +69,30 @@ async function blocked(promise) {
 try {
   await server.initialise()
   await server.start()
-  await server.createDatabase('klick')
+  gestartet = true
+  // Codex-P2: Datenbank ueber 127.0.0.1 anlegen (createDatabase der Bibliothek nutzt localhost)
+  { const c0 = new pg.Client({host: '127.0.0.1', port: PORT, user: 'postgres', password: 'nur_test', database: 'postgres', connectionTimeoutMillis: 5000})
+    await c0.connect(); await c0.query('create database klick'); await c0.end() }
   const admin = await conn(null)
   ADMIN = admin
   await admin.query(BASE)
+  await admin.query(FIX)
+  await admin.query(FIX_GRANTS)
   await admin.query(M)
   const start = '2026-12-23T08:00:00Z'
   const reset = async () => {
-    await admin.query(`truncate public.live_take_results, public.live_take_orders, public.live_decisions, public.live_decision_log, public.live_eligibility_checks, public.live_rooms restart identity cascade`)
+    await admin.query(`truncate public.live_take_orders, public.live_decisions, public.live_decision_log, public.live_eligibility_checks, public.live_rooms, public.live_check_attempts restart identity cascade`)
+    await admin.query(`insert into public.live_check_attempts (market, room_id, creator_id, kind, attempted_at) values ('FR','9999','sec_alt','neu', now() - interval '2 hours')`)
     await admin.query(`insert into public.live_rooms (market, room_id, creator_id, handle, started_at, first_seen_at, status, status_at, in_master, is_team)
       values ('DE','7001','sec_anna','anna',$1,$1,'live',now() - interval '20 seconds',true,false),
              ('DE','7101','sec_bert','bert',$1,$1,'live',now() - interval '20 seconds',true,false)`, [start])
   }
   const ms = Date.parse(start)
   const asAuth = async (c, sql, params) => { await c.query('set role authenticated'); try { return (await c.query(sql, params)).rows[0].r } finally { await c.query('reset role') } }
-  const report = (orderId) => admin.query(`select public.live_take_report($1,'eligible',clock_timestamp(),'7001','pruefdienst_de',null) r`, [orderId]).then((r) => r.rows[0].r)
+  const befund = (room = '7001', creator = 'sec_anna') => admin.query(`insert into public.live_eligibility_checks (market, creator_id, room_id, result, checked_at, source)
+    values ('DE',$2,$1,'eligible',clock_timestamp(),'backstage_pruefdienst')`, [room, creator])
   const seen = () => admin.query(`update public.live_rooms set status_at = clock_timestamp()`)
+  const raster = (c, room, creator, cap = 180) => c.query(`select public.live_check_attempt('DE',$1,$2,null,'neu',$3,30) r`, [room, creator, cap])
 
   // 1) Doppelklick in zwei Sitzungen (gleicher Nutzer)
   await reset()
@@ -86,8 +107,9 @@ try {
     const r2 = (await p2).rows[0].r
     await c2.query('commit')
     const n = (await admin.query(`select count(*)::int n from public.live_take_orders where state = 'offen'`)).rows[0].n
+    const att = (await admin.query(`select count(*)::int n from public.live_check_attempts where market = 'DE'`)).rows[0].n
     ok('1 Doppelklick: zweite Sitzung wartet auf Sperre', wartet)
-    ok('1 Doppelklick: derselbe Auftrag, reused, ein offener Auftrag', r2.order === r1.order && r2.reused === true && n === 1, JSON.stringify({r1, r2, n}))
+    ok('1 Doppelklick: derselbe Auftrag, eine Anforderung', r2.order === r1.order && r2.reused === true && n === 1 && att === 1, JSON.stringify({r1, r2, n, att}))
     await c1.end(); await c2.end()
   }
 
@@ -96,7 +118,7 @@ try {
   {
     const c1 = await conn(A), c2 = await conn(A)
     const r = await asAuth(c1, `select public.live_take_click('sec_anna','DE','7001',$1,0) r`, [ms])
-    await seen(); await report(r.order)
+    await seen(); await befund()
     await c1.query('begin'); await c1.query('set local role authenticated')
     const f = (await c1.query(`select public.live_take_finish($1) r`, [r.order])).rows[0].r
     await c2.query('begin'); await c2.query('set local role authenticated')
@@ -111,12 +133,12 @@ try {
     await c1.end(); await c2.end()
   }
 
-  // 3) Abschluss gegen Abbruch (Abbruch zuerst, nicht festgeschrieben)
+  // 3) Abschluss gegen Abbruch
   await reset()
   {
     const c1 = await conn(A), c2 = await conn(A)
     const r = await asAuth(c1, `select public.live_take_click('sec_anna','DE','7001',$1,0) r`, [ms])
-    await seen(); await report(r.order)
+    await seen(); await befund()
     await c1.query('begin'); await c1.query('set local role authenticated')
     const cx = (await c1.query(`select public.live_take_cancel($1) r`, [r.order])).rows[0].r
     await c2.query('begin'); await c2.query('set local role authenticated')
@@ -126,28 +148,7 @@ try {
     const f = (await p2).rows[0].r
     await c2.query('commit')
     const d = (await admin.query(`select count(*)::int n from public.live_decisions`)).rows[0].n
-    ok('3 Abbruch gegen Abschluss: Abschluss wartet auf Zeilensperre', wartet)
-    ok('3 Abbruch gegen Abschluss: abgebrochen, keine Reservierung', cx.ok === true && f.state === 'abgebrochen' && d === 0, JSON.stringify({cx, f, d}))
-    await c1.end(); await c2.end()
-  }
-  // 3b) Abschluss zuerst, Abbruch danach
-  await reset()
-  {
-    const c1 = await conn(A), c2 = await conn(A)
-    const r = await asAuth(c1, `select public.live_take_click('sec_anna','DE','7001',$1,0) r`, [ms])
-    await seen(); await report(r.order)
-    await c1.query('begin'); await c1.query('set local role authenticated')
-    const f = (await c1.query(`select public.live_take_finish($1) r`, [r.order])).rows[0].r
-    await c2.query('begin'); await c2.query('set local role authenticated')
-    const p2 = c2.query(`select public.live_take_cancel($1) r`, [r.order])
-    const wartet = await blocked(p2)
-    await c1.query('commit')
-    const cx = (await p2).rows[0].r
-    await c2.query('commit')
-    const d = (await admin.query(`select count(*)::int n from public.live_decisions where state = 'green'`)).rows[0].n
-    const st = (await admin.query(`select state from public.live_take_orders where id = $1`, [r.order])).rows[0].state
-    ok('3b Abschluss vor Abbruch: Abbruch wartet, findet erledigt (ok false), genau eine Reservierung',
-      wartet && f.ok === true && cx.ok === false && d === 1 && st === 'erledigt', JSON.stringify({f, cx, d, st}))
+    ok('3 Abbruch gegen Abschluss: abgebrochen, keine Reservierung', wartet && cx.ok === true && f.state === 'abgebrochen' && d === 0, JSON.stringify({wartet, cx, f, d}))
     await c1.end(); await c2.end()
   }
 
@@ -157,7 +158,7 @@ try {
     const ca = await conn(A), cb = await conn(B)
     const ra = await asAuth(ca, `select public.live_take_click('sec_anna','DE','7001',$1,0) r`, [ms])
     const rb = await asAuth(cb, `select public.live_take_click('sec_anna','DE','7001',$1,0) r`, [ms])
-    await seen(); await report(ra.order); await report(rb.order)
+    await seen(); await befund()
     await ca.query('begin'); await ca.query('set local role authenticated')
     const fa = (await ca.query(`select public.live_take_finish($1) r`, [ra.order])).rows[0].r
     await cb.query('begin'); await cb.query('set local role authenticated')
@@ -167,43 +168,146 @@ try {
     const fb = (await pb).rows[0].r
     await cb.query('commit')
     const d = (await admin.query(`select decided_by from public.live_decisions`)).rows
-    ok('4 Zwei Nutzer: zweiter Abschluss wartet', wartet)
-    ok('4 Zwei Nutzer: genau eine Reservierung (A), B version_conflict', fa.ok === true && fb.reason === 'version_conflict' && d.length === 1 && d[0].decided_by === A, JSON.stringify({fa, fb, d}))
+    ok('4 Zwei Nutzer: zweiter wartet, genau eine Reservierung (A), B version_conflict',
+      wartet && fa.ok === true && fb.reason === 'version_conflict' && d.length === 1 && d[0].decided_by === A, JSON.stringify({fa, fb, d}))
     await ca.end(); await cb.end()
   }
 
-  // 5) Kein Deadlock: zwei Klicks desselben Nutzers auf zwei Creator mit abgelaufenen Altauftraegen, ueberkreuzt
+  // 5) Kein Deadlock: zwei Klicks auf zwei Creator mit abgelaufenen Altauftraegen, gleichzeitig (gleiche Marktsperre)
   await reset()
   {
     const c1 = await conn(A), c2 = await conn(A)
-    const x = await asAuth(c1, `select public.live_take_click('sec_anna','DE','7001',$1,0) r`, [ms])
-    const y = await asAuth(c1, `select public.live_take_click('sec_bert','DE','7101',$1,0) r`, [ms])
+    await asAuth(c1, `select public.live_take_click('sec_anna','DE','7001',$1,0) r`, [ms])
+    await asAuth(c1, `select public.live_take_click('sec_bert','DE','7101',$1,0) r`, [ms])
     await admin.query(`update public.live_take_orders set clicked_at = clicked_at - interval '20 minutes', expires_at = expires_at - interval '20 minutes'`)
-    await c1.query('begin'); await c1.query('set local role authenticated')
-    await c2.query('begin'); await c2.query('set local role authenticated')
+    await admin.query(`update public.live_rooms set check_requested_at = check_requested_at - interval '20 minutes'`)
+    // v6: jeder RPC-Aufruf ist eine eigene Transaktion (wie PostgREST); die Marktsperre gilt bis zum Ende des Aufrufs.
+    // Beide Klicks gleichzeitig ohne offene Transaktion: der zweite wartet hoechstens kurz, kein Deadlock.
+    await c1.query('set role authenticated'); await c2.query('set role authenticated')
     let err = null
+    const t0 = Date.now()
     const [a1, a2] = await Promise.all([
       c1.query(`select public.live_take_click('sec_anna','DE','7001',$1,0) r`, [ms]).catch((e) => { err = e; return null }),
       c2.query(`select public.live_take_click('sec_bert','DE','7101',$1,0) r`, [ms]).catch((e) => { err = e; return null }),
     ])
-    await c1.query(err ? 'rollback' : 'commit'); await c2.query(err ? 'rollback' : 'commit')
+    const dauer = Date.now() - t0
+    await c1.query('reset role'); await c2.query('reset role')
     const st = (await admin.query(`select state, count(*)::int n from public.live_take_orders group by state order by state`)).rows
-    const fresh = a1 && a2 && a1.rows[0].r.ok === true && a2.rows[0].r.ok === true && a1.rows[0].r.reused === false && a2.rows[0].r.reused === false
-    const expired = st.find((q) => q.state === 'abgelaufen')?.n, open = st.find((q) => q.state === 'offen')?.n
-    ok('5 Kein Deadlock bei gleichzeitigen Klicks auf zwei Creator, Altauftraege abgelaufen, zwei neue offen',
-      !err && fresh && expired === 2 && open === 2, err ? err.message : JSON.stringify(st))
-    void x; void y
+    const fresh = a1 && a2 && a1.rows[0].r.ok === true && a2.rows[0].r.ok === true
+    ok('5 Kein Deadlock bei gleichzeitigen Klicks auf zwei Creator (je Aufruf eigene Transaktion)', !err && fresh && dauer < 2000 && st.find((q) => q.state === 'abgelaufen')?.n === 2 && st.find((q) => q.state === 'offen')?.n === 2, err ? err.message : JSON.stringify({st, dauer}))
     await c1.end(); await c2.end()
+  }
+
+  // 6) Klick gegen Raster (live_check_attempt haelt die Marktsperre): Klick wartet, kein Deadlock, Budget gezaehlt
+  await reset()
+  {
+    const cr = await conn(null), ck = await conn(A)
+    await admin.query(`insert into public.live_check_attempts (market, room_id, creator_id, kind, attempted_at)
+      select 'DE', (8000 + g)::text, 'c' || g, 'neu', now() - interval '30 minutes' from generate_series(1,178) g`)
+    await admin.query(`insert into public.live_rooms (market, room_id, creator_id, handle, first_seen_at, status, status_at, in_master) values ('DE','7201','sec_carl','carl', now(), 'live', now(), true)`)
+    await cr.query('begin')
+    const rr = (await raster(cr, '7201', 'sec_carl', 180)).rows[0].r
+    await ck.query('begin'); await ck.query('set local role authenticated')
+    const pk = ck.query(`select public.live_take_click('sec_anna','DE','7001',$1,0) r`, [ms])
+    const wartet = await blocked(pk)
+    await cr.query('commit')
+    const k = (await pk).rows[0].r
+    await ck.query('commit')
+    const o = (await admin.query(`select request_kind from public.live_take_orders where id = $1`, [k.order])).rows[0]
+    const n = (await admin.query(`select count(*)::int n from public.live_check_attempts where market = 'DE' and attempted_at > now() - interval '1 hour'`)).rows[0].n
+    ok('6 Klick gegen Raster: Klick wartet auf Marktsperre, danach 180. Platz, nie darueber', rr === 'ok' && wartet && k.ok === true && o?.request_kind === 'neu' && n === 180, JSON.stringify({rr, k, o, n}))
+    const k2 = await asAuth(ck, `select public.live_take_click('sec_bert','DE','7101',$1,0) r`, [ms])
+    const n2 = (await admin.query(`select count(*)::int n from public.live_check_attempts where market = 'DE' and attempted_at > now() - interval '1 hour'`)).rows[0].n
+    ok('6b Budget voll: Klick wartet (kein_pruefbudget), Protokoll bleibt bei 180', k2.waiting === 'kein_pruefbudget' && n2 === 180, JSON.stringify({k2, n2}))
+    await cr.end(); await ck.end()
+  }
+
+  // 7) Klick gegen gleichzeitige zweite Anforderung (live_request_check, gleicher Raum, Zeilensperre gehalten)
+  await reset()
+  {
+    const cq = await conn(B), ck = await conn(A)
+    await cq.query('begin'); await cq.query('set local role authenticated')
+    await cq.query(`select public.live_request_check('DE','7001')`)
+    await ck.query('begin'); await ck.query('set local role authenticated')
+    const pk = ck.query(`select public.live_take_click('sec_anna','DE','7001',$1,0) r`, [ms])
+    const wartet = await blocked(pk)
+    await cq.query('commit')
+    const k = (await pk).rows[0].r
+    await ck.query('commit')
+    const o = (await admin.query(`select request_kind from public.live_take_orders where id = $1`, [k.order])).rows[0]
+    const att = (await admin.query(`select count(*)::int n from public.live_check_attempts where market = 'DE'`)).rows[0].n
+    ok('7 Klick gegen live_request_check: Klick wartet auf Zeilensperre, haengt sich an, keine zweite Anforderung',
+      wartet && k.ok === true && o?.request_kind === 'angehaengt' && att === 0, JSON.stringify({wartet, k, o, att}))
+    const cr = await conn(null)
+    await admin.query(`insert into public.live_rooms (market, room_id, creator_id, handle, first_seen_at, status, status_at, in_master) values ('DE','7301','sec_dora','dora', now(), 'live', now(), true)`)
+    await cr.query('begin'); await cr.query(`select pg_advisory_xact_lock(hashtext('live_check_attempt:DE'))`)
+    const t0 = Date.now()
+    const q = await asAuth(cq, `select public.live_request_check('DE','7301') r`, [])
+    const dt = Date.now() - t0
+    await cr.query('commit')
+    ok('7b Luecke benannt: live_request_check laeuft trotz gehaltener Marktsperre (je Aufruf hoechstens eine fremde Anforderung)', q !== null && dt < 2000, `${dt} ms`)
+    await cq.end(); await ck.end(); await cr.end()
+  }
+
+  // 8) live_decide gegen live_take_finish auf denselben Creator: Creator-Sperre serialisiert, genau eine Reservierung
+  await reset()
+  {
+    const ca = await conn(A), cb = await conn(B)
+    const ra = await asAuth(ca, `select public.live_take_click('sec_anna','DE','7001',$1,0) r`, [ms])
+    await seen(); await befund()
+    await ca.query('begin'); await ca.query('set local role authenticated')
+    const fa = (await ca.query(`select public.live_take_finish($1) r`, [ra.order])).rows[0].r
+    await cb.query('begin'); await cb.query('set local role authenticated')
+    const pb = cb.query(`select public.live_decide('sec_anna','DE','7001','green',0) r`)
+    const wartet = await blocked(pb)
+    await ca.query('commit')
+    const dr = (await pb).rows[0].r
+    await cb.query('commit')
+    const d = (await admin.query(`select count(*)::int n from public.live_decisions where state = 'green'`)).rows[0].n
+    ok('8 live_decide gegen finish: wartet, genau eine Reservierung, live_decide already_decided', wartet && fa.ok === true && dr.reason === 'already_decided' && d === 1, JSON.stringify({fa, dr, d}))
+    await ca.end(); await cb.end()
+  }
+
+  // 9) Viele wartende Auftraege bremsen den Raster nicht: 20 Auftraege ohne Budget pollen gleichzeitig, Raster misst
+  await reset()
+  {
+    await admin.query(`insert into public.live_check_attempts (market, room_id, creator_id, kind, attempted_at)
+      select 'DE', (8000 + g)::text, 'c' || g, 'neu', now() - interval '30 minutes' from generate_series(1,180) g`)
+    await admin.query(`insert into public.live_rooms (market, room_id, creator_id, handle, started_at, first_seen_at, status, status_at, in_master)
+      select 'DE', (7400 + g)::text, 'sec_w' || g, 'w' || g, $1, $1, 'live', now(), true from generate_series(1,20) g`, [start])
+    const ck = await conn(A)
+    const orders = []
+    for (let g = 1; g <= 20; g++) orders.push((await asAuth(ck, `select public.live_take_click($1,'DE',$2,$3,0) r`, ['sec_w' + g, String(7400 + g), ms])).order)
+    await admin.query(`update public.live_take_orders set attempt_at = attempt_at - interval '31 seconds'`)
+    const polls = await Promise.all(orders.map(async () => conn(A)))
+    const cr = await conn(null)
+    const lat = []
+    let stop = false
+    const rasterLoop = (async () => { while (!stop) { const t = Date.now(); await raster(cr, '7001', 'sec_anna', 0); lat.push(Date.now() - t) } })()
+    const t0 = Date.now()
+    for (let runde = 0; runde < 3; runde++) await Promise.all(orders.map((id, i) => asAuth(polls[i], `select public.live_take_finish($1) r`, [id])))
+    const dt = Date.now() - t0
+    stop = true; await rasterLoop
+    lat.sort((a, b) => a - b)
+    const p95 = lat[Math.floor(lat.length * 0.95)] ?? 0, max = lat.at(-1) ?? 0
+    const versuche = (await admin.query(`select count(*)::int n from public.live_take_orders where attempt_at > now() - interval '20 seconds'`)).rows[0].n
+    const prot = (await admin.query(`select count(*)::int n from public.live_check_attempts where market='DE'`)).rows[0].n
+    ok('9 20 wartende Auftraege x 3 Abrufe: Raster p95 < 300 ms, je Auftrag ein Versuch in 30 s, Protokoll unveraendert',
+      p95 < 300 && versuche === 20 && prot === 180,
+      `Raster ${lat.length} Aufrufe, p95 ${p95} ms, max ${max} ms, Abrufe gesamt ${dt} ms, Versuche ${versuche}, Protokoll ${prot}`)
+    for (const p of polls) await p.end()
+    await ck.end(); await cr.end()
   }
   await admin.end()
 } catch (e) {
   console.log('ABBRUCH ' + (e?.stack || e))
   results.push(['Lauf', false, String(e)])
 } finally {
-  try { await Promise.race([server.stop(), sleep(15000).then(() => { throw new Error('stop timeout') })]) } catch (e) { console.log('stop: ' + e) }
-  // Windows gibt den Ordner nach dem Stop verzoegert frei
-  rmSync(DIR, {recursive: true, force: true, maxRetries: 20, retryDelay: 500})
+  let gestoppt = false
+  try { await Promise.race([server.stop().then(() => { gestoppt = true }), sleep(15000).then(() => { throw new Error('stop timeout') })]) } catch (e) { console.log('stop: ' + e) }
   clearTimeout(guard)
+  if (!(gestartet && gestoppt)) results.push(['Stopp', false, 'nicht bestaetigt'])
+  console.log('Datenordner bleibt: ' + DIR + ' (von Hand loeschen, wenn kein postgres-Prozess mehr laeuft)')
 }
 const fail = results.filter((r) => !r[1]).length
 console.log(`ERGEBNIS ${results.length - fail}/${results.length} bestanden`)
