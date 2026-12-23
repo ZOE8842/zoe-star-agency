@@ -334,6 +334,11 @@ if(process.env.ZOE_TEST_CAPTURE==='1'){
      const r=await read(filter,received,false,view)
      assert.equal(r.items.length,1)
      const p=r.items[0],s=p.supporter
+     // BESUCHE-1201: Besuchsverlauf im Server-Ergebnis, nur Handle und Zeit, keine internen Kennungen
+     const visits=r.markings.flatMap(m=>m.visitHistory??[])
+     assert.equal(visits.length,1)
+     assert.equal(visits[0].handle,'@fixture_1')
+     assert.deepEqual(Object.keys(visits[0]).sort(),['at','handle'])
      assert.deepEqual([s.giftTotal,s.gifts[0].count,s.visitTotal,s.supporters,s.inRoomTotal],[1,3,1,1,1])
      assert.equal(s.unassigned.guest,1)
      assert.equal(s.unassigned.unknown,1)
@@ -573,5 +578,24 @@ test('HISTORIE-AGENTUR-1100: Server meldet den Agenturausfall als Teilfehler, oh
   assert.match(r.data.notice,/Nicht lesbar: [^.]*Supporter-Agentur/,art)
   assert.doesNotMatch(r.data.notice,/Supporter-Historie/,art)     // Historie selbst ist da
   assert.doesNotMatch(r.data.notice,/stableTeam|wl:|999|offline|fixture error/,art)
+ }
+})
+
+// BESUCHE-1201 (Codex KOMBI-PRUEFUNG-1214): echter Weg ueber supporterHistory, 21 gemischte Eintritte aus
+// aktuellem Fenster und 30-Tage-Historie, DE und FR; die 20 neuesten sind korrekt
+test('BESUCHE-1201: 30 Tage und aktuelles Fenster, vor der Begrenzung nach Zeit sortiert',async()=>{
+ const {supporterHistory}=readModule('./lib/zoe-ui/history')
+ for(const market of ['DE','FR']){
+  const times=[4,2,24,10,9,20,14,16,19,17,11,8,7,21,23,22,18,15,12,13,25]
+  const stamp=h=>new Date(now-h*3600000).toISOString()
+  const rows=times.map(h=>({market,kind:'visit',final:true,room_id:String(1000+h),event_id:'entry'+h,occurred_at:stamp(h),supporter_ref:'wl:999',supporter_marked:true}))
+  const rooms=rows.map(e=>({market,room:e.room_id,start:now-26*3600000,row:{creator_id:mark,handle:'fixture_1',started_at:stamp(26),is_team:true}}))
+  const sb=fake(market,null,'ok',undefined,at,at,{live_room_events:rows.slice(2)})
+  const {marks,att}=await supporterHistory(sb,market,{events:rows.slice(0,2),rooms,roster:new Map()},now)
+  const sorted=[...times].sort((a,b)=>a-b).map(stamp)
+  assert.deepEqual(att.visits.map(v=>new Date(v.at).toISOString()),sorted)
+  assert.equal(marks[0].visits,21)
+  assert.deepEqual(marks[0].visitHistory.map(v=>v.at),sorted.slice(0,20))
+  assert.deepEqual(Object.keys(marks[0].visitHistory[0]).sort(),['at','handle'])   // Pruefer-P3: Server-Pfad, nur Handle und Zeit
  }
 })

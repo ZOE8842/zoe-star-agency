@@ -26,3 +26,25 @@ test('H2: prior evidence remains visible while blocked',()=>{
 test('H2: profile passes room and source state to history',()=>{
   assert.match(src('ui'),/creatorDetailPanel\(p\.detail,result\?\.supportState,result\?\.supportRoomWs\)/)
 })
+
+// HISTORIE-1015 (Codex 23.12.): Euler belegt mit ENTER nur den Eintritt, nicht die Anwesenheit.
+// Ohne handle in der Karteikarte darf kein "Nicht @ zugerechnet." erscheinen.
+test('Historische Besuche belegen nur den Eintritt, Gastgeschenke bleiben ohne Host-Zuordnung',()=>{
+  for (const own of [true,false]) {
+    const support={giftTotal:0,unassigned:{guest:1},visits:[{supporter:'Watchlist #19',at:'2026-12-22T11:00:00Z'}],visitTotal:1}
+    const html=panel({...detail,own,support},'ok')
+    assert.doesNotMatch(html,/@undefined|@ zugerechnet|im Raum seit/)
+    assert.match(html,/Eintritt am 22\.12\.2026, 12:00 Uhr/)
+    assert.match(html,/Nicht diesem Creator zugerechnet/)
+    assert.match(html,/1 Geschenk markierter Supporter im Raum nicht zugeordnet/)   // HISTORIE-1015b: Einzahl
+    assert.match(html,/Besuche \(Eintritt, kein Geschenk\)/)
+    assert.doesNotMatch(html,/Anwesenheit|anwesend/)
+  }
+})
+
+test('HISTORIE-1015: mit handle (Supporter-Ansicht) bleibt die Nennung @handle erhalten, Zaehlweise unveraendert',()=>{
+  const block = new Function('esc','fmt',src('supporter')+'\nreturn supportBlock')(String,String)
+  const html = block({handle:'abc.de',supporter:{giftTotal:0,unassigned:{guest:2},visits:[],visitTotal:0}},'ok','ok')
+  assert.match(html,/2 Geschenke markierter Supporter im Raum nicht zugeordnet \(an Gäste\)\. Nicht @abc\.de zugerechnet\./)
+  assert.doesNotMatch(html,/diesem Creator/)
+})
