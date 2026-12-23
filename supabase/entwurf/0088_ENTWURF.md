@@ -1,116 +1,135 @@
-# 0088 ENTWURF · „Bestätigen“ als gebundener Klick-Auftrag
+# 0088 ENTWURF v6 · „Bestätigen“ als gebundener Klick-Auftrag (einheitlicher Weg)
 
-Stand 23.12.2026, 00 (Aura). Das ist nur ein Entwurf. Nichts wird eingespielt ohne Codex-PASS und Nesips direktes „Ja“.
+Stand 23.12.2026, 00 (Aura). Nur ein Entwurf. Nichts wird eingespielt ohne Codex-PASS und Nesips direktes „Ja“.
 
-## Varianten
+## Warum v6
 
-**A: gezielter frischer LIVE-Beleg je Raum.** Nicht umsetzbar. Laut 02 (23.12.) gibt es keine bestehende erlaubte Quelle, die genau einen Raum zielgenau als LIVE belegt:
-- Der Feed lässt sich nicht auf einen Raum richten. Ein Raum taucht im Median nach 10,3 Minuten wieder auf.
-- Die FR-Suche sucht nach Stichwort, nicht nach Handle, und hat ein Tageslimit.
-- TikTokLive ist gesperrt.
-- Backstage live_room_list zeigt nur eigene Agentur-Creator.
+Ein Codex-Review hat v5 (cd94d66) mit der in Produktion **eingespielten** `live_decide` verglichen (md5 63aee93e…, weicht von 0068 ab). Ergebnis FAIL: An drei Stellen war der Klick-Weg lockerer:
+- Prüfanforderung ignoriert
+- Befund vor Sitzungsbeginn akzeptiert
+- neuerer positiver Befund für einen anderen Raum übergangen
 
-Der Einladbarkeitsprüfer liefert kein LIVE-Signal. Brauchbar bleibt aus A nur der Teil „manueller Auftrag mit ID“, und der steckt in B.
+Außerdem lagen die Belege in einer eigenen Tabelle, die `live_decide` nicht sieht. Der Abholweg umging das Prüfbudget.
 
-**B: LIVE zählt beim Klick** (Umschalter `live_take_live_rule()`: Standard `streng` = 3-Minuten-Regel auch beim Abschluss, keine Lockerung; `beim_klick` erst nach Nesips Entscheidung. Dateien `0088_live_take_orders_ENTWURF.sql`, `0088_rueckweg_ENTWURF.sql`). Die Anzeige lautet „bei Auswahl LIVE“, es gibt keine Aussage über das aktuelle LIVE. Das ist eine eigene Produktentscheidung von Nesip.
+Entscheidung Oberchat: **einheitlicher Weg**.
+- `live_take_open`, `live_take_report` und `live_take_results` entfallen.
+- Belegquelle ist allein `live_eligibility_checks`.
+- Der Prüfdienst bleibt wie heute: Er arbeitet über `check_requested_at` und schreibt `live_eligibility_checks`.
 
-## Ablauf B
+## Grundsatz
 
-1. **Klick:** `live_take_click(creator, markt, raum, sitzung_ms, version)` legt einen Auftrag an.
-   - Der Auftrag ist gebunden an Nutzer (auth.uid), Creator, Markt, Raum, Sitzung und Version.
-   - LIVE muss beim Klick frisch sein: Sichtung höchstens `live_take_klick_frist()` alt (Standard 3 Minuten). Ist sie älter (z. B. 3 bis 15 Minuten), entsteht kein Auftrag und nichts wird angefordert (Grund `live_not_fresh`).
-   - Nur der neueste Raum des Creators ist klickbar, über alle Märkte (Gleichstand: größere Raum-ID wie die Anzeige). Sonst Grund `anderer_raum`.
-   - Die Frist beträgt 15 Minuten ab Klick.
-   - Ein gleicher Klick (Doppel-Tab) liefert denselben Auftrag, die Frist wird dabei nicht erneuert.
-   - Ein Klick mit anderer Bindung bricht den alten Auftrag ab.
-2. **Prüfdienst (02):**
-   - `live_take_open(markt)` liefert die offenen Aufträge (order_id, creator_id, handle, room_id, clicked_at, expires_at, needs_check). `needs_check` ist wahr, solange kein Ergebnis vorliegt oder das neueste älter als die Belegfrist ist (dann erneut prüfen).
-   - Das Ergebnis meldet `live_take_report(order_id, result, checked_at, room_id, source, reason)`. Es landet in der eigenen Tabelle live_take_results. Mehrere Meldungen je Auftrag sind erlaubt, die Befundhistorie bleibt erhalten; identische Meldungen zählen einmal (`duplicate`).
-   - Auch für geschlossene Aufträge wird gespeichert (`stored_closed`), damit ein verspäteter Negativbefund parallele Aufträge beendet.
-   - Zukunftszeit (Uhrabweichung): `eligible` wird abgelehnt (`bad_time`), ein Negativbefund nie verworfen, sondern auf jetzt gekappt gespeichert.
-   - live_eligibility_checks bleibt unverändert. Automatische Prüfungen erledigen den Auftrag nie.
-3. **Abschluss:** Die App fragt etwa alle 30 Sekunden `live_take_finish(order_id)` ab. Die Abfrage verlängert nichts. Reserviert wird nur, wenn alles erfüllt ist:
-   - Das Ergebnis gehört zu genau diesem Auftrag, ist `eligible` und betrifft denselben Raum.
-   - Das Ergebnis ist höchstens `live_take_beleg_frist()` alt (3 Minuten). Ist es älter, bleibt der Auftrag offen (`beleg_alt`) und `needs_check` liefert ihn erneut.
-   - Unter `streng` zusätzlich: LIVE-Sichtung nach dem Klick und höchstens 3 Minuten alt, sonst offen (`live_nicht_frisch`).
-   - Status `unknown`/`error` ist kein Ende: offen (`status_unklar`), nicht reserviert.
-   - War beim Klick nur `first_seen_at` bekannt, gilt ein nachgelieferter `started_at` bis zu diesem Zeitpunkt als dieselbe Sitzung.
-   - Es gibt kein Ende, keinen Sitzungswechsel, keinen anderen Raum nach dem Klick, keinen Teamwechsel, keine Fremdreservierung und keinen Versionswechsel.
-   - Es gibt keinen negativen Befund nach dem Klick, aus keiner Quelle, auch nicht mit Zeitstempel in der Zukunft (fail-closed). Negativbefunde zählen je Markt.
+`live_take_*` reserviert in keinem Fall, in dem die eingespielte `live_decide('green')` bei denselben Daten ablehnt. Der DB-Test prüft das Fall für Fall gegen die Originalfunktion (Fixture `tests/fixtures/0088_eingespielt_2026-12-23.sql`, nur Code). `live_decide`, `live_request_check`, `live_check_attempt`, `live_eligibility_checks` und `live_rooms` bleiben unverändert.
 
-   Sonst wird der Auftrag sichtbar geschlossen: abgelehnt mit Grund, abgelaufen oder abgebrochen.
-4. **Abbrechen:** `live_take_cancel(order_id)`. Danach wird nichts mehr automatisch reserviert.
+## Ablauf
 
-Sperrreihenfolge in finish und report: erst der Creator, dann der Auftrag. Die Zeit wird erst nach dem Sperrerwerb bestimmt (clock_timestamp).
+1. **Klick** `live_take_click(creator, markt, raum, sitzung_ms, version)`:
+   - Bindung wie bisher: Nutzer, Creator, Markt, Raum, Sitzung, Version.
+   - LIVE beim Klick höchstens `live_take_klick_frist()` alt, Standard 3 Minuten.
+   - Nur der neueste Raum des Creators ist klickbar.
+   - Die Frist beträgt 15 Minuten ab Klick. Ein Doppel-Tab bekommt denselben Auftrag, ohne neue Frist und ohne neue Anforderung.
+   - Die Anforderung wird unter Creator- und Marktsperre bestimmt. Die 5-Minuten-Regel gilt wie bei `live_request_check`: Eine Anforderung bis einschließlich 5 Minuten bleibt bestehen.
+     - **a)** Keine Anforderung oder älter als 5 Minuten: über `live_check_attempt` budgetiert anfordern.
+       - Art `neu`.
+       - Art `zyklus`, wenn die alte Anforderung beantwortet ist.
+       - Art `unbeantwortet`, wenn nicht. Dort greift `retry_used` der Datenbank.
+     - **b)** Höchstens 5 Minuten alt und unbeantwortet: an diese Anforderung anhängen, nichts ändern.
+     - **c)** Höchstens 5 Minuten alt und beantwortet: Reichen die Belege nach `live_decide`, wird ein Auftrag angelegt, und finish reserviert damit. Sonst sofort `gerade_geprueft` mit `retry_in_s`, kein Auftrag.
+     - **d)** Raumzeile oder creator_id fehlt (`room_unknown`), oder die Anforderung liegt in der Zukunft (`anforderung_zukunft`): kein Auftrag.
+   - Ablehnungen von `live_check_attempt` außer Budget gelten auch für den Klick, mit eigenem Text:
+     - `retry_used` → `pruefung_gesperrt`
+     - `stale` → `anforderung_geaendert`
+     - `bad_request`
+   - **„Beantwortet“** ist so definiert wie im Raster (`lib/live/selection.ts` anforderbar): Ein Befund des Creators im Markt für denselben Raum oder ohne Raum hat checked_at ≥ Anforderung, gleich mit welchem Ergebnis.
+2. **Budget:**
+   - Die Grenzen 180 pro Stunde und 30 pro Block stehen fest in der Datenbank (`live_take_stunden_budget`, `live_take_block_budget`). Ein Test prüft die Gleichheit mit `CHECK_HOUR_CAP` und `CHECK_BLOCK`.
+   - Die Werte kommen nie aus dem Browser. Klicks bekommen keinen reservierten Anteil.
+   - „Fremde“ Anforderungen der letzten Stunde, die nicht im Protokoll stehen (zum Beispiel klassisches Bestätigen), werden abgezogen, wie im Raster.
+   - Ist das Protokoll jünger als eine Stunde (Raster: vollStunde), gilt das fail-closed als Budget ausgeschöpft.
+   - Bei `budget`, `block` oder Übergang wartet der Auftrag. finish versucht es höchstens alle 30 Sekunden je Auftrag erneut. Nach 15 Minuten endet der Auftrag mit `kein_pruefbudget`.
+   - Abgelehnte Versuche schreiben kein Protokoll und verbrauchen kein Budget, weil `live_check_attempt` vor dem INSERT zurückkehrt. Pro Aufruf bleiben das Aufräumen alter Zeilen und eine kurze Marktsperre.
+   - **Lücke (nicht exakt):** Gezählt wird unter der Marktsperre von `live_check_attempt`. `live_request_check` nimmt diese Sperre aber nicht. Setzt es genau dazwischen eine Anforderung, wird sie erst beim nächsten Aufruf abgezogen. Das Budget kann deshalb höchstens um die Zahl der in diesem Moment gleichzeitig laufenden `live_request_check`-Aufrufe überschritten werden. Der Raster hat dieselbe Lücke schon heute. Der Paralleltest 7b zeigt, dass `live_request_check` die Marktsperre nicht abwartet.
+3. **Abschluss** `live_take_finish(order_id)`, nur durch Browser-Polling:
+   - Reserviert wird genau dann, wenn die Belege die Regeln von `live_decide('green')` gegen das **aktuelle** `check_requested_at` erfüllen:
+     - Die Anforderung ist vorhanden und liegt nicht in der Zukunft.
+     - Sichtung LIVE, status_at ≥ Anforderung, höchstens 3 Minuten alt.
+     - Der neueste Befund des Creators im Markt ist eligible, gleicher Raum, checked_at ≥ Anforderung und ≥ Sitzungsbeginn, höchstens 3 Minuten alt.
+     - Kein Widerspruch bei gleichem checked_at.
+   - Dazu bleiben alle Stopps aus v5:
+     - Ende des Raums
+     - Sitzungswechsel
+     - anderer Raum
+     - Teamwechsel
+     - Ausblendung
+     - Fremdreservierung oder Versionswechsel
+     - Negativbefund nach dem Klick
+   - Beantwortet und nicht einladbar, unknown oder error: sofort Ende mit `nicht_einladbar`. Eine zweite Prüfung gibt es nicht.
+   - Einladbar, aber der Beleg reicht nicht, zum Beispiel weil die Sichtung nach der Anforderung fehlt: warten (`wartet_sichtung_fehlt`), bis der Befund älter als 3 Minuten ist. Dann Ende mit `sichtung_fehlt`, `anderer_raum` oder `beleg_ungueltig`.
+   - Erneuert jemand von außen die Anforderung, sind ältere Belege ungültig (`anforderung_erneuert`). Die Auftragsfrist verlängert sich dadurch nie, das Ende heißt dann `anforderung_erneuert`.
+4. **Seite geschlossen:** finish ruft nur der Browser auf.
+   - Niemand reserviert, die Anforderung beantwortet der Prüfdienst trotzdem.
+   - Der Auftrag läuft nach 15 Minuten ab. Beim nächsten Klick oder Abruf wird er als `abgelaufen` geschlossen. Er blockiert nichts, auch ohne Raster-Lauf.
+   - Hinweistext in der App: „Seite bitte offen lassen, bis das Ergebnis da ist. Wird sie geschlossen, endet der Auftrag ohne Reservierung.“
+5. **Abbrechen** `live_take_cancel(order_id)`.
 
-Restrisiko: `live_ingest` nimmt für Prüfzeilen ebenfalls die Creator-Sperre, automatische Ergebnisse sind serialisiert. Übrig bleibt nur ein verspätet gelieferter Befund mit älterem `checked_at`, für beide Wege gleich.
+**Sperrreihenfolge:** Creator (`live_lock_creator`) → Auftrag → Markt (wie `live_check_attempt`) → Raumzeile.
+- `live_decide`: Creator → Entscheidung.
+- Raster/`live_check_attempt`: Markt → Raumzeile.
+- `live_request_check`: nur Raumzeile.
+- `live_ingest`: Creator → Raumzeile.
 
-**Offene Lücke (Prüfer-P2):** `live_decide('green')` und `live_request_check` bleiben für angemeldete Admins aufrufbar. Eine Reservierung ohne Auftrag ist per direktem RPC weiter möglich. Schließen lässt sich das erst mit einer Folgemigration, die den Grün-Pfad in `live_decide` sperrt, nachdem die App umgestellt ist (eigene Entscheidung).
+Eine Gegenreihenfolge kommt nicht vor. Jeder RPC-Aufruf ist eine eigene Transaktion, die Marktsperre fällt am Ende des Aufrufs.
 
-`live_decide`, `live_request_check`, `live_check_attempt` und `live_eligibility_checks` bleiben unverändert. Der Rückweg entfernt deshalb nur die neuen Objekte. **Reihenfolge beim Rückweg:** zuerst die App zurückrollen (sie ruft `live_take_*` auf), dann `0088_rueckweg_ENTWURF.sql`. Offene Aufträge werden dabei ohne Meldung gelöscht.
+**Rechte:**
+- Tabelle: `revoke all` für public, anon, authenticated und service_role, danach nur `select` für service_role. Die Sequenz ist gesperrt.
+- Hilfsfunktionen: für niemanden außer den Eigentümer.
+- `live_take_click`, `live_take_finish` und `live_take_cancel`: nur authenticated, dort mit Admin-Prüfung.
 
-## Offene Lücken (ausdrücklich benannt)
+**Rückweg:** Zuerst die App zurückrollen, dann `0088_rueckweg_ENTWURF.sql`.
+- Das Skript entfernt nur die neuen Objekte und ist idempotent. v5-Altobjekte werden mit entfernt, falls vorhanden.
+- Reservierungen, Anforderungen und Protokollzeilen bleiben als normale Datensätze stehen.
 
-- **(a) Raumende nicht erkennbar.** „ended“ setzt nur der gesperrte Raumleser, der Feed meldet nur „live“. Eine fehlende Sichtung nach dem Klick sperrt nicht, sonst bräuchte man wieder eine zweite Sichtung. Ein inzwischen beendetes LIVE kann deshalb reserviert werden.
-- **(b) Klick bleibt offen.** Gelöst durch die eigene Tabelle: Automatische Anforderungen berühren den Auftrag nicht.
-- **(c) Ausfall eines Prüflaufs.** Dann verfallen bei 15 Minuten Frist laut 02 rechnerisch 78 % (DE) bzw. 68 % (FR) der Klicks. Sie laufen sichtbar als „abgelaufen“ aus.
-- **Ergebnis je Handle.** Backstage prüft je Block nach Handle. Ein Ergebnis kann zugleich für einen automatischen und einen manuellen Auftrag gelten. Die room_id kommt aus dem Auftrag, Backstage bestätigt sie nicht.
-- **Budget.** Manuelle Prüfungen laufen nicht über `live_check_attempt`. Die Zählung im Stundenbudget ist mit 02 zu klären.
-- **in_master.** Neue Kandidaten und Backstage-Vorschläge bleiben gesperrt (not_candidate) wie heute. Eine Freischaltung ist eine eigene Entscheidung.
+## Offene Punkte
 
-## Schnittstelle für 02 (Vorschlag)
+- **Durchkommen:** Wie viele Klicks auf diesem Weg durchkommen (3 bzw. 15 Minuten Sichtungsfrist beim Klick, Ausschöpfung des Budgets im Tagesverlauf), rechnet 02 nur lesend nach. Erst danach folgt das weitere Review (Vorgabe Oberchat).
+- **Offene Lücke (Prüfer-P2, unverändert):** `live_decide('green')` und `live_request_check` bleiben für authenticated aufrufbar. Das ist der klassische Weg.
+- **Raumende:** Ein Raumende ist weiter nicht erkennbar, nur der gesperrte Raumleser setzt „ended“. Das Ende wird über die 3-Minuten-Regeln abgefangen, wie bei `live_decide`.
+- **in_master:** Neue Kandidaten und Backstage-Vorschläge bleiben gesperrt (not_candidate).
+- **Sichtungsfrist beim Klick:** Bleibt im Standard bei 3 Minuten. Eine Lockerung auf 15 Minuten entscheidet Nesip. Die Belege beim Abschluss bleiben immer bei 3 Minuten.
 
-- In `pending_checks` je Objekt zusätzlich `auftrag_id` (Zahl) und `art: "manuell"`. Das Raster reicht die Objekte unverändert weiter.
-- Der Prüfdienst sortiert `art=manuell` zuerst ein und umgeht FRISCHE_MIN höchstens einmal je auftrag_id.
-- Erneut prüfen, solange `needs_check` wahr ist (altes Ergebnis), nicht nur einmal je auftrag_id.
-- Das Ergebnis enthält `auftrag_id`. Das CheckSchema in `/api/sync/live-rooms` nimmt `auftrag_id` an. Der Import ruft dafür zusätzlich `live_take_report` auf (service_role). Die normale Prüfzeile darf daneben wie heute entstehen, ein Konflikt entsteht dabei nicht mehr.
-- Den Nutzer kennt der Prüfdienst nicht. Die Bindung liegt nur in der Datenbank.
+## Tests
 
-## App (Entwurf auf Zweig `prep/b1-klick-app`, nicht ausgeliefert)
+**DB-Test** `tests/b1-klick-0088-db.test.mjs` (PGlite): 17 von 17 bestanden.
+- Grundlage sind die Originalfunktionen aus Produktion, die Tabellen mit den Constraints aus Produktion und die Rechte wie in Produktion.
+- Gegen v5 (cd94d66) laufen 15 von 17 rot.
+- Abgedeckt sind:
+  - Rechte
+  - Entfall der v5-Objekte
+  - Budgetwerte gleich `selection.ts`
+  - Fälle a, b, c und d, jeweils mit Grund
+  - 5-Minuten-Grenze, auch für `live_request_check` selbst
+  - Budget ausgeschöpft: nichts wird erzwungen, kein Protokoll, Abstand 30 Sekunden, Ende `kein_pruefbudget`
+  - fremde Anforderungen, Übergang
+  - Grundsatz-Fälle gegen die Originalfunktion `live_decide`: vor Sitzungsbeginn, anderer Raum, erneuert, Sichtung vor der Anforderung, Widerspruch, Befund alt. Je Fall ist der erwartete Grund festgeschrieben.
+  - Bedingungen 4, 5 und 6
+  - Ablauf ohne Raster
+  - Doppelklick und zweiter Admin
+  - Rückweg: Originalfunktionen bytegleich, idempotent
+- Mutationsproben, nur lokal: Werden die Sitzungsprüfung, die Sichtung nach der Anforderung oder die Budgetsperre im Klick entfernt, schlagen Tests fehl.
 
-- zoeDecide (mine) ruft nach Raum-/Sitzungsbindung und in_master-Sperre `live_take_click` auf. Fehlt 0088, wird nichts angefordert (kein Rückfall).
-- `zoeTakeStatus` fragt `live_take_finish` ab, `zoeTakeCancel` bricht ab.
-- Das Warten in ui.js zeigt „bei Auswahl LIVE“, Frist und Grund. Abbrechen, andere Entscheidung, Ansichts- oder Marktwechsel brechen den Auftrag ab.
-- Ganzer Weg mit Testdaten: `tests/b1-klick-weg.test.mjs` (Oberfläche, Originalquelltext des Servers, Prüfdienst, Abschluss, Frist, Abbruch, Ansichtswechsel, neu/Backstage, fehlende Migration).
-
-## Tests (PGlite, `tests/b1-klick-0088-db.test.mjs`, 29/29)
-
-Abgedeckt sind:
-- Rechte
-- Glücksfall und Replay
-- Doppel-Tab ohne Fristverlängerung
-- Automatische Prüfung erledigt den Auftrag nicht
-- Negativer bzw. widersprechender Befund, manuell und automatisch
-- Fristablauf
-- Abbruch ohne spätere Reservierung
-- Bindungen: falscher Markt, falscher Raum, andere Sitzung, alte Version, LIVE beim Klick nicht frisch, Ergebnis für anderen Raum
-- Nach dem Klick: Ende, Sitzungswechsel, anderer Raum, Teamwechsel, Fremdreservierung
-- LIVE-Regel: `streng` verlangt eine frische Sichtung beim Abschluss, `beim_klick` nicht; ein altes Prüfergebnis gilt in keiner der beiden
-- Später Negativbefund nach positivem Ergebnis
-- Negativbefund aus dem Auftrag eines anderen Admins
-- Gleiches Ergebnis automatisch und manuell ohne Unique-Konflikt
-- Sperrreihenfolge und Zeit nach der Sperre (statisch, echte Nebenläufigkeit ist in PGlite nicht prüfbar)
-- Fremder Admin
-- Neuer Klick ersetzt den alten Auftrag
-- Verspäteter Negativbefund eines abgebrochenen Auftrags beendet den parallelen Auftrag (Meldungen werden auch für geschlossene Aufträge gespeichert)
-- Aufräumen beim Klick nur für den gesperrten Creator (statisch)
-- Rückweg
-
-Zusätzlich (Stand v5):
-- Negativbefund mit Zukunftszeit, automatisch und manuell
-- Altes Ergebnis bleibt offen und wird erneut geliefert
-- Nachgelieferter Sitzungsbeginn
-- Status unknown/error
-- Neuerer Raum im anderen Markt
-- p_session außerhalb des Zeitbereichs
-- Duplikate
-- Benannte Belegfrist, Rechte, Schema-Neuladen
-
-**Paralleltest mit echten Sitzungen** (`0088_paralleltest.mjs`): Er lief gegen eine lokale Wegwerf-Postgres (embedded-postgres 17.12.0-beta.19, nur 127.0.0.1:55432, Wegwerf-Ordner außerhalb des Repos, danach gestoppt und gelöscht). Ergebnis 10/10:
-- Doppelklick in zwei Sitzungen
-- Klick gegen Abschluss
-- Abbruch gegen Abschluss in beiden Reihenfolgen
-- Zwei Nutzer auf denselben Creator
-- Kein Deadlock bei gleichzeitigen Klicks auf zwei Creator
+**Paralleltest** `0088_paralleltest.mjs`: 13 von 13 bestanden.
+- Echte Sitzungen gegen eine lokale Wegwerf-Postgres (embedded-postgres 17.12.0-beta.19, nur 127.0.0.1:55432, Ordner `C:\Projects\_pgtest`).
+- Codex hat das Skript vor dem Einsatz freigegeben. Es löscht nichts. Der Datenordner wurde nach dem Lauf von Hand gelöscht, nachdem `tasklist` keinen Postgres-Prozess mehr zeigte.
+- Geprüft sind:
+  - Doppelklick
+  - Klick gegen Abschluss
+  - Abbruch gegen Abschluss
+  - zwei Nutzer
+  - kein Deadlock bei zwei Creatorn
+  - Klick gegen Raster mit gehaltener Marktsperre: Der 180. Platz wird belegt, nie mehr.
+  - Budget voll
+  - Klick gegen `live_request_check` auf denselben Raum: anhängen, keine zweite Anforderung
+  - Lücke 7b: `live_request_check` wartet nicht auf die Marktsperre
+  - `live_decide` gegen finish: genau eine Reservierung
+  - 20 wartende Aufträge mal 3 Abrufe: Raster p95 62 ms, je Auftrag ein Versuch in 30 Sekunden, Protokoll unverändert
 
 Offen ist der Test auf der echten Supabase-Datenbank. Er ist erst nach Freigabe in einem Branch-Projekt erlaubt.

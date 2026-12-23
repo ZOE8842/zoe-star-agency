@@ -218,12 +218,20 @@ export async function zoeDecide(raw: unknown): Promise<DecideOutcome> {
         ? "Bestätigen per Auftrag ist noch nicht eingerichtet (Migration 0088 offen). Nichts angefordert."
         : "Bestätigen fehlgeschlagen. Nichts reserviert. Bitte Status prüfen." };
     }
-    const c = (click ?? {}) as { ok?: unknown; reason?: unknown; order?: unknown; expires_at?: unknown };
+    const c = (click ?? {}) as { ok?: unknown; reason?: unknown; order?: unknown; expires_at?: unknown; waiting?: unknown; retry_in_s?: unknown };
     const order = asOrderId(c.order);
     if (c.ok === true && order !== null) {
       // expires_at fehlt oder ist unlesbar: Auftrag trotzdem verfolgen (NaN = Frist unbekannt)
+      // 0088 v6: Pruefbudget gerade ausgeschoepft -> Auftrag wartet, die Anforderung wird nachgeholt (nie ueber das Budget)
       return { ok: false, retry: "auftrag", order, expiresAt: typeof c.expires_at === "string" ? Date.parse(c.expires_at) : Number.NaN,
-        message: "Ausgewählt. Prüfung läuft. Noch nicht reserviert." };
+        message: c.waiting === "kein_pruefbudget"
+          ? "Ausgewählt. Prüfbudget gerade ausgeschöpft, Prüfung wird nachgeholt. Noch nicht reserviert."
+          : "Ausgewählt. Prüfung läuft. Noch nicht reserviert." };
+    }
+    // 0088 v6: gerade geprueft -> Wartezeit bis zur naechsten Anforderung nennen
+    if (c.reason === "gerade_geprueft") {
+      const s = typeof c.retry_in_s === "number" && Number.isFinite(c.retry_in_s) ? Math.max(1, Math.ceil(c.retry_in_s / 60)) : null;
+      return { ok: false, message: "Gerade geprüft, Ergebnis reicht nicht für eine Reservierung. Nichts angefordert." + (s ? " In etwa " + s + " Min. erneut versuchen." : "") };
     }
     return { ok: false, message: TAKE_CLICK_MESSAGES[String(c.reason)] ?? "Nichts angefordert. Bitte Status prüfen." };
   }
@@ -297,6 +305,10 @@ const TAKE_CLICK_MESSAGES: Record<string, string> = {
   not_candidate: "Kein Scouting-Kandidat mehr. Nichts angefordert.",
   anderer_raum: "Creator ist inzwischen in einem anderen LIVE. Nichts angefordert, bitte neu laden.",
   bad_request: "Ungültige Anfrage. Nichts angefordert.",
+  // 0088 v6
+  anforderung_zukunft: "Prüfanforderung mit ungültiger Zeit. Nichts angefordert, bitte später erneut versuchen.",
+  pruefung_gesperrt: "Für dieses LIVE wurde schon einmal ohne Antwort nachgefragt. Keine weitere Prüfung möglich, nichts angefordert.",
+  anforderung_geaendert: "Prüfanforderung hat sich gerade geändert. Nichts angefordert, bitte erneut versuchen.",
 };
 
 // ENTWURF 0088 · Meldungen zu live_take_finish (Auftrag geschlossen)
@@ -313,11 +325,24 @@ const TAKE_END_MESSAGES: Record<string, string> = {
   nutzer: "Abgebrochen. Nicht reserviert.",
   neuer_klick: "Durch neue Auswahl ersetzt.",
   ausgeblendet: "Für dich ausgeblendet. Nicht reserviert.",
+  // 0088 v6
+  kein_pruefbudget: "Prüfbudget war die ganze Zeit ausgeschöpft. Nicht reserviert, bitte später erneut bestätigen.",
+  nicht_einladbar: "Prüfung negativ oder nicht eindeutig. Nicht reserviert.",
+  sichtung_fehlt: "Prüfung positiv, aber keine frische LIVE-Sichtung danach. Nicht reserviert, bitte erneut bestätigen.",
+  beleg_ungueltig: "Prüfergebnis passt nicht zu diesem LIVE. Nicht reserviert.",
+  anforderung_erneuert: "Prüfung wurde neu angefordert und kam nicht rechtzeitig. Nicht reserviert, bitte erneut bestätigen.",
+  pruefung_gesperrt: "Keine weitere Prüfung möglich. Nicht reserviert.",
+  anforderung_geaendert: "Prüfanforderung hat sich geändert. Nicht reserviert, bitte erneut bestätigen.",
+  bad_request: "Ungültige Anfrage. Nicht reserviert.",
 };
+
+// 0088 v6: Gruende, mit denen der Server den Auftrag offen laesst (weiter warten)
+const TAKE_WAIT_REASONS = new Set(["wartet", "live_nicht_frisch", "beleg_alt", "status_unklar", "kein_pruefbudget", "angefordert",
+  "anforderung_unklar", "anforderung_erneuert", "wartet_sichtung_fehlt", "wartet_anderer_raum", "wartet_beleg_ungueltig"]);
 
 export type TakeStatus =
   | { ok: true; done: true; revision: number }
-  | { ok: true; done: false; waiting: true; reason: "wartet" | "live_nicht_frisch" | "beleg_alt" | "status_unklar" }
+  | { ok: true; done: false; waiting: true; reason: string }
   // closed: der Server hat den Auftrag selbst geschlossen (kein Abbruch noetig); sonst Status unklar
   | { ok: false; message: string; closed?: true };
 
@@ -339,7 +364,7 @@ export async function zoeTakeStatus(raw: unknown): Promise<TakeStatus> {
     return { ok: true, done: true, revision: version };
   }
   // Pruefer-P2: auch beleg_alt (neue Pruefung kommt) und status_unklar laesst der Server offen -> weiter warten
-  if (r.state === "offen" && (r.reason === "wartet" || r.reason === "live_nicht_frisch" || r.reason === "beleg_alt" || r.reason === "status_unklar")) {
+  if (r.state === "offen" && typeof r.reason === "string" && TAKE_WAIT_REASONS.has(r.reason)) {
     return { ok: true, done: false, waiting: true, reason: r.reason };
   }
   if (r.reason === "not_owner") return { ok: false, message: "Auftrag gehört nicht zu dir. Nichts reserviert.", closed: true };
