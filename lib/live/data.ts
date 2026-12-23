@@ -24,7 +24,7 @@ import {
   type RoomRecord,
   type SelectInput,
 } from "./selection";
-import { sourceLabel, sourceState, teamFreshness, TEAM_LIVE_STALE_MS, TEAM_STALE_MS, tiktokLiveUrl, type HealthRow, type SourceState } from "./view";
+import { captureState, sourceLabel, sourceState, teamFreshness, TEAM_LIVE_STALE_MS, TEAM_STALE_MS, tiktokLiveUrl, type HealthRow, type SourceState } from "./view";
 import { scoutEmptyText, todayOnly } from "@/lib/zoe-ui/model";
 
 // ── Rohzeilen ──────────────────────────────────────────────────────────────
@@ -763,7 +763,8 @@ export function buildBoard(data: LiveData, now: number): BoardView {
     markets[m] = {
       ...feedStatus(data, m, now, shown),
       scoutEmpty,
-      roomWs: sourceState(data.health, "room_ws", m, now),
+      // ENTWURF Euler: eigene Euler-Zustandsmeldung hat Vorrang, sonst room_ws wie bisher
+      roomWs: captureState(data.health, m, now),
       team: teamState,
       teamScrapedAt: data.teamBackstage.find((t) => t.market === m)?.scrapedAt ?? null,
       teamLiveCount: data.teamBackstage.find((t) => t.market === m)?.liveCount ?? null,

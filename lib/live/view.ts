@@ -209,6 +209,18 @@ function hasOpenRealError(own: HealthRow[]): boolean {
   );
 }
 
+/**
+ * ENTWURF Euler (Codex EULER-WERT-0901 Punkt 4): Zustand der Supporter-Erfassung je Markt.
+ * Meldet der Euler-Adapter eigene Zeilen (service "room_euler"), bestimmt DIESE die Anzeige: so ueberlagert
+ * eine alte Sperre des alten Lesers (room_ws, auch ALL) keinen neuen Euler-Stand. Eigene Euler-Sperren,
+ * Fehler und veraltete Meldungen bleiben sichtbar (sourceState: blocked vor allem anderen, dann Alter).
+ * Ohne Euler-Zeile gilt unveraendert room_ws (heutiges Verhalten).
+ */
+export function captureState(rows: HealthRow[], market: string, now: number): SourceState {
+  const euler = sourceState(rows, "room_euler", market, now);
+  return euler === "not_connected" ? sourceState(rows, "room_ws", market, now) : euler;
+}
+
 function healthBase(own: HealthRow[], now: number, staleMs: number): SourceState {
   const success = Math.max(...own.map((r) => r.lastSuccessAt ?? -Infinity));
   const error = Math.max(...own.map(activeErrorAt));

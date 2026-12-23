@@ -78,3 +78,37 @@ Gleichheitstests: `tools/test_zoe_euler_angleich.py` lädt `supporter_gifts.py` 
 - EULER-RAUMGRENZE-0657: jede Webcast-Nachricht (auch Chat) mit fremder `common.roomId` stoppt; Beleg nur aus ausgewerteten Typen.
 - Rückweg: Euler-Weg abschalten = Aufrufer startet `euler_einmal` nicht mehr bzw. `GESPERRT.txt` im Euler-Ordner anlegen; der alte Leser bleibt durch seine eigene Sperre unverändert gesperrt. Kein Datenbankeingriff nötig (Ereignisse wie bisher über die Import-API).
 - Verwaiste Sperrdateien (`instanz.lock`, `versuche.json.lock`) nach hartem Abbruch blockieren dauerhaft (sicherer Zustand); ein Mensch löscht sie nach Prüfung. Kontrollordner nur auf lokaler Platte, nicht auf Drive, und nie der Ordner des alten Lesers. `kontingent` ist Pflicht und muss genau `True` liefern (ein direkt übergebenes `limits` liefert ein dict und ergibt daher nie einen Versuch).
+
+## EULER-WERT-0901 (23.12.2026, Agent 00)
+
+**Diamantwert:** `diamonds` bleibt `None`, als Vertrag getestet (`tools/test_zoe_euler_0901.py`). Den Patch von Codex (`count × diamondCount`) habe ich nicht übernommen.
+- Eulers eigene Doku bzw. sein Schema belegen nicht, ob `gift.diamondCount` Einzelpreis oder Summe ist und wie Combo-Serien zählen. Es gibt nur Drittquellen (tik.tools Events-Referenz, TikTokLive-Doku: „diamondCount × repeatCount“) und keinen echten v3-Mitschnitt.
+- Das laufende `supporter_gifts.py` setzt per Auftrag 23.12. ebenfalls `diamonds=None` („kein Hochrechnen“).
+- Folge: Der Wert bleibt unbestätigt und wird nicht angezeigt, ohne Schätzung und ohne Gutschrift.
+- Belegt werden kann er erst an einem echten Euler-Ereignis mit bekanntem Geschenk. Das ist nur im freigegebenen Betrieb möglich, nicht im Test.
+
+**Eigene Zustandsmeldung (Entwurf):**
+- `health_row(market, zustand, now_ms, grund=…)` erzeugt eine `health[]`-Zeile mit `service="room_euler"`. Abbildung:
+  - `verbunden` → `ok`
+  - `euler_abgelehnt` → `blocked`
+  - `euler_ungeprueft` → `degraded`
+  - `lokale_startsperre` → keine Meldung
+- Die App (`lib/live/view.ts captureState`, eingebaut in `lib/live/data.ts`) nimmt für die Supporter-Erfassung die Euler-Zeile, sobald es eine gibt. Ohne Euler-Zeile gilt unverändert `room_ws`.
+- Damit überlagert die alte Sperre des alten Lesers (`room_ws`/ALL, 04:56) keinen neuen Euler-Stand. Echte Euler-Sperren, Fehler und veraltete Meldungen bleiben sichtbar (`tests/euler-anzeige.test.mjs`).
+
+**Anschluss an den Sender, Stand: nicht betriebsbereit.** Konkrete Blocker:
+1. **Kein Sammelweg:** `probe()`/`euler_einmal()` zählen die umgewandelten Zeilen nur (`observed`, `ereignisse`) und verwerfen sie.
+   - Kein Ereignis und keine Kennzahl erreicht heute die Importwarteschlange.
+   - Nötig ist ein Sammellauf, der `Room.convert(...)` je Bündel sammelt und über `batches()` an die bestehende, autorisierte Sync-Warteschlange von 02 übergibt (`live_raster_sync.py` → `POST /api/sync/live-rooms`), samt `health_row(...)`.
+   - Der Vertrag bis zur Datenbank ist mit Testdaten belegt (`tests/euler-import-nachweis.test.mjs`, deployte `live_ingest`).
+2. **Kein Aufrufer:** Im Raster von 02 gibt es noch keinen Aufruf von `euler_einmal` oder einem Sammellauf.
+   - Er braucht Raumzuteilung (ein Leser je Raum, eine `seen`-Menge je Lauf über `EulerLauf`), Watchlist-Abruf, `kontingent()` und Euler-Kontrollordner sowie Versuchsbuch (`anlegen()`).
+   - Mindestens beim ersten Mal muss ein Mensch freigeben.
+3. **Schlüssel und Kontingent:** Der Euler-API-Schlüssel liegt nicht im Repo und wird nicht von 00 gesetzt.
+   - Kontingent und Tarif von Euler sind nicht belegt. Ohne `kontingent() is True` gibt es keinen Versuch.
+4. **Reale Belege fehlen:** Raumbeleg, Abbildung von Serie, Combo und Preis sowie markierte Besuche und Geschenke bis in die Historie über zwei Läufe sind nur mit echtem Betrieb belegbar.
+   - Im Test sind keine Raumverbindung und kein Start erlaubt.
+
+Rückweg unverändert:
+- Den Euler-Weg nicht starten bzw. eine `GESPERRT.txt` im Euler-Ordner anlegen.
+- Die App-Anzeige fällt ohne `room_euler`-Zeilen automatisch auf `room_ws` zurück.
