@@ -58,6 +58,7 @@ import {
 import { buildDashboard, type DashBoard } from "./dashboard";
 import { applyDayValue, dayIndicators, latestDayValue, type DayValueRow } from "./day-value";
 import { indicatorState, loadHeute } from "./heute-load";
+import { zeitmesser, type Zeitmesser } from "./zeitmessung";
 
 const TZ = "Europe/Berlin";
 const OWN_HISTORY_DAYS = 7;
@@ -809,11 +810,27 @@ function masterListOf(data: LiveData, market: ZoeMarket): { total: number | null
   return { total: note?.roomsSeen ?? null, at: row?.lastSuccessAt ?? null };
 }
 
+// Zeitmessung (Oberchat 23.12.): je Anfrage EINE Logzeile mit festen Abschnittsnamen und Dauern, ohne Inhalte
 export async function zoeQueryData(
   sb: SupabaseClient,
   req: ZoeRequest,
   now: number,
   viewer: string,
+): Promise<QueryOutcome> {
+  const zeit = zeitmesser();
+  try {
+    return await zoeQueryDataInner(sb, req, now, viewer, zeit);
+  } finally {
+    console.info(zeit.zeile(req.view, req.market));
+  }
+}
+
+async function zoeQueryDataInner(
+  sb: SupabaseClient,
+  req: ZoeRequest,
+  now: number,
+  viewer: string,
+  zeit: Zeitmesser,
 ): Promise<QueryOutcome> {
   const recruiting = RECRUITING.has(req.view);
   const [data, snaps, hides, roster] = await Promise.all([
@@ -823,6 +840,7 @@ export async function zoeQueryData(
     // Hotfix start-1: "Alle Creator" braucht den Bestand, nicht nur LIVE-Sichtungen
     req.view === "own" ? loadRoster(sb, req.market, now) : Promise.resolve(null),
   ]);
+  zeit.mark("basis");
 
   if (recruiting) {
     if (data.problem === "migration_missing") {
@@ -837,8 +855,10 @@ export async function zoeQueryData(
   // Update 6: laeuft gerade ein Aktualisierungsauftrag, heisst ein abgelaufener Stand
   // "wird aktualisiert … (Stand HH:MM)" statt "veraltet". LIVE bleibt unklar (keine Null).
   const refreshing = req.view === "today" || req.view === "own" ? await refreshPending(sb, req.market, now) : false;
+  zeit.mark("auffrischen");
   // Update 6 (0079): exakter Tageswert aus dem Jetzt-LIVE-Leser, wenn juenger als der Overview
   const dv = req.view === "today" ? await withDayValue(sb, base0, snaps, req.market, now) : null;
+  zeit.mark("tageswert");
   const base = dv ? dv.info : base0;
   const selectedTeam = (req.view === "today" || req.view === "own") && data.connected && !data.problem
     ? teamNow(base, snaps, data.teamBackstage, req.market, now) : base;
@@ -969,6 +989,7 @@ export async function zoeQueryData(
     const bis = p.own ? undefined : takeUntilFor(p);
     if (bis !== undefined) p.takeUntil = bis;
   }
+  zeit.mark("aufbau");
   if (recruiting) {
     const [profiles, history] = await Promise.allSettled([
       loadScoutProfiles(sb, req.market, page.items.map(p => ({ id: p.id, market: p.market, isTeam: p.own }))),
@@ -982,6 +1003,7 @@ export async function zoeQueryData(
 
   // ZOE 1.5 (03/09): Profilindex eigener Creator, ein Index je Anfrage, nur die
   // ausgelieferte Seite. Mehrdeutige Handles werden nie zusammengefuehrt.
+  zeit.mark("zusatz");
   const ownHandles = page.items.filter(p => p.own).map(p => p.handle.toLowerCase());
   const [roomsResult, supportResult, portraits] = await Promise.allSettled([
     pageRooms(sb, req.market, page.items, now),
@@ -989,6 +1011,7 @@ export async function zoeQueryData(
     ownHandles.length ? sb.from("profiles").select("tiktok_username,avatar_url")
       .eq("role", "creator").eq("status", "active").in("tiktok_username", ownHandles) : null,
   ]);
+  zeit.mark("seite");
   const history = supportResult.status === "fulfilled" ? supportResult.value : null;
   if (supportResult.status === "rejected") extrasMissing.push(String((supportResult.reason as Error)?.message) === "support_history_too_large"
     ? "Supporter-Historie (über 3.000 Ereignisse, nur aktuelles 6-Std.-Fenster)" : "Supporter-Historie");
@@ -998,6 +1021,7 @@ export async function zoeQueryData(
   const historyRooms = roomsResult.status === "fulfilled" ? roomsResult.value : data.rooms;
   const getCreatorDetail = prepareCreatorDetails({ ...data, rooms: historyRooms }, now);
   const official = await monthlyFor(sb, page.items, now);
+  zeit.mark("monat");
   for (const p of page.items) {
     if (p.own && portraits.status === "fulfilled" && !portraits.value?.error) {
       const url = portraits.value?.data?.find(r => r.tiktok_username === p.handle.toLowerCase())?.avatar_url;
