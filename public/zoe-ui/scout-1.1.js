@@ -173,7 +173,7 @@ function mount(el,api,opts={}){
  const c=result?.counts||{};
  const nav=(v,k,t,n)=>btn('go-'+v,ic(k,20)+t+(n?'<b class="num">'+fmt(n)+'</b>':''),'navitem '+on(view,v));
  $('aside').innerHTML=brand()+`<div class="navset">${nav('today','LayoutDashboard','Dashboard')}${nav('own','UsersRound','Meine Creator')}${market==='DE'?nav('push','CalendarClock','Push-Planung'):''}</div><small>RECRUITING</small><div class="navset">${nav('live','Radar','LIVE-Scouting',c.live)}${nav('mine','Bookmark','Meine Auswahl',c.mine)}${nav('master','ListChecks','Masterliste')}${nav('off','UserRoundMinus','Deaktiviert',c.off)}${btn('more',ic('Menu',20)+'Menü','navitem')/* ZOE-1.1 U2: Darstellung auch am Desktop */}</div>${links.length?'<small>WEITERE</small><div class="navset">'+links.map(l=>`<a class="navitem" href="${esc(l.href)}">${ic(l.icon||'ChevronLeft',20)}${esc(l.label)}</a>`).join('')+'</div>':''}<div class="account"><b>N</b><div><strong>Nesip</strong><small>Administrator</small></div></div>`;
- $('header').innerHTML=`${icon('more','Menu','Menü öffnen','menu-open',22)}${brand()}<div class="crumb">${['today','own','push'].includes(view)?'Agentur':'Recruiting'} ${ic('ChevronRight',15)} <strong>${modes[view]}</strong></div><div class="right">${DEMO?btn('help','Demo','demo'):''}${marketSwitch(market)/* ZOE-1.5: Flaggen statt DE/FR-Text */}${appearanceButton()}${icon('alerts','Bell','Supporter-Hinweise','bell '+(c.watch?'dot':''),21)}</div>`;
+ $('header').innerHTML=`${icon('more','Menu','Menü öffnen','menu-open',22)}${brand()}<div class="crumb">${['today','own','push'].includes(view)?'Agentur':'Recruiting'} ${ic('ChevronRight',15)} <strong>${modes[view]}</strong></div><div class="right">${DEMO?btn('help','Demo','demo'):''}${marketSwitch(market)/* ZOE-1.5: Flaggen statt DE/FR-Text */}${appearanceButton()}${icon('reload','RefreshCw','Jetzt aktualisieren','reload'+(busy?' busy':''),21)/* 2212: Aktualisieren neben Hell/Dunkel */}${icon('alerts','Bell','Supporter-Hinweise','bell '+(c.watch?'dot':''),21)}</div>`;
  brandCtl.update(market);
  const bell=$('header .bell');
  if(bell)bell.disabled=!result;
@@ -280,9 +280,13 @@ function mount(el,api,opts={}){
  show(bar('@'+esc(p.handle))+'<p>Pro Tag eine Startzeit für die kommende Push-Woche.</p><form data-id="'+esc(p.id)+'">'+weekdays.map(d=>`<label class="slot">${d}<input aria-label="${d}" type="time" value="${esc(slotMap[p.id]?.find(s=>s.startsWith(d))?.slice(3)||'')}"></label>`).join('')+'<button class="primary" type="submit">Entwurf speichern</button></form>');
  }
  function textSheet(title,str){show(bar(title)+'<textarea readonly>'+esc(str)+'</textarea>'+btn('copy',ic('Copy',17)+'Text kopieren','primary'))}
+ /* 2212: true, solange ein Abruf laeuft (Knopf zeigt das, kein zweiter manueller Abruf) */
+ let busy=false;
+ const markBusy=on=>{const el=$('header .reload');if(el&&el.classList&&el.classList.toggle)el.classList.toggle('busy',on)};
  async function refresh(quiet=false){
  if(disposed)return;
  const now=++token;
+ busy=true;markBusy(true);
  const focused=quiet&&root.activeElement?.id==='find';
  const oldField=focused?$('#find'):null;
  try{
@@ -296,7 +300,7 @@ function mount(el,api,opts={}){
  removeTiles();
  const detail=dialog.open&&(dialog.className==='room-test-dialog'||dialog.querySelector('.bigperson'))?dialog.querySelector('[data-id]')?.dataset.id:null;
  const prior=detail&&result?.items.find(i=>i.id===detail);
- result=res;header();
+ busy=false;result=res;header();
  if(prior){
  const next=res.items.find(i=>i.id===detail);
  if(!next||next.session!==prior.session||next.live!==prior.live||next.version!==prior.version||next.eligible!==prior.eligible||['status','hidden','market','handle','own','backstageRoomId'].some(k=>next[k]!==prior[k])){
@@ -310,7 +314,7 @@ function mount(el,api,opts={}){
  body.innerHTML=page();
  if(oldField){const f=$('#find');f.focus({preventScroll:true});if(pos!=null)f.setSelectionRange(pos,pos)}
  $('#results').innerHTML=listing();bindTiles()}
- }catch(e){if(token!==now)return;resetView();$('#body').innerHTML='<p>Daten konnten nicht geladen werden.</p>'+btn('retry','Erneut versuchen','primary')}
+ }catch(e){if(token!==now)return;busy=false;markBusy(false);resetView();$('#body').innerHTML='<p>Daten konnten nicht geladen werden.</p>'+btn('retry','Erneut versuchen','primary')}
  }
  function resetView(){
  removeTiles();close();result=null;undo=undefined;clearTimeout(notice);$('.toast').hidden=true;
@@ -338,6 +342,7 @@ function mount(el,api,opts={}){
  function click(e){
  const b=e.target.closest('[data-a]');if(!b||pending)return;
  const a=b.dataset.a,id=b.closest('[data-id]')?.dataset.id,p=result?.items.find(i=>i.id===id);
+ if(a==='reload'){if(!busy)refresh(true);return}/* 2212: sofort aktualisieren */
  if(a.startsWith('go-'))return go(a.slice(3));
  if(a.startsWith('market-')){const next=a.slice(-2);if(next!=='DE'&&next!=='FR')return;market=next;try{window.sessionStorage.setItem('zoe:market',market)}catch{};try{opts.onMarket?.(market)}catch{};return go(view)}/* ZOE-1.1 U6 */
  if(a==='room-test'&&p&&testURL(p)){
