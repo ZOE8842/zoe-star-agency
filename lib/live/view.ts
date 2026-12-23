@@ -209,6 +209,54 @@ function hasOpenRealError(own: HealthRow[]): boolean {
   );
 }
 
+/**
+ * ENTWURF Euler (Codex EULER-WERT-0901 Punkt 4): Zustand der Supporter-Erfassung je Markt.
+ * Meldet der Euler-Adapter eigene Zeilen (service "room_euler"), bestimmt DIESE die Anzeige: so ueberlagert
+ * eine alte Sperre des alten Lesers (room_ws, auch ALL) keinen neuen Euler-Stand. Eigene Euler-Sperren,
+ * Fehler und veraltete Meldungen bleiben sichtbar (sourceState: blocked vor allem anderen, dann Alter).
+ * Ohne Euler-Zeile gilt unveraendert room_ws (heutiges Verhalten).
+ */
+export const EULER_ABANDON_MS = 60 * 60_000; // Euler meldet so lange nichts mehr -> gilt als abgeschaltet (Rueckweg)
+export const WS_BLOCK_FRESH_MS = 30 * 60_000; // frische Sperre des alten Lesers bleibt immer sichtbar
+
+export function captureState(rows: HealthRow[], market: string, now: number): SourceState {
+  const ws = sourceState(rows, "room_ws", market, now);
+  // Pruefer-B P3: eine ALL-Zeile darf nur sperren, nie "ok" fuer alle Maerkte behaupten
+  // Pruefer-B P3 / Codex-P2 (759afdf): eine ALL-Zeile zaehlt NUR als Sperre, nie als ok oder degraded-Erfolg
+  const own = rows.filter((r) => r.service === "room_euler" && (r.market === market || (r.market === "ALL" && r.state === "blocked")));
+  const lastReport = Math.max(...own.map((r) => r.reportedAt ?? r.lastSuccessAt ?? r.lastErrorAt ?? -Infinity));
+  // Pruefer-2 P2 (Rueckweg): Euler-Zeilen werden nie geloescht; meldet Euler 60 Min. nichts, gilt wieder room_ws
+  // Codex-P2 (d65b94d): eine Euler-Sperre (auch ALL) verschwindet NICHT durch Alter; nur ohne Sperre gilt der
+  // 60-Minuten-Rueckweg. Aufheben: Mensch setzt den Halt zurueck, Euler meldet dann lokale_startsperre/lokal.
+  if (!own.length || !Number.isFinite(lastReport)) return ws;
+  if (now - lastReport > EULER_ABANDON_MS && !own.some((r) => r.state === "blocked")) return ws;
+  // Pruefer-B P2 (Rueckweg): meldet Euler zuletzt die eigene lokale Sperre, ist Euler bewusst aus -> room_ws
+  // Pruefer-B P2/P3: nur eine echte lokale Sperre (degraded + fester Grund) ist der Rueckweg, und nur wenn keine
+  // Euler-Zeile (auch ALL) blocked ist. Gleichstand der Zeiten -> keine Rueckweg-Annahme (fail-closed).
+  const t = (r: HealthRow) => r.reportedAt ?? r.lastSuccessAt ?? r.lastErrorAt ?? -Infinity;
+  const newestAt = Math.max(...own.map(t));
+  const newest = own.filter((r) => t(r) === newestAt);
+  if (!own.some((r) => r.state === "blocked")
+      && newest.every((r) => r.state === "degraded" && r.lastErrorKind === "lokale_startsperre")) return ws;
+  const euler = sourceState(rows.filter((r) => r.service !== "room_euler" || own.includes(r)), "room_euler", market, now);
+  if (ws === "blocked") {
+    // Pruefer-2 P2: eine FRISCHE Sperre des alten Lesers bleibt sichtbar. Massgeblich ist der Zeitpunkt der Sperre
+    // (last_error_at), nicht reported_at: der Raster meldet die alte Sperre von 04:56 bei jedem Lauf erneut.
+    const blockAt = Math.max(...rows
+      .filter((r) => r.service === "room_ws" && r.state === "blocked" && (r.market === market || r.market === "ALL"))
+      .map((r) => r.lastErrorAt ?? r.reportedAt ?? -Infinity));
+    // Codex-P2 (7b31b43): letzter Euler-Erfolg zaehlt unabhaengig vom aktuellen Zustand
+    const eulerOk = Math.max(...own.map((r) => r.lastSuccessAt ?? -Infinity));
+    if (!Number.isFinite(blockAt) || now - blockAt <= WS_BLOCK_FRESH_MS || blockAt >= eulerOk) return "blocked";
+  }
+  // EULER-ABDECKUNG-1000: live_ingest behaelt bei gleicher Zeit den alten Erfolg (last_success_at = last_error_at),
+  // dann sieht healthBase "ok". Teilabdeckung/kein Import ist trotzdem kein Erfolg: jede eigene Zeile, die nicht
+  // "ok" meldet (Markt; ALL zaehlt hier nur als Sperre und ist oben schon blocked), verhindert Markt-ok.
+  // Pruefer-B P3 (b8de801): auch eine aeltere Nicht-ok-Zeile ist "nicht erreichbar", nicht nur "veraltet"
+  if ((euler === "ok" || euler === "stale") && own.some((r) => r.state !== "ok")) return "unreachable";
+  return euler;
+}
+
 function healthBase(own: HealthRow[], now: number, staleMs: number): SourceState {
   const success = Math.max(...own.map((r) => r.lastSuccessAt ?? -Infinity));
   const error = Math.max(...own.map(activeErrorAt));
