@@ -1,6 +1,7 @@
 """Vergleich mit der Referenz supporter_gifts.py (PAKETPRUEFUNG-1519): drei Faelle fuer Ereignis-IDs, Art und
 Supporter-Bezug - Geschenk mit groupId, Geschenk ohne groupId (message_id), Besuch. Die Referenz wird nur gelesen
 (ohne Bytecode, -B), nichts wird in Drive geschrieben; kein Netz."""
+import hashlib
 import importlib.util
 import sys
 import unittest
@@ -13,10 +14,17 @@ sys.path[:0] = [str(HIER), str(HIER / "vendor")]
 sys.dont_write_bytecode = True
 import test_zoe_euler as T  # noqa: E402
 
-REFERENZ = Path(r"G:\Meine Ablage\TikTok Agency\03_Skripte\supporter_gifts.py")
+# P3-C (Uebernahme v37, 00): feste Referenzkopie im Repo statt exec_module aus dem Drive. Vor dem Ausfuehren
+# wird die Pruefsumme (Zeilenenden LF) geprueft; weicht sie ab, scheitert der Test, statt Fremdes auszufuehren.
+# Herkunft: Drive TikTok Agency/03_Skripte/supporter_gifts.py, Stand 23.12.2026 (nur gelesen, ohne Geheimnisse).
+REFERENZ = HIER / "referenz" / "supporter_gifts.py"
+REFERENZ_SHA256 = "3046f0f957171af02fb3e1738910a6272755de156456916752da787c21a64a31"
 
 
 def referenz():
+    roh = REFERENZ.read_bytes().replace(b"\r\n", b"\n")
+    if hashlib.sha256(roh).hexdigest() != REFERENZ_SHA256:
+        raise AssertionError("Referenzkopie supporter_gifts.py veraendert (Pruefsumme)")
     spec = importlib.util.spec_from_file_location("supporter_gifts_referenz", REFERENZ)
     mod = importlib.util.module_from_spec(spec)
     sys.modules[spec.name] = mod                     # Dataclasses brauchen das Modul in sys.modules
@@ -24,7 +32,6 @@ def referenz():
     return mod
 
 
-@unittest.skipUnless(REFERENZ.exists(), "Referenz supporter_gifts.py nicht vorhanden")
 class Vergleich(unittest.TestCase):
     def setUp(self):
         self.sg = referenz()

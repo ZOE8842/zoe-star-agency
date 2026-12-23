@@ -282,3 +282,50 @@ Halt von Hand: EULER_AUFRUFER_HALT mit eigenem Text (oder GESPERRT.txt) anlegen,
 Nie ueber Zeitablauf: Halt, Vorbehalt, Sendesperre und Versandmarker hebt kein Code selbst auf. Nur
 watch_reparatur.txt raeumt der naechste Start selbst ab, nachdem er die Abwertung nachgeholt hat.
 ```
+
+
+## Übernahme Aufrufer v37 (23.12.2026, Agent 00, nur Entwurf, kein Start)
+
+- **Text von 02, wörtlich:** v37: Host-Kennungen nur über host_beleg der Zuteilung (Schema siehe euler_aufrufer.host_aus_beleg). Im Betrieb füllt noch keine Quelle den Beleg: room_info liegt nur im Speicher des alten Lesers, Feed und Master haben keine numerische Host-ID, die Felder von roomInfo im Euler-WebSocket sind nicht belegt. Bis eine belegte Quelle freigegeben und angebunden ist, bleibt jedes Geschenk unknown. HOST-1619 ist offen.
+- **Herkunft:** 02, Endstand v37 (`C:\Projects\_zoe_euler_spool`, eingefroren). Laut 02: Codex PASS ohne P1/P2/P3, unabhängiger Prüfer ohne P1/P2. Übernommen sind `euler_aufrufer.py` und `test_euler_r37.py`. `euler_spool.py` und der Adapter sind bei 02 unverändert.
+- **Feldschema `host_beleg`:** genau die Schlüssel `host_id`, `host_sec_uid`, `market`, `room_id`, `creator_id`, `started_at`, alle als Zeichenkette.
+  - Die vier Raumfelder müssen wörtlich mit der Zeile übereinstimmen.
+  - `host_sec_uid` muss gleich `creator_id` sein.
+  - `host_id` muss auf `[1-9][0-9]{0,19}` passen.
+  - Sonst gibt es keine Kennungen, das Geschenk wird `unknown`. Ein Gast wird nur bei belegtem Host verworfen.
+- **Weitere Änderungen bei 02:** Die Versandfreigabe wird je Lauf festgehalten: Einmal nicht `True`, dann bleibt der ganze Lauf ohne Versand. Ein später fremder HALT steht auch ohne Freigabe im Ergebnis.
+- **Ergänzungen durch 00 bei der Übernahme** (Hinweise von 02 und Oberchat):
+  - **Adapter `zoe_euler.py`:** Mit belegtem Host wird eine Empfänger-ID nicht in Ziffernform (zum Beispiel „abc“, führende Null, Leerzeichen, mehr als 20 Ziffern) nicht mehr als Gast verworfen. Sie ergibt `unknown` und wird in `stats["recipient_form"]` gezählt.
+  - **Doppelte JSON-Schlüssel:** `zuteilung_lesen` lehnt sie ab, auch im `host_beleg` (`object_pairs_hook`). Die ganze Zuteilung gilt dann als `zuteilung_unlesbar`, fail-closed.
+  - **Übergroßer Beleg:** Die Zuteilung ist insgesamt auf `ZUTEILUNG_MAX_BYTES` (1 MB) begrenzt, darüber gilt `zuteilung_unlesbar`. Einen eigenen Grenzwert für den Beleg gibt es nicht. Ein Beleg mit übergroßen Werten kann aber nie gültig sein, weil die Raumfelder wörtlich mit der Zeile übereinstimmen müssen und `host_id` höchstens 20 Ziffern hat. Er ergibt keine Kennungen.
+  - **P3-C:** Der Vergleichstest `test_euler_sg_vergleich.py` nutzt eine feste Referenzkopie `tools/referenz/supporter_gifts.py` (Stand 23.12.2026, ohne Geheimnisse, Import ohne Netz). Vor dem Ausführen prüft er SHA-256 (LF). Die Datei aus dem Drive wird nicht mehr ausgeführt.
+  - **Testlücken geschlossen** (`test_euler_r37_00.py`): Freigabe wirft und liefert dann `True`; `True`, dann `False`, dann `True`; doppelte `room_id` mit Beleg nur in Zeile 2. Noch offen: eigener Halt ohne Freigabe.
+- **Prüfsummen** (SHA-256, erste 12 Zeichen, LF):
+  - Im Repo: `euler_aufrufer.py` 8ef558c74e4e, `euler_spool.py` 3c76b1f0c817, `zoe_euler.py` 75e3085ee4e3, `test_euler_r37.py` 72c80544c310, `referenz/supporter_gifts.py` 3046f0f95717.
+  - Bei 02 (v37): `euler_aufrufer.py` 8619da13c527, `test_euler_r37.py` 72c80544c310, `euler_spool.py` 3c76b1f0c817, Adapter f8b84ef9d019. Die Abweichungen bei Aufrufer und Adapter sind die Ergänzungen oben.
+- **Restpunkte:** P3-A (reine Like-Lieferung meldet True trotz Spool-Fehler) bleibt. Der Vergleich der eigenen Haltmeldung ohne Freigabe ist noch nicht getestet.
+- **Standard AUS:** `main()` verweigert weiter `--aktiv` (Rückgabe 3). Kein Start, am Raster nichts geändert, keine REST-Abfrage `room_info`.
+- **Halt aufheben** (Konstante `AUFHEBEN`, Stand v37, wörtlich):
+
+```
+Halt aufheben (nur ein Mensch, nach Pruefung der Ursache), in dieser Reihenfolge:
+  1. Handsperre setzen: GESPERRT.txt mit eigenem Text im Euler-Kontrollordner anlegen, vorgesehen
+     %LOCALAPPDATA%\zoe_euler\GESPERRT.txt; eine dort vorhandene automatische GESPERRT.txt (Kopf
+     "Euler <Zeit>: <Grund>") durch eigenen Text ersetzen. Die GESPERRT.txt des alten Lesers in
+     %LOCALAPPDATA%\zoe_live_raster\GESPERRT.txt bleibt unberuehrt: weder ersetzen noch loeschen noch verschieben
+     (der Code kann diesen Ordner nie als Ablage verwenden, euler_spool.VERBOTENE_TEILE).
+  2. Adapter-Halt loesen: versuche.json.halt entfernen UND pruefung_noetig im Versuchsbuch zuruecksetzen;
+     liegengebliebene instanz.lock und versuche.json.lock nur entfernen, wenn kein Prozess laeuft (EULER.md).
+  3. EULER_AUFRUFER_HALT und EULER_LAUF_VORBEHALT in BEIDEN Halt-Orten loeschen (Kontrollordner und Halt-Ordner).
+  4. sende_gesperrt.txt (nach 401/403/429) und versand_laeuft.txt (ungeklaertes Versandende) nach Pruefung loeschen.
+  5. watch_reparatur.txt: nur loeschen, wenn die genannten Buendel geprueft/abgewertet sind (sonst reparatur_noetig).
+  6. Den bisherigen Prozess beenden (der Prozess-Halt _PROZESS_HALT gilt bis zum Prozessende) und erst danach
+     neu starten.
+  7. Zuletzt die in Schritt 1 gesetzte Handsperre entfernen (vorgesehen %LOCALAPPDATA%\zoe_euler\GESPERRT.txt,
+     sonst die GESPERRT.txt im eingestellten Euler-Kontrollordner; nie die des alten Lesers). Der naechste Lauf in
+     einem NEUEN Prozess startet dann normal.
+Halt von Hand: EULER_AUFRUFER_HALT mit eigenem Text (oder GESPERRT.txt) anlegen, nie eine automatische Halt-Datei
+("Euler-Aufrufer: ...") kopieren.
+Nie ueber Zeitablauf: Halt, Vorbehalt, Sendesperre und Versandmarker hebt kein Code selbst auf. Nur
+watch_reparatur.txt raeumt der naechste Start selbst ab, nachdem er die Abwertung nachgeholt hat.
+```

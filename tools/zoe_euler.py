@@ -304,6 +304,11 @@ class Room:
             if not to_id or to_id == "0":
                 self.stats["unknown_recipient"] += 1
                 role = "unknown"
+            elif self.host_id and not digits(to_id, 20):
+                # Uebernahme v37 (00, Hinweis 02): kaputte Empfaenger-ID ("abc", fuehrende Null, Leerzeichen,
+                # zu lang) ist kein Beleg fuer einen Gast -> unknown statt verwerfen
+                self.stats["recipient_form"] += 1
+                role = "unknown"
             elif self.host_id and to_id != self.host_id:
                 self.stats["guest"] += 1
                 return

@@ -64,6 +64,15 @@ Ablauf eines kuenftigen Laufs (nur nach Freigabe Nesip/00, Codex-PASS, Rueckweg 
      alten Lesers; liegt zuteilung_pfad nicht genau im Kontrollordner -> "keine_zuteilung"/"zuteilung_ort" + Alarm,
      ohne zu lesen): hoechstens 6 min alt, Markt DE/FR, eindeutige room_id ueber alle Maerkte, eigene
      Creator zuerst, hoechstens max_raeume (Standard 1, bis das Kontingent belegt ist).
+     HOST-1619: host_id/host_sec_uid gehen NUR aus einem Raumbeleg host_beleg der Zeile an open_room (genau die
+     Schluessel host_id, host_sec_uid, market, room_id, creator_id, started_at; Markt, Raum, Creator und
+     Sitzungsbeginn woertlich wie die Zeile, host_sec_uid == creator_id, host_id nur ASCII-Ziffern ohne fuehrende
+     Null, hoechstens 20 Stellen). Fehlt der Beleg oder widerspricht er -> beide None (Geschenk "unknown", kein Gast
+     verworfen); ein Formfehler im Beleg verwirft weder den Raum noch die Zuteilung. Keine Herleitung aus Geschenk,
+     Handle oder flachen Feldern. Vorgesehen ist, dass der Raster den Beleg aus room_info derselben Sitzung
+     erzeugt. STAND v37: Im Betrieb fuellt NOCH KEINE Quelle den Beleg (der Raster liest room_info nur im
+     Speicher des alten Lesers, Feed und Profile haben keine numerische Host-ID). Bis eine belegte Quelle
+     angebunden ist, bleibt jedes Geschenk "unknown"; v37 ist nur der Durchreichweg, keine Behebung von HOST-1619.
   5. Je Raum genau ein Leser ueber zoe_euler.EulerLauf + euler_einmal(..., enqueue=Ablage).
      enqueue legt nur lokal ab (euler_spool.Spool), meta watch_complete = room.watch_complete_lauf.
      Euler-Halt oder Ablehnung -> keine weiteren Raeume in diesem Lauf. Kein Rueckfall auf den alten Leser.
@@ -78,7 +87,8 @@ Ablauf eines kuenftigen Laufs (nur nach Freigabe Nesip/00, Codex-PASS, Rueckweg 
      401/403/429 (beim Buendel- oder Health-Versand) -> dauerhafte Sendesperre sende_gesperrt.txt im
      Kontrollordner + alarm_fn (Stoppregel), danach kein Versand mehr, bis ein Mensch sie entfernt.
   7. Zustandsmeldung je Markt NUR mit versand_freigabe() is True (Festlegung Oberchat 23.12.: ohne Freigabe geht
-     nichts raus, auch kein Health; der Grund bleibt lokal) mit zoe_euler.health_row(..., importiert, abdeckung,
+     nichts raus, auch kein Health; der Grund bleibt lokal; v37: ein einmal nicht erteiltes True gilt fuer den
+     ganzen Lauf, auch fuer Pakete) mit zoe_euler.health_row(..., importiert, abdeckung,
      sperre) und Versand
      ueber health_senden im selben Sync (auch bei Euler-Sperre als lokale_startsperre, damit die App auf
      room_ws zurueckfaellt; nie bei Sendesperre). "ok" nur, wenn import_ok UND jeder zugeteilte Raum der
@@ -112,6 +122,8 @@ _PROZESS_HALT = None                 # Halt im laufenden Prozess (Kontrollordner
 ROOM_RE = re.compile(r"^\d{1,32}$")
 UID_RE = re.compile(r"^[A-Za-z0-9_.-]{1,128}$")
 HANDLE_RE = re.compile(r"^[a-z0-9_.]{1,64}$")
+HOST_ID_RE = re.compile(r"[1-9][0-9]{0,19}", re.ASCII)      # wie zoe_euler.digits(host_id, 20), ohne "0"
+HOST_BELEG_SCHLUESSEL = frozenset(("host_id", "host_sec_uid", "market", "room_id", "creator_id", "started_at"))
 SCHWERE = {"verbunden": 0, "euler_ungeprueft": 1, "lokale_startsperre": 2, "euler_abgelehnt": 3}
 
 
@@ -267,6 +279,36 @@ def zuteilung_schreiben(pfad: Path, raeume: list, jetzt_ms: int) -> None:
     S._atomar_schreiben(Path(pfad), daten)
 
 
+def host_aus_beleg(r: dict) -> tuple:
+    """HOST-1619: (host_id, host_sec_uid) nur aus einem vollstaendigen, widerspruchsfreien Raumbeleg derselben
+    Sitzung; sonst (None, None). Nie eine Ausnahme (ein kaputter Beleg legt die Zuteilung nicht still)."""
+    try:
+        b = r.get("host_beleg")
+        if not (isinstance(b, dict) and set(b) == HOST_BELEG_SCHLUESSEL):
+            return None, None
+        hid, hsec = b["host_id"], b["host_sec_uid"]
+        if not (type(hid) is str and HOST_ID_RE.fullmatch(hid)):
+            return None, None
+        if not all(type(b[k]) is str and b[k] == r[k] for k in ("market", "room_id", "creator_id", "started_at")):
+            return None, None
+        if not (type(hsec) is str and hsec == r["creator_id"]):
+            return None, None
+        return hid, hsec
+    except Exception:                                  # noqa: BLE001 - jeder Fehler: keine Hostzuordnung
+        return None, None
+
+
+def _ohne_doppelte_schluessel(paare):
+    """Uebernahme v37 (00, Hinweis 02/Oberchat): doppelte JSON-Schluessel (auch im host_beleg) sind mehrdeutig ->
+    ValueError, damit gilt die ganze Zuteilung als unlesbar (fail-closed, kein Raum, kein Beleg)."""
+    d = {}
+    for k, v in paare:
+        if k in d:
+            raise ValueError("doppelter_schluessel")
+        d[k] = v
+    return d
+
+
 def zuteilung_lesen(pfad: Path, jetzt_ms: int, *, max_raeume=MAX_RAEUME_STANDARD) -> list[dict]:
     """Streng pruefen; jeder Formfehler -> ZuteilungFehler (kein Raum). Eigene zuerst, je room_id einmal.
     max_raeume=None: vollstaendige Liste (Sollmenge), sonst Leserauswahl (hoechstens MAX_RAEUME_HART)."""
@@ -276,7 +318,7 @@ def zuteilung_lesen(pfad: Path, jetzt_ms: int, *, max_raeume=MAX_RAEUME_STANDARD
         roh = _lesen_ohne_umleitung(Path(pfad))
         if len(roh) > ZUTEILUNG_MAX_BYTES:
             raise ValueError("zuteilung_gross")
-        x = json.loads(roh.decode("ascii"))
+        x = json.loads(roh.decode("ascii"), object_pairs_hook=_ohne_doppelte_schluessel)
     except FileNotFoundError:
         return []
     except (OSError, ValueError, RecursionError):
@@ -298,7 +340,9 @@ def zuteilung_lesen(pfad: Path, jetzt_ms: int, *, max_raeume=MAX_RAEUME_STANDARD
         if r["room_id"] in gesehen:
             continue                                  # hoechstens ein Leser je room_id, auch ueber Maerkte
         gesehen.add(r["room_id"])
-        out.append({k: r[k] for k in ("market", "room_id", "creator_id", "handle", "started_at", "eigen")})
+        zeile = {k: r[k] for k in ("market", "room_id", "creator_id", "handle", "started_at", "eigen")}
+        zeile["host_id"], zeile["host_sec_uid"] = host_aus_beleg(r)      # HOST-1619: nur belegt, sonst None
+        out.append(zeile)
     out.sort(key=lambda r: (not r["eigen"],))         # stabil: eigene zuerst, sonst Raster-Reihenfolge
     return out if max_raeume is None else out[:max_raeume]
 
@@ -628,6 +672,12 @@ def lauf(*, aktiv, ze, spool: S.Spool, kontroll_ordner, halt_ordner, zuteilung_p
 
     eigener_halt = [False]
     externer_halt = [False]          # Halt eines Menschen/anderen Wegs im Lauf: nie Health, nie Versand
+    freigabe_weg = [False]           # P3-B: einmal nicht genau True -> fuer den Rest des Laufs keine Freigabe
+
+    def freigabe_jetzt() -> bool:
+        if not freigabe_weg[0] and _sicher(lambda: versand_freigabe() is True, False) is not True:
+            freigabe_weg[0] = True
+        return not freigabe_weg[0]
 
     def extern_pruefen() -> bool:
         if not eigener_halt[0] and _halt_liegt(kontroll_ordner, halt_ordner, mit_vorbehalt=False):
@@ -799,7 +849,8 @@ def lauf(*, aktiv, ze, spool: S.Spool, kontroll_ordner, halt_ordner, zuteilung_p
                 break
             room = None
             try:
-                room = euler_lauf.open_room(m, r["room_id"], r["creator_id"], r["started_at"])
+                room = euler_lauf.open_room(m, r["room_id"], r["creator_id"], r["started_at"],
+                                            host_id=r["host_id"], host_sec_uid=r["host_sec_uid"])
 
                 def enqueue(teile, _room=room, _m=m, _rid=r["room_id"]):
                     meta = {"market": _m, "room_id": _rid, "lauf": lauf_id,
@@ -907,7 +958,7 @@ def lauf(*, aktiv, ze, spool: S.Spool, kontroll_ordner, halt_ordner, zuteilung_p
 
         def grundfrei() -> bool:
             # Buendelversand nur mit AUSDRUECKLICHER Versandfreigabe (genau True), unabhaengig von der Raumschleife
-            return _sicher(lambda: (versand_freigabe() is True and not externer_halt[0]
+            return _sicher(lambda: (freigabe_jetzt() and not externer_halt[0]
                                     and _PROZESS_HALT is None and not lauf_gesperrt and not pausiert()
                                     and ablage_pruefen()
                                     and not extern_pruefen()
@@ -1018,7 +1069,7 @@ def lauf(*, aktiv, ze, spool: S.Spool, kontroll_ordner, halt_ordner, zuteilung_p
         # Health meldet den (nicht ok) Zustand auch nach einem Halt, damit die App zurueckfaellt;
         # nie nach Risiko-Signal, verlorenem Marker, Sendesperre oder PAUSE.
         def health_erlaubt() -> bool:
-            return (_sicher(lambda: versand_freigabe() is True, False)   # ohne Freigabe auch kein Health
+            return (freigabe_jetzt()                    # ohne Freigabe auch kein Health (fuer den ganzen Lauf)
                     and not pausiert()
                     and not str(_PROZESS_HALT or "").startswith(("risiko_", "marker_weg"))
                     and _sicher(lambda: all(_kein_reparse(o) and os.path.isdir(o)     # ohne Junction-Folgen
@@ -1028,6 +1079,7 @@ def lauf(*, aktiv, ze, spool: S.Spool, kontroll_ordner, halt_ordner, zuteilung_p
                     and (eigener_halt[0] or not extern_pruefen())
                     and marker_pruefen())
 
+        fremder_halt_merken()                          # P3-2: auch ohne Freigabe im Ergebnis (halt_extern)
         darf_health = bool(health) and not vorbehalt_weg[0] and health_erlaubt()   # nach Verlust nichts neu anlegen
         if marker_verloren[0]:
             return marker_weg_ende()
