@@ -85,6 +85,6 @@ test('Codex-P1: Alarm-Nachpruefung ueber denselben Planer (ohne 10-Min.-Sperre, 
   assert.equal(S.anforderbar({...base, alarm: true, requestedAt: now - 9 * min, checkedAt: now - 2 * min}, now), null) // im 10-Min.-Block: nie (Blockzaehler)
   assert.equal(S.anforderbar({...base, alarm: true, checkedAt: null}, now), null)            // unbeantwortet: nie
   assert.equal(S.planCheckRequests([{...base, alarm: true}], S.CHECK_HOUR_CAP, {now}).length, 0) // Budget gilt
-  assert.match(sync, /const pool = \[\.\.\.res\.pending, \.\.\.res\.scout\.filter\(\(s\) => needs\.has\(alarmKey\(s\)\)\)\];/)
+  assert.match(sync, /const pool = \[\.\.\.res\.pending, \.\.\.res\.scout\]\.filter\(\(s\) => needs\.has\(alarmKey\(s\)\) \|\| \(feedOk && res\.pending\.includes\(s\)\)\);/)
   assert.match(sync, /const autoRequested = await autoRequestChecks\(sb, now, alerts\.needs\);/)
 })

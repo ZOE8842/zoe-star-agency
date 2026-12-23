@@ -157,7 +157,8 @@ async function computeAlerts(sb: SupabaseClient, now: number): Promise<{ armed: 
   const data = await loadLiveData(sb, now);
   const needs = new Set<string>(); // Hotfix 7.1.6: Raeume, die fuer einen Alarm eine Nachpruefung brauchen
   if (!data.connected || data.armedAt === null) return { armed: data.armedAt !== null, created: 0, requested: 0, needs };
-  const hostKeyByRoom = new Map(data.rooms.map((r) => [`${r.market}:${r.room}`, r.id]));
+  // Hotfix 7.1.10 (Pruefer B): wie buildBoard nur Raeume mit sec_uid als Host-Empfaenger
+  const hostKeyByRoom = new Map(data.rooms.filter((r) => !!r.row.creator_id).map((r) => [`${r.market}:${r.room}`, r.id]));
   const events = toLiveEvents(data.events, hostKeyByRoom);
   const watch = new Set(events.map((e) => e.sender));
   const byRoom = buildEventsByRoom(events);
@@ -247,7 +248,10 @@ async function autoRequestChecksMarket(
 ): Promise<number> {
   // Paket 1.7 (Abgleich): keine Auftraege, solange die Quelle nicht "ok" ist
   // (ausserhalb Fenster, blockiert, veraltet) - keine automatische Wiederholung
-  if (sourceState(data.health, "scout_feed", market, now, BOARD_ROOM_TTL_MS) !== "ok") return 0;
+  // Hotfix 7.1.10 (Pruefer B P1): ohne gesunden Scout-Feed keine Feed-Auftraege, aber Alarm-Nachpruefungen
+  // (Raeume aus der Raumverbindung) haengen nicht am Feed
+  const feedOk = sourceState(data.health, "scout_feed", market, now, BOARD_ROOM_TTL_MS) === "ok";
+  if (!feedOk && !needs.size) return 0;
   // Hotfix 7.1.1: hoechstens ein Block (30) je 10 Minuten. FR wie bisher: gar kein neuer Block,
   // solange in den letzten 10 Min. einer gesetzt wurde. DE: rollierend hoechstens 30 Auftraege je
   // 10 Min. (Codex-P2: einzelne Alarm-Anforderungen aus computeAlerts sperren so nicht alle
@@ -270,7 +274,7 @@ async function autoRequestChecksMarket(
   // Hotfix 7.1.6 (Codex-P1): Alarm-Raeume koennen noch in "scout" liegen (frisch frei geprueft), brauchen
   // aber nach einem Geschenk eine Nachpruefung; sie kommen mit Kennzeichen alarm in denselben Plan
   const alarmKey = (s: { market: string; room: string; row: { creator_id: string | null } }) => `${s.market}|${s.row.creator_id}|${s.room}`;
-  const pool = [...res.pending, ...res.scout.filter((s) => needs.has(alarmKey(s)))];
+  const pool = [...res.pending, ...res.scout].filter((s) => needs.has(alarmKey(s)) || (feedOk && res.pending.includes(s)));
   const pending: CheckCandidate[] = pool
     // Codex-P2 (Update 3): Masterzugehoerigkeit am Raum im Zielmarkt pruefen. data.master ist
     // marktuebergreifend; eine DE-Masterkennung darf keinen FR-Raum ohne in_master freischalten.

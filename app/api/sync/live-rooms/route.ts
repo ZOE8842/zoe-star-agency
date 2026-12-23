@@ -99,7 +99,8 @@ const CheckSchema = z.object({
   result: z.enum(["eligible", "not_eligible", "unknown", "error"]),
   checked_at: time,
   source: z.string().regex(/^[a-z0-9_]{2,40}$/),
-  reason: z.string().max(200).nullable().optional(),
+  // Hotfix 7.1.10 (Pruefer B): tolerant auf 200 Zeichen (Code Points) kuerzen statt den ganzen Body abzulehnen
+  reason: z.string().max(4000).transform((s) => [...s].slice(0, 200).join("")).nullable().optional(),
 });
 
 const HealthSchema = z.object({
@@ -276,7 +277,8 @@ const BodySchema = z
   .object({
     rooms: z.array(RoomSchema).max(500).default([]),
     metrics: z.array(MetricSchema).max(2000).default([]),
-    events: z.array(EventSchema).max(2000).default([]),
+    // Hotfix 7.1.10 (Pruefer B P1): Ereignisse einzeln pruefen; ein ungueltiges verwirft nie Raeume/Health
+    events: z.array(z.unknown()).max(2000).default([]),
     checks: z.array(CheckSchema).max(500).default([]),
     health: z.array(HealthSchema).max(20).default([]),
     team: z.array(TeamSchema).max(2).default([]),
@@ -352,8 +354,20 @@ export async function POST(request: NextRequest) {
       const r = LeadsSchema.safeParse(x);
       return r.success ? [r.data] : [];
     });
-    const result = await syncLiveRooms({ ...parsed.data, day_value: dayValues, backstage_extra: extras, leads: leadParts });
-    return NextResponse.json(extraRejected.length ? { ...result, extra_rejected: extraRejected } : result, { headers: { "Cache-Control": "no-store" } });
+    // Hotfix 7.1.10: ungueltige Ereignisse einzeln verwerfen und nur mit Pfad/Fehlerart melden (ohne Inhalte)
+    const eventRejected: { index: number; issues: { path: string; code: string }[] }[] = [];
+    const events = parsed.data.events.flatMap((x, index) => {
+      const r = EventSchema.safeParse(x);
+      if (r.success) return [r.data];
+      if (eventRejected.length < 50) eventRejected.push({ index, issues: r.error.issues.slice(0, 5).map((i) => ({ path: i.path.join("."), code: i.code })) });
+      return [];
+    });
+    const eventsDropped = parsed.data.events.length - events.length;
+    const result = await syncLiveRooms({ ...parsed.data, events, day_value: dayValues, backstage_extra: extras, leads: leadParts });
+    const body: Record<string, unknown> = { ...result };
+    if (extraRejected.length) body.extra_rejected = extraRejected;
+    if (eventsDropped) { body.events_rejected = eventsDropped; body.events_rejected_detail = eventRejected; }
+    return NextResponse.json(body, { headers: { "Cache-Control": "no-store" } });
   } catch (e) {
     if (e instanceof LiveMigrationMissing) {
       return NextResponse.json({ error: "not_connected: migration 0068 missing" }, { status: 503 });

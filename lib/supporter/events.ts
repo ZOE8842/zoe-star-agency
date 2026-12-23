@@ -130,7 +130,7 @@ export interface Attribution {
 const EVENT_ID_RE = /^[A-Za-z0-9:_.-]{3,200}$/;
 const REF_RE = /^[a-z0-9:_-]{4,80}$/;
 const SEC_UID_RE = /^[A-Za-z0-9_.-]{1,128}$/;
-const MAX_FUTURE_MS = 60_000; // Uhrabweichung Haupt-PC
+const MAX_FUTURE_MS = 2 * 60_000; // Uhrabweichung Haupt-PC (Hotfix 7.1.10: gleich der Route, Pruefer B)
 
 export const SUPPORT_SOURCE_LIVE = "Raumverbindung Haupt-PC (live)";
 export const SUPPORT_SOURCE_LATE = "Raumverbindung Haupt-PC (Nachlauf)";

@@ -11,7 +11,7 @@ test('Extras: tolerante Typen und Fehlermeldung ohne Inhalte', () => {
   assert.ok(r.includes(String.raw`z.string().regex(/^-?\d{1,15}(\.\d{1,6})?$/).transform(Number).pipe(z.number().finite())`))
   assert.match(r, /"epoch out of range"/)
   assert.match(r, /market: m === "DE" \|\| m === "FR" \? m : null/)
-  assert.match(r, /extra_rejected: extraRejected/)
+  assert.match(r, /body\.extra_rejected = extraRejected/)
   assert.match(r, /KNOWN\.test\(String\(seg\)\) \? String\(seg\) : "\*"/)
 })
 
