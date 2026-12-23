@@ -248,6 +248,19 @@ class Schalter(Basis):
         self.assertEqual(gesehen["senden"], gesehen["sender"].senden)
         self.assertEqual(gesehen["watchlist"], gesehen["sender"].watchlist)
 
+    def test_zeitzone_fehlt_alarm_kein_lauf(self):
+        """Runde 4 (Befund Codex: fehlende tzdata -> stille Pause): Zeitzone nicht ladbar -> Alarm, kein Lauf."""
+        self.an(self.p.schalter)
+        self.kontingent()
+        with patch.dict(os.environ, self.voll(), clear=True), \
+                patch.object(D, "module_laden", return_value=(E, self.fake_a(), S)), \
+                patch.object(D, "_berlin", side_effect=Exception("tzdata fehlt")), \
+                patch.object(D, "sched_laden", side_effect=AssertionError("nie laden")), \
+                contextlib.redirect_stdout(io.StringIO()) as out:
+            self.assertEqual(self.main(["--aktiv"]), 0)
+        self.assertIn("zeitzone", out.getvalue().lower())
+        self.assertIn("zeitzone_fehlt", self.p.alarme.read_text(encoding="utf-8"))
+
     def test_zeitplan_unlesbar_alarm_kein_lauf(self):
         """Pruefer R0 P3-10: keine stille Dauerpause."""
         self.an(self.p.schalter)
@@ -409,6 +422,38 @@ class Verdrahtung(Basis):
         self.assertFalse(D.pause_fn(self.sched)())
         del self.sched.is_in_scout_window
         self.assertTrue(D.pause_fn(self.sched)())                          # fehlt: Pause
+
+    def test_pause_fehler_wird_vermerkt(self):
+        """Runde 4: ein Fehler in der Pausepruefung (z. B. ZoneInfo, Scout-Fenster) bleibt Pause, wird aber vermerkt;
+        eine regulaere Pause (PAUSE.txt aktiv) vermerkt nichts."""
+        fehler = []
+        self.sched.is_in_scout_window = MagicMock(side_effect=ValueError("keine Zeitzone"))
+        self.assertTrue(D.pause_fn(self.sched, fehler)())
+        self.assertEqual(fehler, ["ValueError"])
+        fehler.clear()
+        self.sched.is_in_scout_window = lambda *_: True
+        (self.b / "PAUSE.txt").write_text("indefinite", encoding="utf-8")
+        self.assertTrue(D.pause_fn(self.sched, fehler)())
+        self.assertEqual(fehler, [])
+        with patch.object(D, "_berlin", side_effect=Exception("tzdata fehlt")):
+            (self.b / "PAUSE.txt").write_text("00:00-00:01", encoding="utf-8")
+            self.assertTrue(D.pause_fn(self.sched, fehler)())
+        self.assertEqual(fehler, ["Exception"])
+
+    def test_pause_leer_oder_unparsbar_vermerkt(self):
+        """Runde 4b (Pruefer-2 R4 P3): leere oder unlesbare PAUSE.txt pausiert, aber nicht still."""
+        self.sched.is_in_scout_window = lambda *_: True
+        for inhalt, grund in (("", "pause_leer"), ("unparsbar", "pause_unparsbar"),
+                              ("von 25:00 bis 26:00", "pause_unparsbar")):
+            fehler = []
+            (self.b / "PAUSE.txt").write_text(inhalt, encoding="utf-8")
+            self.assertTrue(D.pause_fn(self.sched, fehler)(), inhalt)
+            self.assertEqual(fehler, [grund], inhalt)
+        for inhalt in ("indefinite", "00:00 bis 23:59", "von 01:00 bis 02:00"):   # gueltig: kein Vermerk
+            fehler = []
+            (self.b / "PAUSE.txt").write_text(inhalt, encoding="utf-8")
+            D.pause_fn(self.sched, fehler)()
+            self.assertEqual(fehler, [], inhalt)
 
     def test_alarm_trotz_stderr_fehler(self):
         """Pruefer R0 P3-8: zuerst die Datei, ein stderr-Fehler verliert den Alarm nicht."""
@@ -924,6 +969,22 @@ class Integration(Basis):
         self.assertEqual(o.open.call_count, 1)
         self.assertTrue((self.p.kontroll / A.SENDESPERRE).exists())
         self.assertIn("risiko_http_403", self.p.alarme.read_text(encoding="utf-8"))
+
+    def test_pause_fehler_im_lauf_alarm(self, clock, connect):
+        """Runde 4: wirft die Pausepruefung im Lauf, gibt es keinen Kontakt und den Alarm pause_fehler."""
+        self.einrichten()
+        self.sched.is_in_scout_window = MagicMock(side_effect=ValueError("keine Zeitzone"))
+        erg = self.lauf(FakeImport({("DE", T.ROOM)}), [])
+        self.assertEqual(erg["zustand"], "pause")
+        connect.assert_not_called()
+        self.assertIn("pause_fehler", self.p.alarme.read_text(encoding="utf-8"))
+
+    def test_regulaere_pause_kein_alarm(self, clock, connect):
+        self.einrichten()
+        (self.b / "PAUSE.txt").write_text("indefinite", encoding="utf-8")
+        self.assertEqual(self.lauf(FakeImport({("DE", T.ROOM)}), [])["zustand"], "pause")
+        connect.assert_not_called()
+        self.assertFalse(self.p.alarme.exists() and "pause_fehler" in self.p.alarme.read_text(encoding="utf-8"))
 
     def test_zweiter_lauf_gleiche_zuteilung_vorher_erkannt(self, clock, connect):
         self.einrichten()

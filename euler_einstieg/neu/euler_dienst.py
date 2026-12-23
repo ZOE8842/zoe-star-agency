@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """ENTWURF Euler-Dienst (BETRIEB-1936, 23.12.2026) - produktiver Einstieg fuer euler_aufrufer.lauf(). NICHT AKTIV.
-Runde 3 (Vorstaende _r0/_r1/_r2, Patch: patch_r3.py).
+Runde 4b (Vorstaende _r0.._r4, Patch: patch_r4.py + Runde 4b direkt).
 
 Befund 12f7f07: euler_aufrufer.main() beendet --aktiv selbst (Rueckgabe 3); kein anderer Aufrufer von lauf() (Repo,
 03_Skripte, Raster). Dieser Dienst verdrahtet lauf() mit echten, eng begrenzten Funktionen. Nur Euler, kein Rueckfall
@@ -294,10 +294,11 @@ def alarm_fn(p: Pfade, einmalig: bool = False):
     return alarm
 
 
-def pause_fn(sched):
+def pause_fn(sched, fehler: list | None = None):
     """Streng wie einladbar_pruefdienst.zeitfenster_ok: ausserhalb des Scout-Fensters (Pruefer R0 P3-7, wie der
     Raster) -> Pause; fehlt PAUSE.txt -> keine Pause; leer, unlesbar, unparsbar, 'indefinite' oder aktiver Bereich ->
-    Pause; jeder Fehler und fehlendes Modul -> Pause."""
+    Pause; jeder Fehler und fehlendes Modul -> Pause. Runde 4: ein Fehler wird zusaetzlich in 'fehler' vermerkt
+    (Klassenname), damit die Pause nicht still bleibt (lauf_einmal alarmiert 'pause_fehler')."""
     def pause() -> bool:
         try:
             if sched is None:
@@ -307,15 +308,23 @@ def pause_fn(sched):
             if not sched.PAUSE_FILE.exists():
                 return False
             txt = sched.PAUSE_FILE.read_text(encoding="utf-8").strip()
-            if not txt or any(w in txt.lower() for w in ("indefinite", "unbegrenzt", "forever")):
+            if not txt:
+                if fehler is not None:
+                    fehler.append("pause_leer")      # Runde 4b: der Raster wertet das als keine Pause
+                return True
+            if any(w in txt.lower() for w in ("indefinite", "unbegrenzt", "forever")):
                 return True
             rng = sched._parse_pause_range(txt)
             if rng is None:
+                if fehler is not None:
+                    fehler.append("pause_unparsbar") # Runde 4b: nicht still pausieren
                 return True
             start, ende = rng
             jetzt_t = datetime.now(timezone.utc).astimezone(_berlin()).time()
             return (start <= jetzt_t < ende) if start <= ende else (jetzt_t >= start or jetzt_t < ende)
-        except Exception:                             # noqa: BLE001
+        except Exception as e:                        # noqa: BLE001
+            if fehler is not None:
+                fehler.append(type(e).__name__)
             return True
     return pause
 
@@ -392,18 +401,22 @@ def lauf_einmal(p: Pfade, *, ze, A, S, senden, health_senden, watchlist, api_key
                 jetzt_ms_fn=jetzt_ms, spool_min_frei=None, sender=None) -> dict:
     """Ein Lauf von euler_aufrufer.lauf() mit der Verdrahtung oben. Ergebnis ohne Schluessel."""
     spool = S.Spool(p.spool) if spool_min_frei is None else S.Spool(p.spool, min_frei=spool_min_frei)
+    pause_fehler = []
     try:
         return _lauf(p, ze=ze, A=A, spool=spool, senden=senden, health_senden=health_senden, watchlist=watchlist,
-                     api_key=api_key, sched=sched, jetzt_ms_fn=jetzt_ms_fn)
+                     api_key=api_key, sched=sched, jetzt_ms_fn=jetzt_ms_fn, pause_fehler=pause_fehler)
     finally:
         risiko_festhalten(p, A, sender)
+        if pause_fehler:
+            alarm_fn(p, einmalig=True)("pause_fehler")   # Runde 4: keine stille Pause
 
 
-def _lauf(p, *, ze, A, spool, senden, health_senden, watchlist, api_key, sched, jetzt_ms_fn):
+def _lauf(p, *, ze, A, spool, senden, health_senden, watchlist, api_key, sched, jetzt_ms_fn, pause_fehler=None):
     return A.lauf(aktiv=True, ze=ze, spool=spool, kontroll_ordner=p.kontroll, halt_ordner=p.halt,
                   zuteilung_pfad=p.zuteilung, senden=senden, health_senden=health_senden,
                   api_key_fn=lambda: api_key, approved=raum_freigabe(p), watchlist=watchlist,
-                  kontingent=lambda *_: kontingent_buchen(p, jetzt_ms_fn()), pause_fn=pause_fn(sched),
+                  kontingent=lambda *_: kontingent_buchen(p, jetzt_ms_fn()),
+                  pause_fn=pause_fn(sched, pause_fehler),
                   alarm_fn=alarm_fn(p), versand_freigabe=versand_freigabe(p), jetzt_ms_fn=jetzt_ms_fn,
                   max_raeume=MAX_RAEUME, frist_s=FRIST_S)
 
@@ -454,6 +467,12 @@ def main(argv=None) -> int:
             print("euler_dienst: kein_kontingent (voll)")
         return 0
     E, A, S = module_laden()
+    try:
+        _berlin()                                     # Runde 4: ohne tzdata/ZoneInfo keine stille Dauerpause
+    except Exception:                                 # noqa: BLE001
+        alarm_fn(p, einmalig=True)("zeitzone_fehlt")
+        print("euler_dienst: pause (Zeitzone Europe/Berlin nicht ladbar, tzdata pruefen)")
+        return 0
     sched = sched_laden()
     if sched is None:
         alarm_fn(p)("zeitplan_unlesbar")              # Pruefer R0 P3-10: keine stille Dauerpause

@@ -1,4 +1,4 @@
-# Euler-Einstieg (BETRIEB-1936) · Entwurf · 23.12.2026 · Chat 02 · Runde 3 (Vorstände EINSTIEG_r0.md, _r1.md, _r2.md)
+# Euler-Einstieg (BETRIEB-1936) · Entwurf · 23.12.2026 · Chat 02 · Runde 4 (Vorstände EINSTIEG_r0.md bis _r3.md)
 
 Basis `prep/euler-anschluss @ 12f7f07`, exportiert nach `tools\` (unverändert). Kein Start, kein Raumtest, kein limits()-Abruf, keine Aufgabe registriert, keine Produktionsdatei geändert. Integration macht 00.
 
@@ -49,6 +49,11 @@ Basis `prep/euler-anschluss @ 12f7f07`, exportiert nach `tools\` (unverändert).
   - **Nur frisch gesehene Räume:** letzte Sichtung (Feed oder status_at) höchstens 5 Min. vor dem Schreiben. Eine Zuteilung, die älter als 3 Min. ist, liest der Dienst nicht mehr. So endet eine schon vorbei gegangene Sitzung nicht im Dauerhalt (4404 ohne Raumbeleg).
   - **Alarme statt stiller Stopps:** Konfigurationsfehler, `KONTINGENT.json` ungültig bzw. Buch unlesbar, Uhr zurückgestellt. Derselbe Alarm wird direkt hintereinander nur einmal geschrieben. Ein fehlender Kontrollordner heißt „nicht_eingerichtet“.
   - Für die Uhrprüfung gilt ein einziger Zeitwert.
+- **Keine stille Pause (Runde 4, Befund Codex: fehlende tzdata):**
+  - Wirft die Pauseprüfung (ZoneInfo, Scout-Fenster, PAUSE-Datei), bleibt es bei Pause (fail-closed). Der Fehler wird aber vermerkt, und nach dem Lauf kommt der Alarm `pause_fehler`.
+  - Ist `Europe/Berlin` nicht ladbar, endet der Dienst vor dem Lauf mit dem Alarm `zeitzone_fehlt`.
+  - Eine reguläre Pause (PAUSE.txt aktiv) alarmiert nicht.
+  - Runde 4b: Eine leere oder unlesbare PAUSE.txt pausiert weiter (strenger als der Raster, der sie als keine Pause wertet), wird aber als `pause_leer` bzw. `pause_unparsbar` vermerkt und alarmiert. Das gültige Format ist „HH:MM bis HH:MM“ oder „von HH:MM bis HH:MM“.
 - **Kein `host_beleg`:** Jedes Geschenk bleibt `unknown` (HOST-1619, siehe unten).
 - **Aufgabe:** `entwurf\ZOE-Euler-Dienst.xml` ist nicht registriert und `Enabled=false`. Sie läuft :x2:30 und :x7:30, also nach dem Raster, mit PT4M und IgnoreNew, über conhost --headless und mit `--aktiv`.
 - **Unverändert wirksam bleiben:**
@@ -58,7 +63,7 @@ Basis `prep/euler-anschluss @ 12f7f07`, exportiert nach `tools\` (unverändert).
 
 ## Tests
 
-`neu\test_euler_dienst.py`, 58 Tests (Runde 3; die neuen Tests je Runde rot gegen die Vorrunde nachgewiesen), Netz gesperrt (socket.connect wirft), die Euler-Verbindung nachgebildet:
+`neu\test_euler_dienst.py`, 63 Tests (Runde 4b; die neuen Tests je Runde rot gegen die Vorrunde nachgewiesen), Netz gesperrt (socket.connect wirft), die Euler-Verbindung nachgebildet:
 - **Schalter AUS:** ohne `--aktiv` kein Dateizugriff; ohne bzw. mit falscher Schalterdatei kein Modul, kein Ordner.
 - **Konfiguration und Kontingent:** Fehlt Konfiguration oder Kontingent, gibt es keinen Lauf.
 - **Verdrahtung:** URL-Regel, Fehlerabbildung, keine Weiterleitung, Watchlist roh, Kontingentbuchung, Freigaben exakt, Alarm wirft nie, PAUSE streng.
@@ -100,6 +105,9 @@ Aufruf: `cd neu && python -B test_euler_dienst.py`. Die vorhandene Suite in `too
 - **Schlüsselname:** Der Raster liest `EULERSTREAM_API_KEY` (bzw. secrets.env), `zoe_euler.__main__` liest `EULER_API_KEY`. Der Dienst nutzt nur die Umgebung mit `EULERSTREAM_API_KEY`.
 - **Annahme:** Die Route nimmt Teile nur mit `{"metrics":[...]}` an, so wie `{"events":[...]}`. Das ist im Python-Test nicht nachweisbar, sondern nur im App-Vertragstest.
 - **Uhrzeit:** Der Adapter verlangt `jetzt >= generated_at` der Watchlist. Geht die lokale Uhr hinter dem Server nach, gilt die Watchlist als leer, und es folgt ein Halt. Die Uhr des Haupt-PCs muss synchron sein.
+  - **Befund 23.12. 21:27 (nur lesend):** Das Python der Aufgabe (3.12.10) hat tzdata 2026b, `ZoneInfo("Europe/Berlin")` lädt.
+  - w32tm: time.windows.com, Stratum 5, letzte Synchronisierung 17:47:28, Stammabweichung 7,8 s, Abrufintervall 32.768 s (etwa 9 Std.).
+  - Damit ist ein Rückstand von einigen Sekunden gegenüber dem Server möglich. Vor dem Einschalten sollte ein Mensch den Abgleich enger stellen oder prüfen; das ist eine Systemänderung, also nicht durch 02.
 - **Bekannte Grenzen des Adapters bzw. Aufrufers (unverändert):**
   - Euler-Metriken tragen `source` „room_ws“.
   - `lauf()` gibt `grund` nicht an `health_row` weiter.
