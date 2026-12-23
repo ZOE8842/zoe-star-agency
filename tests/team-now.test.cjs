@@ -108,3 +108,18 @@ test('7.1.10 Codex-P2: Übersichtswerte behalten ihre Messzeit, Dauer eigene; be
   const restart = {...info, own:[{...own[0], teamMetrics:m({start:now-2*60_000,eyes:3})}]}
   assert.equal(teamNow(restart, snap, [teamList], 'DE', now), restart)
 })
+
+test('7.1.10 Codex-P2 Runde 2: ältere Team-Momentwerte nie mit Übersichts-Messzeit; Start ohne Team-Beleg mischt nicht', () => {
+  const ovAt = now - 60_000, teamAt = now - 6 * 60_000, roomAt = now - 3 * 60_000
+  const m = (o) => ({start:null,eyes:null,views:null,average:null,plays:null,likes:null,duration:null,totalEst:null,avgEst:null,...o})
+  const own = [{market:'DE',handle:'anna',listed:true,diamonds:500,teamMeasuredAt:ovAt,teamMetrics:m({})}]
+  const info = {own, liveCount:1, summary:{asOf:'Stand'}, text:'Übersicht'}
+  const snap = {kind:'ok',rows:[{scraped_at:new Date(ovAt).toISOString(),live_status:'listed',live_list_complete:true,live_count:1}]}
+  const teamList = {market:'DE',scrapedAt:teamAt,liveCount:1,liveNow:[{handle:'anna',diamonds:400,roomId:'7000000000000000001',teamMetrics:m({eyes:50,views:500,duration:3600})}]}
+  const a = teamNow(info, snap, [teamList], 'DE', now).own[0]
+  assert.deepEqual([a.teamMetrics.eyes, a.teamMetrics.views, a.teamMetrics.duration], [null, null, 3600])
+  // Übersicht kennt Start, Team-Stand hat weder Start noch Dauer: nicht mischen
+  const withStart = {...info, own:[{...own[0], teamMetrics:m({start:now-30*60_000})}]}
+  const bare = {...teamList, liveNow:[{...teamList.liveNow[0], teamMetrics:m({totalEst:900})}]}
+  assert.equal(teamNow(withStart, snap, [bare], 'DE', now), withStart)
+})

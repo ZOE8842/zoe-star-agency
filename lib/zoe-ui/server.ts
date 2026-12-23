@@ -576,13 +576,17 @@ function mergeTeamFields(info: OwnInfo, latest: LiveData["teamBackstage"][number
     const e = ids.get(p.handle);
     if (!p.listed || !e?.roomId || (p.roomId && p.roomId !== e.roomId)) return p;
     // Ist bereits ein Raum bekannt, nur genau diesen ergaenzen.
-    const a = p.teamMetrics, b = e.teamMetrics;
+    const a = p.teamMetrics, raw = e.teamMetrics;
     // aelterer Team-Stand: nur Felder ergaenzen, die die Uebersicht nicht hat (Uebersicht ist neuer).
-    if (at < stamp && !b) return p;
+    if (at < stamp && !raw) return p;
+    // Codex-P2 (Messzeit, Runde 2): Momentwerte (Zuschauer jetzt/gesamt) aus dem AELTEREN Team-Stand
+    // nie ergaenzen, sie wuerden sonst die neuere Messzeit der Uebersicht erben. Raumwerte gehen vor.
+    const b = raw && at < stamp ? { ...raw, eyes: null, views: null } : raw;
     // Codex-P2 (Sitzung): kennt die Uebersicht einen Start, muss der Team-Start (Messzeit - Dauer)
-    // auf 5 Min. dazu passen. Sonst ist es vermutlich eine beendete Sitzung: nichts mischen.
+    // auf 5 Min. dazu passen; ohne Team-Start und ohne Dauer ist dieselbe Sitzung nicht belegt.
+    // Beides: vermutlich eine beendete Sitzung, nichts mischen.
     const bStart = b?.start ?? (b?.duration != null ? at - b.duration * 1000 : null);
-    if (at < stamp && a?.start != null && bStart != null && Math.abs(a.start - bStart) > 5 * 60_000) return p;
+    if (at < stamp && a?.start != null && (bStart == null || Math.abs(a.start - bStart) > 5 * 60_000)) return p;
     changed = true;
     // Codex-P2 (Messzeit): die Messzeit der Uebersichtswerte bleibt; kommt die Dauer aus dem
     // aelteren Team-Stand, bekommt sie eine eigene Messzeit ("seit ca." = Messzeit - Dauer).
