@@ -34,7 +34,26 @@ test('7.1.12: Auflösen nur mit Admin-Sitzung, nur zwei Endzustände, Wochenbind
   assert.match(a, /KLAEREN\.has\(r\.device_status\) && !r\.order_offen\)/)
   assert.match(a, /const KLAEREN = new Set\(\["unklar", "link_ausgestellt", "vorbereitet"\]\);/)
   const ui = read('app/portal/admin/planung/PushRunde.tsx')
-  assert.match(ui, /deviceResolveAction\(k\.creatorId, st, fold\.week\)/)
+  assert.match(ui, /deviceResolveAction\(k\.creatorId, st, klaer\.week\)/) // 7.1.13: eigener Bereich
   assert.match(ui, /if \(!confirm\(/)
   assert.match(ui, /Es wurde nichts gesendet\./)
+})
+
+test('7.1.13: Auflösen-Bereich unabhängig vom Fold-Plan; abgelaufene, vollständige Runde heißt "abgeschlossen"', () => {
+  const a = read('app/portal/admin/planung/push-actions.ts')
+  const i = a.indexOf('export async function deviceKlaerenAction')
+  const f = a.slice(i, a.indexOf('export async function', i + 10))
+  assert.ok(i > 0)
+  assert.match(f, /const sb = await guard\(\);/)
+  assert.doesNotMatch(f, /\.vollstaendig|rpc\("push_/)   // keine Wochenlisten-Pflicht, keine Aenderung
+  const ui = read('app/portal/admin/planung/PushRunde.tsx')
+  assert.match(ui, /disabled=\{busy \|\| !storageReady\}\s*\n\s*onClick=\{\(\) => run\(deviceKlaerenAction/)
+  assert.match(ui, /\{klaer && klaer\.klaeren\.length > 0 && \(/)
+  assert.match(ui, /deviceResolveAction\(k\.creatorId, st, klaer\.week\)/)
+  assert.doesNotMatch(ui, /fold\.klaeren/)
+  const page = read('app/portal/admin/planung/page.tsx')
+  assert.match(page, /const closed = !!db && db\.rosterComplete && state === "veraltet" && now >= pushDeadline\(week\);/)
+  assert.match(page, /lockedText: locked \? title \+/)
+  assert.match(page, /closed \? "closed"/)
+  assert.match(read('components/planung/PlanungStart.tsx'), /closed: "Runde abgeschlossen\. Die Abgabefrist ist abgelaufen\."/)
 })

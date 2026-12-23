@@ -26,23 +26,39 @@ export async function GET(request: NextRequest) {
     const sb = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.SUPABASE_SERVICE_ROLE_KEY!, {
       auth: { autoRefreshToken: false, persistSession: false },
     });
-    const { data, error } = await sb
-      .from("recruit_watchlist")
-      .select("id,supporter_id,activated_at")
-      .eq("active", true)
-      .order("id", { ascending: true })
-      .limit(MAX_ITEMS + 1);
-    if (error) {
-      if (isMissingRelation(error)) {
-        return NextResponse.json({ error: "not_connected: migration 0069 missing" }, { status: 503 });
+    // PostgREST kann auch bei groesserem Limit eine kurze Seite liefern.
+    // Nur eine vollstaendige, streng sortierte Liste an den Dienst geben.
+    const rows: { id: number; supporter_id: string; activated_at: string }[] = [];
+    let total: number | undefined;
+    do {
+      const { data, error, count } = await sb
+        .from("recruit_watchlist")
+        .select("id,supporter_id,activated_at", { count: "exact" })
+        .eq("active", true)
+        .order("id", { ascending: true })
+        .range(rows.length, rows.length + 999);
+      if (error) {
+        if (isMissingRelation(error)) {
+          return NextResponse.json({ error: "not_connected: migration 0069 missing" }, { status: 503 });
+        }
+        throw error;
       }
-      throw error;
-    }
-    const rows = data ?? [];
-    // Abgeschnittene Liste nie als vollstaendig ausgeben: dann lieber gar keine Markierung
-    if (rows.length > MAX_ITEMS) {
-      return NextResponse.json({ error: "watchlist too large" }, { status: 507 });
-    }
+      if (count === null || !Number.isSafeInteger(count) || count < 0 ||
+          (total !== undefined && count !== total) || !Array.isArray(data) ||
+          rows.length + data.length > count || (count > 0 && !data.length)) {
+        throw new Error("watchlist_incomplete");
+      }
+      if (count > MAX_ITEMS) {
+        return NextResponse.json({ error: "watchlist too large" }, { status: 507 });
+      }
+      total = count;
+      for (const row of data) {
+        if (!Number.isSafeInteger(row.id) || row.id <= (rows[rows.length - 1]?.id ?? 0)) {
+          throw new Error("watchlist_invalid_order");
+        }
+        rows.push(row);
+      }
+    } while (rows.length < total);
     return NextResponse.json(
       { items: rows, count: rows.length, generated_at: new Date().toISOString() },
       { headers: { "Cache-Control": "no-store" } },

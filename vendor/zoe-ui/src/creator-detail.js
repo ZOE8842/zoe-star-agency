@@ -1,5 +1,5 @@
 // Uses the shell's esc(), fmt() and time() helpers. Dates are source timestamps.
-function creatorDetailPanel(detail) {
+function creatorDetailPanel(detail,sourceState,roomWs) {
   if (!detail) return '';
   const clock = new Intl.DateTimeFormat('de-DE',{timeZone:'Europe/Berlin',day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'});
   const instant = stamp => esc(clock.format(stamp));
@@ -18,9 +18,14 @@ function creatorDetailPanel(detail) {
       '<small>'+esc(r.source)+' · '+state+' · '+instant(r.at)+'</small>'+
       (r.diamonds==null?'':'<small>'+fmt(r.diamonds)+' Diamanten berechnet (Geschenke × Katalogpreis)'/* 7.1.9: kein Messwert */+(r.partial?' (Teilwert)':'')+' · '+instant(r.measured)+'</small>')+'</li>';
   });
+  // H2: Belegte Geschenke bleiben sichtbar, bei Ausfall ist eine Null nicht belastbar.
+  const total = detail.support?.giftTotal;
+  const summary = sourceState==='missing' ? 'Daten fehlen'
+    : sourceState==='inactive' && !total ? 'Erfassung '+esc(supWhy(roomWs).k)
+    : fmt(total)+' Geschenkereignisse'+(sourceState==='inactive'?' (unvollständig)':'');
   const tips = (!detail.connected?'Raumdaten nicht verbunden.':detail.ambiguous?'Widersprüchliche Einträge ausgeblendet.':rows.length?'':'Kein bestätigter Raum im geladenen Zeitraum.');
   return '<section class="creator-detail" aria-label="Creator-Entwicklung">'+official+
-    (detail.support?'<details><summary>Supporter-Historie · 30 Tage · '+fmt(detail.support.giftTotal)+' Geschenkereignisse</summary>'+supportBlock({supporter:detail.support},'ok')+'</details>':'')+
+    (detail.support?'<details><summary>Supporter-Historie · 30 Tage · '+summary+'</summary>'+supportBlock({supporter:detail.support},sourceState,roomWs)+'</details>':'')+
     '<h3>Raummeldungen · '+(detail.days===30?'letzte 30 Tage':'aktueller Ausschnitt')+'</h3><small>Berliner Zeit · Ausschnitt aus dem Feed</small>'+
     (tips?'<p>'+tips+'</p>':'')+(rows.length?'<ul>'+rows.slice(0,3).join('')+'</ul>':'')+
     (rows.length>3?'<details><summary>Weitere Meldungen ('+(rows.length-3)+')</summary><ul>'+rows.slice(3).join('')+'</ul></details>':'')+'</section>';

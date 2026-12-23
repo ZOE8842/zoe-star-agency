@@ -14,6 +14,8 @@ const notes = {
   ready: "Formularvorschau für die deutsche Agentur.",
   outdated: "Die vorliegende Liste gehört zu einer anderen Woche.",
   stale: "Die Wochenliste ist veraltet oder unvollständig.",
+  // 7.1.13: Frist abgelaufen, Abgleich war vollstaendig
+  closed: "Runde abgeschlossen. Die Abgabefrist ist abgelaufen.",
 };
 type Props = { week: ReturnType<typeof campaign>; issue: keyof typeof notes };
 

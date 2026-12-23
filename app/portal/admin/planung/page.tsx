@@ -95,9 +95,13 @@ export default async function PlanungPage() {
   }
 
   const d = pushDates(week, "DE");
+  // 7.1.13 (Befund 05): Frist abgelaufen und Abgleich war vollstaendig -> die Runde ist abgeschlossen,
+  // nicht "veraltet". Nur der Text aendert sich; Speichern, Links und Export bleiben gesperrt.
+  const closed = !!db && db.rosterComplete && state === "veraltet" && now >= pushDeadline(week);
+  const title = closed ? "Runde abgeschlossen (Abgabefrist abgelaufen)" : STATE_TEXT[state];
   const status = {
     state,
-    title: STATE_TEXT[state],
+    title,
     source,
     week,
     weekLabel: d.range,
@@ -112,7 +116,7 @@ export default async function PlanungPage() {
     // Push nur DE (FR endet oben mit einem Hinweis)
     logo: "/brand/zoe-de-161.webp",
     locked,
-    lockedText: locked ? STATE_TEXT[state] + " · Speichern, Export und Links sind deaktiviert" : "",
+    lockedText: locked ? title + " · Speichern, Export und Links sind deaktiviert" : "",
     savedText: "Geprüft · nur in dieser Ansicht übernommen, nicht gespeichert",
     note: ["Quelle: " + source, "FR ohne Push (nicht Elite)", "Stand " + data.asOf].join(" · "),
     texts: { DE: textsDE(week) },
@@ -120,7 +124,7 @@ export default async function PlanungPage() {
   const storeConnected = db ? true : await pushStoreConnected(supabase, week);
   const canSync = storeConnected && (await readSnapshotFile()).kind === "ok";
   // 1.3: gemeinsame Formularvorschau (PushFields, DE/FR/TR, Berliner Frist, LIVE-Startfenster)
-  const issue = state === "vollstaendig" ? "ready" : state === "leer" ? "empty" : state === "veraltet" ? "stale" : "not_connected";
+  const issue = state === "vollstaendig" ? "ready" : state === "leer" ? "empty" : closed ? "closed" : state === "veraltet" ? "stale" : "not_connected";
   return (
     <div data-zoe-surface="">
       <PlanungClient snapshot={data} options={options} status={status} />

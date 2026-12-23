@@ -179,6 +179,19 @@ export async function foldVersandPlanAction(): Promise<Fail | { ok: true; week: 
   return { ok: true, week, offen: p.offen, klaeren: p.klaeren, stand: p.stand };
 }
 
+// 7.1.13 (Befund Codex/05): Liste der unklaren Geraeteversaende UNABHAENGIG vom Fold-Plan. Sie braucht keine
+// vollstaendige/aktuelle Wochenliste (z. B. Frist abgelaufen, Runde abgeschlossen), sendet nichts.
+export async function deviceKlaerenAction(): Promise<Fail | { ok: true; week: string; klaeren: Klaeren[] }> {
+  const sb = await guard();
+  if (!sb) return { ok: false, message: "Kein Zugriff." };
+  const sr = foldClient();
+  if (!sr) return { ok: false, message: "Sendeweg nicht verbunden (Server-Schlüssel fehlt)." };
+  const week = testWeek(new Date());
+  const p = await foldPlan(sr, week);
+  if (!p) return { ok: false, message: "Sendeweg nicht verbunden (0077/0086 nicht eingespielt)." };
+  return { ok: true, week, klaeren: p.klaeren };
+}
+
 // 7.1.12 (05, 23.12.2026): unklaren Geraeteversand nach Sichtpruefung von Hand aufloesen. Nur Admin-Sitzung
 // (push_admin_device_resolve prueft portal_is_allowed_admin), kein Versand. "fehlgeschlagen" gibt die Person
 // fuer einen spaeteren Sendeauftrag (wieder nur auf Knopfdruck) frei, "zugestellt" schliesst sie ab.
