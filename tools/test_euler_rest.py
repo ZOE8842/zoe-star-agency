@@ -982,6 +982,31 @@ class Codex8bfaf12(LokalerTropfServer):
         self.assertIn("http=unklar", (self.ordner / E.HALT_DATEI).read_text(encoding="utf-8"))
 
 
+class Json1803(Basis):
+    """JSON-1803 (Codex Buero): doppelte JSON-Schluessel werden abgelehnt."""
+
+    def test_kontingent_mit_doppeltem_schluessel_sperrt(self):
+        c, st = self.client()
+        (self.ordner / E.KONTINGENT_DATEI).write_text('{"2026-12-23":{"agencies":50,"agencies":0}}', encoding="utf-8")
+        self.assertEqual(E.suche_agenturen(c, "Test"), ("gesperrt_kontingent_unlesbar", None))
+        self.assertEqual(st["anfragen"], 0)
+        (self.ordner / E.KONTINGENT_DATEI).write_text('{"2026-12-23":{},"2026-12-23":{}}', encoding="utf-8")
+        self.assertEqual(E.suche_agenturen(c, "Test2"), ("gesperrt_kontingent_unlesbar", None))
+        self.assertEqual(st["anfragen"], 0)
+
+    def test_antwort_mit_doppeltem_schluessel_ungueltig(self):
+        c, st = self.client(body=b'{"code":404,"code":200,"agencies":[],"has_more":false}')
+        self.assertEqual(E.suche_agenturen(c, "Test")[0], "invalid")
+        E._HALT_IM_PROZESS = None
+        c, st = self.client(body=b'{"code":200,"agencies":[{"agency_id":5,"name":"A","name":"B"}],"has_more":false}')
+        self.assertEqual(E.suche_agenturen(c, "Test2")[0], "invalid")  # auch verschachtelt
+
+    def test_meldung_ohne_inhalt(self):
+        with self.assertRaises(ValueError) as ctx:
+            json.loads('{"geheim":1,"geheim":2}', object_pairs_hook=E._eindeutig)
+        self.assertEqual(str(ctx.exception), "mehrdeutiges_json")
+
+
 class DedupKontingent(Basis):
     def test_dedup_im_lauf(self):
         c, st = self.client(body={"code": 200, "agencies": [], "has_more": False})

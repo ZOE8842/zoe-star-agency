@@ -33,6 +33,7 @@ Es gibt kein öffentliches `get`. Auch ein direkter Aufruf von `_get` prüft die
 14. **Nur TLS:** Im Produktionscode gibt es keine Klartext-Ausnahme (`_tls_pruefen`: nur `HTTPSConnection`). Die Tests mit einem lokalen Klartext-Server speisen die Ausnahme nur in der Testdatei ein und erlauben dort ausschließlich Loopback-Adressen. Die TLS-Prüfung nutzt `ssl.create_default_context()` (Zertifikat und Hostname). Nach dem Einhängen des TLS-Sockets werden Frist und Resttimeout erneut geprüft, erst dann läuft der Handshake.
 15. **Halt-Reihenfolge:** Zuerst bleibt die Sperrdatei vorgemerkt und der Prozessmerker wird gesetzt, dann wird die Haltdatei geschrieben. Erst wenn sie belegt ist, wird `katalog.lock` freigegeben. Ein Abbruch beim Schreiben, auch durch `KeyboardInterrupt`, lässt die Sperre also liegen.
 16. Alle Sperr- und Fehlermeldungen entstehen außerhalb von except-Blöcken, ohne `__context__` und `__cause__`. Antwort, Verbindung und eigene Sockets werden auf jedem Weg geschlossen.
+17. **Eindeutiges JSON (JSON-1803):** Antwort und Kontingentdatei werden mit einem `object_pairs_hook` gelesen, der doppelte Schlüssel ablehnt, auf jeder Ebene. Eine mehrdeutige Antwort gilt als `invalid`, eine mehrdeutige Kontingentdatei sperrt (`kontingent_unlesbar`). Die Meldung trägt keinen Inhalt.
 
 **Protokoll** (`client.protokoll`) je Route nur: Zeit, HTTP-Status, Art (abgerufen/dedupliziert/netzfehler), Zustand, Nutzanzahl und Verbrauch heute. Keine Rohdaten, keine Suchbegriffe, keine Namen, keine Schlüssel.
 

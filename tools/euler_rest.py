@@ -74,6 +74,17 @@ class KatalogGesperrt(Exception):
     """Anfrage vor dem Netz abgewiesen (Grund als kurzer Code, nie mit Inhalt)."""
 
 
+def _eindeutig(paare):
+    """JSON-1803: doppelte Schluessel ablehnen (sonst gewinnt still der letzte Wert, z. B. code 404 + code 200).
+    Die Meldung traegt bewusst keinen Inhalt (weder Schluessel noch Wert)."""
+    obj = {}
+    for key, value in paare:
+        if key in obj:
+            raise ValueError("mehrdeutiges_json")
+        obj[key] = value
+    return obj
+
+
 def _jetzt():
     return datetime.now(timezone.utc)
 
@@ -143,7 +154,7 @@ class EulerRest:
         tag = self._uhr().strftime("%Y-%m-%d")
         d = None
         try:
-            d = json.loads(pfad.read_text(encoding="utf-8")) if pfad.exists() else {}
+            d = json.loads(pfad.read_text(encoding="utf-8"), object_pairs_hook=_eindeutig) if pfad.exists() else {}
         except (OSError, ValueError):
             d = None
         if type(d) is not dict:
@@ -368,7 +379,7 @@ class EulerRest:
             # Pruefer A R4: ausserhalb des except-Blocks erzeugt -> kein __context__ mit Original-Ausnahme
             raise RuntimeError(f"netz_{fehler_name}")
         try:
-            doc = json.loads(b"".join(teile))
+            doc = json.loads(b"".join(teile), object_pairs_hook=_eindeutig)
         except (ValueError, RecursionError):
             doc = None
         if type(doc) is not dict:
