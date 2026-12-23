@@ -32,6 +32,8 @@ function fake(market,fail,mode='error',snapshot,atTime=at,seen=atTime,extra={}){
   live_source_health:['scout_feed','room_ws','backstage_team_live'].map(service=>({market,service,state:service==='room_ws'&&mode==='blocked'?'blocked':'ok',last_success_at:atTime,reported_at:atTime})),
   live_team_backstage:[{market,scraped_at:atTime,live_count:1,live_total:2,live_now:[{handle:'own_fixture',diamonds:123,room_id:'200200'}]}],
   live_alert_settings:{armed_at:atTime},
+  // 7.1.11: Markierung nur mit AKTIVEM Watchlist-Eintrag ab activated_at
+  recruit_watchlist:[{id:999,supporter_id:'stableTeam',active:true,activated_at:'2026-01-01T00:00:00Z'}],
  }
  Object.assign(data,extra)
  if(snapshot)data.live_team_backstage=[snapshot]
@@ -407,8 +409,10 @@ if(process.env.ZOE_TEST_CAPTURE==='1'){
 
 test('Markierte Ereignisse auch bei kleinem Seitenlimit vollständig lesen',async()=>{
  const {readMarkedEvents}=readModule('./lib/live/data')
- const rows=Array.from({length:2351},(_,i)=>({market:'FR',event_id:String(i)}))
+ const rows=Array.from({length:2351},(_,i)=>({market:'FR',event_id:String(i),supporter_ref:'wl:7',occurred_at:at}))
  const sb={from(name){
+   // 7.1.11: Watchlist-Abgleich (aktiver Eintrag seit 2026-01-01)
+   if(name==='recruit_watchlist')return {select:()=>({in:async()=>({data:[{id:7,active:true,activated_at:'2026-01-01T00:00:00Z'}],error:null})})}
    assert.equal(name,'live_room_events')
    const q=new Proxy({},{get(_,key){
      if(key==='range')return lo=>({data:rows.slice(lo,lo+399),count:rows.length,error:null})
@@ -421,7 +425,7 @@ test('Markierte Ereignisse auch bei kleinem Seitenlimit vollständig lesen',asyn
 })
 test('Historie ohne Scouting-Freigabe, Agentur nur mit stabiler Watchlist-Zuordnung',async()=>{
  const {supporterHistory}=readModule('./lib/zoe-ui/history')
- const sb=fake('DE',null,'bound',undefined,at,at,{recruit_watchlist:[{id:999,supporter_id:'stableTeam'}]})
+ const sb=fake('DE',null,'bound',undefined,at,at,{recruit_watchlist:[{id:999,supporter_id:'stableTeam',active:true,activated_at:'2026-01-01T00:00:00Z'}]})
  const data=await loadLiveData(sb,now)
  data.roster.set('stableTeam','DE')
  const {marks}=await supporterHistory(sb,'DE',data,now)
@@ -432,4 +436,44 @@ test('Historie ohne Scouting-Freigabe, Agentur nur mit stabiler Watchlist-Zuordn
  assert.equal(JSON.stringify(marks).includes('stableTeam'),false)
  data.roster.clear()
  assert.equal((await supporterHistory(sb,'DE',data,now)).marks[0].agency,undefined)
+})
+
+// Hotfix 7.1.11 (Pruefer B): Markierung nur mit AKTIVEM Watchlist-Eintrag und erst ab activated_at
+test('7.1.11: Markierung zählt nur bei aktivem Watchlist-Eintrag ab activated_at, sonst nicht (auch rückwirkend)',async()=>{
+ const {readMarkedEvents}=readModule('./lib/live/data')
+ const ev=(id,ref,t)=>({market:'DE',event_id:id,supporter_ref:ref,occurred_at:t})
+ const rows=[ev('a','wl:1','2026-12-22T20:00:00Z'),ev('b','wl:2','2026-12-22T20:00:00Z'),ev('c','wl:3','2026-12-22T19:00:00Z'),ev('d','wl:3','2026-12-22T21:00:00Z'),ev('e','wl:9','2026-12-22T20:00:00Z'),ev('f','frei','2026-12-22T20:00:00Z'),ev('g',null,'2026-12-22T20:00:00Z')]
+ const watch=[{id:1,active:true,activated_at:'2026-12-01T00:00:00Z'},{id:2,active:false,activated_at:'2026-12-01T00:00:00Z'},{id:3,active:true,activated_at:'2026-12-22T20:30:00Z'}]
+ const mk=(watchFail)=>({from(name){
+   if(name==='recruit_watchlist')return {select:()=>({in:async(_,ids)=>watchFail?{data:null,error:{code:'TEST'}}:{data:watch.filter(w=>ids.includes(String(w.id))),error:null}})}
+   const q=new Proxy({},{get(_,key){ if(key==='range')return lo=>({data:rows.slice(lo,lo+399),count:rows.length,error:null}); return ()=>q }})
+   return q
+ }})
+ const ok=await readMarkedEvents(mk(false),at,at,'DE')
+ // a: aktiv; b: deaktiviert; c: vor Aktivierung; d: nach Aktivierung; e: unbekannt; f/g: keine Watchlist-Kennung
+ assert.deepEqual(ok.data.map(e=>e.event_id),['a','d'])
+ // Watchlist nicht lesbar: Anzeige meldet Fehler (keine Markierung), Sync arbeitet ohne Markierungen weiter
+ const bad=await readMarkedEvents(mk(true),at,at,'DE')
+ assert.equal(bad.data,null); assert.equal(bad.error.code,'watchlist_read_failed')
+ const empty=await readMarkedEvents(mk(true),at,at,'DE','empty')
+ assert.deepEqual([empty.data,empty.error],[[],null])
+})
+test('7.1.11: deaktivierter Eintrag erzeugt keine Glocke und keinen Supporter-Treffer mehr',async()=>{
+ for(const view of ['live','own']){
+   const sb=fake('DE',null,'ok',undefined,at,at,{recruit_watchlist:[{id:999,active:false,activated_at:'2026-01-01T00:00:00Z'}]})
+   const r=await zoeQueryData(sb,{market:'DE',view,search:'',only:false,order:'diamonds',offset:0,limit:30},now,'test_viewer')
+   assert.equal(r.ok,true)
+   assert.equal((r.data.alerts??[]).length,0,view)
+   assert.equal((r.data.markings??[]).length,0,view)
+   assert.equal(r.data.items.some(p=>p.supporter?.giftTotal),false,view)
+ }
+})
+test('7.1.11: Supporter-Zustand nennt den Grund der Raumverbindung',async()=>{
+ const sb=fake('DE',null,'blocked')
+ const r=await zoeQueryData(sb,{market:'DE',view:'live',search:'',only:false,order:'diamonds',offset:0,limit:30},now,'test_viewer')
+ assert.deepEqual([r.data.supportState,r.data.supportRoomWs],['inactive','blocked'])
+ const ok=await zoeQueryData(fake('DE',null,'ok'),{market:'DE',view:'live',search:'',only:false,order:'diamonds',offset:0,limit:30},now,'test_viewer')
+ assert.deepEqual([ok.data.supportState,ok.data.supportRoomWs],['ok','ok'])
+ const miss=await zoeQueryData(fake('DE','live_room_events','error'),{market:'DE',view:'live',search:'',only:false,order:'diamonds',offset:0,limit:30},now,'test_viewer')
+ assert.deepEqual([miss.data.supportState,miss.data.supportRoomWs],['missing',undefined])
 })

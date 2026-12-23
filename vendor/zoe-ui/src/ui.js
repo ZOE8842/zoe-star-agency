@@ -222,8 +222,9 @@ function mount(el,api,opts={}){
     (view==='live'&&(result.feedOK===false||result.sourceOK===false))||
     (view==='own'&&liveOnly&&(result.teamOK===false||result.ownList?.state==='unclear')))return listingRows();
  const kind=support==='gift'?'Geschenke':'Besuche';
- const info='<div class="ownlist warn" role="status"><strong>'+kind+' · Erfassung aus</strong>'+
-    '<small>Die Raumverbindung ist aus. '+(result.total?'Nur bereits erfasste Ereignisse sind sichtbar.':'Aktuelle '+kind+' lassen sich nicht prüfen.')+'</small>'+
+ const why=supWhy(result.supportRoomWs);
+ const info='<div class="ownlist warn" role="status"><strong>'+kind+' · Erfassung '+esc(why.k)+'</strong>'+
+    '<small>'+esc(why.t)+' '+(result.total?'Nur bereits erfasste Ereignisse sind sichtbar.':'Aktuelle '+kind+' lassen sich nicht prüfen.')+'</small>'+
     btn('clear','Filter löschen','link')+'</div>';
  return info+(result.total?listingRows():'');
  }
@@ -299,7 +300,7 @@ function mount(el,api,opts={}){
  ${p.live?`${p.own?'<div id="preview"></div>':''/* 22.12.: kein Video-Platzhalter fuer fremde LIVEs */}${api.demo?'<small>Beispielprofil · simulierte LIVE-Daten</small>':(liveURL(p)?`<a href="${esc(liveURL(p))}" target="_blank" rel="noopener noreferrer" title="Externe Seite (TikTok)">LIVE öffnen · extern ${ic('ExternalLink',16)}</a>`:'<small>Kein gültiger TikTok-Link (Handle ungeprüft oder Stand unklar).</small>')+(testURL(p)?btn('room-test','LIVE ansehen','restore'):'')}`:''}
  ${/* Hotfix 7.1.5: Felder ohne Wert ausblenden (kompakt) */(stats=stats.filter(([,v])=>v!=='–'&&v!=='')).length?`<div class="stats">${stats.map(([txt,val])=>`<div><small>${txt}</small><strong>${val}</strong></div>`).join('')}</div>`:''}
  ${p.watch?`<div class="highlight">${ic('Star')}<div><strong>${esc(p.watch)}</strong><small>${p.gift?esc(p.gift.name)+' · '+fmt(p.gift.amount)+' '+esc(p.gift.unit):'Markierter Supporter · Geschenk unbestätigt'}</small></div></div>`:''}
- ${api.demo?'':supportBlock(p,result?.supportState)}
+ ${api.demo?'':supportBlock(p,result?.supportState,result?.supportRoomWs)}
  ${!p.own?pruefPanel(p)+(p.masterProfile?masterProfilePanel(p.masterProfile):''):''}
  ${creatorDetailPanel(p.detail)}
  ${!p.own?`<div class="foot">${decisions(p,true)}${/* ZOE 1.4: globales Deaktivieren nur in der Masterliste, eigene Admin-Aktion mit Begründung */view==='master'&&api.global&&p.status==='active'&&!p.hidden?btn('confirm-off',ic('X',16)+'Global deaktivieren …','restore'):''}<small>${p.status==='off'?'Globaler Ausschluss. Nur manuelles Aktivieren hebt ihn auf.':p.status==='mine'?'Gib das Profil zuerst frei, bevor du es persönlich ausblendest.':p.status==='taken'?'Von jemand anderem reserviert.':'„Ablehnen“ gilt nur für dich, alle anderen sehen das Profil weiter. „Bestätigen“ reserviert es für dich allein.'}</small></div>`:''}</div>`);

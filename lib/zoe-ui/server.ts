@@ -1075,6 +1075,8 @@ export async function zoeQueryData(
       alerts: currentAlerts,
       // Abgleich 1.7: inaktive Erfassung klar ausweisen (Raumverbindung nicht "ok")
       supportState: !supportOk ? "missing" : board.markets[req.market].roomWs === "ok" ? "ok" : "inactive",
+      // Hotfix 7.1.11: differenzierter Grund (gesperrt / veraltet / Fehler / noch nicht verbunden) statt pauschal "aus"
+      ...(supportOk && board ? { supportRoomWs: board.markets[req.market].roomWs } : {}),
       alertState: alertState(alertOk, data.armedAt, board ? board.markets[req.market].roomWs : null, data.events, req.market, now),
       // ZOE 1.4: Zaehlerfolge nur fuer die Scouting-Ansichten (Admin-Diagnose)
       ...(diag
