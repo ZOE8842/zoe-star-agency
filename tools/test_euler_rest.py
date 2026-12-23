@@ -437,6 +437,129 @@ class Codex27c0325(Basis):
         self.assertEqual(E.suche_agenturen(c, "andere")[0], "empty")  # close-Fehler geht nicht nach aussen
 
 
+class Codex4ce45f9(Basis):
+    """Befunde Codex-Review zu 4ce45f9."""
+
+    def test_p1_halt_wenn_header_nach_statuszeile_scheitern(self):
+        # wie echtes http.client: Statuszeile gelesen, dann bricht das Header-Lesen ab
+        v, st = attrappe()
+        v.getresponse = lambda selbst: (_ for _ in ()).throw(TimeoutError("header"))
+        c = E.EulerRest(lambda: KEY, self.ordner, lauf_id="l1", sitzung_id="s1", verbindung=v, uhr=UHR)
+        self.assertEqual(E.suche_agenturen(c, "ZOE STAR"), ("client_error", None))
+        self.assertIn("http=unklar", (self.ordner / E.HALT_DATEI).read_text(encoding="utf-8"))
+        self.assertIsNotNone(E._HALT_IM_PROZESS)
+        c2, st2 = self.client()
+        self.assertEqual(E.suche_agenturen(c2, "andere"), ("gesperrt_halt", None))
+        self.assertEqual(st2["anfragen"], 0)
+
+    def test_p1_kein_halt_wenn_nichts_gesendet(self):
+        # Fehler schon beim Senden (z. B. Verbindung abgelehnt): Euler hat nichts erhalten -> kein Dauerhalt
+        c, st = self.client(fehler=ConnectionRefusedError())
+        self.assertEqual(E.suche_agenturen(c, "ZOE STAR"), ("client_error", None))
+        self.assertFalse((self.ordner / E.HALT_DATEI).exists())
+
+    def test_p2_direkter_anfrage_aufruf(self):
+        c, st = self.client()
+        path, params = "/webcast/agencies/catalog/search", {"query": "ZOE STAR", "page": 1}
+        sch = (path, (("page", "1"), ("query", "ZOE STAR")))
+        with mock.patch.object(E, "KATALOGE_AKTIV", False):
+            with self.assertRaises(E.KatalogGesperrt):
+                c._anfrage("agencies", path, params, sch)
+        with self.assertRaises(E.KatalogGesperrt) as ctx:
+            c._anfrage("agencies", path, params, sch)  # ohne Sperre aus _get
+        self.assertEqual(str(ctx.exception), "ohne_sperre")
+        c._sperre_gehalten = True
+        with self.assertRaises(E.KatalogGesperrt) as ctx:
+            c._anfrage("room_gifts", f"/webcast/rooms/{R}/gifts", {}, ("x",))
+        self.assertEqual(str(ctx.exception), "unverified_code")
+        with self.assertRaises(E.KatalogGesperrt):
+            c._anfrage("room_gifts", path, params, sch)  # Route passt nicht zum Pfad
+        self.assertEqual(st["anfragen"], 0)
+
+
+CRLF = bytes([13, 10]).decode()
+
+
+class LokalerTropfServer(Basis):
+    """Echter http.client gegen einen lokalen Server auf 127.0.0.1, der byteweise troepfelt (kein Internet)."""
+
+    def _server(self, kopf, rumpf_stuecke):
+        import http.client
+        import socket
+        import threading
+        import time as t
+        srv = socket.socket()
+        srv.bind(("127.0.0.1", 0))
+        srv.listen(1)
+        stop = threading.Event()
+
+        def lauf():
+            try:
+                conn, _ = srv.accept()
+                conn.recv(65536)
+                for b in list(kopf) + list(rumpf_stuecke()):
+                    if stop.is_set():
+                        break
+                    conn.sendall(b)
+                    t.sleep(0.05)
+                conn.close()
+            except OSError:
+                pass
+            finally:
+                srv.close()
+        threading.Thread(target=lauf, daemon=True).start()
+        self.addCleanup(stop.set)
+        port = srv.getsockname()[1]
+
+        def verbindung(host, timeout=None):
+            self.assertEqual(host, "api.eulerstream.com")  # der Client verlangt den festen Host
+            return http.client.HTTPConnection("127.0.0.1", port, timeout=timeout)
+        return verbindung
+
+    def _lauf(self, verbindung):
+        import time as t
+        c = E.EulerRest(lambda: KEY, self.ordner, lauf_id="l1", sitzung_id="s1", verbindung=verbindung, uhr=UHR)
+        start = t.monotonic()
+        with mock.patch.object(E, "GESAMT_FRIST_S", 1.0), mock.patch.object(E, "TIMEOUT_S", 5):
+            erg = E.suche_agenturen(c, "ZOE STAR")
+        return erg, t.monotonic() - start
+
+    @staticmethod
+    def _einzeln(text):
+        return [bytes([x]) for x in text.encode()]
+
+    def test_429_dann_troepfelnde_header(self):
+        kopf = self._einzeln("HTTP/1.1 429 Too Many Requests" + CRLF + "X-Langsam: " + "a" * 400)
+        erg, dauer = self._lauf(self._server(kopf, lambda: []))
+        self.assertEqual(erg, ("client_error", None))
+        self.assertLess(dauer, 4.0)  # Zeitgeber hat den Socket nach ~1 s geschlossen
+        self.assertTrue((self.ordner / E.HALT_DATEI).exists())
+        self.assertFalse((self.ordner / E.SPERR_LOCK).exists())
+
+    def test_200_dann_troepfelnder_body(self):
+        kopf = [("HTTP/1.1 200 OK" + CRLF + "Content-Type: application/json" + CRLF
+                 + "Content-Length: 100000" + CRLF + CRLF).encode()]
+        erg, dauer = self._lauf(self._server(kopf, lambda: [b" "] * 400))
+        self.assertEqual(erg, ("client_error", None))
+        self.assertLess(dauer, 4.0)
+        self.assertIsNotNone(E._HALT_IM_PROZESS)
+
+    def test_200_chunked_troepfelt(self):
+        kopf = [("HTTP/1.1 200 OK" + CRLF + "Transfer-Encoding: chunked" + CRLF + CRLF).encode()]
+        stueck = ("1" + CRLF + " " + CRLF).encode()
+        erg, dauer = self._lauf(self._server(kopf, lambda: [stueck] * 400))
+        self.assertEqual(erg, ("client_error", None))
+        self.assertLess(dauer, 4.0)
+
+    def test_schnelle_gueltige_antwort_ok(self):
+        body = json.dumps({"code": 200, "agencies": [], "has_more": False}).encode()
+        kopf = [("HTTP/1.1 200 OK" + CRLF + "Content-Type: application/json" + CRLF + "Content-Length: "
+                 + str(len(body)) + CRLF + CRLF).encode() + body]
+        erg, dauer = self._lauf(self._server(kopf, lambda: []))
+        self.assertEqual(erg, ("empty", ((), False)))
+        self.assertIsNone(E._HALT_IM_PROZESS)
+
+
 class DedupKontingent(Basis):
     def test_dedup_im_lauf(self):
         c, st = self.client(body={"code": 200, "agencies": [], "has_more": False})

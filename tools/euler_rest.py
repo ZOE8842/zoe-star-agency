@@ -22,6 +22,8 @@ from __future__ import annotations
 import json
 import os
 import re
+import socket
+import threading
 import time
 from datetime import datetime, timezone
 from http.client import HTTPSConnection
@@ -90,6 +92,7 @@ class EulerRest:
         self._gemerkt = {}  # Deduplizierung je Lauf
         self._erlaubter_raum = None  # nur waehrend raum_geschenke gesetzt (Codex P1)
         self._sperre_behalten = False  # True, wenn die Haltdatei nicht geschrieben werden konnte
+        self._sperre_gehalten = False  # nur waehrend _get die Sperrdatei haelt
         self.protokoll = []  # nur Status, Nutzanzahl, Zeit, Verbrauch
 
     # -- Schutz vor dem Netz ------------------------------------------------------------------
@@ -199,6 +202,7 @@ class EulerRest:
             return self._gemerkt[schluessel]
         self._pruefe_halt()
         lock = self._sperre_nehmen()
+        self._sperre_gehalten = True
         try:
             # erneut unter der Sperre: Datei UND Prozessmerker (Codex P2: Wettlauf)
             if _HALT_IM_PROZESS is not None:
@@ -206,6 +210,7 @@ class EulerRest:
             self._pruefe_halt()
             return self._anfrage(route, path, params, schluessel)
         finally:
+            self._sperre_gehalten = False
             if not self._sperre_behalten:
                 try:
                     os.unlink(lock)
@@ -213,15 +218,48 @@ class EulerRest:
                     pass  # verwaiste Sperre -> naechster Lauf fragt nicht an (fail-closed)
 
     def _anfrage(self, route, path, params, schluessel):
+        # Codex-Review 4ce45f9 Punkt 2: auch bei direktem Aufruf alle Schranken unmittelbar vor dem Netz
+        if KATALOGE_AKTIV is not True:
+            raise KatalogGesperrt("schalter_aus")
+        if _HALT_IM_PROZESS is not None:
+            raise KatalogGesperrt("halt")
+        if self._sperre_gehalten is not True:
+            raise KatalogGesperrt("ohne_sperre")  # nur aus _get heraus (Sperre gehalten)
+        if self._route(path) != route or type(params) is not dict:
+            raise KatalogGesperrt("route_nicht_freigegeben")
+        self._schranken(route, path, params)
+        self._pruefe_halt()
         kopf = self._kopf()  # vor Kontingent und Netz: fehlt der Schluessel, wird nichts verbraucht
         verbrauch = self._kontingent_buchen(route)
         ziel = path + ("?" + urlencode(sorted(params.items())) if params else "")
-        # Codex P2: Gesamtfrist ab Verbindungsaufbau, nicht erst nach den Headern
+        # Codex P2 / Review 4ce45f9 Punkt 3: Gesamtfrist ab Verbindungsaufbau; ein Zeitgeber schliesst den
+        # Socket hart, damit troepfelnde Header, Bodies oder Chunk-Daten die Frist nicht umgehen
         ende = time.monotonic() + GESAMT_FRIST_S
         conn = None
+        gesendet = False
+        abgelaufen = threading.Event()
+
+        def abbrechen():
+            abgelaufen.set()
+            sock = getattr(conn, "sock", None)
+            if sock is not None:
+                try:
+                    sock.shutdown(socket.SHUT_RDWR)
+                except Exception:
+                    pass
+                try:
+                    sock.close()
+                except Exception:
+                    pass
+        wecker = threading.Timer(GESAMT_FRIST_S, abbrechen)
+        wecker.daemon = True
         try:
             conn = self._verbindung(HOST, timeout=TIMEOUT_S)  # Codex P2: auch Konstruktorfehler filtern
+            wecker.start()
             conn.request("GET", ziel, headers=kopf)
+            gesendet = True  # ab hier hat Euler die Anfrage: unklarer Ausgang -> dauerhaft halten
+            if abgelaufen.is_set():
+                raise TimeoutError
             r = conn.getresponse()
             status = r.status
             if status in (401, 403, 429):
@@ -232,7 +270,7 @@ class EulerRest:
                 return status, None
             teile, groesse = [], 0
             while True:
-                if time.monotonic() > ende:
+                if abgelaufen.is_set() or time.monotonic() > ende:
                     raise TimeoutError
                 stueck = r.read(65536)
                 if not stueck:
@@ -241,13 +279,18 @@ class EulerRest:
                 if groesse > MAX_BYTES:
                     raise ValueError("zu_gross")
                 teile.append(stueck)
-            if time.monotonic() > ende:
+            if abgelaufen.is_set() or time.monotonic() > ende:
                 raise TimeoutError  # Codex P2: EOF erst nach Fristablauf zaehlt nicht
         except Exception as exc:
             name = type(exc).__name__
+            if gesendet:
+                # Review 4ce45f9 Punkt 1: Anfrage abgeschickt, Ausgang unklar (z. B. 401/403/429 und danach
+                # Header-Timeout, Verbindungsabbruch, zu grosse Header) -> wie ein Sperrstatus dauerhaft halten
+                self._halt_schreiben(route, "unklar")
             self._log(route, "netzfehler", None, verbrauch)
             raise RuntimeError(f"netz_{name}") from None  # nie Pfad, Parameter oder Schluessel im Text
         finally:
+            wecker.cancel()  # Zeitgeber auf jedem Weg beenden
             if conn is not None:
                 try:
                     conn.close()
