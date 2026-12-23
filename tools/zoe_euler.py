@@ -61,6 +61,14 @@ def digits(value, size=32):
 # wie supporter_gifts.SEC_UID_RE/watch_from_items: Format und mindestens ein Grossbuchstabe
 SEC_UID_RE = re.compile(r"^[A-Za-z0-9_-]{20,128}\Z")
 WATCH_MAX_AGE_MS = 300000
+# Toleranz fuer eine leicht NACHGEHENDE lokale Uhr (Oberchat 23.12.2026, Entwurf 02): generated_at setzt der App-Server
+# mit seiner Uhr, jetzt - generated_at = Antwortlaufzeit + Abweichung der lokalen Uhr. Der Windows-Zeitdienst gleicht
+# nur etwa alle 9 Std. ab; schon wenige Zehntelsekunden Nachgehen machten den Wert negativ und endeten mit
+# empty_watchlist und Halt. Bis 30 s "Zukunft" gilt der Stand als frisch (vgl. Zuteilung: -60 s in euler_aufrufer);
+# weiter in der Zukunft bleibt er abgelehnt. Die Obergrenze (5 Min.) bleibt unveraendert. Das Alter wird nirgends
+# weitergereicht; die Aktivierungsregel (activated_at <= generated_at, Ereignis erst ab Aktivierung und nie vor der
+# lokalen Uhr, Room._read) bleibt unveraendert und damit konservativ.
+WATCH_CLOCK_SKEW_MS = 30000
 # gleiche Regel wie EventSchema.event_id in app/api/sync/live-rooms/route.ts
 EVENT_ID_RE = re.compile(r"[A-Za-z0-9:_.-]{3,200}")
 
@@ -68,7 +76,8 @@ EVENT_ID_RE = re.compile(r"[A-Za-z0-9:_.-]{3,200}")
 def watch_index(snapshot, now):
     """EULER-ONLY-0540 Punkt 10: Watchlist -> ({sec_uid: (ref, activated_ms)}, vollstaendig).
 
-    * Gesamtantwort unvollstaendig (Zaehler passt nicht, kein Stand, aelter als 5 Min.): keine Markierung.
+    * Gesamtantwort unvollstaendig (Zaehler passt nicht, kein Stand, aelter als 5 Min. oder mehr als 30 s in der
+      Zukunft der lokalen Uhr, WATCH_CLOCK_SKEW_MS): keine Markierung.
     * Einzelne ungueltige Zeilen fallen weg und machen den Stand "unvollstaendig".
     * Widerspruechliche Identitaeten (eine sec_uid mit zwei IDs, eine ID mit zwei sec_uid): beide raus.
     Wirft nie fuer einzelne Zeilen, damit Raumwerte (Zuschauer, Likes) weiter verarbeitet werden."""
@@ -78,7 +87,7 @@ def watch_index(snapshot, now):
     except (TypeError, KeyError, ValueError, AttributeError):
         return {}, False
     if (not isinstance(items, list) or type(count) is not int or len(items) != count
-            or not 0 <= now - generated <= WATCH_MAX_AGE_MS):
+            or not -WATCH_CLOCK_SKEW_MS <= now - generated <= WATCH_MAX_AGE_MS):
         return {}, False
     complete = True
     by_sec, by_ref = {}, {}
