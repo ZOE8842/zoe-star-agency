@@ -78,6 +78,12 @@ async function trigger(req: NextRequest) {
   const denied = checkCronAuth(req);
   if (denied) return denied;
 
+  // Entscheidung Nesip E2 (22.12.2026): Rankings aus. Keine "Tagesranking ist da"-Benachrichtigung an Creator
+  // (Ziel /portal/admin/ranking ist für Creator ohnehin nicht erreichbar). Wieder an nur mit RANKING_NOTIFY=an.
+  if (process.env.RANKING_NOTIFY !== "an") {
+    return NextResponse.json({ ok: true, sent: 0, skipped: "E2: Rankings aus" });
+  }
+
   const db = createClient(
     process.env.NEXT_PUBLIC_SUPABASE_URL!,
     process.env.SUPABASE_SERVICE_ROLE_KEY!,
