@@ -47,11 +47,13 @@ function mount(el,api,opts={}){
  /* Codex-P2: autoGen macht auch einen noch ausstehenden Start ungueltig (Abbruch waehrend des ersten Aufrufs) */
  /* ENTWURF 0088 (Codex B1-0831): genau diesen Auftrag abbrechen. Fehler sichtbar melden (nicht verschlucken);
     ein nicht abgebrochener Auftrag reserviert trotzdem nichts, weil nur diese Oberflaeche ihn abschliesst. */
+ const CANCEL_UNCONFIRMED='Abbruch nicht bestätigt. Bitte Meine Auswahl prüfen.';
  function cancelOrder(order){
    if(!Number.isSafeInteger(order)||order<1||!api.takeCancel)return Promise.resolve();
    return Promise.resolve().then(()=>api.takeCancel({order})).catch(()=>{
-     if(!disposed)toast('Auftrag konnte nicht abgebrochen werden. Er wird nicht reserviert und läuft ab.');
-     else try{window.console?.warn?.('ZOE: Auftrag '+order+' konnte beim Schliessen nicht abgebrochen werden')}catch{}
+     /* Codex B1-0845: neutral melden. Ist die Ansicht schon weg, Hinweis fuer das naechste Oeffnen merken */
+     if(!disposed)toast(CANCEL_UNCONFIRMED);
+     else try{window.sessionStorage.setItem('zoe:abbruch-offen','1')}catch{}
    });
  }
  function stopAuto(){autoGen++;if(autoTake){clearTimeout(autoTake.timer);/* ENTWURF 0088: offener Auftrag wird abgebrochen */if(autoTake.order)cancelOrder(autoTake.order);autoTake=null;$('#take-status').hidden=true}}
@@ -613,7 +615,8 @@ function mount(el,api,opts={}){
  function go(v,watch=false,write=true){
  v=NO_MASTER(v);
  /* 00 (Codex-P2 B1): Ansichtswechsel beendet das automatische Bestaetigen */
- if(autoTake&&v!==view){stopAuto();toast('Ansicht gewechselt. Automatische Bestätigung beendet.')}
+ /* ENTWURF 0088 (Pruefer-P3 c82fdfc): auch waehrend einer ausstehenden Klick-Antwort (popstate) beenden */
+ if(v!==view){if(autoTake)toast('Ansicht gewechselt. Automatische Bestätigung beendet.');stopAuto()}
  if(v==='push'&&!api.demo){
    if(market!=='DE')return toast('Push-Zeiten sind nur für Deutschland verfügbar.');
    return window.location.assign('/portal/admin/planung');
@@ -688,7 +691,8 @@ function mount(el,api,opts={}){
        :r&&r.reason==='status_unklar'?'LIVE-Status gerade unklar. Noch nicht reserviert.':wait);
      later();
    }catch(e){
-     if(current()){job.order=0;stopAuto();await refresh();toast(typeof e?.zoe==='string'?e.zoe:'Nicht reserviert. Bitte Status prüfen.')}
+     /* Pruefer-P2 (c82fdfc): Auftrag nicht verwaisen lassen -> abbrechen (stopAuto -> cancelOrder) */
+     if(current()){stopAuto();await refresh();toast(typeof e?.zoe==='string'?e.zoe:'Nicht reserviert. Bitte Status prüfen.')}
    }finally{pending=false}
  };
  later();
@@ -836,6 +840,8 @@ function mount(el,api,opts={}){
  /* ZOE-1.5 M1: Menü und Kopf sofort, Daten folgen */
  header();$('#body').innerHTML='<p class="loading" role="status">Daten werden geladen …</p>';
  refresh();
+ /* Codex B1-0845: beim letzten Schliessen nicht bestaetigter Abbruch -> jetzt sichtbar melden */
+ try{if(!api.demo&&window.sessionStorage.getItem('zoe:abbruch-offen')){window.sessionStorage.removeItem('zoe:abbruch-offen');toast(CANCEL_UNCONFIRMED)}}catch{}
  return {refresh:reload,destroy(){disposed=true;stopAuto();bindings.abort();removeTiles();++token;close();clearTimeout(notice);clearTimeout(throttle);clearTimeout(leadTimer);++leadToken;clearInterval(staleTimer);unsubscribe?.();window.removeEventListener('storage',reload);brandCtl.dispose();root.innerHTML='';window.dispatchEvent(new Event('zoe:refresh-slot'));}};
 }
 window.ZoeUI={mount};

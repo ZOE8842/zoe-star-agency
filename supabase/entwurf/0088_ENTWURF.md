@@ -73,7 +73,7 @@ Restrisiko: `live_ingest` nimmt für Prüfzeilen ebenfalls die Creator-Sperre, a
 - Das Warten in ui.js zeigt „bei Auswahl LIVE“, Frist und Grund. Abbrechen, andere Entscheidung, Ansichts- oder Marktwechsel brechen den Auftrag ab.
 - Ganzer Weg mit Testdaten: `tests/b1-klick-weg.test.mjs` (Oberfläche, Originalquelltext des Servers, Prüfdienst, Abschluss, Frist, Abbruch, Ansichtswechsel, neu/Backstage, fehlende Migration).
 
-## Tests (PGlite, `tests/b1-klick-0088-db.test.mjs`, 27/27)
+## Tests (PGlite, `tests/b1-klick-0088-db.test.mjs`, 29/29)
 
 Abgedeckt sind:
 - Rechte
