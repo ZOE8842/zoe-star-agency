@@ -778,6 +778,9 @@ def probe(room, handle, api_key, *, control_dir, approved, reserve_once, watchli
         with connect("wss://ws.eulerstream.com?" + query, open_timeout=max(0.1, min(8, until - time.monotonic())),
                      close_timeout=2, max_size=1000000, proxy=None, logger=logger) as ws:
             opened = True
+            # EULER-ECHTZEIT-0930 (Codex-Patch, von 00 geprueft): Beginn DIESER Verbindung, keine alte Zeit aus der
+            # Raumzuteilung. self.connected wird nur in der Echtzeitpruefung (_read) gelesen.
+            room.connected = now()
             while time.monotonic() < until:
                 guard()
                 rest = until - time.monotonic()  # Codex-P2: Restzeit NACH guard(), kein Mindestwert ueber die Frist
@@ -789,7 +792,8 @@ def probe(room, handle, api_key, *, control_dir, approved, reserve_once, watchli
                     continue
                 guard()
                 # Codex-P2 (c848774): Ablage nur mit der RESTFRIST, damit die Gesamtfrist haelt
-                rows = room.convert(json.loads(raw), snapshot, now(), enqueue=enqueue,
+                # nur der direkte Empfangspfad ist Echtzeit; Nachlauf/Replay (convert direkt, EulerLauf) bleibt False
+                rows = room.convert(json.loads(raw), snapshot, now(), realtime=True, enqueue=enqueue,
                                     enqueue_frist_s=until - time.monotonic())
                 for event in rows["events"]:
                     if event["event_id"] in unique:

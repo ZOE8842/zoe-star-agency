@@ -167,3 +167,18 @@ Grenzen der Zustandsmeldung (Prüfer 76922ec, P3):
 - `no_queue` (Aufrufer ohne Ablage) meldet `euler_ungeprueft`/`degraded`, keinen Rückweg, keinen Halt, keinen Euler-Kontakt.
 - Die Ablage-Frist ist auf die Restzeit des Laufs begrenzt (`enqueue_frist_s`), damit die Gesamtfrist hält.
 - Eine Euler-Zeile mit ALL zählt ausschließlich als Sperre.
+
+## EULER-ECHTZEIT-0930 (23.12.2026, Agent 00)
+
+- **Befund bestätigt (zuerst rot):** `probe` hat `convert` nie mit `realtime=True` aufgerufen. Dadurch galt jedes Geschenk als nachträglich, und `lib/zoe-ui/supporter.ts:72` (`e.realtime !== true`) schloss es von den Echtzeit-Hinweisen aus. Die Historie war nicht betroffen.
+  - Codex' Test `tools/test_zoe_euler_rt.py` war auf c848774/2dac716 rot und ist nach dem Patch grün (DE/FR; 0, −5000, −5001, +1000 ms).
+- **Patch übernommen:** `room.connected = now()` wird beim Öffnen jeder Verbindung gesetzt. `realtime=True` gilt nur im direkten Empfangspfad von `probe`. `Room.convert` und `EulerLauf.convert` behalten `realtime=False` als Standard (Nachlauf/Replay), abgesichert per Test.
+- **Neusetzen von `room.connected`:** `self.connected` wird nur in der Echtzeitprüfung von `_read` gelesen (Init in `Room.__init__`, Übergabe aus `EulerLauf.open`). Andere Nutzer gibt es nicht.
+  - Ein `Room` wird je Lauf und Raum nur einmal verbunden (`EulerLauf.versuch`). Ein zweites Öffnen würde die Zeit nur nach vorn setzen, die Echtzeit wird damit strenger.
+- **Nachlieferung beim Verbinden:** Ob Euler beim Verbinden ältere Ereignisse nachliefert, ist in Eulers Doku nicht belegt, und ein Mitschnitt fehlt. Die Regel lässt nur Ereignisse ab 5 s vor Verbindungsbeginn als Echtzeit zu, und höchstens 60 s alt.
+  - Liefert Euler doch nach, gelten ältere Ereignisse korrekt als nachträglich.
+  - Höchstens Ereignisse aus den letzten 5 s vor dem Verbinden können als Echtzeit erscheinen. Das ist vertretbar, weil sie zur laufenden Sitzung gehören und sehr frisch sind.
+- **Uhrabweichung (nicht geändert, zur Entscheidung):** Echtzeit verlangt `0 ≤ jetzt − Quellzeit`. Ein Ereignis mit Quellzeit in der Zukunft gilt als nachträglich, im Test schon bei +1 s.
+  - Geht die PC-Uhr gegenüber TikTok nach, fallen echte Live-Geschenke aus den Echtzeit-Hinweisen. In der Historie bleiben sie, `occurred_at = min(Quellzeit, Ankunft)`.
+  - Vorschlag: eine benannte Toleranz für Zukunftszeiten von z. B. 2 s, vergleichbar mit der 2-Minuten-Grenze der Import-API, nur nach Entscheidung. Vorher die PC-Uhr per NTP prüfen.
+- Der Diamantwert bleibt `None`.
