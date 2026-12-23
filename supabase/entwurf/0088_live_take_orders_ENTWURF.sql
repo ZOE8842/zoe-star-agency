@@ -1,44 +1,56 @@
--- 0088 ENTWURF v5 · B1 „Bestätigen“: manueller Klick als eigener, gebundener Auftrag
+-- 0088 ENTWURF v6 · B1 „Bestätigen“: manueller Klick als eigener, gebundener Auftrag (einheitlicher Weg)
 -- NUR ENTWURF. NICHT EINSPIELEN ohne Codex-PASS und Nesips direktes „Ja“.
 --
--- Auftrag Oberchat 23.12. 07:2x/07:31 (Codex B1-0731):
---   * Manueller Klick serverseitig unveränderlich an Nutzer, Creator, Markt, Raum, Sitzung und Version gebunden.
---   * Eigene Auftrags-ID, Frist ab echtem Klick, nicht bei Polling erneuert.
---   * Automatische Aufträge (check_requested_at) überschreiben oder erledigen ihn nicht: nur ein Ergebnis zu
---     genau dieser Auftrags-ID kann ihn erledigen, einmal. Negativbefund beendet ihn, Ablauf ist sichtbar.
---   * Keine automatische Reservierung nach Abbruch. Keine stillschweigende Lockerung der 3-Minuten-Regel.
+-- v6 (Entscheidung Oberchat 23.12., nach Codex-Review gegen die EINGESPIELTE live_decide, md5 63aee93e…):
+--   * Grundsatz: live_take_* reserviert in KEINEM Fall, in dem die eingespielte live_decide('green') bei
+--     denselben Daten ablehnt. Belegquelle ist ausschließlich live_eligibility_checks (wie live_decide).
+--     live_take_open, live_take_report und live_take_results (v5) entfallen. Der Prüfdienst bleibt wie heute
+--     (arbeitet über live_rooms.check_requested_at, schreibt live_eligibility_checks).
+--   * Der Klick fordert über den bestehenden, budgetierten Weg an: live_check_attempt mit FESTEN Grenzen
+--     (180/Std., 30/Block, wie CHECK_HOUR_CAP/CHECK_BLOCK in lib/live/selection.ts). Nie Werte aus dem Browser,
+--     kein reservierter Anteil für Klicks. live_check_attempt, live_request_check und live_decide bleiben unverändert.
+--   * Je Auftrag höchstens EINE erfolgreiche Anforderung (oder Anhängen an eine bestehende). Keine zweite Prüfung.
+--   * 5-Minuten-Regel wie live_request_check (Anforderung bis einschließlich 5 Min. alt bleibt bestehen):
+--       a) leer oder älter als 5 Min.: über live_check_attempt neu anfordern ('neu'; 'zyklus' wenn beantwortet;
+--          'unbeantwortet' wenn nicht, dort greift retry_used der Datenbank), Auftrag anlegen.
+--       b) höchstens 5 Min. alt, unbeantwortet: Auftrag an diese Anforderung hängen, nichts ändern.
+--       c) höchstens 5 Min. alt, beantwortet: reichen die Belege nach den Regeln von live_decide, Auftrag anlegen
+--          (finish reserviert damit); sonst sofort ablehnen „gerade_geprueft“ mit retry_in_s, kein Auftrag.
+--       d) Raum/creator_id fehlt oder Anforderung in der Zukunft: ablehnen, kein Auftrag.
+--     „Beantwortet“ wie im Raster (lib/live/selection.ts anforderbar): ein Befund des Creators im Markt mit
+--     gleichem Raum oder ohne Raum hat checked_at >= Anforderung (und <= jetzt), gleich mit welchem Ergebnis.
+--   * Budget ausgeschöpft (budget/block/Übergang): Auftrag wartet; finish versucht die Anforderung höchstens alle
+--     30 s erneut (nie über das Budget). Ohne Prüfung endet der Auftrag nach 15 Min. mit „kein_pruefbudget“.
+--     Andere Ablehnungen von live_check_attempt (retry_used, stale, bad_request) gelten auch für den Klick.
+--     Abgelehnte Versuche schreiben kein Versuchsprotokoll und verbrauchen kein Budget (live_check_attempt
+--     kehrt vor dem INSERT zurück). Nebenwirkung je Aufruf: Aufräumen alter Zeilen + kurze Marktsperre.
+--   * Budget-Zählung wie der Raster: „fremde“ Anforderungen der letzten Stunde (nicht im Versuchsprotokoll,
+--     z. B. klassisches Bestätigen über live_request_check) werden abgezogen; ist das Protokoll jünger als eine
+--     Stunde (Übergang, Raster: vollStunde), gilt fail-closed „Budget ausgeschöpft“. Gezählt wird UNTER der
+--     Marktsperre von live_check_attempt. LÜCKE (wie heute im Raster, nicht „exakt“): live_request_check nimmt
+--     diese Sperre nicht. Setzt es zwischen Zählen und Anfordern eine Anforderung, wird sie erst beim nächsten
+--     Aufruf abgezogen; Überschreitung höchstens um die Zahl gleichzeitiger live_request_check-Aufrufe.
+--   * Abschluss wie live_decide('green') gegen das AKTUELLE check_requested_at: Anforderung vorhanden und nicht
+--     in der Zukunft; Sichtung LIVE, status_at >= Anforderung, höchstens 3 Min. alt; neuester Befund des Creators
+--     im Markt eligible, gleicher Raum, checked_at >= Anforderung und >= Sitzungsbeginn, höchstens 3 Min. alt;
+--     kein Widerspruch bei gleichem checked_at. Eine von außen erneuerte Anforderung macht ältere Belege ungültig;
+--     die Auftragsfrist (15 Min. ab Klick) verlängert sich dadurch nie.
+--   * Beantwortet und nicht einladbar/unknown/error: sofort Ende „nicht_einladbar“. Einladbar, aber Beleg reicht
+--     nicht (z. B. Sichtung nach der Anforderung fehlt): warten, bis der Befund älter als 3 Min. ist, dann Ende.
+--   * finish ruft nur der Browser (Polling). Wird die Seite geschlossen, reserviert niemand; der Auftrag läuft nach
+--     15 Min. ab und wird beim nächsten Klick/Abruf geschlossen. Ein abgelaufener Auftrag blockiert nichts.
+--   * Sperrreihenfolge: Creator (live_lock_creator) -> Auftrag -> Markt (wie live_check_attempt) -> Raumzeile.
+--     live_decide: Creator -> Entscheidung. Raster/live_check_attempt: Markt -> Raumzeile. live_request_check:
+--     nur Raumzeile. live_ingest: Creator -> Raumzeile. Keine Gegenreihenfolge (Paralleltest).
 --
--- Varianten:
---   A (gezielter frischer LIVE-Beleg je Raum aus bestehender erlaubter Quelle): laut 02 (23.12.) NICHT umsetzbar.
---     Es gibt keine solche Quelle (Feed nicht zielbar, FR-Suche nur Stichwort + Tageslimit, TikTokLive gesperrt,
---     Backstage live_room_list nur eigene Agentur-Creator). Der Einladbarkeitsprüfer liefert kein LIVE-Signal.
---   B: LIVE zählt beim Klick. Anzeige „bei Auswahl LIVE“, keine Aussage über aktuelles LIVE.
---     Eigene Produktentscheidung von Nesip. Umschalter live_take_live_rule():
---       'streng'     = Standard in diesem Entwurf: LIVE-Beleg auch beim Abschluss höchstens 3 Min. alt (keine Lockerung)
---       'beim_klick' = Variante B, nur nach Nesips Entscheidung (Funktion per eigener Migration umstellen)
+-- Varianten (unverändert): live_take_live_rule() 'streng' (Standard) oder 'beim_klick' (nur nach Nesips
+-- Entscheidung, betrifft nur die Prüfung beim Klick). Sichtungsfrist beim Klick Standard 3 Min.
+-- (live_take_klick_frist), Belege beim Abschluss IMMER 3 Min. (live_take_beleg_frist). Beim Abschluss gilt in
+-- jeder Variante jede Regel von live_decide, auch die Sichtung nach der Anforderung.
 --
--- Offen benannte Lücken (nicht durch diesen Entwurf gelöst):
---   (a) Raumende ist heute nicht erkennbar: nur der gesperrte Raumleser setzt „ended“, der Feed meldet nur „live“.
---       In 'beim_klick' sperrt eine fehlende Sichtung nach dem Klick NICHT (sonst wieder zweite Sichtung nötig).
---       Gestoppt wird bei ausdrücklichem Ende (status <> 'live'), anderem Raum/anderer Sitzung desselben Creators,
---       Teamwechsel, Fremdreservierung oder negativem/widersprüchlichem Befund nach dem Klick.
---       Folge in 'beim_klick': Ein inzwischen beendetes LIVE kann reserviert werden.
---   (c) Fällt ein Prüflauf aus, verfallen bei 15 Min. Frist laut 02 rechnerisch 78 % (DE) bzw. 68 % (FR) der Klicks.
---       Der Auftrag läuft dann sichtbar als „abgelaufen“ aus. Kein Verlängern durch Polling.
---   Backstage prüft je Block nach Handle: ein Ergebnis kann gleichzeitig für einen automatischen und den manuellen
---   Auftrag gelten. Die room_id im Ergebnis ist die des Auftrags, Backstage bestätigt sie nicht.
---   Restrisiko: live_ingest nimmt für Prüfzeilen ebenfalls die Creator-Sperre (0068), automatische Ergebnisse sind
---   also serialisiert. Übrig bleibt nur ein verspätet gelieferter Befund (älteres checked_at), für beide Wege gleich.
---   Negativbefunde zählen fail-closed auch mit Zeitstempel in der Zukunft (Uhrabweichung, Prüfer-P1).
---   Negativbefunde zählen je Markt (Backstage DE/FR prüft getrennt); eine Reservierung gilt marktübergreifend.
---   OFFENE LÜCKE (Prüfer-P2): live_decide('green') und live_request_check bleiben für authenticated aufrufbar.
---   Eine Reservierung ohne Auftrag ist per direktem RPC weiter möglich, bis eine Folgemigration den Grün-Pfad in
---   live_decide sperrt (erst NACH Umstellung der App, eigene Entscheidung). Der klassische Admin (decideLive,
---   altes LIVE-Raster) nutzt diesen Weg heute; der App-Entwurf prep/b1-klick-app sperrt dort „Übernehmen“.
---   Rückweg: zuerst die App zurückrollen (sie ruft live_take_* auf), dann 0088_rueckweg.
---   Budget: manuelle Prüfungen laufen nicht über live_check_attempt (Stundenbudget); Zählung mit 02 klären.
---
--- Nicht geändert: live_decide, live_request_check, live_check_attempt, live_eligibility_checks.
+-- OFFENE LÜCKE (Prüfer-P2, unverändert): live_decide('green') und live_request_check bleiben für authenticated
+-- aufrufbar (klassischer Weg). Rückweg: zuerst die App zurückrollen, dann 0088_rueckweg.
+-- Nicht geändert: live_decide, live_request_check, live_check_attempt, live_eligibility_checks, live_rooms.
 
 begin;
 
@@ -52,74 +64,138 @@ create table if not exists public.live_take_orders (
   started_known boolean not null default true,    -- false: beim Klick nur first_seen_at bekannt
   expected_version integer not null check (expected_version >= 0),
   clicked_at timestamptz not null default now(),  -- echter Klick, Grundlage der Frist
-  click_live_at timestamptz not null,             -- status_at des Raums beim Klick (LIVE beim Klick)
+  click_live_at timestamptz not null,             -- status_at des Raums beim Klick
   expires_at timestamptz not null,
+  -- v6: die EINE Anforderung des Auftrags (check_requested_at); null = wartet auf Budget
+  request_at timestamptz,
+  request_kind text check (request_kind is null or request_kind in ('neu', 'zyklus', 'unbeantwortet', 'angehaengt')),
+  attempt_at timestamptz,                         -- letzter eigener Anforderungsversuch (30-s-Abstand)
   state text not null default 'offen'
     check (state in ('offen', 'erledigt', 'abgelehnt', 'abgelaufen', 'abgebrochen')),
   reason text check (reason is null or reason ~ '^[a-z_]{2,40}$'),
-  result_id bigint,
+  result_id bigint,                               -- live_eligibility_checks.id des Belegs bei 'erledigt'
   closed_at timestamptz,
   check (expires_at > clicked_at),
-  check ((state = 'offen') = (closed_at is null))
+  check ((state = 'offen') = (closed_at is null)),
+  check ((request_at is null) = (request_kind is null))
 );
--- höchstens ein offener Auftrag je Nutzer und Creator (Doppel-Tab)
 create unique index if not exists live_take_orders_one_open
   on public.live_take_orders (user_id, creator_id) where state = 'offen';
 create index if not exists live_take_orders_open_market
   on public.live_take_orders (market, clicked_at) where state = 'offen';
 alter table public.live_take_orders enable row level security;
-revoke all on table public.live_take_orders from public, anon, authenticated;
+-- Codex 0088-Review: alle Rechte entziehen, nur Lesen für service_role (keine geerbten REFERENCES/TRIGGER)
+revoke all on table public.live_take_orders from public, anon, authenticated, service_role;
 grant select on table public.live_take_orders to service_role;
--- Pruefer-P3: service_role schreibt nur ueber die Funktionen (Supabase-Standardrechte entziehen)
-revoke insert, update, delete, truncate on table public.live_take_orders from service_role;
+revoke all on sequence public.live_take_orders_id_seq from public, anon, authenticated, service_role;
 
--- Ergebnisse des Prüfdienstes je manuellem Auftrag. Eigene Tabelle (Codex-P2: kein Konflikt mit dem
--- Unique-Schlüssel von live_eligibility_checks, wenn dasselbe Ergebnis auch automatisch gemeldet wird).
--- Mehrere Meldungen je Auftrag erlaubt (Codex-P1: ein späterer Negativbefund darf nicht verloren gehen).
-create table if not exists public.live_take_results (
-  id bigint generated always as identity primary key,
-  order_id bigint not null references public.live_take_orders (id) on delete cascade,
-  market text not null check (market in ('DE', 'FR')),
-  creator_id text not null,
-  room_id text not null check (room_id ~ '^[0-9]{1,32}$'),
-  result text not null check (result in ('eligible', 'not_eligible', 'unknown', 'error')),
-  checked_at timestamptz not null,
-  source text not null check (source ~ '^[a-z0-9_]{2,40}$'),
-  reason text check (reason is null or length(reason) <= 200),
-  created_at timestamptz not null default now(),
-  unique (order_id, result, checked_at, source)   -- Pruefer-P3: identische Meldung nur einmal
-);
-create index if not exists live_take_results_creator on public.live_take_results (market, creator_id, checked_at desc);
-create index if not exists live_take_results_order on public.live_take_results (order_id, checked_at desc, id desc);
-alter table public.live_take_results enable row level security;
-revoke all on table public.live_take_results from public, anon, authenticated;
-grant select on table public.live_take_results to service_role;
-revoke insert, update, delete, truncate on table public.live_take_results from service_role;
-
--- Frist ab Klick (Entwurf: 15 Min., Wert mit 02/Nesip festlegen)
+-- Fristen und feste Werte (nie aus dem Browser)
 create or replace function public.live_take_frist() returns interval
   language sql immutable set search_path to 'pg_catalog' as $$ select interval '15 minutes' $$;
--- Sichtungsfrist beim Klick: wie alt die letzte LIVE-Sichtung beim Klick hoechstens sein darf.
--- Standard 3 Min. (geltende Regel). Eine Lockerung (z. B. 15 Min. wie die Anzeigefrist) entscheidet Nesip.
 create or replace function public.live_take_klick_frist() returns interval
   language sql immutable set search_path to 'pg_catalog' as $$ select interval '3 minutes' $$;
--- Belegfrist beim Abschluss: Pruefergebnis (und unter 'streng' die Sichtung) hoechstens so alt. Standard 3 Min.
--- Getrennt von live_take_klick_frist(): eine Lockerung der Klickfrist lockert den Abschluss NICHT mit.
 create or replace function public.live_take_beleg_frist() returns interval
   language sql immutable set search_path to 'pg_catalog' as $$ select interval '3 minutes' $$;
--- LIVE-Regel beim Abschluss: 'streng' (Standard) oder 'beim_klick' (Variante B, nur nach Nesips Entscheidung)
 create or replace function public.live_take_live_rule() returns text
   language sql immutable set search_path to 'pg_catalog' as $$ select 'streng'::text $$;
+-- wie live_request_check: Anforderung bis einschließlich 5 Min. alt bleibt bestehen
+create or replace function public.live_take_anforder_abstand() returns interval
+  language sql immutable set search_path to 'pg_catalog' as $$ select interval '5 minutes' $$;
+create or replace function public.live_take_versuch_abstand() returns interval
+  language sql immutable set search_path to 'pg_catalog' as $$ select interval '30 seconds' $$;
+-- Budget wie lib/live/selection.ts (CHECK_HOUR_CAP, CHECK_BLOCK); ein Test prüft die Gleichheit
+create or replace function public.live_take_stunden_budget() returns integer
+  language sql immutable set search_path to 'pg_catalog' as $$ select 180 $$;
+create or replace function public.live_take_block_budget() returns integer
+  language sql immutable set search_path to 'pg_catalog' as $$ select 30 $$;
 
--- interne Hilfe: Auftrag schließen
 create or replace function public.live_take_close(p_id bigint, p_state text, p_reason text)
   returns void language sql security definer set search_path to 'pg_catalog', 'public' as $$
   update public.live_take_orders set state = p_state, reason = p_reason, closed_at = clock_timestamp()
    where id = p_id and state = 'offen';
 $$;
-revoke all on function public.live_take_close(bigint, text, text) from public, anon, authenticated, service_role;
 
--- 1) Klick: legt den gebundenen Auftrag an. p_session in ms seit 1970 (wie p.session im Client).
+-- „beantwortet“ wie im Raster: Befund (gleicher Raum oder ohne Raum) mit Anforderung <= checked_at <= jetzt
+create or replace function public.live_take_beantwortet(p_market text, p_creator text, p_room text, p_req timestamptz, p_now timestamptz)
+  returns boolean language sql stable security definer set search_path to 'pg_catalog', 'public' as $$
+  select p_req is not null and exists (
+    select 1 from public.live_eligibility_checks x
+     where x.market = p_market and x.creator_id = p_creator and (x.room_id = p_room or x.room_id is null)
+       and x.checked_at >= p_req and x.checked_at <= p_now);
+$$;
+
+-- Belegprüfung exakt nach live_decide('green') (eingespielte Fassung). p_reason 'ok' oder der Grund von
+-- live_decide ('room_unknown', 'check_not_requested', 'live_not_fresh', 'check_not_fresh').
+-- p_result/p_result_at: neuester Befund des Creators im Markt (für die Gründe des Auftrags).
+create or replace function public.live_take_belege(p_market text, p_creator text, p_room text, p_now timestamptz,
+  out p_reason text, out p_check_id bigint, out p_checked_at timestamptz, out p_result text, out p_result_at timestamptz,
+  out p_result_room text)
+  language plpgsql stable security definer set search_path to 'pg_catalog', 'public' as $$
+declare
+  r public.live_rooms%rowtype;
+  c public.live_eligibility_checks%rowtype;
+  v_req timestamptz;
+begin
+  select * into r from public.live_rooms where market = p_market and room_id = p_room and creator_id = p_creator;
+  if not found then p_reason := 'room_unknown'; return; end if;
+  select * into c from public.live_eligibility_checks
+   where market = p_market and creator_id = p_creator and checked_at <= p_now
+   order by checked_at desc, id desc limit 1;
+  if found then p_result := c.result; p_result_at := c.checked_at; p_result_room := c.room_id; end if;
+  v_req := r.check_requested_at;
+  if v_req is null or v_req > p_now then p_reason := 'check_not_requested'; return; end if;
+  if r.status <> 'live' or r.status_at < v_req or r.status_at > p_now
+     or r.status_at < p_now - public.live_take_beleg_frist() then
+    p_reason := 'live_not_fresh'; return;
+  end if;
+  if c.id is null or c.result <> 'eligible' or c.room_id is distinct from r.room_id
+     or c.checked_at < v_req or c.checked_at < coalesce(r.started_at, r.first_seen_at)
+     or c.checked_at < p_now - public.live_take_beleg_frist() then
+    p_reason := 'check_not_fresh'; return;
+  end if;
+  if exists (select 1 from public.live_eligibility_checks x where x.market = p_market and x.creator_id = p_creator
+               and x.checked_at = c.checked_at and x.result <> c.result) then
+    p_reason := 'check_not_fresh'; return;
+  end if;
+  p_reason := 'ok'; p_check_id := c.id; p_checked_at := c.checked_at;
+end;
+$$;
+
+-- Anforderung über live_check_attempt. Aufruf nur unter der Creator-Sperre; nimmt die Marktsperre VOR dem Zählen.
+-- p_res: 'ok' | 'budget' | 'block' | 'retry_used' | 'stale' | 'bad_request' | 'uebergang'
+create or replace function public.live_take_anfordern(p_market text, p_room text, p_creator text, out p_res text, out p_kind text)
+  language plpgsql security definer set search_path to 'pg_catalog', 'public' as $$
+declare
+  v_now timestamptz;
+  v_req timestamptz;
+  v_fremd integer;
+begin
+  -- dieselbe Marktsperre wie live_check_attempt (Transaktionssperren sind wiedereintrittsfähig)
+  perform pg_advisory_xact_lock(hashtext('live_check_attempt:' || p_market));
+  v_now := clock_timestamp();
+  select check_requested_at into v_req from public.live_rooms
+   where market = p_market and room_id = p_room and creator_id = p_creator;
+  if not found then p_res := 'bad_request'; return; end if;
+  -- Protokoll jünger als eine Stunde (Raster: vollStunde, ohne Marktfilter) -> fail-closed
+  if not exists (select 1 from public.live_check_attempts where attempted_at <= v_now - interval '1 hour') then
+    p_res := 'uebergang'; return;
+  end if;
+  -- fremde Anforderungen der letzten Stunde (nicht im Protokoll), wie lib/sync/live-rooms.ts
+  select count(*) into v_fremd from public.live_rooms lr
+   where lr.market = p_market and lr.creator_id is not null
+     and lr.check_requested_at > v_now - interval '1 hour' and lr.check_requested_at <= v_now
+     and not exists (select 1 from public.live_check_attempts a where a.market = lr.market and a.room_id = lr.room_id
+                       and a.creator_id = lr.creator_id and a.attempted_at = lr.check_requested_at);
+  if v_req is null then p_kind := 'neu';
+  elsif public.live_take_beantwortet(p_market, p_creator, p_room, v_req, v_now) then p_kind := 'zyklus';
+  else p_kind := 'unbeantwortet';
+  end if;
+  p_res := public.live_check_attempt(p_market, p_room, p_creator, v_req, p_kind,
+             greatest(0, public.live_take_stunden_budget() - v_fremd), public.live_take_block_budget());
+end;
+$$;
+
+-- 1) Klick: legt den gebundenen Auftrag an (Fälle a–d siehe Kopf). p_session in ms seit 1970.
 create or replace function public.live_take_click(
   p_creator_id text, p_market text, p_room_id text, p_session bigint, p_expected_version integer)
   returns jsonb language plpgsql security definer set search_path to 'pg_catalog', 'public' as $$
@@ -130,20 +206,24 @@ declare
   r public.live_rooms%rowtype;
   o public.live_take_orders%rowtype;
   v_session timestamptz;
+  v_req timestamptz;
+  v_kind text;
+  v_res text;
+  v_b text;
 begin
   if not public.portal_is_allowed_admin() or v_uid is null then
     raise exception 'not_allowed' using errcode = '42501';
   end if;
   if p_creator_id is null or p_creator_id !~ '^[A-Za-z0-9_.-]{1,128}$' or p_market is null or p_market not in ('DE', 'FR')
      or p_room_id is null or p_room_id !~ '^[0-9]{1,32}$' or p_session is null or p_session < 0
-     or p_session > 253402300799999   -- Pruefer-P3: ausserhalb des Zeitbereichs bad_request statt Ausnahme
+     or p_session > 253402300799999
      or p_expected_version is null or p_expected_version < 0 then
     return jsonb_build_object('ok', false, 'reason', 'bad_request');
   end if;
   v_session := to_timestamp(p_session / 1000.0);
 
   perform public.live_lock_creator(p_creator_id);
-  v_now := clock_timestamp();   -- Zeit nach Sperrerwerb
+  v_now := clock_timestamp();
 
   select * into d from public.live_decisions where creator_id = p_creator_id;
   if found and d.state <> 'withdrawn' then return jsonb_build_object('ok', false, 'reason', 'already_decided'); end if;
@@ -151,6 +231,7 @@ begin
     return jsonb_build_object('ok', false, 'reason', 'version_conflict');
   end if;
 
+  -- Fall d: Raumzeile/creator_id fehlt
   select * into r from public.live_rooms where market = p_market and room_id = p_room_id and creator_id = p_creator_id;
   if not found then return jsonb_build_object('ok', false, 'reason', 'room_unknown'); end if;
   if date_trunc('milliseconds', coalesce(r.started_at, r.first_seen_at)) <> date_trunc('milliseconds', v_session) then
@@ -159,46 +240,78 @@ begin
   if not r.in_master or exists (select 1 from public.live_rooms t where t.creator_id = p_creator_id and t.is_team) then
     return jsonb_build_object('ok', false, 'reason', 'not_candidate');
   end if;
-  -- LIVE beim Klick: Sichtung hoechstens live_take_klick_frist() alt (Standard 3 Min., keine Lockerung).
-  -- Aeltere Sichtung: KEIN Auftrag, nichts angefordert, Grund live_not_fresh.
   if r.status <> 'live' or r.status_at > v_now or r.status_at < v_now - public.live_take_klick_frist() then
     return jsonb_build_object('ok', false, 'reason', 'live_not_fresh');
   end if;
-  -- Codex 0800-2: nur der NEUESTE Raum des Creators ist klickbar (wie buildCandidates: neueste Sichtung,
-  -- bei Gleichstand die groessere Raum-ID). Pruefer-P3: marktuebergreifend wie beim Abschluss, sonst waere
-  -- der Auftrag von Anfang an chancenlos. Alte Karte bei schon neuerem Raum: kein Auftrag.
   if exists (select 1 from public.live_rooms x where x.creator_id = p_creator_id
                and x.room_id <> p_room_id
                and (x.status_at > r.status_at or (x.status_at = r.status_at and x.room_id > r.room_id))) then
     return jsonb_build_object('ok', false, 'reason', 'anderer_raum');
   end if;
 
-  -- abgelaufene eigene Aufträge sichtbar schließen. Codex-P2: nur für den bereits gesperrten Creator
-  -- (kein Creator-übergreifendes Sperren, sonst Deadlock zwischen zwei Klicks desselben Nutzers)
-  update public.live_take_orders set state = 'abgelaufen', reason = 'frist', closed_at = clock_timestamp()
+  -- abgelaufene eigene Aufträge dieses Creators schließen (Ablauf gilt auch ohne Raster-Lauf)
+  update public.live_take_orders
+     set state = 'abgelaufen', reason = case when request_at is null then 'kein_pruefbudget' else 'frist' end,
+         closed_at = clock_timestamp()
    where user_id = v_uid and creator_id = p_creator_id and state = 'offen' and expires_at <= clock_timestamp();
 
   select * into o from public.live_take_orders where user_id = v_uid and creator_id = p_creator_id and state = 'offen' for update;
-  v_now := clock_timestamp();   -- Codex-P2: Zeit nach allen Sperren neu bestimmen
   if found then
     if o.market = p_market and o.room_id = p_room_id and o.room_started_at = coalesce(r.started_at, r.first_seen_at)
        and o.expected_version = p_expected_version then
-      -- gleicher Klick (Doppel-Tab, Wiederholung): derselbe Auftrag, Frist NICHT erneuert
+      -- gleicher Klick (Doppel-Tab): derselbe Auftrag, Frist und Anforderung NICHT erneuert
       return jsonb_build_object('ok', true, 'order', o.id, 'expires_at', o.expires_at, 'reused', true);
     end if;
     perform public.live_take_close(o.id, 'abgebrochen', 'neuer_klick');
   end if;
 
+  -- Anforderung unter der Marktsperre bestimmen (Creator -> Markt -> Raumzeile)
+  perform pg_advisory_xact_lock(hashtext('live_check_attempt:' || p_market));
+  v_now := clock_timestamp();
+  select check_requested_at into v_req from public.live_rooms
+   where market = p_market and room_id = p_room_id and creator_id = p_creator_id for update;
+  if v_req is not null and v_req > v_now then   -- Fall d: Anforderung in der Zukunft
+    return jsonb_build_object('ok', false, 'reason', 'anforderung_zukunft');
+  end if;
+  if v_req is not null and v_req >= v_now - public.live_take_anforder_abstand() then
+    if public.live_take_beantwortet(p_market, p_creator_id, p_room_id, v_req, v_now) then
+      -- Fall c: gerade beantwortet. Nur mit ausreichenden Belegen ein Auftrag, sonst sofort ablehnen.
+      select x.p_reason into v_b from public.live_take_belege(p_market, p_creator_id, p_room_id, v_now) x;
+      if v_b <> 'ok' then
+        return jsonb_build_object('ok', false, 'reason', 'gerade_geprueft', 'detail', v_b,
+          'retry_in_s', greatest(0, ceil(extract(epoch from (v_req + public.live_take_anforder_abstand() - v_now))))::integer);
+      end if;
+    end if;
+    v_kind := 'angehaengt';   -- Fall b (unbeantwortet) bzw. c mit ausreichenden Belegen
+  else
+    -- Fall a: leer oder älter als 5 Min. -> budgetiert anfordern
+    select x.p_res, x.p_kind into v_res, v_kind from public.live_take_anfordern(p_market, p_room_id, p_creator_id) x;
+    if v_res = 'ok' then
+      select check_requested_at into v_req from public.live_rooms
+       where market = p_market and room_id = p_room_id and creator_id = p_creator_id;
+    elsif v_res in ('budget', 'block', 'uebergang') then
+      v_req := null; v_kind := null;   -- Auftrag wartet auf Budget
+    else
+      -- retry_used, stale, bad_request: gilt auch für den Klick, kein Auftrag
+      return jsonb_build_object('ok', false, 'reason', case v_res when 'retry_used' then 'pruefung_gesperrt'
+                                                        when 'stale' then 'anforderung_geaendert' else 'bad_request' end);
+    end if;
+  end if;
+
+  v_now := clock_timestamp();
   insert into public.live_take_orders (user_id, creator_id, market, room_id, room_started_at, started_known,
-                                       expected_version, clicked_at, click_live_at, expires_at)
+                                       expected_version, clicked_at, click_live_at, expires_at,
+                                       request_at, request_kind, attempt_at)
   values (v_uid, p_creator_id, p_market, p_room_id, coalesce(r.started_at, r.first_seen_at), r.started_at is not null,
-          p_expected_version, v_now, r.status_at, v_now + public.live_take_frist())
+          p_expected_version, v_now, r.status_at, v_now + public.live_take_frist(),
+          v_req, v_kind, case when v_kind = 'angehaengt' then null else v_now end)
   returning * into o;
-  return jsonb_build_object('ok', true, 'order', o.id, 'expires_at', o.expires_at, 'reused', false);
+  return jsonb_build_object('ok', true, 'order', o.id, 'expires_at', o.expires_at, 'reused', false,
+                            'waiting', case when o.request_at is null then 'kein_pruefbudget' else null end);
 end;
 $$;
 
--- 2) Abschluss: vom Client gepollt. Reserviert nur mit genau diesem Auftrag zugeordnetem, frischem Ergebnis.
+-- 2) Abschluss (Browser-Polling). Reserviert nur, wenn live_decide('green') bei denselben Daten auch reservieren würde.
 create or replace function public.live_take_finish(p_order_id bigint)
   returns jsonb language plpgsql security definer set search_path to 'pg_catalog', 'public' as $$
 declare
@@ -207,33 +320,37 @@ declare
   o public.live_take_orders%rowtype;
   d public.live_decisions%rowtype;
   r public.live_rooms%rowtype;
-  c public.live_take_results%rowtype;
+  v_found boolean;
   v_has boolean;
   v_version integer;
   v_creator text;
+  v_res text;
+  v_kind text;
+  v_req timestamptz;
+  v_why text;
+  b record;
 begin
   if not public.portal_is_allowed_admin() or v_uid is null then
     raise exception 'not_allowed' using errcode = '42501';
   end if;
   select creator_id into v_creator from public.live_take_orders where id = p_order_id and user_id = v_uid;
   if not found then return jsonb_build_object('ok', false, 'reason', 'not_owner'); end if;
-  -- Sperrreihenfolge überall: erst Creator, dann Auftrag
   perform public.live_lock_creator(v_creator);
   select * into o from public.live_take_orders where id = p_order_id for update;
-  v_now := clock_timestamp();   -- Codex-P2: Zeit NACH Sperrerwerb, sonst Frist trotz Wartezeit eingefroren
+  v_now := clock_timestamp();
 
   if o.state <> 'offen' then return jsonb_build_object('ok', false, 'state', o.state, 'reason', o.reason); end if;
-  if v_now >= o.expires_at then
-    perform public.live_take_close(o.id, 'abgelaufen', 'frist');
-    return jsonb_build_object('ok', false, 'state', 'abgelaufen', 'reason', 'frist');
-  end if;
-
-  -- ausdrückliches Ende, andere Sitzung, Teamwechsel, Kandidatenstatus
   select * into r from public.live_rooms where market = o.market and room_id = o.room_id and creator_id = o.creator_id;
-  if not found then perform public.live_take_close(o.id, 'abgelehnt', 'room_unknown');
+  v_found := found;
+  if v_now >= o.expires_at then
+    v_why := case when o.request_at is null then 'kein_pruefbudget'
+                  when v_found and r.check_requested_at > o.request_at then 'anforderung_erneuert'
+                  else 'frist' end;
+    perform public.live_take_close(o.id, 'abgelaufen', v_why);
+    return jsonb_build_object('ok', false, 'state', 'abgelaufen', 'reason', v_why);
+  end if;
+  if not v_found then perform public.live_take_close(o.id, 'abgelehnt', 'room_unknown');
     return jsonb_build_object('ok', false, 'state', 'abgelehnt', 'reason', 'room_unknown'); end if;
-  -- Pruefer-P2: war beim Klick nur first_seen_at bekannt, ist ein nachgelieferter started_at <= dieser Zeit
-  -- dieselbe Sitzung (live_ingest fuellt started_at per coalesce nach)
   if coalesce(r.started_at, r.first_seen_at) <> o.room_started_at
      and not (not o.started_known and r.started_at is not null and r.started_at <= o.room_started_at) then
     perform public.live_take_close(o.id, 'abgelehnt', 'session_changed');
@@ -241,66 +358,82 @@ begin
   if r.status = 'ended' then
     perform public.live_take_close(o.id, 'abgelehnt', 'ended');
     return jsonb_build_object('ok', false, 'state', 'abgelehnt', 'reason', 'ended'); end if;
-  -- Pruefer-P3: unknown/error ist kein belegtes Ende -> nicht reservieren, offen lassen
-  if r.status <> 'live' then
-    return jsonb_build_object('ok', false, 'state', 'offen', 'reason', 'status_unklar'); end if;
   if exists (select 1 from public.live_rooms t where t.creator_id = o.creator_id and t.is_team) or not r.in_master then
     perform public.live_take_close(o.id, 'abgelehnt', 'not_candidate');
     return jsonb_build_object('ok', false, 'state', 'abgelehnt', 'reason', 'not_candidate'); end if;
-  -- Codex 0800-2: neu absichern. Gestoppt wird durch einen anderen Raum, dessen Sitzung NACH der geklickten
-  -- begann (egal ob live oder beendet), oder einen anderen LIVE-Raum, der seit der Klick-Sichtung neuer ist
-  -- (Gleichstand: groessere Raum-ID). Das Ende eines AELTEREN Raums (Sitzung frueher, status <> 'live') stoppt nicht.
   if exists (select 1 from public.live_rooms x where x.creator_id = o.creator_id and x.room_id <> o.room_id
                and (coalesce(x.started_at, x.first_seen_at) > o.room_started_at
                     or (x.status = 'live' and (x.status_at > o.click_live_at
                          or (x.status_at = o.click_live_at and x.room_id > o.room_id))))) then
     perform public.live_take_close(o.id, 'abgelehnt', 'anderer_raum');
     return jsonb_build_object('ok', false, 'state', 'abgelehnt', 'reason', 'anderer_raum'); end if;
-
-  -- Pruefer-P3 (7054c37): im zweiten Tab fuer mich ausgeblendet -> nicht reservieren
-  -- live_personal_hides besteht in Produktion (persoenliches Ausblenden, Paket ZOE 1.4)
-  if exists (
-       select 1 from public.live_personal_hides h where h.user_id = v_uid and h.creator_id = o.creator_id) then
+  if exists (select 1 from public.live_personal_hides h where h.user_id = v_uid and h.creator_id = o.creator_id) then
     perform public.live_take_close(o.id, 'abgelehnt', 'ausgeblendet');
     return jsonb_build_object('ok', false, 'state', 'abgelehnt', 'reason', 'ausgeblendet'); end if;
 
-  -- Fremdreservierung / Versionswechsel
   select * into d from public.live_decisions where creator_id = o.creator_id for update;
   v_has := found;
   if (v_has and d.state <> 'withdrawn') or (case when v_has then d.version else 0 end) <> o.expected_version then
     perform public.live_take_close(o.id, 'abgelehnt', 'version_conflict');
     return jsonb_build_object('ok', false, 'state', 'abgelehnt', 'reason', 'version_conflict'); end if;
 
-  -- negativer oder widersprüchlicher Befund nach dem Klick (jede Quelle, jeder Auftrag) beendet
+  -- negativer oder widersprüchlicher Befund nach dem Klick (jede Quelle) beendet; Zukunftszeit zählt fail-closed
   if exists (select 1 from public.live_eligibility_checks x where x.market = o.market and x.creator_id = o.creator_id
-               and x.checked_at >= o.clicked_at and x.result <> 'eligible')
-     or exists (select 1 from public.live_take_results y where y.market = o.market and y.creator_id = o.creator_id
-               and y.checked_at >= o.clicked_at and y.result <> 'eligible') then
-    -- Pruefer-P1: KEINE Obergrenze checked_at <= jetzt (Zukunftszeit durch Uhrabweichung zaehlt fail-closed)
-    perform public.live_take_close(o.id, 'abgelehnt', 'negativ');
-    return jsonb_build_object('ok', false, 'state', 'abgelehnt', 'reason', 'negativ'); end if;
+               and x.checked_at >= o.clicked_at and x.result <> 'eligible') then
+    perform public.live_take_close(o.id, 'abgelehnt', 'nicht_einladbar');
+    return jsonb_build_object('ok', false, 'state', 'abgelehnt', 'reason', 'nicht_einladbar'); end if;
 
-  -- 'streng': LIVE-Beleg auch beim Abschluss höchstens 3 Min. alt. Nicht schließen: eine neue Sichtung kann kommen.
-  -- Codex 0800-1: dazu eine Sichtung NACH dem Klick (wie die geltende Regel status_at >= Anforderung).
-  if public.live_take_live_rule() <> 'beim_klick'
-     and (r.status_at < o.clicked_at or r.status_at < v_now - public.live_take_beleg_frist() or r.status_at > v_now) then
-    return jsonb_build_object('ok', false, 'state', 'offen', 'reason', 'live_nicht_frisch'); end if;
+  -- noch keine Anforderung (Budget): höchstens alle 30 s erneut budgetiert anfordern
+  if o.request_at is null then
+    if o.attempt_at is null or o.attempt_at <= v_now - public.live_take_versuch_abstand() then
+      select x.p_res, x.p_kind into v_res, v_kind from public.live_take_anfordern(o.market, o.room_id, o.creator_id) x;
+      v_now := clock_timestamp();
+      if v_res = 'ok' then
+        select check_requested_at into v_req from public.live_rooms
+         where market = o.market and room_id = o.room_id and creator_id = o.creator_id;
+        update public.live_take_orders set request_at = v_req, request_kind = v_kind, attempt_at = v_now where id = o.id;
+        return jsonb_build_object('ok', false, 'state', 'offen', 'reason', 'angefordert');
+      elsif v_res in ('budget', 'block', 'uebergang') then
+        update public.live_take_orders set attempt_at = v_now where id = o.id;
+      else
+        v_why := case v_res when 'retry_used' then 'pruefung_gesperrt' when 'stale' then 'anforderung_geaendert' else 'bad_request' end;
+        perform public.live_take_close(o.id, 'abgelehnt', v_why);
+        return jsonb_build_object('ok', false, 'state', 'abgelehnt', 'reason', v_why);
+      end if;
+    end if;
+    return jsonb_build_object('ok', false, 'state', 'offen', 'reason', 'kein_pruefbudget');
+  end if;
 
-  select * into c from public.live_take_results where order_id = o.id and checked_at <= v_now
-   order by checked_at desc, id desc limit 1;
-  if not found then return jsonb_build_object('ok', false, 'state', 'offen', 'reason', 'wartet'); end if;
-  if c.result <> 'eligible' or c.room_id is distinct from o.room_id or c.checked_at < o.clicked_at then
-    perform public.live_take_close(o.id, 'abgelehnt', 'negativ');
-    return jsonb_build_object('ok', false, 'state', 'abgelehnt', 'reason', 'negativ'); end if;
-  -- Einladbarkeit bleibt an die Belegfrist gebunden (kein Reservieren auf altem Ergebnis).
-  -- Pruefer-P2: nicht schliessen, offen lassen; live_take_open liefert den Auftrag dann erneut zur Pruefung.
-  if c.checked_at < v_now - public.live_take_beleg_frist() then
-    return jsonb_build_object('ok', false, 'state', 'offen', 'reason', 'beleg_alt'); end if;
+  -- Anforderung von außen entfernt, älter als die des Auftrags oder in der Zukunft: warten (fail-closed)
+  if r.check_requested_at is null or r.check_requested_at < o.request_at or r.check_requested_at > v_now then
+    return jsonb_build_object('ok', false, 'state', 'offen', 'reason', 'anforderung_unklar'); end if;
+
+  select * into b from public.live_take_belege(o.market, o.creator_id, o.room_id, v_now);
+  if b.p_reason <> 'ok' then
+    if public.live_take_beantwortet(o.market, o.creator_id, o.room_id, r.check_requested_at, v_now)
+       and b.p_result_at >= r.check_requested_at then
+      -- beantwortet: nicht einladbar/unknown/error -> sofort Ende (keine zweite Prüfung)
+      if b.p_result is distinct from 'eligible' then
+        perform public.live_take_close(o.id, 'abgelehnt', 'nicht_einladbar');
+        return jsonb_build_object('ok', false, 'state', 'abgelehnt', 'reason', 'nicht_einladbar'); end if;
+      -- einladbar, aber Beleg reicht nicht: warten, bis der Befund älter als 3 Min. ist, dann Ende
+      v_why := case when b.p_reason = 'live_not_fresh' then 'sichtung_fehlt'
+                    when b.p_result_room is distinct from o.room_id then 'anderer_raum'
+                    else 'beleg_ungueltig' end;
+      if b.p_result_at < v_now - public.live_take_beleg_frist() then
+        perform public.live_take_close(o.id, 'abgelehnt', v_why);
+        return jsonb_build_object('ok', false, 'state', 'abgelehnt', 'reason', v_why); end if;
+      return jsonb_build_object('ok', false, 'state', 'offen', 'reason', 'wartet_' || v_why);
+    end if;
+    return jsonb_build_object('ok', false, 'state', 'offen', 'reason',
+      case when r.check_requested_at > o.request_at then 'anforderung_erneuert' else 'wartet' end);
+  end if;
 
   v_version := (case when v_has then d.version else 0 end) + 1;
   insert into public.live_decisions as t (creator_id, handle, market, room_id, room_started_at, state, version,
                                           checked_at, decided_by, decided_at)
-  values (o.creator_id, r.handle, o.market, o.room_id, o.room_started_at, 'green', v_version, c.checked_at, v_uid, v_now)
+  values (o.creator_id, r.handle, o.market, o.room_id, coalesce(r.started_at, r.first_seen_at), 'green', v_version,
+          b.p_checked_at, v_uid, v_now)
   on conflict (creator_id) do update set
     handle = excluded.handle, market = excluded.market, room_id = excluded.room_id,
     room_started_at = excluded.room_started_at, state = excluded.state, version = excluded.version,
@@ -310,8 +443,8 @@ begin
     perform public.live_take_close(o.id, 'abgelehnt', 'version_conflict');
     return jsonb_build_object('ok', false, 'state', 'abgelehnt', 'reason', 'version_conflict'); end if;
   insert into public.live_decision_log (creator_id, version, state, market, room_id, checked_at, decided_by)
-  values (o.creator_id, v_version, 'green', o.market, o.room_id, c.checked_at, v_uid);
-  update public.live_take_orders set state = 'erledigt', reason = null, result_id = c.id, closed_at = v_now where id = o.id;
+  values (o.creator_id, v_version, 'green', o.market, o.room_id, b.p_checked_at, v_uid);
+  update public.live_take_orders set state = 'erledigt', reason = null, result_id = b.p_check_id, closed_at = v_now where id = o.id;
   return jsonb_build_object('ok', true, 'state', 'erledigt', 'version', v_version);
 end;
 $$;
@@ -330,75 +463,24 @@ begin
 end;
 $$;
 
--- 4) Prüfdienst (service_role): offene Aufträge lesen und Ergebnis genau einem Auftrag zuordnen
-create or replace function public.live_take_open(p_market text)
-  returns table (order_id bigint, creator_id text, handle text, room_id text, clicked_at timestamptz, expires_at timestamptz,
-                 needs_check boolean)
-  language sql stable security definer set search_path to 'pg_catalog', 'public' as $$
-  -- needs_check: noch kein Ergebnis oder das neueste ist aelter als die Belegfrist (erneut pruefen)
-  select o.id, o.creator_id, r.handle, o.room_id, o.clicked_at, o.expires_at,
-         not exists (select 1 from public.live_take_results y where y.order_id = o.id
-                       and y.checked_at >= now() - public.live_take_beleg_frist())
-    from public.live_take_orders o
-    join public.live_rooms r on r.market = o.market and r.room_id = o.room_id and r.creator_id = o.creator_id
-   where o.market = p_market and o.state = 'offen' and o.expires_at > now()
-     -- Pruefer-P2 (c82fdfc): kein Pruefbudget fuer Auftraege, die finish sicher ablehnt
-     and r.status <> 'ended'
-     and not exists (select 1 from public.live_eligibility_checks x where x.market = o.market and x.creator_id = o.creator_id
-                       and x.checked_at >= o.clicked_at and x.result <> 'eligible')
-     and not exists (select 1 from public.live_take_results y where y.market = o.market and y.creator_id = o.creator_id
-                       and y.checked_at >= o.clicked_at and y.result <> 'eligible')
-     and not exists (select 1 from public.live_personal_hides h where h.user_id = o.user_id and h.creator_id = o.creator_id)
-   order by o.clicked_at;
-$$;
-
-create or replace function public.live_take_report(
-  p_order_id bigint, p_result text, p_checked_at timestamptz, p_room_id text, p_source text, p_reason text default null)
-  returns text language plpgsql security definer set search_path to 'pg_catalog', 'public' as $$
-declare
-  o public.live_take_orders%rowtype;
-  v_creator text;
-  v_now timestamptz;
-begin
-  if p_result is null or p_result not in ('eligible', 'not_eligible', 'unknown', 'error')
-     or p_source is null or p_source !~ '^[a-z0-9_]{2,40}$' or p_checked_at is null then return 'bad_request'; end if;
-  select creator_id into v_creator from public.live_take_orders where id = p_order_id;
-  if not found then return 'unknown_order'; end if;
-  -- Codex-P1: gleiche Sperrreihenfolge wie live_take_finish (erst Creator, dann Auftrag)
-  perform public.live_lock_creator(v_creator);
-  select * into o from public.live_take_orders where id = p_order_id for update;
-  v_now := clock_timestamp();
-  if p_room_id is distinct from o.room_id then return 'wrong_room'; end if;
-  if p_checked_at < o.clicked_at then return 'bad_time'; end if;
-  -- Pruefer-P1: Zukunftszeit (Uhrabweichung). eligible wird abgelehnt, ein Negativbefund NIE verworfen,
-  -- sondern auf jetzt gekappt gespeichert (fail-closed).
-  if p_checked_at > v_now and p_result = 'eligible' then return 'bad_time'; end if;
-  -- Codex-P1 (3c0a3eb): auch für geschlossene/abgelaufene Aufträge speichern. Ein verspäteter Negativbefund
-  -- muss parallele offene Aufträge desselben Creators beenden. Der geschlossene Auftrag selbst wird nie mehr
-  -- erledigt (finish verlangt state 'offen').
-  insert into public.live_take_results (order_id, market, creator_id, room_id, result, checked_at, source, reason)
-  values (o.id, o.market, o.creator_id, o.room_id, p_result, least(p_checked_at, v_now), p_source, left(p_reason, 200))
-  on conflict (order_id, result, checked_at, source) do nothing;
-  if not found then return 'duplicate'; end if;
-  if o.state <> 'offen' or o.expires_at <= v_now then return 'stored_closed'; end if;
-  return 'ok';
-end;
-$$;
-
 revoke all on function public.live_take_frist() from public, anon, authenticated;
 revoke all on function public.live_take_beleg_frist() from public, anon, authenticated;
 revoke all on function public.live_take_live_rule() from public, anon, authenticated;
 revoke all on function public.live_take_klick_frist() from public, anon, authenticated;
+revoke all on function public.live_take_anforder_abstand() from public, anon, authenticated;
+revoke all on function public.live_take_versuch_abstand() from public, anon, authenticated;
+revoke all on function public.live_take_stunden_budget() from public, anon, authenticated;
+revoke all on function public.live_take_block_budget() from public, anon, authenticated;
+revoke all on function public.live_take_close(bigint, text, text) from public, anon, authenticated, service_role;
+revoke all on function public.live_take_beantwortet(text, text, text, timestamptz, timestamptz) from public, anon, authenticated, service_role;
+revoke all on function public.live_take_belege(text, text, text, timestamptz) from public, anon, authenticated, service_role;
+revoke all on function public.live_take_anfordern(text, text, text) from public, anon, authenticated, service_role;
 revoke all on function public.live_take_click(text, text, text, bigint, integer) from public, anon;
 revoke all on function public.live_take_finish(bigint) from public, anon;
 revoke all on function public.live_take_cancel(bigint) from public, anon;
-revoke all on function public.live_take_open(text) from public, anon, authenticated;
-revoke all on function public.live_take_report(bigint, text, timestamptz, text, text, text) from public, anon, authenticated;
 grant execute on function public.live_take_click(text, text, text, bigint, integer) to authenticated;
 grant execute on function public.live_take_finish(bigint) to authenticated;
 grant execute on function public.live_take_cancel(bigint) to authenticated;
-grant execute on function public.live_take_open(text) to service_role;
-grant execute on function public.live_take_report(bigint, text, timestamptz, text, text, text) to service_role;
 
 notify pgrst, 'reload schema';
 commit;
