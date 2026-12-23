@@ -93,7 +93,14 @@ export async function activeWatch(sb: SupabaseClient, refs: readonly (string | n
   const ids = [...new Set(refs.flatMap((r) => (r && /^wl:[1-9]\d{0,14}$/.test(r) ? [r.slice(3)] : [])))];
   const out = new Map<string, number>();
   for (let i = 0; i < ids.length; i += 100) {
-    const { data, error } = await sb.from("recruit_watchlist").select("id,active,activated_at").in("id", ids.slice(i, i + 100));
+    // Codex-P2 (7.1.11): auch eine abgelehnte Abfrage (Exception) gilt als "nicht lesbar"
+    let res: { data: unknown; error: unknown };
+    try {
+      res = await sb.from("recruit_watchlist").select("id,active,activated_at").in("id", ids.slice(i, i + 100));
+    } catch {
+      return null;
+    }
+    const { data, error } = res;
     if (error || !Array.isArray(data)) return null;
     for (const w of data as { id: number | string; active: boolean; activated_at: string | null }[]) {
       const at = w.activated_at ? Date.parse(w.activated_at) : NaN;

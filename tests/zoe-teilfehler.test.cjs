@@ -456,7 +456,20 @@ test('7.1.11: Markierung zählt nur bei aktivem Watchlist-Eintrag ab activated_a
  const bad=await readMarkedEvents(mk(true),at,at,'DE')
  assert.equal(bad.data,null); assert.equal(bad.error.code,'watchlist_read_failed')
  const empty=await readMarkedEvents(mk(true),at,at,'DE','empty')
- assert.deepEqual([empty.data,empty.error],[[],null])
+ assert.deepEqual([empty.data,empty.error],[[],null]) // Codex-P2: abgelehnte Watchlist-Abfrage (Exception) wie Lesefehler, Sync stoppt nicht
+ const thrower={from(name){
+   if(name==='recruit_watchlist')return {select:()=>({in:async()=>{throw Error('test interruption')}})}
+   return mk(false).from(name)
+ }}
+ assert.deepEqual((await readMarkedEvents(thrower,at,at,'DE','empty')).data,[])
+ assert.equal((await readMarkedEvents(thrower,at,at,'DE')).error.code,'watchlist_read_failed')
+ const strict=await loadLiveData(fake('DE',null,'ok',undefined,at,at,{recruit_watchlist:undefined}),now)
+ assert.equal(strict.connected,true)
+ // strenger Sync-Pfad: Watchlist wirft -> verbunden, ohne Problem, ohne Markierungen
+ for(const mode of ['reject','error']){
+   const d=await loadLiveData(fake('DE','recruit_watchlist',mode),now)
+   assert.deepEqual([d.connected,d.problem,d.events.length],[true,null,0],mode)
+ }
 })
 test('7.1.11: deaktivierter Eintrag erzeugt keine Glocke und keinen Supporter-Treffer mehr',async()=>{
  for(const view of ['live','own']){
