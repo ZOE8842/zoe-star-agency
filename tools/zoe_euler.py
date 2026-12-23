@@ -317,11 +317,13 @@ class Room:
                 self.stats["limit"] += 1
                 return
             if count is None:
+                # EULER-0608: ohne belegte Menge KEIN Datensatz und die ID NICHT als gesehen merken, damit
+                # eine spaetere gueltige Meldung derselben Serie genau einmal zaehlt (keine kuenstliche 1)
                 self.stats["count_unbelegt"] += 1
-            else:
-                if not 1 <= count <= 1000000 or not 0 <= count * per <= 100000000:
-                    self.stats["limit"] += 1
-                    return
+                return
+            if not 1 <= count <= 1000000 or not 0 <= count * per <= 100000000:
+                self.stats["limit"] += 1
+                return
             name = gift_name(gift.get("name"))
         if ("*", event_id) in self.seen or (self.base["market"], event_id) in self.seen or event_id in events:
             self.stats["duplicate"] += 1  # erstes Ereignis gilt (wie Tally.seen_ids)

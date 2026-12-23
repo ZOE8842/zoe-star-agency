@@ -91,7 +91,7 @@ class TestAngleichung(unittest.TestCase):
         self.assertEqual(len(one(msg(repeatEnd=0, gift=dict(name="Rose", type=5, combo=False)))), 1)  # Einzelgeschenk
         self.assertEqual(one(msg(repeatEnd=0, gift=dict(name="Rose", type=1))), [])
 
-    # Punkt 6 (EULER-ONLY-0540, bewusste Abweichung von supporter_gifts): unbelegte Menge -> None, nie 1
+    # Punkt 6 (EULER-0608, bewusste Abweichung von supporter_gifts): unbelegte Menge -> kein Datensatz, nie 1
     def test_anzahl(self):
         for i, raw in enumerate((0, "0", None, "", "x", -3, True)):
             m = msg(10 + i)
@@ -99,7 +99,7 @@ class TestAngleichung(unittest.TestCase):
                 del m["data"]["repeatCount"]
             else:
                 m["data"]["repeatCount"] = raw
-            self.assertEqual(one(m)[0]["gift_count"], None, raw)
+            self.assertEqual(one(m), [], raw)
         self.assertEqual(one(msg(2, repeatCount="7"))[0]["gift_count"], 7)
         self.assertEqual(one(msg(3, repeatCount=1000001)), [])
 
@@ -167,14 +167,14 @@ class TestGleichMitSupporterGifts(unittest.TestCase):
             (dict(count="0", per="0"), dict(count="0", per="0")),               # "0" -> 1
             (dict(group="0", msg_id="55"), dict(group="0", msg_id="55")),       # Gruppe "0" -> msgId
         ]
-        # Bewusste Abweichung (EULER-ONLY-0540 Punkt 6): supporter_gifts zaehlt eine unbelegte Menge als 1,
-        # Euler meldet sie als None. Fuer diese Faelle wird nur die Menge im Erwartungswert ersetzt.
+        # Bewusste Abweichung (EULER-0608): supporter_gifts zaehlt eine unbelegte Menge als 1,
+        # Euler gibt dafuer KEINEN Datensatz aus. Fuer diese Faelle ist der Erwartungswert None.
         unbelegt = ({"count": 0}, {"count": "0", "per": "0"})
         for b, a in faelle:
             with self.subTest(b=b):
                 erwartet = self.sg_gift(**b)
-                if b in unbelegt and erwartet is not None:
-                    erwartet = (erwartet[0], erwartet[1], None, erwartet[3])
+                if b in unbelegt:
+                    erwartet = None
                 self.assertEqual(self.eu_gift(**a), erwartet)
 
     def sg_visit(self, *, msg_id=1, tally):

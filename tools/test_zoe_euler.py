@@ -86,11 +86,11 @@ class TestEuler(unittest.TestCase):
 
     def test_incomplete(self):
         # Angleichung an supporter_gifts (Punkte 5/6): offen nur bei laufender Serie eines serienfaehigen
-        # Geschenks. Unmarkiert oder ohne common: nichts. EULER-ONLY-0540 Punkt 6: Menge 0 ist unbelegt (None).
+        # Geschenks. Unmarkiert oder ohne common: nichts. EULER-0608: Menge 0 ist unbelegt -> kein Datensatz.
         self.assertFalse(self.events(msg(repeatEnd=0, gift=dict(name="Rose", type=1)),
                                      msg(user={}), msg(common={})))
         rows = self.events(msg(repeatCount=0))
-        self.assertEqual([x["gift_count"] for x in rows], [None])
+        self.assertEqual(rows, [])
 
     def test_duplicate(self):
         # erstes Ereignis gilt (wie supporter_gifts), kein Verwerfen beider

@@ -141,7 +141,7 @@ class TestLaufrahmen(unittest.TestCase):
         for i, raw in enumerate((1.9, 2.0, "1.5", "1e3", float("nan"))):
             m = msg(30 + i)
             m["data"]["repeatCount"] = raw
-            self.assertEqual(one(m)[0]["gift_count"], None, raw)
+            self.assertEqual(one(m), [], raw)  # EULER-0608: unbelegt -> kein Datensatz
         m = msg(40)
         m["data"]["repeatCount"] = " 12 "
         self.assertEqual(one(m)[0]["gift_count"], 12)
@@ -212,3 +212,41 @@ class TestEuler0553Laenge(unittest.TestCase):
             self.assertEqual(one(msg(4, groupId="0" * 50 + "1" * 173), room=r), [])
             # kein Ausweichen auf msgId bei zu langer Gruppe
             self.assertEqual(r.stats["event_id_invalid"], 1)
+
+
+class TestEuler0608Menge(unittest.TestCase):
+    def test_codex_minimaltest(self):
+        for market in ("DE", "FR"):
+            for bad in (0, "x", None):
+                room = context(market)
+
+                def emit(n):
+                    m = msg(repeatCount=n)
+                    if n is None:
+                        del m["data"]["repeatCount"]
+                    return room.convert(dict(messages=[m]), LIST, NOW)["events"]
+                self.assertFalse(emit(bad))
+                self.assertEqual([r["gift_count"] for r in emit(3)], [3])
+                self.assertFalse(emit(3))
+                self.assertEqual(room.stats["count_unbelegt"], 1)
+
+    def test_beide_reihenfolgen_ein_und_zwei_buendel(self):
+        for market in ("DE", "FR"):
+            # unbelegt dann gueltig im selben Buendel -> genau ein Datensatz mit 3
+            rows = one(msg(1, groupId="8", repeatCount=0), msg(2, groupId="8", repeatCount=3), room=context(market))
+            self.assertEqual([x["gift_count"] for x in rows], [3], market)
+            # gueltig dann unbelegt im selben Buendel -> genau ein Datensatz mit 3
+            rows = one(msg(1, groupId="8", repeatCount=3), msg(2, groupId="8", repeatCount="x"), room=context(market))
+            self.assertEqual([x["gift_count"] for x in rows], [3], market)
+            # getrennte Buendel, beide Reihenfolgen
+            r = context(market)
+            self.assertEqual(one(msg(1, groupId="9", repeatCount=0), room=r), [])
+            self.assertEqual([x["gift_count"] for x in one(msg(2, groupId="9", repeatCount=3), room=r)], [3])
+            self.assertEqual(one(msg(3, groupId="9", repeatCount=3), room=r), [])
+            r = context(market)
+            self.assertEqual([x["gift_count"] for x in one(msg(1, groupId="10", repeatCount=3), room=r)], [3])
+            self.assertEqual(one(msg(2, groupId="10", repeatCount=0), room=r), [])
+            # unbelegt merkt die ID nicht
+            r = context(market)
+            one(msg(1, groupId="11", repeatCount=None), room=r)
+            self.assertEqual(r.seen, set())
