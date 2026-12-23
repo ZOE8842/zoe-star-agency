@@ -110,6 +110,9 @@ async function db({rule = 'streng', protokoll = true} = {}) {
   const shift = async (id, interval) => {
     await pg.query(`update public.live_take_orders set clicked_at = clicked_at - $2::interval, expires_at = expires_at - $2::interval,
       request_at = request_at - $2::interval, attempt_at = attempt_at - $2::interval where id = $1`, [id, interval])
+    // Protokolleintrag mitverschieben, sonst wirkt die eigene Anforderung fremd (v6.2-Schutzregel)
+    await pg.query(`update public.live_check_attempts a set attempted_at = attempted_at - $1::interval from public.live_rooms r
+      where r.room_id = $2 and a.room_id = r.room_id and a.creator_id = r.creator_id and a.attempted_at = r.check_requested_at`, [interval, ROOM])
     await pg.query(`update public.live_rooms set check_requested_at = check_requested_at - $1::interval where room_id = $2`, [interval, ROOM])
     await pg.query(`update public.live_eligibility_checks set checked_at = checked_at - $1::interval where creator_id = $2`, [interval, SEC])
   }
@@ -163,17 +166,17 @@ test('Fall a: ohne Anforderung fordert der Klick budgetiert ueber live_check_att
   assert.deepEqual(a, {kind: 'neu', room_id: ROOM, creator_id: SEC})
 })
 
-test('Fall a: Anforderung aelter als 5 Min. - beantwortet => zyklus, unbeantwortet => unbeantwortet; retry_used gilt auch fuer den Klick', async () => {
+test('Fall a: fremde Anforderung aelter als 60 Min. - beantwortet => zyklus, unbeantwortet => unbeantwortet; retry_used gilt auch fuer den Klick', async () => {
   for (const beantwortet of [true, false]) {
     const {room, click, order, befund} = await db()
-    await room({req: new Date(Date.now() - 6 * 60_000).toISOString()})
-    if (beantwortet) await befund('eligible', {ago: '5 minutes'})
+    await room({req: new Date(Date.now() - 61 * 60_000).toISOString()})
+    if (beantwortet) await befund('eligible', {ago: '60 minutes'})
     const c = await click()
     assert.equal(c.ok, true, JSON.stringify(c))
     assert.equal((await order(c.order)).request_kind, beantwortet ? 'zyklus' : 'unbeantwortet')
   }
   const {room, click, pg} = await db()
-  await room({req: new Date(Date.now() - 6 * 60_000).toISOString()})
+  await room({req: new Date(Date.now() - 61 * 60_000).toISOString()})
   await pg.query(`insert into public.live_check_attempts (market, room_id, creator_id, kind, attempted_at) values ('DE',$1,$2,'unbeantwortet', now() - interval '20 minutes')`, [ROOM, SEC])
   const c = await click()
   assert.deepEqual([c.ok, c.reason], [false, 'pruefung_gesperrt'])
@@ -201,7 +204,8 @@ test('Fall c: gerade beantwortet - mit ausreichenden Belegen Auftrag (reserviert
     await befund('eligible', {ago: '10 seconds'})
     const c = await click()
     assert.deepEqual([c.ok, c.reason, c.detail], [false, 'gerade_geprueft', 'live_not_fresh'])
-    assert.ok(c.retry_in_s > 200 && c.retry_in_s <= 240, String(c.retry_in_s))
+    // v6.2: Anforderung nicht im Protokoll = fremd -> geschuetzt bis 60 Min. nach dem Zeitstempel (wie Raster)
+    assert.ok(c.retry_in_s > 3400 && c.retry_in_s <= 3600, String(c.retry_in_s))
     assert.equal((await pg.query(`select count(*)::int n from public.live_take_orders`)).rows[0].n, 0)
   }
   {
@@ -238,10 +242,15 @@ test('Fall d: Raumzeile oder creator_id fehlt, Anforderung in der Zukunft -> abl
 })
 
 test('5-Minuten-Grenze: knapp unter 5 Min. haengt an, knapp ueber 5 Min. fordert neu an (wie live_request_check)', async () => {
-  for (const [ms, kind] of [[5 * 60_000 - 1500, 'angehaengt'], [5 * 60_000 + 1500, 'unbeantwortet']]) {
-    const {room, click, order} = await db()
-    await room({req: new Date(Date.now() - ms).toISOString()})
+  // eigene (protokollierte) Anforderung, beantwortet mit gueltigen Belegen
+  for (const [ms, kind] of [[5 * 60_000 - 1500, 'angehaengt'], [5 * 60_000 + 1500, 'zyklus']]) {
+    const {room, click, order, pg, befund, seen} = await db()
+    const r0 = new Date(Date.now() - ms).toISOString()
+    await room({req: r0})
+    await pg.query(`insert into public.live_check_attempts (market, room_id, creator_id, kind, attempted_at) values ('DE',$1,$2,'neu',$3)`, [ROOM, SEC, r0])
+    await befund('eligible', {ago: '10 seconds'}); await seen()
     const c = await click()
+    assert.equal(c.ok, true, JSON.stringify(c))
     assert.equal((await order(c.order)).request_kind, kind, String(ms))
   }
   for (const [ms, bleibt] of [[5 * 60_000 - 1500, true], [5 * 60_000 + 1500, false]]) {
@@ -491,4 +500,142 @@ test('B1-RASTER-1301: check_requested_at in der Zukunft -> nicht anhaengen, nich
   assert.deepEqual([f.state, f.reason], ['abgelehnt', 'anforderung_zukunft'])
   assert.equal(+(await h.req()), +before)
   assert.equal(await h.attempts(), 30)
+})
+
+// ---- v6.2 (Befunde Codex/Pruefer A/B zu 4bb6e13) ----
+test('v6.2 Zeitbasis: Belege nach Transaktionsbeginn (now()) zaehlen nicht - wie live_decide', async () => {
+  const h = await db()
+  await h.room({ago: '10 seconds'})
+  const c = await h.click()
+  await h.pg.exec('begin')
+  try {
+    await h.pg.query(`select pg_sleep(0.3)`)
+    await h.seen(); await h.befund('eligible')                     // clock_timestamp() > now() dieser Transaktion
+    const d = (await h.as('authenticated', A, `select public.live_decide($1,'DE',$2,'green',0) r`, [SEC, ROOM]))[0].r
+    assert.equal(d.ok, false, JSON.stringify(d))
+    await h.pg.exec('savepoint s')
+    const f = await h.finish(c.order)
+    assert.notEqual(f.state, 'erledigt', JSON.stringify(f))
+  } finally { await h.pg.exec('rollback') }
+})
+
+test('v6.2 P2 (Wettlauf): fremde Anforderung mit Zeitstempel VOR clicked_at wird angehaengt, nicht ueberschrieben', async () => {
+  const h = await db()
+  const c = await budgetWartend(h)
+  await h.pg.query(`update public.live_rooms set check_requested_at = (select clicked_at - interval '2 seconds' from public.live_take_orders where id = $1) where room_id = $2`, [c.order, ROOM])
+  const before = await h.req()
+  const f = await h.finish(c.order)
+  assert.deepEqual([f.state, f.reason], ['offen', 'wartet'], JSON.stringify(f))
+  assert.equal(+(await h.req()), +before)
+  assert.equal(await h.attempts(), 30)
+  assert.equal((await h.order(c.order)).request_kind, 'angehaengt')
+})
+
+test('v6.2 P2 (Budget): fremde Anforderung der letzten Stunde wird nie ueberschrieben - unbeantwortet anhaengen, beantwortet gerade_geprueft', async () => {
+  {
+    const h = await db()
+    const r0 = new Date(Date.now() - 20 * 60_000).toISOString()
+    await h.room({req: r0})
+    const c = await h.click()
+    assert.equal(c.ok, true)
+    assert.equal((await h.order(c.order)).request_kind, 'angehaengt')
+    assert.equal(+(await h.req()), +new Date(r0))
+    assert.equal(await h.attempts(), 0)
+  }
+  {
+    const h = await db()
+    await h.room({req: new Date(Date.now() - 20 * 60_000).toISOString()})
+    await h.befund('eligible', {ago: '19 minutes'})
+    const c = await h.click()
+    assert.deepEqual([c.ok, c.reason], [false, 'gerade_geprueft'])
+    assert.ok(c.retry_in_s > 2300 && c.retry_in_s <= 2400, String(c.retry_in_s))   // bis die Anforderung 60 Min. alt ist
+    assert.equal(await h.attempts(), 0)
+  }
+})
+
+test('v6.2 P3: eigene unbeantwortete Anforderung erst nach 15 Min. wiederholen (wie Raster)', async () => {
+  for (const [min, kind] of [[6, 'angehaengt'], [16, 'unbeantwortet']]) {
+    const h = await db()
+    const r0 = new Date(Date.now() - min * 60_000).toISOString()
+    await h.room({req: r0})
+    await h.pg.query(`insert into public.live_check_attempts (market, room_id, creator_id, kind, attempted_at) values ('DE',$1,$2,'neu',$3)`, [ROOM, SEC, r0])
+    const c = await h.click()
+    assert.equal((await h.order(c.order)).request_kind, kind, String(min))
+  }
+})
+
+test('v6.2 Mutationsschutz: Befund vor der Anforderung zaehlt nicht (Sichtung danach vorhanden)', async () => {
+  const h = await db()
+  await h.room({ago: '10 seconds'})
+  const c = await h.click()
+  const o = await h.order(c.order)
+  await h.pg.query(`insert into public.live_eligibility_checks (market, creator_id, room_id, result, checked_at, source) values ('DE',$1,$2,'eligible',$3::timestamptz - interval '1 second','backstage_pruefdienst')`, [SEC, ROOM, o.request_at])
+  await h.seen()
+  assert.equal((await h.decide()).reason, 'check_not_fresh')
+  const f = await h.finish(c.order)
+  assert.notEqual(f.state, 'erledigt', JSON.stringify(f))
+})
+
+test('v6.2 Mutationsschutz: neuester Befund des Creators fuer einen anderen Raum, beide nach der Anforderung', async () => {
+  const h = await db()
+  await h.room({ago: '10 seconds'})
+  const c = await h.click()
+  await h.seen()
+  await h.befund('eligible')
+  await h.befund('eligible', {roomId: '7002', source: 'pruefdienst_auto'})
+  assert.equal((await h.decide()).reason, 'check_not_fresh')
+  const f = await h.finish(c.order)
+  assert.notEqual(f.state, 'erledigt', JSON.stringify(f))
+})
+
+test('v6.2 Mutationsschutz: Widerspruch bei gleichem checked_at im Klickfall c -> gerade_geprueft', async () => {
+  const h = await db()
+  await h.room({req: new Date(Date.now() - 60_000).toISOString(), ago: '5 seconds'})
+  await h.pg.query(`insert into public.live_eligibility_checks (market, creator_id, room_id, result, checked_at, source)
+    select 'DE', $1, $2, x.r, t.t, x.s from (select clock_timestamp() - interval '3 seconds' t) t, (values ('unknown','pruefdienst_b'), ('eligible','pruefdienst_a')) x(r,s) order by x.r desc`, [SEC, ROOM])
+  // eligible hat die hoehere id und ist damit der "neueste" Befund: nur die Widerspruchsregel lehnt ab
+  assert.equal((await h.pg.query(`select result from public.live_eligibility_checks order by checked_at desc, id desc limit 1`)).rows[0].result, 'eligible')
+  await h.seen()
+  const c = await h.click()
+  assert.deepEqual([c.ok, c.reason], [false, 'gerade_geprueft'], JSON.stringify(c))
+})
+
+test('v6.2 P3: Befund ohne Raum ist kein anderer Raum (beleg_ungueltig)', async () => {
+  const h = await db()
+  await h.room({ago: '10 seconds'})
+  const c = await h.click()
+  await h.seen()
+  await h.pg.query(`insert into public.live_eligibility_checks (market, creator_id, room_id, result, checked_at, source) values ('DE',$1,null,'eligible',clock_timestamp(),'backstage_pruefdienst')`, [SEC])
+  assert.deepEqual(await h.finish(c.order).then((f) => [f.state, f.reason]), ['offen', 'wartet_beleg_ungueltig'])
+})
+
+test('v6.2 P3: Blockbudget zieht fremde Anforderungen der letzten 9 Min. ab', async () => {
+  const h = await db()
+  await h.room()
+  await h.pg.query(`insert into public.live_check_attempts (market, room_id, creator_id, kind, attempted_at)
+    select 'DE', (8000 + g)::text, 'c' || g, 'neu', now() - interval '5 minutes' from generate_series(1,29) g`)
+  await h.pg.query(`insert into public.live_rooms (market, room_id, creator_id, handle, first_seen_at, status, status_at, in_master, check_requested_at)
+    values ('DE','7100','sec_bert','bert', now(), 'live', now(), true, now() - interval '2 minutes')`)
+  const c = await h.click()
+  assert.deepEqual([c.ok, c.waiting], [true, 'kein_pruefbudget'])
+  assert.equal(await h.attempts(), 29)
+})
+
+test('v6.2 P3: wiederverwendeter Klick nennt den Budget-Wartezustand', async () => {
+  const h = await db()
+  await h.room()
+  await h.pg.query(`insert into public.live_check_attempts (market, room_id, creator_id, kind, attempted_at)
+    select 'DE', (8000 + g)::text, 'c' || g, 'neu', now() - interval '30 minutes' from generate_series(1,180) g`)
+  const a = await h.click()
+  const b = await h.click()
+  assert.deepEqual([b.reused, b.waiting], [true, 'kein_pruefbudget'])
+  assert.equal(a.order, b.order)
+})
+
+test('v6.2 P3: Anforderung in der Zukunft bei Auftrag mit Anforderung -> anforderung_zukunft (einheitlich)', async () => {
+  const h = await db()
+  await h.room()
+  const c = await h.click()
+  await h.pg.query(`update public.live_rooms set check_requested_at = clock_timestamp() + interval '2 minutes'`)
+  assert.deepEqual(await h.finish(c.order).then((f) => [f.state, f.reason]), ['abgelehnt', 'anforderung_zukunft'])
 })
