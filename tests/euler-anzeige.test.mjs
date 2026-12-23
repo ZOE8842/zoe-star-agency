@@ -92,3 +92,18 @@ test('Pruefer-B P3: eine Euler-ALL-Zeile mit ok gilt nicht fuer die Maerkte (nur
   assert.equal(V.captureState([...altLeser, euler('ALL', 'ok', {ok: 1})], 'FR', NOW), 'blocked')   // wie ohne Euler
   assert.equal(V.captureState([...altLeser, euler('ALL', 'blocked', {err: 1, kind: 'x'}), euler('FR', 'ok', {ok: 1})], 'FR', NOW), 'blocked')
 })
+
+test('Pruefer-B P2 (759afdf): Euler-Halt nach Ablehnung bleibt Sperre; Euler-ALL-Sperre wird nicht vom Rueckweg ueberdeckt', () => {
+  const wsOk = [{service: 'room_ws', market: 'DE', state: 'ok', lastSuccessAt: min(1), lastErrorAt: null, lastErrorKind: null, reportedAt: min(1)}]
+  assert.equal(V.captureState([...wsOk, euler('DE', 'blocked', {err: 1, kind: 'euler_halt'})], 'DE', NOW), 'blocked')
+  const all = euler('ALL', 'blocked', {err: 20, kind: 'euler_abgelehnt', rep: 20})
+  assert.equal(V.captureState([...wsOk, all, euler('DE', 'degraded', {err: 1, kind: 'lokale_startsperre'})], 'DE', NOW), 'blocked')
+  // Gleichstand der Zeiten: keine Rueckweg-Annahme, Reihenfolge der Zeilen egal
+  const a = euler('DE', 'degraded', {err: 1, kind: 'lokale_startsperre'}), b = euler('DE', 'degraded', {err: 1, kind: 'kein_import'})
+  assert.equal(V.captureState([...wsOk, a, b], 'DE', NOW), V.captureState([...wsOk, b, a], 'DE', NOW))
+})
+
+test('Codex-P2 (759afdf): Euler-ALL degraded mit frischem Erfolg ergibt nie Markt-ok', () => {
+  const row = euler('ALL', 'degraded', {ok: 1, err: 5, kind: 'kein_import', rep: 1})
+  assert.equal(V.captureState([...altLeser, row], 'DE', NOW), 'blocked')     // wie ohne Euler
+})

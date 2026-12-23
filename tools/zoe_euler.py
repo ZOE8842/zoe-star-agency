@@ -189,6 +189,8 @@ class Room:
     def convert(self, bundle, snapshot, now, *, realtime=False, enqueue=None):
         watch, complete = watch_index(snapshot, now)
         self.watch_complete = complete
+        # Pruefer-B P3: fuer den Importabgleich zaehlt der GANZE Lauf (einmal unvollstaendig -> bleibt False)
+        self.watch_complete_lauf = complete and getattr(self, "watch_complete_lauf", True)
         if not complete:
             self.stats["watch_incomplete"] += 1  # Punkt 10: als unvollstaendig melden
         messages = bundle["messages"]
@@ -206,10 +208,7 @@ class Room:
         # True belegt nur die lokale Annahme, NICHT den Import beim Server (dafuer import_abgleich).
         rows = {"events": list(events.values()), "metrics": list(metrics.values()), "watch_complete": complete}
         if enqueue is not None and (events or metrics):
-            try:
-                accepted = enqueue(tuple(batches(rows))) is True
-            except Exception:  # Text der Ausnahme nie weitergeben (kann Pfade/Schluessel enthalten)
-                accepted = False
+            accepted = _enqueue_mit_frist(enqueue, tuple(batches(rows)))
             if not accepted:
                 self.stats["queue_failed"] += 1
                 raise EulerUngeprueft("queue_failed")
@@ -357,6 +356,27 @@ class Room:
                                           and at >= self.connected - 5000 and 0 <= now - at <= 60000))
 
 
+ENQUEUE_FRIST_S = 5  # Pruefer-B P2: haengende Ablage stoppt nach 5 s (queue_failed), statt Frist/Sperren zu umgehen
+
+
+def _enqueue_mit_frist(enqueue, teile):
+    """enqueue in eigenem Thread mit fester Frist. Nur genau True gilt; Ausnahmetexte werden nie weitergegeben.
+    Laeuft die Ablage ueber die Frist weiter, gilt queue_failed; der Aufrufer (02) muss Teile idempotent ablegen
+    (Server dedupliziert ueber event_id)."""
+    import threading
+    box = {}
+
+    def run():
+        try:
+            box["ok"] = enqueue(teile) is True
+        except BaseException:  # nichts nach aussen, auch kein Abbruchtext
+            box["ok"] = False
+    t = threading.Thread(target=run, name="zoe-euler-enqueue", daemon=True)
+    t.start()
+    t.join(ENQUEUE_FRIST_S)
+    return (not t.is_alive()) and box.get("ok") is True
+
+
 class EulerLauf:
     """EULER-ONLY-0540 Punkt 4: Laufrahmen nur fuer Euler, isoliert vorbereitet (keine Verbindung hier).
 
@@ -413,11 +433,11 @@ class EulerLauf:
             self.stats.update(room.stats)
         return room is not None
 
-    def convert(self, market, room_id, bundle, snapshot, now, *, realtime=False):
+    def convert(self, market, room_id, bundle, snapshot, now, *, realtime=False, enqueue=None):
         room = self.rooms.get((market, room_id))
         if room is None:
             raise PermissionError("room_not_open")
-        return room.convert(bundle, snapshot, now, realtime=realtime)
+        return room.convert(bundle, snapshot, now, realtime=realtime, enqueue=enqueue)
 
 
 def batches(rows):
@@ -445,30 +465,76 @@ ZUSTAND_TEXT = {
 }
 
 
+def _zahl(v):
+    """nur echte, nicht-negative Ganzzahlen; alles andere ist ungueltig (None)."""
+    return v if isinstance(v, int) and not isinstance(v, bool) and v >= 0 else None
+
+
 def import_abgleich(teile, antworten, *, watch_complete):
-    """EULER-QUEUE-0916 Punkt 2: Abgleich der gesendeten Teilpakete mit den Server-Antworten von
-    /api/sync/live-rooms ({written: {events, metrics}, events_rejected?}). ok (fuer health_row importiert=True) NUR,
-    wenn die Watchlist vollstaendig war, jede Antwort vorliegt, nichts verworfen wurde, nicht mehr angenommen als
-    gesendet und mindestens eine Zeile angenommen wurde. Nur Zaehler, keine Inhalte."""
-    teile, antworten = list(teile or ()), list(antworten or ())
-    gesendet = {"events": sum(len(t.get("events", ())) for t in teile), "metrics": sum(len(t.get("metrics", ())) for t in teile)}
-    angenommen, verworfen, vollstaendig = {"events": 0, "metrics": 0}, 0, len(antworten) == len(teile) and bool(teile)
-    for a in antworten:
-        written = a.get("written") if isinstance(a, dict) else None
-        if not isinstance(written, dict):
-            vollstaendig = False
+    """EULER-QUEUE-0916 Punkt 2 (streng nach Pruefer-B P1 zu 759afdf): Abgleich der gesendeten Teilpakete mit den
+    Server-Antworten von /api/sync/live-rooms, JE TEIL GENAU EINE ANTWORT IN DERSELBEN REIHENFOLGE.
+    ok (Voraussetzung fuer health_row importiert=True) nur, wenn
+      * die Watchlist im ganzen Lauf vollstaendig war (watch_complete is True),
+      * jede Antwort ein dict mit "written" ist, ohne "error" und ohne irgendein "*_rejected"-Feld,
+      * jeder Zaehler eine echte Ganzzahl >= 0 ist (sonst ungueltig -> nicht ok),
+      * fuer jeden Teil angenommen == gesendet gilt (live_ingest verwirft Zeilen ohne Raum still; ein erneut
+        gesendetes Duplikat zaehlt 0 und ist damit ebenfalls nicht ok -> degraded, keine falsche Erfassung).
+    Liefert zusaetzlich die Raeume (market, room_id) der Teile fuer die Abdeckung. Nur Zaehler, keine Inhalte."""
+    teile = list(teile) if isinstance(teile, (list, tuple)) else []
+    antworten = list(antworten) if isinstance(antworten, (list, tuple)) else []
+    gesendet = {"events": 0, "metrics": 0}
+    angenommen = {"events": 0, "metrics": 0}
+    raeume = set()
+    fehler = []
+    if not teile or len(antworten) != len(teile):
+        fehler.append("antworten_anzahl")
+    for i, teil in enumerate(teile):
+        if not isinstance(teil, dict):
+            fehler.append("teil_ungueltig")
             continue
-        for k in angenommen:
-            n = written.get(k, 0)
-            angenommen[k] += n if isinstance(n, int) and not isinstance(n, bool) and n >= 0 else 0
-        r = a.get("events_rejected", 0)
-        verworfen += r if isinstance(r, int) and not isinstance(r, bool) and r > 0 else 0
-    ok = (watch_complete is True and vollstaendig and verworfen == 0
-          and all(angenommen[k] <= gesendet[k] for k in angenommen) and sum(angenommen.values()) >= 1)
-    return {"ok": ok, "gesendet": gesendet, "angenommen": angenommen, "verworfen": verworfen, "vollstaendig": vollstaendig}
+        for k in ("events", "metrics"):
+            for row in teil.get(k, ()) or ():
+                if isinstance(row, dict):
+                    raeume.add((row.get("market"), row.get("room_id")))
+        n_teil = {k: len(teil.get(k, ()) or ()) for k in ("events", "metrics")}
+        for k in n_teil:
+            gesendet[k] += n_teil[k]
+        a = antworten[i] if i < len(antworten) else None
+        if not isinstance(a, dict) or not isinstance(a.get("written"), dict) or "error" in a \
+                or any(str(key).endswith("_rejected") for key in a):
+            fehler.append("antwort_ungueltig")
+            continue
+        for k in n_teil:
+            w = a["written"].get(k, 0)
+            if _zahl(w) is None:
+                fehler.append("zaehler_ungueltig")
+                continue
+            angenommen[k] += w
+            if w != n_teil[k]:
+                fehler.append("teilimport")
+    ok = watch_complete is True and not fehler and sum(gesendet.values()) >= 1
+    return {"ok": ok, "gesendet": gesendet, "angenommen": angenommen, "fehler": sorted(set(fehler)),
+            "raeume": sorted(r for r in raeume if all(isinstance(x, str) for x in r))}
 
 
-def health_row(market, zustand, now_ms, *, importiert=False, abdeckung=None, grund=None, last_success_ms=None):
+def sperrgrund(control_dir):
+    """Liest die eigene Euler-GESPERRT.txt (nur lesend). Liefert "euler_halt", wenn euler_sperren() sie nach einem
+    Euler-Ergebnis angelegt hat (erste Zeile beginnt mit "Euler <Zeit>: <fester Grund>"), "lokal" bei jeder anderen
+    (von Hand angelegten) Sperre, None ohne Sperre. Keine Inhalte nach aussen."""
+    from pathlib import Path
+    try:
+        for f in Path(control_dir).iterdir():
+            if f.name.casefold() == "gesperrt.txt":
+                kopf = f.read_text(encoding="utf-8", errors="replace").splitlines()[:1]
+                m = re.match(r"^Euler \S+: ([a-z0-9_]{1,40})$", kopf[0]) if kopf else None
+                return "euler_halt" if m and m.group(1) in FESTE_GRUENDE | {"euler_abgelehnt"} else "lokal"
+    except OSError:
+        return "lokal"
+    return None
+
+
+def health_row(market, zustand, now_ms, *, importiert=False, abdeckung=None, grund=None, last_success_ms=None,
+               sperre=None):
     """ENTWURF (EULER-WERT-0901 Punkt 4): eigene Zustandsmeldung fuer /api/sync/live-rooms (health[]),
     service "room_euler". Abbildung: verbunden UND Import angenommen (importiert=True) -> ok;
     verbunden ohne angenommenen Import -> degraded "kein_import" (Pruefer-2 P1: Verbindung ist noch keine Erfassung);
@@ -491,6 +557,15 @@ def health_row(market, zustand, now_ms, *, importiert=False, abdeckung=None, gru
     elif zustand == "euler_abgelehnt":
         state = "blocked"
         kind = grund if isinstance(grund, str) and re.fullmatch("[a-z0-9_]{1,40}", grund) else zustand
+        if kind == "lokale_startsperre":  # Pruefer-B P3: ein blocked darf nie wie die lokale Sperre aussehen
+            kind = "euler_abgelehnt"
+    elif zustand == "lokale_startsperre" and sperre == "euler_halt":
+        # Pruefer-B P2: Halt NACH einer Euler-Ablehnung bleibt eine Sperre (sonst ueberschreibt der naechste Lauf
+        # die blocked-Zeile und die Anzeige faellt auf room_ws zurueck)
+        state, kind = "blocked", "euler_halt"
+    elif zustand == "lokale_startsperre":
+        # Codex/Pruefer-A P2: fester Grund, unabhaengig vom durchgereichten grund (Rueckweg in der Anzeige)
+        state, kind = "degraded", "lokale_startsperre"
     else:
         state = "degraded"
         kind = grund if isinstance(grund, str) and re.fullmatch("[a-z0-9_]{1,40}", grund) else zustand
@@ -734,7 +809,7 @@ def probe(room, handle, api_key, *, control_dir, approved, reserve_once, watchli
     return ergebnis()
 
 
-FESTE_GRUENDE = frozenset({"queue_failed", "locked_or_unauthorized", "stopped", "empty_watchlist", "no_attempt", "andere_instanz",
+FESTE_GRUENDE = frozenset({"no_queue", "queue_failed", "locked_or_unauthorized", "stopped", "empty_watchlist", "no_attempt", "andere_instanz",
                            "kontrollordner", "source_stop_unknown", "invalid_session", "invalid_frist"})
 
 
@@ -767,6 +842,10 @@ def euler_einmal(room, handle, api_key, *, control_dir, approved, watchlist, kon
     Rueckgabe: nur Zustand und Summen, nie Schluessel, URL, Rohdaten oder Personen."""
     import os
     from pathlib import Path
+    # Pruefer-A P2 (759afdf): ohne Ablage keine Verbindung (sonst gelten IDs als gesehen, Zeilen gehen verloren).
+    # Konfigurationsfehler des Aufrufers: kein Euler-Kontakt, kein Versuch verbraucht, kein Halt.
+    if enqueue is None or not callable(enqueue):
+        return {"zustand": "lokale_startsperre", "grund": "no_queue"}
     ordner = Path(control_dir)
     if not ordner.is_absolute() or not ordner.is_dir():
         raise LokaleStartsperre("kontrollordner")

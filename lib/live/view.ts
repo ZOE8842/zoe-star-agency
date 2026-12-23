@@ -222,13 +222,19 @@ export const WS_BLOCK_FRESH_MS = 30 * 60_000; // frische Sperre des alten Lesers
 export function captureState(rows: HealthRow[], market: string, now: number): SourceState {
   const ws = sourceState(rows, "room_ws", market, now);
   // Pruefer-B P3: eine ALL-Zeile darf nur sperren, nie "ok" fuer alle Maerkte behaupten
-  const own = rows.filter((r) => r.service === "room_euler" && (r.market === market || (r.market === "ALL" && r.state !== "ok")));
+  // Pruefer-B P3 / Codex-P2 (759afdf): eine ALL-Zeile zaehlt NUR als Sperre, nie als ok oder degraded-Erfolg
+  const own = rows.filter((r) => r.service === "room_euler" && (r.market === market || (r.market === "ALL" && r.state === "blocked")));
   const lastReport = Math.max(...own.map((r) => r.reportedAt ?? r.lastSuccessAt ?? r.lastErrorAt ?? -Infinity));
   // Pruefer-2 P2 (Rueckweg): Euler-Zeilen werden nie geloescht; meldet Euler 60 Min. nichts, gilt wieder room_ws
   if (!own.length || !Number.isFinite(lastReport) || now - lastReport > EULER_ABANDON_MS) return ws;
   // Pruefer-B P2 (Rueckweg): meldet Euler zuletzt die eigene lokale Sperre, ist Euler bewusst aus -> room_ws
-  const newest = own.reduce((a, b) => ((b.reportedAt ?? -Infinity) > (a.reportedAt ?? -Infinity) ? b : a));
-  if (newest.lastErrorKind === "lokale_startsperre" && newest.state !== "ok") return ws;
+  // Pruefer-B P2/P3: nur eine echte lokale Sperre (degraded + fester Grund) ist der Rueckweg, und nur wenn keine
+  // Euler-Zeile (auch ALL) blocked ist. Gleichstand der Zeiten -> keine Rueckweg-Annahme (fail-closed).
+  const t = (r: HealthRow) => r.reportedAt ?? r.lastSuccessAt ?? r.lastErrorAt ?? -Infinity;
+  const newestAt = Math.max(...own.map(t));
+  const newest = own.filter((r) => t(r) === newestAt);
+  if (!own.some((r) => r.state === "blocked")
+      && newest.every((r) => r.state === "degraded" && r.lastErrorKind === "lokale_startsperre")) return ws;
   const euler = sourceState(rows.filter((r) => r.service !== "room_euler" || own.includes(r)), "room_euler", market, now);
   if (ws === "blocked") {
     // Pruefer-2 P2: eine FRISCHE Sperre des alten Lesers bleibt sichtbar. Massgeblich ist der Zeitpunkt der Sperre

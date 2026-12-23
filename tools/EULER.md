@@ -120,7 +120,7 @@ Rückweg unverändert:
 
 Grenzen der Zustandsmeldung (Prüfer 76922ec, P3):
 - Gründe ohne Euler-Kontakt (`kontingent`, `empty_watchlist`, `no_attempt`) erscheinen als `degraded` („nicht erreichbar“). Gemeint ist „nicht versucht“, nicht „Euler-Fehler“.
-- „ok“ für einen Markt bedeutet: Für mindestens einen Raum wurde ein Import angenommen. Eine vollständige Erfassung aller Räume belegt es nicht.
+- „ok“ für einen Markt verlangt seit 759afdf `abdeckung=(n, n)`: Alle zugeteilten Räume haben einen vollständig bestätigten Import (`import_abgleich` ok). Ein Raum allein ergibt `teilabdeckung`.
 - Eine Euler-Sperre bleibt höchstens 60 Minuten nach der letzten Euler-Meldung sichtbar. Danach gilt wieder `room_ws`. Das ist nur richtig, wenn Euler nach einer Ablehnung wirklich stoppt (eigene `GESPERRT.txt`).
 - `health_row` erzeugt nur DE/FR. Eine Euler-Zeile mit ALL (nur von einem anderen Schreiber) würde als Sperre für jeden Markt gelten (fail-closed).
 
@@ -136,8 +136,8 @@ Grenzen der Zustandsmeldung (Prüfer 76922ec, P3):
 **Bauvorschlag Sammelweg (Blocker 1), Teil 00 im Adapter:**
 - Neue Funktion `euler_sammeln(room, handle, api_key, *, control_dir, approved, watchlist, kontingent, frist_s, ausgabe)` neben `euler_einmal`.
   - Gleiche Schutzkette: eigene `GESPERRT.txt`, `instanz.lock`, Freigabe, Halt im Versuchsbuch, Kontingent nur bei `True`, Raumgrenze.
-  - Zusätzlich übergibt sie jedes umgewandelte Bündel (`Room.convert`) über `ausgabe(teil)` an den Aufrufer, und zwar pro `batches()`-Teil, ohne Rohframes.
-- Die Zustandsmeldung entsteht erst nach der Antwort des Imports: `health_row(..., importiert=True)` nur, wenn der Aufrufer meldet, dass `/api/sync/live-rooms` mindestens ein Ereignis oder eine Kennzahl angenommen hat. Sonst `degraded`/`kein_import`.
+  - Umgesetzt als `enqueue` (Codex-Patch 0916): `enqueue(teile)` erhält je geprüftem Bündel das Tupel aller `batches()`-Teile, ohne Rohframes. Vertrag „alles oder nichts“: Genau `True` gilt nur, wenn ALLE Teile dauerhaft abgelegt sind, sonst `queue_failed`, keine IDs gesehen, Halt. Bereits abgelegte Teile eines gescheiterten Bündels darf der Sender senden, der Server dedupliziert über `event_id`. Frist 5 s (`ENQUEUE_FRIST_S`). Im produktiven Einzellauf ist `enqueue` Pflicht (sonst `no_queue`, ohne Euler-Kontakt).
+- Die Zustandsmeldung entsteht erst nach dem Import: `import_abgleich(teile, antworten, watch_complete=room.watch_complete_lauf)` muss ok sein. Das heißt: je Teil genau eine Antwort in derselben Reihenfolge, angenommen == gesendet, kein `error`, kein `*_rejected`, nur gültige Zähler, Watchlist im ganzen Lauf vollständig. Erst dann folgt `health_row(..., importiert=True, abdeckung=(n, n))`. Sonst `degraded`. Ein erneut gesendetes Duplikat zählt 0 und ergibt deshalb ehrlich `degraded`.
 - Tests offline: Bündel → `ausgabe` → Import-Vertrag (wie `tests/euler-import-nachweis.test.mjs`), Sperren, Doppelstart, Rückgabe ohne Schlüssel.
 
 **Bauvorschlag Aufrufer (Blocker 2), Teil 02 im Raster (`live_raster_sync.py`):**
@@ -160,3 +160,7 @@ Grenzen der Zustandsmeldung (Prüfer 76922ec, P3):
 - Dokumentation oder Schema von Euler (v3) zu `gift.diamondCount` (Einzelpreis oder Summe) und zur Combo-Serie (`repeatCount`, `repeatEnd`, `groupId`), oder
 - mindestens zwei echte Euler-Mitschnitte bekannter Geschenke (Einzelgeschenk und Combo) im freigegebenen Betrieb, deren Wert mit dem Backstage-Wert desselben Raums übereinstimmt.
 - Bis dahin bleibt `diamonds=None`.
+
+**Nachtrag 759afdf-Befunde:**
+- Ein Halt nach einer Euler-Ablehnung (eigene `GESPERRT.txt` von `euler_sperren`) wird über `sperrgrund(control_dir)` = `euler_halt` als `blocked`/`euler_halt` gemeldet. Eine von Hand angelegte Sperre ergibt `lokal` und wird als `degraded`/`lokale_startsperre` gemeldet. Nur das ist der Rückweg auf `room_ws`, und nur, wenn keine Euler-Zeile (auch ALL) `blocked` ist.
+- Eine Euler-Zeile mit ALL zählt ausschließlich als Sperre.

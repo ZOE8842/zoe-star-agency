@@ -8,6 +8,16 @@ import unittest
 from unittest.mock import patch, MagicMock
 
 import zoe_euler as e
+
+
+e._euler_einmal_orig = e.euler_einmal
+
+
+def _mit_ablage(*a, **k):
+    """Pruefer-A P2 (759afdf): euler_einmal verlangt jetzt eine Ablage; die Bestandstests nutzen eine Test-Ablage."""
+    k.setdefault("enqueue", lambda _: True)
+    return e._euler_einmal_orig(*a, **k)
+
 from test_zoe_euler import NOW, ROOM, HOST, HOST_ID, LIST, msg, context
 from test_zoe_euler_0637 import Abgelehnt, Geschlossen
 
@@ -85,7 +95,7 @@ class TestEinzellaeufer(unittest.TestCase):
 
     def lauf(self, **kw):
         kw.setdefault("kontingent", lambda: True)
-        return e.euler_einmal(context(), "test", "testschluessel", control_dir=str(self.euler),
+        return _mit_ablage(context(), "test", "testschluessel", control_dir=str(self.euler),
                               approved=lambda *_: True, watchlist=lambda: LIST, **kw)
 
     def test_altleser_sperre_unberuehrt_und_verbunden(self, clock, connect):
@@ -111,7 +121,7 @@ class TestEinzellaeufer(unittest.TestCase):
         self.assertTrue((self.euler / "versuche.json.halt").exists())
         # neuer Raum: lokale Euler-Sperre greift, Euler wird nicht kontaktiert
         r2 = e.Room("DE", "9007199254740993999", HOST, e.iso(NOW - 10000), host_id=HOST_ID, host_sec_uid=HOST)
-        out = e.euler_einmal(r2, "test", "testschluessel", control_dir=str(self.euler), approved=lambda *_: True,
+        out = _mit_ablage(r2, "test", "testschluessel", control_dir=str(self.euler), approved=lambda *_: True,
                              watchlist=lambda: LIST, kontingent=lambda: True)
         self.assertEqual(out["zustand"], "lokale_startsperre")
         self.assertEqual(connect.call_count, 1)
@@ -150,7 +160,7 @@ class TestEinzellaeufer(unittest.TestCase):
         geheim = "abcdef_geheimer_schluessel_123"
         def wl():
             raise RuntimeError(geheim)
-        out = e.euler_einmal(context(), "test", "testschluessel", control_dir=str(self.euler),
+        out = _mit_ablage(context(), "test", "testschluessel", control_dir=str(self.euler),
                              approved=lambda *_: True, watchlist=wl, kontingent=lambda: True)
         self.assertNotIn(geheim, json.dumps(out))
         self.assertEqual(out["grund"], "RuntimeError")
@@ -173,7 +183,7 @@ class TestEinzellaeufer(unittest.TestCase):
     def test_kontrollordner_pflicht(self, clock, connect):
         for bad in ("relativ", str(Path(self.tmp.name) / "fehlt")):
             with self.assertRaises(e.LokaleStartsperre):
-                e.euler_einmal(context(), "test", "testschluessel", control_dir=bad, approved=lambda *_: True,
+                _mit_ablage(context(), "test", "testschluessel", control_dir=bad, approved=lambda *_: True,
                                watchlist=lambda: LIST, kontingent=lambda: True)
         connect.assert_not_called()
 
@@ -193,12 +203,12 @@ class TestPrueferNachtrag(unittest.TestCase):
     def test_kein_kontingentabruf_bei_sperre_oder_halt(self, clock, connect):
         k = MagicMock(return_value=True)
         # fehlende Freigabe: kein Kontingentabruf
-        out = e.euler_einmal(context(), "test", "testschluessel", control_dir=str(self.euler),
+        out = _mit_ablage(context(), "test", "testschluessel", control_dir=str(self.euler),
                              approved=lambda *_: False, watchlist=lambda: LIST, kontingent=k)
         self.assertEqual(out["zustand"], "lokale_startsperre")
         # Halt im Buch: kein Kontingentabruf
         (self.euler / "versuche.json.halt").write_text("x")
-        out = e.euler_einmal(context(), "test", "testschluessel", control_dir=str(self.euler),
+        out = _mit_ablage(context(), "test", "testschluessel", control_dir=str(self.euler),
                              approved=lambda *_: True, watchlist=lambda: LIST, kontingent=k)
         self.assertEqual(out["zustand"], "lokale_startsperre")
         # Codex-P2: Halt nur in versuche.json (ohne .halt) oder unlesbares Buch -> ebenfalls kein Kontingentabruf
@@ -207,7 +217,7 @@ class TestPrueferNachtrag(unittest.TestCase):
         for inhalt in (None, "{kaputt"):
             if inhalt:
                 (self.euler / "versuche.json").write_text(inhalt)
-            out = e.euler_einmal(context(), "test", "testschluessel", control_dir=str(self.euler),
+            out = _mit_ablage(context(), "test", "testschluessel", control_dir=str(self.euler),
                                  approved=lambda *_: True, watchlist=lambda: LIST, kontingent=k)
             self.assertEqual(out["zustand"], "lokale_startsperre")
         k.assert_not_called()
@@ -215,7 +225,7 @@ class TestPrueferNachtrag(unittest.TestCase):
 
     def test_kontingent_pflicht(self):
         with self.assertRaises(TypeError):
-            e.euler_einmal(context(), "test", "testschluessel", control_dir=str(self.euler),
+            _mit_ablage(context(), "test", "testschluessel", control_dir=str(self.euler),
                            approved=lambda *_: True, watchlist=lambda: LIST)
 
     @patch("websockets.sync.client.connect")
@@ -223,7 +233,7 @@ class TestPrueferNachtrag(unittest.TestCase):
     def test_halt_auch_wenn_sperrdatei_scheitert(self, clock, connect):
         connect.side_effect = Abgelehnt(403)
         with patch("builtins.open", side_effect=PermissionError("acl")):
-            out = e.euler_einmal(context(), "test", "testschluessel", control_dir=str(self.euler),
+            out = _mit_ablage(context(), "test", "testschluessel", control_dir=str(self.euler),
                                  approved=lambda *_: True, watchlist=lambda: LIST, kontingent=lambda: True)
         self.assertEqual(out["zustand"], "euler_abgelehnt")
         self.assertTrue((self.euler / "versuche.json.halt").exists() or

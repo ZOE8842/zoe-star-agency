@@ -52,22 +52,76 @@ class QueueTest(unittest.TestCase):
         self.assertEqual(str(ctx.exception), 'queue_failed')
         self.assertIn('queue_failed', e.FESTE_GRUENDE)
 
-    def test_abgleich(self):
-        teile = ({'events': [1, 2]}, {'metrics': [1]})
-        ok = e.import_abgleich(teile, [{'written': {'events': 2}}, {'written': {'metrics': 1}}], watch_complete=True)
+    def test_abgleich_streng(self):
+        teile = ({'events': [{'market': 'DE', 'room_id': '1'}] * 2}, {'metrics': [{'market': 'DE', 'room_id': '1'}]})
+        gut = [{'written': {'events': 2}}, {'written': {'metrics': 1}}]
+        ok = e.import_abgleich(teile, gut, watch_complete=True)
         self.assertTrue(ok['ok'])
-        self.assertEqual((ok['gesendet'], ok['angenommen'], ok['verworfen']), ({'events': 2, 'metrics': 1}, {'events': 2, 'metrics': 1}, 0))
-        faelle = [
-            ([{'written': {'events': 2}}, {'written': {'metrics': 1}}], False),                       # Watchlist unvollstaendig
-            ([{'written': {'events': 1}, 'events_rejected': 1}, {'written': {'metrics': 1}}], True),  # verworfen
-            ([{'written': {'events': 2}}], True),                                                     # Antwort fehlt
-            ([{'written': {'events': 0}}, {'written': {'metrics': 0}}], True),                        # nichts angenommen
-            ([{'written': {'events': 5}}, {'written': {'metrics': 1}}], True),                        # mehr als gesendet
-            ([{'error': 'sync failed'}, {'written': {'metrics': 1}}], True),                          # Serverfehler
+        self.assertEqual((ok['gesendet'], ok['angenommen'], ok['raeume']), ({'events': 2, 'metrics': 1}, {'events': 2, 'metrics': 1}, [('DE', '1')]))
+        schlecht = [
+            (gut, False),                                                                   # Watchlist im Lauf unvollstaendig
+            ([{'written': {'events': 1}}, {'written': {'metrics': 1}}], True),              # Teilimport ohne rejected (Raum fehlt)
+            ([{'written': {'events': 0}}, {'written': {'metrics': 0}}], True),              # Duplikat/nichts angenommen
+            ([{'written': {'events': 2}}], True),                                           # Antwort fehlt
+            ([{'written': {'events': 2}}, {'written': {'events': 2}}, {'written': {'metrics': 1}}], True),  # doppelt
+            ([{'written': {'metrics': 1}}, {'written': {'events': 2}}], True),              # vertauscht
+            ([{'written': {'events': -5}}, {'written': {'metrics': 1}}], True),             # negativ
+            ([{'written': {'events': '2'}}, {'written': {'metrics': 1}}], True),            # String
+            ([{'written': {'events': True}}, {'written': {'metrics': 1}}], True),           # bool
+            ([{'written': {'events': 2}, 'events_rejected': '1'}, {'written': {'metrics': 1}}], True),   # rejected als String
+            ([{'written': {'events': 2}, 'events_rejected': 0}, {'written': {'metrics': 1}}], True),     # jedes *_rejected
+            ([{'error': 'sync failed', 'written': {'events': 2}}, {'written': {'metrics': 1}}], True),   # Serverfehler
+            ([{'written': {'events': 5}}, {'written': {'metrics': 1}}], True),              # mehr als gesendet
         ]
-        for antworten, watch in faelle:
+        for antworten, watch in schlecht:
             self.assertFalse(e.import_abgleich(teile, antworten, watch_complete=watch)['ok'], antworten)
         self.assertFalse(e.import_abgleich((), (), watch_complete=True)['ok'])
+
+    def test_seen_nach_erfolg(self):
+        r = context()
+        r.convert(sample(), LIST, NOW, enqueue=lambda _: True)
+        self.assertTrue(r.seen)
+
+    def test_haengende_ablage(self):
+        import threading
+        stop = threading.Event()
+        r = context()
+        with patch.object(e, 'ENQUEUE_FRIST_S', 0.2):
+            with self.assertRaisesRegex(e.EulerUngeprueft, '^queue_failed$'):
+                r.convert(sample(), LIST, NOW, enqueue=lambda _: stop.wait(5))
+        stop.set()
+        self.assertFalse(r.seen)
+
+    def test_watch_lauf(self):
+        r = context()
+        r.convert(sample(), dict(LIST, count=2), NOW)           # unvollstaendige Watchlist in einem Buendel
+        r.convert(sample(), LIST, NOW)
+        self.assertTrue(r.watch_complete)
+        self.assertFalse(r.watch_complete_lauf)
+
+    def test_euler_einmal_ohne_ablage(self):
+        with tempfile.TemporaryDirectory() as tmp, patch('websockets.sync.client.connect') as connect:
+            out = e.euler_einmal(context(), 'test', 'dummy', control_dir=tmp, approved=lambda *_: True,
+                                 watchlist=lambda: LIST, kontingent=lambda: True)
+            self.assertEqual(out, {'zustand': 'lokale_startsperre', 'grund': 'no_queue'})
+            connect.assert_not_called()
+            import os
+            self.assertEqual(os.listdir(tmp), [])                # kein Versuch, keine Sperre, kein Lock
+
+    def test_sperrgrund_und_health(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            self.assertIsNone(e.sperrgrund(tmp))
+            e.euler_sperren(tmp, 'queue_failed')
+            self.assertEqual(e.sperrgrund(tmp), 'euler_halt')
+        with tempfile.TemporaryDirectory() as tmp:
+            open(tmp + '/GESPERRT.txt', 'w', encoding='utf-8').write('von Hand gesperrt\n')
+            self.assertEqual(e.sperrgrund(tmp), 'lokal')
+        halt = e.health_row('DE', 'lokale_startsperre', NOW, sperre='euler_halt')
+        self.assertEqual((halt['state'], halt['last_error_kind']), ('blocked', 'euler_halt'))
+        lok = e.health_row('DE', 'lokale_startsperre', NOW, grund='locked_or_unauthorized', sperre='lokal')
+        self.assertEqual((lok['state'], lok['last_error_kind']), ('degraded', 'lokale_startsperre'))
+        ab = e.health_row('DE', 'euler_abgelehnt', NOW, grund='lokale_startsperre')
+        self.assertEqual((ab['state'], ab['last_error_kind']), ('blocked', 'euler_abgelehnt'))
 
 
 if __name__ == '__main__':
