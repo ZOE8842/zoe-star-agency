@@ -180,3 +180,9 @@ test('Folgecommit 5bb924f (Pruefer B P3): Euler-Erfolg in der Zukunft hebt keine
   const fut = {service: 'room_euler', market: 'DE', state: 'ok', lastSuccessAt: NOW + 10 * 3_600_000, lastErrorAt: null, lastErrorKind: null, reportedAt: NOW + 10 * 3_600_000}
   assert.equal(V.captureState([...altLeser, fut], 'DE', NOW), 'blocked')
 })
+
+test('Folgecommit 17630bc (Codex P2): Erfolg einer ALL-Zeile hebt keine Markt-Sperre des alten Lesers auf', () => {
+  const ws = [{service: 'room_ws', market: 'DE', state: 'blocked', lastSuccessAt: null, lastErrorAt: min(40), lastErrorKind: 'tiktok_rejected_200', reportedAt: min(1)}]
+  const rows = [...ws, euler('DE', 'ok', {ok: 50, rep: 50}), euler('ALL', 'error', {ok: 10, err: 1, kind: 'adapter_aus', rep: 1})]
+  assert.equal(V.captureState(rows, 'DE', NOW), 'blocked')
+})
