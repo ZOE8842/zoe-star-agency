@@ -36,6 +36,9 @@ test('Historische Besuche belegen nur den Eintritt, Gastgeschenke bleiben ohne H
     assert.doesNotMatch(html,/@undefined|@ zugerechnet|im Raum seit/)
     assert.match(html,/Eintritt am 22\.12\.2026, 12:00 Uhr/)
     assert.match(html,/Nicht diesem Creator zugerechnet/)
+    assert.match(html,/1 Geschenk markierter Supporter im Raum nicht zugeordnet/)   // HISTORIE-1015b: Einzahl
+    assert.match(html,/Besuche \(Eintritt, kein Geschenk\)/)
+    assert.doesNotMatch(html,/Anwesenheit|anwesend/)
   }
 })
 

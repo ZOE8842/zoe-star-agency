@@ -900,7 +900,7 @@ window.ZoeUI={mount};
    Regeln (lib/supporter/events.ts):
    - Geschenk nur angezeigt, wenn es dem Host mit stabiler ID zugeordnet ist.
    - Gast ohne ID / unbekannter Empfaenger: nur als Zahl "nicht zugeordnet".
-   - Anwesenheit getrennt vom Geschenk, Agentur nie aus Geschenken abgeleitet.
+   - Besuch (nur Eintritt belegt) getrennt vom Geschenk, Agentur nie aus Geschenken abgeleitet.
    - Wert nur als Katalogwert gekennzeichnet, sonst "kein belastbares Feld".
    - Supporter nur als Markierung (Label/Hash), nie mit Klarnamen. */
 const supWhen=iso=>{const t=Date.parse(iso);return Number.isFinite(t)?new Date(t).toLocaleString('de-DE',{timeZone:'Europe/Berlin',day:'2-digit',month:'2-digit',year:'numeric',hour:'2-digit',minute:'2-digit'})+' Uhr':'–'};
@@ -913,7 +913,7 @@ const supWhy=rw=>rw==='blocked'?{k:'gesperrt',t:'Die Raumverbindung wurde nach e
  :{k:'aus',t:'Die Raumverbindung ist aus.'};
 const supInactiveNote=rw=>'<small class="supnote">Erfassung '+esc(supWhy(rw).k)+' · '+esc(supWhy(rw).t)+' Keine bestätigte Null.</small>';
 const supKnown=k=>k==='team'?'eigener Creator':k==='master'?'Masterliste':'unbekannter Host · nur Hinweis, nicht im Bestand';
-const supFilters={all:'Alle Profile',gift:'Mit Geschenk eines markierten Supporters',visit:'Mit Anwesenheit eines markierten Supporters'};
+const supFilters={all:'Alle Profile',gift:'Mit Geschenk eines markierten Supporters',visit:'Mit Besuch eines markierten Supporters'};
 
 // Supporter-Block im Creator-Profil
 // Korrektur Nesip 20.12.2026: Supporter-Erfassung immer in ALLEN Raeumen, auch eigenen Creatorn.
@@ -928,7 +928,7 @@ function supportBlock(p,sourceState,roomWs){
  const u=s.unassigned||{},open=(u.guest||0);/* Weg A: unbekannt/ohne ID stehen unten als "im Raum geschenkt" */
  const inRoom=(s.inRoom||[]).length?`<h4>Im Raum geschenkt · Empfänger nicht belegt</h4>${s.inRoom.map(g=>`<div class="supline" data-event="${esc(g.eventId)}"><strong>${esc(g.supporter)} hat im Raum von ${esc(g.roomHandle)} geschenkt</strong><small>${esc(g.gift??'Geschenk (Name fehlt)')} · ${fmt(g.count)}× · ${supWhen(g.at)} · Raum ${esc(g.room)} · Empfänger nicht belegt</small><small>Quelle: ${esc(g.source)}</small></div>`).join('')}${s.inRoomTotal>s.inRoom.length?`<small>+${fmt(s.inRoomTotal-s.inRoom.length)} ältere</small>`:''}`:'';
  const unassigned=open?`<small class="supnote">${fmt(open)} Geschenk${open===1?'':'e'} markierter Supporter im Raum nicht zugeordnet (an Gäste). Nicht ${p.handle?'@'+esc(p.handle):'diesem Creator'} zugerechnet.</small>`:'';
- const visits=s.visitTotal?`<h4>Anwesenheit (kein Geschenk)</h4>${(s.visits||[]).map(v=>`<div class="supline"><strong>${esc(v.supporter)}</strong><small>Eintritt am ${supWhen(v.at)}</small></div>`).join('')}${s.visitTotal>(s.visits||[]).length?`<small>+${fmt(s.visitTotal-s.visits.length)} weitere</small>`:''}`:'';
+ const visits=s.visitTotal?`<h4>Besuche (Eintritt, kein Geschenk)</h4>${(s.visits||[]).map(v=>`<div class="supline"><strong>${esc(v.supporter)}</strong><small>Eintritt am ${supWhen(v.at)}</small></div>`).join('')}${s.visitTotal>(s.visits||[]).length?`<small>+${fmt(s.visitTotal-s.visits.length)} weitere</small>`:''}`:'';
  return head+`<div class="support">${gifts?`<h4>Geschenke an diesen Creator · ${fmt(s.supporters)} Supporter</h4>${gifts}${more}`:'<small>Kein zugeordnetes Geschenk eines markierten Supporters.</small>'}${inRoom}${unassigned}${visits}<h4>Agentur</h4><small>Agentur des Creators: ${esc(s.agency||'nicht belegt')}. Wird nie aus Geschenken abgeleitet.</small><small class="supnote">Ausgewertet ${supWhen(s.checkedAt)}</small></div>`;
 }
 
@@ -936,7 +936,7 @@ function supportBlock(p,sourceState,roomWs){
 function supportSheet(res,current){
  const marks=res.markings||[];
  const opts=Object.entries(supFilters).map(([k,t])=>`<button data-a="sup-${k}" class="supopt ${current===k?'on':''}" aria-pressed="${current===k}">${esc(t)}</button>`).join('');
- const list=res.supportState==='missing'?'<p>Daten fehlen · Ereignisquelle nicht lesbar.</p>':marks.length?marks.map(m=>`<div class="supline"><strong>${esc(m.supporter)}</strong>${m.agency?'<small>'+esc(m.agency)+'</small>':''}<small>Geschenke an ${fmt(m.creatorsWithGift)} Creator · ${fmt(m.gifts)} Ereignisse · ${fmt(m.visits)}× anwesend${m.lastAt?' · zuletzt '+supWhen(m.lastAt):''}</small>${(m.inRooms||[]).length?`<details class="suprec"><summary>Im Raum geschenkt, Empfänger nicht belegt (${fmt(m.inRooms.length)})</summary>${m.inRooms.map(r=>`<small>im Raum von ${esc(r.handle)} · ${fmt(r.gifts)}× · ${supWhen(r.lastAt)} · ${esc(supKnown(r.known))}</small>`).join('')}</details>`:''}${(m.recipients||[]).length?`<details class="suprec"><summary>Empfänger (${fmt(m.recipients.length)})</summary>${m.recipients.map(r=>`<small>${esc(r.handle)} · ${fmt(r.gifts)}× · ${fmt(r.units)} Geschenke · ${r.diamonds==null?'Wert unvollständig':fmt(r.diamonds)+' Katalogdiamanten'} · ${supWhen(r.lastAt)} · ${esc(supKnown(r.known))}</small>`).join('')}</details>`:''}</div>`).join(''):'<p>Keine markierten Ereignisse im Datenfenster. Watchlist leer oder keine Raumverbindung.</p>';
+ const list=res.supportState==='missing'?'<p>Daten fehlen · Ereignisquelle nicht lesbar.</p>':marks.length?marks.map(m=>`<div class="supline"><strong>${esc(m.supporter)}</strong>${m.agency?'<small>'+esc(m.agency)+'</small>':''}<small>Geschenke an ${fmt(m.creatorsWithGift)} Creator · ${fmt(m.gifts)} Ereignisse · ${fmt(m.visits)}× eingetreten${m.lastAt?' · zuletzt '+supWhen(m.lastAt):''}</small>${(m.inRooms||[]).length?`<details class="suprec"><summary>Im Raum geschenkt, Empfänger nicht belegt (${fmt(m.inRooms.length)})</summary>${m.inRooms.map(r=>`<small>im Raum von ${esc(r.handle)} · ${fmt(r.gifts)}× · ${supWhen(r.lastAt)} · ${esc(supKnown(r.known))}</small>`).join('')}</details>`:''}${(m.recipients||[]).length?`<details class="suprec"><summary>Empfänger (${fmt(m.recipients.length)})</summary>${m.recipients.map(r=>`<small>${esc(r.handle)} · ${fmt(r.gifts)}× · ${fmt(r.units)} Geschenke · ${r.diamonds==null?'Wert unvollständig':fmt(r.diamonds)+' Katalogdiamanten'} · ${supWhen(r.lastAt)} · ${esc(supKnown(r.known))}</small>`).join('')}</details>`:''}</div>`).join(''):'<p>Keine markierten Ereignisse im Datenfenster. Watchlist leer oder keine Raumverbindung.</p>';
  return `<h3>Filter</h3><div class="supopts">${opts}</div><h3>Markierte Supporter · ${res.supportDays===30?'30 Tage':'aktueller Ausschnitt'}</h3>${res.supportState==='inactive'?supInactiveNote(res.supportRoomWs):''}<small>Nur verbundene Räume, keine Vollständigkeit für fremde Räume. Gäste ohne ID werden nie dem Host zugerechnet.</small><div class="support">${list}</div>`;
 }
 

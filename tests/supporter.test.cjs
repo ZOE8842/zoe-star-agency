@@ -208,7 +208,8 @@ test("Profilblock: Zuordnung sichtbar, Gast nicht dem Host zugerechnet, Daten fe
   assert.match(html, /1 Geschenk markierter Supporter im Raum nicht zugeordnet \(an Gäste\)/);
   assert.match(html, /Markiert s1 hat im Raum von @test_host_a geschenkt/); // Weg A
   assert.match(html, /Nicht @test_host_a zugerechnet/);
-  assert.match(html, /Anwesenheit \(kein Geschenk\)/);
+  assert.match(html, /Besuche \(Eintritt, kein Geschenk\)/);   // HISTORIE-1015b: nur Eintritt belegt
+  assert.doesNotMatch(html, /Anwesenheit/);
   assert.match(html, /Wird nie aus Geschenken abgeleitet/);
   assert.match(UI.supportBlock({ handle: "x", supporter: null }, "missing"), /Daten fehlen/);
   // HTML wird escaped
@@ -221,7 +222,9 @@ test("Filterdialog: drei Filter, Markierungen, Hinweis auf fehlende Vollstaendig
   assert.match(html, /data-a="sup-all"/);
   assert.match(html, /data-a="sup-gift" class="supopt on"/);
   assert.match(html, /data-a="sup-visit"/);
-  assert.match(html, /Markiert s2.*0 Ereignisse · 1× anwesend/s);
+  assert.match(html, /Markiert s2.*0 Ereignisse · 1× eingetreten/s);   // HISTORIE-1015b
+  assert.match(html, /Mit Besuch eines markierten Supporters/);
+  assert.doesNotMatch(html, /anwesend|Anwesenheit/);
   assert.match(html, /keine Vollständigkeit für fremde Räume/);
   assert.match(UI.supportSheet({ markings: [], supportState: "ok" }, "all"), /Watchlist leer/);
 });
@@ -305,7 +308,7 @@ test("1.7: Anwesenheit ist kein Geschenk, keine Agenturbindung daraus", () => {
   assert.equal(s.agency, null);
   assert.equal(S.tileHint(s), null);
   const html = UI.supportBlock({ handle: "test_host_a", supporter: s }, "ok");
-  assert.match(html, /Anwesenheit \(kein Geschenk\)/);
+  assert.match(html, /Besuche \(Eintritt, kein Geschenk\)/);
   assert.match(html, /Wird nie aus Geschenken abgeleitet/);
 });
 
@@ -398,4 +401,15 @@ test("Weg A: unbekannter Empfaenger wird als 'im Raum geschenkt' gezeigt, nie de
     [0, 2, 0, ["@test_host_a", "@test_offen"]]);
   const sheet = UI.supportSheet({ markings: S.markingsFor(att, "DE"), supportState: "ok" }, "all");
   assert.match(sheet, /Im Raum geschenkt, Empfänger nicht belegt \(2\)/);
+});
+
+test("HISTORIE-1015b: handle im Gast-Hinweis wird escaped, Einzahl und Mehrzahl stimmen", () => {
+  const sup = (n) => ({ giftTotal: 0, unassigned: { guest: n }, visits: [], visitTotal: 0 });
+  const evil = UI.supportBlock({ handle: '<img src=x onerror=alert(1)>"&', supporter: sup(1) }, "ok");
+  assert.doesNotMatch(evil, /<img/);
+  assert.match(evil, /Nicht @&lt;img src=x onerror=alert\(1\)&gt;&quot;&amp; zugerechnet\./);
+  assert.match(evil, /1 Geschenk markierter Supporter im Raum nicht zugeordnet \(an Gäste\)\./);
+  assert.match(UI.supportBlock({ handle: "a", supporter: sup(2) }, "ok"), /2 Geschenke markierter Supporter/);
+  // ohne handle: fester Text, kein "@"
+  assert.match(UI.supportBlock({ supporter: sup(1) }, "ok"), /Nicht diesem Creator zugerechnet\./);
 });
