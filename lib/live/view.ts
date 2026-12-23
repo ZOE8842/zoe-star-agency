@@ -249,6 +249,10 @@ export function captureState(rows: HealthRow[], market: string, now: number): So
     const eulerOk = Math.max(...own.map((r) => r.lastSuccessAt ?? -Infinity));
     if (!Number.isFinite(blockAt) || now - blockAt <= WS_BLOCK_FRESH_MS || blockAt >= eulerOk) return "blocked";
   }
+  // EULER-ABDECKUNG-1000: live_ingest behaelt bei gleicher Zeit den alten Erfolg (last_success_at = last_error_at),
+  // dann sieht healthBase "ok". Teilabdeckung/kein Import ist trotzdem kein Erfolg: jede eigene Zeile, die nicht
+  // "ok" meldet (Markt; ALL zaehlt hier nur als Sperre und ist oben schon blocked), verhindert Markt-ok.
+  if (euler === "ok" && own.some((r) => r.state !== "ok")) return "unreachable";
   return euler;
 }
 

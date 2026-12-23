@@ -310,6 +310,91 @@ class QueueTest(unittest.TestCase):
                     self.assertEqual(out['grund'], 'freigabe_ungueltig')
                     self.assertEqual(e.sperrgrund(tmp), 'euler_halt')
 
+    @patch('websockets.sync.client.connect')
+    @patch('zoe_euler.time.time_ns', return_value=NOW * 1000000)
+    def test_guard_im_empfangspfad(self, clock, connect):
+        # Codex/Pruefer-A P3 (3b5f762): ungueltiger Wert erst IN der Leseschleife (nach dem ersten Frame)
+        ws = connect.return_value.__enter__.return_value
+        for spaeter, zustand, grund in ((None, 'euler_ungeprueft', 'freigabe_ungueltig'),
+                                        (False, 'lokale_startsperre', 'stopped')):
+            werte = iter([True, True, True, True, spaeter])   # Codex P3: erst nach dem ersten Frame
+            with tempfile.TemporaryDirectory() as tmp:
+                e.VersuchsBuch(__import__('pathlib').Path(tmp) / 'versuche.json').anlegen()
+                ws.recv.reset_mock()
+                ws.recv.side_effect = [json.dumps(sample()), json.dumps(sample()), json.dumps(sample())]
+                out = e.euler_einmal(context(), 't', 'd', control_dir=tmp, approved=lambda *_: next(werte, spaeter),
+                                     watchlist=lambda: LIST, kontingent=lambda: True, enqueue=lambda _: True)
+                self.assertEqual((out['zustand'], out['grund']), (zustand, grund), spaeter)
+                self.assertGreaterEqual(ws.recv.call_count, 1)
+                self.assertEqual(e.sperrgrund(tmp), 'euler_halt' if spaeter is None else None)
+
+    @patch('websockets.sync.client.connect')
+    @patch('zoe_euler.time.time_ns', return_value=NOW * 1000000)
+    def test_freigabe_ausnahme_ist_keine_euler_ablehnung(self, clock, connect):
+        # Pruefer-B P3 (3b5f762): Ausnahme aus approved() mit .response.status_code=403 ist KEIN Euler-403
+        ws = connect.return_value.__enter__.return_value
+        class Fremd(Exception):
+            response = MagicMock(status_code=403)
+        zaehler = {'n': 0}
+        def freigabe(*_):
+            zaehler['n'] += 1
+            if zaehler['n'] > 3:
+                raise Fremd('geheim')
+            return True
+        with tempfile.TemporaryDirectory() as tmp:
+            e.VersuchsBuch(__import__('pathlib').Path(tmp) / 'versuche.json').anlegen()
+            ws.recv.side_effect = [json.dumps(sample()), json.dumps(sample())]
+            out = e.euler_einmal(context(), 't', 'd', control_dir=tmp, approved=freigabe,
+                                 watchlist=lambda: LIST, kontingent=lambda: True, enqueue=lambda _: True)
+            self.assertEqual((out['zustand'], out['grund']), ('euler_ungeprueft', 'freigabe_ungueltig'))
+            self.assertEqual(e.sperrgrund(tmp), 'euler_halt')
+
+    @patch('websockets.sync.client.connect')
+    @patch('zoe_euler.time.time_ns', return_value=NOW * 1000000)
+    def test_ordner_weg_im_lauf_haelt(self, clock, connect):
+        # Pruefer-B P2 (3b5f762): Kontrollordner verschwindet/unlesbar im Lauf -> KEIN Rueckweg (kein "stopped")
+        import pathlib
+        ws = connect.return_value.__enter__.return_value
+        echt = pathlib.Path.is_dir
+        for art in ('fehlt', 'unlesbar'):
+            with tempfile.TemporaryDirectory() as tmp:
+                e.VersuchsBuch(pathlib.Path(tmp) / 'versuche.json').anlegen()
+                ws.recv.side_effect = [json.dumps(sample()), json.dumps(sample())]
+                zaehler = {'n': 0}
+                def freigabe(*_):
+                    zaehler['n'] += 1
+                    return True
+                echt_iter = pathlib.Path.iterdir
+                def is_dir(p):
+                    return False if (art == 'fehlt' and zaehler['n'] >= 3) else echt(p)
+                def iterdir(p):
+                    if art == 'unlesbar' and zaehler['n'] >= 3:
+                        raise OSError(21, 'nicht bereit')
+                    return echt_iter(p)
+                with patch('pathlib.Path.is_dir', is_dir), patch('pathlib.Path.iterdir', iterdir):
+                    out = e.euler_einmal(context(), 't', 'd', control_dir=tmp, approved=freigabe,
+                                         watchlist=lambda: LIST, kontingent=lambda: True, enqueue=lambda _: True)
+                self.assertEqual((out['zustand'], out['grund']), ('euler_ungeprueft', 'kontrollordner'), art)
+                self.assertEqual(e.sperrgrund(tmp), 'euler_halt', art)   # Ordner wieder da: Halt liegt
+
+    def test_unc_ohne_dateizugriff(self):
+        # Pruefer-A P3 (3b5f762): UNC wird VOR jedem Dateizugriff abgewiesen (kein os.open, kein Netz)
+        with patch('os.open') as oeffnen, patch('pathlib.Path.is_dir', return_value=True):
+            for pfad in ('\\\\server\\share\\z', '//server/share/z', '/\\server\\share\\z'):
+                out = e.euler_einmal(context(), 't', 'd', control_dir=pfad, approved=lambda *_: True,
+                                     watchlist=lambda: LIST, kontingent=lambda: True, enqueue=lambda _: True)
+                self.assertEqual(out['grund'], 'kontrollordner', pfad)
+            oeffnen.assert_not_called()
+
+    def test_bytes_pathlike_fail_closed(self):
+        # Pruefer-B P3 (3b5f762): __fspath__ liefert bytes -> Ergebnis kontrollordner statt Ausnahme
+        class B:
+            def __fspath__(self):
+                return b'C:/x'
+        out = e.euler_einmal(context(), 't', 'd', control_dir=B(), approved=lambda *_: True,
+                             watchlist=lambda: LIST, kontingent=lambda: True, enqueue=lambda _: True)
+        self.assertEqual(out, {'zustand': 'lokale_startsperre', 'grund': 'kontrollordner', 'sperre': 'euler_halt'})
+
     def test_unc_varianten_und_typ(self):
         for pfad in ('\\\\server\\share\\z', '//server/share/z', '/\\server\\share\\z', '\\/server/share/z',
                      '\\\\?\\UNC\\server\\share\\z'):

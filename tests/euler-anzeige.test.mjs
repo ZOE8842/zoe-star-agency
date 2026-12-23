@@ -110,3 +110,44 @@ test('Codex-P2 (759afdf): Euler-ALL degraded mit frischem Erfolg ergibt nie Mark
   const row = euler('ALL', 'degraded', {ok: 1, err: 5, kind: 'kein_import', rep: 1})
   assert.equal(V.captureState([...altLeser, row], 'DE', NOW), 'blocked')     // wie ohne Euler
 })
+
+// EULER-ABDECKUNG-1000: live_ingest behaelt bei gleicher Zeit den alten Erfolg (last_success_at = last_error_at).
+// Teilabdeckung oder kein Import ist dann trotzdem kein Markt-ok.
+test('EULER-ABDECKUNG-1000: Teilabdeckung bei zeitgleichem vorherigem Erfolg ist nie ok', () => {
+  const partial = euler('FR', 'degraded', {ok: 1, err: 1, kind: 'teilabdeckung', rep: 1})
+  assert.equal(V.captureState([...altLeser, partial], 'FR', NOW), 'unreachable')
+  const wsOk = [{service: 'room_ws', market: 'FR', state: 'ok', lastSuccessAt: min(1), lastErrorAt: null, lastErrorKind: null, reportedAt: min(1)}]
+  assert.equal(V.captureState([...wsOk, partial], 'FR', NOW), 'unreachable')
+  for (const kind of ['kein_import', 'euler_ungeprueft'])
+    assert.equal(V.captureState([...altLeser, euler('FR', 'degraded', {ok: 1, err: 1, kind, rep: 1})], 'FR', NOW), 'unreachable', kind)
+  // Erfolg NACH dem Fehler bleibt ok (nur der Zustand der Zeile zaehlt, nicht nur die Zeiten)
+  assert.equal(V.captureState([...altLeser, euler('FR', 'ok', {ok: 1, err: 5, kind: null, rep: 1})], 'FR', NOW), 'ok')
+})
+
+test('EULER-ABDECKUNG-1000: mehrere neueste Zeilen (Markt und ALL) - jede Nicht-ok-Zeile verhindert ok', () => {
+  const de = (state, kind) => euler('DE', state, {ok: 1, err: state === 'ok' ? null : 1, kind, rep: 1})
+  // Markt ok + ALL-Sperre gleichzeitig: Sperre
+  assert.equal(V.captureState([...altLeser, de('ok', null), euler('ALL', 'blocked', {err: 1, kind: 'euler_halt', rep: 1})], 'DE', NOW), 'blocked')
+  // Markt Teilabdeckung + ALL-Sperre gleichzeitig: Sperre
+  assert.equal(V.captureState([...altLeser, de('degraded', 'teilabdeckung'), euler('ALL', 'blocked', {err: 1, kind: 'euler_halt', rep: 1})], 'DE', NOW), 'blocked')
+  // Markt ok + ALL ok/degraded gleichzeitig: ALL zaehlt nur als Sperre, Markt bleibt ok
+  for (const st of ['ok', 'degraded'])
+    assert.equal(V.captureState([...altLeser, de('ok', null), euler('ALL', st, {ok: 1, err: st === 'ok' ? null : 1, kind: st === 'ok' ? null : 'teilabdeckung', rep: 1})], 'DE', NOW), 'ok', st)
+  // zwei Markt-Zeilen gleichzeitig (ok und Teilabdeckung), Reihenfolge egal: nie ok
+  const a = de('ok', null), b = de('degraded', 'teilabdeckung')
+  for (const rows of [[a, b], [b, a]]) assert.equal(V.captureState([...altLeser, ...rows], 'DE', NOW), 'unreachable')
+  // aeltere Markt-Teilabdeckung neben neuerer Markt-ok-Zeile: ebenfalls nie ok (fail-closed)
+  const alt = euler('DE', 'degraded', {ok: 3, err: 3, kind: 'teilabdeckung', rep: 3})
+  assert.equal(V.captureState([...altLeser, alt, de('ok', null)], 'DE', NOW), 'unreachable')
+})
+
+test('EULER-ABDECKUNG-1000: Rueckweg nach 60 Min. und alter Leser bleiben unveraendert', () => {
+  const partial = euler('DE', 'degraded', {ok: 61, err: 61, kind: 'teilabdeckung', rep: 61})
+  assert.equal(V.captureState([...altLeser, partial], 'DE', NOW), V.sourceState(altLeser, 'room_ws', 'DE', NOW))
+  const wsOk = [{service: 'room_ws', market: 'DE', state: 'ok', lastSuccessAt: min(1), lastErrorAt: null, lastErrorKind: null, reportedAt: min(1)}]
+  assert.equal(V.captureState([...wsOk, partial], 'DE', NOW), 'ok')
+  // ohne Euler-Zeile: exakt wie room_ws, auch fuer degraded-Zeilen des alten Lesers
+  const wsDeg = [{service: 'room_ws', market: 'DE', state: 'degraded', lastSuccessAt: min(1), lastErrorAt: min(1), lastErrorKind: 'x', reportedAt: min(1)}]
+  for (const rows of [altLeser, wsOk, wsDeg])
+    for (const m of ['DE', 'FR']) assert.equal(V.captureState(rows, m, NOW), V.sourceState(rows, 'room_ws', m, NOW))
+})

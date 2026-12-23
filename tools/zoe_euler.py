@@ -757,11 +757,22 @@ def probe(room, handle, api_key, *, control_dir, approved, reserve_once, watchli
 
     def guard():
         path = Path(control_dir)
-        if (not path.is_absolute() or not path.is_dir()
-                or any(f.name.casefold() == "gesperrt.txt" for f in path.iterdir())):
-            # Pruefung unveraendert (kein Ausnahmeweg fuer Euler), nur eigener Zustand
+        # Pruefer-B P2 (3b5f762): fehlender/unlesbarer Kontrollordner ist KEIN Rueckweg (kein "stopped"), sondern
+        # Halt. Nur die eigene GESPERRT.txt und approved False sind eine bewusste lokale Sperre.
+        try:
+            if not path.is_absolute() or not path.is_dir():
+                raise EulerUngeprueft("kontrollordner")
+            gesperrt = any(f.name.casefold() == "gesperrt.txt" for f in path.iterdir())
+        except OSError:
+            raise EulerUngeprueft("kontrollordner") from None
+        if gesperrt:
             raise LokaleStartsperre("locked_or_unauthorized")
-        antwort = approved(room.base.copy(), handle)
+        try:
+            antwort = approved(room.base.copy(), handle)
+        except Exception:
+            # Pruefer-B P3 (3b5f762): Fehler der eigenen Freigabe ist keine Euler-Ablehnung (auch nicht mit
+            # .response.status_code) -> fester Grund, Halt
+            raise EulerUngeprueft("freigabe_ungueltig") from None
         if antwort is False:
             raise LokaleStartsperre("locked_or_unauthorized")  # bewusste Nicht-Freigabe
         if antwort is not True:
@@ -839,7 +850,7 @@ def probe(room, handle, api_key, *, control_dir, approved, reserve_once, watchli
                         if field in metric:
                             report[field] += 1
     except EulerUngeprueft:
-        raise  # queue_failed: fester Grund, kein Euler-Fehler, keine Rohdaten
+        raise  # queue_failed, freigabe_ungueltig, kontrollordner: fester Grund, kein Euler-Fehler, keine Rohdaten
     except LokaleStartsperre:
         # Sperre waehrend der Verbindung: lokaler Stopp, kein Euler-Fehler. Codex-P2: nur die eigene
         # Sperre, nicht jeder PermissionError (connect() kann selbst einen werfen -> ungeprueft).
@@ -901,7 +912,10 @@ def euler_einmal(room, handle, api_key, *, control_dir, approved, watchlist, kon
     # Pruefer P3 (9b39f5d): falscher Typ fail-closed; UNC ueber den NORMALISIERTEN Pfad (auch /\server, \/server)
     if not isinstance(control_dir, (str, os.PathLike)):
         return {"zustand": "lokale_startsperre", "grund": "kontrollordner", "sperre": "euler_halt"}
-    ordner = Path(control_dir)
+    try:
+        ordner = Path(control_dir)
+    except TypeError:  # Pruefer-B P3 (3b5f762): __fspath__ liefert bytes o. ae.
+        return {"zustand": "lokale_startsperre", "grund": "kontrollordner", "sperre": "euler_halt"}
     # nur lokale Platte (kein UNC-Pfad, O_EXCL dort nicht sicher atomar); gemappte Netzlaufwerke erkennt das NICHT
     if (ordner.drive.startswith(("\\\\", "//")) or str(ordner).startswith("\\\\")
             or not ordner.is_absolute() or not ordner.is_dir()):
