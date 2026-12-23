@@ -206,5 +206,60 @@ class QueueTest(unittest.TestCase):
         src = open(e.__file__, encoding='utf-8').read()
         self.assertIn('lese_ende = until - (ENQUEUE_RESERVE_S if enqueue is not None else 0)', src)
 
+    @patch('websockets.sync.client.connect')
+    @patch('zoe_euler.time.time_ns', return_value=NOW * 1000000)
+    def test_spaeter_frame_hat_volle_ablagefrist(self, clock, connect):
+        # Befund 1e54064: ein Frame direkt am Lese-Ende hat noch die VOLLE Ablagefrist (kein falscher Dauer-Halt)
+        gesehen = []
+        echt = e._enqueue_mit_frist
+        t = [1000.0]
+
+        def mono():
+            return t[0]
+
+        def recv(timeout):
+            t[0] += timeout      # Zeit laeuft bis kurz vor das Lese-Ende
+            if not gesehen:
+                return json.dumps(sample())
+            raise TimeoutError()
+
+        def spion(enqueue, teile, frist_s=None, bis=None):
+            gesehen.append(bis - t[0])
+            return True
+        ws = connect.return_value.__enter__.return_value
+        ws.recv.side_effect = recv
+        with patch.object(e, '_enqueue_mit_frist', spion), patch('zoe_euler.time.monotonic', side_effect=mono), \
+                tempfile.TemporaryDirectory() as tmp:
+            e.probe(context(), 't', 'd', control_dir=tmp, approved=lambda *_: True, reserve_once=lambda *_: True,
+                    watchlist=lambda: LIST, enqueue=lambda _: True)
+        self.assertTrue(gesehen)
+        self.assertGreaterEqual(gesehen[0], e.ENQUEUE_FRIST_S)    # Restzeit fuer die Ablage >= volle Frist
+        _ = echt
+
+    def test_bis_in_vergangenheit(self):
+        import time as _t
+        r = context()
+        with self.assertRaisesRegex(e.EulerUngeprueft, '^queue_failed$'):
+            r.convert(sample(), LIST, NOW, enqueue=lambda _: _t.sleep(0.2) or True, enqueue_bis=_t.monotonic() - 1)
+        self.assertFalse(r.seen)
+
+    def test_kontrollordner_und_freigabe_failclosed(self):
+        import os
+        with tempfile.TemporaryDirectory() as tmp:
+            e.VersuchsBuch(__import__('pathlib').Path(tmp) / 'versuche.json').anlegen()
+            def kaputt(*_):
+                raise RuntimeError('freigabedatei nicht lesbar')
+            out = e.euler_einmal(context(), 't', 'd', control_dir=tmp, approved=kaputt, watchlist=lambda: LIST,
+                                 kontingent=lambda: True, enqueue=lambda _: True)
+            self.assertEqual(out, {'zustand': 'lokale_startsperre', 'grund': 'locked_or_unauthorized', 'sperre': 'euler_halt'})
+            out = e.euler_einmal(context(), 't', 'd', control_dir=tmp, approved=lambda *_: False, watchlist=lambda: LIST,
+                                 kontingent=lambda: True, enqueue=lambda _: True)
+            self.assertEqual(out['sperre'], 'lokal')                       # bewusste Nicht-Freigabe
+            with patch('os.open', side_effect=PermissionError('x')):
+                out = e.euler_einmal(context(), 't', 'd', control_dir=tmp, approved=lambda *_: True, watchlist=lambda: LIST,
+                                     kontingent=lambda: True, enqueue=lambda _: True)
+            self.assertEqual(out, {'zustand': 'lokale_startsperre', 'grund': 'kontrollordner', 'sperre': 'euler_halt'})
+            self.assertNotIn('instanz.lock', os.listdir(tmp))
+
 if __name__ == '__main__':
     unittest.main()

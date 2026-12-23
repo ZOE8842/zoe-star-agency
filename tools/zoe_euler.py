@@ -359,7 +359,10 @@ class Room:
 ENQUEUE_FRIST_S = 5  # Pruefer-B P2: haengende Ablage stoppt nach 5 s (queue_failed), statt Frist/Sperren zu umgehen
 
 
-ENQUEUE_RESERVE_S = 1.0  # Pruefer A/B P2 (d65b94d): letzte Sekunde der Gesamtfrist nur fuer die Ablage, nicht zum Lesen
+# Pruefer A/B, Codex P2 (1e54064): Reserve = VOLLE Ablagefrist + 1 s Verarbeitung. Ein Frame kurz vor Lese-Ende hat
+# damit dieselbe Ablagezeit wie mitten im Lauf (kein falscher Dauer-Halt am Laufende).
+ENQUEUE_RESERVE_S = ENQUEUE_FRIST_S + 1.0
+MIN_FRIST_MIT_ABLAGE_S = ENQUEUE_RESERVE_S + 12  # Aufbau (bis 8 s) + mindestens 2 s Lesen + Abbau (2 s)
 
 
 def _enqueue_mit_frist(enqueue, teile, frist_s=None, bis=None):
@@ -762,8 +765,10 @@ def probe(room, handle, api_key, *, control_dir, approved, reserve_once, watchli
 
     if not re.fullmatch(r"[a-z0-9._]{1,64}", handle) or not api_key or not api_key.strip():
         raise ValueError("invalid_session")
-    if not (isinstance(frist_s, (int, float)) and 5 <= frist_s <= 60):
+    if not (isinstance(frist_s, (int, float)) and not isinstance(frist_s, bool) and 5 <= frist_s <= 60):
         raise ValueError("invalid_frist")  # hoechstens 60 s gesamt, mindestens Aufbau + Abbau
+    if enqueue is not None and frist_s < MIN_FRIST_MIT_ABLAGE_S:
+        raise ValueError("invalid_frist")  # mit Ablage: Reserve + Aufbau + Lesen + Abbau muessen in die Frist passen
     guard()
     now = lambda: time.time_ns() // 1000000
     snapshot = watchlist()
@@ -898,20 +903,30 @@ def euler_einmal(room, handle, api_key, *, control_dir, approved, watchlist, kon
     instanz = ordner / "instanz.lock"
     try:
         fd = os.open(instanz, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
-    except OSError:
+    except FileExistsError:
         raise EulerNichtVersucht("andere_instanz") from None
+    except OSError:
+        # Codex-P2 (1e54064): Ordner nicht beschreibbar/lesbar -> fail-closed Sperre, kein Rueckweg
+        return {"zustand": "lokale_startsperre", "grund": "kontrollordner", "sperre": "euler_halt"}
     os.close(fd)
     try:
         # vorhandene eigene Euler-Sperre zuerst: lokale Startsperre, kein Kontingentabruf, kein neuer Halt
-        if any(f.name.casefold() == "gesperrt.txt" for f in ordner.iterdir()):
+        try:
+            gesperrt = any(f.name.casefold() == "gesperrt.txt" for f in ordner.iterdir())
+        except OSError:
+            return {"zustand": "lokale_startsperre", "grund": "kontrollordner", "sperre": "euler_halt"}
+        if gesperrt:
             return {"zustand": "lokale_startsperre", "grund": "locked_or_unauthorized", "sperre": sperrgrund(ordner) or "lokal"}
         buch = VersuchsBuch(ordner / "versuche.json")
         # Pruefer-P2: vor jedem Euler-Kontakt (auch Kontingentabruf) lokal pruefen: Freigabe und Halt im Buch
         try:
             freigabe = approved(room.base.copy(), handle) is True
         except Exception:
-            freigabe = False
+            # Pruefer-B P2 (1e54064): Freigabe nicht pruefbar -> fail-closed Sperre
+            return {"zustand": "lokale_startsperre", "grund": "locked_or_unauthorized", "sperre": "euler_halt"}
         if not freigabe:
+            # bewusste Nicht-Freigabe durch Nesip (approved liefert False): Rueckweg wie eine Handsperre, ausser es
+            # liegt ein automatischer Halt (dann bleibt die Sperre sichtbar)
             return {"zustand": "lokale_startsperre", "grund": "locked_or_unauthorized", "sperre": sperrgrund(ordner) or "lokal"}
         # Codex-P2: auch den Buchinhalt (pruefung_noetig) vor dem Kontingentabruf pruefen; Lesefehler sperrt
         try:

@@ -95,7 +95,7 @@ Gleichheitstests: `tools/test_zoe_euler_angleich.py` lädt `supporter_gifts.py` 
   - `euler_abgelehnt` → `blocked`
   - `euler_ungeprueft` → `degraded`
   - `lokale_startsperre` → `degraded`/`lokale_startsperre` (kein Euler-Fehler, aber Erfassung aus)
-- Die App (`lib/live/view.ts captureState`, eingebaut in `lib/live/data.ts`) nimmt für die Supporter-Erfassung die Euler-Zeile, solange Euler höchstens 60 Minuten alt gemeldet hat. Sonst und ohne Euler-Zeile gilt unverändert `room_ws`.
+- Die App (`lib/live/view.ts captureState`, eingebaut in `lib/live/data.ts`) nimmt für die Supporter-Erfassung die Euler-Zeile, solange Euler höchstens 60 Minuten alt gemeldet hat, und **immer**, solange eine Euler-Zeile `blocked` ist. Ohne Euler-Zeile und bei älteren Zeilen ohne Sperre gilt unverändert `room_ws`.
 - Meldet Euler zuletzt `lokale_startsperre`, ist Euler bewusst aus, und es gilt wieder `room_ws` (Rückweg über `GESPERRT.txt` im Euler-Ordner).
 - Eine Euler-Zeile mit Markt ALL zählt nur als Sperre, nie als `ok` für alle Märkte.
 - Eine Sperre des alten Lesers bleibt sichtbar, wenn sie frisch ist (`last_error_at` höchstens 30 Minuten alt) oder nach dem letzten Euler-Erfolg liegt. Maßgeblich ist der Sperrzeitpunkt, nicht `reported_at`, weil der Raster die alte Sperre von 04:56 bei jedem Lauf erneut meldet.
@@ -116,12 +116,12 @@ Gleichheitstests: `tools/test_zoe_euler_angleich.py` lädt `supporter_gifts.py` 
 
 Rückweg unverändert:
 - Den Euler-Weg nicht starten bzw. eine `GESPERRT.txt` im Euler-Ordner anlegen.
-- Die App-Anzeige fällt auf `room_ws` zurück, sobald Euler 60 Minuten nichts mehr meldet. Die Zeilen in `live_source_health` werden nie gelöscht, deshalb wird der Rückfall über das Alter gesteuert und nicht darüber, ob eine Zeile vorhanden ist.
+- Die App-Anzeige fällt auf `room_ws` zurück, sobald Euler 60 Minuten nichts mehr meldet, aber **nicht** über eine Euler-Sperre hinweg. Die Zeilen in `live_source_health` werden nie gelöscht, deshalb wird der Rückfall über das Alter gesteuert und nicht darüber, ob eine Zeile vorhanden ist.
 
 Grenzen der Zustandsmeldung (Prüfer 76922ec, P3):
 - Gründe ohne Euler-Kontakt (`kontingent`, `empty_watchlist`, `no_attempt`) erscheinen als `degraded` („nicht erreichbar“). Gemeint ist „nicht versucht“, nicht „Euler-Fehler“.
 - „ok“ für einen Markt verlangt seit 759afdf `abdeckung=(n, n)`: Alle zugeteilten Räume haben einen vollständig bestätigten Import (`import_abgleich` ok). Ein Raum allein ergibt `teilabdeckung`.
-- Eine Euler-Sperre bleibt höchstens 60 Minuten nach der letzten Euler-Meldung sichtbar. Danach gilt wieder `room_ws`. Das ist nur richtig, wenn Euler nach einer Ablehnung wirklich stoppt (eigene `GESPERRT.txt`).
+- Eine Euler-Sperre bleibt sichtbar, bis Euler eine neue Zeile meldet (seit 1e54064 auch über 60 Minuten hinaus).
 - `health_row` erzeugt nur DE/FR. Eine Euler-Zeile mit ALL (nur von einem anderen Schreiber) würde als Sperre für jeden Markt gelten (fail-closed).
 
 ## Präzisierung Blocker 3 und Bauvorschlag Sammelweg/Aufrufer (23.12.2026, Agent 00, nur Entwurf, kein Start)
@@ -153,7 +153,7 @@ Grenzen der Zustandsmeldung (Prüfer 76922ec, P3):
 
 **Rückweg:**
 - `GESPERRT.txt` im Euler-Kontrollordner anlegen oder den Aufruf im Raster abschalten.
-- Ohne Euler-Meldung fällt die Anzeige nach 60 Minuten auf `room_ws` zurück. Kein Datenbankeingriff.
+- Ohne Euler-Meldung und ohne Euler-Sperre fällt die Anzeige nach 60 Minuten auf `room_ws` zurück. Eine bestehende Euler-Sperre hebt der Ablauf „Sperre aufheben“ unten auf. Kein Datenbankeingriff, außer bei einer fremden ALL-Zeile.
 - Bereits importierte Ereignisse bleiben normale Ereignisse, wie bisher.
 
 **Belege für den Diamantwert (Voraussetzung für einen späteren Wert):**
@@ -196,3 +196,16 @@ Grenzen der Zustandsmeldung (Prüfer 76922ec, P3):
   - Geht die PC-Uhr um X > 5 s vor, gelten Ereignisse der ersten X − 5 s nach dem Verbinden als nachträglich. Bei X > 60 s gelten alle als nachträglich.
   - Geht sie nach, gelten Live-Geschenke mit Quellzeit nach PC-Zeit als nachträglich.
   - Eine Toleranz bleibt eine Entscheidung. Vorher die NTP-Synchronisierung des PCs prüfen.
+
+**Nachtrag 1e54064-Befunde:**
+- **Ablage am Laufende:** Das Lesen endet `ENQUEUE_RESERVE_S` = Ablagefrist + 1 s (6 s) vor der Gesamtfrist. Ein Frame kurz vor dem Lese-Ende hat damit dieselben 5 s Ablagezeit wie mitten im Lauf. Mit Ablage gilt die Mindestfrist `MIN_FRIST_MIT_ABLAGE_S` (18 s), sonst kommt `invalid_frist`.
+  - Restrisiko: Eine Ablage, die länger als 5 s braucht, führt wie mitten im Lauf zu `queue_failed` und Halt. Das ist gewollt, weil dann die Ablage selbst gestört ist.
+- **Fail-closed:** Ist der Kontrollordner nicht beschreibbar oder lesbar (Lock oder Verzeichnisliste), kommt `kontrollordner`/`euler_halt`. Eine Freigabeprüfung, die eine Ausnahme wirft, ergibt `euler_halt`.
+- **Bewusste Nicht-Freigabe:** `approved()` liefert `False` (Nesip gibt nicht frei). Das ist neben der Handsperre der zweite bewusste Rückweg (`sperre=lokal`), außer ein automatischer Halt liegt vor.
+- **Sperre aufheben (Mensch, nach Prüfung):**
+  1. `versuche.json.halt` löschen, in `versuche.json` `pruefung_noetig` auf `false` setzen, eine liegengebliebene `versuche.json.lock` entfernen.
+  2. Die automatische `GESPERRT.txt` durch eine Handsperre ersetzen, damit vor einer neuen Entscheidung kein Versuch läuft: in PowerShell `Set-Content -Path "$env:LOCALAPPDATA\zoe_euler\GESPERRT.txt" -Value "Handsperre Nesip" -Encoding UTF8`. Text in UTF-8, nicht leer, nicht mit „Euler …:“ beginnend.
+  3. Den Aufrufer einmal laufen lassen. Die Handsperre greift vor jedem Euler-Kontakt, der Lauf meldet nur `lokale_startsperre`/`lokal`, und die Anzeige fällt auf `room_ws` zurück.
+  4. Für einen neuen Versuch die Handsperre löschen (eigene Freigabe).
+- **Fremde ALL-Zeile:** Eine `room_euler`/ALL-Zeile mit `blocked` (von einem anderen Schreiber, `health_row` erzeugt nie ALL) bleibt stehen, bis sie in der Datenbank bereinigt wird. Das ist fail-closed.
+- Eine Handsperre, deren erste Zeile wie „Euler <Wort>: <wort>“ aussieht, gilt als automatischer Halt (fail-closed, Randfall).

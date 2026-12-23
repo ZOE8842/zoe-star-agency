@@ -71,10 +71,16 @@ class TestGesamtfrist(unittest.TestCase):
             self.assertLessEqual(call.kwargs["timeout"], 1)
 
     def test_ungueltige_frist(self, clock, connect):
-        for frist in (0, 4, 61, "60", None):
+        for frist in (0, 4, 61, "60", None, True):
             with tempfile.TemporaryDirectory() as tmp, self.assertRaises(ValueError):
                 e.probe(context(), "test", "testschluessel", control_dir=tmp, approved=lambda *_: True,
                         reserve_once=MagicMock(return_value=True), watchlist=lambda: LIST, frist_s=frist)
+        # mit Ablage: Mindestfrist (Reserve + Aufbau + Lesen + Abbau), Befund 1e54064
+        for frist in (5, 15, e.MIN_FRIST_MIT_ABLAGE_S - 1):
+            with tempfile.TemporaryDirectory() as tmp, self.assertRaises(ValueError):
+                e.probe(context(), "test", "testschluessel", control_dir=tmp, approved=lambda *_: True,
+                        reserve_once=MagicMock(return_value=True), watchlist=lambda: LIST, frist_s=frist,
+                        enqueue=lambda _: True)
         connect.assert_not_called()
 
 
