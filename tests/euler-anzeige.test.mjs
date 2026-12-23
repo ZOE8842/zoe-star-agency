@@ -151,3 +151,9 @@ test('EULER-ABDECKUNG-1000: Rueckweg nach 60 Min. und alter Leser bleiben unvera
   for (const rows of [altLeser, wsOk, wsDeg])
     for (const m of ['DE', 'FR']) assert.equal(V.captureState(rows, m, NOW), V.sourceState(rows, 'room_ws', m, NOW))
 })
+
+test('Pruefer-B P3 (b8de801): alte Teilabdeckung (13-60 Min.) heisst nicht erreichbar, alte ok-Zeile bleibt veraltet', () => {
+  const alt = euler('DE', 'degraded', {ok: 30, err: 30, kind: 'teilabdeckung', rep: 30})
+  assert.equal(V.captureState([...altLeser, alt], 'DE', NOW), 'unreachable')
+  assert.equal(V.captureState([...altLeser, euler('DE', 'ok', {ok: 30, rep: 30})], 'DE', NOW), 'stale')
+})

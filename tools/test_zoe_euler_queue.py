@@ -322,10 +322,12 @@ class QueueTest(unittest.TestCase):
                 e.VersuchsBuch(__import__('pathlib').Path(tmp) / 'versuche.json').anlegen()
                 ws.recv.reset_mock()
                 ws.recv.side_effect = [json.dumps(sample()), json.dumps(sample()), json.dumps(sample())]
+                ablage = MagicMock(return_value=True)
                 out = e.euler_einmal(context(), 't', 'd', control_dir=tmp, approved=lambda *_: next(werte, spaeter),
-                                     watchlist=lambda: LIST, kontingent=lambda: True, enqueue=lambda _: True)
+                                     watchlist=lambda: LIST, kontingent=lambda: True, enqueue=ablage)
                 self.assertEqual((out['zustand'], out['grund']), (zustand, grund), spaeter)
                 self.assertGreaterEqual(ws.recv.call_count, 1)
+                ablage.assert_not_called()   # Codex P3 (b8de801): Frame nach entzogener Freigabe nie abgelegt
                 self.assertEqual(e.sperrgrund(tmp), 'euler_halt' if spaeter is None else None)
 
     @patch('websockets.sync.client.connect')
