@@ -186,7 +186,7 @@ const modes={live:'LIVE-Scouting',master:'Masterliste',mine:'Meine Auswahl',off:
 function mount(el,api,opts={}){
  if(!api?.query||!api.decide)throw Error('ZOE adapter required');
  const root=el.shadowRoot||el.attachShadow({mode:'open'});
- root.innerHTML=`<style>${styles}</style><div class="shell"><aside></aside><div class="main"><header></header><div id="notice" role="note"></div><div id="stale" role="status"></div><div id="take-status" role="status" hidden></div><section id="body"></section></div><nav></nav><dialog></dialog><div class="toast" role="status" hidden></div></div>`;
+ root.innerHTML=`<style>${styles}</style><div class="shell"><aside></aside><div class="main"><header></header><div id="notice" role="note"></div><div id="stale" role="status"></div><div id="take-status" role="status" hidden></div><div id="take-warn" role="alert" hidden></div><section id="body"></section></div><nav></nav><dialog></dialog><div class="toast" role="status" hidden></div></div>`;
  const $=s=>root.querySelector(s), on=(x,v)=>x===v?'on':'';
  const shell=$('.shell'),dialog=$('dialog');
  if(api.demo&&opts.portraits)shell.style.setProperty('--sheet','url("'+new URL(opts.portraits,document.baseURI).href+'")');
@@ -200,12 +200,20 @@ function mount(el,api,opts={}){
  /* ENTWURF 0088 (Codex B1-0831): genau diesen Auftrag abbrechen. Fehler sichtbar melden (nicht verschlucken);
     ein nicht abgebrochener Auftrag reserviert trotzdem nichts, weil nur diese Oberflaeche ihn abschliesst. */
  const CANCEL_UNCONFIRMED='Abbruch nicht bestätigt. Bitte Meine Auswahl prüfen.';
+ /* Pruefer-2 P2 (11fa54a): Warnung zu einem nicht bestaetigten Abbruch bleibt stehen, bis der Nutzer sie
+    bestaetigt. Spaetere Meldungen (Toasts) koennen sie nicht ueberschreiben. */
+ function showCancelWarn(){
+   const el=$('#take-warn');
+   if(!el)return;
+   el.hidden=false;
+   el.innerHTML='<div class="sub"><strong>'+esc(CANCEL_UNCONFIRMED)+'</strong> '+btn('warn-ok','Verstanden','filter')+'</div>';
+ }
  /* liefert true (bestaetigt) / false (nicht bestaetigt, bereits gemeldet) */
  function cancelOrder(order){
    if(!Number.isSafeInteger(order)||order<1||!api.takeCancel)return Promise.resolve(true);
    return Promise.resolve().then(()=>api.takeCancel({order})).then(()=>true,()=>{
      /* Codex B1-0845: neutral melden. Ist die Ansicht schon weg, Hinweis fuer das naechste Oeffnen merken */
-     if(!disposed)toast(CANCEL_UNCONFIRMED);
+     if(!disposed){toast(CANCEL_UNCONFIRMED);showCancelWarn()}
      else try{window.sessionStorage.setItem('zoe:abbruch-offen','1')}catch{}
      return false;
    });
@@ -852,9 +860,12 @@ function mount(el,api,opts={}){
        /* Statusfehler: Auftrag nicht verwaisen lassen. Abbruch ABWARTEN; scheitert er, bleibt die neutrale
           Warnung stehen (Codex P2 9a7ca39), sonst der Grund */
        job.order=0;stopAuto();
+       const mine=autoGen;
        const ok=await cancelOrder(orderId);
        await refresh();
-       toast(ok?msg:CANCEL_UNCONFIRMED);
+       /* Pruefer-1 P3 (11fa54a): nicht die Meldung eines inzwischen neuen Auftrags ueberschreiben */
+       if(disposed||autoGen!==mine)return;
+       toast(ok?'Statusabfrage fehlgeschlagen, Auswahl abgebrochen. Nicht reserviert.':CANCEL_UNCONFIRMED);
      }
    }finally{pending=false}
  };
@@ -907,13 +918,17 @@ function mount(el,api,opts={}){
      stopAuto();undo={id,version:rc.revision,previous:rc.previous,takeRoom:original.takeRoom,session:original.session,handle:original.handle,market:original.market};await refresh();toast('Dir zugeordnet',true);
    }catch(e){
      if(e?.retry==='pruefung'&&current()){showWait(waiting);later()}
-     else{stopAuto();if(e?.retry==='auftrag'&&Number.isSafeInteger(e?.order))cancelOrder(e.order);/* Pruefer-P3: keine Waise */await refresh();toast(typeof e?.zoe==='string'?e.zoe:'Änderung nicht bestätigt. Bitte Status prüfen.')}
+     else if(e?.retry==='auftrag'&&Number.isSafeInteger(e?.order)){stopAuto();/* Pruefer-P3: keine Waise */await refresh();if(await cancelOrder(e.order))toast('Auswahl abgebrochen. Nicht reserviert.')}
+     else{stopAuto();await refresh();toast(typeof e?.zoe==='string'?e.zoe:'Änderung nicht bestätigt. Bitte Status prüfen.')}
    }finally{pending=false}
  };
  later();
  }
  function click(e){
  const b=e.target.closest('[data-a]');
+ /* Pruefer-2 P3 (11fa54a): Doppeltipp auf "Bestaetigen" bricht die eigene Auswahl nicht ab */
+ if(b?.dataset.a==='mine'){const did=b.closest('[data-id]')?.dataset.id;if(pending||(autoTake&&autoTake.id===did))return toast('Auswahl läuft bereits. Noch nicht reserviert.')}
+ if(b?.dataset.a==='warn-ok'){const w=$('#take-warn');if(w){w.hidden=true;w.innerHTML=''}return}
  /* Hotfix 7.1.5 (Codex-P2): jede Entscheidung beendet ein automatisches Bestaetigen, auch waehrend eines Versuchs */
  if(b&&['off','mine','active','undo','global-active','confirm-off'].includes(b.dataset.a))stopAuto();
  /* ENTWURF 0088 (Pruefer-P2 7054c37): Abbrechen wirkt auch waehrend einer laufenden Abfrage */
@@ -1004,7 +1019,7 @@ function mount(el,api,opts={}){
  header();$('#body').innerHTML='<p class="loading" role="status">Daten werden geladen …</p>';
  refresh();
  /* Codex B1-0845: beim letzten Schliessen nicht bestaetigter Abbruch -> jetzt sichtbar melden */
- try{if(!api.demo&&window.sessionStorage.getItem('zoe:abbruch-offen')){window.sessionStorage.removeItem('zoe:abbruch-offen');toast(CANCEL_UNCONFIRMED)}}catch{}
+ try{if(!api.demo&&window.sessionStorage.getItem('zoe:abbruch-offen')){window.sessionStorage.removeItem('zoe:abbruch-offen');toast(CANCEL_UNCONFIRMED);showCancelWarn()}}catch{}
  return {refresh:reload,destroy(){disposed=true;stopAuto();bindings.abort();removeTiles();++token;close();clearTimeout(notice);clearTimeout(throttle);clearTimeout(leadTimer);++leadToken;clearInterval(staleTimer);unsubscribe?.();window.removeEventListener('storage',reload);brandCtl.dispose();root.innerHTML='';window.dispatchEvent(new Event('zoe:refresh-slot'));}};
 }
 window.ZoeUI={mount};

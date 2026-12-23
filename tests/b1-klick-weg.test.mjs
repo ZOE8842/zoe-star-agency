@@ -117,7 +117,7 @@ async function mountUi(db, {hold = null, cancelFails = false, storage: shared = 
     for (let i = 0; i < 12; i++) await settle()
     return true
   }
-  return {instance, timers, storage, window, winHandlers, click, tick, calls, status: () => lookup('#take-status'), toast: () => lookup('.toast').innerHTML,
+  return {instance, timers, storage, window, winHandlers, click, tick, calls, warn: () => lookup('#take-warn'), status: () => lookup('#take-status'), toast: () => lookup('.toast').innerHTML,
     pending: () => timers.filter((x) => x.f && x.ms === 30000).length}
 }
 
@@ -305,7 +305,7 @@ test('Pruefer-P2 (c82fdfc): Fehler in der Statusabfrage bricht den Auftrag ab (k
   await db.pg.exec(`alter function public.live_take_finish(bigint) rename to live_take_finish_weg`)   // Abfrage scheitert
   await ui.tick()
   for (let i = 0; i < 12; i++) await settle()
-  assert.match(ui.toast(), /Status unklar\. Bitte Meine Auswahl prüfen\./)
+  assert.match(ui.toast(), /Statusabfrage fehlgeschlagen, Auswahl abgebrochen\. Nicht reserviert\./)
   assert.equal(ui.calls.cancel, 1)
   assert.deepEqual((await db.orders()).map((o) => o.state), ['abgebrochen'])
   assert.deepEqual(await db.worker(), [])
@@ -356,4 +356,29 @@ test('Codex P3 (9a7ca39): popstate waehrend ausstehender Klick-Antwort bricht ge
   assert.equal(ui.calls.cancel, 1)
   assert.deepEqual((await db.orders()).map((o) => o.state), ['abgebrochen'])
   assert.equal(ui.pending(), 0)
+})
+
+test('Pruefer-2 P2 (11fa54a): gescheiterter Abbruch bleibt als Warnung sichtbar, auch wenn danach eine andere Meldung kommt', async () => {
+  const db = await setup()
+  const ui = await mountUi(db, {cancelFails: true})
+  await ui.click('mine')
+  await ui.click('off')                                     // andere Entscheidung: Abbruch von X scheitert
+  for (let i = 0; i < 12; i++) await settle()
+  assert.equal(ui.calls.cancel, 1)
+  assert.equal(ui.warn().hidden, false)
+  assert.match(ui.warn().innerHTML, /Abbruch nicht bestätigt\. Bitte Meine Auswahl prüfen\./)
+  await ui.click('warn-ok')
+  assert.equal(ui.warn().hidden, true)
+})
+
+test('Pruefer-2 P3 (11fa54a): Doppeltipp auf Bestaetigen bricht die eigene Auswahl nicht ab', async () => {
+  const db = await setup()
+  const ui = await mountUi(db)
+  await ui.click('mine')
+  await ui.click('mine')
+  for (let i = 0; i < 12; i++) await settle()
+  assert.equal(ui.calls.cancel, 0)
+  assert.equal(ui.calls.decide, 1)
+  assert.match(ui.toast(), /Auswahl läuft bereits/)
+  assert.deepEqual((await db.orders()).map((o) => o.state), ['offen'])
 })
