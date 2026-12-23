@@ -142,6 +142,11 @@ function mount(el,api,opts={}){
   return null;
  }
  /* Ablauf der Pruefung (scoutUntil): Serverzeit bei takeWindow, sonst wie bisher die Browseruhr */
+ /* 30-min-Hinweis (Oberchat 23.12.): Zeitbasis wie scoutAbgelaufen, Uhrzeit in Berlin. Nur Hinweistext, kein Knopf
+    ruht. Ohne gueltigen Beleg (videoKey) und solange recheckFrom noch bevorsteht: neue Pruefung voraussichtlich ab */
+ function jetztSrv(){return result?.takeWindow===true&&Number.isFinite(srvNow())?srvNow():Date.now()}
+ function uhrBerlin(ms){return new Date(ms).toLocaleTimeString('de-DE',{timeZone:'Europe/Berlin',hour:'2-digit',minute:'2-digit'})}
+ function recheckOffen(p){if(!p||p.own||p.videoKey||!Number.isFinite(p.recheckFrom)||!Number.isFinite(p.lastCheckAt))return false;const n=jetztSrv();return Number.isFinite(n)&&n>=p.lastCheckAt&&n<p.recheckFrom}
  function scoutAbgelaufen(p){return p.scoutUntil!=null&&(result?.takeWindow===true&&Number.isFinite(srvNow())?srvNow():Date.now())>=p.scoutUntil}
  function toast(msg,allow=false){if(disposed)return;clearTimeout(notice);let t=$('.toast');t.hidden=false;t.innerHTML=esc(msg)+(allow?btn('undo','Rückgängig'):'');notice=setTimeout(()=>t.hidden=true,5200)}
  function close(){if(dialog.open)dialog.close();cleanVideo?.();cleanVideo=null;dialog.innerHTML=''}
@@ -188,7 +193,7 @@ function mount(el,api,opts={}){
  /* ZOE-1.1 U4: von jemand anderem reserviert → keine Aktion, nur Hinweis */
  if(p.status==='taken')return '<div class="blocked">Reserviert</div>';
  /* ZOE-1.1 U4: Rot blendet nur für mich aus (keine globale Deaktivierung) */
- return `<div class="decisions ${wide?'wide':''}" data-id="${id}">${/* R2: bei eigener Reservierung kein Ausblenden, nur Zurück */mine?'':`<button data-a="off" class="no" aria-label="@${esc(p.handle)} für mich ausblenden" title="Ablehnen (nur für mich)">${ic('X',21)}<span>Ablehnen</span></button>`}${wide?'':icon('profile','Info','Profil von @'+p.handle,'info',19)}${/* Klickfenster: Hinweis statt Knopf, eigene Auswahl ("Zurück") bleibt */!mine&&p.eligible==='free'&&takeShut(p)?`<div class="blocked">${esc(takeShut(p))}</div>`:mine||p.eligible==='free'?`<button data-a="${mine?'active':'mine'}" class="yes" title="${mine?'Freigeben':'Mir zuordnen'}" aria-label="@${esc(p.handle)} ${mine?'freigeben':'mir zuordnen'}">${ic(mine?'RotateCcw':'Check',21)}<span>${mine?'Zurück':'Bestätigen'}</span></button>`:wide?'<div class="blocked">Zusage erst nach Prüfung</div>':''/* 22.12.: Status steht auf der Karte */}</div>`;
+ return `<div class="decisions ${wide?'wide':''}" data-id="${id}">${/* R2: bei eigener Reservierung kein Ausblenden, nur Zurück */mine?'':`<button data-a="off" class="no" aria-label="@${esc(p.handle)} für mich ausblenden" title="Ablehnen (nur für mich)">${ic('X',21)}<span>Ablehnen</span></button>`}${wide?'':icon('profile','Info','Profil von @'+p.handle,'info',19)}${/* Klickfenster: Hinweis statt Knopf, eigene Auswahl ("Zurück") bleibt */!mine&&p.eligible==='free'&&takeShut(p)?`<div class="blocked">${esc(takeShut(p))}</div>`:mine||p.eligible==='free'?`<button data-a="${mine?'active':'mine'}" class="yes" title="${mine?'Freigeben':'Mir zuordnen'}" aria-label="@${esc(p.handle)} ${mine?'freigeben':'mir zuordnen'}">${ic(mine?'RotateCcw':'Check',21)}<span>${mine?'Zurück':'Bestätigen'}</span></button>${/* 30-min-Hinweis */!mine&&recheckOffen(p)?'<div class="sub">Kürzlich geprüft. Neue Prüfung voraussichtlich ab '+esc(uhrBerlin(p.recheckFrom))+' Uhr.</div>':''}`:wide?'<div class="blocked">Zusage erst nach Prüfung</div>':''/* 22.12.: Status steht auf der Karte */}</div>`;
  }
  const watch=p=>p.watch?`<span class="watch">${ic('Star',14)} ${esc(p.watch)}</span>`:'';
  function liveURL(p){
@@ -617,7 +622,7 @@ function mount(el,api,opts={}){
  /* Folgecommit 479e701 (Pruefer A P3-2): Antwort ohne gueltige Basis beendet "wird aktualisiert" */
  else if(startAbruf===1&&res&&res.vorab!==true)startAbruf=2;
  const startNoetig=res&&res.vorab===true&&res.takeWindow===true&&startAbruf===0;if(startNoetig)startAbruf=1;
- takeKey=takeShutKey();
+ takeKey=takeShutKey();hintKey=recheckKey();
  lastOk=Date.now();stale=false;bgFailed=false;/* Codex P2 (Abgleich 1.7): vor dem Profil-Neuaufbau */
  if(prior){
    const next=res.items.find(i=>i.id===dialogId);
@@ -669,7 +674,8 @@ function mount(el,api,opts={}){
  if(s!==stale||force){stale=s;if(s&&dialog.open&&dialog.querySelector('[data-id]'))close();paint(true)}
  }
  /* Klickfenster: Schluessel der ruhenden Karten; aendert er sich, Liste und ggf. offenes Profil neu zeichnen */
- let takeKey='',profilStand=null;
+ let takeKey='',profilStand=null,hintKey='';
+ function recheckKey(){return result&&Array.isArray(result.items)?result.items.filter(i=>recheckOffen(i)).map(i=>i.id).join(','):''}
  /* PROFIL-1904: jedes Zuruecksetzen von pending holt checkTake nach (nicht nach dem Schliessen der Ansicht) */
  function pendingAus(){pending=false;if(!disposed)checkTake()}
  function takeShutKey(){return result&&result.takeWindow===true&&Array.isArray(result.items)?result.items.filter(i=>!i.own&&takeShut(i)).map(i=>i.id).join(','):''}
@@ -677,7 +683,7 @@ function mount(el,api,opts={}){
   if(disposed||!result)return;
   schlafPruefen();
   /* Liste sofort neu, wenn sich die Menge ruhender Karten aendert (auch waehrend pending) */
-  const k=takeShutKey();if(k!==takeKey){takeKey=k;paint(true)}
+  const k=takeShutKey(),h=recheckKey();if(k!==takeKey||h!==hintKey){takeKey=k;hintKey=h;paint(true)}
   /* PROFIL-1904: offenes Profil (.bigperson, nicht Demo) neu, sobald sein gezeichneter Stand nicht mehr stimmt und
      nichts laeuft; sonst beim naechsten Aufruf (pendingAus ruft checkTake). Scrollposition bleibt. */
   if(pending||!dialog.open||api.demo||!dialog.querySelector('.bigperson'))return;
@@ -733,7 +739,7 @@ function mount(el,api,opts={}){
    close();await refresh();pendingAus();
    if(disposed)return cancelOrder(order);
    if(gen!==autoGen){cancelOrder(order);return toast('Auswahl durch eine andere Aktion beendet. Nicht reserviert.')}
-   return startOrder(p,order,e.expiresAt)}
+   return startOrder(p,order,e.expiresAt,Number.isFinite(e?.recheckFrom)?e.recheckFrom:p.recheckFrom)}
  if(state==='mine'&&e?.retry==='pruefung'&&!confirm){close();await refresh();pendingAus();if(gen!==autoGen)return;return startAuto(p.id,p.version,p)}
  close();await refresh();toast(typeof e?.zoe==='string'?e.zoe:'Änderung nicht bestätigt. Bitte Status prüfen.')}/* ZOE-Patch P4 (toast escaped selbst) */
  finally{pendingAus()}
@@ -741,7 +747,7 @@ function mount(el,api,opts={}){
  /* ENTWURF 0088: Warten auf den Abschluss genau eines Auftrags. Abfragen verlaengern nichts; reserviert
     wird nur, wenn der Server (live_take_finish) alles belegt. Abbruch, andere Entscheidung, Ansichts- oder
     Marktwechsel brechen den Auftrag ab (stopAuto -> takeCancel). */
- function startOrder(p,orderId,expiresAt){
+ function startOrder(p,orderId,expiresAt,recheckFrom){
  stopAuto();
  const target=market,job={id:p.id,order:orderId,timer:0};
  autoTake=job;
@@ -753,7 +759,15 @@ function mount(el,api,opts={}){
    el.hidden=false;
    el.innerHTML='<div class="sub"><strong>@'+esc(p.handle)+'</strong> · '+esc(text)+(cancel?' '+btn('cancel-take','Abbrechen','filter'):'')+'</div>';
  };
- show(wait);
+ /* 30-min-Hinweis: vor recheckFrom nicht "Prüfung läuft", sondern Uhrzeit und Frist; liegt recheckFrom nach der
+    Frist, ehrlich dazusagen. Ohne bekannte Pruefzeit der heutige Text. */
+ const waitText=()=>{
+   if(!Number.isFinite(recheckFrom)||!(jetztSrv()<recheckFrom))return wait;
+   return 'Ausgewählt, noch nicht reserviert. Neue Prüfung voraussichtlich ab '+uhrBerlin(recheckFrom)+' Uhr'+(until?', Frist bis '+until+' Uhr':'')
+     +(Number.isFinite(expiresAt)&&recheckFrom>=expiresAt?'. Die neue Prüfung liegt voraussichtlich nach der Frist, in diesem Auftrag ist dann keine Reservierung zu erwarten':'')
+     +'. Seite bitte offen lassen, bis das Ergebnis da ist. Wird sie geschlossen, endet der Auftrag ohne Reservierung. Abbrechen, eine andere Entscheidung, ein Ansichts- oder Marktwechsel beendet ihn ebenfalls.';
+ };
+ show(waitText());
  toast('Ausgewählt. Noch nicht reserviert.');
  const later=()=>{if(current())job.timer=setTimeout(step,AUTO_GAP_MS_U715)};
  const step=async()=>{
@@ -778,13 +792,15 @@ function mount(el,api,opts={}){
        :why==='kein_pruefbudget'?'Prüfbudget gerade ausgeschöpft, Prüfung wird nachgeholt. Noch nicht reserviert.'
        :why==='anforderung_erneuert'?'Prüfung wurde neu angefordert, warte auf das neue Ergebnis. Noch nicht reserviert.'
        :why==='wartet_anderer_raum'||why==='wartet_beleg_ungueltig'?'Prüfergebnis passt noch nicht zu diesem LIVE. Noch nicht reserviert.'
-       :why==='anforderung_unklar'?'Prüfanforderung gerade unklar. Noch nicht reserviert.':wait);
+       :why==='anforderung_unklar'?'Prüfanforderung gerade unklar. Noch nicht reserviert.':waitText());
      later();
    }catch(e){
      if(current()){
        const msg=typeof e?.zoe==='string'?e.zoe:'Status unklar. Bitte Meine Auswahl prüfen.';
        /* Pruefer-P2 (9a7ca39): vom Server geschlossen -> nichts abbrechen, nur den Grund melden */
-       if(e?.closed){job.order=0;stopAuto();await refresh();return toast(msg)}
+       /* 30-min-Hinweis: Fristende nennt die voraussichtliche neue Pruefung, solange sie bevorsteht */
+       const zus=e?.closed&&e?.reason==='frist'&&Number.isFinite(recheckFrom)&&jetztSrv()<recheckFrom?' Neue Prüfung voraussichtlich ab '+uhrBerlin(recheckFrom)+' Uhr.':'';
+       if(e?.closed){job.order=0;stopAuto();await refresh();return toast(msg+zus)}
        /* Statusfehler: Auftrag nicht verwaisen lassen. Abbruch ABWARTEN; scheitert er, bleibt die neutrale
           Warnung stehen (Codex P2 9a7ca39), sonst der Grund */
        job.order=0;stopAuto();

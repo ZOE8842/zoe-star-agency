@@ -22,7 +22,9 @@ import { loadHides, zoeQueryData, type QueryOutcome } from "@/lib/zoe-ui/server"
 import {
   DECIDE_MESSAGES,
   hasStableId,
+  lastCheckFor,
   mapDecideResult,
+  recheckFor,
   PAGE_SIZE,
   planDecision,
   ZOE_MARKETS,
@@ -201,6 +203,8 @@ export async function zoeDecide(raw: unknown): Promise<DecideOutcome> {
     if (room.row.in_master !== true) {
       return { ok: false, message: "Neue Kandidaten und Backstage-Vorschläge lassen sich noch nicht bestätigen (Freischaltung ausstehend). Es wurde keine Prüfung angefordert." };
     }
+    // 30-min-Hinweis (Oberchat 23.12.): neue Pruefung voraussichtlich ab (nur Zeit, nur Text; Klick unveraendert)
+    const recheckFrom = recheckFor(lastCheckFor(data.checks, id, market, now)).recheckFrom;
     // ENTWURF 0088 (B1-Klick): der Klick wird ein serverseitig gebundener Auftrag (Nutzer, Creator, Markt,
     // Raum, Sitzung, Version). Reserviert wird NUR ueber live_take_finish mit einem Ergebnis zu genau diesem
     // Auftrag. Kein Rueckfall auf den alten Anforderungsweg oder live_decide, wenn 0088 fehlt.
@@ -224,6 +228,8 @@ export async function zoeDecide(raw: unknown): Promise<DecideOutcome> {
       // expires_at fehlt oder ist unlesbar: Auftrag trotzdem verfolgen (NaN = Frist unbekannt)
       // 0088 v6: Pruefbudget gerade ausgeschoepft -> Auftrag wartet, die Anforderung wird nachgeholt (nie ueber das Budget)
       return { ok: false, retry: "auftrag", order, expiresAt: typeof c.expires_at === "string" ? Date.parse(c.expires_at) : Number.NaN,
+        // 30-min-Hinweis: nur wenn die neue Pruefung voraussichtlich noch bevorsteht
+        ...(typeof recheckFrom === "number" && recheckFrom > Date.now() ? { recheckFrom } : {}),
         message: c.waiting === "kein_pruefbudget"
           ? "Ausgewählt. Prüfbudget gerade ausgeschöpft, Prüfung wird nachgeholt. Noch nicht reserviert."
           : "Ausgewählt. Prüfung läuft. Noch nicht reserviert." };
@@ -232,6 +238,14 @@ export async function zoeDecide(raw: unknown): Promise<DecideOutcome> {
     const minuten = typeof c.retry_in_s === "number" && Number.isFinite(c.retry_in_s) ? Math.max(1, Math.ceil(c.retry_in_s / 60)) : null;
     const spaeter = minuten ? " In etwa " + minuten + " Min. erneut versuchen." : "";
     if (c.reason === "gerade_geprueft") {
+      // 30-min-Hinweis: bei bekannter Pruefzeit die Uhrzeit nennen (spaeterer Wert aus Sperrende und recheckFrom)
+      const sperreBis = minuten ? Date.now() + (c.retry_in_s as number) * 1000 : 0;
+      const ab = typeof recheckFrom === "number" && recheckFrom > Date.now() ? Math.max(recheckFrom, sperreBis) : Number.NaN;
+      if (Number.isFinite(ab)) {
+        const uhr = new Date(ab).toLocaleTimeString("de-DE", { timeZone: "Europe/Berlin", hour: "2-digit", minute: "2-digit" });
+        return { ok: false, message: "Kürzlich geprüft, Ergebnis reicht nicht für eine Reservierung. Nichts angefordert. "
+          + "Neue Prüfung voraussichtlich ab " + uhr + " Uhr, sobald das LIVE neu gesehen wurde." };
+      }
       // Oberchat (23.12.): neue LIVE-Sichtung ist zusaetzlich noetig; keine Zusage, dass es dann klappt
       return { ok: false, message: "Kürzlich geprüft, Ergebnis reicht nicht für eine Reservierung. Nichts angefordert. "
         + (minuten ? "Frühestens in etwa " + minuten + " Min. erneut versuchen, sobald das LIVE neu gesehen wurde." : "Später erneut versuchen, sobald das LIVE neu gesehen wurde.") };
@@ -356,7 +370,7 @@ export type TakeStatus =
   | { ok: true; done: true; revision: number }
   | { ok: true; done: false; waiting: true; reason: string }
   // closed: der Server hat den Auftrag selbst geschlossen (kein Abbruch noetig); sonst Status unklar
-  | { ok: false; message: string; closed?: true };
+  | { ok: false; message: string; closed?: true; reason?: string };
 
 const OrderInput = z.object({ order: z.number().int().min(1) });
 
@@ -387,7 +401,8 @@ export async function zoeTakeStatus(raw: unknown): Promise<TakeStatus> {
   }
   // Server hat geschlossen (state abgelehnt/abgelaufen/abgebrochen): Grund melden, KEIN Abbruch mehr senden
   if (r.state === "abgelehnt" || r.state === "abgelaufen" || r.state === "abgebrochen") {
-    return { ok: false, message: TAKE_END_MESSAGES[String(r.reason)] ?? "Nicht reserviert. Bitte Status prüfen.", closed: true };
+    // 30-min-Hinweis: Grund mitgeben, die Oberflaeche ergaenzt bei "frist" die voraussichtliche neue Pruefung
+    return { ok: false, message: TAKE_END_MESSAGES[String(r.reason)] ?? "Nicht reserviert. Bitte Status prüfen.", closed: true, reason: String(r.reason) };
   }
   return { ok: false, message: "Status unklar. Bitte Meine Auswahl prüfen." };
 }

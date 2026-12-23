@@ -22,6 +22,38 @@ import type { ZoeMarking, ZoeSupport } from "../supporter/events";
 
 export type { ZoeMarking, ZoeSupport };
 
+// 30-min-Hinweis (Oberchat 23.12., a+c): Der Pruefdienst prueft denselben Handle fruehestens FRISCHE_MIN = 30 Min.
+// nach seiner letzten Pruefung erneut (lokaler Stand des Pruefdienstes, Skript nicht im Repo; ein Test haelt den Wert
+// fest). Die App kennt nur zugestellte Befunde, deshalb heisst es im Text immer "voraussichtlich". Nur Hinweistext:
+// kein Knopf ruht deswegen, keine Aenderung an SQL, Fristen, Budget oder Pruefdienst.
+export const PRUEF_FRISCHE_MS = 30 * 60_000;
+
+/** Zeit der juengsten Pruefung (gleich welches Ergebnis) des Creators im Markt; nur endliche Zeiten <= now */
+export function lastCheckFor(
+  checks: readonly { id: string; market: string; at: number }[],
+  id: string,
+  market: string,
+  now: number,
+): number | undefined {
+  let best: number | undefined;
+  for (const c of checks) {
+    if (c.id !== id || c.market !== market || typeof c.at !== "number" || !Number.isFinite(c.at) || c.at > now) continue;
+    if (best === undefined || c.at > best) best = c.at;
+  }
+  return best;
+}
+
+/** Pruefzeit nur, wenn endlich und nicht in der Zukunft */
+export function checkAtOrNone(at: number | undefined, now: number): number | undefined {
+  return typeof at === "number" && Number.isFinite(at) && at <= now ? at : undefined;
+}
+
+/** Felder fuers Profil: nur die Zeit, nie das Ergebnis; ohne gueltige Zeit leer (zum Ausbreiten gedacht) */
+export function recheckFor(lastCheckAt: number | undefined): { lastCheckAt?: number; recheckFrom?: number } {
+  if (typeof lastCheckAt !== "number" || !Number.isFinite(lastCheckAt)) return {};
+  return { lastCheckAt, recheckFrom: lastCheckAt + PRUEF_FRISCHE_MS };
+}
+
 export type ZoeMarket = "DE" | "FR";
 // Supporter-Filter: all = ohne Filter, gift = nur mit zugeordnetem Geschenk
 // markierter Supporter an diesen Creator, visit = nur Anwesenheit markierter Supporter
@@ -63,6 +95,8 @@ export interface ZoeProfile {
   quelle?: "master" | "neu" | "backstage"; // Update 7: Herkunft des Kandidaten
   frSuche?: boolean; // FR-Suche: Zeile zeigt "gesichtet vor n min"
   checkedAt?: number; // Update 7: Zeit der positiven Pruefung dieses Raums (nur bei frei)
+  lastCheckAt?: number; // 30-min-Hinweis: Zeit der juengsten Pruefung im Markt, gleich welches Ergebnis (nur die Zeit)
+  recheckFrom?: number; // 30-min-Hinweis: lastCheckAt + PRUEF_FRISCHE_MS, neue Pruefung voraussichtlich ab dann
   invitation?: "regular" | "premium"; // nur aus der Pruefzeile (zoe:invite:*), sonst fehlt das Feld
   // 0078: belegte Profildaten aus der Masterliste (Haupt-PC) mit Stand der Quelle
   masterProfile?: ZoeMasterProfile;
@@ -965,6 +999,9 @@ export function buildCandidates(input: CandInput): ZoeProfile[] {
         ...(r.frSuche ? { frSuche: true } : {}),
         ...(r.neu && !r.inMaster ? { neu: true } : {}),
         ...(eligible === "free" && proof?.eligible === true && proof.room === r.room ? { checkedAt: proof.at } : {}),
+        // 30-min-Hinweis (Oberchat 23.12.): nur die Zeit der juengsten Pruefung, nie ihr Ergebnis
+        // Index der juengsten Pruefung je Markt (Checks nur einmal gelesen); Zeit in der Zukunft -> kein Hinweis
+        ...recheckFor(checkAtOrNone(checkById.get(id)?.at, now)),
         // Einladungsart nur aus DER Prüfung, die frei belegt (gleicher Raum, nach Raumbeginn)
         ...(eligible === "free" && proof?.eligible === true && proof.room === r.room && proof.at >= r.start && proof.invite
           ? { invitation: proof.invite } : {}),
@@ -1179,7 +1216,7 @@ export type DecideOutcome =
   // die Oberflaeche wiederholt den Druck dann selbst, bis die Pruefung frisch ist
   | { ok: false; message: string; retry?: "pruefung" }
   // ENTWURF 0088: Klick als gebundener Auftrag; die Oberflaeche fragt live_take_finish ab
-  | { ok: false; message: string; retry: "auftrag"; order: number; expiresAt: number };
+  | { ok: false; message: string; retry: "auftrag"; order: number; expiresAt: number; recheckFrom?: number };
 
 // Antwort von live_decide in das ZOE-Format uebersetzen.
 export function mapDecideResult(
