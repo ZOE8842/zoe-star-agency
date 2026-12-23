@@ -1272,12 +1272,11 @@ class Codexd587e82(LokalerTropfServer):
             return UHR()
         v, st = attrappe()
         c = E.EulerRest(lambda: KEY, self.ordner, lauf_id="l1", sitzung_id="s1", verbindung=v, uhr=uhr)
-        try:
-            c._get("/webcast/agencies/catalog/search", {"query": "ZOE STAR", "page": 1})
-            self.fail("keine Ausnahme")
-        except BaseException as exc:
-            self.assertIsInstance(exc, RuntimeError)
-            self._ohne_schluessel(exc)
+        # seit Codex 9820f03: Uhrfehler werden in _zeit abgefangen (zeit None), keine Ausnahme, kein Schluessel
+        ergebnis = c._get("/webcast/agencies/catalog/search", {"query": "ZOE STAR", "page": 1})
+        self.assertEqual(ergebnis[0], 200)
+        self.assertIsNone(c.protokoll[-1]["zeit"])
+        self.assertNotIn(KEY, repr(c.protokoll))
 
     def test_3_sperrcode_nur_aus_fester_liste(self):
         v, st = attrappe()
