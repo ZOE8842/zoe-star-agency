@@ -55,11 +55,37 @@ test('Besuche und Raumgeschenke stehen auch ohne Host-Beleg in der geschlossenen
     const s={giftTotal:0,inRoomTotal:2,visitTotal:1,gifts:[],visits:[],inRoom:[]}
     for(const state of ['ok','inactive']){
       const text=summary(state,s)
-      assert.match(text,/1 Eintritt · 2 Geschenkereignisse im Raum \(Empfänger offen\)/)
+      // Folgecommit (Pruefer A P2): bei inaktiver Quelle traegt jede Zahl den Vorbehalt
+      assert.match(text,state==='inactive'?/1 Eintritt \(unvollständig\) · 2 Geschenkereignisse im Raum \(Empfänger offen\) \(unvollständig\)/:/1 Eintritt · 2 Geschenkereignisse im Raum \(Empfänger offen\)/)
       assert.doesNotMatch(text,/0 Geschenkereignisse/)
       if(state==='inactive')assert.match(text,/Erfassung gesperrt/)
     }
     assert.doesNotMatch(summary('missing',s),/Eintritt|Geschenk/)
     assert.match(summary('ok',{...s,giftTotal:3,visitTotal:2}),/3 Geschenkereignisse an den Creator · 2 Eintritte · 2 Geschenkereignisse im Raum/)
   }
+})
+
+// ---- Folgecommit 2dcd207 (Pruefer B P2/P3, Pruefer A P2) ----
+test('Folgecommit 2dcd207: Gast-Geschenke in der Kopfzeile, keine erfundene Null, unvollstaendig an jeder Zahl', () => {
+  // Listen wie vom Server immer geliefert; geprueft wird nur die Kopfzeile
+  const summary = (support, state = 'ok') => panel({...detail, support: {gifts: [], visits: [], inRoom: [], ...support}}, state, 'blocked').split('<summary>')[1].split('</summary>')[0]
+  // P2: Geschenke an Gaeste stehen nur in unassigned.guest
+  const g = summary({giftTotal: 0, visitTotal: 0, inRoomTotal: 0, unassigned: {guest: 3}})
+  assert.match(g, /3 Geschenkereignisse an Gäste/)
+  assert.doesNotMatch(g, /0 Geschenkereignisse/)
+  // fehlender/ungueltiger Wert: keine erfundene Null
+  for (const s of [{}, {giftTotal: Number.NaN}, {giftTotal: -2, visitTotal: -1}]) {
+    const t = summary(s)
+    assert.doesNotMatch(t, /(^|\D)0 Geschenkereignisse|-\d/, JSON.stringify(s))
+    assert.match(t, /– Geschenkereignisse/, JSON.stringify(s))
+  }
+  // echte Null bleibt Null
+  assert.match(summary({giftTotal: 0}), /0 Geschenkereignisse/)
+  // support.state missing: Daten fehlen
+  assert.equal(summary({state: 'missing', giftTotal: 0}).trim().endsWith('Daten fehlen'), true)
+  // inaktiv: jede Zahl traegt den Vorbehalt
+  const i = summary({giftTotal: 2, visitTotal: 1, inRoomTotal: 4, unassigned: {guest: 1}}, 'inactive')
+  assert.match(i, /2 Geschenkereignisse \(unvollständig\) an den Creator · 1 Eintritt \(unvollständig\) · 4 Geschenkereignisse im Raum \(Empfänger offen\) \(unvollständig\) · 1 Geschenkereignis an Gäste \(unvollständig\) · Erfassung gesperrt/)
+  // inaktiv ohne Zahlen: nur der Erfassungshinweis
+  assert.match(summary({giftTotal: 0, visitTotal: 0, inRoomTotal: 0}, 'inactive'), /Supporter-Historie · 30 Tage · Erfassung gesperrt$/)
 })

@@ -138,15 +138,23 @@ function creatorDetailPanel(detail,sourceState,roomWs) {
       (r.diamonds==null?'':'<small>'+fmt(r.diamonds)+' Diamanten berechnet (Geschenke × Katalogpreis)'/* 7.1.9: kein Messwert */+(r.partial?' (Teilwert)':'')+' · '+instant(r.measured)+'</small>')+'</li>';
   });
   // H2: Belegte Geschenke bleiben sichtbar, bei Ausfall ist eine Null nicht belastbar.
-  const total = detail.support?.giftTotal;
-  const visits=detail.support?.visitTotal, room=detail.support?.inRoomTotal;
+  // HISTORIE-2307 + Folgecommit (Pruefer A/B): Kopfzeile trennt Creator-Geschenke, Eintritte, Raumgeschenke
+  // (Empfaenger offen) und Geschenke an Gaeste. Nur endliche positive Zahlen zaehlen; bei inaktiver Quelle traegt
+  // jede Zahl den Vorbehalt. Ohne Zahl: echte 0 bleibt 0, ein fehlender Wert zeigt '–' (keine erfundene Null).
+  const sup=detail.support||{};
+  const zahl=v=>typeof v==='number'&&Number.isFinite(v)&&v>0?v:0;
+  const total=sup.giftTotal,gifts=zahl(total),visits=zahl(sup.visitTotal),room=zahl(sup.inRoomTotal),guest=zahl(sup.unassigned?.guest);
+  const teil=sourceState==='inactive'?' (unvollständig)':'';
+  const ereig=n=>fmt(n)+(n===1?' Geschenkereignis':' Geschenkereignisse');
   const counts=[
-    total?fmt(total)+(total===1?' Geschenkereignis':' Geschenkereignisse')+(sourceState==='inactive'?' (unvollständig)':'')+' an den Creator':'',
-    visits?fmt(visits)+(visits===1?' Eintritt':' Eintritte'):'',
-    room?fmt(room)+(room===1?' Geschenkereignis':' Geschenkereignisse')+' im Raum (Empfänger offen)':'',
+    gifts?ereig(gifts)+teil+' an den Creator':'',
+    visits?fmt(visits)+(visits===1?' Eintritt':' Eintritte')+teil:'',
+    room?ereig(room)+' im Raum (Empfänger offen)'+teil:'',
+    guest?ereig(guest)+' an Gäste'+teil:'',
     sourceState==='inactive'?'Erfassung '+esc(supWhy(roomWs).k):''
   ].filter(Boolean);
-  const summary=sourceState==='missing'?'Daten fehlen':counts.join(' · ')||'0 Geschenkereignisse';
+  const summary=sourceState==='missing'||sup.state==='missing'?'Daten fehlen'
+    :counts.join(' · ')||(total===0?'0':'–')+' Geschenkereignisse';
   const tips = (!detail.connected?'Raumdaten nicht verbunden.':detail.ambiguous?'Widersprüchliche Einträge ausgeblendet.':rows.length?'':'Kein bestätigter Raum im geladenen Zeitraum.');
   return '<section class="creator-detail" aria-label="Creator-Entwicklung">'+official+
     (detail.support?'<details><summary>Supporter-Historie · 30 Tage · '+summary+'</summary>'+supportBlock({supporter:detail.support},sourceState,roomWs)+'</details>':'')+
