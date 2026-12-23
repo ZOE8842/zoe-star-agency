@@ -255,7 +255,8 @@ export function captureState(rows: HealthRow[], market: string, now: number): So
       .map((r) => r.lastErrorAt ?? r.reportedAt ?? -Infinity));
     // Codex-P2 (7b31b43): letzter Euler-Erfolg zaehlt unabhaengig vom aktuellen Zustand
     // Folgecommit 5bb924f (Pruefer B P3): ein Erfolg in der Zukunft (Uhr des Adapters) zaehlt nicht
-    const eulerOk = Math.max(...own.map((r) => (r.lastSuccessAt != null && r.lastSuccessAt <= now ? r.lastSuccessAt : -Infinity)));
+    // Folgecommit 17630bc (Codex P2): nur marktbezogene Erfolge heben eine Sperre auf, nie ein Erfolg aus ALL
+    const eulerOk = Math.max(...mkt.map((r) => (r.lastSuccessAt != null && r.lastSuccessAt <= now ? r.lastSuccessAt : -Infinity)));
     if (!Number.isFinite(blockAt) || now - blockAt <= WS_BLOCK_FRESH_MS || blockAt >= eulerOk) return "blocked";
   }
   // EULER-ABDECKUNG-1000: live_ingest behaelt bei gleicher Zeit den alten Erfolg (last_success_at = last_error_at),
