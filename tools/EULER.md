@@ -231,11 +231,34 @@ Grenzen der Zustandsmeldung (Prüfer 76922ec, P3):
   - Bei 02: `euler_spool.py` 82a584f0fab1, `euler_aufrufer.py` fe8addd06030, Adapter `vendor/zoe_euler.py` f8b84ef9d019. Der Adapter ist inhaltsgleich mit `tools/zoe_euler.py` aus a18f7c7, deshalb wird die Kopie in `vendor` nicht übernommen.
   - Im Repo, Zeilenenden normalisiert: `euler_spool.py` fe8e382edf1e, `euler_aufrufer.py` ebd7777bcfe1. Einzige Änderung gegenüber 02 ist der Kopfkommentar in `euler_spool.py` („Adapter-Vertrag … a18f7c7“ statt 1e54064, P3 von 02, nur Text).
 - **Tests:** 35 Dateien `tools/test_euler_*.py`, laufen nur in Temp-Ordnern und ohne Netz. Zusammen mit den Adaptertests: 1026 bestanden, 1 übersprungen.
-- **Standard AUS:** `main()` verweigert `--aktiv`. Ein Start braucht eine eigene Freigabe. Am Raster ist nichts geändert. Versuchsbuch `versuche.json` und Ablageorte legt erst `einrichten()` an, als bewusster eigener Schritt.
+- **Standard AUS:** `main()` verweigert `--aktiv`. Ein Start braucht eine eigene Freigabe. Am Raster ist nichts geändert. `einrichten()` legt nur die Ablageorte an (Kontroll-, Halt- und Spool-Ordner), als bewusster eigener Schritt. Das Versuchsbuch `versuche.json` legt es **nicht** an. Ohne Buch meldet der Adapter einen Halt. Das Buch richtet 00 beim ersten freigegebenen Lauf ein.
 - **Offene Entscheidungen** (Nesip/00):
-  - Soll `versand_freigabe` auch die Zustandsmeldung (Health) abdecken? Dazu gibt es den Hinweis im Modulkopf von `euler_aufrufer.py`.
+  - Entschieden (Oberchat, strengere Variante, umgesetzt in v36): `versand_freigabe` deckt auch die Zustandsmeldung (Health) ab. Ohne Freigabe geht nichts raus.
   - Die drei getrennten Schritte mit Rückweg und Freigabe bleiben unverändert: Kontingent über `limits()`, Raster-Schalter `--euler-spool` mit Standard AUS, erster Lauf mit einem Raum.
-- **Halt aufheben** (Konstante `AUFHEBEN` in `euler_aufrufer.py`, wörtlich):
+- **Halt aufheben:** siehe Abschnitt v36 unten (Konstante `AUFHEBEN`, Stand v36).
+
+
+## Übernahme Sammelweg und Aufrufer v36 (23.12.2026, Agent 00, nur Entwurf, kein Start)
+
+- **Herkunft:** 02, Endstand v36. Laut 02 melden Codex (read-only) und ein unabhängiger Prüfer für die Differenz v32 → v36 kein P1 und kein P2. Den Bericht hat Oberchat. Übernommen aus `C:\Projects\_zoe_euler_spool` nach `tools/`, ohne Änderung. Vorher geprüft: keine Zugangsdaten, keine Rohdaten, keine Personendaten.
+- **Prüfsummen** (SHA-256, erste 12 Zeichen):
+  - Bei 02 (Rohdatei, CRLF): `euler_spool.py` ee30f8b94e13, `euler_aufrufer.py` c13594debda2, Adapter `vendor/zoe_euler.py` f8b84ef9d019. Testmanifest (41 Dateien `test_*.py`, sha256sum sortiert) da575278b901.
+  - Im Repo, Zeilenenden normalisiert: `euler_spool.py` 3c76b1f0c817, `euler_aufrufer.py` 3d3db1a63a69, `zoe_euler.py` f8b84ef9d019. Der Adapter ist inhaltsgleich mit `vendor/zoe_euler.py` bei 02, die Kopie in `vendor` wird nicht übernommen.
+- **Änderungen v32 → v36:**
+  - **Ohne Likes:** `likes_total` wird vor dem Ablegen entfernt. Zeilen ohne verbleibenden Messwert werden nicht gespeichert. Zuschauer (`viewers_now`, `viewers_total`, auch 0), Besuche und Geschenke bleiben. Vorher wird die Original-Lieferung mit denselben Prüfungen wie im Spool geprüft. Scheitert das, ist das Ergebnis `False`, und das Original wird nie ungefiltert gespeichert. Adapter und `import_abgleich` sind unverändert.
+  - **Freigabe deckt Health ab:** Ohne `versand_freigabe() is True` geht nichts raus, auch keine Zustandsmeldung. Das wird in jedem Durchlauf vor dem Health erneut geprüft. Wird die Freigabe entzogen, fällt die App nach 60 Minuten zurück.
+  - Text: Kopf „Adapter-Vertrag a18f7c7“, `AUFHEBEN` Schritt 7 nennt „die in Schritt 1 gesetzte Handsperre“. Schritt 7 entfernt nur die eigene Handsperre, nie die `GESPERRT.txt` des alten Lesers.
+- **Tests:** 41 Dateien `tools/test_euler_*.py` (neu r33, r33b, r34, r35, r36, `sg_vergleich`, geändert r29b) zusammen mit den Adaptertests: 1082 bestanden, 1 übersprungen. Nur Temp-Ordner, kein Netz. `test_euler_sg_vergleich.py` vergleicht mit `supporter_gifts.py` im Drive und wird übersprungen, wenn die Datei fehlt.
+- **Restpunkte P3** (von 02 dokumentiert, nicht geändert):
+  - P3-1: Ein Raum, der in einem Lauf nur Likes liefert, ergibt kein Bündel und meldet `degraded`/`kein_import` statt ok. Das ist die sichere Richtung. Ob solche Räume als gedeckt gelten, entscheidet 00 vor dem ersten Lauf.
+  - P3-2: Ohne Freigabe wird ein fremder HALT, der nach dem letzten Raum-Guard gesetzt wird, im Ergebnis nicht gemeldet (`halt`/`halt_extern` False). Die Datei bleibt liegen, der nächste Start meldet `halt_dauerhaft`, gesendet wird nichts.
+  - Zwischen Freigabeprüfung und `health_senden` bleibt ein kurzes Prüfen-dann-Handeln-Fenster, wie bei allen anderen Bedingungen.
+- **Hinweise:**
+  - Altbündel aus der Zeit vor v36 (`offen/`, `quarantaene/`) tragen noch Likes und würden so gesendet. Der Filter sitzt in der Hülle des Aufrufers, nicht in `Spool.enqueue`. Vor dem ersten Lauf müssen die Spool-Ordner leer sein. Das prüft 00.
+  - Der Adapter-Report zählt `likes_total` weiter, nur als lokale Statistik.
+  - Benutzerpfade mit Nicht-ASCII-Zeichen beim Einrichten beachten.
+- **Standard AUS:** `main()` verweigert weiter `--aktiv`. Kein Start, am Raster nichts geändert.
+- **Halt aufheben** (Konstante `AUFHEBEN` in `euler_aufrufer.py`, Stand v36, wörtlich):
 
 ```
 Halt aufheben (nur ein Mensch, nach Pruefung der Ursache), in dieser Reihenfolge:
@@ -251,8 +274,9 @@ Halt aufheben (nur ein Mensch, nach Pruefung der Ursache), in dieser Reihenfolge
   5. watch_reparatur.txt: nur loeschen, wenn die genannten Buendel geprueft/abgewertet sind (sonst reparatur_noetig).
   6. Den bisherigen Prozess beenden (der Prozess-Halt _PROZESS_HALT gilt bis zum Prozessende) und erst danach
      neu starten.
-  7. Zuletzt die in Schritt 1 gesetzte Handsperre %LOCALAPPDATA%\zoe_euler\GESPERRT.txt entfernen (nie die des alten
-     Lesers). Der naechste Lauf in einem NEUEN Prozess startet dann normal.
+  7. Zuletzt die in Schritt 1 gesetzte Handsperre entfernen (vorgesehen %LOCALAPPDATA%\zoe_euler\GESPERRT.txt,
+     sonst die GESPERRT.txt im eingestellten Euler-Kontrollordner; nie die des alten Lesers). Der naechste Lauf in
+     einem NEUEN Prozess startet dann normal.
 Halt von Hand: EULER_AUFRUFER_HALT mit eigenem Text (oder GESPERRT.txt) anlegen, nie eine automatische Halt-Datei
 ("Euler-Aufrufer: ...") kopieren.
 Nie ueber Zeitablauf: Halt, Vorbehalt, Sendesperre und Versandmarker hebt kein Code selbst auf. Nur

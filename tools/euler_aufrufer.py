@@ -77,8 +77,9 @@ Ablauf eines kuenftigen Laufs (nur nach Freigabe Nesip/00, Codex-PASS, Rueckweg 
      bestehende, autorisierte Sync-Funktion des Rasters (eingespeist, hier keine URL/kein Bearer).
      401/403/429 (beim Buendel- oder Health-Versand) -> dauerhafte Sendesperre sende_gesperrt.txt im
      Kontrollordner + alarm_fn (Stoppregel), danach kein Versand mehr, bis ein Mensch sie entfernt.
-  7. Zustandsmeldung je Markt (unabhaengig von versand_freigabe; das ist eine Entscheidung fuer 00/Nesip, falls
-     die Freigabe auch Health abdecken soll) mit zoe_euler.health_row(..., importiert, abdeckung, sperre) und Versand
+  7. Zustandsmeldung je Markt NUR mit versand_freigabe() is True (Festlegung Oberchat 23.12.: ohne Freigabe geht
+     nichts raus, auch kein Health; der Grund bleibt lokal) mit zoe_euler.health_row(..., importiert, abdeckung,
+     sperre) und Versand
      ueber health_senden im selben Sync (auch bei Euler-Sperre als lokale_startsperre, damit die App auf
      room_ws zurueckfaellt; nie bei Sendesperre). "ok" nur, wenn import_ok UND jeder zugeteilte Raum der
      vollstaendigen Raster-Zuteilung (Sollmenge, auch die ueber der Raumgrenze) in DIESEM Lauf ein
@@ -112,6 +113,66 @@ ROOM_RE = re.compile(r"^\d{1,32}$")
 UID_RE = re.compile(r"^[A-Za-z0-9_.-]{1,128}$")
 HANDLE_RE = re.compile(r"^[a-z0-9_.]{1,64}$")
 SCHWERE = {"verbunden": 0, "euler_ungeprueft": 1, "lokale_startsperre": 2, "euler_abgelehnt": 3}
+
+
+MESS_KENNUNG = ("market", "room_id", "source", "measured_at", "creator_id")   # Kennung, kein Messwert
+
+
+def ohne_likes(teile):
+    """OHNE-LIKES-1450 (Nesip: "Likes brauchen wir nicht"): likes_total aus allen Messzeilen entfernen; eine Zeile ohne
+    verbleibenden Messwert (nur Kennung oder nur None) wird nicht abgelegt. viewers_now/viewers_total (auch 0) und
+    Ereignisse (Supporter-Besuche, Geschenke) bleiben unveraendert. Liefert die Teile (gleicher Typ) oder None, wenn
+    nichts abzulegen bleibt. Form und Grenzen prueft weiterhin der Spool (teile_pruefen)."""
+    if not isinstance(teile, (tuple, list)):
+        return teile                                  # Formfehler meldet der Spool wie bisher
+    out = []
+    for t in teile:
+        if not (isinstance(t, dict) and len(t) == 1):
+            out.append(t)
+            continue
+        (art, zeilen), = t.items()
+        if art != "metrics" or not isinstance(zeilen, list):
+            out.append(t)
+            continue
+        neu = []
+        for z in zeilen:
+            if not isinstance(z, dict):
+                neu.append(z)
+                continue
+            rest = {k: v for k, v in z.items() if k != "likes_total"}
+            if any(v is not None for k, v in rest.items() if k not in MESS_KENNUNG):
+                neu.append(rest)                      # mindestens ein Messwert bleibt (0 zaehlt)
+        if neu:
+            out.append({art: neu})
+    if not out:
+        return None
+    return tuple(out) if isinstance(teile, tuple) else out
+
+
+def lieferung_wie_spool_gueltig(teile, meta) -> bool:
+    """Dieselben reinen Pruefungen, mit denen Spool.enqueue die Lieferung in v32 ablehnte: Struktur und Grenzen
+    (teile_pruefen), Metadaten, JSON ohne NaN/Inf (_kanonisch, allow_nan=False) und Buendelgroesse (Kopf mit einer
+    19-stelligen Zeitmarke wie _ns_monoton). False -> die enqueue-Huelle lehnt verbindlich ab (nie ungefiltert ablegen)."""
+    try:
+        t, z = S.teile_pruefen(teile)
+        m = S.meta_pruefen(meta)
+        bid = S._hash(t)
+        kopf = {"v": S.VERSION, "id": bid, "angelegt_ns": 10 ** 18, "meta": m, "zaehler": z, "teile": t}
+        return len(S._kanonisch({**kopf, "pruefsumme": S._hash(kopf)})) <= S.MAX_BYTES_BUENDEL
+    except Exception:                                 # noqa: BLE001 - jede Abweichung: wie bisher im Spool scheitern
+        return False
+
+
+def _spool_orte_da(spool) -> bool:
+    """Pruefer v35 P3-2: nur die drei Spool-Orte (wie Spool.enqueue in v32, nie Kontroll- oder Halt-Ordner), ohne
+    Umleitung; einmal nach 0,1 s wiederholt (Scanner), ohne Nebenwirkung."""
+    def da() -> bool:
+        return _sicher(lambda: all(os.path.isdir(o) for o in (spool.ordner, spool.offen, spool.quar))
+                       and spool._ort_unveraendert() is None, False)
+    if da():
+        return True
+    time.sleep(0.1)
+    return da()
 
 
 class ZuteilungFehler(ValueError):
@@ -318,8 +379,9 @@ AUFHEBEN = r"""Halt aufheben (nur ein Mensch, nach Pruefung der Ursache), in die
   5. watch_reparatur.txt: nur loeschen, wenn die genannten Buendel geprueft/abgewertet sind (sonst reparatur_noetig).
   6. Den bisherigen Prozess beenden (der Prozess-Halt _PROZESS_HALT gilt bis zum Prozessende) und erst danach
      neu starten.
-  7. Zuletzt die in Schritt 1 gesetzte Handsperre %LOCALAPPDATA%\zoe_euler\GESPERRT.txt entfernen (nie die des alten
-     Lesers). Der naechste Lauf in einem NEUEN Prozess startet dann normal.
+  7. Zuletzt die in Schritt 1 gesetzte Handsperre entfernen (vorgesehen %LOCALAPPDATA%\zoe_euler\GESPERRT.txt,
+     sonst die GESPERRT.txt im eingestellten Euler-Kontrollordner; nie die des alten Lesers). Der naechste Lauf in
+     einem NEUEN Prozess startet dann normal.
 Halt von Hand: EULER_AUFRUFER_HALT mit eigenem Text (oder GESPERRT.txt) anlegen, nie eine automatische Halt-Datei
 ("Euler-Aufrufer: ...") kopieren.
 Nie ueber Zeitablauf: Halt, Vorbehalt, Sendesperre und Versandmarker hebt kein Code selbst auf. Nur
@@ -740,8 +802,19 @@ def lauf(*, aktiv, ze, spool: S.Spool, kontroll_ordner, halt_ordner, zuteilung_p
                 room = euler_lauf.open_room(m, r["room_id"], r["creator_id"], r["started_at"])
 
                 def enqueue(teile, _room=room, _m=m, _rid=r["room_id"]):
-                    return spool.enqueue(teile, meta={"market": _m, "room_id": _rid, "lauf": lauf_id,
-                                                      "watch_complete": getattr(_room, "watch_complete_lauf", None) is True})
+                    meta = {"market": _m, "room_id": _rid, "lauf": lauf_id,
+                            "watch_complete": getattr(_room, "watch_complete_lauf", None) is True}
+                    # Codex v33-v35 P2: ORIGINAL-Lieferung wie in v32 pruefen (Struktur, JSON, Groesse); fehlerhaft ->
+                    # verbindlich False mit festem Grund, das Original wird nie ungefiltert abgelegt
+                    if not lieferung_wie_spool_gueltig(teile, meta):
+                        spool.letzter_fehler = "lieferung_ungueltig"   # fester Grund, keine Inhalte
+                        return False
+                    gefiltert = ohne_likes(teile)      # OHNE-LIKES-1450: keine Likes ablegen
+                    if gefiltert is None:
+                        # gueltig, nur Likes: nichts abzulegen. Im Adapter-Thread nur die Spool-Orte pruefen, ohne
+                        # Halt/Alarm; einen Verlust haelt danach der Hauptlauf fest (ablage_pruefen)
+                        return _spool_orte_da(spool)
+                    return spool.enqueue(gefiltert, meta=meta)
                 erg = ze.euler_einmal(room, r["handle"], api_key_fn(), control_dir=str(kontroll_ordner),
                                       approved=freigabe, watchlist=watchlist, kontingent=kontingent,
                                       frist_s=frist_s, enqueue=enqueue)
@@ -945,7 +1018,8 @@ def lauf(*, aktiv, ze, spool: S.Spool, kontroll_ordner, halt_ordner, zuteilung_p
         # Health meldet den (nicht ok) Zustand auch nach einem Halt, damit die App zurueckfaellt;
         # nie nach Risiko-Signal, verlorenem Marker, Sendesperre oder PAUSE.
         def health_erlaubt() -> bool:
-            return (not pausiert()
+            return (_sicher(lambda: versand_freigabe() is True, False)   # ohne Freigabe auch kein Health
+                    and not pausiert()
                     and not str(_PROZESS_HALT or "").startswith(("risiko_", "marker_weg"))
                     and _sicher(lambda: all(_kein_reparse(o) and os.path.isdir(o)     # ohne Junction-Folgen
                                             for o in (kontroll_ordner, halt_ordner)), False)

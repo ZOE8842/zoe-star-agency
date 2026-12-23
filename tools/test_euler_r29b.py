@@ -111,7 +111,8 @@ class R29b(unittest.TestCase):
 
 
 class R29Ende(TA.Aufrufer):
-    """Ende-zu-Ende ueber A.lauf: zwei Raeume je Markt, Likes und Zuschauer in getrennten Buendeln -> Health ok."""
+    """Ende-zu-Ende ueber A.lauf: zwei Raeume je Markt -> Health ok. Seit v33 (OHNE-LIKES-1450) wird die reine
+    Like-Lieferung nicht mehr abgelegt; die Zusammenfuehrung selbst pruefen die Spool-Tests oben."""
 
     def test_zwei_raeume_je_markt_health_ok(self):
         orte = [("DE", "7000000000000000011"), ("DE", "7000000000000000012"),
@@ -144,7 +145,8 @@ class R29Ende(TA.Aufrufer):
                jetzt_ms_fn=lambda: TA.T.NOW, max_raeume=4)
         for mk, rid in orte:
             zeile = srv.metrics[(mk, rid, "room_ws", R25.T0)]
-            self.assertEqual((zeile.get("likes_total"), zeile.get("viewers_now")), (19, 7))
+            # v33 (OHNE-LIKES-1450): Likes werden nicht mehr abgelegt; Zuschauer kommen weiter an
+            self.assertEqual((zeile.get("likes_total"), zeile.get("viewers_now")), (None, 7))
         zust = {r["market"]: r["state"] for p in self.health for r in p["health"]}
         self.assertEqual(zust, {"DE": "ok", "FR": "ok"})
 

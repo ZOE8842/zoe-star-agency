@@ -2,7 +2,7 @@
 """ENTWURF EULER-QUEUE-0916 v4 (02, 23.12.2026) - lokale, dauerhafte Ablage fuer Euler-Teilpakete.
 
 Nur Entwurf. Startet nichts, kein Netz, keine Raumverbindung. Produktion unveraendert.
-Adapter-Vertrag: prep/euler-n04 @ a18f7c7 (Stand der Uebernahme; Vertrag seit 1e54064 unveraendert; enqueue im Thread, Frist <= 5 s, danach kann der Thread
+Adapter-Vertrag: prep/euler-n04 @ a18f7c7 (enqueue im Thread, Frist <= 5 s, danach kann der Thread
 weiterlaufen -> Ablage ist je Buendel idempotent und serialisiert).
 
 Ablage (enqueue, Callback, kein Netz):
