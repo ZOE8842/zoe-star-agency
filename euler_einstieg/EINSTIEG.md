@@ -88,8 +88,10 @@ Aufruf: `cd neu && python -B test_euler_dienst.py`. Die vorhandene Suite in `too
    - `euler_aufrufer.einrichten(%LOCALAPPDATA%\zoe_euler, %LOCALAPPDATA%\zoe_euler_halt, %LOCALAPPDATA%\zoe_euler\spool)`;
    - `zoe_euler.VersuchsBuch(...\zoe_euler\versuche.json).anlegen()`;
    - der Spool ist leer.
-3. `KONTINGENT.json` nach Tarifprüfung anlegen, z. B. `{"v":1,"raeume_je_stunde":1,"raeume_je_tag":4}`. `EULERSTREAM_API_KEY` in die Umgebung der Aufgabe setzen.
-4. `EULER_DIENST_AN.txt`, `FREIGABE_RAUM.txt` und `FREIGABE_VERSAND.txt` mit `an` anlegen. Erst dann `ZOE-Euler-Dienst` registrieren und aktivieren.
+3. `KONTINGENT.json` anlegen, z. B. `{"v":1,"raeume_je_stunde":1,"raeume_je_tag":4}` (Stufe 0, `KONZEPT_DAUERVERBINDUNG.md` Abschnitt 8). `EULERSTREAM_API_KEY` in die Umgebung des jeweiligen Laufs setzen.
+4. Voraussetzung: Nesip hat die Verbrauchsmessung aus KONZEPT Abschnitt 8 freigegeben (Methode und Lesungen). `EULER_DIENST_AN.txt`, `FREIGABE_RAUM.txt` und `FREIGABE_VERSAND.txt` mit `an` anlegen.
+5. **Stufe 0: die Aufgabe NICHT registrieren.** Jeder Einzellauf startet von Hand mit `--aktiv`, mit freigegebener rate_limits-Lesung davor und danach (KONZEPT Abschnitt 8). Ein 401/403/429 bei einer Lesung von Hand: Der Mensch legt sofort die Sendesperre `sende_gesperrt.txt` und die eigene `GESPERRT.txt` im Euler-Kontrollordner an; kein weiterer Lauf.
+6. `ZOE-Euler-Dienst` registrieren und aktivieren erst ab Stufe 1: nach der Code-Änderung „Verbrauchsmessung im Dienst“ (mit Tests, Codex, Prüfern) und nach Nesips Freigabe von Stufe 1.
 
 ## Rückweg (jeder Schritt allein schaltet ab)
 
@@ -103,15 +105,17 @@ Aufruf: `cd neu && python -B test_euler_dienst.py`. Die vorhandene Suite in `too
 - **Leere Watchlist** führt im Adapter zu einem Halt.
 - **Kontingentgrenzen:** Tarif und Dauerbetrieb sind offen. `KONTINGENT.json` setzt ein Mensch. Abstimmung mit `euler_kontingent.json` des Rasters (TikTokLive-Signaturen): keine.
 - **Eigene lokale Grenzen, keine Tarifgrenzen:** `MAX_RAEUME` 1 je Lauf, `FRIST_S` 60 s je Versuch, höchstens 20 je Stunde und 500 je Tag in `KONTINGENT.json`.
-  - Zusammen sind das höchstens 20 Versuche × 60 s = 20 Raumminuten je Stunde. Für 9 parallele DE-Räume über die ganze Stunde wären 540 nötig.
-  - Belegt ist nur der Community-Plan für Signatur-Anfragen (60/Min., 500/Std., 1.500/Tag, 100 Räume/Tag; Kommentar im Raster, Nesip 22.12.). Für gleichzeitige WebSocket-Verbindungen gibt es keinen Beleg, das bleibt offen.
+  - Zusammen sind das höchstens 20 Versuche × 60 s = 20 Raumminuten je Stunde. **Das ist unsere eigene Grenze, keine Tarifgrenze.** Für 9 parallele DE-Räume über die ganze Stunde wären 540 nötig.
+  - **Tarif (berichtigt 23.12.2026 abends, Chat 02):** Business 50K aktiv (Sichtnachweis Codex im angemeldeten Euler-Konto, 23.12.2026 05:33, AN_CLAUDE_DIREKT_AURA_ZOEPC_EULER_ABO_BESTAETIGT_2312_0533.md); Zusatzpakete Premium Webcast Routes und TikTok Dataset Catalog Routes gebucht. Kontingent laut rate_limits 23.12. 05:29: 50.000 je Tag, 10.000 je Stunde, 500 je Minute. Kontoabfrage 23.12. 05:31: max_websockets 250, max_daily_rooms leer (laut Doku unbegrenzt), expires_at 2027-01-24. Quelle der Werte: 04_Supporter\BEFUND_EULER_WS_2026-12-23.md, Abschnitt 6. Die frühere Angabe „nur Community-Plan“ (Kommentar im Raster, 22.12.) war falsch und galt vor der Buchung.
+  - Unbelegt bleibt, wie eine WebSocket-Verbindung gegen die 50.000 je Tag zählt. Empfohlene Werte und Stufen: `KONZEPT_DAUERVERBINDUNG.md`, Abschnitt 8.
   - Länger laufende Verbindungen: siehe `KONZEPT_DAUERVERBINDUNG.md`, nur Konzept.
 - **Schlüsselname:** Der Raster liest `EULERSTREAM_API_KEY` (bzw. secrets.env), `zoe_euler.__main__` liest `EULER_API_KEY`. Der Dienst nutzt nur die Umgebung mit `EULERSTREAM_API_KEY`.
 - **Annahme:** Die Route nimmt Teile nur mit `{"metrics":[...]}` an, so wie `{"events":[...]}`. Das ist im Python-Test nicht nachweisbar, sondern nur im App-Vertragstest.
-- **Uhrzeit:** Der Adapter verlangt `jetzt >= generated_at` der Watchlist. Geht die lokale Uhr hinter dem Server nach, gilt die Watchlist als leer, und es folgt ein Halt. Die Uhr des Haupt-PCs muss synchron sein.
+- **Watchlist-Aufruf nicht zwischenspeichern (Hinweis Prüfer, 23.12.):** `probe()` ruft `watchlist()` je Raumversuch einmal auf. Speichert der eingespeiste Aufruf seine Liste über den ganzen Lauf zwischen, kann sie für einen späteren Raum zu alt sein; dann folgt `empty_watchlist` und ein Halt. Der Aufruf muss je Raumversuch frisch abrufen.
+- **Uhrzeit:** Der Adapter verlangt `jetzt >= generated_at` der Watchlist (eine Toleranz von 30 s für eine nachgehende Uhr gibt es nur im Entwurf `prep/euler-uhr-toleranz`). Geht die lokale Uhr hinter dem Server nach, gilt die Watchlist als leer, und es folgt ein Halt. Die Uhr des Haupt-PCs muss synchron sein.
   - **Befund 23.12. 21:27 (nur lesend):** Das Python der Aufgabe (3.12.10) hat tzdata 2026b, `ZoneInfo("Europe/Berlin")` lädt.
-  - w32tm: time.windows.com, Stratum 5, letzte Synchronisierung 17:47:28, Stammabweichung 7,8 s, Abrufintervall 32.768 s (etwa 9 Std.).
-  - Damit ist ein Rückstand von einigen Sekunden gegenüber dem Server möglich. Vor dem Einschalten sollte ein Mensch den Abgleich enger stellen oder prüfen; das ist eine Systemänderung, also nicht durch 02.
+  - w32tm: time.windows.com, Stratum 5, letzte Synchronisierung 17:47:28, Stammabweichung 7,8 s, Abrufintervall 32.768 s (etwa 9 Std.). Die 7,8 s sind eine Fehlerschranke, keine gemessene Abweichung; die echte Abweichung ist unbekannt.
+  - Damit ist ein Rückstand gegenüber dem Server möglich. Vor dem Einschalten sollte ein Mensch den Abgleich enger stellen oder prüfen; das ist eine Systemänderung, also nicht durch 02.
 - **Bekannte Grenzen des Adapters bzw. Aufrufers (unverändert):**
   - Euler-Metriken tragen `source` „room_ws“.
   - `lauf()` gibt `grund` nicht an `health_row` weiter.

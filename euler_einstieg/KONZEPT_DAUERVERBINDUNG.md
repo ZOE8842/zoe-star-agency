@@ -1,6 +1,6 @@
 # Konzept: länger laufende Euler-Verbindungen mit laufendem Import (nur Papier, kein Umbau)
 
-Stand 23.12.2026, Chat 02. Auftrag Oberchat: nur Konzept, keine höheren Grenzen, kein Dienststart, kein Tarifwechsel. Die Stoppregeln bleiben unverändert.
+Stand 23.12.2026, Chat 02. Auftrag Oberchat: nur Konzept, kein Dienststart, kein Tarifwechsel. Die Abschnitte 0–7 enthalten keine höheren Grenzen, die Stoppregeln bleiben unverändert. Abschnitt 8 ist eine Entscheidungsvorlage (Auftrag Oberchat 23.12. abends) und nicht freigegeben.
 
 ## 0. Verbindliche Grenzen (gelten, bis Nesip/00 ausdrücklich anders freigibt)
 
@@ -11,15 +11,16 @@ Alle Werte sind EIGENE LOKALE Grenzen, keine Tarifgrenzen von Euler:
 - Versuche: höchstens 20 je Stunde und 500 je Tag (`KONTINGENT_MAX_STUNDE/TAG` wie heute). Daraus folgen höchstens 20 Raumminuten je Stunde.
 - Ein Versuch je room_id, solange keine Quelle für den Sitzungsbeginn belegt ist (siehe 1).
 - Laufzeit je Lauf: der Prozess endet selbst spätestens nach 3 Min. (unter dem Aufgaben-Zeitlimit PT4M), Aufbau, Verarbeitung, Versand und Abbau eingeschlossen.
-- `KONTINGENT.json` nie über 100 Räume je Tag, bis geklärt ist, ob die belegte Grenze von 100 Räumen/Tag auch für WebSocket-Verbindungen gilt.
+- `KONTINGENT.json` nie über 100 Räume je Tag. Das ist eine eigene Grenze; der Tarif setzt laut Kontoabfrage 05:31 keine Raumgrenze (siehe Ausgangslage). Höher nur nach Entscheidung von Nesip (siehe 8).
 
-Dieses Konzept beschreibt nur, WIE ein längerer Betrieb sicher aufgebaut wäre. Es schlägt keine höheren Werte vor. Jede Erhöhung von Dauer oder Parallelität braucht zuerst einen belegten Tarif und dann eine eigene Freigabe.
+Dieses Konzept beschreibt nur, WIE ein längerer Betrieb sicher aufgebaut wäre. Die Abschnitte 1–7 schlagen keine höheren Werte vor. Empfehlungen für eine Erhöhung stehen getrennt in Abschnitt 8 und gelten erst nach Nesips Entscheidung und den dort genannten Code-Änderungen.
 
 ## Ausgangslage
 
-- Heute gilt „ein Versuch je Raum, höchstens 60 s“. Das ergibt im Idealmodell 1–2 % der LIVE-Zeit (kq_euler_abdeckung.py) und lokal höchstens 20 Raumminuten je Stunde.
+- Heute gilt „ein Versuch je Raum, höchstens 60 s“. Das ergibt im Idealmodell 1–2 % der LIVE-Zeit (kq_euler_abdeckung.py) und höchstens 20 Raumminuten je Stunde. **Die 20 Raumminuten sind unsere EIGENE lokale Grenze** (MAX_RAEUME, FRIST_S, 20/Std. in euler_dienst.py), keine Tarifgrenze.
 - Für 9 parallele DE-Räume über die ganze Stunde wären etwa 540 Raumminuten je Stunde nötig. Das ist eine Rechnung, keine Empfehlung.
-- Ein Tarif für gleichzeitige WebSocket-Verbindungen oder für die Verbindungsdauer ist nicht belegt. Belegt ist nur der Community-Plan für Signatur-Anfragen (60/Min., 500/Std., 1.500/Tag, 100 Räume/Tag). Vor jeder Erhöhung muss ein Mensch den Tarif klären (limits() nur mit Freigabe).
+- **Tarif (berichtigt 23.12.2026 abends, Chat 02):** Business 50K aktiv (Sichtnachweis Codex im angemeldeten Euler-Konto, 23.12.2026 05:33, AN_CLAUDE_DIREKT_AURA_ZOEPC_EULER_ABO_BESTAETIGT_2312_0533.md); Zusatzpakete Premium Webcast Routes und TikTok Dataset Catalog Routes gebucht. Kontingent laut rate_limits 23.12. 05:29: 50.000 je Tag, 10.000 je Stunde, 500 je Minute. Kontoabfrage 23.12. 05:31: max_websockets 250, max_daily_rooms leer (laut Doku unbegrenzt), expires_at 2027-01-24. Quelle der Werte: 04_Supporter\BEFUND_EULER_WS_2026-12-23.md, Abschnitt 6. Die frühere Angabe „nur Community-Plan“ war falsch (sie stammte aus einem Kommentar im Raster vom 22.12. und galt vor der Buchung).
+- **Unbelegt bleibt:** wie viele der 50.000 Anfragen je Tag eine WebSocket-Verbindung verbraucht (je Aufbau, je Minute oder gar nicht), ob es eine Höchstdauer je Verbindung gibt und ob ein verwalteter WebSocket nach der Gerätesperre vom 23.12. (DEVICE_BLOCKED) wieder zu Ablehnungen durch TikTok führt. limits() oder rate_limits nur mit Freigabe.
 
 ## 1. Zuteilung
 
@@ -88,15 +89,84 @@ Keine Wiederverbindung zum selben Raum, solange „ein Versuch je room_id“ gil
 - **Adapter (zoe_euler):** Die Höchstdauer gibt es schon (`frist_s=60` in `probe()` und `euler_einmal()`, mit Obergrenzenprüfung in `probe()`); sie bleibt. Neu wäre nur die Herzschlag-Prüfung. Die laufende Ablage gibt es schon (`probe()` übergibt empfangene Frames während der Verbindung an `enqueue`); ein Sender-Takt während des Lesens wäre eine eigene, freigabepflichtige Änderung der Halt-Wirkung (siehe 2), kein bloßer Zusatz. Das Versuchsbuch erst auf Sitzungen umstellen, wenn eine Quelle für den Sitzungsbeginn belegt ist.
 - **Watchlist (Adapter und Aufrufer):** rechtzeitiger gemeinsamer Abruf vor Ablauf, atomarer Wechsel nur auf eine geprüfte Liste, Lücke als unvollständig ausweisen (siehe 2a). Tests je DE und FR für 300 000 / 300 001 ms und einen Listenwechsel danach. Nur für längere Verbindungen und nach Freigabe.
 - **Aufrufer (euler_aufrufer):** weiter ein Raum je Lauf (`MAX_RAEUME = 1`); globales `MAX_PARALLEL`, genau ein Sender mit Spool-Sperre, Lease-Verwaltung, prozessweiter Risiko-Riegel. Eine Mehrraum-Schleife erst nach eigener Freigabe.
-- **Dienst:** Kontingent zusätzlich in Verbindungsminuten, nur strenger: die harten Obergrenzen 20 je Stunde und 500 je Tag bleiben unverändert. Alarm und Halt bei jeder vorhandenen Lease. Volle Prüfung vor jedem Versand; Health nach den heutigen Regeln (`health_erlaubt()`).
+- **Dienst:** Kontingent zusätzlich in Verbindungsminuten, nur strenger: die harten Obergrenzen 20 je Stunde und 500 je Tag bleiben unverändert. Alarm und Halt bei jeder vorhandenen Lease. Volle Prüfung vor jedem Versand; Health nach den heutigen Regeln (`health_erlaubt()`). Für Stufe 1 (siehe 8): Verbrauchsmessung vor und nach jedem Lauf mit eigener Freigabedatei, fail-closed, keine Läufe, deren Nachlesung nicht vor :50 abgeschlossen ist.
 - **Aufgabe (Zeitplan):** Heute Zeitlimit PT4M, Lauf um :x2:30/:x7:30. Maßgeblich ist die Gesamtlaufzeit eines Laufs (Aufbau, Verarbeitung, Versand, Abbau), nicht nur die Verbindungsdauer. Bleibt sie unter PT4M minus Puffer (siehe 0: Selbstende nach 3 Min.), passt der heutige Zeitplan. Eine Gesamtlaufzeit darüber bräuchte ein größeres Zeitlimit und einen neu abgestimmten Takt mit IgnoreNew; das ist eine Systemänderung, nur mit Freigabe. Ohne sie würde ein solcher Lauf vom Zeitlimit beendet (Abbruch, Halt).
 - **Raster:** unverändert. Die Zuteilung wie heute, nur öfter gelesen.
 
 ## 7. Offene Entscheidungen (Nesip/00)
 
-- Tarif für gleichzeitige Verbindungen: zuerst klären, mit limits() und Freigabe. Bis dahin `MAX_PARALLEL = 1` (lokal, kein Tarifanspruch).
-- Tarif für die Verbindungsdauer: ebenso zuerst klären. Bis dahin Höchstdauer 60 s (lokal).
+- Gleichzeitige Verbindungen: Der Tarif erlaubt 250 (Kontoabfrage 05:31). Lokal gilt `MAX_PARALLEL = 1`, bis Nesip nach Abschnitt 8 entscheidet.
+- Dauer je Verbindung: Eine Tarifgrenze ist nicht belegt. Lokal gilt höchstens 60 s, bis Nesip nach Abschnitt 8 entscheidet.
 - Quelle für den Sitzungsbeginn (Voraussetzung für die Sitzungsliste; Feed-Sichtungszeit reicht nicht).
-- Zeitplan der Aufgabe (Zeitlimit, Takt), erst nach den beiden Tarifpunkten.
+- Zeitplan der Aufgabe (Zeitlimit, Takt), erst nach der Entscheidung zu Abschnitt 8.
 - Watchlist bei längeren Verbindungen: Zeitpunkt des rechtzeitigen Abrufs (Vorschlag ab 240 s) und wie oft er laufen darf (eigene App-Route `<ziel>/watchlist`, kein Euler-Kontingent; nur Last und Abrufgrenze der App).
 - HOST-1619 bleibt davon unberührt: Geschenke bleiben `unknown`, bis eine Hostquelle belegt ist.
+
+## 8. Entscheidungsvorlage für Nesip (Empfehlung Chat 02, nicht freigegeben)
+
+Alle Stoppregeln und Grenzen aus den Abschnitten 0–7 gelten in jeder Stufe weiter und zusätzlich zu diesem Abschnitt. Eine Stufe über 1 setzt voraus, dass Nesip die betroffenen Grenzen aus Abschnitt 0 ausdrücklich ändert.
+
+**Grundlage:** Business 50K (50.000 je Tag, 10.000 je Stunde, 500 je Minute, 250 WebSockets, Räume je Tag unbegrenzt; Belege siehe Ausgangslage). Gleichzeitig LIVE waren in der Stichprobe vom 23.12. (00:00–18:15, `C:\Projects\_zoe_klickquote\ergebnis_euler_abdeckung.txt` aus `kq_euler_abdeckung.py`) bei den DE-Räumen mit Raster-Prüfanforderung im Mittel 9, P95 18, höchstens 22; dabei gab es 499 neue Räume in 18,2 Std. (etwa 27 je Stunde). Alle DE-Räume im Feed: Mittel 163, höchstens 270. FR-Suche: Mittel 14, höchstens 37. **Unbelegt** ist, wie Euler eine WebSocket-Verbindung gegen die 50.000 zählt. Die Verbrauchszahlen unten rechnen deshalb mit der Annahme „1 Anfrage je Verbindungsaufbau“ und sind ausdrücklich eine Schätzung. Die Watchlist kommt von der eigenen App und zählt nicht bei Euler.
+
+**Umfang, Tarif und eigene Grenzen getrennt (Ergänzung ENDSTAND-2335, nur vorhandene Daten):**
+
+| Umfang | Messzeitpunkt und Quelle | gleichzeitig LIVE (Mittel / P95 / höchstens) | neue Räume im Fenster |
+| --- | --- | --- | --- |
+| DE, eigene Creator | 23.12. 20:58, Gesamtzahl im Kasten „Jetzt LIVE“; Anzeige 8/13, Lesung gestört (AN_CODEX_DIREKT_AURA_TEAM_ANTWORT_2312_1512.md Z. 566; vollständiger Team-Stand erst ab 21:07) | 13 als Momentaufnahme, keine Tagesspitze | unbelegt |
+| DE, Räume mit Raster-Prüfanforderung (Export; eigene Creator in der Quelle nicht gekennzeichnet, Überschneidung mit der Zeile darüber unbekannt) | 23.12. 00:00–18:15, `C:\Projects\_zoe_klickquote\ergebnis_euler_abdeckung.txt` | 9,3 / 18 / 22 | 499 in 18,2 Std. |
+| DE, alle Räume im Feed (obere Grenze; enthält die Export-Räume; ob alle eigenen Creator enthalten sind, ist unbelegt) | 23.12. 00:00–18:15, ebenda | 163,5 / 230 / 270 | 10.368 in 18,2 Std. |
+| FR, eigene Creator | kein Messwert vorhanden | **unbelegt** | **unbelegt** |
+| FR, Suche (eigene Creator in der Quelle nicht gekennzeichnet) | 23.12. 00:07–18:07, ebenda (Takt 15 Min.) | 13,6 / 27 / 37 | 670 in 18,0 Std. |
+
+Hinweis: Ältere Belege nennen die Tarifgrenze für WebSockets noch „unbekannt“ (ergebnis_euler_abdeckung.txt Z. 35; AN_CODEX_DIREKT_AURA_TEAM_ANTWORT_2312_1512.md Z. 564). Sie sind vor der Berichtigung entstanden; maßgeblich ist die Kontoabfrage 05:31.
+
+- **Grundlage der 250:** Kontoabfrage 23.12. 05:31, Feld `max_websockets` 250 (BEFUND_EULER_WS 6.1). Ob die 250 für den verwalteten WebSocket je Konto gleichzeitig gelten, steht so nur im Feld; einen Lasttest gibt es nicht.
+- **Tagesabrufe und Stundenkontingent:** 50.000 je Tag, 10.000 je Stunde, 500 je Minute (rate_limits 05:29). Unter der unbelegten Annahme „1 Anfrage je Aufbau“ ergäbe die volle Erfassung aller DE-Feed-Räume und der FR-Suche im Fenster 10.368 + 670 = 11.038 Aufbauten in rund 18 Std., im Mittel etwa 610 je Stunde (6 % von 10.000) und 22 % von 50.000 im Fenster. Eine Hochrechnung auf 24 Std. ist nicht belegt.
+- **Unsere eigenen lokalen Startgrenzen (Abschnitt 0, unverändert):** 1 Raum je Lauf, `MAX_PARALLEL` 1, 60 s je Versuch, 20 je Stunde und 500 je Tag als harte Grenze im Code, `KONTINGENT.json` höchstens 100 Räume je Tag, Selbstende nach 3 Min.
+- **Tarif und Stufen auseinanderhalten:** Die 250 sind nur die Tarifkapazität. Die hier vorgeschlagenen Stufen nutzen davon höchstens 9 (Stufe 3, `MAX_PARALLEL` 9). Maßgeblich ist immer der lokale Wert der jeweiligen Stufe (1, 1, 3 oder 9), nie die 250.
+- **Was Stufe 3 abdeckt:** Mit 9 Plätzen etwa das Mittel (9,3) der DE-Räume mit Prüfanforderung, nicht deren Spitze (22) und nicht zusätzlich die eigenen Creator. Rein rechnerisch würde der Tarif auch 22 + 13 = 35 tragen (illustrative Summe aus zwei verschiedenen Messzeitpunkten, Überschneidung unbekannt); das wäre aber eine eigene Stufe über 3, die hier nicht vorgeschlagen wird.
+- **Alle Räume:** Für alle DE-Feed-Räume reichen 250 nicht, die Spitze lag allein bei 270; mit der FR-Suche (Spitze 37) erst recht nicht. Eine Vollabdeckung aller Räume ist damit nicht möglich und wird nicht empfohlen.
+- **Empfohlene Rangfolge für die lokalen Plätze der jeweiligen Stufe** (Vorschlag, teils abweichend von heute): 1. eigene Creator DE und FR; 2. Räume mit offener Raster-Prüfanforderung DE; 3. Räume der FR-Suche mit offener Prüfung; 4. übrige Räume nach Zuschauern. Die Ordnung „DE vor FR“ bei den Prüfungen ist neu (die heutige Zuteilung ordnet nicht nach Markt, Abschnitt 1); ihre Umsetzung in `neu\euler_zuteilung.py` ist freigabepflichtig.
+
+**Warum vorsichtig trotz großem Tarif (Einschätzung, keine belegte Ursache):** Die Gerätesperre vom 23.12. um 03:20 (DEVICE_BLOCKED) kam nach 13 Verbindungen in 37 Min., davon 4 in einer Minute, über den eigenen Verbindungsweg mit TikTokLive (04_Supporter\BEFUND_RAUMVERBINDUNG_SPERRE_2026-12-22.md Abschnitt 5; AN_CODEX_DIREKT_Supporter04_Sperrgrund_Euler_2026-12-23_0435.md). Der Tageszähler stand um 04:56 bei 19 Anfragen (BEFUND_EULER_WS 6.1). Das spricht dafür, dass nicht das Kontingent, sondern die Ablehnung durch TikTok das Risiko ist. Ob das beim verwalteten Euler-WebSocket genauso gilt, ist **unbelegt**.
+
+| Stufe | Räume parallel | Dauer je Verbindung | Versuche je Std. / Tag | Raumminuten je Std. | Geschätzter Verbrauch | Voraussetzungen und Code-Änderungen |
+| --- | --- | --- | --- | --- | --- | --- |
+| 0 Probe | 1 | 60 s | 1 / 4 | höchstens 1 | ≤ 4 je Tag (0,01 % von 50.000), 1 von 250 Verbindungen | keine Code-Änderung, nur KONTINGENT.json; **keine registrierte Aufgabe**: jeder Lauf wird einzeln von einem Menschen mit `--aktiv` gestartet, mit Lesung davor und danach (siehe „Verbrauch messen“); Voraussetzungen siehe unten |
+| 1 Einzelbetrieb | 1 | 60 s | 10 / 100 (Takt 5 Min., ohne die Läufe in den letzten 10 Min. einer Stunde) | höchstens 10 | ≤ 100 je Tag (0,2 %), ≤ 10 je Std. (0,1 % von 10.000), 1 von 250 | Code-Änderung: automatische Verbrauchsmessung im Dienst (siehe „Verbrauch messen“), dann Aufgabe registrieren; Werte liegen unter den harten Grenzen 20/500 im Code und unter 100 Räumen je Tag aus 0 |
+| 2 Länger, wenige | 3 | bis 10 Min. | 18 / 300 | höchstens 180 | ≤ 300 je Tag (0,6 %), ≤ 18 je Std. (0,18 %), 3 von 250 | Nesip ändert in 0: Räume je Lauf (`MAX_RAEUME`) und eine freigegebene Mehrraum-Schleife, `MAX_PARALLEL` 3, Dauer 10 Min. (`FRIST_S` im Dienst und die feste Obergrenze 5 ≤ frist_s ≤ 60 in `probe()`), Selbstende nach 3 Min. und Aufgaben-Zeitlimit PT4M, Tagesgrenze 100 → 300 Räume; dazu gebaut und geprüft: Abschnitte 2–4 und 2a (Lease, Versand nach Raumende, Watchlist-Erneuerung), Quelle für den Sitzungsbeginn |
+| 3 Ziel DE | 9 | bis Raumende, höchstens 60 Min. | 30 / 600 | bis 540 | ≤ 600 je Tag (1,2 %), ≤ 30 je Std. (0,3 %), 9 von 250 (3,6 %) | wie Stufe 2, dazu `MAX_PARALLEL` 9, Dauer 60 Min., Tagesgrenze 600, harte Grenzen im Code über 20/500 (30 je Std.) |
+
+Empfohlen ist höchstens ein Verbindungsaufbau je Minute (Abstand ≥ 60 s zwischen zwei Aufbauten), auch in Stufe 3; das ist strenger als heute. Die Zuteilung wählt heute über DE und FR (room_id über alle Märkte). Soll FR erst später dazukommen, wäre eine Beschränkung auf DE eine eigene, freigabepflichtige Änderung in `neu\euler_zuteilung.py`; ohne diese Änderung laufen beide Märkte in jeder Stufe gemeinsam.
+
+**Voraussetzungen für Stufe 0:**
+- Nesips direktes Ja zur Aktivierung laut EINSTIEG.
+- Verbindungsweg nach der Gerätesperre: Laut BEFUND_EULER_WS 6.5 entscheidet Nesip den verwalteten Euler-WebSocket bewusst und schriftlich. ENTSCHEIDUNGEN_NESIP.md, 23.12. ca. 06:45, hält fest: „Wenn ich das mit Euler sage ist das so teste selber“; die Startsperre des alten Lesers gilt nicht für Euler. Ob das für den Dauerbetrieb reicht, bestätigt Nesip mit dem Ja ausdrücklich.
+- Nesips Freigabe der Verbrauchsmessung unten (Methode und die einzelnen Lesungen).
+- Die technische Nutzbarkeit im Betrieb ist **unbelegt**. Belegt ist nur ein Einzeltest am 23.12. 06:57 (ein eigener DE-Raum, 46,4 s, „verbunden“). Die Buchung allein ist laut Sichtnachweis 05:33 kein End-to-End-Nachweis.
+
+**Stufenweiser Beginn:**
+1. Stufe 0 erst nach den Voraussetzungen oben, nur als Einzelläufe von Hand ohne registrierte Aufgabe. Ziel: Import, Health und Rückfall der App einmal echt sehen.
+2. Weiter nur mit Nesips Freigabe der nächsten Stufe und wenn die laufende Stufe ohne jeden Abbruchgrund lief:
+   - von 0 nach 1: mindestens 4 Verbindungen (bei 4 je Tag also mindestens 1 Tag);
+   - von 1 nach 2: mindestens 24 Std. und mindestens 50 Verbindungen;
+   - von 2 nach 3: mindestens 48 Std. und mindestens 50 Verbindungen.
+3. Zurückstufen geht immer, ohne Freigabe.
+4. Vor Stufe 2 müssen die Änderungen aus der Tabelle mit Tests, Codex und Prüfern fertig sein.
+
+**Verbrauch messen (Vorschlag zur Entscheidung; ohne Nesips Freigabe dieser Methode KEIN Betrieb, auch nicht Stufe 0):** Den Verbrauch zeigt nur rate_limits bzw. limits() bei Euler. Jede Lesung ist selbst ein Euler-Aufruf mit dem Schlüssel und braucht eine Freigabe; ein 401/403/429 dabei ist ein Risiko-Signal nach 5 (Halt und Sendesperre).
+- **Messgröße:** Laut BEFUND_EULER_WS 6.1 zeigt rate_limits den freien Rest. Der Verbrauch ist die Differenz der freien Werte. Maßgeblich ist der Tageszähler; ob Euler den Stundenzähler fest je Uhrstunde oder gleitend führt, ist **unbelegt**, er wird nur ergänzend gelesen. Nur diese Felder ausgeben.
+- **Messfenster:** je eine Lesung unmittelbar vor und unmittelbar nach einem Lauf, nicht in den letzten 10 Min. vor einer vollen Stunde. Im Messfenster keine anderen Euler-Aufrufe desselben Kontos (z. B. Kataloge von 04); sonst zählen sie mit (fail-closed). Wann Euler den Tageszähler zurücksetzt, ist **unbelegt**; die Lesung gilt als unvergleichbar, wenn der freie Rest nachher größer ist als vorher.
+- **Schwelle:** Es gilt die niedrigere von zwei Grenzen: höchstens 50 Anfragen je Verbindung und höchstens das Doppelte der Tagesschätzung der Stufe (Stufe 0: 8, Stufe 1: 200). Darüber: Abbruch nach der Liste unten. Die 50 je Verbindung sind die äußere Grenze für den Fall, dass eine Verbindung viele Anfragen kostet; die Tagesgrenze greift bei vielen Verbindungen früher.
+- **Stufe 0:** Ein Mensch liest vor und nach jedem einzelnen Lauf (höchstens 4 je Tag, also höchstens 8 Lesungen) und startet den nächsten Lauf nur bei einer gültigen Messung unter der Schwelle. Bei einem 401/403/429 in einer Lesung von Hand greift kein `sender.risiko`: Der Mensch legt sofort die Sendesperre `sende_gesperrt.txt` und die eigene GESPERRT.txt im Euler-Kontrollordner an; kein weiterer Lauf.
+- **Ab Stufe 1 (Code-Änderung, vor der Aufgabe):** Der Dienst liest rate_limits selbst vor und nach jedem Lauf, nur mit eigener Freigabedatei. Jeder Fehler, jede fehlende oder unvergleichbare Lesung und jede Überschreitung legt fail-closed eine Sperre an (zurück auf AUS). Ein Lauf findet nur statt, wenn er einschließlich Nachlesung (Gesamtlaufzeit bis 3 Min.) vor :50 abgeschlossen ist; sonst entfällt dieser Termin. Die 10 Läufe je Stunde sind damit ein Höchstwert. Diese Änderung braucht Tests, Codex, Prüfer und Freigabe.
+- **Fehlt eine Lesung oder ist sie unvergleichbar:** kein weiterer Lauf in dieser Stufe, zurück auf AUS, bis ein Mensch entscheidet.
+- Unabhängig davon: Jedes 429 ist ein Risiko-Signal nach 5; die Zahl gleichzeitiger Verbindungen begrenzt lokal `MAX_PARALLEL` der Stufe (höchstens 9), die Zahl der Versuche die harten Grenzen im Code (20 je Stunde, 500 je Tag).
+
+**Abbruchkriterien (sofort Ende, Halt, zurück auf AUS; ein Mensch entscheidet über den Neustart):**
+- jedes Risiko-Signal nach 5 (401/403/429, Captcha, Verifikation, Logout, ungültiger Schlüssel), DEVICE_BLOCKED oder eine andere Ablehnung durch TikTok bzw. Euler;
+- ein Halt aus dem Versuchsbuch oder eine eigene GESPERRT.txt;
+- jedes Ende ohne Raumbeleg hält wie in 3 sofort (nur die dort genannten lokalen Ausnahmen gelten); zwei solche Enden in Folge, auch nach einer menschlichen Freigabe dazwischen, führen zusätzlich zurück auf AUS; ebenso ein Abriss ohne Schließcode;
+- echter Abgleichfehler im Import bei zwei Läufen in Folge (Ablehnung, Teilimport, `*_rejected`, Zähler ungleich) oder eine unvollständige Watchlist ohne Erklärung; ein „kein_import“ ohne Fehler (nichts zu importieren, z. B. ein ruhiger Raum) zählt nicht;
+- Verbrauch über der Schwelle aus „Verbrauch messen“, eine fehlende oder unvergleichbare Lesung;
+- jeder fremde Raum, falsche Markt oder ein Ereignis, das keiner zugeteilten room_id gehört.
