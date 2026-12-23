@@ -6,7 +6,7 @@ herein (in ZOE: euler_rest.EulerRest.get). Keine Wiederholung, kein Logging von 
 
 * room_gifts (Premium Webcast Routes): Kataloginformation eines Raums (welche Geschenk-IDs der Raum listet).
   Keine Aussage ueber gesendete Geschenke, Preis, Empfaenger oder Menge. Ergebnis nur im selben Lauf und
-  in derselben Sitzung verwenden (RaumKatalog), bei Raum- oder Sitzungswechsel verwerfen.
+  in derselben Sitzung verwenden (RaumKatalog, je Raum getrennt), bei Lauf- oder Sitzungswechsel verwerfen.
   Echte Ereignisse werden NIE anhand des Katalogs gefiltert.
 * agencies (TikTok Dataset Catalog Routes): gezielte Agentursuche fuer die geschuetzte Admin-Ansicht.
   Ein Treffer ist KEINE Creator-Mitgliedschaft und aendert keine Freigabe oder Agenturpruefung.
@@ -80,7 +80,8 @@ def agencies(get, query, *, success_code):
     if not doc:
         return state, None
     rows, more = doc.get("agencies"), doc.get("has_more")
-    if type(rows) is not list or len(rows) > 25 or (more is not None and type(more) is not bool):
+    # Pruefer B P3: has_more ist Pflicht (bool), sonst koennte die Anzeige "keine weiteren" falsch zeigen
+    if type(rows) is not list or len(rows) > 25 or type(more) is not bool:
         return "invalid", None
     out = {}
     for row in rows:
@@ -106,10 +107,12 @@ class RaumKatalog:
             raise ValueError("lauf_und_sitzung_noetig")
         self._schluessel = (lauf_id, sitzung_id)
         self._daten = {}
+        self._ungueltig = False  # Pruefer B P3: nach einem Wechsel nie wieder annehmen
 
     def merken(self, lauf_id, sitzung_id, result):
-        if (lauf_id, sitzung_id) != self._schluessel:
-            self._daten.clear()  # Wechsel: alles verwerfen
+        if self._ungueltig or (lauf_id, sitzung_id) != self._schluessel:
+            self._daten.clear()  # Wechsel: alles verwerfen, Katalog bleibt danach dauerhaft leer
+            self._ungueltig = True
             return False
         state, value = result
         if state == "ok" and value is not None:
@@ -118,8 +121,9 @@ class RaumKatalog:
         return False
 
     def gelistet(self, lauf_id, sitzung_id, room, gift_id):
-        if (lauf_id, sitzung_id) != self._schluessel:
+        if self._ungueltig or (lauf_id, sitzung_id) != self._schluessel:
             self._daten.clear()
+            self._ungueltig = True
             return None
         result = self._daten.get(room)
         return None if result is None else gift_listed(result, room, gift_id)

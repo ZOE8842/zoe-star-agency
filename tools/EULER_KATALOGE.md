@@ -1,6 +1,6 @@
 # Euler-Zusatzpakete in ZOE · Agent 04 · PAKETE-1639 · 23.12.2026
 
-**Stand:** Nur Entwurf. Schalter `KATALOGE_AKTIV = False`. Kein Echtabruf, keine neue Probe, kein Merge, kein Deploy.
+**Stand:** Nur Entwurf, **nicht verdrahtet**: Kein Aufrufer ruft `suche_agenturen` oder `raum_geschenke` auf. Schalter `KATALOGE_AKTIV = False`. Kein Echtabruf, keine neue Probe, kein Merge, kein Deploy.
 Echtbetrieb erst nach Nesips direktem Ja.
 
 ## Dateien (neu, keine bestehende Datei geändert)
@@ -17,14 +17,18 @@ Die Dateien von 02 (v37: Spool, Aufrufer, Adapter `zoe_euler.py`) sind nicht ang
 
 1. Schalter AUS: keine Anfrage. Er gilt nur als Modulkonstante, ein Aufruf kann ihn nicht übersteuern, und nur ein echtes `True` schaltet ein.
 2. Freigabeliste: Nur `/webcast/rooms/<id>/gifts` und `/webcast/agencies/catalog/search` sind erlaubt. Der Host `api.eulerstream.com` ist fest. `http.client` folgt keiner Weiterleitung, ein 3xx gilt als `http_error`.
-3. Liegt `KATALOG_HALT.txt` oder `GESPERRT.txt` im Euler-Kontrollordner, gibt es keine Anfrage.
-4. Deduplizierung: Gleiche Route und Parameter im selben Lauf liefern das gemerkte Ergebnis, es geht keine zweite Anfrage raus.
+3. Liegt `KATALOG_HALT.txt` oder `GESPERRT.txt` im Euler-Kontrollordner, oder hat der Prozess schon einen Halt gemerkt, gibt es keine Anfrage. Eine exklusive Sperrdatei `katalog.lock` (O_EXCL) sorgt dafür, dass nur ein Prozess gleichzeitig Kontingent bucht und anfragt. Liegt sie schon, auch verwaist nach einem Absturz, gibt es keine Anfrage, bis ein Mensch sie entfernt.
+4. Deduplizierung: Gleiche Route und Parameter (Werte als Text normalisiert) liefern das gemerkte Ergebnis, es geht keine zweite Anfrage raus. Ein Client gehört genau zu einem Lauf und einer Sitzung (`lauf_id`, `sitzung_id`). `raum_geschenke` lehnt einen Client aus einer anderen Sitzung ab (`sitzung_wechsel`).
 5. Lokales Tageskontingent je Route (`katalog_kontingent.json`, UTC-Tag, atomar): agencies 50, room_gifts 100. Ist die Datei unlesbar, wird gesperrt.
 6. Ein Versuch, Timeout 10 s je Socket-Operation, Gesamtfrist 20 s, höchstens 1 MB Antwort.
-7. Bei 401, 403 oder 429 wird `KATALOG_HALT.txt` geschrieben (nur Route, Status, Zeit). Danach gibt es keine Anfrage mehr, bis ein Mensch die Datei entfernt. Es gibt keine Wiederholung.
+7. Bei 401, 403 oder 429 merkt sich der Prozess zuerst den Halt, auch wenn das Schreiben der Datei scheitert. Danach wird `KATALOG_HALT.txt` geschrieben (nur Route, Status, Zeit). Danach gibt es keine Anfrage mehr, bis ein Mensch die Datei entfernt. Es gibt keine Wiederholung.
 8. Netzfehler kommen nur als `netz_<Typ>`, ohne Pfad, Parameter oder Schlüssel und ohne verkettete Ausnahme.
 
 **Protokoll** (`client.protokoll`) je Route nur: Zeit, HTTP-Status, Art (abgerufen/dedupliziert/netzfehler), Zustand, Nutzanzahl und Verbrauch heute. Keine Rohdaten, keine Suchbegriffe, keine Namen, keine Schlüssel.
+
+**Reihenfolge:** Erst wird der Schlüssel geprüft, dann das Kontingent gebucht, dann angefragt. Ein fehlender Schlüssel verbraucht nichts.
+
+**Restpunkte (P3, bewusst offen):** Die Gesamtfrist wird zwischen den Leseschritten geprüft, ein einzelner Leseschritt kann bis zum Socket-Timeout von 10 s dauern. Fehlt die Kontingentdatei, beginnt die Zählung bei 0, wer sie löscht, setzt das Tagesbudget zurück. Für den Echtbetrieb sollte sie im geschützten Kontrollordner liegen.
 
 ## Erfolgscode je Route (HTTP 200 allein ist kein Erfolg)
 
@@ -36,13 +40,13 @@ Die Dateien von 02 (v37: Spool, Aufrufer, Adapter `zoe_euler.py`) sind nicht ang
 ## Fachliche Grenzen
 
 - **room_gifts (Premium):** nur für einen Raum, den der Aufrufer schon zugelassen hat und der aktiv ist (`zugelassen_aktiv(room) is True`). Das Ergebnis gilt nur im selben Lauf und in derselben Sitzung (`RaumKatalog`), bei einem Wechsel wird es verworfen. Es ist reine Kataloginformation: Daraus werden keine Ereignisse abgeleitet und keine echten Ereignisse gefiltert, kein Hochrechnen. `gift_listed` gibt ohne erfolgreichen Katalog `None` zurück (keine Aussage).
-- **agencies (Catalog):** gezielte Suche, nur Seite 1 mit höchstens 25 Treffern. `has_more` wird mitgeliefert und muss angezeigt werden. Ausgabe nur `agency_id` und Name, keine Kontakte, URLs oder Anker-IDs. Ein Treffer ist **keine** Creator-Mitgliedschaft und ändert keine Freigabe oder Agenturprüfung. Maßgeblich bleibt Backstage.
+- **agencies (Catalog):** gezielte Suche, nur Seite 1 mit höchstens 25 Treffern. `has_more` ist Pflicht (bool), fehlt es, gilt die Antwort als `invalid`. Es wird mitgeliefert und muss angezeigt werden. Ausgabe nur `agency_id` und Name, keine Kontakte, URLs oder Anker-IDs. Ein Treffer ist **keine** Creator-Mitgliedschaft und ändert keine Freigabe oder Agenturprüfung. Maßgeblich bleibt Backstage.
 
 ## Weg bis zur App (Beschreibung, nichts angelegt)
 
 **Wo der Abruf läuft:** nur am Haupt-PC im vorhandenen Euler-Dienstkontext (`EULERSTREAM_API_KEY` aus der Dienstumgebung bzw. `secrets.env`), wie Aufrufer und Adapter von 02. Der Schlüssel verlässt den Dienstrechner nicht.
 
-**room_gifts:** Das Ergebnis bleibt **im Speicher des Laufs** (`RaumKatalog`) und geht nicht in die App. Dafür braucht es keine Migration und keinen Schlüssel auf Vercel. Soll die App später „Geschenk im Raumkatalog: ja/nein“ zeigen, wäre das ein eigener offener Punkt.
+**room_gifts:** Nach Verdrahtung bliebe das Ergebnis **im Speicher des Laufs** (`RaumKatalog`) und geht nicht in die App. Dafür braucht es keine Migration und keinen Schlüssel auf Vercel. Soll die App später „Geschenk im Raumkatalog: ja/nein“ zeigen, wäre das ein eigener offener Punkt.
 
 **agencies (Admin-Ansicht):** Hier gibt es zwei mögliche Wege, beide **offen**, nichts davon ist angelegt:
 1. *Abruf in der App (Vercel):* Eine Admin-Route ruft Euler serverseitig ab. **Offen:** `EULERSTREAM_API_KEY` müsste als Server-Variable auf Vercel liegen (Schlüssel außerhalb des Dienstrechners), und Kontingent sowie Haltdatei bräuchten dort einen eigenen Speicher (Datenbank statt lokaler Datei).

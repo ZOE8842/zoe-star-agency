@@ -58,6 +58,10 @@ TAGES_BUDGET = {"agencies": 50, "room_gifts": 100}
 HALT_DATEI = "KATALOG_HALT.txt"
 SPERR_DATEI = "GESPERRT.txt"
 KONTINGENT_DATEI = "katalog_kontingent.json"
+SPERR_LOCK = "katalog.lock"  # exklusiv je Anfrage (Pruefer A P2: Kontingent-Wettlauf zweier Prozesse)
+
+# Pruefer A P2: Halt nach 401/403/429 auch im Speicher (Prozess), falls das Schreiben der Haltdatei scheitert
+_HALT_IM_PROZESS = None
 
 
 class KatalogGesperrt(Exception):
@@ -71,7 +75,11 @@ def _jetzt():
 class EulerRest:
     """Ein Objekt je Lauf. get(path, params) -> (status, dict|None)."""
 
-    def __init__(self, api_key_fn, kontroll_ordner, *, verbindung=HTTPSConnection, uhr=_jetzt):
+    def __init__(self, api_key_fn, kontroll_ordner, *, lauf_id, sitzung_id, verbindung=HTTPSConnection, uhr=_jetzt):
+        # Pruefer B P2: ein Client gehoert genau zu einem Lauf und einer Sitzung (Dedup gilt nur dort)
+        if not lauf_id or not sitzung_id:
+            raise ValueError("lauf_und_sitzung_noetig")
+        self.bindung = (lauf_id, sitzung_id)
         self._key_fn = api_key_fn  # liefert den Schluessel erst bei Bedarf, wird nie gespeichert oder ausgegeben
         self._ordner = Path(kontroll_ordner)
         self._verbindung = verbindung  # fuer Tests ersetzbar
@@ -93,6 +101,20 @@ class EulerRest:
             if f.name.casefold() in (HALT_DATEI.casefold(), SPERR_DATEI.casefold()):
                 raise KatalogGesperrt("halt")
 
+    def _sperre_nehmen(self):
+        # Exklusive Sperrdatei: nur EIN Prozess fragt gleichzeitig an. Liegt sie schon (auch nach Absturz),
+        # wird nicht angefragt (fail-closed); ein Mensch entfernt eine verwaiste Sperre.
+        pfad = self._ordner / SPERR_LOCK
+        try:
+            fd = os.open(pfad, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+        except FileExistsError:
+            raise KatalogGesperrt("belegt") from None
+        except OSError:
+            raise KatalogGesperrt("sperre_unmoeglich") from None
+        os.write(fd, str(os.getpid()).encode())
+        os.close(fd)
+        return pfad
+
     def _kontingent_buchen(self, route):
         pfad = self._ordner / KONTINGENT_DATEI
         tag = self._uhr().strftime("%Y-%m-%d")
@@ -110,13 +132,24 @@ class EulerRest:
             raise KatalogGesperrt("kontingent_erschoepft")
         heute[route] = n + 1
         neu = {tag: heute}  # nur der aktuelle Tag bleibt erhalten
-        tmp = pfad.with_suffix(".tmp")
-        tmp.write_text(json.dumps(neu), encoding="utf-8")
-        os.replace(tmp, pfad)  # atomar
+        tmp = pfad.with_name(f"{pfad.stem}.{os.getpid()}.tmp")  # Pruefer A: Name je Prozess
+        try:
+            tmp.write_text(json.dumps(neu), encoding="utf-8")
+            os.replace(tmp, pfad)  # atomar
+        except OSError:
+            raise KatalogGesperrt("kontingent_unschreibbar") from None  # ohne Buchung keine Anfrage
         return n + 1
 
     def _halt_schreiben(self, route, status):
-        # Nur Route, Status, Zeit. Kein Inhalt, kein Schluessel.
+        # Nur Route, Status, Zeit. Kein Inhalt, kein Schluessel. Zuerst der Merker im Prozess (fail-closed).
+        global _HALT_IM_PROZESS
+        _HALT_IM_PROZESS = f"{route}:{status}"
+        try:
+            self._halt_datei(route, status)
+        except OSError:
+            pass  # Merker im Prozess haelt trotzdem; Datei fehlt -> im Protokoll sichtbar ueber zustand
+
+    def _halt_datei(self, route, status):
         (self._ordner / HALT_DATEI).write_text(
             f"Euler-Katalog gestoppt: route={route} http={status} zeit={self._uhr().isoformat(timespec='seconds')}\n"
             "Keine weitere Anfrage, bis ein Mensch diese Datei nach Pruefung entfernt.\n", encoding="utf-8")
@@ -125,22 +158,34 @@ class EulerRest:
     def get(self, path, params):
         if KATALOGE_AKTIV is not True:
             raise KatalogGesperrt("schalter_aus")
+        if _HALT_IM_PROZESS is not None:
+            raise KatalogGesperrt("halt")
         route = self._route(path)
         if type(params) is not dict or any(type(k) is not str or type(v) not in (str, int) for k, v in params.items()):
             raise KatalogGesperrt("parameter_ungueltig")
-        schluessel = (path, tuple(sorted(params.items())))
+        # Pruefer A P3: {"page": 1} und {"page": "1"} ergeben dieselbe URL -> derselbe Schluessel
+        schluessel = (path, tuple(sorted((k, str(v)) for k, v in params.items())))
         if schluessel in self._gemerkt:
             self._log(route, "dedupliziert", self._gemerkt[schluessel][0], None)
             return self._gemerkt[schluessel]
         self._pruefe_halt()
+        lock = self._sperre_nehmen()
+        try:
+            self._pruefe_halt()  # erneut unter der Sperre: ein anderer Prozess kann gerade gestoppt haben
+            return self._anfrage(route, path, params, schluessel)
+        finally:
+            try:
+                os.unlink(lock)
+            except OSError:
+                pass  # verwaiste Sperre -> naechster Lauf fragt nicht an (fail-closed)
+
+    def _anfrage(self, route, path, params, schluessel):
+        kopf = self._kopf()  # vor Kontingent und Netz: fehlt der Schluessel, wird nichts verbraucht
         verbrauch = self._kontingent_buchen(route)
-        key = self._key_fn()
-        if type(key) is not str or not re.fullmatch(r"[\x21-\x7e]{8,200}", key):
-            raise KatalogGesperrt("schluessel_fehlt")
         ziel = path + ("?" + urlencode(sorted(params.items())) if params else "")
         conn = self._verbindung(HOST, timeout=TIMEOUT_S)
         try:
-            conn.request("GET", ziel, headers={"x-api-key": key, "Accept": "application/json"})
+            conn.request("GET", ziel, headers=kopf)
             r = conn.getresponse()
             status = r.status
             ende = time.monotonic() + GESAMT_FRIST_S
@@ -161,6 +206,7 @@ class EulerRest:
             raise RuntimeError(f"netz_{name}") from None  # nie Pfad, Parameter oder Schluessel im Text
         finally:
             conn.close()
+            del kopf  # Schluessel nicht laenger als noetig im Frame halten
         if status in (401, 403, 429):
             self._halt_schreiben(route, status)
         try:
@@ -174,18 +220,26 @@ class EulerRest:
         self._log(route, "abgerufen", status, verbrauch)
         return ergebnis
 
+    def _kopf(self):
+        # Pruefer A P3: Schluessel nur in dieser kurzen Hilfsfunktion, nicht als lokale Variable in get()
+        key = self._key_fn()
+        if type(key) is not str or not re.fullmatch(r"[\x21-\x7e]{8,200}", key):
+            raise KatalogGesperrt("schluessel_fehlt")
+        return {"x-api-key": key, "Accept": "application/json"}
+
     def _log(self, route, art, status, verbrauch, nutzanzahl=None, zustand=None):
         self.protokoll.append({"route": route, "zeit": self._uhr().isoformat(timespec="seconds"), "art": art,
                                "http": status, "verbrauch_heute": verbrauch, "nutzanzahl": nutzanzahl,
                                "zustand": zustand})
 
-    def _nutz(self, route, zustand, nutzanzahl):
-        # Ergebnis des Adapters an den letzten Eintrag der Route haengen (nur Zahl und Zustand)
-        for e in reversed(self.protokoll):
-            if e["route"] == route:
-                e["zustand"], e["nutzanzahl"] = zustand, nutzanzahl
-                return
-        self._log(route, "ohne_anfrage", None, None, nutzanzahl, zustand)
+    def _nutz(self, route, zustand, nutzanzahl, start):
+        # Pruefer B P2: nur Eintraege, die DIESER Aufruf angelegt hat (ab Index start), ergaenzen.
+        # Ohne eigenen Eintrag (Sperre, ungueltige Eingabe, kein Erfolgscode): neuer Eintrag "ohne_anfrage".
+        if len(self.protokoll) > start:
+            e = self.protokoll[-1]
+            e["zustand"], e["nutzanzahl"] = zustand, nutzanzahl
+        else:
+            self._log(route, "ohne_anfrage", None, None, nutzanzahl, zustand)
 
 
 class _GetMitSperre:
@@ -213,9 +267,10 @@ def suche_agenturen(client: EulerRest, query: str):
     Ergebnis: (zustand, (((agency_id, name), ...), has_more) | None). Kein Mitgliedschaftsbeleg."""
     if KATALOGE_AKTIV is not True:
         return "aus", None
+    start = len(client.protokoll)
     g = _GetMitSperre(client)
     erg = _mit_sperre(agencies(g, query, success_code=ERFOLGSCODE["agencies"]), g)
-    client._nutz("agencies", erg[0], len(erg[1][0]) if erg[1] else 0)
+    client._nutz("agencies", erg[0], len(erg[1][0]) if erg[1] else 0, start)
     return erg
 
 
@@ -224,14 +279,17 @@ def raum_geschenke(client: EulerRest, room: str, *, zugelassen_aktiv, katalog: R
     Reine Kataloginformation: daraus werden keine Ereignisse abgeleitet und keine echten Ereignisse gefiltert."""
     if KATALOGE_AKTIV is not True:
         return "aus", None
+    if client.bindung != (lauf_id, sitzung_id):
+        return "sitzung_wechsel", None  # Pruefer B P2: alter Client darf nicht in neuer Sitzung antworten
     try:
         frei = zugelassen_aktiv(room) is True
     except Exception:
         frei = False
     if not frei:
         return "nicht_zugelassen", None
+    start = len(client.protokoll)
     g = _GetMitSperre(client)
     erg = _mit_sperre(room_gifts(g, room, success_code=ERFOLGSCODE["room_gifts"]), g)
     katalog.merken(lauf_id, sitzung_id, erg)
-    client._nutz("room_gifts", erg[0], len(erg[1][1]) if erg[1] else 0)
+    client._nutz("room_gifts", erg[0], len(erg[1][1]) if erg[1] else 0, start)
     return erg

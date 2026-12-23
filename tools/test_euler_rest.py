@@ -54,6 +54,7 @@ class Basis(unittest.TestCase):
         self.ordner = Path(self.tmp.name)
         self.an = mock.patch.object(E, "KATALOGE_AKTIV", True)
         self.an.start()
+        E._HALT_IM_PROZESS = None  # Prozess-Merker je Test zuruecksetzen (im Betrieb bleibt er bis Neustart)
 
     def tearDown(self):
         self.an.stop()
@@ -61,7 +62,7 @@ class Basis(unittest.TestCase):
 
     def client(self, **kw):
         v, st = attrappe(**kw)
-        return E.EulerRest(lambda: KEY, self.ordner, verbindung=v, uhr=UHR), st
+        return E.EulerRest(lambda: KEY, self.ordner, lauf_id="l1", sitzung_id="s1", verbindung=v, uhr=UHR), st
 
 
 class Schalter(Basis):
@@ -113,6 +114,7 @@ class Stopp(Basis):
         for status, zustand in ((401, "denied"), (403, "denied"), (429, "limited")):
             for f in self.ordner.iterdir():
                 f.unlink()
+            E._HALT_IM_PROZESS = None  # je Status neu beginnen
             c, st = self.client(status=status, body={"code": status})
             self.assertEqual(E.suche_agenturen(c, "ZOE STAR"), (zustand, None))
             halt = (self.ordner / E.HALT_DATEI).read_text(encoding="utf-8")
@@ -144,6 +146,112 @@ class Stopp(Basis):
     def test_groessenlimit(self):
         c, st = self.client(body=b"x" * (E.MAX_BYTES + 10))
         self.assertEqual(E.suche_agenturen(c, "ZOE STAR"), ("client_error", None))
+
+
+class PrueferA(Basis):
+    def test_halt_auch_wenn_haltdatei_scheitert(self):
+        c, st = self.client(status=429, body={"code": 429})
+        with mock.patch.object(E.EulerRest, "_halt_datei", side_effect=OSError("drive")):
+            self.assertEqual(E.suche_agenturen(c, "ZOE STAR"), ("limited", None))
+        self.assertFalse((self.ordner / E.HALT_DATEI).exists())
+        c2, st2 = self.client()
+        self.assertEqual(E.suche_agenturen(c2, "andere"), ("gesperrt_halt", None))
+        self.assertEqual(st2["anfragen"], 0)
+
+    def test_belegte_sperre_fragt_nicht_an(self):
+        (self.ordner / E.SPERR_LOCK).write_text("123", encoding="utf-8")
+        c, st = self.client()
+        self.assertEqual(E.suche_agenturen(c, "ZOE STAR"), ("gesperrt_belegt", None))
+        self.assertEqual(st["anfragen"], 0)
+
+    def test_sperre_wird_freigegeben(self):
+        c, st = self.client()
+        E.suche_agenturen(c, "ZOE STAR")
+        self.assertFalse((self.ordner / E.SPERR_LOCK).exists())
+        c, st = self.client(fehler=TimeoutError())
+        E.suche_agenturen(c, "andere")
+        self.assertFalse((self.ordner / E.SPERR_LOCK).exists())
+
+    def test_dedup_normalisiert(self):
+        c, st = self.client()
+        c.get("/webcast/agencies/catalog/search", {"query": "ZOE STAR", "page": 1})
+        c.get("/webcast/agencies/catalog/search", {"query": "ZOE STAR", "page": "1"})
+        self.assertEqual(st["anfragen"], 1)
+
+    def test_kontingent_unschreibbar_keine_anfrage(self):
+        c, st = self.client()
+        with mock.patch.object(E.os, "replace", side_effect=OSError("voll")):
+            self.assertEqual(E.suche_agenturen(c, "ZOE STAR"), ("gesperrt_kontingent_unschreibbar", None))
+        self.assertEqual(st["anfragen"], 0)
+
+    def test_fehlender_schluessel_vor_dem_netz(self):
+        v, st = attrappe()
+        c = E.EulerRest(lambda: "", self.ordner, lauf_id="l1", sitzung_id="s1", verbindung=v, uhr=UHR)
+        self.assertEqual(E.suche_agenturen(c, "ZOE STAR"), ("gesperrt_schluessel_fehlt", None))
+        self.assertEqual(st["anfragen"], 0)
+        self.assertIsNone(st["host"])  # nicht einmal eine Verbindung aufgebaut
+
+
+class PrueferB(Basis):
+    def test_protokoll_ueberschreibt_keinen_frueheren_abruf(self):
+        with mock.patch.dict(E.TAGES_BUDGET, {"agencies": 1}):
+            c, st = self.client(body={"code": 200, "agencies": [{"agency_id": 5, "name": "A"}], "has_more": False})
+            self.assertEqual(E.suche_agenturen(c, "aaa")[0], "ok")
+            self.assertEqual(E.suche_agenturen(c, "bbb")[0], "gesperrt_kontingent_erschoepft")
+            self.assertEqual(E.suche_agenturen(c, "x")[0], "invalid_query")
+        self.assertEqual([(e["art"], e["zustand"], e["nutzanzahl"], e["http"]) for e in c.protokoll],
+                         [("abgerufen", "ok", 1, 200), ("ohne_anfrage", "gesperrt_kontingent_erschoepft", 0, None),
+                          ("ohne_anfrage", "invalid_query", 0, None)])
+
+    def test_sitzungswechsel_kein_alter_client(self):
+        body = {"code": 200, "response": {"room_id": R, "page_gifts": [1], "gift_overrides": {}}}
+        with mock.patch.dict(E.ERFOLGSCODE, {"room_gifts": 200}):
+            c, st = self.client(body=body)
+            k1 = RaumKatalog("l1", "s1")
+            self.assertEqual(E.raum_geschenke(c, R, zugelassen_aktiv=lambda r: True, katalog=k1,
+                                              lauf_id="l1", sitzung_id="s1")[0], "ok")
+            k2 = RaumKatalog("l1", "s2")
+            self.assertEqual(E.raum_geschenke(c, R, zugelassen_aktiv=lambda r: True, katalog=k2,
+                                              lauf_id="l1", sitzung_id="s2"), ("sitzung_wechsel", None))
+            self.assertIsNone(k2.gelistet("l1", "s2", R, "1"))
+            self.assertEqual(st["anfragen"], 1)
+
+    def test_ohne_bindung_kein_client(self):
+        v, st = attrappe()
+        with self.assertRaises(ValueError):
+            E.EulerRest(lambda: KEY, self.ordner, lauf_id="", sitzung_id="s1", verbindung=v)
+
+    def test_premium_halt_und_schalter(self):
+        with mock.patch.dict(E.ERFOLGSCODE, {"room_gifts": 200}):
+            c, st = self.client(status=403, body={"code": 403})
+            k = RaumKatalog("l1", "s1")
+            self.assertEqual(E.raum_geschenke(c, R, zugelassen_aktiv=lambda r: True, katalog=k,
+                                              lauf_id="l1", sitzung_id="s1"), ("denied", None))
+            self.assertTrue((self.ordner / E.HALT_DATEI).exists())
+        with mock.patch.object(E, "KATALOGE_AKTIV", 1):
+            c, st = self.client()
+            self.assertEqual(E.raum_geschenke(c, R, zugelassen_aktiv=lambda r: True, katalog=RaumKatalog("l1", "s1"),
+                                              lauf_id="l1", sitzung_id="s1"), ("aus", None))
+            self.assertEqual(st["anfragen"], 0)
+
+    def test_kontingent_je_route_und_tageswechsel(self):
+        with mock.patch.dict(E.TAGES_BUDGET, {"agencies": 1, "room_gifts": 1}):
+            c, st = self.client()
+            self.assertEqual(E.suche_agenturen(c, "aaa")[0], "empty")
+            self.assertEqual(E.suche_agenturen(c, "bbb")[0], "gesperrt_kontingent_erschoepft")
+            d = json.loads((self.ordner / E.KONTINGENT_DATEI).read_text(encoding="utf-8"))
+            self.assertEqual(d, {"2026-12-23": {"agencies": 1}})
+            morgen = lambda: datetime(2026, 12, 24, 0, 0, 1, tzinfo=timezone.utc)
+            v, st2 = attrappe()
+            c2 = E.EulerRest(lambda: KEY, self.ordner, lauf_id="l2", sitzung_id="s1", verbindung=v, uhr=morgen)
+            self.assertEqual(E.suche_agenturen(c2, "ccc")[0], "empty")
+            self.assertEqual(st2["anfragen"], 1)
+
+    def test_schluessel_fehlt_verbraucht_kein_kontingent(self):
+        v, st = attrappe()
+        c = E.EulerRest(lambda: None, self.ordner, lauf_id="l1", sitzung_id="s1", verbindung=v, uhr=UHR)
+        E.suche_agenturen(c, "ZOE STAR")
+        self.assertFalse((self.ordner / E.KONTINGENT_DATEI).exists())
 
 
 class DedupKontingent(Basis):

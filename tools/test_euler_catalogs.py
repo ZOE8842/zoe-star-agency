@@ -30,10 +30,11 @@ class Catalogs(unittest.TestCase):
         get.assert_called_once_with("/webcast/rooms/" + R + "/gifts", {})
 
     def test_conflict(self):
-        self.assertEqual(agencies(response(agencies=[A, dict(A, name="Other")]), "Test", success_code=200)[0], "conflict")
+        self.assertEqual(agencies(response(agencies=[A, dict(A, name="Other")], has_more=False), "Test",
+                                  success_code=200)[0], "conflict")
 
     def test_empty(self):
-        self.assertEqual(agencies(response(agencies=[]), "Test", success_code=200)[0], "empty")
+        self.assertEqual(agencies(response(agencies=[], has_more=False), "Test", success_code=200)[0], "empty")
         self.assertEqual(gift(page_gifts=[])[0], "empty")
 
     def test_room(self):
@@ -45,7 +46,8 @@ class Catalogs(unittest.TestCase):
     def test_types(self):
         for v in [True, 0, 1.5, "9", None]:
             self.assertEqual(gift(page_gifts=[v])[0], "invalid")
-            self.assertEqual(agencies(response(agencies=[dict(A, agency_id=v)]), "Test", success_code=200)[0], "invalid")
+            self.assertEqual(agencies(response(agencies=[dict(A, agency_id=v)], has_more=False), "Test",
+                                      success_code=200)[0], "invalid")
 
     def test_no_retry(self):
         for fn, arg in [(room_gifts, R), (agencies, "Test")]:
@@ -72,13 +74,27 @@ class Catalogs(unittest.TestCase):
         self.assertEqual(room_gifts(Mock(return_value=(200, {"code": 500})), R, success_code=200), ("api_error", None))
 
     def test_keine_kontakte_in_ausgabe(self):
-        erg = agencies(response(agencies=[dict(A, website_url="https://x", tiktok_user_id="123")]), "Test",
-                       success_code=200)
+        erg = agencies(response(agencies=[dict(A, website_url="https://x", tiktok_user_id="123")], has_more=False),
+                       "Test", success_code=200)
+        self.assertEqual(erg[0], "ok")
         self.assertNotIn("excluded", repr(erg))
         self.assertNotIn("https://x", repr(erg))
 
 
+    def test_has_more_pflicht_und_hoechstens_25(self):
+        self.assertEqual(agencies(response(agencies=[A]), "Test", success_code=200)[0], "invalid")
+        self.assertEqual(agencies(response(agencies=[A], has_more=None), "Test", success_code=200)[0], "invalid")
+        rows = [dict(A, agency_id=i + 1) for i in range(26)]
+        self.assertEqual(agencies(response(agencies=rows, has_more=True), "Test", success_code=200)[0], "invalid")
+
+
 class Sitzung(unittest.TestCase):
+    def test_nach_wechsel_dauerhaft_leer(self):
+        k = RaumKatalog("lauf1", "s1")
+        k.merken("lauf1", "s2", gift())
+        self.assertFalse(k.merken("lauf1", "s1", gift()))
+        self.assertIsNone(k.gelistet("lauf1", "s1", R, "9"))
+
     def test_nur_selber_lauf_und_sitzung(self):
         k = RaumKatalog("lauf1", "s1")
         self.assertTrue(k.merken("lauf1", "s1", gift()))
