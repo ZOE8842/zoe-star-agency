@@ -1,0 +1,151 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""ENTWURF Euler-Zuteilung (BETRIEB-1936, 23.12.2026), Runde 3 (Vorstaende _r0/_r1/_r2). NICHT AKTIV.
+Nur Standardbibliothek.
+
+Der Raster ruft schreiben() nach einem gespeicherten Sync auf, aber nur wenn %LOCALAPPDATA%\\zoe_euler\\EULER_DIENST_AN.txt
+genau "an" enthaelt (Haken im Raster). Geschrieben wird zuteilung.json im Euler-Kontrollordner, im Format von
+euler_aufrufer.zuteilung_schreiben (v=1, erzeugt_ms, raeume; ASCII, sortierte Schluessel, atomar).
+
+Auswahl (Codex R0 P2-2): aus allen Feed-Raeumen des Rasters werden ZUERST die schon versuchten (Versuchsbuch: ein
+Versuch je Raum) und die fuer zoe_euler.Room unzulaessigen entfernt, DANN waehlt die Raster-Funktion select_candidates
+(eigene Creator / Masterliste, frisch LIVE gesehen) hoechstens MAX_RAEUME. So verdraengt ein versuchter Raum keinen
+unversuchten. Das Funktionsattribut select_candidates.beide_gruppen des Rasters bleibt unveraendert.
+Leere Zuteilung (Pruefer R0 P2-3, P3-2): hat der Raster in diesem Lauf selbst verbunden (Altleser), oder ist das
+Versuchsbuch unlesbar, wird eine LEERE Zuteilung geschrieben - nie zwei Leser je Raum, keine alte Zuteilung bleibt.
+Kein Schreiben in einen Ordner mit Umleitung (Symlink/Junction, Pruefer R0 P3-3).
+
+started_at: Der Feed hat keinen Sitzungsbeginn (Felder: channel, room_id, sec_uid, seen_at, username, zuschauer); im
+Raster kommt er nur aus room_info des gesperrten Altlesers. Hier steht die frueheste gelesene Feed-Sichtung der room_id
+(sonst status_at). Das ist NICHT der Sitzungsbeginn, sondern die Untergrenze fuer gezaehlte Ereignisse: der Adapter
+zaehlt nur Ereignisse ab diesem Zeitpunkt (nie ein fremdes; wegfallen koennten nur nachgelieferte Ereignisse vor der
+ersten Sichtung). Kein host_beleg (HOST-1619 offen): jedes Geschenk bleibt unknown. Kein Netz, keine Werte in Ausgaben.
+"""
+from __future__ import annotations
+
+import json
+import os
+import re
+import stat
+from datetime import datetime, timezone
+from pathlib import Path
+
+MAX_RAEUME = 1                    # = euler_aufrufer.MAX_RAEUME_STANDARD; mehr zugeteilt als gelesen = nie "ok"
+ROOM_RE = re.compile(r"[1-9][0-9]{0,31}", re.ASCII)                 # = zoe_euler.digits
+CREATOR_RE = re.compile(r"[A-Za-z0-9_-]{20,128}", re.ASCII)         # = zoe_euler.uid (Room)
+HANDLE_RE = re.compile(r"[a-z0-9_.]{1,64}", re.ASCII)               # = euler_aufrufer.HANDLE_RE
+FRISCH_S = 300                    # Pruefer-2 R2 P3-1: nur Raeume mit letzter Sichtung <= 5 Min. (ein Feed-Takt)
+
+
+def _iso(dt: datetime) -> str:
+    return dt.astimezone(timezone.utc).isoformat(timespec="milliseconds")
+
+
+def _ohne_umleitung(p: Path) -> bool:
+    """Ordner und ALLE bestehenden Eltern ohne Symlink/Junction (Codex R1 P3); der Ordner selbst muss existieren."""
+    try:
+        p = Path(os.path.abspath(p))
+        for i, teil in enumerate([p, *p.parents]):
+            st = os.lstat(teil)
+            if stat.S_ISLNK(st.st_mode) or (getattr(st, "st_file_attributes", 0) & 0x400):
+                return False
+            if i == 0 and not stat.S_ISDIR(st.st_mode):
+                return False
+        return True
+    except OSError:
+        return False
+
+
+def _versucht(kontroll: Path) -> set | None:
+    """Schon versuchte room_id aus versuche.json ('MARKT:raum' -> raum, Pruefer-2 R2 P2: ein Raum ist ueber ALLE
+    Maerkte genau einmal versucht); unlesbar/fehlend/Pruefung noetig -> None."""
+    try:
+        d = json.loads((kontroll / "versuche.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError, UnicodeError):
+        return None
+    if not isinstance(d, dict) or not isinstance(d.get("rooms"), list) or d.get("pruefung_noetig") is not False:
+        return None
+    return {x.split(":", 1)[1] for x in d["rooms"] if isinstance(x, str) and ":" in x}
+
+
+def _zeile(r: dict, rows, team_handles, jetzt: datetime) -> dict | None:
+    try:
+        market, room, creator, handle = r.get("market"), str(r.get("room_id") or ""), r.get("creator_id"), r.get("handle")
+        if market not in ("DE", "FR") or not ROOM_RE.fullmatch(room):
+            return None
+        if not (isinstance(creator, str) and CREATOR_RE.fullmatch(creator)):
+            return None
+        if not (isinstance(handle, str) and HANDLE_RE.fullmatch(handle)):
+            return None
+        seen = [x.get("_batch_at") for x in rows or () if isinstance(x, dict) and str(x.get("room_id") or "") == room]
+        seen = [s for s in seen if isinstance(s, datetime) and s.tzinfo is not None and s <= jetzt]
+        status = datetime.fromisoformat(str(r.get("status_at")).replace("Z", "+00:00"))
+        if status.tzinfo is None or status > jetzt:
+            return None
+        neueste = max(seen + [status])
+        if (jetzt - neueste).total_seconds() > FRISCH_S:
+            return None                               # Sitzung womoeglich vorbei: nie fuer einen 4404-Halt zuteilen
+        start = min(seen) if seen else status
+        return {"market": market, "room_id": room, "creator_id": creator, "handle": handle,
+                "started_at": _iso(start), "eigen": handle in (team_handles or ())}
+    except (TypeError, ValueError, AttributeError):
+        return None
+
+
+def _schreiben(kontroll: Path, raeume: list, jetzt: datetime) -> bool:
+    daten = {"v": 1, "erzeugt_ms": int(jetzt.timestamp() * 1000), "raeume": raeume}
+    ziel = kontroll / "zuteilung.json"
+    tmp = kontroll / f".zuteilung.{os.getpid()}.tmp"
+    try:
+        with open(tmp, "w", encoding="ascii") as fh:
+            fh.write(json.dumps(daten, ensure_ascii=True, sort_keys=True))
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.replace(tmp, ziel)
+        return True
+    except OSError:
+        try:
+            tmp.unlink()
+        except OSError:
+            pass
+        return False
+
+
+def schreiben(kontroll, rooms, team_handles, pending, now, runde, waehlen, rows, jetzt: datetime,
+              verbunden: bool = False) -> int:
+    """Zuteilung schreiben; Rueckgabe = Zahl der zugeteilten Raeume (0 = leere oder keine Zuteilung)."""
+    kontroll = Path(kontroll)
+    if not _ohne_umleitung(kontroll):
+        return 0
+    versucht = None if verbunden else _versucht(kontroll)
+    if versucht is None:
+        _schreiben(kontroll, [], jetzt)               # Altleser hat verbunden / Buch unlesbar: leer, nie zwei Leser
+        return 0
+    frei, zeilen = {}, {}
+    for k, r in (rooms or {}).items():
+        if not isinstance(r, dict):
+            continue
+        z = _zeile(r, rows, team_handles, jetzt)
+        if z is None or z["room_id"] in versucht:
+            continue
+        frei[k] = r
+        zeilen[(z["market"], z["room_id"])] = z
+    hatte = hasattr(waehlen, "beide_gruppen")
+    alt = getattr(waehlen, "beide_gruppen", None)
+    try:
+        auswahl = waehlen(frei, team_handles, pending, now, MAX_RAEUME, runde=runde) if frei else []
+    finally:
+        if hatte:
+            waehlen.beide_gruppen = alt
+        elif hasattr(waehlen, "beide_gruppen"):
+            delattr(waehlen, "beide_gruppen")
+    raeume, gesehen = [], set()
+    for r in auswahl or ():
+        z = zeilen.get((r.get("market"), str(r.get("room_id") or ""))) if isinstance(r, dict) else None
+        if z is None or z["room_id"] in gesehen:
+            continue
+        gesehen.add(z["room_id"])
+        raeume.append(z)
+        if len(raeume) >= MAX_RAEUME:
+            break
+    return len(raeume) if _schreiben(kontroll, raeume, jetzt) else 0

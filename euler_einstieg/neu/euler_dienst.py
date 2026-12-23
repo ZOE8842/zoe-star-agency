@@ -1,0 +1,477 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""ENTWURF Euler-Dienst (BETRIEB-1936, 23.12.2026) - produktiver Einstieg fuer euler_aufrufer.lauf(). NICHT AKTIV.
+Runde 3 (Vorstaende _r0/_r1/_r2, Patch: patch_r3.py).
+
+Befund 12f7f07: euler_aufrufer.main() beendet --aktiv selbst (Rueckgabe 3); kein anderer Aufrufer von lauf() (Repo,
+03_Skripte, Raster). Dieser Dienst verdrahtet lauf() mit echten, eng begrenzten Funktionen. Nur Euler, kein Rueckfall
+auf den Altleser. Eulers eigene Ablehnungen, Notstopps, Versuchsbuch und Budgetgrenze bleiben im Adapter/Aufrufer.
+
+Standard AUS, doppelt: ohne --aktiv Ende ohne jeden Dateizugriff; ohne Schalterdatei
+%LOCALAPPDATA%\\zoe_euler\\EULER_DIENST_AN.txt (Inhalt genau "an") Ende ohne Modul, ohne Ordner, ohne Netz.
+Vor lauf() ausserdem: Sync-Ziel (LIVE_SYNC_URL, nur https://<host>/api/sync/live-rooms), Bearer (LIVE_SYNC_BEARER oder
+BACKSTAGE_SYNC_BEARER) und Euler-Schluessel (EULERSTREAM_API_KEY, wie der Raster) in der Umgebung, sonst Rueckgabe 2;
+Kontingent KONTINGENT.json (von Hand nach Tarifpruefung, kein limits()-Abruf) mit freiem Platz, sonst Ende ohne Lauf.
+
+Verdrahtung (alles im eigenen Euler-Kontrollordner %LOCALAPPDATA%\\zoe_euler, nie im Ordner des Altlesers):
+  ze/A/S       zoe_euler, euler_aufrufer, euler_spool aus dem Ordner dieser Datei.
+  spool        <kontroll>\\spool (Ersteinrichtung euler_aufrufer.einrichten + VersuchsBuch.anlegen durch 00/Mensch).
+  halt_ordner  %LOCALAPPDATA%\\zoe_euler_halt.   zuteilung  <kontroll>\\zuteilung.json (schreibt der Raster-Haken).
+  senden/health_senden  POST an das Sync-Ziel mit Bearer; HTTPError -> euler_spool.SendeFehler(code) (sonst waere
+               401/403/429 ein OSError "netz" und die Stoppregel griffe nicht), Weiterleitung = Fehler, 30 s.
+  watchlist    GET <ziel>/watchlist, Rohantwort (generated_at bleibt; supporter_gifts.fetch_watch passt nicht).
+  approved     <kontroll>\\FREIGABE_RAUM.txt genau "an" -> True, sonst False (= lokale Sperre, kein Kontakt, kein Halt).
+  versand_freigabe <kontroll>\\FREIGABE_VERSAND.txt genau "an".
+  kontingent   bucht je Raumversuch einen Platz in kontingent_buch.json, nur unter KONTINGENT.json-Grenzen.
+  pause_fn     strenge PAUSE wie der Pruefdienst (_schedule.PAUSE_FILE: leer/unlesbar/unparsbar = Pause).
+  alarm_fn     Zeile in <kontroll>\\alarme.jsonl + stderr; wirft nie (lauf() ruft sie ungeschuetzt).
+  max_raeume 1, frist_s 60.
+Kein Raumstart in Tests, kein limits(), keine Aufgabe, keine Produktionsdatei. Ausgabe nur der Zustand.
+"""
+from __future__ import annotations
+
+import argparse
+import http.client
+import importlib.util as _ilu
+import json
+import os
+import sys
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+from datetime import datetime, timezone
+from pathlib import Path
+
+HIER = Path(__file__).resolve().parent
+SCHEDULE_PFAD = Path(r"G:\Meine Ablage\TikTok Agency\03_Skripte\_schedule.py")
+SYNC_PFAD = "/api/sync/live-rooms"
+GENAU_AN = (b"an", b"an\n", b"an\r\n")
+MAX_RAEUME = 1
+FRIST_S = 60
+KONTINGENT_MAX_STUNDE, KONTINGENT_MAX_TAG = 20, 500       # harte Obergrenzen fuer die Handdatei
+ZEITLIMIT_S = 30
+ZUTEILUNG_MAX_ALTER_S = 180                           # Pruefer-2 R2 P3-1: Dienst startet ~50 s nach dem Raster
+
+
+class Pfade:
+    """Alle Orte aus EINER Basis (%LOCALAPPDATA%); Tests geben eine Temp-Basis."""
+
+    def __init__(self, basis):
+        b = Path(basis)
+        self.kontroll = b / "zoe_euler"
+        self.halt = b / "zoe_euler_halt"
+        self.spool = self.kontroll / "spool"
+        self.zuteilung = self.kontroll / "zuteilung.json"
+        self.schalter = self.kontroll / "EULER_DIENST_AN.txt"
+        self.freigabe_raum = self.kontroll / "FREIGABE_RAUM.txt"
+        self.freigabe_versand = self.kontroll / "FREIGABE_VERSAND.txt"
+        self.kontingent = self.kontroll / "KONTINGENT.json"
+        self.kontingent_buch = self.kontroll / "kontingent_buch.json"
+        self.alarme = self.kontroll / "alarme.jsonl"
+
+
+def jetzt_ms() -> int:
+    return int(time.time() * 1000)
+
+
+def genau_an(p: Path) -> bool:
+    try:
+        return p.is_file() and not p.is_symlink() and p.stat().st_size <= 16 and p.read_bytes() in GENAU_AN
+    except (OSError, ValueError):
+        return False
+
+
+def pruefe_url(url) -> str | None:
+    """Wie live_raster_sync.check_url (ohne lokale Ausnahme): nur https://<host>/api/sync/live-rooms."""
+    if not isinstance(url, str) or not url:
+        return "kein_ziel"
+    try:
+        u = urllib.parse.urlsplit(url)
+    except ValueError:
+        return "ziel_ungueltig"
+    if u.scheme != "https" or not u.hostname or u.username or u.password or u.query or u.fragment:
+        return "ziel_ungueltig"
+    if u.path.rstrip("/") != SYNC_PFAD:
+        return "ziel_ungueltig"
+    return None
+
+
+class _KeineWeiterleitung(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None                                  # jede 3xx-Antwort wird HTTPError
+
+
+_OPENER = urllib.request.build_opener(_KeineWeiterleitung)
+
+
+RISIKO_CODES = (401, 403, 429)
+
+
+class Sender:
+    """senden/health_senden/watchlist ueber das Sync-Ziel. Der Bearer steht nie in repr oder Ausgaben.
+    Pruefer R0 P2-1: Ein 401/403/429 aus IRGENDEINEM Aufruf (auch der Watchlist, die probe ausserhalb der Stoppregel
+    abfragt) sperrt alle weiteren Aufrufe dieses Prozesses: sie werfen SendeFehler(code) ohne Netzaufruf, damit lauf()
+    beim naechsten Versand seinen Risiko-Pfad (Sendesperre, Halt) nimmt."""
+
+    def __init__(self, url: str, bearer: str):
+        self._url, self._bearer = url.rstrip("/"), bearer
+        self.risiko = None
+
+    def __repr__(self):
+        return "Sender(<ziel>, <bearer>)"
+
+    def _anfrage(self, methode: str, url: str, daten: bytes | None):
+        if self.risiko is not None:
+            raise _sf(self.risiko)                   # nach 401/403/429 kein weiterer Netzaufruf
+        req = urllib.request.Request(url, data=daten, method=methode)
+        req.add_header("Authorization", f"Bearer {self._bearer}")
+        if daten is not None:
+            req.add_header("Content-Type", "application/json")
+        try:
+            with _OPENER.open(req, timeout=ZEITLIMIT_S) as r:
+                roh = r.read()
+        except urllib.error.HTTPError as e:
+            if int(e.code) in RISIKO_CODES:
+                self.risiko = int(e.code)
+            raise _sf(e.code) from None              # 401/403/429 -> Stoppregel im Aufrufer
+        except (urllib.error.URLError, TimeoutError, http.client.HTTPException) as e:
+            raise OSError(f"netz_{type(e).__name__}") from None     # Pruefer R0 P3-1: auch IncompleteRead u. a.
+        try:
+            if not roh.strip():
+                raise ValueError("leer")              # Codex R0 P3: leere 2xx-Antwort ist kein JSON
+            x = json.loads(roh.decode("utf-8"))
+        except (UnicodeDecodeError, ValueError):
+            raise _sf(598) from None                 # 2xx ohne lesbares JSON: Serverfehler, Buendel bleibt liegen
+        if not isinstance(x, dict):
+            raise _sf(598)
+        return x
+
+    def senden(self, teil: dict) -> dict:
+        return self._anfrage("POST", self._url, json.dumps(teil, ensure_ascii=False).encode("utf-8"))
+
+    def health_senden(self, payload: dict) -> dict:
+        return self._anfrage("POST", self._url, json.dumps(payload, ensure_ascii=False).encode("utf-8"))
+
+    def watchlist(self) -> dict:
+        return self._anfrage("GET", self._url + "/watchlist", None)
+
+
+def _sf(code):
+    S = sys.modules.get("euler_spool")
+    if S is None:                                     # immer geladen, sobald lauf() laeuft; nur zur Sicherheit
+        return OSError(f"http_{int(code)}")
+    return S.SendeFehler(int(code))
+
+
+def _kontingent_grenzen(p: Pfade):
+    try:
+        d = json.loads(p.kontingent.read_text(encoding="utf-8"))
+    except (OSError, ValueError, UnicodeError):
+        return None
+    if not isinstance(d, dict) or d.get("v") != 1:
+        return None
+    h, t = d.get("raeume_je_stunde"), d.get("raeume_je_tag")
+    if not (type(h) is int and type(t) is int and 1 <= h <= KONTINGENT_MAX_STUNDE and 1 <= t <= KONTINGENT_MAX_TAG):
+        return None
+    return h, t
+
+
+def _buch(p: Pfade):
+    try:
+        if not p.kontingent_buch.exists():
+            return []
+        x = json.loads(p.kontingent_buch.read_text(encoding="utf-8"))
+    except (OSError, ValueError, UnicodeError):
+        return None
+    if not (isinstance(x, list) and all(type(v) is int for v in x)):
+        return None
+    return x
+
+
+def kontingent_frei(p: Pfade, jetzt: int) -> bool:
+    """Codex R0 P2-1: eine Buchung in der Zukunft (Uhr zurueckgestellt) sperrt fail-closed, bis ein Mensch prueft."""
+    g, b = _kontingent_grenzen(p), _buch(p)
+    if g is None or b is None:
+        return False
+    if any(v > jetzt for v in b):                     # Codex R1 P2: jede Zukunftsbuchung sperrt
+        return False
+    return (sum(1 for v in b if jetzt - 3_600_000 < v <= jetzt) < g[0]
+            and sum(1 for v in b if jetzt - 86_400_000 < v <= jetzt) < g[1])
+
+
+def kontingent_buchen(p: Pfade, jetzt: int) -> bool:
+    """Genau True nur mit freiem Platz UND dauerhaft gebuchtem Versuch (atomar, lokaler Ordner)."""
+    if not kontingent_frei(p, jetzt):
+        return False
+    b = [v for v in _buch(p) if jetzt - v <= 86_400_000] + [jetzt]
+    tmp = p.kontingent_buch.with_name(f".{p.kontingent_buch.name}.{os.getpid()}.tmp")
+    try:
+        with open(tmp, "w", encoding="ascii") as fh:
+            fh.write(json.dumps(b))
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.replace(tmp, p.kontingent_buch)
+    except OSError:
+        try:
+            tmp.unlink()
+        except OSError:
+            pass
+        return False
+    return True
+
+
+def kontingent_uhr_fehler(p: Pfade, jetzt: int) -> bool:
+    b = _buch(p)
+    return bool(b) and any(v > jetzt for v in b)
+
+
+_SPERRE = []                                          # Handle der Dienstsperre bleibt bis Prozessende offen
+
+
+def dienst_sperre(p: Pfade) -> bool:
+    """Codex R1 P2: Betriebssystem-Sperre <kontroll>\\dienst.lock fuer die ganze Lebenszeit des Prozesses, damit
+    Vorpruefung (verbrauchte Zuteilung, Kontingent) und lauf() nie zwischen zwei Dienstprozessen verschraenkt laufen
+    (zusaetzlich zu IgnoreNew der Aufgabe und aufrufer.lock in lauf()). Frei wird sie beim Prozessende."""
+    try:
+        if not p.kontroll.is_dir():
+            return False
+        fh = open(p.kontroll / "dienst.lock", "a+b")
+        try:
+            import msvcrt
+            fh.seek(0)
+            msvcrt.locking(fh.fileno(), msvcrt.LK_NBLCK, 1)
+        except ImportError:                           # nicht Windows (nur Tests anderswo)
+            import fcntl
+            fcntl.flock(fh.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        _SPERRE.append(fh)
+        return True
+    except OSError:
+        try:
+            fh.close()
+        except Exception:                             # noqa: BLE001
+            pass
+        return False
+
+
+def raum_freigabe(p: Pfade):
+    return lambda base, handle: genau_an(p.freigabe_raum) is True
+
+
+def versand_freigabe(p: Pfade):
+    return lambda: genau_an(p.freigabe_versand) is True
+
+
+def _letzter_alarm(p: Pfade) -> str | None:
+    try:
+        with open(p.alarme, "rb") as fh:
+            fh.seek(0, os.SEEK_END)
+            fh.seek(max(0, fh.tell() - 400))
+            zeilen = fh.read().decode("ascii", "replace").strip().splitlines()
+        return json.loads(zeilen[-1]).get("grund") if zeilen else None
+    except (OSError, ValueError, IndexError, AttributeError):
+        return None
+
+
+def alarm_fn(p: Pfade, einmalig: bool = False):
+    """einmalig=True: derselbe Grund direkt hintereinander nur einmal (Pruefer-1 R2 P3-3, Wiederholung je Takt)."""
+    def alarm(grund):
+        g = "unbekannt"
+        if einmalig and isinstance(grund, str) and _letzter_alarm(p) == grund:
+            return
+        try:
+            g = grund if isinstance(grund, str) and grund.isascii() and len(grund) <= 80 else "unbekannt"
+            if p.kontroll.is_dir():                   # Pruefer R0 P3-8: zuerst die Datei, dann stderr
+                with open(p.alarme, "a", encoding="ascii") as fh:
+                    fh.write(json.dumps({"zeit": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+                                         "grund": g}) + "\n")
+        except Exception:                             # noqa: BLE001 - lauf() ruft alarm_fn ungeschuetzt auf
+            pass
+        try:
+            print(f"euler_dienst: ALARM {g}", file=sys.stderr)
+        except Exception:                             # noqa: BLE001
+            pass
+    return alarm
+
+
+def pause_fn(sched):
+    """Streng wie einladbar_pruefdienst.zeitfenster_ok: ausserhalb des Scout-Fensters (Pruefer R0 P3-7, wie der
+    Raster) -> Pause; fehlt PAUSE.txt -> keine Pause; leer, unlesbar, unparsbar, 'indefinite' oder aktiver Bereich ->
+    Pause; jeder Fehler und fehlendes Modul -> Pause."""
+    def pause() -> bool:
+        try:
+            if sched is None:
+                return True
+            if sched.is_in_scout_window(datetime.now(timezone.utc).astimezone(_berlin())) is not True:
+                return True
+            if not sched.PAUSE_FILE.exists():
+                return False
+            txt = sched.PAUSE_FILE.read_text(encoding="utf-8").strip()
+            if not txt or any(w in txt.lower() for w in ("indefinite", "unbegrenzt", "forever")):
+                return True
+            rng = sched._parse_pause_range(txt)
+            if rng is None:
+                return True
+            start, ende = rng
+            jetzt_t = datetime.now(timezone.utc).astimezone(_berlin()).time()
+            return (start <= jetzt_t < ende) if start <= ende else (jetzt_t >= start or jetzt_t < ende)
+        except Exception:                             # noqa: BLE001
+            return True
+    return pause
+
+
+def _berlin():
+    from zoneinfo import ZoneInfo
+    return ZoneInfo("Europe/Berlin")
+
+
+def module_laden(ordner: Path = HIER):
+    """zoe_euler, euler_spool, euler_aufrufer aus EINEM Ordner (unter -I fehlt er in sys.path)."""
+    if str(ordner) not in sys.path:
+        sys.path.insert(0, str(ordner))
+    import euler_spool as S
+    import zoe_euler as E
+    import euler_aufrufer as A
+    for m in (S, E, A):
+        if Path(m.__file__).resolve().parent != Path(ordner).resolve():
+            raise ImportError("modul_ort")
+    return E, A, S
+
+
+def sched_laden(pfad: Path = SCHEDULE_PFAD):
+    try:
+        spec = _ilu.spec_from_file_location("zoe_schedule_euler", pfad)
+        m = _ilu.module_from_spec(spec)
+        spec.loader.exec_module(m)
+        return m
+    except Exception:                                 # noqa: BLE001 - dann gilt Pause (fail-closed)
+        return None
+
+
+def zuteilung_verbraucht(p: Pfade, A, jetzt: int) -> bool:
+    """Pruefer R0 P2-2: steht ein Raum der aktuellen Zuteilung schon im Versuchsbuch (eine Zuteilung ein zweites Mal
+    gelesen, z. B. Raster-Takt ausgefallen), endet der Dienst VOR lauf() - ohne Kontingentbuchung, ohne Halt. Ist
+    Zuteilung oder Buch nicht lesbar, entscheidet lauf() selbst (dort mit Alarm/Halt)."""
+    try:
+        raeume = A.zuteilung_lesen(p.zuteilung, jetzt, max_raeume=None)
+        d = json.loads((p.kontroll / "versuche.json").read_text(encoding="utf-8"))
+        gebucht = set(d["rooms"]) if isinstance(d, dict) and isinstance(d.get("rooms"), list) else None
+    except Exception:                                 # noqa: BLE001
+        return False
+    # Pruefer-2 R2 P2: room_id ueber alle Maerkte (ein Raum unter anderem Markt ist derselbe Raum)
+    raum_ids = {x.split(":", 1)[1] for x in gebucht if isinstance(x, str) and ":" in x} if gebucht is not None else set()
+    return gebucht is not None and any(r["room_id"] in raum_ids for r in raeume)
+
+
+def zuteilung_alt(p: Pfade, jetzt: int) -> bool:
+    """Pruefer-2 R2 P3-1: eine Zuteilung aelter als ZUTEILUNG_MAX_ALTER_S wird nicht mehr gelesen (Raster-Takt
+    ausgefallen, Raum womoeglich zu Ende). Fehlt die Datei, entscheidet lauf() ('keine_zuteilung')."""
+    try:
+        d = json.loads(p.zuteilung.read_text(encoding="ascii"))
+        e = d.get("erzeugt_ms") if isinstance(d, dict) else None
+    except FileNotFoundError:
+        return False
+    except (OSError, ValueError, UnicodeError):
+        return False                                  # unlesbar: lauf() meldet zuteilung_unlesbar mit Alarm
+    return not (type(e) is int and jetzt - e <= ZUTEILUNG_MAX_ALTER_S * 1000)
+
+
+def risiko_festhalten(p: Pfade, A, sender) -> None:
+    """Codex R1 P3 / Pruefer R1 P3-4: hat der Sender ein 401/403/429 gesehen (z. B. Watchlist), aber lauf() danach
+    keinen Versand mehr versucht (etwa ohne Versandfreigabe), wird die Sendesperre trotzdem dauerhaft gelegt."""
+    try:
+        code = getattr(sender, "risiko", None)
+        if code is not None:
+            A._sendesperre_setzen(p.kontroll, f"http_{int(code)}")
+            alarm_fn(p)(f"risiko_http_{int(code)}")
+    except Exception:                                 # noqa: BLE001 - der Dauerhalt des Adapters sperrt ohnehin
+        pass
+
+
+def lauf_einmal(p: Pfade, *, ze, A, S, senden, health_senden, watchlist, api_key: str, sched,
+                jetzt_ms_fn=jetzt_ms, spool_min_frei=None, sender=None) -> dict:
+    """Ein Lauf von euler_aufrufer.lauf() mit der Verdrahtung oben. Ergebnis ohne Schluessel."""
+    spool = S.Spool(p.spool) if spool_min_frei is None else S.Spool(p.spool, min_frei=spool_min_frei)
+    try:
+        return _lauf(p, ze=ze, A=A, spool=spool, senden=senden, health_senden=health_senden, watchlist=watchlist,
+                     api_key=api_key, sched=sched, jetzt_ms_fn=jetzt_ms_fn)
+    finally:
+        risiko_festhalten(p, A, sender)
+
+
+def _lauf(p, *, ze, A, spool, senden, health_senden, watchlist, api_key, sched, jetzt_ms_fn):
+    return A.lauf(aktiv=True, ze=ze, spool=spool, kontroll_ordner=p.kontroll, halt_ordner=p.halt,
+                  zuteilung_pfad=p.zuteilung, senden=senden, health_senden=health_senden,
+                  api_key_fn=lambda: api_key, approved=raum_freigabe(p), watchlist=watchlist,
+                  kontingent=lambda *_: kontingent_buchen(p, jetzt_ms_fn()), pause_fn=pause_fn(sched),
+                  alarm_fn=alarm_fn(p), versand_freigabe=versand_freigabe(p), jetzt_ms_fn=jetzt_ms_fn,
+                  max_raeume=MAX_RAEUME, frist_s=FRIST_S)
+
+
+def erfolg(erg) -> bool:
+    """Erfolg eines Laufs: lauf() meldet 'gelaufen' ohne Halt und ohne Risiko (Health kann trotzdem degraded sein)."""
+    return (isinstance(erg, dict) and erg.get("zustand") == "gelaufen" and erg.get("halt") is False
+            and erg.get("risiko") is False)
+
+
+def main(argv=None) -> int:
+    ap = argparse.ArgumentParser(description="ENTWURF Euler-Dienst (Standard AUS)")
+    ap.add_argument("--aktiv", action="store_true", help="nur nach Freigabe durch Nesip")
+    a = ap.parse_args(argv)
+    if not a.aktiv:
+        print("euler_dienst: aus (Standard)")
+        return 0
+    basis = os.environ.get("LOCALAPPDATA")
+    if not basis:
+        print("euler_dienst: konfig_fehler (LOCALAPPDATA)")
+        return 2
+    p = Pfade(basis)
+    if not genau_an(p.schalter):
+        print("euler_dienst: aus (Schalterdatei)")
+        return 0
+    url = os.environ.get("LIVE_SYNC_URL", "")
+    bearer = os.environ.get("LIVE_SYNC_BEARER") or os.environ.get("BACKSTAGE_SYNC_BEARER") or ""
+    schluessel = os.environ.get("EULERSTREAM_API_KEY") or ""
+    if pruefe_url(url) or not bearer or not schluessel:
+        alarm_fn(p, einmalig=True)("konfig_fehler")   # Pruefer-2 R2 P3-2: nicht still
+        print("euler_dienst: konfig_fehler (Ziel, Bearer oder Schluessel)")
+        return 2
+    if not p.kontroll.is_dir():
+        print("euler_dienst: nicht_eingerichtet (Kontrollordner fehlt)")
+        return 0
+    if not dienst_sperre(p):
+        print("euler_dienst: doppelstart (Dienstsperre belegt)")
+        return 0
+    jetzt = jetzt_ms()                                # Codex R2 P3: ein Zeitwert fuer beide Pruefungen
+    if not kontingent_frei(p, jetzt):
+        if kontingent_uhr_fehler(p, jetzt):
+            alarm_fn(p, einmalig=True)("kontingent_uhr")
+            print("euler_dienst: kein_kontingent (Uhr zurueckgestellt)")
+        elif _kontingent_grenzen(p) is None or _buch(p) is None:
+            alarm_fn(p, einmalig=True)("kontingent_ungueltig")
+            print("euler_dienst: kein_kontingent (KONTINGENT.json fehlt/ungueltig oder Buch unlesbar)")
+        else:
+            print("euler_dienst: kein_kontingent (voll)")
+        return 0
+    E, A, S = module_laden()
+    sched = sched_laden()
+    if sched is None:
+        alarm_fn(p)("zeitplan_unlesbar")              # Pruefer R0 P3-10: keine stille Dauerpause
+        print("euler_dienst: pause (Zeitplan nicht lesbar)")
+        return 0
+    if zuteilung_alt(p, jetzt_ms()):
+        print("euler_dienst: zuteilung_alt (aelter als 3 Min., kein Lauf)")
+        return 0
+    if zuteilung_verbraucht(p, A, jetzt_ms()):
+        print("euler_dienst: zuteilung_verbraucht (Raum schon versucht, kein Lauf)")
+        return 0
+    sender = Sender(url, bearer)
+    erg = lauf_einmal(p, ze=E, A=A, S=S, senden=sender.senden, health_senden=sender.health_senden,
+                      watchlist=sender.watchlist, api_key=schluessel, sched=sched, sender=sender)
+    zustand = erg.get("zustand") if isinstance(erg, dict) else None
+    print(json.dumps({"euler_dienst": zustand, "halt": bool(erg.get("halt")) if isinstance(erg, dict) else None}))
+    return 0 if erfolg(erg) or zustand in ("pause", "keine_zuteilung") else 3
+
+
+if __name__ == "__main__":
+    sys.exit(main())
