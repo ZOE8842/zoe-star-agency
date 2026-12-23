@@ -1,4 +1,14 @@
-# 0088 ENTWURF v6.2 · „Bestätigen“ als gebundener Klick-Auftrag (einheitlicher Weg)
+# 0088 ENTWURF v6.3 · „Bestätigen“ als gebundener Klick-Auftrag (einheitlicher Weg)
+
+**v6.3 (Prüfer B P1/P2/P3, Prüfer A P3, Codex P2/P3 zu 78d26f9):**
+- **Gültige Belege bleiben:** Ist eine Anforderung beantwortet und reichen die Belege nach `live_decide`, hängt sich der Klick immer an. finish reserviert dann damit. Ein gültiger Beleg wird nie mehr durch eine Erneuerung zerstört.
+- **Beantwortet, Belege reichen nicht:** Erneuert wird erst, wenn die Antwort älter als 10 Minuten ist (`ERNEUERN_AB_MS`) und danach eine neue Sichtung kam, so wie beim Raster-`zyklus`. Sonst kommt `gerade_geprueft` mit der Wartezeit.
+- **Tote fremde Anforderung:** Eine fremde, unbeantwortete Anforderung über 15 Minuten holt der Prüfdienst nicht mehr (`PENDING_WINDOW_MS`). Der Klick hängt sich dann nicht an, sondern lehnt mit `pruefung_nicht_moeglich` und der Wartezeit bis 60 Minuten ab.
+- **Befund in der Zukunft:** Der Klick lehnt mit `befund_zukunft` ab und fordert nichts an.
+- **Blockfenster:** Die Grenze zählt mit `>=`, wie im Raster.
+- **Zeitpunkt:** Die Zeit wird erst nach dem Lesen unter der Sperre genommen.
+- **Weitere Budgetlücke, benannt:** `live_request_check` erneuert eine fremde Anforderung nach 5 Minuten. Die ältere fällt dann aus der Raumzählung. Das ist im Raster genauso und wird durch 0088 nicht verschärft.
+- **Zeitbasis-Tests:** Sichtung und Befund haben jetzt je einen eigenen Test, Mutationen werden erkannt. Die Obergrenze der Anforderung ist für sich allein nicht beobachtbar, ihre Mutation ist gleichwertig.
 
 **v6.2:** Codex und die Prüfer A und B haben 4bb6e13 jeweils mit FAIL bewertet. Die Befunde sind behoben:
 - **Zeitbasis:** Obergrenzen werden wie in `live_decide` gegen `now()` geprüft, Frische gegen `clock_timestamp()`. finish ist damit in beide Richtungen mindestens so streng.
@@ -113,7 +123,7 @@ Eine Gegenreihenfolge kommt nicht vor. Jeder RPC-Aufruf ist eine eigene Transakt
 
 ## Tests
 
-**DB-Test** `tests/b1-klick-0088-db.test.mjs` (PGlite): 33 von 33 bestanden (Stand v6.2, darunter 11 neue Fälle zu den v6.2-Befunden, 8 davon zuerst rot). Mutationsproben v6.2: Befund vor der Anforderung, nur Zielraum, Widerspruch, Zeitbasis, fremde Anforderung überschreiben und Block ohne fremde fallen alle auf. „Anhängen nach clicked_at“ fängt zusätzlich die Schutzregel ab (doppelte Absicherung, Verhalten bleibt richtig). Stand v6.1: 22 von 22. Dazu gehören fünf Fälle zu B1-RASTER-1301: Raster beantwortet positiv (Codex-Test), Raster unbeantwortet, Raster negativ/unknown/error, Anforderung über `live_request_check`, Zukunftszeit. Vier davon liefen vor dem Fix rot.
+**DB-Test** `tests/b1-klick-0088-db.test.mjs` (PGlite): 39 von 39 bestanden (Stand v6.3. Mutationen v6.3 bei Zeitbasis Sichtung und Befund, P1 beide Teile, P2 und P3 Zukunftsbefund fallen alle auf. Davor v6.2: 33 von 33, darunter 11 neue Fälle zu den v6.2-Befunden, 8 davon zuerst rot). Mutationsproben v6.2: Befund vor der Anforderung, nur Zielraum, Widerspruch, Zeitbasis, fremde Anforderung überschreiben und Block ohne fremde fallen alle auf. „Anhängen nach clicked_at“ fängt zusätzlich die Schutzregel ab (doppelte Absicherung, Verhalten bleibt richtig). Stand v6.1: 22 von 22. Dazu gehören fünf Fälle zu B1-RASTER-1301: Raster beantwortet positiv (Codex-Test), Raster unbeantwortet, Raster negativ/unknown/error, Anforderung über `live_request_check`, Zukunftszeit. Vier davon liefen vor dem Fix rot.
 - Grundlage sind die Originalfunktionen aus Produktion, die Tabellen mit den Constraints aus Produktion und die Rechte wie in Produktion.
 - Gegen v5 (cd94d66) laufen 15 von 17 rot.
 - Abgedeckt sind:

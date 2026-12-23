@@ -1,4 +1,11 @@
--- 0088 ENTWURF v6.2 · B1 „Bestätigen“: manueller Klick als eigener, gebundener Auftrag (einheitlicher Weg)
+-- 0088 ENTWURF v6.3 · B1 „Bestätigen“: manueller Klick als eigener, gebundener Auftrag (einheitlicher Weg)
+-- v6.3 (Prüfer B P1/P2/P3, Prüfer A und Codex P3 zu 78d26f9): beantwortete Anforderung mit gültigen Belegen wird nie
+-- erneuert (anhängen, finish reserviert); beantwortet ohne ausreichende Belege erst nach 10 Min. (ERNEUERN_AB_MS) und
+-- neuer Sichtung erneuern (Raster 'zyklus'), sonst gerade_geprueft; fremde unbeantwortete Anforderung älter als 15 Min.
+-- (Prüfdienst holt sie nicht mehr) -> pruefung_nicht_moeglich statt sicher scheiterndem Anhängen; Befund in der Zukunft
+-- -> befund_zukunft; Blockfenster >= wie Raster; Zeit erst nach dem Lesen unter Sperre.
+-- Budget, zweite benannte Lücke (wie Raster, durch 0088 nicht verschärft): live_request_check erneuert eine eigene
+-- fremde Anforderung nach 5 Min.; die ältere fällt aus der Raumzählung (gezählt werden Räume, nicht Anforderungen).
 -- v6.2 (Codex + Prüfer A/B zu 4bb6e13): Zeitbasis wie live_decide (Obergrenzen gegen now()); eine nach Raster-Regeln
 -- geschützte Anforderung (frisch <= 5 Min., eigene unbeantwortet <= 15 Min., fremd <= 60 Min.) wird nie erneuert,
 -- sondern angehängt bzw. „gerade_geprueft“ bis zum Ende der Sperre; wartender Auftrag hängt sich an JEDE seit dem Klick
@@ -179,19 +186,48 @@ $$;
 --                   (UNBEANTWORTET_MIT_PROTOKOLL_MS in lib/live/selection.ts)
 --   'fremd'         nicht im Versuchsprotokoll und höchstens 60 Min. alt (lib/sync/live-rooms.ts: fremden Auftrag der
 --                   letzten Stunde nie überschreiben, sonst fiele er aus dem Zähler)
+create or replace function public.live_take_erneuern_ab() returns interval
+  language sql immutable set search_path to 'pg_catalog' as $$ select interval '10 minutes' $$;   -- ERNEUERN_AB_MS
+
 create or replace function public.live_take_halten(p_market text, p_room text, p_creator text, p_req timestamptz, p_now timestamptz,
   out p_grund text, out p_bis timestamptz)
   language plpgsql stable security definer set search_path to 'pg_catalog', 'public' as $$
 declare
   v_prot boolean;
+  v_ans timestamptz;
+  v_seen timestamptz;
 begin
   if p_req is null then return; end if;
+  -- v6.3 (Pruefer B P3): Befund mit Zeit in der Zukunft -> unklar, nichts anfordern (Raster: checked > now -> null)
+  if exists (select 1 from public.live_eligibility_checks x where x.market = p_market and x.creator_id = p_creator
+               and (x.room_id = p_room or x.room_id is null) and x.checked_at > p_now) then
+    p_grund := 'befund_zukunft'; return;
+  end if;
   v_prot := exists (select 1 from public.live_check_attempts a where a.market = p_market and a.room_id = p_room
                       and a.creator_id = p_creator and a.attempted_at = p_req);
-  if not v_prot and p_req >= p_now - interval '1 hour' then p_grund := 'fremd'; p_bis := p_req + interval '1 hour'; end if;
-  if v_prot and p_req >= p_now - interval '15 minutes'
-     and not public.live_take_beantwortet(p_market, p_creator, p_room, p_req, p_now) then
-    p_grund := coalesce(p_grund, 'unbeantwortet'); p_bis := greatest(p_bis, p_req + interval '15 minutes');
+  select max(x.checked_at) into v_ans from public.live_eligibility_checks x
+   where x.market = p_market and x.creator_id = p_creator and (x.room_id = p_room or x.room_id is null)
+     and x.checked_at >= p_req and x.checked_at <= p_now;
+  select r.status_at into v_seen from public.live_rooms r where r.market = p_market and r.room_id = p_room and r.creator_id = p_creator;
+  if v_ans is null then
+    if not v_prot and p_req >= p_now - interval '1 hour' then
+      -- v6.3 (Pruefer B P2): fremd, unbeantwortet und aelter als 15 Min. -> der Pruefdienst holt sie nicht mehr
+      -- (PENDING_WINDOW_MS); nicht anhaengen und nicht ueberschreiben
+      if p_req < p_now - interval '15 minutes' then p_grund := 'fremd_ohne_antwort'; p_bis := p_req + interval '1 hour'; return; end if;
+      p_grund := 'fremd'; p_bis := p_req + interval '1 hour';
+    end if;
+    if v_prot and p_req >= p_now - interval '15 minutes' then
+      p_grund := coalesce(p_grund, 'unbeantwortet'); p_bis := greatest(p_bis, p_req + interval '15 minutes');
+    end if;
+  else
+    -- v6.3 (Pruefer B P1): beantwortet -> wie Raster 'zyklus' erst, wenn die Antwort aelter als ERNEUERN_AB_MS ist und
+    -- danach erneut gesichtet wurde
+    if v_ans >= p_now - public.live_take_erneuern_ab() or v_seen is null or v_seen <= v_ans then
+      p_grund := coalesce(p_grund, 'beantwortet'); p_bis := greatest(p_bis, v_ans + public.live_take_erneuern_ab());
+    end if;
+    if not v_prot and p_req >= p_now - interval '1 hour' then
+      p_grund := coalesce(p_grund, 'fremd'); p_bis := greatest(p_bis, p_req + interval '1 hour');
+    end if;
   end if;
   if p_req >= p_now - public.live_take_anforder_abstand() then
     p_grund := coalesce(p_grund, 'frisch'); p_bis := greatest(p_bis, p_req + public.live_take_anforder_abstand());
@@ -200,7 +236,7 @@ end;
 $$;
 
 -- Anforderung über live_check_attempt. Aufruf nur unter der Creator-Sperre; nimmt die Marktsperre VOR dem Zählen.
--- p_res: 'ok' | 'budget' | 'block' | 'retry_used' | 'stale' | 'bad_request' | 'uebergang'
+-- p_res: 'ok' | 'budget' | 'block' | 'retry_used' | 'stale' | 'bad_request' | 'uebergang' | 'gehalten' (p_kind = Grund)
 create or replace function public.live_take_anfordern(p_market text, p_room text, p_creator text, out p_res text, out p_kind text)
   language plpgsql security definer set search_path to 'pg_catalog', 'public' as $$
 declare
@@ -220,8 +256,9 @@ begin
     p_res := 'uebergang'; return;
   end if;
   -- v6.2: eine nach Raster-Regeln geschützte Anforderung wird nie erneuert
-  if (select x.p_grund from public.live_take_halten(p_market, p_room, p_creator, v_req, v_now) x) is not null then
-    p_res := 'gehalten'; return;
+  select x.p_grund into p_kind from public.live_take_halten(p_market, p_room, p_creator, v_req, v_now) x;
+  if p_kind is not null then
+    p_res := 'gehalten'; return;   -- p_kind = Grund (befund_zukunft, fremd_ohne_antwort, fremd, unbeantwortet, beantwortet, frisch)
   end if;
   -- fremde Anforderungen der letzten Stunde (nicht im Protokoll), wie lib/sync/live-rooms.ts
   select count(*) into v_fremd from public.live_rooms lr
@@ -232,7 +269,7 @@ begin
   -- v6.2 (Pruefer P3): fremde Anforderungen des Blockfensters (9 Min.) ziehen auch vom Blockbudget ab (Raster: blockLeft)
   select count(*) into v_fremd_block from public.live_rooms lr
    where lr.market = p_market and lr.creator_id is not null
-     and lr.check_requested_at > v_now - interval '9 minutes' and lr.check_requested_at <= v_now
+     and lr.check_requested_at >= v_now - interval '9 minutes' and lr.check_requested_at <= v_now
      and not exists (select 1 from public.live_check_attempts a where a.market = lr.market and a.room_id = lr.room_id
                        and a.creator_id = lr.creator_id and a.attempted_at = lr.check_requested_at);
   if v_req is null then p_kind := 'neu';
@@ -262,6 +299,7 @@ declare
   v_grund text;
   v_bis timestamptz;
   v_seen timestamptz;
+  v_beant boolean;
 begin
   if not public.portal_is_allowed_admin() or v_uid is null then
     raise exception 'not_allowed' using errcode = '42501';
@@ -320,9 +358,9 @@ begin
 
   -- Anforderung unter der Marktsperre bestimmen (Creator -> Markt -> Raumzeile)
   perform pg_advisory_xact_lock(hashtext('live_check_attempt:' || p_market));
-  v_now := clock_timestamp();
   select check_requested_at into v_req from public.live_rooms
    where market = p_market and room_id = p_room_id and creator_id = p_creator_id for update;
+  v_now := clock_timestamp();   -- v6.3 (Pruefer A P3): Zeit erst nach dem Lesen unter Sperre
   v_seen := v_req;
   if v_req is not null and v_req > v_now then   -- Fall d: Anforderung in der Zukunft
     return jsonb_build_object('ok', false, 'reason', 'anforderung_zukunft');
@@ -330,16 +368,25 @@ begin
   -- v6.2: Anforderung, die nach Raster-Regeln nicht erneuert werden darf (frisch, eigene unbeantwortet < 15 Min.,
   -- fremd < 60 Min.): nie überschreiben, sondern wie Fall b anhängen bzw. wie Fall c prüfen
   select x.p_grund, x.p_bis into v_grund, v_bis from public.live_take_halten(p_market, p_room_id, p_creator_id, v_req, v_now) x;
-  if v_grund is not null then
-    if public.live_take_beantwortet(p_market, p_creator_id, p_room_id, v_req, v_now) then
-      -- Fall c: beantwortet. Nur mit ausreichenden Belegen ein Auftrag, sonst sofort ablehnen (Wartezeit bis Ende der Sperre).
-      select x.p_reason into v_b from public.live_take_belege(p_market, p_creator_id, p_room_id, v_now) x;
-      if v_b <> 'ok' then
-        return jsonb_build_object('ok', false, 'reason', 'gerade_geprueft', 'detail', v_b,
-          'retry_in_s', greatest(0, ceil(extract(epoch from (v_bis - v_now))))::integer);
-      end if;
+  v_beant := v_req is not null and public.live_take_beantwortet(p_market, p_creator_id, p_room_id, v_req, v_now);
+  if v_beant then
+    select x.p_reason into v_b from public.live_take_belege(p_market, p_creator_id, p_room_id, v_now) x;
+  end if;
+  if v_grund = 'befund_zukunft' then
+    return jsonb_build_object('ok', false, 'reason', 'befund_zukunft');
+  elsif v_beant and v_b = 'ok' then
+    -- v6.3 (Pruefer B P1): gueltige Belege nie durch Erneuerung zerstoeren -> anhaengen, finish reserviert damit
+    v_kind := 'angehaengt';
+  elsif v_grund = 'fremd_ohne_antwort' then
+    return jsonb_build_object('ok', false, 'reason', 'pruefung_nicht_moeglich',
+      'retry_in_s', greatest(0, ceil(extract(epoch from (v_bis - v_now))))::integer);
+  elsif v_grund is not null then
+    if v_beant then
+      -- Fall c: beantwortet, Belege reichen nicht: sofort ablehnen (Wartezeit bis Ende der Sperre)
+      return jsonb_build_object('ok', false, 'reason', 'gerade_geprueft', 'detail', v_b,
+        'retry_in_s', greatest(0, ceil(extract(epoch from (v_bis - v_now))))::integer);
     end if;
-    v_kind := 'angehaengt';   -- Fall b (unbeantwortet) bzw. c mit ausreichenden Belegen
+    v_kind := 'angehaengt';   -- Fall b (unbeantwortet, noch beim Pruefdienst)
   else
     -- Fall a: leer oder älter als 5 Min. -> budgetiert anfordern
     select x.p_res, x.p_kind into v_res, v_kind from public.live_take_anfordern(p_market, p_room_id, p_creator_id) x;
@@ -347,7 +394,11 @@ begin
       select check_requested_at into v_req from public.live_rooms
        where market = p_market and room_id = p_room_id and creator_id = p_creator_id;
     elsif v_res = 'gehalten' then
-      v_kind := 'angehaengt';          -- Schutzregel (nicht erreichbar, da oben geprüft): anhängen statt erneuern
+      -- Schutzregel (praktisch unerreichbar, da oben unter derselben Sperre geprueft): nie erneuern
+      if v_kind in ('befund_zukunft', 'fremd_ohne_antwort') then
+        return jsonb_build_object('ok', false, 'reason', case v_kind when 'befund_zukunft' then 'befund_zukunft' else 'pruefung_nicht_moeglich' end);
+      end if;
+      v_kind := 'angehaengt';
     elsif v_res in ('budget', 'block', 'uebergang') then
       v_req := null; v_kind := null;   -- Auftrag wartet auf Budget
     else
@@ -401,6 +452,7 @@ begin
   if o.state <> 'offen' then return jsonb_build_object('ok', false, 'state', o.state, 'reason', o.reason); end if;
   select * into r from public.live_rooms where market = o.market and room_id = o.room_id and creator_id = o.creator_id;
   v_found := found;
+  v_now := clock_timestamp();   -- v6.3 (Pruefer A P3): Zeit erst nach dem Lesen
   if v_now >= o.expires_at then
     v_why := case when o.request_at is null then 'kein_pruefbudget'
                   when v_found and r.check_requested_at > o.request_at then 'anforderung_erneuert'
@@ -460,7 +512,8 @@ begin
       return jsonb_build_object('ok', false, 'state', 'abgelehnt', 'reason', 'anforderung_zukunft');
     end if;
     -- v6.2 (Codex/Pruefer P2): jede seit dem Klick geänderte Anforderung zählt, auch mit Zeitstempel vor clicked_at
-    -- (fremder Aufruf begann vor dem Klick und wartete auf die Sperre)
+    -- (fremder Aufruf begann vor dem Klick und wartete auf die Sperre). Zweite Absicherung: live_take_halten in
+    -- live_take_anfordern liefert fuer jede geschuetzte Anforderung 'gehalten' (dann ebenfalls anhaengen, nie erneuern).
     if v_req is not null and v_req is distinct from o.click_req_at then
       update public.live_take_orders set request_at = v_req, request_kind = 'angehaengt' where id = o.id;
       o.request_at := v_req; o.request_kind := 'angehaengt';
@@ -478,7 +531,15 @@ begin
         update public.live_take_orders set request_at = v_req, request_kind = v_kind, attempt_at = v_now where id = o.id;
         return jsonb_build_object('ok', false, 'state', 'offen', 'reason', 'angefordert');
       elsif v_res = 'gehalten' then
-        -- Schutzregel: bestehende Anforderung nicht erneuern, sondern anhängen
+        -- Schutzregel: bestehende Anforderung nie erneuern. Tote fremde Anforderung oder Zukunftsbefund: Ende mit Grund,
+        -- sonst anhaengen (Fall b)
+        if v_kind in ('befund_zukunft', 'fremd_ohne_antwort') then
+          v_why := case v_kind when 'befund_zukunft' then 'befund_zukunft' else 'pruefung_nicht_moeglich' end;
+          perform public.live_take_close(o.id, 'abgelehnt', v_why);
+          return jsonb_build_object('ok', false, 'state', 'abgelehnt', 'reason', v_why);
+        end if;
+        select check_requested_at into v_req from public.live_rooms
+         where market = o.market and room_id = o.room_id and creator_id = o.creator_id;
         update public.live_take_orders set request_at = v_req, request_kind = 'angehaengt', attempt_at = v_now where id = o.id;
         return jsonb_build_object('ok', false, 'state', 'offen', 'reason', 'wartet');
       elsif v_res in ('budget', 'block', 'uebergang') then
@@ -572,6 +633,7 @@ revoke all on function public.live_take_beantwortet(text, text, text, timestampt
 revoke all on function public.live_take_belege(text, text, text, timestamptz) from public, anon, authenticated, service_role;
 revoke all on function public.live_take_anfordern(text, text, text) from public, anon, authenticated, service_role;
 revoke all on function public.live_take_halten(text, text, text, timestamptz, timestamptz) from public, anon, authenticated, service_role;
+revoke all on function public.live_take_erneuern_ab() from public, anon, authenticated;
 revoke all on function public.live_take_click(text, text, text, bigint, integer) from public, anon;
 revoke all on function public.live_take_finish(bigint) from public, anon;
 revoke all on function public.live_take_cancel(bigint) from public, anon;
