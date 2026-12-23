@@ -55,6 +55,8 @@ export interface ZoeProfile {
   videoKey?: string;
   takeRoom?: string; // B1 (Codex-P2 0731): Raum-ID als Bindung fuer "Bestaetigen", unabhaengig von der Videoanzeige
   takeUntil?: number; // Klickfenster: Sichtung des takeRoom + live_take_klick_frist (ms UTC, vom Server)
+  scoutReasons?: string[];
+  scoutHints?: string[];
   scoutUntil?: number; // excl. expiry of the current pair (room, positive check)
   backstageRoomId?: string; // Nur autorisierte eigene LIVE-Sitzung, nie als JS-Zahl.
   session?: number; // Start oder erste Sichtung als Vergleichswert im Profil. Keine Raum-ID.
@@ -653,12 +655,39 @@ export interface PageResult {
   offset: number;
 }
 
+// Only current room evidence supplied by scout_feed. Missing evidence is neutral.
+// A multilingual stream with DE/FR speech must not be flagged for Arabic speech.
+export function scoutReasons(labels?: readonly string[] | null): string[] {
+  const tags = new Set(Array.isArray(labels) ? labels : []);
+  const reasons = [];
+  if (tags.has("zoe_game_confirmed")) reasons.push("Gaming");
+  if (tags.has("zoe_static_confirmed")) reasons.push("Standbild");
+  if (tags.has("zoe_speech_ar_only") && !tags.has("zoe_speech_de") && !tags.has("zoe_speech_fr"))
+    reasons.push("Nur Arabisch");
+  return reasons;
+}
+
+// Sample hints are informational only, never used in ranking.
+export function scoutHints(labels: readonly string[]): string[] {
+  const hints = [];
+  if (labels.includes("zoe_still_review")) hints.push("15 s ohne Bildwechsel");
+  else if (labels.includes("zoe_black_review")) hints.push("Dunkles Bild");
+  else if (labels.includes("zoe_loop_review")) hints.push("Mögliche Schleife");
+  if (labels.includes("zoe_ar_sample")) hints.push("Arabisch in Tonprobe");
+  // 00 (Oberchat 07:01): Deutsch/Franzoesisch aus der Probe nur als Hinweis, nie als V1-Gegensignal
+  if (labels.includes("zoe_de_sample")) hints.push("Deutsch in Tonprobe");
+  if (labels.includes("zoe_fr_sample")) hints.push("Französisch in Tonprobe");
+  return hints;
+}
+
 export function queryProfiles(all: ZoeProfile[], req: ZoeRequest): PageResult {
   const q = normalizeSearch(req.search);
   const hits = all
     .filter((p) => p.market === req.market && inView(p, req.view))
     .filter((p) => supportMatches(p, req) && (!q || p.handle.toLowerCase().includes(q)))
     .sort(compareProfiles(req.order));
+  // Stable partition before pagination. Never change eligibility, totals or alerts.
+  if (req.view === "live") hits.sort((a, b) => Number(!!a.scoutReasons?.length) - Number(!!b.scoutReasons?.length));
   // Alle aktuell eigenen Lives aus einem Stand. Keine zweite Abfrage mit
   // wechselnder Reihenfolge. Masterliste und Scouting bleiben seitenweise.
   if (req.view === "today" || req.view === "push") return { total: hits.length, items: hits, offset: 0 };
@@ -683,6 +712,7 @@ export interface CandRoom {
   inMaster: boolean;
   neu?: boolean; // (b) neuer Feed-Kandidat ohne Masterliste
   backstage?: boolean; // (c) Backstage-Vorschlag (Label "backstage")
+  scoutLabels?: readonly string[] | null;
   frSuche?: boolean; // FR-Suche (Label "fr_suche"), Sichtung bis 15 min frisch
   isTeam: boolean;
   diamonds: number | null;
@@ -985,6 +1015,7 @@ export function buildCandidates(input: CandInput): ZoeProfile[] {
       out.push({
         id,
         ...media,
+        ...(media.videoKey && r.scoutLabels?.length ? { scoutReasons: scoutReasons(r.scoutLabels), scoutHints: scoutHints(r.scoutLabels) } : {}),
         ...(media.videoKey && proof?.invitation ? { invitation: proof.invitation } : {}),
         version: decision?.version ?? 0,
         handle: r.handle,
