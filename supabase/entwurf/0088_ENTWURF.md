@@ -1,4 +1,18 @@
-# 0088 ENTWURF v6 · „Bestätigen“ als gebundener Klick-Auftrag (einheitlicher Weg)
+# 0088 ENTWURF v6.2 · „Bestätigen“ als gebundener Klick-Auftrag (einheitlicher Weg)
+
+**v6.2:** Codex und die Prüfer A und B haben 4bb6e13 jeweils mit FAIL bewertet. Die Befunde sind behoben:
+- **Zeitbasis:** Obergrenzen werden wie in `live_decide` gegen `now()` geprüft, Frische gegen `clock_timestamp()`. finish ist damit in beide Richtungen mindestens so streng.
+- **Schutzregel wie im Raster** (`live_take_halten`): Eine Anforderung wird nie erneuert, wenn sie frisch ist (höchstens 5 Minuten), eine eigene unbeantwortete höchstens 15 Minuten alt ist oder eine fremde, nicht protokollierte höchstens 60 Minuten alt ist. Stattdessen hängt sich der Auftrag an. Ist sie schon beantwortet und reichen die Belege nicht, kommt `gerade_geprueft` mit der Wartezeit bis zum Ende des Schutzes.
+- **Anhängen:** Ein wartender Auftrag hängt sich an jede Anforderung, die von der beim Klick gesehenen (`click_req_at`) abweicht, auch wenn ihr Zeitstempel vor clicked_at liegt.
+- **Blockbudget:** Fremde Anforderungen aus dem 9-Minuten-Fenster werden abgezogen.
+- **Frist:** Sie wird nach der Sperrwartezeit und unmittelbar vor der Reservierung erneut geprüft.
+- **Kleinere Punkte:**
+  - Eine Anforderungszeit in der Zukunft wird einheitlich abgelehnt.
+  - Ein Befund ohne Raum ergibt `beleg_ungueltig` statt `anderer_raum`.
+  - Ein wiederverwendeter Klick nennt den Budget-Wartezustand.
+- **Bekannt und benannt:**
+  - Je Auftrag gibt es höchstens eine Anforderung. Ein Admin kann nach einem Abbruch erneut klicken, begrenzt durch das Budget und die Schutzregeln.
+  - Nach mehr als 2 Tagen ohne Versuch sperrt die Übergangsstunde Klicks (fail-closed).
 
 Stand 23.12.2026, 00 (Aura). Nur ein Entwurf. Nichts wird eingespielt ohne Codex-PASS und Nesips direktes „Ja“.
 
@@ -99,7 +113,7 @@ Eine Gegenreihenfolge kommt nicht vor. Jeder RPC-Aufruf ist eine eigene Transakt
 
 ## Tests
 
-**DB-Test** `tests/b1-klick-0088-db.test.mjs` (PGlite): 22 von 22 bestanden. Dazu gehören fünf Fälle zu B1-RASTER-1301: Raster beantwortet positiv (Codex-Test), Raster unbeantwortet, Raster negativ/unknown/error, Anforderung über `live_request_check`, Zukunftszeit. Vier davon liefen vor dem Fix rot.
+**DB-Test** `tests/b1-klick-0088-db.test.mjs` (PGlite): 33 von 33 bestanden (Stand v6.2, darunter 11 neue Fälle zu den v6.2-Befunden, 8 davon zuerst rot). Mutationsproben v6.2: Befund vor der Anforderung, nur Zielraum, Widerspruch, Zeitbasis, fremde Anforderung überschreiben und Block ohne fremde fallen alle auf. „Anhängen nach clicked_at“ fängt zusätzlich die Schutzregel ab (doppelte Absicherung, Verhalten bleibt richtig). Stand v6.1: 22 von 22. Dazu gehören fünf Fälle zu B1-RASTER-1301: Raster beantwortet positiv (Codex-Test), Raster unbeantwortet, Raster negativ/unknown/error, Anforderung über `live_request_check`, Zukunftszeit. Vier davon liefen vor dem Fix rot.
 - Grundlage sind die Originalfunktionen aus Produktion, die Tabellen mit den Constraints aus Produktion und die Rechte wie in Produktion.
 - Gegen v5 (cd94d66) laufen 15 von 17 rot.
 - Abgedeckt sind:
@@ -117,7 +131,7 @@ Eine Gegenreihenfolge kommt nicht vor. Jeder RPC-Aufruf ist eine eigene Transakt
   - Rückweg: Originalfunktionen bytegleich, idempotent
 - Mutationsproben, nur lokal: Werden die Sitzungsprüfung, die Sichtung nach der Anforderung oder die Budgetsperre im Klick entfernt, schlagen Tests fehl.
 
-**Paralleltest** `0088_paralleltest.mjs`: 14 von 14 bestanden.
+**Paralleltest** `0088_paralleltest.mjs`: 15 von 15 bestanden (v6.2, Fall 11: Frist läuft während der Sperrwartezeit ab, kein Reservieren).
 - Echte Sitzungen gegen eine lokale Wegwerf-Postgres (embedded-postgres 17.12.0-beta.19, nur 127.0.0.1:55432, Ordner `C:\Projects\_pgtest`).
 - Codex hat das Skript vor dem Einsatz freigegeben. Es löscht nichts. Der Datenordner wurde nach dem Lauf von Hand gelöscht, nachdem `tasklist` keinen Postgres-Prozess mehr zeigte.
 - Geprüft sind:
