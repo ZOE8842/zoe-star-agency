@@ -272,6 +272,40 @@ class PrueferB(Basis):
         self.assertFalse((self.ordner / E.KONTINGENT_DATEI).exists())
 
 
+class Katalog1718(Basis):
+    """Nachgestellte Fehler aus KATALOG-1718 (Codex Buero)."""
+
+    def test_halt_vor_dem_lesen(self):
+        for status in (401, 403, 429):
+            with self.subTest(status=status):
+                (self.ordner / E.HALT_DATEI).unlink(missing_ok=True)
+                E._HALT_IM_PROZESS = None
+                c, st = self.client(status=status)
+                with mock.patch.object(Antwort, "read", side_effect=TimeoutError) as lesen:
+                    erg = E.suche_agenturen(c, "Test")
+                    E.suche_agenturen(c, "Other")
+                self.assertEqual(st["anfragen"], 1)  # vorher 2
+                lesen.assert_not_called()  # Body wird gar nicht gelesen
+                self.assertEqual(erg[0], "limited" if status == 429 else "denied")
+                self.assertTrue((self.ordner / E.HALT_DATEI).exists())
+                self.assertIsNotNone(E._HALT_IM_PROZESS)
+
+    def test_beschaedigter_tageswert_sperrt(self):
+        for kaputt in ([], "x", 5, None):
+            with self.subTest(kaputt=kaputt):
+                (self.ordner / E.KONTINGENT_DATEI).write_text(json.dumps({"2026-12-23": kaputt}), encoding="utf-8")
+                c, st = self.client()
+                self.assertEqual(E.suche_agenturen(c, "Test"), ("gesperrt_kontingent_unlesbar", None))
+                self.assertEqual(st["anfragen"], 0)
+
+    def test_neuer_tag_beginnt_leer(self):
+        # alter Tag in der Datei, heute fehlt -> erlaubt (kein Rueckfall auf beschaedigte Werte)
+        (self.ordner / E.KONTINGENT_DATEI).write_text(json.dumps({"2026-12-22": {"agencies": 50}}), encoding="utf-8")
+        c, st = self.client()
+        self.assertEqual(E.suche_agenturen(c, "Test")[0], "empty")
+        self.assertEqual(st["anfragen"], 1)
+
+
 class DedupKontingent(Basis):
     def test_dedup_im_lauf(self):
         c, st = self.client(body={"code": 200, "agencies": [], "has_more": False})

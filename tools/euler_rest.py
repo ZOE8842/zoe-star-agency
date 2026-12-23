@@ -128,7 +128,10 @@ class EulerRest:
                 raise ValueError
         except (OSError, ValueError):
             raise KatalogGesperrt("kontingent_unlesbar") from None  # fail-closed
-        heute = d.get(tag) if type(d.get(tag)) is dict else {}
+        # KATALOG-1718: ein beschaedigter Tageswert (z. B. Liste) darf das Budget nicht zuruecksetzen
+        heute = d.get(tag, {})
+        if type(heute) is not dict:
+            raise KatalogGesperrt("kontingent_unlesbar")
         n = heute.get(route, 0)
         if type(n) is not int or n < 0:
             raise KatalogGesperrt("kontingent_unlesbar")
@@ -192,6 +195,13 @@ class EulerRest:
             conn.request("GET", ziel, headers=kopf)
             r = conn.getresponse()
             status = r.status
+            if status in (401, 403, 429):
+                # KATALOG-1718: Halt direkt nach der Statuszeile, Body gar nicht lesen
+                # (vorher: Timeout beim Lesen -> netzfehler ohne Halt -> naechste Suche fragte erneut an)
+                self._halt_schreiben(route, status)
+                self._gemerkt[schluessel] = (status, None)
+                self._log(route, "abgerufen", status, verbrauch)
+                return status, None
             ende = time.monotonic() + GESAMT_FRIST_S
             teile, groesse = [], 0
             while True:
@@ -211,8 +221,6 @@ class EulerRest:
         finally:
             conn.close()
             del kopf  # Schluessel nicht laenger als noetig im Frame halten
-        if status in (401, 403, 429):
-            self._halt_schreiben(route, status)
         try:
             doc = json.loads(b"".join(teile))
         except (ValueError, RecursionError):
