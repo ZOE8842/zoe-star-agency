@@ -449,8 +449,11 @@ export function funnelFor(input: CandInput, list: ZoeProfile[], market: ZoeMarke
   const rest = ids.filter((id) => !teamIds.has(id));
   // je Creator-ID und Markt: Master, wenn heute ein Raum des Creators im Markt selbst als Master belegt ist
   const masterIds = masterIdsToday(input, market);
-  const master = rest.filter((id) => masterIds.has(id));
-  const masterSet = new Set(master);
+  // Codex P2-2 (35f5156): wie coverageFor - ist der juengste Raum zukuenftig, zaehlt der Creator nicht als Master
+  const master = rest.filter((id) => masterIds.has(id) && latest.get(id)!.at <= input.now);
+  // Codex P2-1 (35f5156): die Aufteilung nach Quelle folgt der Karte (Kennung des juengsten Raums wie bis 0453cda),
+  // nicht der Creator-Abdeckung - eine Karte "neu" zaehlt als neu, auch wenn der Creator heute einen Masterraum hat
+  const masterSet = new Set(rest.filter((id) => latest.get(id)!.inMaster));
   const byId = new Map(list.filter((p) => p.market === market && !p.own).map((p) => [p.id, p]));
   // Gleiches Sichtbarkeitskriterium wie countsFor. Die bisherigen Vorstufen
   // zählen nur die Masterliste. byId enthält den ganzen Markt vor Seitenteilung.

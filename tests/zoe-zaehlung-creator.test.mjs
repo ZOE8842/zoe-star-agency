@@ -82,3 +82,31 @@ test('Masterbeleg nur vom Vortag zaehlt heute nicht (Tagesgrenze Berlin)', () =>
   assert.equal(M.coverageFor(inp, 'DE', master).seenToday, 0)
   assert.equal(M.funnelFor(inp, M.buildCandidates(inp), 'DE').master, 0)
 })
+
+// ---- Nachtrag (Codex P2-1/P2-2, Pruefer A P3-2/P3-3 zu 35f5156) ----
+test('visibleBySource folgt der Kartenquelle: freie Karte "neu" eines Master-Creators zaehlt als neu, nicht Masterliste', () => {
+  const inp = input(wechsel(), {
+    checks: [{id: 'secA', market: 'DE', room: '2001', at: NOW - 30_000, eligible: true}],
+    freeIds: {DE: new Set(['secA']), FR: new Set()},
+  })
+  const all = M.buildCandidates(inp)
+  const karte = all.find((p) => p.id === 'secA' && p.market === 'DE')
+  assert.equal(karte.quelle, 'neu')
+  const f = M.funnelFor(inp, all, 'DE')
+  assert.equal(f.visible, 1, JSON.stringify(f.visibleBySource))
+  assert.deepEqual([f.visibleBySource.master, f.visibleBySource.neu], [0, 1])
+  assert.equal(f.master, 1)                                // Abdeckung zaehlt den Creator weiter als Master
+})
+
+test('juengster Raum mit Zukunftszeit: coverageFor und funnelFor zaehlen den Creator beide nicht als Master', () => {
+  const inp = input([room('secG', 1010, {at: NOW - 3_000_000}), room('secG', 2010, {inMaster: false, neu: true, at: NOW + 60_000})])
+  assert.equal(M.coverageFor(inp, 'DE', master).seenToday, 0)
+  const f = M.funnelFor(inp, M.buildCandidates(inp), 'DE')
+  assert.equal(f.master, 0)
+})
+
+test('Masterraum nur mit Zukunftszeit ist kein Beleg (masterIdsToday)', () => {
+  const inp = input([room('secH', 1011, {at: NOW + 60_000}), room('secH', 2011, {inMaster: false, neu: true, at: NOW - 60_000})])
+  assert.equal(M.coverageFor(inp, 'DE', master).seenToday, 0)
+  assert.equal(M.funnelFor(inp, M.buildCandidates(inp), 'DE').master, 0)
+})
