@@ -512,8 +512,13 @@ export function funnelFor(input: CandInput, list: ZoeProfile[], market: ZoeMarke
     hiddenMine: of((id) => freshFree(id) && hidden.has(id) && dec.get(id)?.state !== "green" && dec.get(id)?.state !== "red"),
     visible: visibleBySource.master + visibleBySource.neu + visibleBySource.backstage + visibleBySource.unknown,
     visibleBySource,
-    masterAlsNeu: master.filter((id) => !latest.get(id)!.inMaster && freshFree(id) && dec.get(id)?.state !== "green" &&
-      dec.get(id)?.state !== "red" && !hidden.has(id)).length,
+    // Codex P2 (d9617f5): nur tatsaechlich sichtbare Karten (gleiches Kriterium wie visibleBySource), sonst zaehlte
+    // z. B. eine Karte mit ungueltigem Handle mit, die nie angezeigt wird
+    masterAlsNeu: master.filter((id) => {
+      const p = byId.get(id);
+      return !latest.get(id)!.inMaster && !!p && istFreiLive(p) && freshFree(id) && dec.get(id)?.state !== "green" &&
+        dec.get(id)?.state !== "red" && !hidden.has(id);
+    }).length,
   };
 }
 
