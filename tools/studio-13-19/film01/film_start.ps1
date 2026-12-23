@@ -14,8 +14,27 @@ $ErrorActionPreference = 'Stop'
 $ordner = 'C:\ZOE_RENDER\film01'
 $venvFilm = 'C:\ZOE_RENDER\venv_film\Scripts\python.exe'
 New-Item -ItemType Directory -Path "$Arbeit\logo" -Force | Out-Null
-# Update 7.2 (Codex-P2): nur .webp/.png, alte Kopie der anderen Endung vorher entfernen (kein veraltetes Logo)
-if ($Logo) { if (-not (Test-Path $Logo)) { throw 'Logo-Datei nicht gefunden' }; $endung = [IO.Path]::GetExtension($Logo).ToLower(); if ($endung -notin @('.webp', '.png')) { throw 'Logo nur als .webp oder .png' }; Remove-Item "$Arbeit\logo\zoe-$($Sprache.ToLower()).webp", "$Arbeit\logo\zoe-$($Sprache.ToLower()).png" -ErrorAction SilentlyContinue; Copy-Item $Logo "$Arbeit\logo\zoe-$($Sprache.ToLower())$([IO.Path]::GetExtension($Logo))" -Force }
+# Update 7.2 (Codex-P2): nur .webp/.png. Erst in eine Zwischendatei kopieren (die Quelle darf die
+# bisherige Kopie selbst sein), dann alte Kopien beider Endungen ersetzen. Mit neuem Logo werden der
+# Logo-Zwischenschnitt verworfen und fertige Videos dieser Sprache nach out\alt_<Zeit> verschoben
+# (nicht geloescht), damit kein Video mit altem Logo als "schon vorhanden" stehen bleibt.
+if ($Logo) {
+  if (-not (Test-Path $Logo)) { throw 'Logo-Datei nicht gefunden' }
+  $endung = [IO.Path]::GetExtension($Logo).ToLower()
+  if ($endung -notin @('.webp', '.png')) { throw 'Logo nur als .webp oder .png' }
+  $basis = "$Arbeit\logo\zoe-$($Sprache.ToLower())"
+  $zwischen = "$Arbeit\logo\_neu$endung"
+  Copy-Item -LiteralPath $Logo -Destination $zwischen -Force
+  Remove-Item -LiteralPath "$basis.webp", "$basis.png" -ErrorAction SilentlyContinue
+  Move-Item -LiteralPath $zwischen -Destination "$basis$endung" -Force
+  Remove-Item -LiteralPath "$Arbeit\zwischen\logo_$Sprache.mp4" -ErrorAction SilentlyContinue
+  $fertig = @(Get-ChildItem -LiteralPath "$Arbeit\out" -Filter "ZOE_VorDemErstenTon_*_$Sprache.mp4" -ErrorAction SilentlyContinue)
+  if ($fertig.Count) {
+    $alt = "$Arbeit\out\alt_$(Get-Date -Format 'yyyyMMdd_HHmmss')"
+    New-Item -ItemType Directory -Path $alt -Force | Out-Null
+    $fertig | Move-Item -Destination $alt
+  }
+}
 $versionen = if ($Modus -eq 'Final') { @('A', 'B') } else { @('A') }
 $schritte = @(
   @{ name = 'text'; exe = $venvFilm; args = @('film_text.py', $Arbeit, $Event); gpu = $true; max = 300 },
