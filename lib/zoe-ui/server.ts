@@ -590,8 +590,14 @@ function fillPartialOverview(info: OwnInfo, overview: SnapRow | null, latest: Li
   const shown = new Set(listed.map(p => p.handle));
   if (shown.size !== listed.length) return null;                // R2 P3: doppelte Handles auf Seite 1
   const extra: CandOwn[] = [];
+  const rooms = new Set(listed.map(p => p.roomId).filter(Boolean));
   for (const [handle, e] of team) {
     if (shown.has(handle)) continue;
+    // TEAMRAUM-2235: Eine Sitzung darf durch die Ergaenzung nicht zwei Profilen zugeordnet werden.
+    if (e.roomId) {
+      if (rooms.has(e.roomId)) return null;
+      rooms.add(e.roomId);
+    }
     extra.push({ market, handle, listed: true, diamonds: Number.isFinite(e.diamonds) ? e.diamonds : null,
       roomId: e.roomId ?? null, teamMeasuredAt: at, teamMetrics: e.teamMetrics });
   }

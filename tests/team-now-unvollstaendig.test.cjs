@@ -131,3 +131,13 @@ test('ohne Raum-ID der Übersicht ergänzt mergeTeamFields weiter die Räume, au
   assert.equal(gelistet(out).length,8)
   assert.equal(out.own.find(x=>x.handle==='p3').roomId,'700000000000000103')
 })
+
+test('Keine doppelte Raum-ID beim Zusammenfuehren zweier jeweils eindeutiger Listen',()=>{
+  const team=voll()
+  team.liveNow[12].roomId=acht[0].roomId
+  assert.equal(new Set(team.liveNow.map(p=>p.roomId)).size,13)
+  const out=teamNow(info,snap(),[team],'DE',now)
+  assert.equal(gelistet(out).length,8)
+  assert.equal(out.own.find(p=>p.handle==='p0').roomId,acht[0].roomId)
+  assert.equal(ergaenzt(out),false)
+})
