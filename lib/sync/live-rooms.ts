@@ -37,6 +37,7 @@ export interface LivePayload {
       handle: string; diamonds?: number | null; room_id?: string;
       started_at?: string; viewers_now?: number; viewers_total?: number;
       viewers_avg?: number; views_total?: number; likes_total?: number; duration_seconds?: number;
+      viewers_total_est?: number; viewers_avg_est?: number;
     }[];
   }[];
   // 0078: belegte Profildaten aus der Masterliste (optional)
@@ -79,6 +80,11 @@ function cleanTeam(team: LivePayload["team"]): { rows: LivePayload["team"]; drop
           if (e.started_at && Date.parse(e.started_at) <= Date.parse(t.scraped_at)) item.started_at = e.started_at;
           if (typeof e.viewers_avg === "number" && Number.isFinite(e.viewers_avg) && e.viewers_avg >= 0)
             item.viewers_avg = e.viewers_avg;
+          // Hotfix 7.1.9: Schaetzwerte unveraendert weitergeben (nie als Messwert)
+          for (const key of ["viewers_total_est", "viewers_avg_est"] as const) {
+            const v = e[key];
+            if (typeof v === "number" && Number.isFinite(v) && v >= 0) item[key] = v;
+          }
           for (const key of ["viewers_now", "viewers_total", "views_total", "likes_total", "duration_seconds"] as const) {
             const n = e[key];
             if (typeof n === "number" && Number.isSafeInteger(n) && n >= 0) item[key] = n;

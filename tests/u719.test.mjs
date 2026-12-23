@@ -13,7 +13,7 @@ test('Team-Messwerte (Codex-Patch): viewers_avg, views_total, likes_total, durat
   const route = read('app/api/sync/live-rooms/route.ts')
   for (const f of ['viewers_avg', 'views_total', 'likes_total', 'duration_seconds']) assert.match(route, new RegExp(f + ': '))
   assert.match(read('lib/sync/live-rooms.ts'), /"viewers_now", "viewers_total", "views_total", "likes_total", "duration_seconds"/)
-  assert.match(read('lib/live/data.ts'), /teamMetrics: \{ start, eyes, views, average, plays, likes, duration \}/)
+  assert.match(read('lib/live/data.ts'), /teamMetrics: \{ start, eyes, views, average, plays, likes, duration, totalEst, avgEst \}/)
   // Integration 00: Zusammenfuehrung mit dem Uebersichts-Weg behaelt alle Felder je Feld
   assert.match(read('lib/zoe-ui/server.ts'), /average: a\.average \?\? b\.average \?\? null, plays: a\.plays \?\? b\.plays \?\? null,/)
 })
@@ -31,7 +31,7 @@ test('Anzeige: Ø Zuschauer getrennt, "aktuell nicht gemessen" ohne viewers_now,
   assert.equal(b.seitCa, undefined)
   const ui = read('vendor/zoe-ui/src/ui.js')
   assert.match(ui, /\['Zuschauer',p\.live&&p\.eyes!=null\?fmt\(p\.eyes\):p\.own&&p\.live\?'aktuell nicht gemessen'/)
-  assert.match(ui, /\['Ø Zuschauer',fmt\(p\.live\?p\.average:null\)\]/)
+  assert.match(ui, /\['Ø Zuschauer',p\.live&&p\.average!=null\?fmt\(p\.average\)/)
   assert.match(ui, /Number\.isFinite\(p\.seitCa\)\?' · seit ca\. '/)
   const bundle = read('public/zoe-ui/zoe.js')
   assert.ok(bundle.includes('aktuell nicht gemessen') && bundle.includes('seit ca.'))
@@ -51,4 +51,24 @@ test('Tageswechsel: Tageswert folgt dem Backstage-Tag (00:00 UTC), nicht dem Ber
   assert.equal(D.latestDayValue([rows[0]], 'DE', Date.parse('2026-12-23T00:00:30Z')), null)
   // Die App rechnet keinen eigenen Tag: day_start kommt aus der Quelle
   assert.doesNotMatch(read('lib/zoe-ui/day-value.ts'), /berlinDayStart/)
+})
+
+test('Kalibrierung 02: Zuschauer-Schaetzwerte (_est) nur als "ca. … (Schätzung laut Backstage)", nie als Messwert', async () => {
+  const route = read('app/api/sync/live-rooms/route.ts')
+  assert.match(route, /viewers_total_est: z\.number\(\)\.finite\(\)\.nonnegative\(\)\.optional\(\)\.catch\(undefined\),/)
+  assert.match(route, /viewers_avg_est: z\.number\(\)\.finite\(\)\.nonnegative\(\)\.optional\(\)\.catch\(undefined\),/)
+  assert.match(read('lib/sync/live-rooms.ts'), /for \(const key of \["viewers_total_est", "viewers_avg_est"\] as const\)/)
+  assert.match(read('lib/live/data.ts'), /teamMetrics: \{ start, eyes, views, average, plays, likes, duration, totalEst, avgEst \}/)
+  const M = await load('lib/zoe-ui/model.ts')
+  const now = Date.parse('2026-12-23T01:30:00Z')
+  const m = M.ownMetrics({market: 'DE', handle: 'a', listed: true, diamonds: 5, roomId: '7700000000000000001', teamMeasuredAt: now - 60_000,
+    teamMetrics: {start: null, eyes: null, views: null, totalEst: 1234.6, avgEst: 41.2, duration: 600}}, true, undefined, now)
+  assert.equal(m.viewsEst, 1234.6)
+  assert.equal(m.averageEst, 41.2)
+  assert.equal(m.views, null)               // Schaetzung ersetzt keinen Messwert
+  assert.equal(m.eyes, null)
+  const ui = read('vendor/zoe-ui/src/ui.js')
+  assert.match(ui, /'ca\. '\+fmt\(Math\.round\(p\.viewsEst\)\)\+' \(Schätzung laut Backstage\)'/)
+  assert.match(ui, /'ca\. Ø '\+fmt\(Math\.round\(p\.averageEst\)\)\+' \(Schätzung laut Backstage\)'/)
+  assert.doesNotMatch(read('lib/zoe-ui/model.ts'), /viewsEst[^\n]*sort|averageEst[^\n]*sort/)
 })

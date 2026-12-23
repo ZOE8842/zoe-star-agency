@@ -135,7 +135,7 @@ function creatorDetailPanel(detail) {
     return '<li><div><b>'+(r.start==null?'Start unbekannt':'Start '+instant(r.start))+'</b>'+
       (r.minutesAtObservation==null?'':'<span>'+time(r.minutesAtObservation)+' bis zur Meldung</span>')+'</div>'+
       '<small>'+esc(r.source)+' · '+state+' · '+instant(r.at)+'</small>'+
-      (r.diamonds==null?'':'<small>'+fmt(r.diamonds)+' Diamanten'+(r.partial?' (Teilwert)':'')+' · '+instant(r.measured)+'</small>')+'</li>';
+      (r.diamonds==null?'':'<small>'+fmt(r.diamonds)+' Diamanten berechnet (Geschenke × Katalogpreis)'/* 7.1.9: kein Messwert */+(r.partial?' (Teilwert)':'')+' · '+instant(r.measured)+'</small>')+'</li>';
   });
   const tips = (!detail.connected?'Raumdaten nicht verbunden.':detail.ambiguous?'Widersprüchliche Einträge ausgeblendet.':rows.length?'':'Kein bestätigter Raum im geladenen Zeitraum.');
   return '<section class="creator-detail" aria-label="Creator-Entwicklung">'+official+
@@ -441,7 +441,7 @@ function mount(el,api,opts={}){
     (url?`<a class="ttlink" href="${esc(url)}" target="_blank" rel="noopener noreferrer">LIVE öffnen · extern ${ic('ExternalLink',14)}</a>`:'<small class="ttlink">Kein gültiger Link</small>')+'</article>';
  }
  function profile(p){
- let stats=[['Diamanten',fmt(p.live?p.diamonds:null)],[p.measuredDuration?'Dauer bei Messung':'Dauer',p.live?time(p.minutes):'–'],['Zuschauer',p.live&&p.eyes!=null?fmt(p.eyes):p.own&&p.live?'aktuell nicht gemessen'/* 7.1.9: viewers_now fehlt */:'–'],['Zuschauer gesamt',fmt(p.live?p.views:null)],['Ø Zuschauer',fmt(p.live?p.average:null)],['Aufrufe',fmt(p.live?p.plays:null)],['Likes',fmt(p.live?p.likes:null)],['Liga',esc(p.league||p.detail?.official?.league||'–')]];
+ let stats=[[p.own?'Diamanten':'Diamanten (berechnet)'/* 7.1.9: Raumwert = Geschenke × Katalogpreis, kein Messwert */,fmt(p.live?p.diamonds:null)],[p.measuredDuration?'Dauer bei Messung':'Dauer',p.live?time(p.minutes):'–'],['Zuschauer',p.live&&p.eyes!=null?fmt(p.eyes):p.own&&p.live?'aktuell nicht gemessen'/* 7.1.9: viewers_now fehlt */:'–'],['Zuschauer gesamt',p.live&&p.views!=null?fmt(p.views):p.live&&Number.isFinite(p.viewsEst)?'ca. '+fmt(Math.round(p.viewsEst))+' (Schätzung laut Backstage)'/* 7.1.9: nie Messwert */:'–'],['Ø Zuschauer',p.live&&p.average!=null?fmt(p.average):p.live&&Number.isFinite(p.averageEst)?'ca. Ø '+fmt(Math.round(p.averageEst))+' (Schätzung laut Backstage)':'–'],['Aufrufe',fmt(p.live?p.plays:null)],['Likes',fmt(p.live?p.likes:null)],['Liga',esc(p.league||p.detail?.official?.league||'–')]];
  show(`<div data-id="${esc(p.id)}">${bar('Creator-Profil')}<div class="bigperson">${avatar(p)}<div><h2>@${esc(p.handle)}</h2><small>${p.market==='FR'?'Frankreich':'Deutschland'} · ${label(p)} ${p.live?'· LIVE':''}</small></div></div>
  ${p.live?`${p.own?'<div id="preview"></div>':''/* 22.12.: kein Video-Platzhalter fuer fremde LIVEs */}${api.demo?'<small>Beispielprofil · simulierte LIVE-Daten</small>':(liveURL(p)?`<a href="${esc(liveURL(p))}" target="_blank" rel="noopener noreferrer" title="Externe Seite (TikTok)">LIVE öffnen · extern ${ic('ExternalLink',16)}</a>`:'<small>Kein gültiger TikTok-Link (Handle ungeprüft oder Stand unklar).</small>')+(testURL(p)?btn('room-test','LIVE ansehen','restore'):'')}`:''}
  ${/* Hotfix 7.1.5: Felder ohne Wert ausblenden (kompakt) */(stats=stats.filter(([,v])=>v!=='–'&&v!=='')).length?`<div class="stats">${stats.map(([txt,val])=>`<div><small>${txt}</small><strong>${val}</strong></div>`).join('')}</div>`:''}

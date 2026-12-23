@@ -128,7 +128,8 @@ export interface TeamSnapshot {
   // roomId: aktuelle Raum-ID als Text, nur wenn die Backstage-Liste sie liefert (Meine Creator 1.4)
   liveNow: { handle: string; diamonds: number | null; roomId: string | null;
     teamMetrics?: { start: number | null; eyes: number | null; views: number | null;
-    average?: number | null; plays?: number | null; likes?: number | null; duration?: number | null };
+    average?: number | null; plays?: number | null; likes?: number | null; duration?: number | null;
+    totalEst?: number | null; avgEst?: number | null };
   }[];
 }
 
@@ -337,13 +338,17 @@ export async function loadLiveData(sb: SupabaseClient, now: number, zoe?: { team
           const plays = teamCount(e.views_total);
           const likes = teamCount(e.likes_total);
           const duration = teamCount(e.duration_seconds);
+          // Hotfix 7.1.9: Schaetzwerte laut Backstage (Kalibrierung 02), getrennt gefuehrt
+          const est = (v: unknown) => typeof v === "number" && Number.isFinite(v) && v >= 0 ? v : null;
+          const totalEst = est((e as { viewers_total_est?: unknown }).viewers_total_est);
+          const avgEst = est((e as { viewers_avg_est?: unknown }).viewers_avg_est);
           const hasMetrics = roomId && byRoom.get(roomId) === 1 &&
-            [start, eyes, views, average, plays, likes, duration].some(v => v !== null);
+            [start, eyes, views, average, plays, likes, duration, totalEst, avgEst].some(v => v !== null);
           return {
             handle: e.handle as string,
             diamonds: typeof e.diamonds === "number" ? e.diamonds : null,
             roomId,
-            ...(hasMetrics ? { teamMetrics: { start, eyes, views, average, plays, likes, duration } } : {}),
+            ...(hasMetrics ? { teamMetrics: { start, eyes, views, average, plays, likes, duration, totalEst, avgEst } } : {}),
           };
         }),
     });

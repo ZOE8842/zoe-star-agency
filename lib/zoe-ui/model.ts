@@ -88,6 +88,9 @@ export interface ZoeProfile {
   measuredDuration?: boolean;
   /** Hotfix 7.1.9: ungefaehrer Start = Messzeit des Teamstands minus gemessene Dauer (Anzeige "seit ca.") */
   seitCa?: number;
+  /** Hotfix 7.1.9: Schaetzwerte laut Backstage (nie Messwert, nie zum Sortieren) */
+  viewsEst?: number | null;
+  averageEst?: number | null;
   league?: string;
   watch?: string | null; // Kachel-Hinweis, nur bei zugeordnetem Geschenk an diesen Creator
   // neuestes zugeordnetes Geschenk (Kurzform fuer die bestehende Profilzeile)
@@ -674,7 +677,8 @@ export interface CandOwn {
   diamonds: number | null;
   teamMeasuredAt?: number;
   teamMetrics?: { start: number | null; eyes: number | null; views: number | null;
-    average?: number | null; plays?: number | null; likes?: number | null; duration?: number | null };
+    average?: number | null; plays?: number | null; likes?: number | null; duration?: number | null;
+    totalEst?: number | null; avgEst?: number | null };
   roomId?: string | null; // aus der vollstaendigen Backstage-Liste, falls geliefert (Text)
 }
 
@@ -691,7 +695,7 @@ export function ownMetrics(
   live: boolean | null,
   room: CandRoom | undefined,
   now: number,
-): Pick<ZoeProfile, "diamonds" | "eyes" | "minutes" | "views" | "likes" | "notes" | "backstageRoomId" | "plays" | "average" | "measuredDuration" | "seitCa"> {
+): Pick<ZoeProfile, "diamonds" | "eyes" | "minutes" | "views" | "likes" | "notes" | "backstageRoomId" | "plays" | "average" | "measuredDuration" | "seitCa" | "viewsEst" | "averageEst"> {
   const notes: ZoeNotes = {};
   // Codex P2: liefert Backstage eine Raum-ID, gilt nur ein Feed-Raum mit GENAU dieser ID.
   // Sonst keine Kennzahlen aus einem anderen LIVE mischen.
@@ -709,9 +713,10 @@ export function ownMetrics(
   if (diamonds === null) {
     if (room && room.diamonds !== null) {
       diamonds = room.diamonds;
+      // Hotfix 7.1.9 (02): diamonds_session war Anzahl x Katalogpreis, kein Messwert -> klar "berechnet"
       notes.diamonds = room.diamondsPartial
-        ? "aus der Raumverbindung, erst ab Beobachtungsbeginn"
-        : "aus der Raumverbindung";
+        ? "berechnet (Geschenke × Katalogpreis), erst ab Beobachtungsbeginn, kein Backstage-Wert"
+        : "berechnet (Geschenke × Katalogpreis), kein Backstage-Wert";
     } else notes.diamonds = room ? "Backstage und Raum ohne Diamantenwert" : other ? "Backstage ohne Wert, " + noRoomShort(other) : "Backstage ohne Wert, kein Raum verbunden";
   }
   const noRoom = other
@@ -740,6 +745,8 @@ export function ownMetrics(
     plays: team?.plays ?? null,
     average: team?.average ?? null,
     measuredDuration: team?.duration != null,
+    ...(team?.totalEst != null ? { viewsEst: team.totalEst } : {}),
+    ...(team?.avgEst != null ? { averageEst: team.avgEst } : {}),
     ...(team?.duration != null && o.teamMeasuredAt != null && o.teamMeasuredAt <= now ? { seitCa: o.teamMeasuredAt - team.duration * 1000 } : {}),
     likes: room?.likes ?? team?.likes ?? null,
     notes,

@@ -543,6 +543,7 @@ function teamNow(info: OwnInfo, snapshots: SnapState, team: LiveData["teamBackst
         // 7.1.9 (Codex-Patch): Backstage-Zuschauer/Aufrufe/Likes/Dauer ebenso je Feld ergaenzen
         average: a.average ?? b.average ?? null, plays: a.plays ?? b.plays ?? null,
         likes: a.likes ?? b.likes ?? null, duration: a.duration ?? b.duration ?? null,
+        totalEst: a.totalEst ?? b.totalEst ?? null, avgEst: a.avgEst ?? b.avgEst ?? null,
       } : a ?? b };
     }) } : info;
   }

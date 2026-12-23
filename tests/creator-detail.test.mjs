@@ -57,7 +57,8 @@ test('Creator · neuester Stand je Raum, keine Hochrechnung von erster Sichtung 
   assert.equal(d.history[1].minutesAtObservation,null)
   assert.equal(d.history[1].diamonds,0)
   assert.equal(d.history[2].diamonds,null)
-  assert.match(render(d),/0 Diamanten \(Teilwert\)/)
+  // 7.1.9: Raumdiamanten sind Geschenke × Katalogpreis, deshalb als berechnet gekennzeichnet
+  assert.match(render(d),/0 Diamanten berechnet \(Geschenke × Katalogpreis\) \(Teilwert\)/)
   assert.ok(!d.official)
 })
 test('Creator · gemischte Identitäten und widersprüchliche gleichzeitige Daten nicht zusammenführen',()=>{

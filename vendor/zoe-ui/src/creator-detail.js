@@ -16,7 +16,7 @@ function creatorDetailPanel(detail) {
     return '<li><div><b>'+(r.start==null?'Start unbekannt':'Start '+instant(r.start))+'</b>'+
       (r.minutesAtObservation==null?'':'<span>'+time(r.minutesAtObservation)+' bis zur Meldung</span>')+'</div>'+
       '<small>'+esc(r.source)+' · '+state+' · '+instant(r.at)+'</small>'+
-      (r.diamonds==null?'':'<small>'+fmt(r.diamonds)+' Diamanten'+(r.partial?' (Teilwert)':'')+' · '+instant(r.measured)+'</small>')+'</li>';
+      (r.diamonds==null?'':'<small>'+fmt(r.diamonds)+' Diamanten berechnet (Geschenke × Katalogpreis)'/* 7.1.9: kein Messwert */+(r.partial?' (Teilwert)':'')+' · '+instant(r.measured)+'</small>')+'</li>';
   });
   const tips = (!detail.connected?'Raumdaten nicht verbunden.':detail.ambiguous?'Widersprüchliche Einträge ausgeblendet.':rows.length?'':'Kein bestätigter Raum im geladenen Zeitraum.');
   return '<section class="creator-detail" aria-label="Creator-Entwicklung">'+official+
