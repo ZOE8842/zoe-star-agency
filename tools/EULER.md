@@ -29,7 +29,7 @@ Quellen sind die [Euler-Kontenschnittstelle](https://www.eulerstream.com/docs/ap
 
 ## Nachtrag 04 · 23.12.2026
 
-Angeglichen an supporter_gifts.py: Empfaenger ueber toUser.id gegen host_id (ohne ID unknown, Gast verworfen, Host unklar unknown), event_id g:<raum>:<groupId|msgId>:wl_<ref> bzw. v:<raum>:wl_<ref>, erstes Ereignis gilt, Abgleich ueber alle Buendel. probe() nutzt apiKey. Waehrend einer bestehenden TikTok-Sperre (GESPERRT.txt) keine Verbindung, auch nicht ueber EulerStream.
+Angeglichen an supporter_gifts.py: Empfaenger ueber toUser.id gegen host_id (ohne ID unknown, Gast verworfen, Host unklar unknown), event_id g:<raum>:<groupId|msgId>:wl_<ref> bzw. v:<raum>:wl_<ref>, erstes Ereignis gilt, Abgleich ueber alle Buendel. probe() nutzt apiKey. Waehrend einer bestehenden TikTok-Sperre (GESPERRT.txt) keine Verbindung, auch nicht ueber EulerStream. (Ueberholt durch Entscheidung Nesip 23.12. ~06:45: die Sperre des alten Lesers gilt nicht fuer Euler; Euler hat einen eigenen Kontrollordner mit eigener GESPERRT.txt, siehe Abschnitt Produktive Einbindung.)
 
 ## Angleichung an supporter_gifts (23.12.2026, Agent 00, nur Vorbereitung)
 
