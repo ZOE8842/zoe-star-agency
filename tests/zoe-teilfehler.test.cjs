@@ -334,6 +334,11 @@ if(process.env.ZOE_TEST_CAPTURE==='1'){
      const r=await read(filter,received,false,view)
      assert.equal(r.items.length,1)
      const p=r.items[0],s=p.supporter
+     // BESUCHE-1201: Besuchsverlauf im Server-Ergebnis, nur Handle und Zeit, keine internen Kennungen
+     const visits=r.markings.flatMap(m=>m.visitHistory??[])
+     assert.equal(visits.length,1)
+     assert.equal(visits[0].handle,'@fixture_1')
+     assert.deepEqual(Object.keys(visits[0]).sort(),['at','handle'])
      assert.deepEqual([s.giftTotal,s.gifts[0].count,s.visitTotal,s.supporters,s.inRoomTotal],[1,3,1,1,1])
      assert.equal(s.unassigned.guest,1)
      assert.equal(s.unassigned.unknown,1)

@@ -505,7 +505,9 @@ export interface ZoeMarking {
   supporter: string;
   creatorsWithGift: number; // verschiedene Hosts mit zugeordnetem Geschenk
   gifts: number;
-  visits: number; // Anwesenheiten, getrennt
+  // BESUCHE-1201: bis zu 20 neueste erfasste Eintritte (nur Handle bei stabiler Host-Zuordnung, sonst null; keine IDs)
+  visitHistory?: { handle: string | null; at: string }[];
+  visits: number; // Besuche (nur Eintritt belegt), getrennt
   lastAt: string | null;
   // Abgleich 1.7: Empfaengerhistorie (Supporter -> Empfaenger), neueste zuerst
   recipients: ZoeMarkingRecipient[];
@@ -516,6 +518,7 @@ export interface ZoeMarking {
 
 export function markingsFor(att: Attribution, market: SupportMarket, agencies = new Map<string, string>()): ZoeMarking[] {
   type Rec = { diamonds?: number | null; units?: number; handle: string; known: "master" | "team" | null; gifts: number; last: number };
+  const seen = new Map<string, { handle: string | null; at: number }[]>();
   const by = new Map<string, { label: string; hosts: Set<string>; gifts: number; visits: number; last: number; rec: Map<string, Rec>; inr: Map<string, Rec>; rg: number }>();
   const get = (ref: string, label: string) => {
     let m = by.get(ref);
@@ -555,7 +558,21 @@ export function markingsFor(att: Attribution, market: SupportMarket, agencies = 
     const m = get(v.supporterRef, v.supporter);
     m.visits++;
     m.last = Math.max(m.last, v.at);
+    // Handle nur mit stabiler Host-ID; ohne Zuordnung kein Handle (Raum-Handle kann wechseln/fremd sein)
+    const list = seen.get(v.supporterRef) ?? [];
+    list.push({ handle: v.hostId && v.hostHandle ? "@" + v.hostHandle : null, at: v.at });
+    seen.set(v.supporterRef, list);
   }
+  // attributeEvents liefert die Eintritte NICHT zeitlich sortiert (aktuelles Fenster + nachgeladene Historie):
+  // erst nach Zeit absteigend sortieren (bei Gleichstand fest nach Handle, ohne Handle zuletzt), dann kuerzen.
+  const recent = (ref: string) => {
+    const list = seen.get(ref);
+    if (!list) return undefined;
+    return [...list]
+      .sort((a, b) => b.at - a.at || (a.handle === b.handle ? 0 : a.handle === null ? 1 : b.handle === null ? -1 : a.handle < b.handle ? -1 : 1))
+      .slice(0, 20)
+      .map((x) => ({ handle: x.handle, at: new Date(x.at).toISOString() }));
+  };
   return [...by.entries()]
     .map(([ref, m]) => ({
       ref,
@@ -564,6 +581,7 @@ export function markingsFor(att: Attribution, market: SupportMarket, agencies = 
       creatorsWithGift: m.hosts.size,
       gifts: m.gifts,
       visits: m.visits,
+      ...(seen.has(ref) ? { visitHistory: recent(ref) } : {}),
       lastAt: Number.isFinite(m.last) ? new Date(m.last).toISOString() : null,
       roomGifts: m.rg,
       inRooms: [...m.inr.values()]

@@ -413,3 +413,60 @@ test("HISTORIE-1015b: handle im Gast-Hinweis wird escaped, Einzahl und Mehrzahl 
   // ohne handle: fester Text, kein "@"
   assert.match(UI.supportBlock({ supporter: sup(1) }, "ok"), /Nicht diesem Creator zugerechnet\./);
 });
+
+// BESUCHE-1201 (Codex 23.12.): je Markierung bis zu 20 neueste erfasste Eintritte mit Host und Berliner Zeit.
+// Eigene Pruefung 00: attributeEvents sortiert NICHT nach Zeit -> markingsFor sortiert selbst vor dem Kuerzen.
+test("BESUCHE-1201: Besuchsverlauf trennt Markt, Besuch und Geschenk, ohne interne Kennungen", () => {
+  for (const market of ["DE", "FR"]) {
+    const sites = rooms.map((r) => ({ ...r, market }));
+    const row = (n, room) => ev("visit" + n, { kind: "visit", market, room_id: room, occurred_at: iso(n), supporter_ref: "wl:19" });
+    const first = row(5, "7001");
+    const att = S.attributeEvents([first, first, row(1, "7002"), row(3, "7003")], sites, now);
+    const m = S.markingsFor(att, market)[0];
+    assert.equal(m.gifts, 0);
+    assert.equal(m.visits, 3);
+    assert.deepEqual(m.recipients, []);
+    assert.deepEqual(m.visitHistory, [{ handle: "@test_host_b", at: iso(1) }, { handle: null, at: iso(3) }, { handle: "@test_host_a", at: iso(5) }]);
+    assert.deepEqual(S.markingsFor(att, market === "DE" ? "FR" : "DE"), []);
+    assert.doesNotMatch(JSON.stringify(m.visitHistory), /wl:|MS4w|7001|7002|7003|test_offen|visit\d/);
+    const html = UI.supportSheet({ markings: [m], supportState: "inactive", supportRoomWs: "blocked" }, "visit");
+    assert.match(html, /@test_host_b.*20\.12\.2026, 20:59 Uhr.*Host nicht belegt.*@test_host_a/s);
+    assert.doesNotMatch(html, /Empfänger \(|im Raum seit|test_offen/);
+    assert.match(html, /Erfassung gesperrt/);
+    m.visitHistory[0].handle = "<img src=x>";
+    assert.doesNotMatch(UI.supportSheet({ markings: [m] }, "visit"), /<img/);
+  }
+});
+
+test("BESUCHE-1201: Liste begrenzt die Ausgabe auf 20, nicht die Gesamtzahl", () => {
+  const visits = Array.from({ length: 21 }, (_, i) => ({ market: "DE", hostId: HOST_A, hostHandle: "test_host_a", supporter: "Watchlist #19", supporterRef: "wl:19", at: now - i * 60000 }));
+  const m = S.markingsFor({ gifts: [], visits }, "DE")[0];
+  assert.equal(m.visitHistory.length, 20);
+  assert.equal(m.visits, 21);
+  assert.match(UI.supportSheet({ markings: [m] }, "all"), /Erfasste Eintritte \(20 von 21\)/);
+});
+
+test("BESUCHE-1201 (00): neueste 20 auch bei ungeordneter Eingabe (aktuelles Fenster + nachgeladene Historie in Teilmengen)", () => {
+  const v = (min) => ({ market: "DE", hostId: HOST_A, hostHandle: "test_host_a", supporter: "Watchlist #19", supporterRef: "wl:19", at: now - min * 60000 });
+  // aktuelles Fenster (neu), danach zwei Historien-Teilmengen in Datenbank-Reihenfolge (aufsteigend bzw. gemischt)
+  const fenster = [v(30), v(2), v(200)];
+  const teil1 = Array.from({ length: 15 }, (_, i) => v(1000 + i));      // alt, aufsteigend
+  const teil2 = [v(1), v(5000), v(4), v(3), v(300), v(10), v(7), v(6), v(9), v(8), v(11), v(12), v(13), v(14), v(15), v(16), v(17)];
+  const m = S.markingsFor({ gifts: [], visits: [...fenster, ...teil1, ...teil2] }, "DE")[0];
+  const minuten = m.visitHistory.map((x) => (now - Date.parse(x.at)) / 60000);
+  assert.deepEqual(minuten, [1, 2, 3, 4, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 30, 200, 300, 1000]);
+  assert.equal(m.visits, 35);
+  // gleiche Zeit: feste Reihenfolge, unabhaengig von der Eingabe
+  const a = { ...v(1), hostHandle: "b_host" }, b = { ...v(1), hostId: null, hostHandle: "x" }, c = v(1);
+  const r1 = S.markingsFor({ gifts: [], visits: [a, b, c] }, "DE")[0].visitHistory;
+  const r2 = S.markingsFor({ gifts: [], visits: [c, b, a] }, "DE")[0].visitHistory;
+  assert.deepEqual(r1, r2);
+});
+
+test("BESUCHE-1201 (00): ohne Eintritt kein Verlauf; Geschenk-lastAt bleibt getrennt", () => {
+  const att = S.attributeEvents(rows, rooms, now);
+  for (const m of S.markingsFor(att, "DE")) {
+    if (m.visits === 0) assert.equal(m.visitHistory, undefined);
+    else assert.equal(m.visitHistory.length, Math.min(m.visits, 20));
+  }
+});

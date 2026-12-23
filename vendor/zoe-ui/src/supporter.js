@@ -36,10 +36,19 @@ function supportBlock(p,sourceState,roomWs){
 }
 
 // Dialog hinter der Schaltflaeche neben der Suche: Filter + Markierungen
+// BESUCHE-1201: erfasste Eintritte je Markierung (neueste zuerst, hoechstens 20), eingeklappt
+function visitDetails(m){
+ const rows=m.visitHistory||[];
+ if(!rows.length)return '';
+ const size=rows.length<m.visits?fmt(rows.length)+' von '+fmt(m.visits):fmt(rows.length);
+ return '<details class="suprec"><summary>Erfasste Eintritte ('+size+')</summary>'+
+   rows.map(v=>'<small>'+esc(v.handle||'Host nicht belegt')+' · '+supWhen(v.at)+'</small>').join('')+
+   '<small>Der Eintritt belegt weder ein Geschenk noch die Aufenthaltsdauer.</small></details>';
+}
 function supportSheet(res,current){
  const marks=res.markings||[];
  const opts=Object.entries(supFilters).map(([k,t])=>`<button data-a="sup-${k}" class="supopt ${current===k?'on':''}" aria-pressed="${current===k}">${esc(t)}</button>`).join('');
- const list=res.supportState==='missing'?'<p>Daten fehlen · Ereignisquelle nicht lesbar.</p>':marks.length?marks.map(m=>`<div class="supline"><strong>${esc(m.supporter)}</strong>${m.agency?'<small>'+esc(m.agency)+'</small>':''}<small>Geschenke an ${fmt(m.creatorsWithGift)} Creator · ${fmt(m.gifts)} Ereignisse · ${fmt(m.visits)}× eingetreten${m.lastAt?' · zuletzt '+supWhen(m.lastAt):''}</small>${(m.inRooms||[]).length?`<details class="suprec"><summary>Im Raum geschenkt, Empfänger nicht belegt (${fmt(m.inRooms.length)})</summary>${m.inRooms.map(r=>`<small>im Raum von ${esc(r.handle)} · ${fmt(r.gifts)}× · ${supWhen(r.lastAt)} · ${esc(supKnown(r.known))}</small>`).join('')}</details>`:''}${(m.recipients||[]).length?`<details class="suprec"><summary>Empfänger (${fmt(m.recipients.length)})</summary>${m.recipients.map(r=>`<small>${esc(r.handle)} · ${fmt(r.gifts)}× · ${fmt(r.units)} Geschenke · ${r.diamonds==null?'Wert unvollständig':fmt(r.diamonds)+' Katalogdiamanten'} · ${supWhen(r.lastAt)} · ${esc(supKnown(r.known))}</small>`).join('')}</details>`:''}</div>`).join(''):'<p>Keine markierten Ereignisse im Datenfenster. Watchlist leer oder keine Raumverbindung.</p>';
+ const list=res.supportState==='missing'?'<p>Daten fehlen · Ereignisquelle nicht lesbar.</p>':marks.length?marks.map(m=>`<div class="supline"><strong>${esc(m.supporter)}</strong>${m.agency?'<small>'+esc(m.agency)+'</small>':''}<small>Geschenke an ${fmt(m.creatorsWithGift)} Creator · ${fmt(m.gifts)} Ereignisse · ${fmt(m.visits)}× eingetreten${m.lastAt?' · zuletzt '+supWhen(m.lastAt):''}</small>${visitDetails(m)}${(m.inRooms||[]).length?`<details class="suprec"><summary>Im Raum geschenkt, Empfänger nicht belegt (${fmt(m.inRooms.length)})</summary>${m.inRooms.map(r=>`<small>im Raum von ${esc(r.handle)} · ${fmt(r.gifts)}× · ${supWhen(r.lastAt)} · ${esc(supKnown(r.known))}</small>`).join('')}</details>`:''}${(m.recipients||[]).length?`<details class="suprec"><summary>Empfänger (${fmt(m.recipients.length)})</summary>${m.recipients.map(r=>`<small>${esc(r.handle)} · ${fmt(r.gifts)}× · ${fmt(r.units)} Geschenke · ${r.diamonds==null?'Wert unvollständig':fmt(r.diamonds)+' Katalogdiamanten'} · ${supWhen(r.lastAt)} · ${esc(supKnown(r.known))}</small>`).join('')}</details>`:''}</div>`).join(''):'<p>Keine markierten Ereignisse im Datenfenster. Watchlist leer oder keine Raumverbindung.</p>';
  return `<h3>Filter</h3><div class="supopts">${opts}</div><h3>Markierte Supporter · ${res.supportDays===30?'30 Tage':'aktueller Ausschnitt'}</h3>${res.supportState==='inactive'?supInactiveNote(res.supportRoomWs):''}<small>Nur verbundene Räume, keine Vollständigkeit für fremde Räume. Gäste ohne ID werden nie dem Host zugerechnet.</small><div class="support">${list}</div>`;
 }
 
