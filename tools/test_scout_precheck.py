@@ -1,0 +1,71 @@
+import io
+import unittest
+from unittest.mock import patch
+import av
+import numpy as np
+import scout_precheck as m
+
+
+class TestScout(unittest.TestCase):
+    def sample(self, values):
+        data = io.BytesIO()
+        with av.open(data, 'w', format='mp4') as container:
+            stream = container.add_stream('mpeg4', rate=4)
+            stream.width, stream.height = 128, 72
+            stream.pix_fmt = 'yuv420p'
+            for v in values:
+                frame = av.VideoFrame.from_ndarray(np.full((72,128,3),v,np.uint8),format='rgb24')
+                for packet in stream.encode(frame):
+                    container.mux(packet)
+            for packet in stream.encode():
+                container.mux(packet)
+        frames, audio = m.decode(data.getvalue(), 'mp4')
+        self.assertEqual(m.speech(audio, None), 'unknown')
+        return m.visual(frames)
+
+    def test_still(self):
+        self.assertEqual(self.sample([125]*60), 'still_review')
+
+    def test_black(self):
+        self.assertEqual(self.sample([0]*60), 'black_review')
+
+    def test_loop(self):
+        self.assertEqual(self.sample([20,60,90,120,150]*12), 'loop_review')
+
+    def test_short(self):
+        self.assertEqual(self.sample([125]*59), 'unknown')
+
+    def test_change(self):
+        self.assertEqual(self.sample([40]*45+[160]*15), 'changing')
+
+    def test_invalid(self):
+        for fmt,data in [('mp4',b''),('hls',b'x'),('flv',bytes(m.MAX_BYTES+1)),('mp4',b'invalid')]:
+            with self.assertRaises((ValueError,av.error.FFmpegError)):
+                m.decode(data,fmt)
+
+    def test_silence(self):
+        self.assertEqual(m.speech(np.zeros(m.RATE*15,np.float32),object()),'unknown')
+
+    def test_labels(self):
+        for img in ('still_review','loop_review','black_review','unknown'):
+            for lang in ('ar','mixed','other','unknown'):
+                result = m.assess(img,lang)
+                self.assertTrue(result['review'])
+                expected = [] if img == 'unknown' else ['zoe_' + img]
+                if lang == 'ar':
+                    expected.append('zoe_ar_sample')
+                self.assertEqual(result['labels'], expected)
+        self.assertEqual(m.assess('changing','fr',True)['labels'],['zoe_game_confirmed','zoe_speech_fr'])
+        self.assertEqual(m.assess('changing','ar',1)['labels'],['zoe_ar_sample'])
+
+    def test_language_consensus(self):
+        from unittest.mock import Mock
+        with patch('faster_whisper.vad.get_speech_timestamps',return_value=[dict(start=0,end=m.RATE*3)]):
+            for codes,prob,result in [(['fr']*3,.98,'fr'),(['ar']*3,.98,'ar'),(['ar','de','ar'],.99,'mixed'),(['de']*3,.72,'unknown')]:
+                model=Mock()
+                model.detect_language.side_effect=[(code,prob,[]) for code in codes]
+                self.assertEqual(m.speech(np.zeros(m.RATE*15,np.float32),model),result)
+
+
+if __name__ == '__main__':
+    unittest.main()

@@ -54,6 +54,7 @@ export interface ZoeProfile {
   avatar?: string;
   videoKey?: string;
   scoutReasons?: string[];
+  scoutHints?: string[];
   scoutUntil?: number; // excl. expiry of the current pair (room, positive check)
   backstageRoomId?: string; // Nur autorisierte eigene LIVE-Sitzung, nie als JS-Zahl.
   session?: number; // Start oder erste Sichtung als Vergleichswert im Profil. Keine Raum-ID.
@@ -629,6 +630,16 @@ export function scoutReasons(labels?: readonly string[] | null): string[] {
   return reasons;
 }
 
+// Sample hints are informational only, never used in ranking.
+export function scoutHints(labels: readonly string[]): string[] {
+  const hints = [];
+  if (labels.includes("zoe_still_review")) hints.push("15 s ohne Bildwechsel");
+  else if (labels.includes("zoe_black_review")) hints.push("Dunkles Bild");
+  else if (labels.includes("zoe_loop_review")) hints.push("Mögliche Schleife");
+  if (labels.includes("zoe_ar_sample")) hints.push("Arabisch in Tonprobe");
+  return hints;
+}
+
 export function queryProfiles(all: ZoeProfile[], req: ZoeRequest): PageResult {
   const q = normalizeSearch(req.search);
   const hits = all
@@ -964,7 +975,7 @@ export function buildCandidates(input: CandInput): ZoeProfile[] {
       out.push({
         id,
         ...media,
-        ...(media.videoKey && r.scoutLabels?.length ? { scoutReasons: scoutReasons(r.scoutLabels) } : {}),
+        ...(media.videoKey && r.scoutLabels?.length ? { scoutReasons: scoutReasons(r.scoutLabels), scoutHints: scoutHints(r.scoutLabels) } : {}),
         ...(media.videoKey && proof?.invitation ? { invitation: proof.invitation } : {}),
         version: decision?.version ?? 0,
         handle: r.handle,
