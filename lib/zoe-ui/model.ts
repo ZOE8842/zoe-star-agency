@@ -300,6 +300,14 @@ function indexCheck(map: Map<string, CandCheck>, c: CandCheck) {
     map.set(c.id, { ...prior, invitation: undefined });
 }
 
+// Creator-IDs (stabil) mit heutigem Masterbeleg im Markt: mindestens ein heutiger Raum mit inMaster
+function masterIdsToday(input: CandInput, market: ZoeMarket): Set<string> {
+  const out = new Set<string>();
+  for (const r of todayOnly(input.rooms, input.now, (x) => x.at))
+    if (r.market === market && hasStableId(r.id) && r.inMaster && r.at <= input.now) out.add(r.id as string);
+  return out;
+}
+
 export function coverageFor(
   input: CandInput,
   market: ZoeMarket,
@@ -312,7 +320,11 @@ export function coverageFor(
     const prev = latest.get(r.id);
     if (!prev || prev.at < r.at || (prev.at === r.at && prev.room < r.room)) latest.set(r.id, r);
   }
-  for (const [id, r] of latest) if (!r.inMaster || r.at > input.now) latest.delete(id);
+  // Zaehlung je Creator-ID und Markt (Entscheidung Codex/Oberchat 23.12.): Master, sobald heute ein Raum dieses
+  // Creators im Markt selbst als Master belegt ist; die Pruefungen beziehen sich weiter auf den juengsten Raum.
+  // Die Karte (Quelle je Raum) bleibt davon unberuehrt, ein alter Masterstatus wird nicht auf den neuen Raum uebertragen.
+  const masterIds = masterIdsToday(input, market);
+  for (const [id, r] of latest) if (!masterIds.has(id) || r.at > input.now) latest.delete(id);
   let last: number | null = null;
   const any = new Set<string>();
   // Codex P2: je Creator zaehlt nur die juengste Pruefung, und nur ein eindeutiges
@@ -435,7 +447,9 @@ export function funnelFor(input: CandInput, list: ZoeProfile[], market: ZoeMarke
   const ids = [...latest.keys()];
   const team = ids.filter((id) => teamIds.has(id));
   const rest = ids.filter((id) => !teamIds.has(id));
-  const master = rest.filter((id) => latest.get(id)!.inMaster);
+  // je Creator-ID und Markt: Master, wenn heute ein Raum des Creators im Markt selbst als Master belegt ist
+  const masterIds = masterIdsToday(input, market);
+  const master = rest.filter((id) => masterIds.has(id));
   const masterSet = new Set(master);
   const byId = new Map(list.filter((p) => p.market === market && !p.own).map((p) => [p.id, p]));
   // Gleiches Sichtbarkeitskriterium wie countsFor. Die bisherigen Vorstufen

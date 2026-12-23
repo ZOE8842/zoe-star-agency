@@ -29,11 +29,13 @@ test('Handles match regardless of @ and case, but never cross markets',()=>{
  const p=own([team('3',{handle:'@NaMe'}),team('5',{market:'FR',at:now})]);assert.equal(p.backstageRoomId,'3')
 })
 const scout=(id,mods={})=>team('1',{id,isTeam:false,inMaster:true,...mods})
-test('Coverage uses the latest master flag, a two-hour window and unambiguous checks',()=>{
+// 23.12. (Entscheidung Codex/Oberchat): Master-Abdeckung je Creator-ID und Markt - 'ac' hat heute einen Masterraum
+// und zaehlt daher mit, auch wenn sein juengster Raum nicht Master ist (vorher: nur juengste Raumkennung, 2)
+test('Coverage counts master per creator and market, a two-hour window and unambiguous checks',()=>{
  const checks=[{market:'DE',id:'aa',at:now-1000,eligible:true,room:'1'},{market:'DE',id:'aa',at:now-1000,eligible:false,room:'1'},{market:'DE',id:'ab',at:now-7200001,eligible:true,room:'1'}]
  const input=source([scout('aa'),scout('ab'),scout('ac'),scout('ac',{at:now-50,inMaster:false}),scout('ad',{at:now+50})],{own:[],checks})
  const c=coverageFor(input,'DE',{total:4,at:now})
- assert.equal(c.seenToday,2);assert.equal(c.checkedFresh,0);assert.equal(c.checked2h,1)
+ assert.equal(c.seenToday,3);assert.equal(c.checkedFresh,0);assert.equal(c.checked2h,1)
  assert.equal(funnelFor(input,buildCandidates(input),'DE').freeFresh,0)
 })
 test('Deduct only once and only from the freshly free pool',()=>{
