@@ -54,6 +54,7 @@ export interface ZoeProfile {
   avatar?: string;
   videoKey?: string;
   takeRoom?: string; // B1 (Codex-P2 0731): Raum-ID als Bindung fuer "Bestaetigen", unabhaengig von der Videoanzeige
+  takeUntil?: number; // Klickfenster: Sichtung des takeRoom + live_take_klick_frist (ms UTC, vom Server)
   scoutUntil?: number; // excl. expiry of the current pair (room, positive check)
   backstageRoomId?: string; // Nur autorisierte eigene LIVE-Sitzung, nie als JS-Zahl.
   session?: number; // Start oder erste Sichtung als Vergleichswert im Profil. Keine Raum-ID.
@@ -167,6 +168,12 @@ export interface ZoeResponse {
   refreshing?: boolean;
   items: ZoeProfile[];
   counts: ZoeCounts;
+  // Klickfenster: an = Karte prueft takeUntil; serverNow = Serverzeit der Antwort (ms UTC) fuer die
+  // Uhrabweichung (die Oberflaeche rechnet ab hier mit performance.now(), nicht mit der Browseruhr)
+  takeWindow?: boolean;
+  serverNow?: number;
+  vorab?: boolean; // vom Adapter vorab geladene Startdaten
+  vorabPerf?: number; // performance.now() beim Anlegen des Adapters (Zeitanker minus Hoechstalter, ui.js)
   // R2 (03): aktiver Bestand der Masterliste (Haupt-PC, Health master_list) getrennt vom
   // 6-h-Ausschnitt (counts.master). total null = unbekannt; at = Stand der Datei.
   masterActive?: { total: number | null; at: number | null };
@@ -1171,7 +1178,9 @@ export type DecideOutcome =
   | { ok: true; revision: number; previous: ZoeStatus }
   // Hotfix 7.1.5: retry "pruefung" = Bestaetigen wartet nur auf eine frische Pruefung (angefordert);
   // die Oberflaeche wiederholt den Druck dann selbst, bis die Pruefung frisch ist
-  | { ok: false; message: string; retry?: "pruefung" };
+  | { ok: false; message: string; retry?: "pruefung" }
+  // ENTWURF 0088: Klick als gebundener Auftrag; die Oberflaeche fragt live_take_finish ab
+  | { ok: false; message: string; retry: "auftrag"; order: number; expiresAt: number };
 
 // Antwort von live_decide in das ZOE-Format uebersetzen.
 export function mapDecideResult(

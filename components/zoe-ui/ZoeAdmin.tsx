@@ -16,7 +16,7 @@
 // * Bei Ausfall kein Rueckgriff auf Demo-Daten: Fehlertext + "Erneut versuchen".
 
 import { useMemo } from "react";
-import { zoeAdminGlobal, zoeDecide, zoeQuery } from "@/app/portal/admin/zoe/actions";
+import { zoeAdminGlobal, zoeDecide, zoeTakeCancel, zoeTakeStatus, zoeQuery } from "@/app/portal/admin/zoe/actions";
 import { cleanSlots, planWeek, slotKey, type ZoeMarket, type ZoeRequest, type ZoeResponse, type ZoeView } from "@/lib/zoe-ui/model";
 import { regionCookie, rememberRegion } from "@/lib/zoe-ui/brand";
 import { ZOE_CLASSIC_ADMIN } from "@/lib/zoe-ui/entry";
@@ -63,6 +63,8 @@ export function ZoeAdmin({ start, market, initial = null }: { start: ZoeView; ma
     // nur einmal, nur fuer genau dieselbe Startabfrage, nur kurz nach dem Laden
     let pending = initial;
     const born = Date.now();
+    // Klickfenster: Zeitpunkt des Anlegens auf der performance-Uhr (Anker fuer Vorab-Daten, ui.js)
+    const bornPerf = typeof performance !== "undefined" ? performance.now() : NaN;
     return {
       staleAfterMs: STALE_AFTER_MS,
       async query(input) {
@@ -70,7 +72,7 @@ export function ZoeAdmin({ start, market, initial = null }: { start: ZoeView; ma
         const pre = pending;
         pending = null;
         // Codex P3: Alter ab dem Serverabruf (at) UND ab dem Laden pruefen
-        if (pre && Date.now() - pre.at < INITIAL_MAX_AGE_MS && Date.now() - born < INITIAL_MAX_AGE_MS && sameRequest(pre.req, input)) return pre.data;
+        if (pre && Date.now() - pre.at < INITIAL_MAX_AGE_MS && Date.now() - born < INITIAL_MAX_AGE_MS && sameRequest(pre.req, input)) return { ...pre.data, vorab: true, vorabPerf: bornPerf }; // Klickfenster-Anker (ui.js)
         const res = await zoeQuery(input);
         if (!res.ok) throw fail(res.message);
         return res.data;
@@ -81,8 +83,20 @@ export function ZoeAdmin({ start, market, initial = null }: { start: ZoeView; ma
         const res = await zoeDecide({ id, state, version, market: currentMarket, ...(confirm ? { confirm } : {}),
           ...(typeof expectRoom === "string" ? { expectRoom } : {}), ...(typeof expectSession === "number" ? { expectSession } : {}) });
         // Hotfix 7.1.5: Kennzeichen "Pruefung laeuft" an die Oberflaeche durchreichen
-        if (!res.ok) throw Object.assign(fail(res.message), res.retry ? { retry: res.retry } : {});
+        if (!res.ok) throw Object.assign(fail(res.message), "retry" in res && res.retry ? { retry: res.retry } : {},
+          "order" in res ? { order: res.order, expiresAt: res.expiresAt } : {});
         return { revision: res.revision, previous: res.previous };
+      },
+      // ENTWURF 0088: Auftrag abfragen (verlaengert nichts) und abbrechen
+      async takeStatus({ order }) {
+        const res = await zoeTakeStatus({ order });
+        if (!res.ok) throw Object.assign(fail(res.message), res.closed ? { closed: true } : {});
+        return res.done ? { done: true as const, revision: res.revision } : { done: false as const, reason: res.reason };
+      },
+      async takeCancel({ order }) {
+        // Codex B1-0845: ein nicht bestaetigter Abbruch ist KEIN Erfolg
+        const res = await zoeTakeCancel({ order });
+        if (!res.ok) throw fail("Abbruch nicht bestätigt.");
       },
       // ZOE 1.4: globales Deaktivieren (Masterliste, Dialog mit Begruendung)
       async global({ id, action, version, confirm, reason }) {

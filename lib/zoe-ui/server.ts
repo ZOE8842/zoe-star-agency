@@ -17,6 +17,7 @@ import { prepareCreatorDetails, type OfficialCreator } from "./creator-detail";
 import { readMonthlyMetrics } from "@/lib/planung/snapshot";
 import { alertState, roomAttribution, attributeEvents, markingsFor, supportFor, tileHint, type ZoeSupport } from "@/lib/supporter/events";
 import { supporterAlerts } from "@/lib/zoe-ui/supporter";
+import { takeUntilFor, takeWindowEnabled } from "@/lib/zoe-ui/take-window";
 import {
   computeDelta,
   formatAge,
@@ -455,6 +456,11 @@ function feedText(full: BoardView | null, market: ZoeMarket, now: number): { tex
 function candRooms(data: LiveData): CandRoom[] {
   const master = new Set(data.rooms.filter(r => r.row.in_master && r.row.creator_id)
     .map(r => r.market + ":" + r.row.creator_id));
+  // MASTER-1511 (Codex 23.12.): Eine ausdrueckliche Feed-/Backstage-Quelle des aktuellen Raums darf nicht durch
+  // einen aelteren Master-Raum desselben Creators verdeckt werden (die Aktion prueft den aktuellen Raum). Ohne
+  // Label bleibt die Masterkennung wie bisher. Freistatus, Agentur- und Teampruefung sind davon unberuehrt.
+  const isNew = (r: LiveData["rooms"][number]) => !r.row.in_master && Array.isArray(r.row.labels)
+    && (r.row.labels.includes("neu") || r.row.labels.includes("backstage"));
   return data.rooms.map((r) => ({
     id: r.row.creator_id,
     market: r.market,
@@ -464,9 +470,9 @@ function candRooms(data: LiveData): CandRoom[] {
     at: r.at,
     start: r.start,
     startKnown: r.row.started_at !== null,
-    inMaster: r.row.in_master || master.has(r.market + ":" + r.row.creator_id),
+    inMaster: r.row.in_master || (!isNew(r) && master.has(r.market + ":" + r.row.creator_id)),
     isTeam: r.row.is_team,
-    neu: !r.row.in_master && Array.isArray(r.row.labels) && (r.row.labels.includes("neu") || r.row.labels.includes("backstage")),
+    neu: isNew(r),
     backstage: !r.row.in_master && Array.isArray(r.row.labels) && r.row.labels.includes("backstage"),
     frSuche: r.row.market === "FR" && Array.isArray(r.row.labels) && r.row.labels.includes("fr_suche"),
     // 7.1.9: berechneter Raumwert (Geschenke × Katalogpreis); bei room_ws ignoriert
@@ -891,6 +897,11 @@ export async function zoeQueryData(
   const extrasMissing: string[] = [];
   const all = buildCandidates(candInput);
   const page = queryProfiles(all, req);
+  // Klickfenster: Ende aus derselben Frist wie live_take_click (take-window.ts); eigene Creator haben kein "Bestätigen"
+  for (const p of page.items) {
+    const bis = p.own ? undefined : takeUntilFor(p);
+    if (bis !== undefined) p.takeUntil = bis;
+  }
   if (recruiting) {
     const [profiles, history] = await Promise.allSettled([
       loadScoutProfiles(sb, req.market, page.items.map(p => ({ id: p.id, market: p.market, isTeam: p.own }))),
@@ -1051,6 +1062,9 @@ export async function zoeQueryData(
       // R2 (03): aktiver Bestand getrennt vom 6-h-Ausschnitt (nur Zahl und Stand, keine Liste)
       ...(recruiting ? { masterActive: masterListOf(data, req.market) } : {}),
       teamOK: !own.stale && own.liveCount !== null,
+      // Klickfenster: Schalter und Serverzeit fuer die Karte
+      takeWindow: takeWindowEnabled(),
+      serverNow: Date.now(),
       total: page.total,
       items: page.items,
       // B3 (20.12.): ohne aktuelle Quelle keine 0, sondern "Stand unklar" (null)

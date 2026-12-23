@@ -16,9 +16,8 @@
 import { z } from "zod";
 import { revalidatePath } from "next/cache";
 import { requireAdmin } from "@/lib/supabase/auth-helpers";
-import { isMissingRelation, loadLiveData, selectInput } from "@/lib/live/data";
+import { isMissingRelation, loadLiveData } from "@/lib/live/data";
 import { hasLiveAccess } from "@/lib/live/access-once";
-import { CHECK_TTL_MS, TAKE_CHECK_TTL_MS, TAKE_ROOM_TTL_MS, TakeError, validateTake } from "@/lib/live/selection";
 import { loadHides, zoeQueryData, type QueryOutcome } from "@/lib/zoe-ui/server";
 import {
   DECIDE_MESSAGES,
@@ -77,9 +76,6 @@ const DecideInput = z.object({
   expectRoom: z.string().regex(/^[0-9]{1,32}$/).optional(),
   expectSession: z.number().int().min(0).optional(),
 });
-
-const hhmm = (t: number) =>
-  new Date(t).toLocaleTimeString("de-DE", { timeZone: "Europe/Berlin", hour: "2-digit", minute: "2-digit" });
 
 export async function zoeDecide(raw: unknown): Promise<DecideOutcome> {
   const { supabase, user } = await requireAdmin();
@@ -205,35 +201,45 @@ export async function zoeDecide(raw: unknown): Promise<DecideOutcome> {
     if (room.row.in_master !== true) {
       return { ok: false, message: "Neue Kandidaten und Backstage-Vorschläge lassen sich noch nicht bestätigen (Freischaltung ausstehend). Es wurde keine Prüfung angefordert." };
     }
-    const requestedAt = room.row.check_requested_at ? Date.parse(room.row.check_requested_at) : null;
-    // A slow checker may finish just after five minutes. Validate its result
-    // before replacing the request timestamp. Both 3-minute proof limits still apply.
-    let ready = false;
-    if (requestedAt !== null && Number.isFinite(requestedAt)) {
-      try {
-        validateTake(
-          { ...selectInput(data, market, now), roomTTL: TAKE_ROOM_TTL_MS, checkTTL: TAKE_CHECK_TTL_MS },
-          { id, market, room: roomId, start: room.start },
-          requestedAt,
-        );
-        ready = true;
-      } catch (e) {
-        if (!(e instanceof TakeError)) throw e;
-        if (e.reason !== "not_fresh") return { ok: false, message: DECIDE_MESSAGES.bad_request };
-        if (now - requestedAt <= CHECK_TTL_MS) {
-          return { ok: false, message: `Noch keine frische LIVE- und Einladbarkeitsprüfung nach der Anforderung um ${hhmm(requestedAt)} Uhr.`, retry: "pruefung" };
-        }
-      }
+    // ENTWURF 0088 (B1-Klick): der Klick wird ein serverseitig gebundener Auftrag (Nutzer, Creator, Markt,
+    // Raum, Sitzung, Version). Reserviert wird NUR ueber live_take_finish mit einem Ergebnis zu genau diesem
+    // Auftrag. Kein Rueckfall auf den alten Anforderungsweg oder live_decide, wenn 0088 fehlt.
+    const { data: click, error: clickError } = await supabase.rpc("live_take_click", {
+      p_creator_id: id,
+      p_market: market,
+      p_room_id: roomId,
+      p_session: expectSession,
+      p_expected_version: plan.expectedVersion,
+    });
+    if (clickError) {
+      // Pruefer-P3: nur eine fehlende Funktion ist "Migration offen"; sonst allgemeiner Fehler (nie Rueckfall)
+      const missing = clickError.code === "PGRST202" || clickError.code === "42883" || /does not exist|could not find the function/i.test(clickError.message ?? "");
+      return { ok: false, message: missing
+        ? "Bestätigen per Auftrag ist noch nicht eingerichtet (Migration 0088 offen). Nichts angefordert."
+        : "Bestätigen fehlgeschlagen. Nichts reserviert. Bitte Status prüfen." };
     }
-    if (!ready) {
-      const { error } = await supabase.rpc("live_request_check", { p_market: market, p_room_id: roomId });
-      if (error) return { ok: false, message: "Prüfung konnte nicht angefordert werden." };
-      return {
-        ok: false,
-        message: "Frische Prüfung angefordert. „Zu mir“ klappt, sobald LIVE-Status und Einladbarkeit danach neu gemeldet sind.",
-        retry: "pruefung",
-      };
+    const c = (click ?? {}) as { ok?: unknown; reason?: unknown; order?: unknown; expires_at?: unknown; waiting?: unknown; retry_in_s?: unknown };
+    const order = asOrderId(c.order);
+    if (c.ok === true && order !== null) {
+      // expires_at fehlt oder ist unlesbar: Auftrag trotzdem verfolgen (NaN = Frist unbekannt)
+      // 0088 v6: Pruefbudget gerade ausgeschoepft -> Auftrag wartet, die Anforderung wird nachgeholt (nie ueber das Budget)
+      return { ok: false, retry: "auftrag", order, expiresAt: typeof c.expires_at === "string" ? Date.parse(c.expires_at) : Number.NaN,
+        message: c.waiting === "kein_pruefbudget"
+          ? "Ausgewählt. Prüfbudget gerade ausgeschöpft, Prüfung wird nachgeholt. Noch nicht reserviert."
+          : "Ausgewählt. Prüfung läuft. Noch nicht reserviert." };
     }
+    // 0088 v6/v6.3: Wartezeit bis zur naechsten moeglichen Anforderung nennen
+    const minuten = typeof c.retry_in_s === "number" && Number.isFinite(c.retry_in_s) ? Math.max(1, Math.ceil(c.retry_in_s / 60)) : null;
+    const spaeter = minuten ? " In etwa " + minuten + " Min. erneut versuchen." : "";
+    if (c.reason === "gerade_geprueft") {
+      // Oberchat (23.12.): neue LIVE-Sichtung ist zusaetzlich noetig; keine Zusage, dass es dann klappt
+      return { ok: false, message: "Kürzlich geprüft, Ergebnis reicht nicht für eine Reservierung. Nichts angefordert. "
+        + (minuten ? "Frühestens in etwa " + minuten + " Min. erneut versuchen, sobald das LIVE neu gesehen wurde." : "Später erneut versuchen, sobald das LIVE neu gesehen wurde.") };
+    }
+    if (c.reason === "pruefung_nicht_moeglich") {
+      return { ok: false, message: "Für dieses LIVE steht noch eine ältere Prüfanforderung ohne Antwort. Eine neue Prüfung ist gerade nicht möglich, nichts angefordert." + spaeter };
+    }
+    return { ok: false, message: TAKE_CLICK_MESSAGES[String(c.reason)] ?? "Nichts angefordert. Bitte Status prüfen." };
   }
 
   const { data: res, error } = await supabase.rpc("live_decide", {
@@ -287,4 +293,111 @@ export async function zoeAdminGlobal(raw: unknown): Promise<DecideOutcome> {
   }
   revalidatePath("/portal/admin/scouting/live");
   return mapDecideResult(res as { ok?: unknown; reason?: unknown; version?: unknown } | null, "active");
+}
+
+// Pruefer-P3: bigint kann als Zahl oder als Ziffern-String ankommen
+function asOrderId(v: unknown): number | null {
+  const n = typeof v === "number" ? v : typeof v === "string" && /^[1-9][0-9]{0,15}$/.test(v) ? Number(v) : Number.NaN;
+  return Number.isSafeInteger(n) && n > 0 ? n : null;
+}
+
+// ENTWURF 0088 · Meldungen zu live_take_click (kein Auftrag angelegt)
+const TAKE_CLICK_MESSAGES: Record<string, string> = {
+  live_not_fresh: "Letzte LIVE-Sichtung älter als 3 Minuten. Nichts angefordert. Bitte warten, bis das Profil wieder frisch gesehen wurde.",
+  session_changed: "Status hat sich geändert. Nichts angefordert, bitte neu entscheiden.",
+  room_unknown: "Raum nicht mehr im Datenstand. Nichts angefordert.",
+  version_conflict: "Status hat sich geändert. Nichts angefordert, bitte neu entscheiden.",
+  already_decided: "Schon vergeben oder entschieden. Nichts angefordert.",
+  not_candidate: "Kein Scouting-Kandidat mehr. Nichts angefordert.",
+  anderer_raum: "Creator ist inzwischen in einem anderen LIVE. Nichts angefordert, bitte neu laden.",
+  bad_request: "Ungültige Anfrage. Nichts angefordert.",
+  // 0088 v6
+  anforderung_zukunft: "Prüfanforderung mit ungültiger Zeit. Nichts angefordert, bitte später erneut versuchen.",
+  pruefung_gesperrt: "Für dieses LIVE wurde schon einmal ohne Antwort nachgefragt. Keine weitere Prüfung möglich, nichts angefordert.",
+  anforderung_geaendert: "Prüfanforderung hat sich gerade geändert. Nichts angefordert, bitte erneut versuchen.",
+  befund_zukunft: "Prüfergebnis mit ungültiger Zeit. Nichts angefordert, bitte später erneut versuchen.",
+};
+
+// ENTWURF 0088 · Meldungen zu live_take_finish (Auftrag geschlossen)
+const TAKE_END_MESSAGES: Record<string, string> = {
+  frist: "Prüfung kam nicht rechtzeitig. Nicht reserviert, bitte erneut bestätigen.",
+  beleg_alt: "Prüfergebnis zu alt. Nicht reserviert, bitte erneut bestätigen.",
+  negativ: "Prüfung negativ oder widersprüchlich. Nicht reserviert.",
+  ended: "LIVE beendet. Nicht reserviert.",
+  session_changed: "Neue LIVE-Sitzung. Nicht reserviert, bitte neu entscheiden.",
+  anderer_raum: "Creator ist in einem anderen LIVE. Nicht reserviert, bitte neu entscheiden.",
+  room_unknown: "Raum nicht mehr im Datenstand. Nicht reserviert.",
+  not_candidate: "Kein Scouting-Kandidat mehr. Nicht reserviert.",
+  version_conflict: "Inzwischen anders vergeben oder entschieden. Nicht reserviert.",
+  nutzer: "Abgebrochen. Nicht reserviert.",
+  neuer_klick: "Durch neue Auswahl ersetzt.",
+  ausgeblendet: "Für dich ausgeblendet. Nicht reserviert.",
+  // 0088 v6
+  // 0088 v6.6 (Pruefer A P3-3): ohne Anforderung bis zur Frist - Budget oder fehlende Sichtung
+  kein_pruefbudget: "Prüfung konnte nicht angefordert werden (Prüfbudget ausgeschöpft oder keine frische LIVE-Sichtung). Nicht reserviert, bitte später erneut bestätigen.",
+  nicht_einladbar: "Prüfung negativ oder nicht eindeutig. Nicht reserviert.",
+  sichtung_fehlt: "Prüfung positiv, aber keine frische LIVE-Sichtung danach. Nicht reserviert, bitte erneut bestätigen.",
+  beleg_ungueltig: "Prüfergebnis passt nicht zu diesem LIVE. Nicht reserviert.",
+  anforderung_erneuert: "Prüfung wurde neu angefordert und kam nicht rechtzeitig. Nicht reserviert, bitte erneut bestätigen.",
+  pruefung_gesperrt: "Keine weitere Prüfung möglich. Nicht reserviert.",
+  anforderung_geaendert: "Prüfanforderung hat sich geändert. Nicht reserviert, bitte erneut bestätigen.",
+  bad_request: "Ungültige Anfrage. Nicht reserviert.",
+  anforderung_zukunft: "Prüfanforderung mit ungültiger Zeit. Nicht reserviert, bitte später erneut bestätigen.",
+  befund_zukunft: "Prüfergebnis mit ungültiger Zeit. Nicht reserviert, bitte später erneut bestätigen.",
+  pruefung_nicht_moeglich: "Für dieses LIVE steht noch eine ältere Prüfanforderung ohne Antwort. Nicht reserviert, bitte später erneut bestätigen.",
+};
+
+// 0088 v6: Gruende, mit denen der Server den Auftrag offen laesst (weiter warten)
+const TAKE_WAIT_REASONS = new Set(["wartet", "live_nicht_frisch", "beleg_alt", "status_unklar", "kein_pruefbudget", "angefordert",
+  "anforderung_unklar", "anforderung_erneuert", "wartet_sichtung_fehlt", "wartet_anderer_raum", "wartet_beleg_ungueltig",
+  "wartet_sichtung_fuer_anforderung"]);
+
+export type TakeStatus =
+  | { ok: true; done: true; revision: number }
+  | { ok: true; done: false; waiting: true; reason: string }
+  // closed: der Server hat den Auftrag selbst geschlossen (kein Abbruch noetig); sonst Status unklar
+  | { ok: false; message: string; closed?: true };
+
+const OrderInput = z.object({ order: z.number().int().min(1) });
+
+// Abschluss abfragen (gepollt). Verlaengert nichts; reserviert nur, wenn live_take_finish alles belegt.
+export async function zoeTakeStatus(raw: unknown): Promise<TakeStatus> {
+  const { supabase } = await requireAdmin();
+  if (!(await hasLiveAccess(supabase))) return { ok: false, message: NO_ACCESS };
+  const parsed = OrderInput.safeParse(raw);
+  if (!parsed.success) return { ok: false, message: DECIDE_MESSAGES.bad_request };
+  const { data, error } = await supabase.rpc("live_take_finish", { p_order_id: parsed.data.order });
+  // Pruefer-P3 (9a7ca39): Antwort fehlt -> Ausgang unklar, nicht "nicht reserviert" behaupten
+  if (error) return { ok: false, message: "Status unklar. Bitte Meine Auswahl prüfen." };
+  const r = (data ?? {}) as { ok?: unknown; state?: unknown; reason?: unknown; version?: unknown };
+  const version = typeof r.version === "number" ? r.version : typeof r.version === "string" && /^[0-9]{1,9}$/.test(r.version) ? Number(r.version) : null;
+  if (r.ok === true && r.state === "erledigt" && version !== null) {
+    revalidatePath("/portal/admin/scouting/live");
+    return { ok: true, done: true, revision: version };
+  }
+  // Pruefer-P2: auch beleg_alt (neue Pruefung kommt) und status_unklar laesst der Server offen -> weiter warten
+  if (r.state === "offen" && typeof r.reason === "string" && TAKE_WAIT_REASONS.has(r.reason)) {
+    return { ok: true, done: false, waiting: true, reason: r.reason };
+  }
+  if (r.reason === "not_owner") return { ok: false, message: "Auftrag gehört nicht zu dir. Nichts reserviert.", closed: true };
+  // Pruefer-P3: zweiter Tab, Auftrag schon erledigt -> ehrlich melden statt "Nicht reserviert"
+  if (r.state === "erledigt") {
+    revalidatePath("/portal/admin/scouting/live");
+    return { ok: false, message: "Bereits zugeordnet (anderer Tab). Ansicht neu laden.", closed: true };
+  }
+  // Server hat geschlossen (state abgelehnt/abgelaufen/abgebrochen): Grund melden, KEIN Abbruch mehr senden
+  if (r.state === "abgelehnt" || r.state === "abgelaufen" || r.state === "abgebrochen") {
+    return { ok: false, message: TAKE_END_MESSAGES[String(r.reason)] ?? "Nicht reserviert. Bitte Status prüfen.", closed: true };
+  }
+  return { ok: false, message: "Status unklar. Bitte Meine Auswahl prüfen." };
+}
+
+// Abbrechen: danach reserviert nichts mehr automatisch.
+export async function zoeTakeCancel(raw: unknown): Promise<{ ok: boolean }> {
+  const { supabase } = await requireAdmin();
+  if (!(await hasLiveAccess(supabase))) return { ok: false };
+  const parsed = OrderInput.safeParse(raw);
+  if (!parsed.success) return { ok: false };
+  const { data, error } = await supabase.rpc("live_take_cancel", { p_order_id: parsed.data.order });
+  return { ok: !error && (data as { ok?: unknown } | null)?.ok === true };
 }
