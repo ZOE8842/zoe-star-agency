@@ -1,0 +1,128 @@
+// Push · Versandaufträge (0086) in isolierter Testdatenbank (PGlite). Kein Gerät, kein Netz.
+// Belegt Regel F: ohne von Nesip angelegten Auftrag kein Versand; Auftrag einmalig, mit Lease, nur mit Token abschließbar.
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import {readFileSync} from 'node:fs'
+import {createHash, randomUUID} from 'node:crypto'
+import {PGlite} from '@electric-sql/pglite'
+
+const r = (p) => readFileSync(new URL('../supabase/migrations/' + p, import.meta.url), 'utf8')
+const hash = (s) => createHash('sha256').update(s).digest('hex')
+const A = '7100000000000000001', B = '7100000000000000002', ADMIN = randomUUID(), FREMD = randomUUID()
+
+async function setup() {
+  const pg = new PGlite()
+  await pg.exec(`
+    create role anon; create role authenticated; create role service_role; create schema auth;
+    create function auth.uid() returns uuid language sql stable as $$ select nullif(current_setting('test.uid', true), '')::uuid $$;
+    create table public.profiles (id uuid primary key, role text);
+    create table public.portal_settings (admin_ids uuid[]);
+    insert into public.profiles values ('${ADMIN}', 'admin'), ('${FREMD}', 'creator');
+    insert into public.portal_settings values (array['${ADMIN}'::uuid]);
+    create function public.portal_is_allowed_admin() returns boolean language sql stable as
+      $$ select exists (select 1 from public.portal_settings s join public.profiles p on p.id = auth.uid() where p.role='admin' and p.id = any(s.admin_ids)) $$;
+  `)
+  await pg.exec(r('0070_push_planung.sql'))
+  await pg.exec(r('0077_push_geraeteversand.sql'))
+  await pg.exec(r('0086_push_send_orders.sql'))
+  await pg.exec(`create or replace function public.push_clock() returns timestamptz language sql stable as
+    $$ select coalesce(nullif(current_setting('test.now', true), '')::timestamptz, now()) $$;`)
+  const one = async (sql, p = []) => Object.values((await pg.query(sql, p)).rows[0])[0]
+  const uid = (u) => pg.query(`select set_config('test.uid', $1, false)`, [u ?? ''])
+  await uid(ADMIN)
+  const camp = await one(`select public.push_admin_campaign('DE', (current_date + ((10 - extract(isodow from current_date)::int) % 7 + 7))::date)`)
+  const week = await one(`select week_start::text from public.push_campaigns where id = $1`, [camp.campaign_id])
+  const rows = JSON.stringify([[A, 'test_a'], [B, 'test_b']].map(([creator_id, handle]) => ({creator_id, handle, language: 'DE', origin: 'test', eligible: true})))
+  assert.equal((await one(`select public.push_admin_roster($1, $2::jsonb, now(), true, 'test')`, [camp.campaign_id, rows])).ok, true)
+  await uid(null)
+  const req = (ids, best, admin = ADMIN) => one(`select public.push_send_request($1, $2::date, $3::text[], $4)`, [admin, week, ids, best])
+  const claim = () => one(`select public.push_send_claim()`)
+  const hb = (id, t) => one(`select public.push_send_heartbeat($1, $2)`, [id, t])
+  const fin = (id, t, s) => one(`select public.push_send_finish($1, $2, $3, 'test')`, [id, t, s])
+  return {pg, one, uid, cid: camp.campaign_id, week, req, claim, hb, fin}
+}
+
+test('Ohne Nesips Auftrag kein Versand: falscher Admin, falsche Bestätigung, leere Liste', async () => {
+  const d = await setup()
+  assert.equal((await d.req([A], 'SENDEN 1', FREMD)).reason, 'forbidden')
+  assert.equal((await d.req([A], 'SENDEN 2')).reason, 'not_confirmed')
+  assert.equal((await d.req([A], 'senden 1')).reason, 'not_confirmed')
+  assert.equal((await d.req([], 'SENDEN 0')).reason, 'bad_count')
+  const c = await d.claim()
+  assert.equal(c.order, null)                                   // nichts abzuholen
+})
+
+test('Auftrag einmalig: anlegen, doppelt, abholen mit Token, busy, Heartbeat nur mit Token, Abschluss nur mit Token', async () => {
+  const d = await setup()
+  const r1 = await d.req([A, B], 'SENDEN 2')
+  assert.deepEqual([r1.ok, r1.created, r1.duplicates], [true, 2, 0])
+  assert.equal((await d.req([A], 'SENDEN 1')).duplicates, 1)  // offener Auftrag je Creator nur einmal
+  const c1 = await d.claim()
+  assert.equal(c1.order.creator_id, A); assert.ok(c1.order.token)
+  assert.equal((await d.claim()).reason, 'busy')              // nie zwei gleichzeitig
+  assert.equal((await d.hb(c1.order.id, randomUUID())).ok, false)
+  assert.equal((await d.hb(c1.order.id, c1.order.token)).ok, true)
+  assert.equal((await d.fin(c1.order.id, randomUUID(), 'gesendet')).ok, false)
+  assert.equal((await d.fin(c1.order.id, c1.order.token, 'gesendet')).ok, true)
+  assert.equal((await d.fin(c1.order.id, c1.order.token, 'gesendet')).ok, false)   // kein zweiter Abschluss
+  const c2 = await d.claim()
+  assert.equal(c2.order.creator_id, B)
+})
+
+test('Nicht sendbar -> ganze Anfrage verworfen (Antwort da, Geräteversand läuft, Kopierweg-Link aktiv)', async () => {
+  const d = await setup()
+  await d.uid(ADMIN)
+  assert.equal((await d.one(`select public.push_admin_link($1, $2, $3)`, [d.cid, A, hash('k'.repeat(40))])).ok, true)
+  await d.uid(null)
+  await assert.rejects(() => d.req([A, B], 'SENDEN 2'), /nicht sendbar \(link_manual\)/)
+  assert.equal(await d.one(`select count(*)::int from public.push_send_orders`), 0)
+})
+
+test('Abgelaufene Lease: Storno erst nach +5 Min. als unklar; Heartbeat danach false', async () => {
+  const d = await setup()
+  await d.req([A], 'SENDEN 1')
+  const c = await d.claim()
+  await d.pg.query(`update public.push_send_orders set lease_until = now() - interval '6 minutes' where id = $1`, [c.order.id])
+  assert.equal((await d.hb(c.order.id, c.order.token)).ok, false)
+  await d.uid(ADMIN)
+  assert.equal((await d.one(`select public.push_send_cancel($1)`, [c.order.id])).ok, true)
+  assert.equal(await d.one(`select status from public.push_send_orders where id = $1`, [c.order.id]), 'unklar')
+})
+
+test('Rechte: Anlegen/Abholen/Heartbeat/Abschluss nur service_role; Storno nur authenticated (Admin)', async () => {
+  const d = await setup()
+  for (const f of ['push_send_request(uuid, date, text[], text)', 'push_send_claim()', 'push_send_heartbeat(bigint, uuid)', 'push_send_finish(bigint, uuid, text, text)']) {
+    for (const role of ['anon', 'authenticated']) assert.equal(await d.one(`select has_function_privilege($1, $2, 'execute')`, [role, 'public.' + f]), false, role + f)
+    assert.equal(await d.one(`select has_function_privilege('service_role', $1, 'execute')`, ['public.' + f]), true)
+  }
+  assert.equal(await d.one(`select has_function_privilege('anon', 'public.push_send_cancel(bigint)', 'execute')`), false)
+})
+
+test('Codex P2: abgestürzter Worker blockiert nicht; Plan kennzeichnet Kopierweg-Link und offenen Auftrag', async () => {
+  const d = await setup()
+  await d.req([A, B], 'SENDEN 2')
+  const c = await d.claim()
+  await d.pg.query(`update public.push_send_orders set lease_until = now() - interval '6 minutes' where id = $1`, [c.order.id])
+  const c2 = await d.claim()                                   // alter Lauf -> unklar, nächster Auftrag kommt dran
+  assert.equal(c2.order.creator_id, B)
+  assert.equal(await d.one(`select status from public.push_send_orders where id = $1`, [c.order.id]), 'unklar')
+  const p = await d.one(`select public.push_device_plan('DE', $1::date)`, [d.week])
+  const b = p.rows.find((r) => r.creator_id === B)
+  assert.equal(b.order_offen, true); assert.equal(b.link_manual, false)
+})
+
+test('Codex P2: nach Fehlschlag von Hand neu ausgestellter Link -> link_manual in Plan und Anfrage', async () => {
+  const d = await setup()
+  await d.req([A], 'SENDEN 1')
+  const c = await d.claim()
+  const cl = await d.one(`select public.push_device_claim($1, $2, 'zoe_sender', 'test_a')`, [d.cid, A])
+  await d.one(`select public.push_device_issue($1, $2, $3, $4)`, [d.cid, A, hash('g'.repeat(40)), cl.link_revision])
+  await d.one(`select public.push_device_mark($1, $2, 'fehlgeschlagen')`, [d.cid, A])
+  await d.fin(c.order.id, c.order.token, 'fehler')
+  await d.uid(ADMIN)
+  assert.equal((await d.one(`select public.push_admin_link($1, $2, $3, 1)`, [d.cid, A, hash('h'.repeat(40))])).ok, true)
+  await d.uid(null)
+  const p = await d.one(`select public.push_device_plan('DE', $1::date)`, [d.week])
+  assert.equal(p.rows.find((r) => r.creator_id === A).link_manual, true)
+  await assert.rejects(() => d.req([A], 'SENDEN 1'), /link_manual/)
+})
