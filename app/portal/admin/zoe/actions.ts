@@ -180,6 +180,11 @@ export async function zoeDecide(raw: unknown): Promise<DecideOutcome> {
     if (!room.data) return { ok: false, message: DECIDE_MESSAGES.room_unknown };
     roomId = (room.data as { room_id: string }).room_id;
   } else {
+    // B1 (Codex-P2 0731): ohne Bindung an Raum UND Sitzung nie zuordnen und nie anfordern
+    // (sonst waehlte der Server bei Raumwechsel den neuesten Raum, ggf. eine andere Sitzung).
+    if (expectRoom === undefined || expectSession === undefined) {
+      return { ok: false, message: "Stand veraltet. Nichts bestätigt, keine Prüfung angefordert. Bitte neu laden und erneut bestätigen." };
+    }
     // Gruen: wie decideLive (scouting/live/actions.ts) frische LIVE- und
     // Einladbarkeitspruefung NACH der serverseitigen Anforderung verlangen.
     const now = Date.now();
@@ -191,7 +196,7 @@ export async function zoeDecide(raw: unknown): Promise<DecideOutcome> {
     if (!room) return { ok: false, message: DECIDE_MESSAGES.room_unknown };
     roomId = room.room;
     // B1 (Codex-P2): anderer Raum oder andere Sitzung als gedrueckt -> nichts bestaetigen, nichts anfordern
-    if ((expectRoom !== undefined && room.room !== expectRoom) || (expectSession !== undefined && room.start !== expectSession)) {
+    if (room.room !== expectRoom || room.start !== expectSession) {
       return { ok: false, message: "Status hat sich geändert. Nichts bestätigt, bitte neu entscheiden." };
     }
     // B1-Ursache (02/Oberchat 07:1x): live_decide (0068) lehnt Raeume ohne in_master als not_candidate ab.

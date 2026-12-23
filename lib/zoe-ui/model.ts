@@ -53,6 +53,7 @@ export interface ZoeProfile {
   handle: string;
   avatar?: string;
   videoKey?: string;
+  takeRoom?: string; // B1 (Codex-P2 0731): Raum-ID als Bindung fuer "Bestaetigen", unabhaengig von der Videoanzeige
   scoutUntil?: number; // excl. expiry of the current pair (room, positive check)
   backstageRoomId?: string; // Nur autorisierte eigene LIVE-Sitzung, nie als JS-Zahl.
   session?: number; // Start oder erste Sichtung als Vergleichswert im Profil. Keine Raum-ID.
@@ -952,6 +953,8 @@ export function buildCandidates(input: CandInput): ZoeProfile[] {
         version: decision?.version ?? 0,
         handle: r.handle,
         session: r.start,
+        // B1 (Codex-P2 0731): Erstklick bindet sich an diesen Raum, auch ohne videoKey
+        ...(live === true && /^[0-9]{1,32}$/.test(r.room) ? { takeRoom: r.room } : {}),
         seenAt: r.at,
         ...(r.frSuche ? { frSuche: true } : {}),
         ...(r.neu && !r.inMaster ? { neu: true } : {}),

@@ -771,8 +771,10 @@ function mount(el,api,opts={}){
  pending=true;
  try{
  /* ZOE 1.4: confirm nur aus dem Dialog "Ja, global aktivieren" (Server verlangt ihn) */
- const rc=await api.decide(confirm?{id:p.id,state,version:p.version,confirm}:{id:p.id,state,version:p.version});
- undo={id:p.id,version:rc.revision,previous:rc.previous};
+ /* B1 (Codex-P2 0731): jedes "mine" (Erstklick und Rückgängig) bindet sich an Raum und Sitzung des Profils; fehlt sie, lehnt der Server ab */
+ const bind=state==='mine'?{expectRoom:p.takeRoom,expectSession:p.session}:{};
+ const rc=await api.decide(confirm?{id:p.id,state,version:p.version,confirm}:{id:p.id,state,version:p.version,...bind});
+ undo={id:p.id,version:rc.revision,previous:rc.previous,takeRoom:p.takeRoom,session:p.session};
  /* ZOE-1.1 U4: globales Aktivieren ohne Rückgängig-Knopf (Rückgängig wäre sonst nur persönliches Ausblenden) */
  const global=state==='active'&&p.status==='off'&&!p.hidden;
  close();await refresh();toast(reverse?'Änderung rückgängig gemacht':global?'Global wieder aktiv':({off:'Für dich ausgeblendet',mine:'Dir zugeordnet',active:p.hidden?'Wieder eingeblendet':'Wieder aktiv'})[state],!reverse&&!global);
@@ -792,7 +794,7 @@ function mount(el,api,opts={}){
    el.innerHTML='<div class="sub"><strong>@'+esc(original.handle)+'</strong> · '+esc(text)+(cancel?' '+btn('cancel-take','Abbrechen','filter'):'')+'</div>';
  };
  /* 00 (Oberchat 23.12.): ehrlich, solange die Fristen nicht angepasst sind (Fenster heute 0 s) */
- const waiting='Prüfung angefordert. Noch nicht reserviert. Das kann mehr als 10 Minuten dauern und gelingt mit den aktuellen Prüffristen oft nicht. App offen lassen. Eine andere Entscheidung beendet das Warten.';
+ const waiting='Prüfung angefordert. Noch nicht reserviert. Das kann mehr als 10 Minuten dauern und gelingt mit den aktuellen Prüffristen oft nicht. App offen lassen und in dieser Ansicht bleiben. Eine andere Entscheidung, ein Ansichts- oder Marktwechsel beendet das Warten.';
  showWait(waiting);
  toast('Wird geprüft … Noch nicht reserviert.');
  const expired=()=>Date.now()-t0>=AUTO_MAX_MS_U715;
@@ -817,15 +819,15 @@ function mount(el,api,opts={}){
    if(!p){job.misses=(job.misses||0)+1;if(job.misses%2){showWait('Warte auf aktuelle LIVE- und Agenturprüfung. Noch nicht reserviert.');return later()}}
    else{
    if(p.status!=='active'||p.hidden||p.own||p.live!==true||p.eligible!=='free')return finish('Nicht mehr verfügbar. Nichts bestätigt.');
-   if(p.version!==version||p.videoKey!==original.videoKey||p.session!==original.session||p.handle!==original.handle)
+   if(p.version!==version||p.takeRoom!==original.takeRoom||p.session!==original.session||p.handle!==original.handle)
      return finish('Status hat sich geändert. Nichts bestätigt, bitte neu entscheiden.');
    }
    pending=true;
    showWait('Bestätigung wird geprüft …',false);
    try{
      /* 00 (Codex/Pruefer-P2): Server prueft gedrueckten Raum und Sitzung, auch ohne gefundenen Eintrag */
-     const rc=await api.decide({id,state:'mine',version,expectRoom:original.videoKey,expectSession:original.session});
-     stopAuto();undo={id,version:rc.revision,previous:rc.previous};await refresh();toast('Dir zugeordnet',true);
+     const rc=await api.decide({id,state:'mine',version,expectRoom:original.takeRoom,expectSession:original.session});
+     stopAuto();undo={id,version:rc.revision,previous:rc.previous,takeRoom:original.takeRoom,session:original.session};await refresh();toast('Dir zugeordnet',true);
    }catch(e){
      if(e?.retry==='pruefung'&&current()){showWait(waiting);later()}
      else{stopAuto();await refresh();toast(typeof e?.zoe==='string'?e.zoe:'Änderung nicht bestätigt. Bitte Status prüfen.')}

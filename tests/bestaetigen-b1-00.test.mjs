@@ -47,14 +47,14 @@ test('ui.js: nicht gefunden = warten; gefunden aber anderer Stand = Abbruch; Mar
   // Nicht-Master-Kandidat: sofort klarer Grund, keine Pruefanforderung (zoeDecide)
   const a = read('app/portal/admin/zoe/actions.ts')
   assert.ok(a.indexOf('if (room.row.in_master !== true)') < a.indexOf('live_request_check'))
-  assert.match(ui, /p\.version!==version\|\|p\.videoKey!==original\.videoKey\|\|p\.session!==original\.session/)
+  assert.match(ui, /p\.version!==version\|\|p\.takeRoom!==original\.takeRoom\|\|p\.session!==original\.session/)
   assert.match(ui, /if\(autoTake\)\{stopAuto\(\);toast\('Markt gewechselt\. Automatische Bestätigung beendet\.'\)\}/)
   assert.match(ui, /search:original\.handle,order:'name',only:false,support:'all',offset:0,limit:48/)
   // Quelle und Bundle gleich (nur Zeilenenden)
   const bundle = read('public/zoe-ui/zoe.js')
   assert.ok(bundle.includes("const waiting='Prüfung angefordert. Noch nicht reserviert. Das kann mehr als 10 Minuten dauern und gelingt mit den aktuellen Prüffristen oft nicht."))
   assert.doesNotMatch(ui, /Bestätigung folgt automatisch/)       // kein Versprechen einer baldigen Bestaetigung
-  assert.match(read('components/zoe-ui/ZoeOverlay.tsx'), /zoe\.js\?v=45-b1/)
+  assert.match(read('components/zoe-ui/ZoeOverlay.tsx'), /zoe\.js\?v=46-b1/)
 })
 
 test('zoeDecide: frisches verspaetetes Ergebnis wird erst geprueft, bevor die Anforderung erneuert wird', () => {
@@ -68,12 +68,19 @@ test('zoeDecide: frisches verspaetetes Ergebnis wird erst geprueft, bevor die An
 
 test('Codex/Pruefer-P2: automatische Bestaetigung bindet sich an Raum/Sitzung, ausgeblendet wird nie zugeordnet', () => {
   const ui = read('vendor/zoe-ui/src/ui.js')
-  assert.match(ui, /api\.decide\(\{id,state:'mine',version,expectRoom:original\.videoKey,expectSession:original\.session\}\)/)
-  assert.ok(read('public/zoe-ui/zoe.js').includes("expectRoom:original.videoKey,expectSession:original.session"))
+  assert.match(ui, /api\.decide\(\{id,state:'mine',version,expectRoom:original\.takeRoom,expectSession:original\.session\}\)/)
+  assert.ok(read('public/zoe-ui/zoe.js').includes("expectRoom:original.takeRoom,expectSession:original.session"))
   const a = read('app/portal/admin/zoe/actions.ts')
   assert.match(a, /expectRoom: z\.string\(\)\.regex\(\/\^\[0-9\]\{1,32\}\$\/\)\.optional\(\),/)
-  const i = a.indexOf('(expectRoom !== undefined && room.room !== expectRoom)')
+  const i = a.indexOf('if (room.room !== expectRoom || room.start !== expectSession)')
   assert.ok(i > 0 && i < a.indexOf('live_request_check'))                 // vor jeder Anforderung
+  // B1 (Codex-P2 0731): fehlende Bindung im Gruen-Fall -> Abbruch VOR Datenabruf und Anforderung
+  const g = a.indexOf('if (expectRoom === undefined || expectSession === undefined)')
+  assert.ok(g > a.indexOf('} else {', a.indexOf('plan.action === "red"')) && g < a.indexOf('loadLiveData(supabase, now)', g) && g < a.indexOf('live_request_check'))
+  assert.equal(a.slice(a.indexOf('plan.action === "undo"'), a.indexOf('plan.action === "red"')).includes('expectRoom'), false)
   assert.ok(a.indexOf('if (state === "mine" && hides.ids.has(id))') < a.indexOf('planDecision(id, current'))
   assert.match(read('components/zoe-ui/ZoeAdmin.tsx'), /typeof expectRoom === "string" \? \{ expectRoom \}/)
+  // Modell: takeRoom nur bei LIVE und gueltiger Raum-ID, unabhaengig von videoKey
+  assert.match(read('lib/zoe-ui/model.ts'), /\.\.\.\(live === true && \/\^\[0-9\]\{1,32\}\$\/\.test\(r\.room\) \? \{ takeRoom: r\.room \} : \{\}\),/)
+  assert.match(ui, /Eine andere Entscheidung, ein Ansichts- oder Marktwechsel beendet das Warten\./)
 })

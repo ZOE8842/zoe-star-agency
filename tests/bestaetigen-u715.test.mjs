@@ -19,7 +19,9 @@ async function mountScout(decideImpl, lookupTarget) {
     setTimeout: (f, ms) => { timers.push({f, ms}); return timers.length }, clearTimeout: (i) => { if (timers[i - 1]) timers[i - 1].f = null }})
   vm.runInContext(read('public/zoe-ui/zoe.js'), ctx)
   let version = 3
-  const item = () => ({id: 'sec1', market: 'DE', handle: 'anna', live: true, eligible: 'free', status: 'active', version, own: false})
+  let room = '123456789'
+  // B1 (Codex-P2 0731): Profil traegt Raum (takeRoom) und Sitzung als Bindung
+  const item = () => ({id: 'sec1', market: 'DE', handle: 'anna', live: true, eligible: 'free', status: 'active', version, own: false, takeRoom: room, session: 1700000000000})
   const query = async input => lookupTarget && input.search ? lookupTarget(input,item()) : ({total: 1, items: [item()], counts: {own: 0, live: 1, mine: 0, watch: 0}, summary: {asOf: 'Test'}})
   const calls = []
   const decide = async (args) => { calls.push(args); return decideImpl(calls.length, args) }
@@ -41,7 +43,9 @@ async function mountScout(decideImpl, lookupTarget) {
   const pending30 = () => timers.filter((x) => x.f && x.ms === 30000).length
   // Stand aendern und neu laden (wie der 30-s-Abgleich der App)
   const setVersion = (v) => { version = v }
-  return {click, tick, calls, status: () => lookup('#take-status'), toast: () => lookup('.toast').innerHTML, pending30, setVersion}
+  const setRoom = (r) => { room = r }
+  const refresh = async () => { handlers.click({target: {closest: () => ({dataset: {a: 'reload'}, closest: () => null, setAttribute() {}})}}); for (let i = 0; i < 6; i++) await settle() }
+  return {click, tick, calls, status: () => lookup('#take-status'), toast: () => lookup('.toast').innerHTML, pending30, setVersion, setRoom, refresh}
 }
 
 const retryErr = () => Object.assign(new Error('Frische Prüfung angefordert.'), {zoe: 'Frische Prüfung angefordert.', retry: 'pruefung'})
@@ -142,7 +146,7 @@ test('B1: cancel, failed lookup, room change and market switch', async () => {
     let count=0
     const ui=await mountScout(()=>{throw retryErr()},(query,item)=>{
       if(++count===1) throw Error('offline')
-      return {items:[{...item,videoKey:'different'}]}
+      return {items:[{...item,takeRoom:'987654321'}]}
     })
     await ui.click('mine')
     await ui.tick()
@@ -153,4 +157,27 @@ test('B1: cancel, failed lookup, room change and market switch', async () => {
     assert.equal(ui.pending30(),0)
     assert.equal(ui.status().hidden,true)
   }
+})
+
+test('B1 (Codex-P2 0731): Erstklick sendet Raum und Sitzung, Rueckgaengig nach Freigabe ebenso', async () => {
+  const ui = await mountScout(() => ({revision: 4, previous: 'active'}))
+  await ui.click('mine')
+  assert.deepEqual({...ui.calls[0]}, {id: 'sec1', state: 'mine', version: 3, expectRoom: '123456789', expectSession: 1700000000000})
+  // Freigeben (active) ohne Bindung, Rueckgaengig (= wieder mine) mit der Bindung des freigegebenen Profils
+  const r = await mountScout((n) => n === 1 ? {revision: 5, previous: 'mine'} : {revision: 6, previous: 'active'})
+  await r.click('active')
+  assert.equal('expectRoom' in r.calls[0], false)
+  await r.click('undo')
+  assert.deepEqual({...r.calls[1]}, {id: 'sec1', state: 'mine', version: 5, expectRoom: '123456789', expectSession: 1700000000000})
+})
+
+test('B1 (Codex-P2 0731): Raumwechsel zwischen Anzeige und Erstklick: Server bekommt den ANGEZEIGTEN Raum', async () => {
+  // Anzeige zeigt Raum 123456789; danach wechselt der Raum serverseitig. Der Klick bindet an den angezeigten Raum,
+  // der Server (zoeDecide) lehnt dann ohne Anforderung ab (statisch unten belegt).
+  const ui = await mountScout(() => { throw Object.assign(new Error('x'), {zoe: 'Status hat sich geändert. Nichts bestätigt, bitte neu entscheiden.'}) })
+  ui.setRoom('555')                      // Server kennt jetzt einen anderen Raum, die Liste ist noch nicht neu geladen
+  await ui.click('mine')
+  assert.equal(ui.calls[0].expectRoom, '123456789')
+  assert.equal(ui.pending30(), 0)        // kein automatisches Warten, keine Wiederholung
+  assert.match(ui.toast(), /Status hat sich geändert/)
 })
