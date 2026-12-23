@@ -27,7 +27,7 @@ test('H2: profile passes room and source state to history',()=>{
   assert.match(src('ui'),/creatorDetailPanel\(p\.detail,result\?\.supportState,result\?\.supportRoomWs\)/)
 })
 
-// HISTORIE-1015 (Codex 23.12.): Euler belegt mit ENTER nur den Eintritt, nicht die Anwesenheit.
+// HISTORIE-1015 (Codex 23.12.): Die Raumerfassung belegt mit ENTER nur den Eintritt, nicht die Anwesenheit.
 // Ohne handle in der Karteikarte darf kein "Nicht @ zugerechnet." erscheinen.
 test('Historische Besuche belegen nur den Eintritt, Gastgeschenke bleiben ohne Host-Zuordnung',()=>{
   for (const own of [true,false]) {
