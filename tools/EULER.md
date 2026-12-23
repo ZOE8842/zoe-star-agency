@@ -1,0 +1,32 @@
+# An Aura, 00, 02 und 04 · EulerStream für ZOE · 23.12.2026
+
+Nesip möchte alle im vorhandenen Zugang sinnvoll nutzbaren Euler-Funktionen für LIVE-Scouting, Supporter und Creator-Profile ausschöpfen. Kein Tarifwechsel, kein Umzug, keine Freigabe zur Umgehung der Quellensperre. Der separate Patch ZOE-Euler-2312.patch liegt im Übergabeordner. Basis hotfix/u719 bei 1f63dc3. Nur neue Dateien, keine Migration, keine Änderungen am laufenden Portal.
+
+## Was jetzt am Haupt-PC geprüft werden kann
+
+- 02 bitte im vorhandenen autorisierten Dienstkontext die Kontingente abrufen. tools/zoe_euler.py liest bei Direktaufruf nur EULER_API_KEY aus der Prozessumgebung und ruft accounts/me sowie accounts/me/rate_limits auf. Alternativ limits mit dem bereits im Dienst geladenen Schlüssel aufrufen. Keine Schlüssel kopieren, kein Logging von URLs oder Rohantworten. Nur die aggregierten Grenzwerte und den im Dashboard bestätigten Tarif zurückmelden. Die anonyme Auskunft ist kein Kontonachweis.
+- Die Kontingente für parallele Räume, verschiedene Räume pro Tag und Webhooks separat prüfen. Falls freigegeben, LIVE-Startmeldungen für priorisierte Team-Profile prüfen. Sie sind nur ein Anlass zur aktuellen Raumprüfung. Keine Agenturfreiheit aus Startmeldungen, Rankings oder Agenturverzeichnissen ableiten. Masterliste, Prüfdienst und Backstage bleiben eigenständig.
+- 04 bitte gespeicherte, zur internen Auswertung erlaubte v3-Bundles gegen Room.convert prüfen, sofern vorhanden. Keine echten Ereignisse oder personenbezogenen Daten weiterreichen. Die benötigten Felder sind im SDK typisiert. Die tatsächliche Lieferung ist offen. Rückmeldung bitte auch zu Bild, Laufzeit, Zuschauerwerten, Geschenkwert und Empfänger bei Gast-LIVEs.
+
+## Schnittstelle und Prüfgrenzen
+
+Python 3.11+ für Verarbeitung und Kontingentprüfung. Für die isolierte Probe und deren Mock-Test zusätzlich websockets mit synchronem Client, lokal getestet mit 17.4. Keine automatische Installation.
+
+- Room(market, room_id, creator_id, started_at) mit belegter sec_uid und ISO-Zeit aus einer bestehenden, eindeutig zugeordneten Sitzung. Kein automatischer Wechsel vom Signaturweg. Keine Verbindung bei bestehender Sperre.
+- Room.convert(bundle, snapshot, now_ms) erwartet Euler-JSON v3 mit messages und eine vollständige aktive ZOE-Watchlist mit generated_at, count und items. Watchlist spätestens nach fünf Minuten erneuern. Bei fehlender Aktivierung, unklarer Zuordnung oder unbekannter ID keine Host-Zurechnung. Nachlauf ist standardmäßig nicht in Echtzeit. Keine Katalog-Hochrechnung. Nur echte Eintrittsnachrichten. Den Wert von RoomUserSeq.total vor produktiver Nutzung mit einer echten zeitgleichen Zuschaueranzeige vergleichen.
+- batches erzeugt Teilpakete für die bestehende autorisierte Sync-Warteschlange. Im Patch selbst kein POST. Vor Integration sicherstellen, dass der Raum vorhanden ist. Nur einen Leser pro Sitzung betreiben und Ereignis-ID sowie Serienende mit supporter_gifts.py abgleichen. Keine Doppelerfassung über zwei Quellen. Keine unkontrollierte Erzeugung von Prüfaufträgen oder Alarmen.
+- probe ist eine getrennte, nicht automatisch gestartete Diagnose mit ausschließlich aggregierter Ausgabe. Erst nach Freigabe durch den zuständigen Betreiber und Klärung der abgelehnten Verbindung für einen isolierten eigenen Testraum. Der Hauptdienst muss den echten Sperrordner, seine Freigabeprüfung, das persistente Versuchsbudget, den apiKey aus der Dienstumgebung (Gratisplan, kein jwtKey; nur nach Ende der TikTok-Sperre) und die Watchlist liefern. Jeder Fehler geht an die bestehende Stoppregel. Ein Versuch, bis zu 60 Sekunden, keine Wiederholung. Keine produktiven Datenbankzugriffe.
+- Die CSV- oder JSON-Rohdaten von Zuschauern gehören weder in Drive noch ins Portal. Nur markierte Ereignisse und aggregierte Kennzahlen ausgeben.
+
+## Lokale Prüfung
+
+11 Python-Tests und ein Schnittstellentest mit den Zod-Schemata des Portals und der echten Zuordnungsfunktion für DE und FR bestanden. Ausschließlich isolierte Testfälle. Keine Bestätigung eines realen Empfangs.
+
+    python -B -m unittest discover -s tools -p test_zoe_euler.py
+    node --test tests/euler-contract.test.cjs
+
+Quellen sind die [Euler-Kontenschnittstelle](https://www.eulerstream.com/docs/api/accounts), die [WebSocket-Referenz](https://www.eulerstream.com/docs/api/tiktok-web-socket-api), das [SDK](https://github.com/EulerStream/Euler-WebSocket-SDK/tree/2dc025f727ed895892cd162787f388d7ef223992) mit tiktok-live-proto-full-types 0.2.0 und die [Tarifübersicht](https://www.eulerstream.com/pricing).
+
+## Nachtrag 04 · 23.12.2026
+
+Angeglichen an supporter_gifts.py: Empfaenger ueber toUser.id gegen host_id (ohne ID unknown, Gast verworfen, Host unklar unknown), event_id g:<raum>:<groupId|msgId>:wl_<ref> bzw. v:<raum>:wl_<ref>, erstes Ereignis gilt, Abgleich ueber alle Buendel. probe() nutzt apiKey. Waehrend einer bestehenden TikTok-Sperre (GESPERRT.txt) keine Verbindung, auch nicht ueber EulerStream.
