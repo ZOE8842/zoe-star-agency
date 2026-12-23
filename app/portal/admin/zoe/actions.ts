@@ -186,7 +186,26 @@ export async function zoeDecide(raw: unknown): Promise<DecideOutcome> {
     if (!room) return { ok: false, message: DECIDE_MESSAGES.room_unknown };
     roomId = room.room;
     const requestedAt = room.row.check_requested_at ? Date.parse(room.row.check_requested_at) : null;
-    if (requestedAt === null || !Number.isFinite(requestedAt) || now - requestedAt > CHECK_TTL_MS) {
+    // A slow checker may finish just after five minutes. Validate its result
+    // before replacing the request timestamp. Both 3-minute proof limits still apply.
+    let ready = false;
+    if (requestedAt !== null && Number.isFinite(requestedAt)) {
+      try {
+        validateTake(
+          { ...selectInput(data, market, now), roomTTL: TAKE_ROOM_TTL_MS, checkTTL: TAKE_CHECK_TTL_MS },
+          { id, market, room: roomId, start: room.start },
+          requestedAt,
+        );
+        ready = true;
+      } catch (e) {
+        if (!(e instanceof TakeError)) throw e;
+        if (e.reason !== "not_fresh") return { ok: false, message: DECIDE_MESSAGES.bad_request };
+        if (now - requestedAt <= CHECK_TTL_MS) {
+          return { ok: false, message: `Noch keine frische LIVE- und Einladbarkeitsprüfung nach der Anforderung um ${hhmm(requestedAt)} Uhr.`, retry: "pruefung" };
+        }
+      }
+    }
+    if (!ready) {
       const { error } = await supabase.rpc("live_request_check", { p_market: market, p_room_id: roomId });
       if (error) return { ok: false, message: "Prüfung konnte nicht angefordert werden." };
       return {
@@ -194,20 +213,6 @@ export async function zoeDecide(raw: unknown): Promise<DecideOutcome> {
         message: "Frische Prüfung angefordert. „Zu mir“ klappt, sobald LIVE-Status und Einladbarkeit danach neu gemeldet sind.",
         retry: "pruefung",
       };
-    }
-    try {
-      validateTake(
-        { ...selectInput(data, market, now), roomTTL: TAKE_ROOM_TTL_MS, checkTTL: TAKE_CHECK_TTL_MS },
-        { id, market, room: roomId, start: room.start },
-        requestedAt,
-      );
-    } catch (e) {
-      if (e instanceof TakeError) {
-        return e.reason === "not_fresh"
-          ? { ok: false, message: `Noch keine frische LIVE- und Einladbarkeitsprüfung nach der Anforderung um ${hhmm(requestedAt)} Uhr.`, retry: "pruefung" }
-          : { ok: false, message: DECIDE_MESSAGES.bad_request };
-      }
-      throw e;
     }
   }
 

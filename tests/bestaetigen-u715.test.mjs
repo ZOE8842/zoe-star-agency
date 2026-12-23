@@ -8,7 +8,7 @@ import vm from 'node:vm'
 const read = (p) => readFileSync(new URL('../' + p, import.meta.url), 'utf8')
 const settle = () => new Promise((r) => setImmediate(r))
 
-async function mountScout(decideImpl) {
+async function mountScout(decideImpl, lookupTarget) {
   const nodes = {}, handlers = {}, storage = new Map(), timers = []
   const lookup = (key) => nodes[key] ??= {after() {}, dataset: {}, innerHTML: '', hidden: true, addEventListener() {}, querySelectorAll() { return [] }, querySelector() { return null }, classList: {toggle() {}, remove() {}, add() {}}}
   nodes.dialog = {open: false, innerHTML: '', dataset: {}, addEventListener() {}, showModal() { this.open = true }, close() { this.open = false }, querySelector() { return null }}
@@ -20,7 +20,7 @@ async function mountScout(decideImpl) {
   vm.runInContext(read('public/zoe-ui/zoe.js'), ctx)
   let version = 3
   const item = () => ({id: 'sec1', market: 'DE', handle: 'anna', live: true, eligible: 'free', status: 'active', version, own: false})
-  const query = async () => ({total: 1, items: [item()], counts: {own: 0, live: 1, mine: 0, watch: 0}, summary: {asOf: 'Test'}})
+  const query = async input => lookupTarget && input.search ? lookupTarget(input,item()) : ({total: 1, items: [item()], counts: {own: 0, live: 1, mine: 0, watch: 0}, summary: {asOf: 'Test'}})
   const calls = []
   const decide = async (args) => { calls.push(args); return decideImpl(calls.length, args) }
   window.ZoeUI.mount({shadowRoot: root}, {query, decide}, {start: 'live', market: 'DE'})
@@ -41,7 +41,7 @@ async function mountScout(decideImpl) {
   const pending30 = () => timers.filter((x) => x.f && x.ms === 30000).length
   // Stand aendern und neu laden (wie der 30-s-Abgleich der App)
   const setVersion = (v) => { version = v }
-  return {click, tick, calls, toast: () => lookup('.toast').innerHTML, pending30, setVersion}
+  return {click, tick, calls, status: () => lookup('#take-status'), toast: () => lookup('.toast').innerHTML, pending30, setVersion}
 }
 
 const retryErr = () => Object.assign(new Error('Frische Prüfung angefordert.'), {zoe: 'Frische Prüfung angefordert.', retry: 'pruefung'})
@@ -109,4 +109,45 @@ test('Codex-P2: globales Deaktivieren und Entscheidungen beenden das automatisch
   // Abbruch steht VOR der pending-Sperre (auch waehrend eines automatischen Versuchs)
   const flat = ui.replace(/\r?\n/g, ' ')
   assert.ok(flat.includes("includes(b.dataset.a))stopAuto();  if(!b||pending)return;"))
+})
+
+test('B1: missing row waits, retries exact handle without list filters, then clears status', async () => {
+  let searches=0
+  const ui=await mountScout(n=>{if(n===1) throw retryErr(); return {revision:4,previous:'active'}},(query,item)=>{
+    assert.equal(query.market,'DE')
+    assert.equal(query.search,'anna')
+    assert.equal(query.offset,0)
+    assert.equal(query.support,'all')
+    searches++
+    return {items:searches===1?[]:[item]}
+  })
+  await ui.click('mine')
+  assert.equal(ui.status().hidden,false)
+  assert.match(ui.status().innerHTML,/@anna/)
+  await ui.tick()
+  assert.equal(ui.pending30(),1)
+  assert.equal(ui.calls.length,1)
+  await ui.tick()
+  assert.equal(searches,2)
+  assert.equal(ui.calls.length,2)
+  assert.equal(ui.status().hidden,true)
+  assert.match(ui.toast(),/Dir zugeordnet/)
+})
+
+test('B1: cancel, failed lookup, room change and market switch', async () => {
+  for (const action of ['cancel-take','market-FR','new-room']) {
+    let count=0
+    const ui=await mountScout(()=>{throw retryErr()},(query,item)=>{
+      if(++count===1) throw Error('offline')
+      return {items:[{...item,videoKey:'different'}]}
+    })
+    await ui.click('mine')
+    await ui.tick()
+    assert.equal(ui.pending30(),1)
+    if(action==='new-room') await ui.tick()
+    else await ui.click(action)
+    assert.equal(ui.calls.length,1)
+    assert.equal(ui.pending30(),0)
+    assert.equal(ui.status().hidden,true)
+  }
 })

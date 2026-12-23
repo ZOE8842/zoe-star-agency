@@ -186,7 +186,7 @@ const modes={live:'LIVE-Scouting',master:'Masterliste',mine:'Meine Auswahl',off:
 function mount(el,api,opts={}){
  if(!api?.query||!api.decide)throw Error('ZOE adapter required');
  const root=el.shadowRoot||el.attachShadow({mode:'open'});
- root.innerHTML=`<style>${styles}</style><div class="shell"><aside></aside><div class="main"><header></header><div id="notice" role="note"></div><div id="stale" role="status"></div><section id="body"></section></div><nav></nav><dialog></dialog><div class="toast" role="status" hidden></div></div>`;
+ root.innerHTML=`<style>${styles}</style><div class="shell"><aside></aside><div class="main"><header></header><div id="notice" role="note"></div><div id="stale" role="status"></div><div id="take-status" role="status" hidden></div><section id="body"></section></div><nav></nav><dialog></dialog><div class="toast" role="status" hidden></div></div>`;
  const $=s=>root.querySelector(s), on=(x,v)=>x===v?'on':'';
  const shell=$('.shell'),dialog=$('dialog');
  if(api.demo&&opts.portraits)shell.style.setProperty('--sheet','url("'+new URL(opts.portraits,document.baseURI).href+'")');
@@ -197,7 +197,7 @@ function mount(el,api,opts={}){
     alle Regeln prueft weiter der Server (live_decide). Ein zweiter Druck oder Ablehnen bricht ab. */
  const AUTO_GAP_MS_U715=30000,AUTO_MAX_MS_U715=25*60000;let autoTake=null,autoGen=0;
  /* Codex-P2: autoGen macht auch einen noch ausstehenden Start ungueltig (Abbruch waehrend des ersten Aufrufs) */
- function stopAuto(){autoGen++;if(autoTake){clearTimeout(autoTake.timer);autoTake=null}}
+ function stopAuto(){autoGen++;if(autoTake){clearTimeout(autoTake.timer);autoTake=null;$('#take-status').hidden=true}}
  let view=Object.hasOwn(modes,opts.start)?NO_MASTER(opts.start):'live',market=opts.market==='FR'?'FR':'DE',order='diamonds',only=false,offset=0,search='',layout='grid',result,token=0,undo,notice,throttle,month=false,pending=false,slotMap={},cleanVideo,lastOk=0,stale=false,bgFailed=false,support='all';/* ZOE-Patch P6, S1 */
  if(!api.demo){
    try{const saved=/(?:^|; *)zoe_admin_region=(DE|FR)(?:;|$)/.exec(document.cookie)?.[1];if(saved)market=saved}catch{}
@@ -775,34 +775,54 @@ function mount(el,api,opts={}){
  const global=state==='active'&&p.status==='off'&&!p.hidden;
  close();await refresh();toast(reverse?'Änderung rückgängig gemacht':global?'Global wieder aktiv':({off:'Für dich ausgeblendet',mine:'Dir zugeordnet',active:p.hidden?'Wieder eingeblendet':'Wieder aktiv'})[state],!reverse&&!global);
  }catch(e){
- if(state==='mine'&&e?.retry==='pruefung'&&!confirm){close();await refresh();pending=false;if(gen!==autoGen)return;return startAuto(p.id,p.version)}
+ if(state==='mine'&&e?.retry==='pruefung'&&!confirm){close();await refresh();pending=false;if(gen!==autoGen)return;return startAuto(p.id,p.version,p)}
  close();await refresh();toast(typeof e?.zoe==='string'?e.zoe:'Änderung nicht bestätigt. Bitte Status prüfen.')}/* ZOE-Patch P4 (toast escaped selbst) */
  finally{pending=false}
  }
- function startAuto(id,version){
+ function startAuto(id,version,original){
  stopAuto();
- const t0=Date.now();autoTake={id,version,t0,timer:0};
- toast('Wird geprüft … Bestätigung folgt automatisch, sobald die Prüfung frisch ist (App offen lassen).');
+ const t0=Date.now(), target=market, job={id,version,t0,timer:0};
+ autoTake=job;
+ const current=()=>!disposed&&autoTake===job&&market===target;
+ const showWait=(text,cancel=true)=>{
+   const el=$('#take-status');
+   el.hidden=false;
+   el.innerHTML='<div class="sub"><strong>@'+esc(original.handle)+'</strong> · '+esc(text)+(cancel?' '+btn('cancel-take','Abbrechen','filter'):'')+'</div>';
+ };
+ const waiting='Prüfung angefordert. Noch nicht reserviert. App offen lassen. Eine andere Entscheidung beendet das Warten.';
+ showWait(waiting);
+ toast('Wird geprüft … Noch nicht reserviert.');
+ const expired=()=>Date.now()-t0>=AUTO_MAX_MS_U715;
+ const finish=msg=>{stopAuto();toast(msg)};
+ const later=()=>{if(current())job.timer=setTimeout(step,AUTO_GAP_MS_U715)};
  const step=async()=>{
-   if(disposed||!autoTake||autoTake.id!==id)return;
-   if(Date.now()-t0>AUTO_MAX_MS_U715){stopAuto();return toast('Prüfung kam nicht rechtzeitig. Bitte erneut bestätigen.')}
-   if(pending||stale||bgFailed){autoTake.timer=setTimeout(step,AUTO_GAP_MS_U715);return}
-   /* aktuellen Stand holen, dann gegen den gedrueckten Stand pruefen */
-   await refresh();if(disposed||!autoTake||autoTake.id!==id)return;
-   const p=result?.items.find(i=>i.id===id);
-   if(!p||p.status!=='active'||p.hidden){stopAuto();return toast('Nicht mehr verfügbar. Nichts bestätigt.')}
-   /* Codex-P2: nur genau der gedrueckte Stand; aendert sich die Version, kein Bestaetigen ohne neuen Druck */
-   if(p.version!==autoTake.version){stopAuto();return toast('Status hat sich geändert. Nichts bestätigt, bitte neu entscheiden.')}
-   pending=true;
+   if(!current())return;
+   if(expired())return finish('Prüfung kam nicht rechtzeitig. Bitte erneut bestätigen.');
+   if(pending)return later();
+   // Only the requested profile, independent of the current list, page and filters.
+   let page;
    try{
-     const rc=await api.decide({id:p.id,state:'mine',version:autoTake.version});
+     page=await api.query({view:'live',market:target,search:original.handle,order:'name',only:false,support:'all',offset:0,limit:48});
+   }catch{if(current())showWait('Abruf fehlgeschlagen. Noch nicht reserviert. Neuer Versuch in 30 Sekunden.');return later()}
+   if(!current())return;
+   if(expired())return finish('Prüfung kam nicht rechtzeitig. Bitte erneut bestätigen.');
+   if(pending||page.feedOK===false||page.sourceOK===false)return later();
+   const p=page.items.find(i=>i.id===id&&i.market===target);
+   if(!p){showWait('Warte auf aktuelle LIVE- und Agenturprüfung. Noch nicht reserviert.');return later()}
+   if(p.status!=='active'||p.hidden||p.own||p.live!==true||p.eligible!=='free')return finish('Nicht mehr verfügbar. Nichts bestätigt.');
+   if(p.version!==version||p.videoKey!==original.videoKey||p.session!==original.session||p.handle!==original.handle)
+     return finish('Status hat sich geändert. Nichts bestätigt, bitte neu entscheiden.');
+   pending=true;
+   showWait('Bestätigung wird geprüft …',false);
+   try{
+     const rc=await api.decide({id:p.id,state:'mine',version});
      stopAuto();undo={id:p.id,version:rc.revision,previous:rc.previous};await refresh();toast('Dir zugeordnet',true);
    }catch(e){
-     if(e?.retry==='pruefung'&&autoTake&&autoTake.id===id){autoTake.timer=setTimeout(step,AUTO_GAP_MS_U715)}
+     if(e?.retry==='pruefung'&&current()){showWait(waiting);later()}
      else{stopAuto();await refresh();toast(typeof e?.zoe==='string'?e.zoe:'Änderung nicht bestätigt. Bitte Status prüfen.')}
    }finally{pending=false}
  };
- autoTake.timer=setTimeout(step,AUTO_GAP_MS_U715);
+ later();
  }
  function click(e){
  const b=e.target.closest('[data-a]');
@@ -810,11 +830,13 @@ function mount(el,api,opts={}){
  if(b&&['off','mine','active','undo','global-active','confirm-off'].includes(b.dataset.a))stopAuto();
  if(!b||pending)return;
  const a=b.dataset.a,id=b.closest('[data-id]')?.dataset.id,p=result?.items.find(i=>i.id===id);
+ if(a==='cancel-take'){stopAuto();return toast('Automatische Bestätigung abgebrochen.')}
  if(a==='retry'&&!result){resetView();return refresh()}
  if(a==='reload'){if(!busy)refresh(true);return}/* 2212: sofort aktualisieren */
  if(a.startsWith('go-'))return go(a.slice(3));
  if(a==='market-DE'||a==='market-FR'){
    if(market===a.slice(-2))return;
+   if(autoTake){stopAuto();toast('Markt gewechselt. Automatische Bestätigung beendet.')}
    market=a.slice(-2);
    if(!api.demo){try{window.sessionStorage.setItem('zoe:market',market)}catch{}}
    try{opts.onMarket?.(market)}catch{};

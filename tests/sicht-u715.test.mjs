@@ -57,7 +57,7 @@ test('Bundle enthaelt die Aenderungen', () => {
 
 test('Codex-P2: Abbruch waehrend des ersten Aufrufs verhindert den Auto-Start', () => {
   assert.match(ui, /function stopAuto\(\)\{autoGen\+\+;/)
-  assert.match(ui, /if\(gen!==autoGen\)return;return startAuto\(p\.id,p\.version\)/)
+  assert.match(ui, /if\(gen!==autoGen\)return;return startAuto\(p\.id,p\.version,p\)/)
 })
 
 test('Codex-P2 R2: Vergleichswert "gestern" bleibt sichtbar, auch wenn der heutige Wert fehlt', () => {
