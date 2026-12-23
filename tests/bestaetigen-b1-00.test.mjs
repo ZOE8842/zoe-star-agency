@@ -40,14 +40,20 @@ for (const market of ['DE', 'FR']) {
 
 test('ui.js: nicht gefunden = warten; gefunden aber anderer Stand = Abbruch; Markt- oder Ansichtswechsel stoppt', () => {
   const ui = read('vendor/zoe-ui/src/ui.js')
-  assert.match(ui, /if\(!p\)\{showWait\('Warte auf aktuelle LIVE- und Agenturprüfung\. Noch nicht reserviert\.'\);return later\(\)\}/)
+  // Codex-P2: nicht gelistet -> abwechselnd warten und Server fragen (Fremdreservierung -> Abbruch mit Grund)
+  assert.match(ui, /if\(!p\)\{job\.misses=\(job\.misses\|\|0\)\+1;if\(job\.misses%2\)\{showWait\('Warte auf aktuelle LIVE- und Agenturprüfung\. Noch nicht reserviert\.'\);return later\(\)\}\}/)
+  // Codex-P2: Ansichtswechsel beendet das Warten
+  assert.match(ui, /if\(autoTake&&v!==view\)\{stopAuto\(\);toast\('Ansicht gewechselt\. Automatische Bestätigung beendet\.'\)\}/)
+  // Nicht-Master-Kandidat: sofort klarer Grund, keine Pruefanforderung (zoeDecide)
+  const a = read('app/portal/admin/zoe/actions.ts')
+  assert.ok(a.indexOf('if (room.row.in_master !== true)') < a.indexOf('live_request_check'))
   assert.match(ui, /p\.version!==version\|\|p\.videoKey!==original\.videoKey\|\|p\.session!==original\.session/)
   assert.match(ui, /if\(autoTake\)\{stopAuto\(\);toast\('Markt gewechselt\. Automatische Bestätigung beendet\.'\)\}/)
   assert.match(ui, /search:original\.handle,order:'name',only:false,support:'all',offset:0,limit:48/)
   // Quelle und Bundle gleich (nur Zeilenenden)
   const bundle = read('public/zoe-ui/zoe.js')
   assert.ok(bundle.includes("const waiting='Prüfung angefordert. Noch nicht reserviert. App offen lassen. Eine andere Entscheidung beendet das Warten.';"))
-  assert.match(read('components/zoe-ui/ZoeOverlay.tsx'), /zoe\.js\?v=44-b1/)
+  assert.match(read('components/zoe-ui/ZoeOverlay.tsx'), /zoe\.js\?v=45-b1/)
 })
 
 test('zoeDecide: frisches verspaetetes Ergebnis wird erst geprueft, bevor die Anforderung erneuert wird', () => {

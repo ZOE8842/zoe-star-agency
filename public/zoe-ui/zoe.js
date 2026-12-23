@@ -755,6 +755,8 @@ function mount(el,api,opts={}){
  }
  function go(v,watch=false,write=true){
  v=NO_MASTER(v);
+ /* 00 (Codex-P2 B1): Ansichtswechsel beendet das automatische Bestaetigen */
+ if(autoTake&&v!==view){stopAuto();toast('Ansicht gewechselt. Automatische Bestätigung beendet.')}
  if(v==='push'&&!api.demo){
    if(market!=='DE')return toast('Push-Zeiten sind nur für Deutschland verfügbar.');
    return window.location.assign('/portal/admin/planung');
@@ -808,15 +810,20 @@ function mount(el,api,opts={}){
    if(expired())return finish('Prüfung kam nicht rechtzeitig. Bitte erneut bestätigen.');
    if(pending||page.feedOK===false||page.sourceOK===false)return later();
    const p=page.items.find(i=>i.id===id&&i.market===target);
-   if(!p){showWait('Warte auf aktuelle LIVE- und Agenturprüfung. Noch nicht reserviert.');return later()}
+   /* 00 (Codex-P2 B1): nicht gelistet heisst Pruefung abgelaufen ODER von jemand anderem reserviert. Jeden
+      zweiten Durchgang fragt der Server (zoeDecide prueft Version und Frische): reserviert -> Abbruch mit
+      Grund, sonst weiter warten. Bestaetigt wird nur, wenn der Server die frische Pruefung belegt. */
+   if(!p){job.misses=(job.misses||0)+1;if(job.misses%2){showWait('Warte auf aktuelle LIVE- und Agenturprüfung. Noch nicht reserviert.');return later()}}
+   else{
    if(p.status!=='active'||p.hidden||p.own||p.live!==true||p.eligible!=='free')return finish('Nicht mehr verfügbar. Nichts bestätigt.');
    if(p.version!==version||p.videoKey!==original.videoKey||p.session!==original.session||p.handle!==original.handle)
      return finish('Status hat sich geändert. Nichts bestätigt, bitte neu entscheiden.');
+   }
    pending=true;
    showWait('Bestätigung wird geprüft …',false);
    try{
-     const rc=await api.decide({id:p.id,state:'mine',version});
-     stopAuto();undo={id:p.id,version:rc.revision,previous:rc.previous};await refresh();toast('Dir zugeordnet',true);
+     const rc=await api.decide({id,state:'mine',version});
+     stopAuto();undo={id,version:rc.revision,previous:rc.previous};await refresh();toast('Dir zugeordnet',true);
    }catch(e){
      if(e?.retry==='pruefung'&&current()){showWait(waiting);later()}
      else{stopAuto();await refresh();toast(typeof e?.zoe==='string'?e.zoe:'Änderung nicht bestätigt. Bitte Status prüfen.')}

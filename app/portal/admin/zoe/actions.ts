@@ -185,6 +185,11 @@ export async function zoeDecide(raw: unknown): Promise<DecideOutcome> {
       .sort((a, b) => b.at - a.at)[0];
     if (!room) return { ok: false, message: DECIDE_MESSAGES.room_unknown };
     roomId = room.room;
+    // B1-Ursache (02/Oberchat 07:1x): live_decide (0068) lehnt Raeume ohne in_master als not_candidate ab.
+    // Bis zur Freischaltung per Migration sofort klarer Grund, KEINE Pruefung anfordern (fuehrt nicht zum Ziel).
+    if (room.row.in_master !== true) {
+      return { ok: false, message: "Neue Kandidaten und Backstage-Vorschläge lassen sich noch nicht bestätigen (Freischaltung ausstehend). Es wurde keine Prüfung angefordert." };
+    }
     const requestedAt = room.row.check_requested_at ? Date.parse(room.row.check_requested_at) : null;
     // A slow checker may finish just after five minutes. Validate its result
     // before replacing the request timestamp. Both 3-minute proof limits still apply.
