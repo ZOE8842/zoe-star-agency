@@ -56,3 +56,10 @@ Gleichheitstests: `tools/test_zoe_euler_angleich.py` lädt `supporter_gifts.py` 
 - 11: fehlende Host-ID → unknown; Raumzulassung bleibt streng.
 - Laufrahmen `EulerLauf`: eine `seen`-Menge, je Raum-ID höchstens ein Leser, Raum bleibt im Lauf einem Markt zugeordnet, nur Quelle `euler`, kein Rückfall. Er fordert keine Scouting-Freigabe; Raumfreigabe/eindeutige Sitzung und die Sperre prüft der Aufrufer (probe.guard).
 - EULER-0608: Ohne belegte Menge (fehlend, 0, ungültig, Kommazahl) wird kein Datensatz ausgegeben und die ID nicht gemerkt (`count_unbelegt`). Die erste gültige Meldung derselben Serie zählt genau einmal. Keine künstliche 1.
+
+### NUR-EULER-0637 (vorbereitet, nicht integriert)
+
+- Euler ist im Adapter der einzige Verbindungsweg (`wss://ws.eulerstream.com`). Kein TikTokLive-Import, kein Rückfall, kein zweiter Versuch: `EulerLauf.versuch()` erlaubt genau einen Versuch je Raum und Lauf, auch nach Neuöffnen.
+- Vier Zustände (`ZUSTAENDE`): `lokale_startsperre` (GESPERRT.txt oder keine Freigabe, Euler nicht kontaktiert), `euler_ungeprueft` (kein Versuch oder kein belegter Euler-Code), `euler_abgelehnt` (HTTP-Status beim Handshake oder Schließcode von Euler, auch unbekannte Codes), `verbunden` (mit `ende=normal_<code>` bei 1000/4005/4404). Die lokale Sperre erscheint nie als Euler-Fehler.
+- Die Prüfung der GESPERRT.txt vor dem Handshake ist unverändert (kein Ausnahmeweg, kein Ablauf).
+- Die Zuordnung des lokalen Altleserstatus nur zum Direktleser ist NICHT umgesetzt (Geltungsbereich nicht belegt, Prüfung bei 02/04).

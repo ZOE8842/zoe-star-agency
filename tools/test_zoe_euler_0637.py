@@ -1,0 +1,156 @@
+"""NUR-EULER-0637: Euler ist der einzige Weg; vier getrennte Zustaende; GESPERRT.txt-Pruefung unveraendert.
+Offline, kein Netz (connect ist ersetzt), keine Schluessel. Aufruf: python -m pytest -q test_zoe_euler_0637.py"""
+import ast
+import json
+from pathlib import Path
+import tempfile
+import unittest
+from unittest.mock import patch, MagicMock
+
+import zoe_euler as e
+from test_zoe_euler import NOW, ROOM, HOST, HOST_ID, LIST, msg, context
+
+SRC = Path(e.__file__).read_text(encoding="utf-8")
+
+
+class Abgelehnt(Exception):
+    """Nachbildung einer Euler-Ablehnung mit eigenem HTTP-Status (wie websockets InvalidStatus)."""
+    def __init__(self, status):
+        super().__init__("x")
+        self.response = MagicMock(status_code=status)
+
+
+def run(tmp, *, reserve, approved=lambda *_: True, watch=lambda: LIST, room=None):
+    return e.probe(room or context(), "test", "testschluessel", control_dir=tmp, approved=approved,
+                   reserve_once=reserve, watchlist=watch)
+
+
+@patch("websockets.sync.client.connect")
+@patch("zoe_euler.time.time_ns", return_value=NOW * 1000000)
+class TestNurEuler(unittest.TestCase):
+    def test_lokale_sperre_ist_kein_euler_fehler(self, clock, connect):
+        with tempfile.TemporaryDirectory() as tmp:
+            for name in ("GESPERRT.txt", "gesperrt.TXT"):
+                lock = Path(tmp) / name
+                lock.touch()
+                reserve = MagicMock(return_value=True)
+                with self.assertRaises(e.LokaleStartsperre) as c:
+                    run(tmp, reserve=reserve)
+                self.assertEqual(e.zustand(c.exception), "lokale_startsperre")
+                self.assertNotIsInstance(c.exception, (e.EulerAbgelehnt, e.EulerUngeprueft))
+                reserve.assert_not_called()
+                lock.unlink()
+            # fehlende Freigabe ebenfalls lokal
+            with self.assertRaises(e.LokaleStartsperre):
+                run(tmp, reserve=MagicMock(return_value=True), approved=lambda *_: False)
+            connect.assert_not_called()
+
+    def test_ungeprueft_ohne_kontakt(self, clock, connect):
+        with tempfile.TemporaryDirectory() as tmp:
+            for kw in (dict(reserve=MagicMock(return_value=False)),
+                       dict(reserve=MagicMock(return_value=True), watch=lambda: dict(LIST, count=2))):
+                with self.assertRaises(e.EulerNichtVersucht) as c:
+                    run(tmp, **kw)
+                self.assertEqual(e.zustand(c.exception), "euler_ungeprueft")
+            connect.assert_not_called()
+
+    def test_fehler_und_ablehnung_ohne_zweiten_versuch(self, clock, connect):
+        with tempfile.TemporaryDirectory() as tmp:
+            connect.side_effect = RuntimeError("geheim")
+            with self.assertRaisesRegex(e.EulerUngeprueft, "^source_stop_unknown$") as c:
+                run(tmp, reserve=MagicMock(return_value=True))
+            self.assertEqual(e.zustand(c.exception), "euler_ungeprueft")
+            self.assertEqual(connect.call_count, 1)
+            connect.reset_mock()
+            connect.side_effect = Abgelehnt(403)
+            with self.assertRaisesRegex(e.EulerAbgelehnt, "^source_stop_403$") as c:
+                run(tmp, reserve=MagicMock(return_value=True))
+            self.assertEqual(e.zustand(c.exception), "euler_abgelehnt")
+            self.assertEqual(connect.call_count, 1)        # kein zweiter Versuch innerhalb von probe
+
+    def test_lauf_einmal_je_raum(self, clock, connect):
+        with tempfile.TemporaryDirectory() as tmp:
+            lauf = e.EulerLauf()
+            room = lauf.open_room("DE", ROOM, HOST, e.iso(NOW - 10000), host_id=HOST_ID, host_sec_uid=HOST)
+            connect.side_effect = Abgelehnt(429)
+            reserve = lambda base, _h: lauf.versuch(base["market"], base["room_id"])
+            with self.assertRaises(e.EulerAbgelehnt):
+                run(tmp, reserve=reserve, room=room)
+            with self.assertRaises(e.EulerNichtVersucht):          # zweiter Anlauf abgewiesen
+                run(tmp, reserve=reserve, room=room)
+            lauf.close_room("DE", ROOM)
+            room = lauf.open_room("DE", ROOM, HOST, e.iso(NOW - 10000), host_id=HOST_ID, host_sec_uid=HOST)
+            with self.assertRaises(e.EulerNichtVersucht):          # auch nach Neuoeffnen kein neuer Versuch
+                run(tmp, reserve=reserve, room=room)
+            self.assertEqual(connect.call_count, 1)
+            self.assertEqual(lauf.stats["zweiter_versuch"], 2)
+
+    def test_verbunden(self, clock, connect):
+        with tempfile.TemporaryDirectory() as tmp:
+            ws = MagicMock()
+            ws.recv.side_effect = [json.dumps(dict(messages=[msg()]))] + [TimeoutError()] * 3
+            connect.return_value.__enter__.return_value = ws
+            ticks = iter([0, 1, 2, 3, 999, 999, 999])
+            with patch("zoe_euler.time.monotonic", side_effect=lambda: next(ticks)):
+                out = run(tmp, reserve=MagicMock(return_value=True))
+            self.assertEqual(out["zustand"], "verbunden")
+            self.assertEqual(e.zustand(out), "verbunden")
+            self.assertEqual(connect.call_count, 1)
+
+
+class Geschlossen(Exception):
+    """Nachbildung eines Euler-Schliesscodes nach geoeffneter Verbindung (wie websockets ConnectionClosed)."""
+    def __init__(self, code):
+        super().__init__("x")
+        self.rcvd = MagicMock(code=code)
+
+
+@patch("websockets.sync.client.connect")
+@patch("zoe_euler.time.time_ns", return_value=NOW * 1000000)
+class TestSchliesscodes(unittest.TestCase):
+    def lauf(self, connect, code):
+        ws = MagicMock()
+        ws.recv.side_effect = Geschlossen(code)
+        connect.return_value.__enter__.return_value = ws
+        with tempfile.TemporaryDirectory() as tmp:
+            return run(tmp, reserve=MagicMock(return_value=True))
+
+    def test_normales_ende_ist_keine_ablehnung(self, clock, connect):
+        for code in (1000, 4005, 4404):
+            out = self.lauf(connect, code)
+            self.assertEqual((out["zustand"], out["ende"]), ("verbunden", f"normal_{code}"), code)
+
+    def test_uebrige_codes_abgelehnt(self, clock, connect):
+        for code in (4400, 4401, 4403, 4429, 4500, 4556, 4557, 1011, 4006, 4408, 4555, 4999):
+            with self.assertRaises(e.EulerAbgelehnt, msg=code) as c:
+                self.lauf(connect, code)
+            self.assertEqual(e.zustand(c.exception), "euler_abgelehnt")
+        for status in (401, 403, 429):
+            connect.side_effect = Abgelehnt(status)
+            with tempfile.TemporaryDirectory() as tmp, self.assertRaises(e.EulerAbgelehnt):
+                run(tmp, reserve=MagicMock(return_value=True))
+
+
+class TestKeinAndererLeser(unittest.TestCase):
+    def test_kein_tiktoklive_und_kein_rueckfall_im_modul(self):
+        tree = ast.parse(SRC)
+        imports = [n for n in ast.walk(tree) if isinstance(n, (ast.Import, ast.ImportFrom))]
+        names = [a.name for n in imports for a in getattr(n, "names", [])] + [getattr(n, "module", "") or "" for n in imports]
+        self.assertFalse([x for x in names if "tiktoklive" in x.lower()], names)
+        # einziger Verbindungsweg ist wss://ws.eulerstream.com in probe()
+        self.assertEqual(SRC.count('connect("wss://'), 1)
+        self.assertIn('connect("wss://ws.eulerstream.com?"', SRC)
+        self.assertNotIn("TikTokLiveClient", SRC)
+
+    def test_sperrpruefung_unveraendert(self):
+        # Pruefung der GESPERRT.txt vor dem Handshake: kein Ausnahmeweg, kein Ablauf, kein Umbenennen
+        self.assertIn('any(f.name.casefold() == "gesperrt.txt" for f in path.iterdir())', SRC)
+        probe = SRC[SRC.index("def probe("):]
+        self.assertLess(probe.index("    guard()\n    # Gratisplan"), probe.index('connect("wss://'))
+        for verboten in ("mtime", "st_mtime", "unlink", "rename", "replace(", "timedelta"):
+            self.assertNotIn(verboten, probe[:probe.index("def guard")] + probe[probe.index("def guard"):probe.index("if not re.fullmatch")])
+        self.assertEqual(set(e.ZUSTAENDE), {"lokale_startsperre", "euler_ungeprueft", "euler_abgelehnt", "verbunden"})
+
+
+if __name__ == "__main__":
+    unittest.main()

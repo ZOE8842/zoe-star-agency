@@ -351,6 +351,7 @@ class EulerLauf:
         self.seen = set()
         self.rooms = {}
         self.room_market = {}
+        self.versuche = set()
         self.stats = Counter()
 
     def open_room(self, market, room_id, creator_id, started_at, *, host_id=None, host_sec_uid=None,
@@ -372,6 +373,16 @@ class EulerLauf:
         self.rooms[key] = room
         self.room_market[room_id] = market
         return room
+
+    def versuch(self, market, room_id):
+        """Genau EIN Euler-Versuch je Raum und Lauf (als reserve_once fuer probe nutzbar).
+        Nach Fehler oder Ablehnung kein zweiter Versuch und kein anderer Leser."""
+        key = (market, room_id)
+        if key not in self.rooms or key in self.versuche:
+            self.stats["zweiter_versuch"] += 1
+            return False
+        self.versuche.add(key)
+        return True
 
     def close_room(self, market, room_id):
         room = self.rooms.pop((market, room_id), None)
@@ -401,6 +412,46 @@ def batches(rows):
             yield {kind: group}
 
 
+# NUR-EULER-0637: vier getrennte Zustaende. Die lokale Sperre ist nie ein Euler-Fehler.
+ZUSTAENDE = ("lokale_startsperre", "euler_ungeprueft", "euler_abgelehnt", "verbunden")
+ZUSTAND_TEXT = {
+    "lokale_startsperre": "Lokale Startsperre (GESPERRT.txt oder keine Freigabe), Euler nicht kontaktiert",
+    "euler_ungeprueft": "Euler ungeprüft (nicht kontaktiert oder ohne belegte Antwort)",
+    "euler_abgelehnt": "Euler hat die Verbindung selbst abgelehnt",
+    "verbunden": "Mit Euler verbunden",
+}
+
+
+# Schliesscodes ohne Ablehnung (Abgleich Agent 04, BEFUND_EULER_WS_2026-12-23.md 6.8)
+NORMALES_ENDE = frozenset({1000, 4005, 4404})
+
+
+class LokaleStartsperre(PermissionError):
+    zustand = "lokale_startsperre"
+
+
+class EulerNichtVersucht(PermissionError):
+    """Lokale Vorbedingung fehlt (leere Watchlist, kein Versuch frei): Euler wurde nicht kontaktiert."""
+    zustand = "euler_ungeprueft"
+
+
+class EulerUngeprueft(RuntimeError):
+    """Verbindung kam nicht zustande, ohne dass Euler selbst eine Ablehnung belegt hat."""
+    zustand = "euler_ungeprueft"
+
+
+class EulerAbgelehnt(RuntimeError):
+    """Euler hat mit eigenem HTTP-Status oder Schliesscode abgelehnt."""
+    zustand = "euler_abgelehnt"
+
+
+def zustand(exc_or_result):
+    """Zustand aus Ergebnis oder Ausnahme von probe(); unbekannte Fehler gelten als ungeprueft."""
+    if isinstance(exc_or_result, dict):
+        return exc_or_result.get("zustand", "euler_ungeprueft")
+    return getattr(exc_or_result, "zustand", "euler_ungeprueft")
+
+
 def probe(room, handle, api_key, *, control_dir, approved, reserve_once, watchlist):
     """Isolated diagnostic only. No room switching, retry, database or raw event output.
 
@@ -416,7 +467,8 @@ def probe(room, handle, api_key, *, control_dir, approved, reserve_once, watchli
         if (not path.is_absolute() or not path.is_dir()
                 or any(f.name.casefold() == "gesperrt.txt" for f in path.iterdir())
                 or approved(room.base.copy(), handle) is not True):
-            raise PermissionError("locked_or_unauthorized")
+            # Pruefung unveraendert (kein Ausnahmeweg fuer Euler), nur eigener Zustand
+            raise LokaleStartsperre("locked_or_unauthorized")
 
     if not re.fullmatch(r"[a-z0-9._]{1,64}", handle) or not api_key or not api_key.strip():
         raise ValueError("invalid_session")
@@ -424,21 +476,23 @@ def probe(room, handle, api_key, *, control_dir, approved, reserve_once, watchli
     now = lambda: time.time_ns() // 1000000
     snapshot = watchlist()
     if not watch_index(snapshot, now())[0]:
-        raise PermissionError("empty_watchlist")
+        raise EulerNichtVersucht("empty_watchlist")
     if reserve_once(room.base.copy(), handle) is not True:
-        raise PermissionError("no_attempt")
+        raise EulerNichtVersucht("no_attempt")
     guard()
     # Gratisplan: apiKey (jwtKey nur als Add-on ab Business, Preisseite 23.12.)
     query = urlencode({"uniqueId": handle, "apiKey": api_key, "schemaVersion": "v3",
                        "features.bundleEvents": "true", "features.rawMessages": "false",
                        "features.syntheticPresence": "false"})
     report, unique = Counter(), set()
+    opened = False
     try:
         # Never pass the URL, headers, raw exception or raw frames to application logs.
         logger = logging.Logger("zoe.euler.private", level=logging.CRITICAL + 1)
         logger.propagate = False
         with connect("wss://ws.eulerstream.com?" + query, open_timeout=8,
                      close_timeout=2, max_size=1000000, proxy=None, logger=logger) as ws:
+            opened = True
             until = time.monotonic() + 60
             while time.monotonic() < until:
                 guard()
@@ -459,13 +513,24 @@ def probe(room, handle, api_key, *, control_dir, approved, reserve_once, watchli
                         if field in metric:
                             report[field] += 1
     except PermissionError:
-        raise PermissionError("stopped") from None
+        # Sperre waehrend der Verbindung: lokaler Stopp, kein Euler-Fehler
+        raise LokaleStartsperre("stopped") from None
     except Exception as exc:
+        # NUR-EULER-0637: kein zweiter Versuch, kein anderer Leser, kein Rueckfall. Der Aufrufer
+        # wendet die Stoppregel an. Abgelehnt nur mit belegtem Code von Euler, sonst ungeprueft.
         code = getattr(getattr(exc, "rcvd", None), "code", None)
         if code is None:
             code = getattr(getattr(exc, "response", None), "status_code", None)
-        raise RuntimeError(f"source_stop_{code if type(code) is int else 'unknown'}") from None
-    return {"observed": dict(report), "diagnostics": dict(room.stats)}
+        if type(code) is int and opened and code in NORMALES_ENDE:
+            # Abgleich 04 (BEFUND_EULER_WS 6.8): 1000 NORMAL, 4005 STREAM_END, 4404 NOT_LIVE sind keine
+            # Ablehnung. Die Verbindung bestand und endete regulaer: Zustand "verbunden" mit Ende-Grund.
+            return {"zustand": "verbunden", "ende": f"normal_{code}", "observed": dict(report),
+                    "diagnostics": dict(room.stats)}
+        if type(code) is int:
+            # alle uebrigen Codes (auch unbekannte und Zeitueberschreitungen) gelten wie die Stoppregel als Ablehnung
+            raise EulerAbgelehnt(f"source_stop_{code}") from None
+        raise EulerUngeprueft("source_stop_unknown") from None
+    return {"zustand": "verbunden", "observed": dict(report), "diagnostics": dict(room.stats)}
 
 
 if __name__ == "__main__":
