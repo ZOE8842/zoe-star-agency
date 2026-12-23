@@ -198,3 +198,19 @@ test('Folgecommit d8d27ce (Pruefer A/B P2): Vortags-Master mit frei geprueftem h
   const angezeigt = f.freeFresh - f.reserved - f.globalOff - f.hiddenMine
   assert.equal(angezeigt, f.visibleBySource.master + f.masterAlsNeu)
 })
+
+test('Folgecommit 7ad94dd (Codex P2 Vorbestand freshFree): frisch frei geprueft, aber nicht angezeigt (Handle/Quelle) - Rechnung geht auf', () => {
+  const pruef = (id, nr) => ({id, market: 'DE', room: String(nr), at: NOW - 30_000, eligible: true})
+  for (const fall of ['feed', 'handle']) {
+    const inp = input([room('secN', 3001, fall === 'handle' ? {handle: 'x'} : {})], {
+      checks: [pruef('secN', 3001)],
+      freeIds: {DE: new Set(fall === 'feed' ? [] : ['secN']), FR: new Set()},   // Feed gestoert: freeIds leer
+    })
+    const f = M.funnelFor(inp, M.buildCandidates(inp), 'DE')
+    assert.equal(f.freeFresh, 1, fall)
+    const angezeigt = f.freeFresh - f.reserved - f.globalOff - f.hiddenMine
+    assert.equal(angezeigt, f.visibleBySource.master + f.masterAlsNeu + f.nichtAngezeigt, fall)
+    assert.equal(f.nichtAngezeigt, 1, fall)
+    assert.match(M.funnelText(f), /dazu 1 frisch frei geprüft, aber nicht angezeigt/, fall)
+  }
+})

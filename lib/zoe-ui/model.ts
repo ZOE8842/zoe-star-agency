@@ -322,6 +322,9 @@ export interface ZoeFunnel {
   // 23.12. (Pruefer A/B): Master-Creator (Abdeckung je Creator), deren freie Karte als neu/Backstage zaehlt,
   // weil ihr aktueller Raum neu ist - schliesst die Rechnung der Zaehlerfolge
   masterAlsNeu?: number;
+  // Folgecommit 7ad94dd (Codex P2, Vorbestand freshFree): frisch frei gepruefte Master ohne sichtbare Karte
+  // (z. B. ungueltiges Handle, Quelle gestoert/freeIds leer), nicht reserviert/aus/ausgeblendet - schliesst die Rechnung
+  nichtAngezeigt?: number;
 }
 
 // ── Abdeckung der Masterliste (ZOE 1.6) ─────────────────────────────────────
@@ -427,7 +430,8 @@ export function funnelText(f: ZoeFunnel): string {
     ` → ${f.ids} Creator → −${f.team} eigene → −${f.notMaster} nicht Masterliste → ${f.master} Master-Kandidaten` +
     ` → ${f.liveFresh} frisch LIVE → ${f.freeFresh} frisch als frei geprüft` +
     ` → −${f.reserved} reserviert, −${f.globalOff} global aus, −${f.hiddenMine} für mich ausgeblendet → ${v?.master ?? f.visible} aus der Masterliste angezeigt` +
-    (f.masterAlsNeu ? ` (dazu ${f.masterAlsNeu} Master-Creator mit Karte neu/Backstage, aktueller Raum neu)` : "") + "." + total +
+    (f.masterAlsNeu ? ` (dazu ${f.masterAlsNeu} Master-Creator mit Karte neu/Backstage, aktueller Raum neu)` : "") +
+    (f.nichtAngezeigt ? ` (dazu ${f.nichtAngezeigt} frisch frei geprüft, aber nicht angezeigt: Handle ungültig oder Quelle gestört)` : "") + "." + total +
     // ZOE 1.6: Restfunktionen des alten LIVE-Rasters
     ` Identität offen (ohne stabile ID, nie entscheidbar): ${f.noId} Raumzeilen.` +
     (f.coverage ? " " + coverageText(f.coverage, f.coverageNow ?? Date.now()) : "") +
@@ -566,6 +570,11 @@ export function funnelFor(input: CandInput, list: ZoeProfile[], market: ZoeMarke
       const p = byId.get(id);
       return !latest.get(id)!.inMaster && !!p && istFreiLive(p) && freshFree(id) && dec.get(id)?.state !== "green" &&
         dec.get(id)?.state !== "red" && !hidden.has(id);
+    }).length,
+    nichtAngezeigt: master.filter((id) => {
+      const p = byId.get(id);
+      return freshFree(id) && dec.get(id)?.state !== "green" && dec.get(id)?.state !== "red" && !hidden.has(id) &&
+        !(p && istFreiLive(p));
     }).length,
   };
 }
