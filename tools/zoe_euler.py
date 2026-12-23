@@ -76,6 +76,20 @@ def watch_index(snapshot, now):
     return refs
 
 
+def as_int(value):
+    """Ganzzahl wie supporter_gifts (int(x or 0)): None/""/0 -> 0, Dezimalstring auch mit fuehrenden
+    Nullen. Euler liefert IDs als String; nur [+-]?[0-9]+ ist zulaessig, sonst ValueError."""
+    if value is None or value == "" or value == 0:
+        return 0
+    if isinstance(value, bool):
+        raise ValueError("invalid_number")
+    if isinstance(value, int):
+        return value
+    if isinstance(value, str) and re.fullmatch(r"[+-]?[0-9]{1,64}", value):
+        return int(value)
+    raise ValueError("invalid_number")
+
+
 def gift_name(value):
     if (isinstance(value, str) and 0 < len(value) <= 64
             and all(c in " '._-" or unicodedata.category(c)[0] in "LN" for c in value)):
@@ -85,9 +99,12 @@ def gift_name(value):
 
 class Room:
     """One existing room from the trusted raster. No eligibility decisions here."""
-    def __init__(self, market, room_id, creator_id, started_at, host_id=None):
+    def __init__(self, market, room_id, creator_id, started_at, host_id=None, host_sec_uid=None, seen=None):
         # host_id: numerische User-ID des Hosts aus derselben, eindeutig zugeordneten Sitzung (Raster).
-        # Fehlt sie, wird nie "host" vergeben (gleiche Regel wie supporter_gifts.host_is_clear).
+        # host_sec_uid: sec_uid des Hosts aus room_info. "host" nur, wenn beides vorliegt und
+        # host_sec_uid == creator_id (wie supporter_gifts.host_is_clear, Abgleich 23.12. Punkt 1).
+        # seen: gemeinsame Menge (market, event_id) fuer den ganzen Lauf, wie Tally.seen_ids
+        # (Punkt 3). Ohne Angabe gilt eine eigene Menge je Instanz.
         if market not in ("DE", "FR") or not digits(room_id) or not uid(creator_id):
             raise ValueError("invalid_room")
         if host_id is not None and not digits(host_id, 20):
@@ -95,9 +112,10 @@ class Room:
         self.base = dict(market=market, room_id=room_id)
         self.creator = creator_id
         self.host_id = host_id
+        self.host_sec = host_sec_uid if isinstance(host_sec_uid, str) else None
         self.start = timestamp(started_at)
         self.stats = Counter()
-        self.seen = set()  # Ereignis-IDs ueber alle Buendel dieser Sitzung (wie Tally.seen_ids)
+        self.seen = seen if isinstance(seen, set) else set()  # Schluessel (market, event_id) wie Tally.seen_ids
 
     def convert(self, bundle, snapshot, now, *, realtime=False):
         watch = watch_index(snapshot, now)
@@ -111,7 +129,7 @@ class Room:
             except (TypeError, AttributeError, KeyError, ValueError, OverflowError):
                 self.stats["invalid"] += 1
         # erst nach vollstaendigem Buendel als gesehen merken (Abbruch -> nichts verloren markiert)
-        self.seen.update(events)
+        self.seen.update((self.base["market"], k) for k in events)
         return {"events": list(events.values()), "metrics": list(metrics.values())}
 
     def _read(self, message, now, watch, realtime, metrics, events):
@@ -155,9 +173,6 @@ class Room:
             self.stats["unmarked"] += 1
             return
         ref = watch[sender][0]
-        msg = common["msgId"]
-        if not digits(msg):
-            raise ValueError("missing_id")
         role, name, count = "unknown", None, None
         if kind == "WebcastMemberMessage":
             if data.get("action") not in (1, "MEMBER_MESSAGE_ACTION_ENTER") or isinstance(data.get("action"), bool):
@@ -168,15 +183,14 @@ class Room:
         else:
             category = "gift"
             gift = data.get("gift") or {}
+            # Punkt 5: offen ist eine Serie NUR, wenn das Geschenk serienfaehig ist und noch laeuft
+            # (supporter_gifts: gift.streakable and ev.streaking). Alles andere gilt als abgeschlossen.
+            # Euler v3: serienfaehig = type 1 bzw. combo true; laeuft = repeatEnd nicht 1.
+            streakable = gift.get("type") == 1 or gift.get("combo") is True
             end = data.get("repeatEnd")
-            single = (gift.get("combo") is False and type(gift.get("type")) is int
-                      and gift["type"] in (0, 2, 3, 4) and end == 0)
-            if type(end) is not int or (end != 1 and not single):
-                self.stats["not_final"] += 1
+            if streakable and not (end == 1 or end is True):
+                self.stats["open_series"] += 1
                 return
-            count = data["repeatCount"]
-            if type(count) is not int or not 1 <= count <= 1000000:
-                raise ValueError("invalid_quantity")
             # Empfaenger wie supporter_gifts.gift_event (Weg A, P1 Pruefer 02):
             # keine ID -> unknown; erkennbar anderer Empfaenger (Gast) -> verwerfen; Host unklar -> unknown
             to_id = str((data.get("toUser") or {}).get("id") or "")
@@ -184,18 +198,30 @@ class Room:
             if not to_id or to_id == "0":
                 self.stats["unknown_recipient"] += 1
                 role = "unknown"
-            elif self.host_id and to_id != self.host_id:
+            elif self.host_id and self.host_id != "0" and to_id != self.host_id:
                 self.stats["guest"] += 1
                 return
-            elif not self.host_id:
+            elif not (self.host_id and self.host_id != "0" and self.host_sec == self.creator):
+                # Punkt 1: wie host_is_clear, zusaetzlich sec_uid des Hosts == creator_id
                 self.stats["host_unclear"] += 1
                 role = "unknown"
-            name = gift_name(gift.get("name"))
-            # Serie wie supporter_gifts: groupId, sonst msgId
-            group = str(data.get("groupId") or "")
-            series = group if digits(group) else msg
+            # Punkt 2: Serie wie supporter_gifts: int(group_id) or int(message_id), <= 0 -> kein Ereignis
+            series = as_int(data.get("groupId")) or as_int(common.get("msgId"))
+            if series <= 0:
+                self.stats["no_event_id"] += 1
+                return
             event_id = f"g:{self.base['room_id']}:{series}:wl_{ref}"
-        if event_id in self.seen or event_id in events:
+            if (self.base["market"], event_id) in self.seen or event_id in events:
+                self.stats["duplicate"] += 1  # erstes Ereignis gilt (wie Tally.seen_ids)
+                return
+            # Punkt 6/7: Anzahl 0 -> 1; Grenzen 1..1.000.000 und Anzahl x Katalogpreis 0..100.000.000
+            count = as_int(data.get("repeatCount")) or 1
+            per = as_int(gift.get("diamondCount")) or 0
+            if not 1 <= count <= 1000000 or not 0 <= count * per <= 100000000:
+                self.stats["limit"] += 1
+                return
+            name = gift_name(gift.get("name"))
+        if (self.base["market"], event_id) in self.seen or event_id in events:
             self.stats["duplicate"] += 1  # erstes Ereignis gilt (wie Tally.seen_ids)
             return
         events[event_id] = dict(self.base, event_id=event_id, occurred_at=when, kind=category,

@@ -28,8 +28,9 @@ def sample():
                           msg(3, "RoomUserSeq", total="0"), msg(4, "Like", total="19")])
 
 
-def context(market="DE", host_id=HOST_ID):
-    return e.Room(market, ROOM, HOST, e.iso(NOW-10000), host_id=host_id)
+def context(market="DE", host_id=HOST_ID, host_sec=HOST, seen=None):
+    # 7.1.13-Angleichung: Host nur mit host_sec_uid == creator_id (wie supporter_gifts.host_is_clear)
+    return e.Room(market, ROOM, HOST, e.iso(NOW-10000), host_id=host_id, host_sec_uid=host_sec, seen=seen)
 
 
 class TestEuler(unittest.TestCase):
@@ -83,9 +84,12 @@ class TestEuler(unittest.TestCase):
                                      msg(2, "Member", action=2), msg(user={"secUid":HOST})))
 
     def test_incomplete(self):
-        self.assertFalse(self.events(msg(repeatEnd=0), msg(repeatCount=0),
+        # Angleichung an supporter_gifts (Punkte 5/6): offen nur bei laufender Serie eines serienfaehigen
+        # Geschenks; repeatCount 0 zaehlt als 1. Unmarkiert, ohne common oder mit bool-Anzahl: nichts.
+        self.assertFalse(self.events(msg(repeatEnd=0, gift=dict(name="Rose", combo=True)),
                                      msg(user={}), msg(common={}), msg(repeatCount=True)))
-        self.assertEqual(len(self.events(msg(repeatEnd=0,gift={"type":0,"combo":False}))),1)
+        rows = self.events(msg(repeatCount=0))
+        self.assertEqual([x["gift_count"] for x in rows], [1])
 
     def test_duplicate(self):
         # erstes Ereignis gilt (wie supporter_gifts), kein Verwerfen beider
