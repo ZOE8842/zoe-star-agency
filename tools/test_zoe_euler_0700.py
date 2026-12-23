@@ -84,6 +84,7 @@ class TestEinzellaeufer(unittest.TestCase):
         self.tmp.cleanup()
 
     def lauf(self, **kw):
+        kw.setdefault("kontingent", lambda: True)
         return e.euler_einmal(context(), "test", "testschluessel", control_dir=str(self.euler),
                               approved=lambda *_: True, watchlist=lambda: LIST, **kw)
 
@@ -111,7 +112,7 @@ class TestEinzellaeufer(unittest.TestCase):
         # neuer Raum: lokale Euler-Sperre greift, Euler wird nicht kontaktiert
         r2 = e.Room("DE", "9007199254740993999", HOST, e.iso(NOW - 10000), host_id=HOST_ID, host_sec_uid=HOST)
         out = e.euler_einmal(r2, "test", "testschluessel", control_dir=str(self.euler), approved=lambda *_: True,
-                             watchlist=lambda: LIST)
+                             watchlist=lambda: LIST, kontingent=lambda: True)
         self.assertEqual(out["zustand"], "lokale_startsperre")
         self.assertEqual(connect.call_count, 1)
         self.assertEqual((self.alt / "GESPERRT.txt").read_text(), "alter Leser gesperrt")
@@ -150,7 +151,7 @@ class TestEinzellaeufer(unittest.TestCase):
         def wl():
             raise RuntimeError(geheim)
         out = e.euler_einmal(context(), "test", "testschluessel", control_dir=str(self.euler),
-                             approved=lambda *_: True, watchlist=wl)
+                             approved=lambda *_: True, watchlist=wl, kontingent=lambda: True)
         self.assertNotIn(geheim, json.dumps(out))
         self.assertEqual(out["grund"], "RuntimeError")
 
@@ -173,8 +174,51 @@ class TestEinzellaeufer(unittest.TestCase):
         for bad in ("relativ", str(Path(self.tmp.name) / "fehlt")):
             with self.assertRaises(e.LokaleStartsperre):
                 e.euler_einmal(context(), "test", "testschluessel", control_dir=bad, approved=lambda *_: True,
-                               watchlist=lambda: LIST)
+                               watchlist=lambda: LIST, kontingent=lambda: True)
         connect.assert_not_called()
+
+
+class TestPrueferNachtrag(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.euler = Path(self.tmp.name) / "zoe_euler"
+        self.euler.mkdir()
+        e.VersuchsBuch(self.euler / "versuche.json").anlegen()
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    @patch("websockets.sync.client.connect")
+    @patch("zoe_euler.time.time_ns", return_value=NOW * 1000000)
+    def test_kein_kontingentabruf_bei_sperre_oder_halt(self, clock, connect):
+        k = MagicMock(return_value=True)
+        # fehlende Freigabe: kein Kontingentabruf
+        out = e.euler_einmal(context(), "test", "testschluessel", control_dir=str(self.euler),
+                             approved=lambda *_: False, watchlist=lambda: LIST, kontingent=k)
+        self.assertEqual(out["zustand"], "lokale_startsperre")
+        # Halt im Buch: kein Kontingentabruf
+        (self.euler / "versuche.json.halt").write_text("x")
+        out = e.euler_einmal(context(), "test", "testschluessel", control_dir=str(self.euler),
+                             approved=lambda *_: True, watchlist=lambda: LIST, kontingent=k)
+        self.assertEqual(out["zustand"], "lokale_startsperre")
+        k.assert_not_called()
+        connect.assert_not_called()
+
+    def test_kontingent_pflicht(self):
+        with self.assertRaises(TypeError):
+            e.euler_einmal(context(), "test", "testschluessel", control_dir=str(self.euler),
+                           approved=lambda *_: True, watchlist=lambda: LIST)
+
+    @patch("websockets.sync.client.connect")
+    @patch("zoe_euler.time.time_ns", return_value=NOW * 1000000)
+    def test_halt_auch_wenn_sperrdatei_scheitert(self, clock, connect):
+        connect.side_effect = Abgelehnt(403)
+        with patch("builtins.open", side_effect=PermissionError("acl")):
+            out = e.euler_einmal(context(), "test", "testschluessel", control_dir=str(self.euler),
+                                 approved=lambda *_: True, watchlist=lambda: LIST, kontingent=lambda: True)
+        self.assertEqual(out["zustand"], "euler_abgelehnt")
+        self.assertTrue((self.euler / "versuche.json.halt").exists() or
+                        json.loads((self.euler / "versuche.json").read_text())["pruefung_noetig"])
 
 
 if __name__ == "__main__":

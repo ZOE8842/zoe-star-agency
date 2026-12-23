@@ -677,16 +677,20 @@ def euler_sperren(control_dir, grund):
                     "Kein weiterer Euler-Versuch, bis ein Mensch entscheidet.\n")
     except FileExistsError:
         pass
+    except OSError:
+        return False  # Pruefer-P2: Sperre nicht anlegbar -> Aufrufer setzt trotzdem den Halt im Versuchsbuch
+    return True
 
 
-def euler_einmal(room, handle, api_key, *, control_dir, approved, watchlist, kontingent=None, frist_s=60):
+def euler_einmal(room, handle, api_key, *, control_dir, approved, watchlist, kontingent, frist_s=60):
     """Produktiver Einzellauf NUR ueber Euler (Entscheidung Nesip 23.12.2026 06:45, ENTSCHEIDUNGEN_NESIP.md):
 
     * control_dir ist der EIGENE Euler-Kontrollordner (z. B. %LOCALAPPDATA%\\zoe_euler) mit eigener
       GESPERRT.txt und Versuchsbuch. Die GESPERRT.txt des alten Lesers (Raster) wird hier nie gelesen,
       geaendert oder geloescht; sie gilt unveraendert fuer den alten Leser.
     * Eine Instanz: exklusive Instanzsperre <control_dir>/instanz.lock; liegt sie, kein Versuch.
-    * Kontingent: kontingent() muss True liefern (sonst kein Versuch); Fehler gilt als False.
+    * Kontingent (Pflicht): kontingent() muss genau True liefern (sonst kein Versuch + Halt); Fehler gilt als
+      False. Abgerufen wird erst NACH den lokalen Pruefungen (Euler-Sperre, Freigabe, Halt im Versuchsbuch).
     * Ein Versuch je Raum dauerhaft (VersuchsBuch <control_dir>/versuche.json, muss angelegt sein).
     * Jedes Ergebnis ausser "verbunden" (mit Raumbeleg) oder eigener lokaler Sperre: sofortiger Halt
       (eigene Euler-GESPERRT.txt + Halt im Versuchsbuch). Kein zweiter Versuch, kein anderer Leser.
@@ -706,13 +710,20 @@ def euler_einmal(room, handle, api_key, *, control_dir, approved, watchlist, kon
         # vorhandene eigene Euler-Sperre zuerst: lokale Startsperre, kein Kontingentabruf, kein neuer Halt
         if any(f.name.casefold() == "gesperrt.txt" for f in ordner.iterdir()):
             return {"zustand": "lokale_startsperre", "grund": "locked_or_unauthorized"}
-        frei = True
-        if kontingent is not None:
-            try:
-                frei = kontingent() is True
-            except Exception:
-                frei = False
         buch = VersuchsBuch(ordner / "versuche.json")
+        # Pruefer-P2: vor jedem Euler-Kontakt (auch Kontingentabruf) lokal pruefen: Freigabe und Halt im Buch
+        try:
+            freigabe = approved(room.base.copy(), handle) is True
+        except Exception:
+            freigabe = False
+        if not freigabe:
+            return {"zustand": "lokale_startsperre", "grund": "locked_or_unauthorized"}
+        if buch._halt or buch.halt.exists():
+            return {"zustand": "lokale_startsperre", "grund": "locked_or_unauthorized"}
+        try:
+            frei = kontingent() is True
+        except Exception:
+            frei = False
         if not frei:
             # Codex-P2: auch ein Kontingentfehler laeuft durch die gemeinsame Haltbehandlung
             erg = {"zustand": "euler_ungeprueft", "grund": "kontingent"}
@@ -723,12 +734,15 @@ def euler_einmal(room, handle, api_key, *, control_dir, approved, watchlist, kon
             except BaseException as exc:  # auch Abbruch per Strg+C endet mit Zustand und Halt
                 erg = exc
         z = zustand(erg)
-        if z != "verbunden" and not isinstance(erg, LokaleStartsperre):
-            euler_sperren(ordner, z)
         try:
-            buch.nach_ergebnis(erg)
-        except RuntimeError:
-            euler_sperren(ordner, "halt_nicht_gespeichert")
+            if z != "verbunden" and not isinstance(erg, LokaleStartsperre):
+                euler_sperren(ordner, z)
+        finally:
+            # Pruefer-P2: der Halt im Versuchsbuch wird IMMER gesetzt, auch wenn die Sperrdatei scheitert
+            try:
+                buch.nach_ergebnis(erg)
+            except RuntimeError:
+                euler_sperren(ordner, "halt_nicht_gespeichert")
         if isinstance(erg, (KeyboardInterrupt, SystemExit)):
             raise erg  # Abbruch nach gesetztem Halt weitergeben
         if isinstance(erg, dict):
