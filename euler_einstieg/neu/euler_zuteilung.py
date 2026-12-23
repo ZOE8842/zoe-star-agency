@@ -77,17 +77,26 @@ def _zeile(r: dict, rows, team_handles, jetzt: datetime) -> dict | None:
             return None
         if not (isinstance(handle, str) and HANDLE_RE.fullmatch(handle)):
             return None
-        # SICHTUNG-0020 (Buero, 24.12.): eine Sichtung mit abweichender gueltiger Creator-ID (sec_uid) darf weder
-        # Frische noch den fruehesten Zeitpunkt liefern. Ohne oder mit ungueltiger sec_uid: wie bisher.
-        seen = [x.get("_batch_at") for x in rows or ()
-                if isinstance(x, dict) and str(x.get("room_id") or "") == room
-                and (not isinstance(x.get("sec_uid"), str) or not CREATOR_RE.fullmatch(x["sec_uid"])
-                     or x["sec_uid"] == creator)]
-        seen = [s for s in seen if isinstance(s, datetime) and s.tzinfo is not None and s <= jetzt]
+        # SICHTUNG-0020/-0035 (Buero, 24.12.): eine Sichtung darf Frische und fruehesten Zeitpunkt nur liefern, wenn ihre
+        # sec_uid exakt der (oben validierten) Creator-ID entspricht. Leere, verkuerzte oder falsch typisierte Werte
+        # belegen nichts (scout_fetch schreibt bei fehlender ID ""). Nur bei ganz fehlendem Feld: Vergleich per room_id.
+        def _zeit(x):
+            s = x.get("_batch_at")
+            return s if isinstance(s, datetime) and s.tzinfo is not None and s <= jetzt else None
+        # Zeilen dieser room_id mit brauchbarer Zeit (Zukunft/ohne Zeitzone zaehlt wie bisher nicht, Mutation M24)
+        zeilen = [x for x in rows or () if isinstance(x, dict) and str(x.get("room_id") or "") == room
+                  and _zeit(x) is not None]
+        seen = [_zeit(x) for x in zeilen if "sec_uid" not in x or x["sec_uid"] == creator]
         status = datetime.fromisoformat(str(r.get("status_at")).replace("Z", "+00:00"))
         if status.tzinfo is None or status > jetzt:
             return None
-        neueste = max(seen + [status])
+        # R21 (Pruefer/Codex P2): der Raster uebernimmt status_at aus der neuesten Zeile, auch wenn deren sec_uid leer ist
+        # (alte creator_id bleibt). Liegen fuer die room_id Feed-Zeilen mit brauchbarer Zeit vor, kommt die Frische
+        # deshalb NUR aus den gefilterten Sichtungen; status_at ist nur Ersatz, wenn es keine solche Zeile gibt.
+        hat_zeilen = bool(zeilen)
+        if hat_zeilen and not seen:
+            return None
+        neueste = max(seen) if hat_zeilen else status
         if (jetzt - neueste).total_seconds() > FRISCH_S:
             return None                               # Sitzung womoeglich vorbei: nie fuer einen 4404-Halt zuteilen
         start = min(seen) if seen else status

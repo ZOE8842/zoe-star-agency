@@ -651,7 +651,8 @@ class Zuteilung(Basis):
 
     def test_fremde_sec_uid_erneuert_keine_sichtung(self):
         """SICHTUNG-0020 (Buero, 24.12.): eine Sichtung derselben room_id mit abweichender gueltiger sec_uid
-        (anderer Creator) liefert weder Frische noch den fruehesten Zeitpunkt; ohne sec_uid wie bisher."""
+        (anderer Creator) liefert weder Frische noch den fruehesten Zeitpunkt. SICHTUNG-0035: ist das Feld da, zaehlt
+        nur der exakte Vergleich; nur ein ganz fehlendes Feld behaelt den Vergleich allein per room_id."""
         jetzt = datetime.fromtimestamp(T.NOW / 1000, timezone.utc)
         for markt in ("DE", "FR"):
             with self.subTest(markt=markt):
@@ -666,10 +667,51 @@ class Zuteilung(Basis):
                 alt_fremd = dict(sichtungen(T.ROOM, 200)[0], sec_uid="B" * 24)
                 z = Z._zeile(frisch, [alt_fremd, gleich], set(), jetzt)
                 self.assertEqual(E.timestamp(z["started_at"]), T.NOW - 30000)
-                # ungueltige oder fehlende sec_uid: bisheriges Verhalten (zaehlt mit)
-                kaputt = dict(sichtungen(T.ROOM, 200)[0], sec_uid="kurz")
-                z = Z._zeile(frisch, [kaputt, gleich], set(), jetzt)
+                # SICHTUNG-0035: vorhandenes, unbrauchbares Feld bestaetigt keine Sichtung (auch "" wie scout_fetch
+                # bei fehlender ID schreibt, und Raster-Format mit Punkt)
+                for uid in ("kurz", "", None, 123, [], {}, "b.c", "B" * 23 + "."):
+                    with self.subTest(markt=markt, uid=repr(uid)):
+                        kaputt = dict(sichtungen(T.ROOM, 200)[0], sec_uid=uid)
+                        self.assertIsNone(Z._zeile(r, [kaputt], set(), jetzt))
+                        z = Z._zeile(frisch, [kaputt, gleich], set(), jetzt)
+                        self.assertEqual(E.timestamp(z["started_at"]), T.NOW - 30000)
+                # Pruefer R20: alte gleiche Sichtung plus frische fremde haelt einen alten Raum nicht frisch
+                alt_gleich = dict(sichtungen(T.ROOM, 350)[0], sec_uid=CREATOR)
+                self.assertIsNone(Z._zeile(r, [alt_gleich, fremd], set(), jetzt))
+                # fehlendes Feld: bisheriger Vergleich per room_id (zaehlt fuer Frische und Start)
+                ohne = sichtungen(T.ROOM, 200)[0]
+                self.assertNotIn("sec_uid", ohne)
+                self.assertIsNotNone(Z._zeile(r, [ohne], set(), jetzt))
+                z = Z._zeile(frisch, [ohne, gleich], set(), jetzt)
                 self.assertEqual(E.timestamp(z["started_at"]), T.NOW - 200000)
+                # Pruefer/Codex R21 P2: frisches status_at aus einer Zeile mit leerer ID belegt keine Frische,
+                # sobald Feed-Zeilen fuer die room_id vorliegen (status_at nur Ersatz ohne jede Zeile)
+                leer = dict(sichtungen(T.ROOM, 1)[0], sec_uid="")
+                status_frisch = kandidat(market=markt, status_at=E.iso(T.NOW - 1000))
+                self.assertIsNone(Z._zeile(status_frisch, [alt_gleich, leer], set(), jetzt))
+                self.assertIsNotNone(Z._zeile(status_frisch, [], set(), jetzt))         # ohne Zeilen: Ersatz
+
+    def test_leere_sec_uid_ueber_echte_raster_zusammenfuehrung(self):
+        """Codex R21 P2: echte Kette basis/live_raster_sync.build_feed -> _zeile. Neuere Zeile derselben room_id mit
+        sec_uid "" (so schreibt scout_fetch bei fehlender ID): Raster behaelt die alte creator_id, nimmt aber status_at
+        der neuen Zeile. Die Zuteilung darf daraus keine Frische ableiten."""
+        jetzt = datetime.fromtimestamp(T.NOW / 1000, timezone.utc)
+        waehlen()                                                              # laedt basis/live_raster_sync.py
+        raster = _RASTER
+        def zeile(alter_s, sec):
+            return {"username": "test_creator", "room_id": T.ROOM, "sec_uid": sec, "zuschauer": 5,
+                    "channel": "test", "_batch_at": datetime.fromtimestamp((T.NOW - alter_s * 1000) / 1000, timezone.utc)}
+        for lang, markt in (("de", "DE"), ("fr", "FR")):
+            with self.subTest(markt=markt):
+                rows = [zeile(400, CREATOR), zeile(1, "")]
+                rooms, _, _ = raster.build_feed(rows, {"test_creator": lang})
+                r = rooms[(markt, T.ROOM)]
+                self.assertEqual(r["creator_id"], CREATOR)                     # alte ID behalten (Raster)
+                self.assertEqual(E.timestamp(r["status_at"]), T.NOW - 1000)    # status_at der leeren Zeile
+                self.assertIsNone(Z._zeile(r, rows, set(), jetzt))
+                gut = [zeile(400, CREATOR), zeile(1, CREATOR)]                 # Gegenprobe: gueltige neue Zeile
+                rooms, _, _ = raster.build_feed(gut, {"test_creator": lang})
+                self.assertIsNotNone(Z._zeile(rooms[(markt, T.ROOM)], gut, set(), jetzt))
 
     def test_nur_frisch_gesehene_raeume(self):
         """Pruefer-2 R2 P3-1: letzte Sichtung (Feed oder status_at) hoechstens 5 Min. vor dem Schreiben."""
