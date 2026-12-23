@@ -378,7 +378,8 @@ class EulerLauf:
         return room
 
     def versuch(self, market, room_id):
-        """Genau EIN Euler-Versuch je Raum und Lauf (als reserve_once fuer probe nutzbar).
+        """Genau EIN Euler-Versuch je Raum und Lauf. Fuer probe als reserve_once ueber einen Wrapper
+        (base, handle) -> versuch(base["market"], base["room_id"]); dauerhaft zusaetzlich VersuchsBuch nutzen.
         Nach Fehler oder Ablehnung kein zweiter Versuch und kein anderer Leser."""
         key = (market, room_id)
         if key not in self.rooms or key in self.versuche:
@@ -459,19 +460,30 @@ class VersuchsBuch:
     """Dauerhaftes Versuchsbudget ueber Laeufe hinweg (Abgleich 04 / Oberchat, 23.12.2026).
 
     * Je Markt und Raum hoechstens EIN Euler-Versuch, dauerhaft (lokale JSON-Datei, atomar geschrieben).
-    * Nach einem Fehler ohne Euler-Code oder einer Ablehnung: KEIN neuer Versuch fuer irgendeinen Raum,
-      bis ein Mensch die Datei prueft und "pruefung_noetig" selbst zuruecksetzt.
-    * Ist der gespeicherte Stand nicht lesbar oder nicht schreibbar: kein Versuch.
+    * Lesen-Pruefen-Schreiben unter einer prozessuebergreifenden Sperrdatei (<datei>.lock, exklusiv
+      angelegt). Ist sie schon vorhanden (anderer Prozess oder Rest eines Abbruchs): kein Versuch.
+    * Nach JEDEM Ergebnis ausser "verbunden" (mit Raumbeleg) oder eigener lokaler Sperre: Halt fuer alle
+      Raeume, bis ein Mensch zuruecksetzt. Der Halt steht doppelt: in der Datei und als <datei>.halt.
+    * Ist der Stand nicht lesbar oder nicht schreibbar: kein Versuch. Kann der Halt nicht gespeichert
+      werden, meldet nach_ergebnis() das mit RuntimeError (der Aufrufer wendet die Stoppregel an).
     Ersetzt nicht GESPERRT.txt; die Sperrpruefung in probe() bleibt davor."""
 
     def __init__(self, path):
         from pathlib import Path
         self.path = Path(path)
-        self._halt = False  # auch wenn das Schreiben des Halts scheitert: dieser Prozess versucht nicht mehr
+        self.lock = self.path.with_name(self.path.name + ".lock")
+        self.halt = self.path.with_name(self.path.name + ".halt")
+        self._halt = False
+
+    def anlegen(self):
+        """Ausdruecklicher Init-Schritt (Mensch/Einrichtung): leeres Buch anlegen, nie ueberschreiben."""
+        import os
+        fd = os.open(self.path, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(json.dumps({"rooms": [], "pruefung_noetig": False}, sort_keys=True))
 
     def _lesen(self):
-        if not self.path.exists():
-            return {"rooms": [], "pruefung_noetig": False}
+        # Pruefer-P2-3: fehlende Datei ist "nicht lesbar" (kein frischer Stand) -> kein Versuch
         data = json.loads(self.path.read_text(encoding="utf-8"))
         if (not isinstance(data, dict) or not isinstance(data.get("rooms"), list)
                 or type(data.get("pruefung_noetig")) is not bool):
@@ -480,36 +492,69 @@ class VersuchsBuch:
 
     def _schreiben(self, data):
         import os
-        tmp = self.path.with_name(self.path.name + ".tmp")
+        tmp = self.path.with_name(f"{self.path.name}.{os.getpid()}.{time.time_ns()}.tmp")
         tmp.write_text(json.dumps(data, ensure_ascii=True, sort_keys=True), encoding="utf-8")
         os.replace(tmp, self.path)
 
-    def reserve_once(self, base, _handle=None):
+    def _gesperrt(self, fn):
+        """fn unter exklusiver Sperrdatei ausfuehren; ohne Sperre -> None (kein Versuch)."""
+        import os
         try:
+            fd = os.open(self.lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+        except OSError:
+            return None
+        try:
+            os.close(fd)
+            return fn()
+        finally:
+            try:
+                os.unlink(self.lock)
+            except OSError:
+                pass  # bleibt die Sperre liegen, gibt es keinen weiteren Versuch (sicherer Zustand)
+
+    def reserve_once(self, base, _handle=None):
+        def tun():
             data = self._lesen()
             key = f"{base['market']}:{base['room_id']}"
-            if self._halt or data["pruefung_noetig"] or key in data["rooms"]:
+            if self._halt or self.halt.exists() or data["pruefung_noetig"] or key in data["rooms"]:
                 return False
             data["rooms"].append(key)
             self._schreiben(data)
             return True
+        try:
+            return self._gesperrt(tun) is True
         except Exception:
             return False  # Stand nicht lesbar/schreibbar -> kein Versuch
 
     def nach_ergebnis(self, exc_or_result):
-        """Nach Fehler ohne Code oder Ablehnung dauerhaft anhalten (bis zur Pruefung durch einen Menschen)."""
-        if isinstance(exc_or_result, (EulerUngeprueft, EulerAbgelehnt)):
-            self._halt = True
-            try:
-                data = self._lesen()
-            except Exception:
-                data = {"rooms": [], "pruefung_noetig": True}
+        """Halt bis zur Pruefung durch einen Menschen nach jedem Ergebnis ausser "verbunden" oder eigener
+        lokaler Sperre (Codex-P2: auch ein euler_ungeprueft-Ergebnis ohne Raumbeleg haelt an)."""
+        z = zustand(exc_or_result)
+        lokal = isinstance(exc_or_result, (LokaleStartsperre, EulerNichtVersucht))
+        if z == "verbunden" or lokal:
+            return z
+        self._halt = True
+        gespeichert = 0
+        try:
+            self.halt.write_text(z, encoding="utf-8")
+            gespeichert += 1
+        except OSError:
+            pass
+
+        def tun():
+            data = self._lesen()  # Pruefer-P3-2: unlesbare Datei NICHT ueberschreiben (Beweisstueck), .halt genuegt
             data["pruefung_noetig"] = True
-            try:
-                self._schreiben(data)
-            except Exception:
-                pass  # Schreiben gescheitert: dieser Prozess haelt ueber _halt an; der Aufrufer meldet es
-        return zustand(exc_or_result)
+            self._schreiben(data)
+            return True
+        try:
+            if self._gesperrt(tun):
+                gespeichert += 1
+        except Exception:
+            pass
+        if not gespeichert:
+            # Codex-P2: Halt nicht dauerhaft gespeichert -> laut melden statt verschlucken
+            raise RuntimeError("versuchsbuch_halt_nicht_gespeichert")
+        return z
 
 
 def probe(room, handle, api_key, *, control_dir, approved, reserve_once, watchlist):
@@ -546,11 +591,12 @@ def probe(room, handle, api_key, *, control_dir, approved, reserve_once, watchli
                        "features.syntheticPresence": "false"})
     report, unique = Counter(), set()
     opened = False
+    beleg_vorher = room.stats.get("raumbeleg", 0)  # Pruefer-P3-4: nur Belege DIESES Laufs zaehlen
 
     def ergebnis(**extra):
         # 0641: "verbunden" nur mit Raumbeleg; offener Socket, ignorierte Frames oder connecting reichen nicht.
         # Ereignismenge getrennt vom Beleg. Keine Rohframes, keine Personendaten.
-        beleg = room.stats.get("raumbeleg", 0) > 0
+        beleg = room.stats.get("raumbeleg", 0) > beleg_vorher
         return {"zustand": "verbunden" if beleg else "euler_ungeprueft", "raumbeleg": beleg,
                 "ereignisse": sum(v for k, v in report.items() if k == "visit" or k.startswith("gift_")),
                 "observed": dict(report), "diagnostics": dict(room.stats), **extra}
@@ -596,7 +642,8 @@ def probe(room, handle, api_key, *, control_dir, approved, reserve_once, watchli
             # 0641: verbunden nur mit Raumbeleg, sonst ungeprueft (auch bei normalem Ende)
             return ergebnis(ende=f"normal_{code}")
         if type(code) is int:
-            # alle uebrigen Codes (auch unbekannte und Zeitueberschreitungen) gelten wie die Stoppregel als Ablehnung
+            # alle uebrigen Codes (auch unbekannte und 4006/4408/4555) gelten wie die Stoppregel als Ablehnung;
+            # Zeitueberschreitungen ohne Code landen unten als ungeprueft
             raise EulerAbgelehnt(f"source_stop_{code}") from None
         raise EulerUngeprueft("source_stop_unknown") from None
     return ergebnis()

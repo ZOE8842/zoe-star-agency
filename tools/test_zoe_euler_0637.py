@@ -165,6 +165,7 @@ class TestVersuchsBuch(unittest.TestCase):
     def test_dauerhaft_ueber_laeufe(self):
         with tempfile.TemporaryDirectory() as tmp:
             pfad = Path(tmp) / "euler_versuche.json"
+            e.VersuchsBuch(pfad).anlegen()
             base = dict(market="DE", room_id=ROOM)
             self.assertTrue(e.VersuchsBuch(pfad).reserve_once(base))
             self.assertFalse(e.VersuchsBuch(pfad).reserve_once(base))          # neuer Lauf, gleicher Raum
@@ -173,6 +174,7 @@ class TestVersuchsBuch(unittest.TestCase):
     def test_nach_fehler_ohne_code_halt_bis_mensch(self):
         with tempfile.TemporaryDirectory() as tmp:
             pfad = Path(tmp) / "euler_versuche.json"
+            e.VersuchsBuch(pfad).anlegen()
             b = e.VersuchsBuch(pfad)
             self.assertTrue(b.reserve_once(dict(market="DE", room_id="111")))
             self.assertEqual(b.nach_ergebnis(e.EulerUngeprueft("source_stop_unknown")), "euler_ungeprueft")
@@ -181,16 +183,59 @@ class TestVersuchsBuch(unittest.TestCase):
             self.assertTrue(json.loads(pfad.read_text())["pruefung_noetig"])
             # Ablehnung haelt ebenfalls an; Erfolg nicht
             p2 = Path(tmp) / "b2.json"
+            e.VersuchsBuch(p2).anlegen()
             b2 = e.VersuchsBuch(p2)
             b2.reserve_once(dict(market="DE", room_id="111"))
             b2.nach_ergebnis({"zustand": "verbunden"})
             self.assertTrue(e.VersuchsBuch(p2).reserve_once(dict(market="DE", room_id="222")))
             b2.nach_ergebnis(e.EulerAbgelehnt("source_stop_4403"))
             self.assertFalse(e.VersuchsBuch(p2).reserve_once(dict(market="DE", room_id="333")))
-            # Mensch setzt zurueck -> neuer Raum moeglich, alter bleibt verbraucht
+            # Halt steht doppelt: nur Datei zuruecksetzen reicht nicht, die .halt-Marke bleibt
             data = json.loads(p2.read_text()); data["pruefung_noetig"] = False; p2.write_text(json.dumps(data))
+            self.assertFalse(e.VersuchsBuch(p2).reserve_once(dict(market="DE", room_id="444")))
+            # Mensch setzt beides zurueck -> neuer Raum moeglich, alter bleibt verbraucht
+            (Path(tmp) / "b2.json.halt").unlink()
             self.assertTrue(e.VersuchsBuch(p2).reserve_once(dict(market="DE", room_id="444")))
             self.assertFalse(e.VersuchsBuch(p2).reserve_once(dict(market="DE", room_id="111")))
+
+    def test_codex_0641_halt_auch_ohne_beleg_und_sperrdatei(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            pfad = Path(tmp) / "b.json"
+            e.VersuchsBuch(pfad).anlegen()
+            b = e.VersuchsBuch(pfad)
+            self.assertTrue(b.reserve_once(dict(market="DE", room_id="1")))
+            # P2: euler_ungeprueft-Ergebnis ohne Raumbeleg haelt ebenfalls an
+            self.assertEqual(b.nach_ergebnis({"zustand": "euler_ungeprueft", "raumbeleg": False}), "euler_ungeprueft")
+            self.assertFalse(e.VersuchsBuch(pfad).reserve_once(dict(market="DE", room_id="2")))
+            # eigene lokale Sperre haelt nicht an (Euler wurde nicht kontaktiert)
+            p2 = Path(tmp) / "c.json"
+            e.VersuchsBuch(p2).anlegen()
+            c = e.VersuchsBuch(p2)
+            c.nach_ergebnis(e.LokaleStartsperre("locked_or_unauthorized"))
+            c.nach_ergebnis(e.EulerNichtVersucht("empty_watchlist"))
+            self.assertTrue(e.VersuchsBuch(p2).reserve_once(dict(market="DE", room_id="3")))
+            # P1: liegt die Sperrdatei (anderer Prozess), gibt es keinen Versuch
+            (Path(tmp) / "c.json.lock").write_text("")
+            self.assertFalse(e.VersuchsBuch(p2).reserve_once(dict(market="DE", room_id="4")))
+            # P2: Halt nicht speicherbar (Sperre belegt, .halt nicht schreibbar) -> laut melden
+            (Path(tmp) / "c.json.halt").mkdir()
+            with self.assertRaisesRegex(RuntimeError, "versuchsbuch_halt_nicht_gespeichert"):
+                e.VersuchsBuch(p2).nach_ergebnis(e.EulerUngeprueft("source_stop_unknown"))
+
+    def test_parallele_reservierung_nur_einmal(self):
+        # zwei Prozesse gleichzeitig: genau einer erhaelt den Versuch
+        import subprocess, sys, textwrap
+        with tempfile.TemporaryDirectory() as tmp:
+            e.VersuchsBuch(Path(tmp) / "p.json").anlegen()
+            code = textwrap.dedent(f"""
+                import sys; sys.path.insert(0, {str(Path(e.__file__).parent)!r})
+                import zoe_euler as e
+                print(e.VersuchsBuch({str(Path(tmp) / 'p.json')!r}).reserve_once(dict(market='DE', room_id='7')))
+            """)
+            procs = [subprocess.Popen([sys.executable, "-B", "-c", code], stdout=subprocess.PIPE, text=True) for _ in range(6)]
+            out = [p.communicate(timeout=60)[0].strip() for p in procs]
+            self.assertEqual(out.count("True"), 1, out)
+            self.assertEqual(json.loads((Path(tmp) / "p.json").read_text())["rooms"], ["DE:7"])
 
     def test_unlesbar_kein_versuch(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -199,6 +244,18 @@ class TestVersuchsBuch(unittest.TestCase):
                 pfad.write_text(inhalt)
                 self.assertFalse(e.VersuchsBuch(pfad).reserve_once(dict(market="DE", room_id="111")), inhalt)
             self.assertFalse(e.VersuchsBuch(Path(tmp) / "fehlt" / "x.json").reserve_once(dict(market="DE", room_id="1")))
+            # Pruefer-P2-3: fehlende Datei ist kein frischer Stand
+            neu = Path(tmp) / "neu.json"
+            self.assertFalse(e.VersuchsBuch(neu).reserve_once(dict(market="DE", room_id="1")))
+            e.VersuchsBuch(neu).anlegen()
+            with self.assertRaises(FileExistsError):
+                e.VersuchsBuch(neu).anlegen()                     # nie ueberschreiben
+            self.assertTrue(e.VersuchsBuch(neu).reserve_once(dict(market="DE", room_id="1")))
+            # Pruefer-P3-2: kaputte Datei wird beim Halt nicht ueberschrieben, .halt reicht
+            pfad.write_text("{kaputt")
+            e.VersuchsBuch(pfad).nach_ergebnis(e.EulerUngeprueft("source_stop_unknown"))
+            self.assertEqual(pfad.read_text(), "{kaputt")
+            self.assertTrue((Path(tmp) / "euler_versuche.json.halt").exists())
 
 
 class TestKeinAndererLeser(unittest.TestCase):
@@ -224,3 +281,19 @@ class TestKeinAndererLeser(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+@patch("websockets.sync.client.connect")
+@patch("zoe_euler.time.time_ns", return_value=NOW * 1000000)
+class TestBelegNurAusDiesemLauf(unittest.TestCase):
+    def test_frueherer_beleg_zaehlt_nicht(self, clock, connect):
+        # Pruefer-P3-4: ein Room mit Beleg aus frueherem convert gilt ohne eigenen Beleg nicht als verbunden
+        r = context()
+        r.convert(dict(messages=[msg()]), LIST, NOW)
+        self.assertGreater(r.stats["raumbeleg"], 0)
+        ws = MagicMock()
+        ws.recv.side_effect = [Geschlossen(1000)]
+        connect.return_value.__enter__.return_value = ws
+        with tempfile.TemporaryDirectory() as tmp:
+            out = run(tmp, reserve=MagicMock(return_value=True), room=r)
+        self.assertEqual((out["zustand"], out["raumbeleg"]), ("euler_ungeprueft", False))
