@@ -1,4 +1,6 @@
--- 0088 ENTWURF v6.5 · B1 „Bestätigen“: manueller Klick als eigener, gebundener Auftrag (einheitlicher Weg)
+-- 0088 ENTWURF v6.6 · B1 „Bestätigen“: manueller Klick als eigener, gebundener Auftrag (einheitlicher Weg)
+-- v6.6 (Codex P2/P3 zu 9685996): Antwort aus der Sperrwartezeit schuetzt die Anforderung (Schutzregel und Totpruefung
+-- bis zur Uhrzeit, Belegpruefung bleibt bei now()); Nachholweg ohne Zukunftssichtung und erst unter 6 Min.
 -- v6.5 (Codex P2/P3, Prüfer B P2-1/P3, Prüfer A P3 zu 200cd31): angehängter Auftrag endet, wenn seine unbeantwortete
 -- Anforderung tot ist (älter als 15 Min. und nicht erneuerbar); fremde Anforderungen ohne Obergrenze gezählt;
 -- Zukunftsbefund gegen die Uhrzeit; Nachholweg nur mit LIVE und Sichtung <= 6 Min.; retry_in_s gegen now(), >= 1 s.
@@ -194,6 +196,11 @@ $$;
 --                   (UNBEANTWORTET_MIT_PROTOKOLL_MS in lib/live/selection.ts)
 --   'fremd'         nicht im Versuchsprotokoll und höchstens 60 Min. alt (lib/sync/live-rooms.ts: fremden Auftrag der
 --                   letzten Stunde nie überschreiben, sonst fiele er aus dem Zähler)
+-- v6.6 (Pruefer B P2-2): Ab wann eine unbeantwortete Anforderung sicher tot ist: Pruefdienst holt sie bis
+-- 15 Min. (PENDING_WINDOW_MS), die Antwort kommt bis zu 5 Min. spaeter per Sync, dazu 1 Min. Kulanz.
+create or replace function public.live_take_tot_ab() returns interval
+  language sql immutable set search_path to 'pg_catalog' as $$ select interval '21 minutes' $$;
+
 create or replace function public.live_take_erneuern_ab() returns interval
   language sql immutable set search_path to 'pg_catalog' as $$ select interval '10 minutes' $$;   -- ERNEUERN_AB_MS
 
@@ -215,15 +222,19 @@ begin
   if p_req is null then return; end if;
   v_prot := exists (select 1 from public.live_check_attempts a where a.market = p_market and a.room_id = p_room
                       and a.creator_id = p_creator and a.attempted_at = p_req);
+  -- v6.6 (Codex P2): Antwortsuche bis zur Uhrzeit wie der Zukunftstest oben - eine in der Sperrwartezeit
+  -- eingetroffene Antwort schuetzt die Anforderung (keine Erneuerung, kein Scheinende). Die Belegpruefung fuer die
+  -- Reservierung (live_take_belege) behaelt ihre strengere now()-Obergrenze.
   select max(x.checked_at) into v_ans from public.live_eligibility_checks x
    where x.market = p_market and x.creator_id = p_creator and (x.room_id = p_room or x.room_id is null)
-     and x.checked_at >= p_req and x.checked_at <= p_now;
+     and x.checked_at >= p_req and x.checked_at <= greatest(p_now, clock_timestamp());
   select r.status_at into v_seen from public.live_rooms r where r.market = p_market and r.room_id = p_room and r.creator_id = p_creator;
   if v_ans is null then
     if not v_prot and p_req >= p_now - interval '1 hour' then
       -- v6.3 (Pruefer B P2): fremd, unbeantwortet und aelter als 15 Min. -> der Pruefdienst holt sie nicht mehr
       -- (PENDING_WINDOW_MS); nicht anhaengen und nicht ueberschreiben
-      if p_req < p_now - interval '15 minutes' then p_grund := 'fremd_ohne_antwort'; p_bis := p_req + interval '1 hour'; return; end if;
+      -- v6.6 (Pruefer B P2-2): erst nach live_take_tot_ab() (Antwort kann noch per Sync kommen)
+      if p_req < p_now - public.live_take_tot_ab() then p_grund := 'fremd_ohne_antwort'; p_bis := p_req + interval '1 hour'; return; end if;
       p_grund := 'fremd'; p_bis := p_req + interval '1 hour';
     end if;
     if v_prot and p_req >= p_now - interval '15 minutes' then
@@ -233,7 +244,9 @@ begin
     -- v6.3 (Pruefer B P1): beantwortet -> wie Raster 'zyklus' erst, wenn die Antwort aelter als ERNEUERN_AB_MS ist und
     -- danach erneut gesichtet wurde. Die Sichtungsklausel ist beim Klick gleichwertig (Klick verlangt Sichtung <= 3 Min.,
     -- status_at steigt nur) und dient als Absicherung fuer den Nachholweg in finish.
-    if v_ans >= p_now - public.live_take_erneuern_ab() or v_seen is null or v_seen <= v_ans then
+    -- v6.6 (Oberchat SICHTUNG-1549): Sichtung aus der Zukunft zaehlt nicht als neue Sichtung (Raster: s.at <= now)
+    if v_ans >= p_now - public.live_take_erneuern_ab() or v_seen is null or v_seen <= v_ans
+       or v_seen > greatest(p_now, clock_timestamp()) then
       p_grund := coalesce(p_grund, 'beantwortet'); p_bis := greatest(p_bis, v_ans + public.live_take_erneuern_ab());
     end if;
     if not v_prot and p_req >= p_now - interval '1 hour' then
@@ -544,8 +557,11 @@ begin
   end if;
   -- weiterhin keine Anforderung: höchstens alle 30 s erneut budgetiert anfordern.
   -- v6.5 (Pruefer B P3-3): nur mit LIVE und Sichtung <= 6 Min. (wie Raster BOARD_ROOM_TTL_MS), sonst warten
-  if o.request_at is null and (r.status <> 'live' or r.status_at < now() - interval '6 minutes') then
-    return jsonb_build_object('ok', false, 'state', 'offen', 'reason', 'wartet_sichtung_fehlt');
+  -- v6.6 (Codex P3): wie Raster s.at <= now und Alter < BOARD_ROOM_TTL_MS (genau 6 Min. zaehlt nicht mehr)
+  if o.request_at is null and (r.status <> 'live' or r.status_at <= now() - interval '6 minutes'
+                               or r.status_at > clock_timestamp()) then
+    -- v6.6 (Pruefer A P3-3): eigener Grund, denn hier wurde noch nicht geprueft
+    return jsonb_build_object('ok', false, 'state', 'offen', 'reason', 'wartet_sichtung_fuer_anforderung');
   end if;
   if o.request_at is null then
     if o.attempt_at is null or o.attempt_at <= v_now - public.live_take_versuch_abstand() then
@@ -591,8 +607,10 @@ begin
   -- PENDING_WINDOW_MS) und die niemand erneuern darf (fremd < 60 Min. oder eigene mit verbrauchter Wiederholung):
   -- sofort Ende mit Grund statt bis zur Frist zu warten. Eigene ohne verbrauchte Wiederholung: warten (Raster darf
   -- sie einmal erneuern; dann gilt anforderung_erneuert).
-  if r.check_requested_at = o.request_at and r.check_requested_at < now() - interval '15 minutes'
-     and not public.live_take_beantwortet(o.market, o.creator_id, o.room_id, r.check_requested_at, now())
+  -- v6.6 (Pruefer B P2-2): tot erst nach live_take_tot_ab(), nicht schon nach 15 Min.
+  if r.check_requested_at = o.request_at and r.check_requested_at < now() - public.live_take_tot_ab()
+     -- v6.6 (Codex P2): Antwort aus der Sperrwartezeit zaehlt (Uhrzeit), sonst Scheinende
+     and not public.live_take_beantwortet(o.market, o.creator_id, o.room_id, r.check_requested_at, clock_timestamp())
      and ((not exists (select 1 from public.live_check_attempts a where a.market = o.market and a.room_id = o.room_id
                          and a.creator_id = o.creator_id and a.attempted_at = r.check_requested_at)
            and r.check_requested_at >= now() - interval '1 hour')
@@ -674,6 +692,7 @@ revoke all on function public.live_take_beantwortet(text, text, text, timestampt
 revoke all on function public.live_take_belege(text, text, text, timestamptz) from public, anon, authenticated, service_role;
 revoke all on function public.live_take_anfordern(text, text, text) from public, anon, authenticated, service_role;
 revoke all on function public.live_take_halten(text, text, text, timestamptz, timestamptz) from public, anon, authenticated, service_role;
+revoke all on function public.live_take_tot_ab() from public, anon, authenticated;
 revoke all on function public.live_take_erneuern_ab() from public, anon, authenticated;
 revoke all on function public.live_take_click(text, text, text, bigint, integer) from public, anon;
 revoke all on function public.live_take_finish(bigint) from public, anon;

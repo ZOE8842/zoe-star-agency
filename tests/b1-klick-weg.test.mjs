@@ -252,7 +252,7 @@ test('0088 v6: Pruefbudget ausgeschoepft -> Klick zeigt Warten, kein Protokoll, 
   assert.match(ui.status().innerHTML, /Prüfbudget gerade ausgeschöpft, Prüfung wird nachgeholt/)
   await db.pg.query(`update public.live_take_orders set clicked_at = clicked_at - interval '16 minutes', expires_at = expires_at - interval '16 minutes'`)
   await ui.tick()
-  assert.match(ui.toast(), /Prüfbudget war die ganze Zeit ausgeschöpft\. Nicht reserviert/)
+  assert.match(ui.toast(), /Prüfung konnte nicht angefordert werden \(Prüfbudget ausgeschöpft oder keine frische LIVE-Sichtung\)\. Nicht reserviert/)
   assert.equal((await db.pg.query(`select count(*)::int n from public.live_check_attempts where market = 'DE'`)).rows[0].n, 180)
 })
 
@@ -415,4 +415,17 @@ test('Pruefer-2 P3 (11fa54a): Doppeltipp auf Bestaetigen bricht die eigene Auswa
   assert.equal(ui.calls.decide, 1)
   assert.match(ui.toast(), /Auswahl läuft bereits/)
   assert.deepEqual((await db.orders()).map((o) => o.state), ['offen'])
+})
+
+test('0088 v6.6 (Pruefer A P3-3): Budget wartet, Sichtung veraltet -> eigener Wartetext, nicht "nach der Pruefung"', async () => {
+  const db = await setup()
+  await db.pg.query(`insert into public.live_check_attempts (market, room_id, creator_id, kind, attempted_at)
+    select 'DE', (8000 + g)::text, 'c' || g, 'neu', now() - interval '30 minutes' from generate_series(1,180) g`)
+  const ui = await mountUi(db)
+  await ui.click('mine')
+  await db.pg.query(`update public.live_rooms set status_at = clock_timestamp() - interval '10 minutes' where room_id = $1`, [ROOM])
+  await ui.tick()
+  assert.match(ui.status().innerHTML, /Warte auf frische LIVE-Sichtung, um die Prüfung anzufordern\. Noch nicht reserviert\./)
+  assert.doesNotMatch(ui.status().innerHTML, /nach der Prüfung/)
+  assert.equal(ui.pending(), 1)
 })

@@ -333,7 +333,8 @@ const TAKE_END_MESSAGES: Record<string, string> = {
   neuer_klick: "Durch neue Auswahl ersetzt.",
   ausgeblendet: "Für dich ausgeblendet. Nicht reserviert.",
   // 0088 v6
-  kein_pruefbudget: "Prüfbudget war die ganze Zeit ausgeschöpft. Nicht reserviert, bitte später erneut bestätigen.",
+  // 0088 v6.6 (Pruefer A P3-3): ohne Anforderung bis zur Frist - Budget oder fehlende Sichtung
+  kein_pruefbudget: "Prüfung konnte nicht angefordert werden (Prüfbudget ausgeschöpft oder keine frische LIVE-Sichtung). Nicht reserviert, bitte später erneut bestätigen.",
   nicht_einladbar: "Prüfung negativ oder nicht eindeutig. Nicht reserviert.",
   sichtung_fehlt: "Prüfung positiv, aber keine frische LIVE-Sichtung danach. Nicht reserviert, bitte erneut bestätigen.",
   beleg_ungueltig: "Prüfergebnis passt nicht zu diesem LIVE. Nicht reserviert.",
@@ -348,7 +349,8 @@ const TAKE_END_MESSAGES: Record<string, string> = {
 
 // 0088 v6: Gruende, mit denen der Server den Auftrag offen laesst (weiter warten)
 const TAKE_WAIT_REASONS = new Set(["wartet", "live_nicht_frisch", "beleg_alt", "status_unklar", "kein_pruefbudget", "angefordert",
-  "anforderung_unklar", "anforderung_erneuert", "wartet_sichtung_fehlt", "wartet_anderer_raum", "wartet_beleg_ungueltig"]);
+  "anforderung_unklar", "anforderung_erneuert", "wartet_sichtung_fehlt", "wartet_anderer_raum", "wartet_beleg_ungueltig",
+  "wartet_sichtung_fuer_anforderung"]);
 
 export type TakeStatus =
   | { ok: true; done: true; revision: number }

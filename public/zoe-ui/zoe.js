@@ -851,6 +851,7 @@ function mount(el,api,opts={}){
      /* 0088 v6: Wartegruende des Servers verstaendlich zeigen */
      const why=r&&r.reason;
      show(why==='live_nicht_frisch'||why==='wartet_sichtung_fehlt'?'Warte auf neue LIVE-Sichtung nach der Prüfung. Noch nicht reserviert.'
+       :why==='wartet_sichtung_fuer_anforderung'?'Warte auf frische LIVE-Sichtung, um die Prüfung anzufordern. Noch nicht reserviert.'
        :why==='beleg_alt'?'Prüfergebnis zu alt. Noch nicht reserviert.'
        :why==='status_unklar'?'LIVE-Status gerade unklar. Noch nicht reserviert.'
        :why==='kein_pruefbudget'?'Prüfbudget gerade ausgeschöpft, Prüfung wird nachgeholt. Noch nicht reserviert.'
