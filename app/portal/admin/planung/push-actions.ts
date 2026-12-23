@@ -160,7 +160,8 @@ async function foldPlan(sr: NonNullable<ReturnType<typeof foldClient>>, week: st
     .slice(0, FOLD_MAX);
   // 7.1.12: haengengebliebene oder unklare Geraeteversaende, die Nesip nach Sichtpruefung aufloest
   const klaeren = (p.rows ?? [])
-    .filter((r) => r.origin !== "test" && r.device_status !== null && KLAEREN.has(r.device_status))
+    // Codex-P2: nur ohne offenen/laufenden Sendeauftrag (sonst koennte der Worker noch senden -> Doppelversand)
+    .filter((r) => r.origin !== "test" && r.device_status !== null && KLAEREN.has(r.device_status) && !r.order_offen)
     .map((r) => ({ creatorId: r.creator_id, handle: r.handle, status: r.device_status as string }))
     .sort((a, b) => a.creatorId.localeCompare(b.creatorId));
   return { offen, klaeren, stand: (stand.data ?? {}) as Record<string, number>, vollstaendig: !!p.roster_complete };
@@ -188,6 +189,15 @@ export async function deviceResolveAction(creatorId: unknown, status: unknown, v
   if (status !== "zugestellt" && status !== "fehlgeschlagen") return { ok: false, message: "Status ungültig." };
   const week = testWeek(new Date());
   if (vorschauWoche !== week) return { ok: false, message: "Die Woche hat inzwischen gewechselt. Neu laden und noch einmal prüfen." };
+  // Codex-P2: unmittelbar vorher auf dem Server neu pruefen, dass die Person weiter unklar ist und KEIN
+  // offener oder laufender Sendeauftrag besteht (sonst nichts aendern)
+  const sr = foldClient();
+  if (!sr) return { ok: false, message: "Sendeweg nicht verbunden (Server-Schlüssel fehlt)." };
+  const plan = await foldPlan(sr, week);
+  if (!plan) return { ok: false, message: "Sendeweg nicht verbunden (0077/0086 nicht eingespielt)." };
+  if (!plan.klaeren.some((k) => k.creatorId === creatorId)) {
+    return { ok: false, message: "Nicht auflösbar: kein unklarer Versand mehr oder ein Sendeauftrag läuft noch. Neu laden." };
+  }
   const ov = await sb.rpc("push_admin_week", { p_market: "DE", p_week_start: week });
   const id = (ov.data as { campaign_id?: string })?.campaign_id;
   if (ov.error || !id) return NOT_CONNECTED;

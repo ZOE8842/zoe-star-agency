@@ -26,7 +26,12 @@ test('7.1.12: Auflösen nur mit Admin-Sitzung, nur zwei Endzustände, Wochenbind
   assert.match(f, /status !== "zugestellt" && status !== "fehlgeschlagen"/)
   assert.match(f, /vorschauWoche !== week/)
   assert.match(f, /sb\.rpc\("push_admin_device_resolve"/)                          // Sitzungs-Client, nicht service_role
-  assert.doesNotMatch(f, /foldClient\(\)|push_send_request|SERVICE_ROLE/)
+  assert.doesNotMatch(f, /push_send_request|SERVICE_ROLE/)
+  // Codex-P2: unmittelbar vorher neu geprueft, nur ohne offenen/laufenden Auftrag
+  assert.match(f, /const plan = await foldPlan\(sr, week\);/)
+  assert.match(f, /if \(!plan\.klaeren\.some\(\(k\) => k\.creatorId === creatorId\)\)/)
+  assert.ok(f.indexOf('plan.klaeren.some') < f.indexOf('push_admin_device_resolve'))
+  assert.match(a, /KLAEREN\.has\(r\.device_status\) && !r\.order_offen\)/)
   assert.match(a, /const KLAEREN = new Set\(\["unklar", "link_ausgestellt", "vorbereitet"\]\);/)
   const ui = read('app/portal/admin/planung/PushRunde.tsx')
   assert.match(ui, /deviceResolveAction\(k\.creatorId, st, fold\.week\)/)
