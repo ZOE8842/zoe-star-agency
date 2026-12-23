@@ -465,6 +465,8 @@ function candRooms(data: LiveData): CandRoom[] {
     start: r.start,
     startKnown: r.row.started_at !== null,
     inMaster: r.row.in_master || master.has(r.market + ":" + r.row.creator_id),
+    // Vortags-Masterbeleg (Oberchat 23.12.): roher Beleg getrennt, nur fuer masterIdsToday; Vererbung oben bleibt
+    inMasterRaw: r.row.in_master === true,
     isTeam: r.row.is_team,
     neu: !r.row.in_master && Array.isArray(r.row.labels) && (r.row.labels.includes("neu") || r.row.labels.includes("backstage")),
     backstage: !r.row.in_master && Array.isArray(r.row.labels) && r.row.labels.includes("backstage"),
