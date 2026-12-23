@@ -16,7 +16,7 @@
 // * Bei Ausfall kein Rueckgriff auf Demo-Daten: Fehlertext + "Erneut versuchen".
 
 import { useMemo } from "react";
-import { zoeAdminGlobal, zoeDecide, zoeQuery } from "@/app/portal/admin/zoe/actions";
+import { zoeAdminGlobal, zoeDecide, zoeTakeCancel, zoeTakeStatus, zoeQuery } from "@/app/portal/admin/zoe/actions";
 import { cleanSlots, planWeek, slotKey, type ZoeMarket, type ZoeRequest, type ZoeResponse, type ZoeView } from "@/lib/zoe-ui/model";
 import { regionCookie, rememberRegion } from "@/lib/zoe-ui/brand";
 import { ZOE_CLASSIC_ADMIN } from "@/lib/zoe-ui/entry";
@@ -81,8 +81,18 @@ export function ZoeAdmin({ start, market, initial = null }: { start: ZoeView; ma
         const res = await zoeDecide({ id, state, version, market: currentMarket, ...(confirm ? { confirm } : {}),
           ...(typeof expectRoom === "string" ? { expectRoom } : {}), ...(typeof expectSession === "number" ? { expectSession } : {}) });
         // Hotfix 7.1.5: Kennzeichen "Pruefung laeuft" an die Oberflaeche durchreichen
-        if (!res.ok) throw Object.assign(fail(res.message), res.retry ? { retry: res.retry } : {});
+        if (!res.ok) throw Object.assign(fail(res.message), "retry" in res && res.retry ? { retry: res.retry } : {},
+          "order" in res ? { order: res.order, expiresAt: res.expiresAt } : {});
         return { revision: res.revision, previous: res.previous };
+      },
+      // ENTWURF 0088: Auftrag abfragen (verlaengert nichts) und abbrechen
+      async takeStatus({ order }) {
+        const res = await zoeTakeStatus({ order });
+        if (!res.ok) throw fail(res.message);
+        return res.done ? { done: true as const, revision: res.revision } : { done: false as const, reason: res.reason };
+      },
+      async takeCancel({ order }) {
+        await zoeTakeCancel({ order });
       },
       // ZOE 1.4: globales Deaktivieren (Masterliste, Dialog mit Begruendung)
       async global({ id, action, version, confirm, reason }) {
