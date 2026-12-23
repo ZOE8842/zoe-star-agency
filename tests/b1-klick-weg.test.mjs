@@ -77,7 +77,7 @@ async function setup({inMaster = true, labels = []} = {}) {
 }
 
 // Oberflaeche: echtes Bundle, Adapter wie ZoeAdmin.tsx, Server-Teil aus dem Originalquelltext
-async function mountUi(db, {hold = null, cancelFails = false, storage: shared = null, statusHold = null, nav = false} = {}) {
+async function mountUi(db, {hold = null, cancelFails = false, storage: shared = null, statusHold = null, nav = false, itemOver = {}} = {}) {
   const nodes = {}, handlers = {}, storage = shared ?? new Map(), timers = []
   const lookup = (key) => nodes[key] ??= {after() {}, dataset: {}, innerHTML: '', hidden: true, addEventListener() {}, removeEventListener() {}, querySelectorAll() { return [] }, querySelector() { return null }, classList: {toggle() {}, remove() {}, add() {}}}
   nodes.dialog = {open: false, innerHTML: '', dataset: {}, addEventListener() {}, showModal() { this.open = true }, close() { this.open = false }, querySelector() { return null }}
@@ -89,7 +89,7 @@ async function mountUi(db, {hold = null, cancelFails = false, storage: shared = 
   const ctx = vm.createContext({window, document: {cookie: '', baseURI: 'https://test.invalid/', title: ''}, AbortController, Event, setInterval() {}, clearInterval() {},
     setTimeout: (f, ms) => { timers.push({f, ms}); return timers.length }, clearTimeout: (i) => { if (timers[i - 1]) timers[i - 1].f = null }})
   vm.runInContext(read('public/zoe-ui/zoe.js'), ctx)
-  const item = () => ({id: SEC, market: 'DE', handle: 'anna', live: true, eligible: 'free', status: 'active', version: 0, own: false, takeRoom: ROOM, session: START})
+  const item = () => ({id: SEC, market: 'DE', handle: 'anna', live: true, eligible: 'free', status: 'active', version: 0, own: false, takeRoom: ROOM, session: START, ...itemOver})
   const fail = (m) => Object.assign(new Error(m), {zoe: m})
   const calls = {decide: 0, status: 0, cancel: 0}
   const api = {
@@ -125,7 +125,9 @@ async function mountUi(db, {hold = null, cancelFails = false, storage: shared = 
     for (let i = 0; i < 12; i++) await settle()
     return true
   }
-  return {instance, timers, storage, window, winHandlers, click, tick, calls, warn: () => lookup('#take-warn'), status: () => lookup('#take-status'), toast: () => lookup('.toast').innerHTML,
+  // Zweig 1: gesamter gezeichneter Inhalt (Karten, Dialog), um Knopf oder Hinweis zu pruefen
+  const html = () => [...Object.values(nodes).map((n) => n.innerHTML), nodes.dialog.innerHTML].join(' ')
+  return {html, instance, timers, storage, window, winHandlers, click, tick, calls, warn: () => lookup('#take-warn'), status: () => lookup('#take-status'), toast: () => lookup('.toast').innerHTML,
     pending: () => timers.filter((x) => x.f && x.ms === 30000).length}
 }
 
@@ -428,4 +430,63 @@ test('0088 v6.6 (Pruefer A P3-3): Budget wartet, Sichtung veraltet -> eigener Wa
   assert.match(ui.status().innerHTML, /Warte auf frische LIVE-Sichtung, um die Prüfung anzufordern\. Noch nicht reserviert\./)
   assert.doesNotMatch(ui.status().innerHTML, /nach der Prüfung/)
   assert.equal(ui.pending(), 1)
+})
+
+// ---- Zweig 1 (Oberchat/Nesip 23.12.): FR vorerst ohne "Bestätigen", Schalter ZOE_TAKE_FR (Standard AUS) ----
+const GATE = await import('data:text/javascript;base64,' + Buffer.from(stripTypeScriptTypes(read('lib/zoe-ui/take-gate.ts'))).toString('base64'))
+const FR_TEXT = 'Bestätigen ist für Frankreich derzeit nicht verfügbar, weil LIVE-Sichtungen dort zu selten ankommen. Es wurde nichts reserviert und keine Prüfung angefordert.'
+
+test('Zweig 1: Schalter nur mit genau "1" an; fehlend, leer, unbekannt = AUS; DE nie gesperrt', () => {
+  assert.equal(GATE.FR_TAKE_TEXT, FR_TEXT)
+  for (const v of [undefined, '', '0', 'true', 'TRUE', 'yes', ' 1', '1 ', '01', 'on'])
+    assert.equal(GATE.takeBlockedText('FR', {ZOE_TAKE_FR: v}), FR_TEXT, String(v))
+  assert.equal(GATE.takeBlockedText('FR', {ZOE_TAKE_FR: '1'}), null)
+  for (const v of [undefined, '', '0', '1']) assert.equal(GATE.takeBlockedText('DE', {ZOE_TAKE_FR: v}), null)
+  assert.equal(GATE.takeBlockedText('FR', {}), FR_TEXT)
+})
+
+test('Zweig 1: Server sperrt FR mit dem Markt aus dem Raumdatensatz, vor live_take_click, nach der Raumpruefung', () => {
+  const i = ACT.indexOf('if (room.room !== expectRoom || room.start !== expectSession)')
+  const g = ACT.indexOf('const frGesperrt = takeBlockedText(room.market);')
+  const c = ACT.indexOf('supabase.rpc("live_take_click"')
+  assert.ok(i > 0 && g > i && c > g, 'Reihenfolge Raumpruefung -> FR-Sperre -> live_take_click')
+  assert.match(ACT.slice(g, g + 120), /if \(frGesperrt\) return \{ ok: false, message: frGesperrt \};/)
+  // Status und Abbruch laufender Auftraege pruefen den Schalter nicht
+  const s = ACT.indexOf('export async function zoeTakeStatus'), e = ACT.indexOf('export async function zoeTakeCancel')
+  assert.ok(s > 0 && e > s && !ACT.slice(s).includes('takeBlockedText'))
+  // Oberflaeche bekommt den Schalterzustand vom Server, je Profil
+  const SRV = read('lib/zoe-ui/server.ts')
+  assert.match(SRV, /const gesperrt = p\.own \? null : takeBlockedText\(p\.market\);\n\s+if \(gesperrt\) p\.takeBlocked = gesperrt;/)
+})
+
+test('Zweig 1: FR-Karte mit Sperrhinweis zeigt Hinweis statt Knopf, Klick schickt nichts an den Server', async () => {
+  const db = await setup()
+  const ui = await mountUi(db, {itemOver: {market: 'FR', takeBlocked: FR_TEXT}})
+  await ui.click('profile')                                        // Detail oeffnen: dort steht "Bestätigen"
+  assert.ok(ui.html().includes(FR_TEXT), 'Hinweis sichtbar')
+  assert.ok(!ui.html().includes('data-a="mine"'), 'kein Bestätigen-Knopf')
+  await ui.click('mine')
+  assert.equal(ui.calls.decide, 0)
+  assert.match(ui.toast(), /Frankreich derzeit nicht verfügbar/)
+  assert.equal((await db.pg.query(`select count(*)::int n from public.live_take_orders`)).rows[0].n, 0)
+  assert.equal((await db.pg.query(`select count(*)::int n from public.live_check_attempts where market = 'DE'`)).rows[0].n, 0)
+})
+
+test('Zweig 1: DE-Karte ohne Sperrhinweis zeigt weiter "Bestätigen"', async () => {
+  const db = await setup()
+  const ui = await mountUi(db)
+  await ui.click('profile')
+  assert.ok(ui.html().includes('data-a="mine"'))
+  assert.ok(!ui.html().includes(FR_TEXT))
+})
+
+test('Zweig 1: ein bereits laufender FR-Auftrag laeuft ueber zoeTakeStatus normal weiter (Schalter spielt keine Rolle)', async () => {
+  const db = await setup()
+  await db.pg.query(`insert into public.live_rooms (market, room_id, creator_id, handle, started_at, first_seen_at, status, status_at, in_master)
+    values ('FR','7101',$1,'anna',$2,$2,'live',clock_timestamp() - interval '20 seconds',true)`, [SEC, new Date(START).toISOString()])
+  const c = await lib.greenTail(db.supabase, SEC, 'FR', '7101', START, {expectedVersion: 0})   // vor dem Abschalten angelegt
+  assert.ok(c.order, JSON.stringify(c))
+  const st = await lib.takeStatus(db.supabase, {data: {order: c.order}}, () => {}, 'kein Zugriff', {bad_request: 'bad'})
+  assert.equal(st.ok, true, JSON.stringify(st))
+  assert.equal(st.done, false)
 })

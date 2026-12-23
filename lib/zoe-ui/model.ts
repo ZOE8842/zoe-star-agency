@@ -54,6 +54,7 @@ export interface ZoeProfile {
   avatar?: string;
   videoKey?: string;
   takeRoom?: string; // B1 (Codex-P2 0731): Raum-ID als Bindung fuer "Bestaetigen", unabhaengig von der Videoanzeige
+  takeBlocked?: string; // Zweig 1: "Bestätigen" serverseitig gesperrt (z. B. FR ohne ZOE_TAKE_FR), Hinweistext fuer die Karte
   scoutUntil?: number; // excl. expiry of the current pair (room, positive check)
   backstageRoomId?: string; // Nur autorisierte eigene LIVE-Sitzung, nie als JS-Zahl.
   session?: number; // Start oder erste Sichtung als Vergleichswert im Profil. Keine Raum-ID.

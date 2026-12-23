@@ -19,6 +19,7 @@ import { requireAdmin } from "@/lib/supabase/auth-helpers";
 import { isMissingRelation, loadLiveData } from "@/lib/live/data";
 import { hasLiveAccess } from "@/lib/live/access-once";
 import { loadHides, zoeQueryData, type QueryOutcome } from "@/lib/zoe-ui/server";
+import { takeBlockedText } from "@/lib/zoe-ui/take-gate";
 import {
   DECIDE_MESSAGES,
   hasStableId,
@@ -196,6 +197,10 @@ export async function zoeDecide(raw: unknown): Promise<DecideOutcome> {
     if (room.room !== expectRoom || room.start !== expectSession) {
       return { ok: false, message: "Status hat sich geändert. Nichts bestätigt, bitte neu entscheiden." };
     }
+    // Zweig 1 (Oberchat/Nesip 23.12.): FR vorerst ohne "Bestätigen" (Schalter ZOE_TAKE_FR, Standard AUS).
+    // Markt aus dem geprueften Raumdatensatz des Servers, nie aus der Browsereingabe. Kein Auftrag, keine Pruefung.
+    const frGesperrt = takeBlockedText(room.market);
+    if (frGesperrt) return { ok: false, message: frGesperrt };
     // B1-Ursache (02/Oberchat 07:1x): live_decide (0068) lehnt Raeume ohne in_master als not_candidate ab.
     // Bis zur Freischaltung per Migration sofort klarer Grund, KEINE Pruefung anfordern (fuehrt nicht zum Ziel).
     if (room.row.in_master !== true) {

@@ -17,6 +17,7 @@ import { prepareCreatorDetails, type OfficialCreator } from "./creator-detail";
 import { readMonthlyMetrics } from "@/lib/planung/snapshot";
 import { alertState, roomAttribution, attributeEvents, markingsFor, supportFor, tileHint, type ZoeSupport } from "@/lib/supporter/events";
 import { supporterAlerts } from "@/lib/zoe-ui/supporter";
+import { takeBlockedText } from "@/lib/zoe-ui/take-gate";
 import {
   computeDelta,
   formatAge,
@@ -896,6 +897,12 @@ export async function zoeQueryData(
   const extrasMissing: string[] = [];
   const all = buildCandidates(candInput);
   const page = queryProfiles(all, req);
+  // Zweig 1: Schalterzustand vom Server an die Karte (sonst bliebe der Knopf nach dem Einschalten grau bzw.
+  // waere bei AUS sichtbar). Markt aus dem Profil des Servers. Eigene Creator haben kein "Bestätigen".
+  for (const p of page.items) {
+    const gesperrt = p.own ? null : takeBlockedText(p.market);
+    if (gesperrt) p.takeBlocked = gesperrt;
+  }
   if (recruiting) {
     const [profiles, history] = await Promise.allSettled([
       loadScoutProfiles(sb, req.market, page.items.map(p => ({ id: p.id, market: p.market, isTeam: p.own }))),
