@@ -48,12 +48,14 @@ function mount(el,api,opts={}){
  /* ENTWURF 0088 (Codex B1-0831): genau diesen Auftrag abbrechen. Fehler sichtbar melden (nicht verschlucken);
     ein nicht abgebrochener Auftrag reserviert trotzdem nichts, weil nur diese Oberflaeche ihn abschliesst. */
  const CANCEL_UNCONFIRMED='Abbruch nicht bestätigt. Bitte Meine Auswahl prüfen.';
+ /* liefert true (bestaetigt) / false (nicht bestaetigt, bereits gemeldet) */
  function cancelOrder(order){
-   if(!Number.isSafeInteger(order)||order<1||!api.takeCancel)return Promise.resolve();
-   return Promise.resolve().then(()=>api.takeCancel({order})).catch(()=>{
+   if(!Number.isSafeInteger(order)||order<1||!api.takeCancel)return Promise.resolve(true);
+   return Promise.resolve().then(()=>api.takeCancel({order})).then(()=>true,()=>{
      /* Codex B1-0845: neutral melden. Ist die Ansicht schon weg, Hinweis fuer das naechste Oeffnen merken */
      if(!disposed)toast(CANCEL_UNCONFIRMED);
      else try{window.sessionStorage.setItem('zoe:abbruch-offen','1')}catch{}
+     return false;
    });
  }
  function stopAuto(){autoGen++;if(autoTake){clearTimeout(autoTake.timer);/* ENTWURF 0088: offener Auftrag wird abgebrochen */if(autoTake.order)cancelOrder(autoTake.order);autoTake=null;$('#take-status').hidden=true}}
@@ -691,8 +693,17 @@ function mount(el,api,opts={}){
        :r&&r.reason==='status_unklar'?'LIVE-Status gerade unklar. Noch nicht reserviert.':wait);
      later();
    }catch(e){
-     /* Pruefer-P2 (c82fdfc): Auftrag nicht verwaisen lassen -> abbrechen (stopAuto -> cancelOrder) */
-     if(current()){stopAuto();await refresh();toast(typeof e?.zoe==='string'?e.zoe:'Nicht reserviert. Bitte Status prüfen.')}
+     if(current()){
+       const msg=typeof e?.zoe==='string'?e.zoe:'Status unklar. Bitte Meine Auswahl prüfen.';
+       /* Pruefer-P2 (9a7ca39): vom Server geschlossen -> nichts abbrechen, nur den Grund melden */
+       if(e?.closed){job.order=0;stopAuto();await refresh();return toast(msg)}
+       /* Statusfehler: Auftrag nicht verwaisen lassen. Abbruch ABWARTEN; scheitert er, bleibt die neutrale
+          Warnung stehen (Codex P2 9a7ca39), sonst der Grund */
+       job.order=0;stopAuto();
+       const ok=await cancelOrder(orderId);
+       await refresh();
+       toast(ok?msg:CANCEL_UNCONFIRMED);
+     }
    }finally{pending=false}
  };
  later();
@@ -744,7 +755,7 @@ function mount(el,api,opts={}){
      stopAuto();undo={id,version:rc.revision,previous:rc.previous,takeRoom:original.takeRoom,session:original.session,handle:original.handle,market:original.market};await refresh();toast('Dir zugeordnet',true);
    }catch(e){
      if(e?.retry==='pruefung'&&current()){showWait(waiting);later()}
-     else{stopAuto();await refresh();toast(typeof e?.zoe==='string'?e.zoe:'Änderung nicht bestätigt. Bitte Status prüfen.')}
+     else{stopAuto();if(e?.retry==='auftrag'&&Number.isSafeInteger(e?.order))cancelOrder(e.order);/* Pruefer-P3: keine Waise */await refresh();toast(typeof e?.zoe==='string'?e.zoe:'Änderung nicht bestätigt. Bitte Status prüfen.')}
    }finally{pending=false}
  };
  later();
