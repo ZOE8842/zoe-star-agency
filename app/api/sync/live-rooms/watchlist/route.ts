@@ -28,37 +28,51 @@ export async function GET(request: NextRequest) {
     });
     // PostgREST kann auch bei groesserem Limit eine kurze Seite liefern.
     // Nur eine vollstaendige, streng sortierte Liste an den Dienst geben.
-    const rows: { id: number; supporter_id: string; activated_at: string }[] = [];
-    let total: number | undefined;
-    do {
-      const { data, error, count } = await sb
-        .from("recruit_watchlist")
-        .select("id,supporter_id,activated_at", { count: "exact" })
-        .eq("active", true)
-        .order("id", { ascending: true })
-        .range(rows.length, rows.length + 999);
-      if (error) {
-        if (isMissingRelation(error)) {
-          return NextResponse.json({ error: "not_connected: migration 0069 missing" }, { status: 503 });
+    type Row = { id: number; supporter_id: string; activated_at: string };
+    const readAll = async (): Promise<Row[] | NextResponse> => {
+      const rows: Row[] = [];
+      let total: number | undefined;
+      do {
+        const { data, error, count } = await sb
+          .from("recruit_watchlist")
+          .select("id,supporter_id,activated_at", { count: "exact" })
+          .eq("active", true)
+          .order("id", { ascending: true })
+          .range(rows.length, rows.length + 999);
+        if (error) {
+          if (isMissingRelation(error)) {
+            return NextResponse.json({ error: "not_connected: migration 0069 missing" }, { status: 503 });
+          }
+          throw error;
         }
-        throw error;
-      }
-      if (count === null || !Number.isSafeInteger(count) || count < 0 ||
-          (total !== undefined && count !== total) || !Array.isArray(data) ||
-          rows.length + data.length > count || (count > 0 && !data.length)) {
-        throw new Error("watchlist_incomplete");
-      }
-      if (count > MAX_ITEMS) {
-        return NextResponse.json({ error: "watchlist too large" }, { status: 507 });
-      }
-      total = count;
-      for (const row of data) {
-        if (!Number.isSafeInteger(row.id) || row.id <= (rows[rows.length - 1]?.id ?? 0)) {
-          throw new Error("watchlist_invalid_order");
+        if (count === null || !Number.isSafeInteger(count) || count < 0 ||
+            (total !== undefined && count !== total) || !Array.isArray(data) ||
+            rows.length + data.length > count || (count > 0 && !data.length)) {
+          throw new Error("watchlist_incomplete");
         }
-        rows.push(row);
-      }
-    } while (rows.length < total);
+        if (count > MAX_ITEMS) {
+          return NextResponse.json({ error: "watchlist too large" }, { status: 507 });
+        }
+        total = count;
+        for (const row of data as Row[]) {
+          if (!Number.isSafeInteger(row.id) || row.id <= (rows[rows.length - 1]?.id ?? 0)) {
+            throw new Error("watchlist_invalid_order");
+          }
+          rows.push(row);
+        }
+      } while (rows.length < total);
+      return rows;
+    };
+    // 7.1.13 (Codex-P2): Seitenweises Lesen ist kein Datenbank-Snapshot. Aendert sich die Liste
+    // zwischen zwei Seiten bei gleicher Gesamtzahl (ein Eintrag aus, ein anderer an), waere die
+    // Liste falsch, aber unauffaellig. Deshalb zweimal vollstaendig lesen und nur bei IDENTISCHEM
+    // Ergebnis ausliefern; sonst nichts (der Dienst fragt im naechsten Takt erneut).
+    const first = await readAll();
+    if (!Array.isArray(first)) return first;
+    const second = await readAll();
+    if (!Array.isArray(second)) return second;
+    if (JSON.stringify(first) !== JSON.stringify(second)) throw new Error("watchlist_changed");
+    const rows = second;
     return NextResponse.json(
       { items: rows, count: rows.length, generated_at: new Date().toISOString() },
       { headers: { "Cache-Control": "no-store" } },
