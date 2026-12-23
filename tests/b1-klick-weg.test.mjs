@@ -77,7 +77,7 @@ async function setup({inMaster = true, labels = []} = {}) {
 }
 
 // Oberflaeche: echtes Bundle, Adapter wie ZoeAdmin.tsx, Server-Teil aus dem Originalquelltext
-async function mountUi(db, {hold = null, cancelFails = false, storage: shared = null, statusHold = null, nav = false, itemOver = {}, resultOver = {}, perf = null, queryFn = null, extraItems = []} = {}) {
+async function mountUi(db, {hold = null, cancelFails = false, storage: shared = null, statusHold = null, nav = false, itemOver = {}, resultOver = {}, perf = null, queryFn = null, extraItems = [], wall = null} = {}) {
   const nodes = {}, handlers = {}, storage = shared ?? new Map(), timers = []
   const lookup = (key) => nodes[key] ??= {after() {}, dataset: {}, innerHTML: '', hidden: true, addEventListener() {}, removeEventListener() {}, querySelectorAll() { return [] }, querySelector() { return null }, classList: {toggle() {}, remove() {}, add() {}}}
   nodes.dialog = {open: false, innerHTML: '', dataset: {}, addEventListener() {}, showModal() { this.open = true }, close() { this.open = false },
@@ -92,6 +92,8 @@ async function mountUi(db, {hold = null, cancelFails = false, storage: shared = 
   const window = {sessionStorage: store, localStorage: store, location: nav ? {pathname: '/portal/admin/zoe', search: '', hash: '#zoe-live', assign() {}} : {assign() {}},
     history: nav ? {pushState() {}, replaceState() {}} : undefined, scrollTo() {}, addEventListener: (k, fn) => { winHandlers[k] = fn }, removeEventListener() {}, dispatchEvent() {}}
   const ctx = vm.createContext({window, document: {cookie: '', baseURI: 'https://test.invalid/', title: ''}, AbortController, Event, setInterval() {}, clearInterval() {}, ...(perf ? {performance: perf} : {}),
+    // Browseruhr steuerbar (Schlaf-Erkennung): Date.now() liefert wall.t
+    ...(wall ? {Date: class extends Date { static now() { return wall.t } }} : {}),
     setTimeout: (f, ms) => { timers.push({f, ms}); return timers.length }, clearTimeout: (i) => { if (timers[i - 1]) timers[i - 1].f = null }})
   vm.runInContext(read('public/zoe-ui/zoe.js'), ctx)
   const item = () => ({id: SEC, market: 'DE', handle: 'anna', live: true, eligible: 'free', status: 'active', version: 0, own: false, takeRoom: ROOM, session: START, ...itemOver})
@@ -800,4 +802,61 @@ test('Weg A (Codex KETTE-1917): verspaetete Startantwort nach dem Abbau der Ansi
   for (let i = 0; i < 12; i++) await settle()
   assert.equal(ui.html(), vorher)
   assert.equal(ui.calls.query, 2)
+})
+
+
+// ---- Klickfenster, Folgecommit zu 479e701 (Codex 2xP3, Pruefer A P3-2, Pruefer B P2/P3-2) ----
+test('Folgecommit 479e701: Rueckschritt mit Erholung waehrend der Anfrage wird erkannt (Zaehler, nicht nur recv>=req)', async () => {
+  const db = await setup()
+  const clock = {t: 600_000}
+  let ui
+  ui = await mountUi(db, {perf: {now: () => clock.t}, itemOver: fresh(10_000), queryFn: async (i) => {
+    if (i === 1) {                                                   // zweite Anfrage: 610 -> 590 (Rueckschritt) -> 605
+      clock.t += 10_000; ui.winHandlers.focus()
+      clock.t -= 20_000; ui.winHandlers.focus()
+      clock.t += 15_000
+    }
+    return {takeWindow: true, serverNow: SRV_NOW}
+  }})
+  clock.t = 600_000
+  await ui.instance.refresh()
+  for (let i = 0; i < 12; i++) await settle()
+  await ui.click('profile')
+  assert.ok(!ui.html().includes('data-a="mine"'), 'keine Zeitbasis nach Rueckschritt in der Anfrage')
+  assert.ok(ui.html().includes('Aktueller Stand fehlt noch'))
+})
+
+test('Folgecommit 479e701: ungueltige Startantwort -> nicht "Stand wird aktualisiert", sondern "Aktueller Stand fehlt noch"', async () => {
+  const db = await setup()
+  const clock = {t: 600_000}
+  const ui = await mountUi(db, {perf: {now: () => clock.t}, itemOver: fresh(10_000), queryFn: async (i) => {
+    if (i === 0) return {takeWindow: true, serverNow: SRV_NOW, vorab: true}
+    clock.t -= 60_000                                                // Rueckschritt waehrend des Startabrufs
+    return {takeWindow: true, serverNow: SRV_NOW}
+  }})
+  await ui.click('profile')
+  assert.equal(ui.calls.query, 2)
+  assert.ok(!ui.html().includes('Stand wird aktualisiert'))
+  assert.ok(ui.html().includes('Aktueller Stand fehlt noch'))
+})
+
+test('Folgecommit 479e701 (Pruefer B P2): steht performance.now im Ruhezustand still, wird die Zeitbasis verworfen', async () => {
+  const db = await setup()
+  const clock = {t: 1_000}
+  const wall = {t: Date.parse('2026-12-23T16:00:00Z')}
+  const ui = await mountUi(db, {perf: {now: () => clock.t}, wall, resultOver: {takeWindow: true, serverNow: SRV_NOW}, itemOver: fresh(150_000)})
+  await ui.click('profile')
+  assert.ok(ui.html().includes('data-a="mine"'))
+  wall.t += 60_000                                                   // Geraet schlief 60 s, performance.now stand
+  ui.winHandlers.focus()
+  for (let i = 0; i < 6; i++) await settle()
+  assert.ok(!ui.html().includes('data-a="mine"'), 'nach dem Aufwachen grau')
+  assert.ok(ui.html().includes('Aktueller Stand fehlt noch'))
+})
+
+test('Folgecommit 479e701: Zeit in takeShut einmal gelesen; Antwort zeichnet Profil nicht neu, solange pending', () => {
+  const UI_SRC = read('vendor/zoe-ui/src/ui.js')
+  assert.match(UI_SRC, /function takeShut\(p\)\{\n  if\(!result\|\|result\.takeWindow!==true\|\|!p\)return null;\n  const v=perfNow\(\)/)
+  assert.match(UI_SRC, /\}else if\(dialog\.querySelector\('\.bigperson'\)&&!api\.demo&&!pending\)\{/)
+  assert.doesNotMatch(UI_SRC, /Folgecommit 23a2cf1: zwei Schaetzungen/)
 })
