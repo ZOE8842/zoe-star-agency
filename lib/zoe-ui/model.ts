@@ -43,9 +43,11 @@ export function lastCheckFor(
   return best;
 }
 
-/** Pruefzeit nur, wenn endlich und nicht in der Zukunft */
-export function checkAtOrNone(at: number | undefined, now: number): number | undefined {
-  return typeof at === "number" && Number.isFinite(at) && at <= now ? at : undefined;
+/** Folgecommit 76c05e5 (Codex P2): juengste GUELTIGE Pruefzeit je ID merken (endlich, nicht in der Zukunft) */
+export function noteLastCheck(map: Map<string, number>, id: string, at: number, now: number): void {
+  if (typeof at !== "number" || !Number.isFinite(at) || at > now) return;
+  const prior = map.get(id);
+  if (prior === undefined || at > prior) map.set(id, at);
 }
 
 /** Felder fuers Profil: nur die Zeit, nie das Ergebnis; ohne gueltige Zeit leer (zum Ausbreiten gedacht) */
@@ -928,8 +930,10 @@ export function buildCandidates(input: CandInput): ZoeProfile[] {
   for (const market of ZOE_MARKETS) {
     // Ein Durchlauf je Markt. Bei gleicher Zeit zählt wie bisher der erste Treffer.
     const checkById = new Map<string, CandCheck>();
+    const lastAt = new Map<string, number>(); // 30-min-Hinweis: juengste gueltige Pruefzeit (gleicher Durchlauf)
     for (const check of input.checks) {
       if (check.market !== market) continue;
+      noteLastCheck(lastAt, check.id, check.at, now);
       // 7.1.9 (00): EIN Markenformat, beide Feldnamen (Codex invitation, 03+21 invite) tragen denselben Wert
       indexCheck(checkById, { id: check.id, room: check.room, market, at: check.at, eligible: check.eligible,
         ...(check.invitation ?? check.invite ? { invitation: check.invitation ?? check.invite, invite: check.invite ?? check.invitation } : {}) });
@@ -1000,8 +1004,7 @@ export function buildCandidates(input: CandInput): ZoeProfile[] {
         ...(r.neu && !r.inMaster ? { neu: true } : {}),
         ...(eligible === "free" && proof?.eligible === true && proof.room === r.room ? { checkedAt: proof.at } : {}),
         // 30-min-Hinweis (Oberchat 23.12.): nur die Zeit der juengsten Pruefung, nie ihr Ergebnis
-        // Index der juengsten Pruefung je Markt (Checks nur einmal gelesen); Zeit in der Zukunft -> kein Hinweis
-        ...recheckFor(checkAtOrNone(checkById.get(id)?.at, now)),
+        ...recheckFor(lastAt.get(id)),
         // Einladungsart nur aus DER Prüfung, die frei belegt (gleicher Raum, nach Raumbeginn)
         ...(eligible === "free" && proof?.eligible === true && proof.room === r.room && proof.at >= r.start && proof.invite
           ? { invitation: proof.invite } : {}),
@@ -1216,7 +1219,7 @@ export type DecideOutcome =
   // die Oberflaeche wiederholt den Druck dann selbst, bis die Pruefung frisch ist
   | { ok: false; message: string; retry?: "pruefung" }
   // ENTWURF 0088: Klick als gebundener Auftrag; die Oberflaeche fragt live_take_finish ab
-  | { ok: false; message: string; retry: "auftrag"; order: number; expiresAt: number; recheckFrom?: number };
+  | { ok: false; message: string; retry: "auftrag"; order: number; expiresAt: number; recheckFrom?: number; recheckIn?: number };
 
 // Antwort von live_decide in das ZOE-Format uebersetzen.
 export function mapDecideResult(

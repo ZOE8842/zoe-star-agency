@@ -84,7 +84,8 @@ export function ZoeAdmin({ start, market, initial = null }: { start: ZoeView; ma
         if (!res.ok) throw Object.assign(fail(res.message), "retry" in res && res.retry ? { retry: res.retry } : {},
           "order" in res ? { order: res.order, expiresAt: res.expiresAt } : {},
           // 30-min-Hinweis: voraussichtliche neue Pruefung fuer den Wartetext
-          "recheckFrom" in res && typeof res.recheckFrom === "number" ? { recheckFrom: res.recheckFrom } : {});
+          "recheckFrom" in res && typeof res.recheckFrom === "number" ? { recheckFrom: res.recheckFrom } : {},
+          "recheckIn" in res && typeof res.recheckIn === "number" ? { recheckIn: res.recheckIn } : {});
         return { revision: res.revision, previous: res.previous };
       },
       // ENTWURF 0088: Auftrag abfragen (verlaengert nichts) und abbrechen

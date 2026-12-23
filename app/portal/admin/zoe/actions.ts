@@ -229,7 +229,8 @@ export async function zoeDecide(raw: unknown): Promise<DecideOutcome> {
       // 0088 v6: Pruefbudget gerade ausgeschoepft -> Auftrag wartet, die Anforderung wird nachgeholt (nie ueber das Budget)
       return { ok: false, retry: "auftrag", order, expiresAt: typeof c.expires_at === "string" ? Date.parse(c.expires_at) : Number.NaN,
         // 30-min-Hinweis: nur wenn die neue Pruefung voraussichtlich noch bevorsteht
-        ...(typeof recheckFrom === "number" && recheckFrom > Date.now() ? { recheckFrom } : {}),
+        // Folgecommit 76c05e5 (Codex P2): Restdauer mitgeben, die Oberflaeche rechnet damit ohne Browseruhr-Versatz
+        ...(typeof recheckFrom === "number" && recheckFrom > Date.now() ? { recheckFrom, recheckIn: recheckFrom - Date.now() } : {}),
         message: c.waiting === "kein_pruefbudget"
           ? "Ausgewählt. Prüfbudget gerade ausgeschöpft, Prüfung wird nachgeholt. Noch nicht reserviert."
           : "Ausgewählt. Prüfung läuft. Noch nicht reserviert." };
@@ -238,13 +239,12 @@ export async function zoeDecide(raw: unknown): Promise<DecideOutcome> {
     const minuten = typeof c.retry_in_s === "number" && Number.isFinite(c.retry_in_s) ? Math.max(1, Math.ceil(c.retry_in_s / 60)) : null;
     const spaeter = minuten ? " In etwa " + minuten + " Min. erneut versuchen." : "";
     if (c.reason === "gerade_geprueft") {
-      // 30-min-Hinweis: bei bekannter Pruefzeit die Uhrzeit nennen (spaeterer Wert aus Sperrende und recheckFrom)
-      const sperreBis = minuten ? Date.now() + (c.retry_in_s as number) * 1000 : 0;
-      const ab = typeof recheckFrom === "number" && recheckFrom > Date.now() ? Math.max(recheckFrom, sperreBis) : Number.NaN;
-      if (Number.isFinite(ab)) {
-        const uhr = new Date(ab).toLocaleTimeString("de-DE", { timeZone: "Europe/Berlin", hour: "2-digit", minute: "2-digit" });
+      // 30-min-Hinweis: bei bekannter Pruefzeit deren Uhrzeit nennen; Klicksperre getrennt (Folgecommit 76c05e5)
+      if (typeof recheckFrom === "number" && recheckFrom > Date.now()) {
+        const uhr = new Date(recheckFrom).toLocaleTimeString("de-DE", { timeZone: "Europe/Berlin", hour: "2-digit", minute: "2-digit" });
         return { ok: false, message: "Kürzlich geprüft, Ergebnis reicht nicht für eine Reservierung. Nichts angefordert. "
-          + "Neue Prüfung voraussichtlich ab " + uhr + " Uhr, sobald das LIVE neu gesehen wurde." };
+          + "Neue Prüfung voraussichtlich ab " + uhr + " Uhr. "
+          + (minuten ? "Erneut bestätigen frühestens in etwa " + minuten + " Min., sobald das LIVE neu gesehen wurde." : "Dann erneut bestätigen, sobald das LIVE neu gesehen wurde.") };
       }
       // Oberchat (23.12.): neue LIVE-Sichtung ist zusaetzlich noetig; keine Zusage, dass es dann klappt
       return { ok: false, message: "Kürzlich geprüft, Ergebnis reicht nicht für eine Reservierung. Nichts angefordert. "

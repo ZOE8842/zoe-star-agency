@@ -295,10 +295,15 @@ function mount(el,api,opts={}){
  }
  /* Ablauf der Pruefung (scoutUntil): Serverzeit bei takeWindow, sonst wie bisher die Browseruhr */
  /* 30-min-Hinweis (Oberchat 23.12.): Zeitbasis wie scoutAbgelaufen, Uhrzeit in Berlin. Nur Hinweistext, kein Knopf
-    ruht. Ohne gueltigen Beleg (videoKey) und solange recheckFrom noch bevorsteht: neue Pruefung voraussichtlich ab */
+    ruht. Ohne gueltigen Beleg und solange recheckFrom noch bevorsteht: neue Pruefung voraussichtlich ab.
+    Folgecommit 76c05e5 (Pruefer B P2): gueltiger Beleg = positive Pruefung (checkedAt), nicht aelter als eine
+    neuere Pruefung und hoechstens TAKE_BELEG_MS alt; videoKey ist dafuer kein Kennzeichen. */
+ const TAKE_BELEG_MS=180000;/* = live_take_beleg_frist() in 0088 (Test vergleicht) */
  function jetztSrv(){return result?.takeWindow===true&&Number.isFinite(srvNow())?srvNow():Date.now()}
  function uhrBerlin(ms){return new Date(ms).toLocaleTimeString('de-DE',{timeZone:'Europe/Berlin',hour:'2-digit',minute:'2-digit'})}
- function recheckOffen(p){if(!p||p.own||p.videoKey||!Number.isFinite(p.recheckFrom)||!Number.isFinite(p.lastCheckAt))return false;const n=jetztSrv();return Number.isFinite(n)&&n>=p.lastCheckAt&&n<p.recheckFrom}
+ function recheckOffen(p){if(!p||p.own||!Number.isFinite(p.recheckFrom)||!Number.isFinite(p.lastCheckAt))return false;const n=jetztSrv();if(!Number.isFinite(n))return false;
+  if(Number.isFinite(p.checkedAt)&&p.checkedAt>=p.lastCheckAt&&n-p.checkedAt<=TAKE_BELEG_MS)return false;
+  return n>=p.lastCheckAt&&n<p.recheckFrom}
  function scoutAbgelaufen(p){return p.scoutUntil!=null&&(result?.takeWindow===true&&Number.isFinite(srvNow())?srvNow():Date.now())>=p.scoutUntil}
  function toast(msg,allow=false){if(disposed)return;clearTimeout(notice);let t=$('.toast');t.hidden=false;t.innerHTML=esc(msg)+(allow?btn('undo','Rückgängig'):'');notice=setTimeout(()=>t.hidden=true,5200)}
  function close(){if(dialog.open)dialog.close();cleanVideo?.();cleanVideo=null;dialog.innerHTML=''}
@@ -507,7 +512,7 @@ function mount(el,api,opts={}){
     (url?`<a class="ttlink" href="${esc(url)}" target="_blank" rel="noopener noreferrer">LIVE öffnen · extern ${ic('ExternalLink',14)}</a>`:'<small class="ttlink">Kein gültiger Link</small>')+'</article>';
  }
  function profile(p){
- profilStand={id:p.id,shut:!!takeShut(p)};/* PROFIL-1904: gezeichneter Fensterstand */
+ profilStand={id:p.id,shut:!!takeShut(p),hint:recheckOffen(p)};/* PROFIL-1904: gezeichneter Fensterstand */
  let stats=[[p.own&&!p.diamondsCalc?'Diamanten':'Diamanten (berechnet)'/* 7.1.9: Raumwert = Geschenke × Katalogpreis, kein Messwert */,fmt(p.live?p.diamonds:null)],[p.measuredDuration?'Dauer bei Messung':'Dauer',p.live?time(p.minutes):'–'],['Zuschauer',p.live&&p.eyes!=null?fmt(p.eyes):p.own&&p.live?'aktuell nicht gemessen'/* 7.1.9: viewers_now fehlt */:'–'],['Zuschauer gesamt',p.live&&p.views!=null?fmt(p.views):p.live&&Number.isFinite(p.viewsEst)?'ca. '+fmt(Math.round(p.viewsEst))+' (Schätzung laut Backstage)'/* 7.1.9: nie Messwert */:'–'],['Ø Zuschauer',p.live&&p.average!=null?fmt(p.average):p.live&&Number.isFinite(p.averageEst)?'ca. Ø '+fmt(Math.round(p.averageEst))+' (Schätzung laut Backstage)':'–'],['Aufrufe',fmt(p.live?p.plays:null)],['Likes',fmt(p.live?p.likes:null)],['Liga',esc(p.league||p.detail?.official?.league||'–')]];
  show(`<div data-id="${esc(p.id)}">${bar('Creator-Profil')}<div class="bigperson">${avatar(p)}<div><h2>@${esc(p.handle)}</h2><small>${p.market==='FR'?'Frankreich':'Deutschland'} · ${label(p)} ${p.live?'· LIVE':''}</small></div></div>
  ${p.live?`${p.own?'<div id="preview"></div>':''/* 22.12.: kein Video-Platzhalter fuer fremde LIVEs */}${api.demo?'<small>Beispielprofil · simulierte LIVE-Daten</small>':(liveURL(p)?`<a href="${esc(liveURL(p))}" target="_blank" rel="noopener noreferrer" title="Externe Seite (TikTok)">LIVE öffnen · extern ${ic('ExternalLink',16)}</a>`:'<small>Kein gültiger TikTok-Link (Handle ungeprüft oder Stand unklar).</small>')+(testURL(p)?btn('room-test','LIVE ansehen','restore'):'')}`:''}
@@ -840,7 +845,7 @@ function mount(el,api,opts={}){
      nichts laeuft; sonst beim naechsten Aufruf (pendingAus ruft checkTake). Scrollposition bleibt. */
   if(pending||!dialog.open||api.demo||!dialog.querySelector('.bigperson'))return;
   const id=dialog.querySelector('[data-id]')?.dataset?.id,p=id&&result.items.find(i=>i.id===id);
-  if(p&&(!profilStand||profilStand.id!==id||profilStand.shut!==!!takeShut(p))){const y=dialog.scrollTop;profile(p);dialog.scrollTop=y}
+  if(p&&(!profilStand||profilStand.id!==id||profilStand.shut!==!!takeShut(p)||profilStand.hint!==recheckOffen(p))){const y=dialog.scrollTop;profile(p);dialog.scrollTop=y}
  }
  const staleTimer=setInterval(()=>{checkStale();checkTake()},15000);
  function resetView(){
@@ -891,7 +896,7 @@ function mount(el,api,opts={}){
    close();await refresh();pendingAus();
    if(disposed)return cancelOrder(order);
    if(gen!==autoGen){cancelOrder(order);return toast('Auswahl durch eine andere Aktion beendet. Nicht reserviert.')}
-   return startOrder(p,order,e.expiresAt,Number.isFinite(e?.recheckFrom)?e.recheckFrom:p.recheckFrom)}
+   return startOrder(p,order,e.expiresAt,e?.recheckFrom,e?.recheckIn)}
  if(state==='mine'&&e?.retry==='pruefung'&&!confirm){close();await refresh();pendingAus();if(gen!==autoGen)return;return startAuto(p.id,p.version,p)}
  close();await refresh();toast(typeof e?.zoe==='string'?e.zoe:'Änderung nicht bestätigt. Bitte Status prüfen.')}/* ZOE-Patch P4 (toast escaped selbst) */
  finally{pendingAus()}
@@ -899,12 +904,12 @@ function mount(el,api,opts={}){
  /* ENTWURF 0088: Warten auf den Abschluss genau eines Auftrags. Abfragen verlaengern nichts; reserviert
     wird nur, wenn der Server (live_take_finish) alles belegt. Abbruch, andere Entscheidung, Ansichts- oder
     Marktwechsel brechen den Auftrag ab (stopAuto -> takeCancel). */
- function startOrder(p,orderId,expiresAt,recheckFrom){
+ function startOrder(p,orderId,expiresAt,recheckFrom,recheckIn){
  stopAuto();
  const target=market,job={id:p.id,order:orderId,timer:0};
  autoTake=job;
  const current=()=>!disposed&&autoTake===job&&market===target;
- const until=Number.isFinite(expiresAt)?new Date(expiresAt).toLocaleTimeString('de-DE',{hour:'2-digit',minute:'2-digit'}):'';
+ const until=Number.isFinite(expiresAt)?uhrBerlin(expiresAt):'';/* Folgecommit 76c05e5: gleiche Zeitzone wie der Hinweis */
  const wait='Ausgewählt (bei Auswahl LIVE). Prüfung läuft, noch nicht reserviert'+(until?'. Frist bis '+until+' Uhr':'')+'. Seite bitte offen lassen, bis das Ergebnis da ist. Wird sie geschlossen, endet der Auftrag ohne Reservierung. Abbrechen, eine andere Entscheidung, ein Ansichts- oder Marktwechsel beendet ihn ebenfalls.';
  const show=(text,cancel=true)=>{
    const el=$('#take-status');
@@ -913,11 +918,15 @@ function mount(el,api,opts={}){
  };
  /* 30-min-Hinweis: vor recheckFrom nicht "Prüfung läuft", sondern Uhrzeit und Frist; liegt recheckFrom nach der
     Frist, ehrlich dazusagen. Ohne bekannte Pruefzeit der heutige Text. */
+ /* Folgecommit 76c05e5 (Codex P2): nur Serverwerte; Restdauer gegen die eigene Uhr (Versatz der Browseruhr wirkt nicht) */
+ const recheckBis=Number.isFinite(recheckFrom)&&Number.isFinite(recheckIn)&&recheckIn>0?Date.now()+recheckIn:NaN;
+ const vorRecheck=()=>Number.isFinite(recheckBis)&&Date.now()<recheckBis;
+ const zusatz=()=>' Neue Prüfung voraussichtlich ab '+uhrBerlin(recheckFrom)+' Uhr'+(until?', Frist bis '+until+' Uhr':'')
+   +(Number.isFinite(expiresAt)&&recheckFrom>=expiresAt?'. Die neue Prüfung liegt voraussichtlich nach der Frist, in diesem Auftrag ist dann keine Reservierung zu erwarten':'')+'.';
  const waitText=()=>{
-   if(!Number.isFinite(recheckFrom)||!(jetztSrv()<recheckFrom))return wait;
-   return 'Ausgewählt, noch nicht reserviert. Neue Prüfung voraussichtlich ab '+uhrBerlin(recheckFrom)+' Uhr'+(until?', Frist bis '+until+' Uhr':'')
-     +(Number.isFinite(expiresAt)&&recheckFrom>=expiresAt?'. Die neue Prüfung liegt voraussichtlich nach der Frist, in diesem Auftrag ist dann keine Reservierung zu erwarten':'')
-     +'. Seite bitte offen lassen, bis das Ergebnis da ist. Wird sie geschlossen, endet der Auftrag ohne Reservierung. Abbrechen, eine andere Entscheidung, ein Ansichts- oder Marktwechsel beendet ihn ebenfalls.';
+   if(!vorRecheck())return wait;
+   return 'Ausgewählt, noch nicht reserviert.'+zusatz()
+     +' Seite bitte offen lassen, bis das Ergebnis da ist. Wird sie geschlossen, endet der Auftrag ohne Reservierung. Abbrechen, eine andere Entscheidung, ein Ansichts- oder Marktwechsel beendet ihn ebenfalls.';
  };
  show(waitText());
  toast('Ausgewählt. Noch nicht reserviert.');
@@ -937,21 +946,23 @@ function mount(el,api,opts={}){
      if(!current())return;
      /* 0088 v6: Wartegruende des Servers verstaendlich zeigen */
      const why=r&&r.reason;
-     show(why==='live_nicht_frisch'||why==='wartet_sichtung_fehlt'?'Warte auf neue LIVE-Sichtung nach der Prüfung. Noch nicht reserviert.'
+     /* Folgecommit 76c05e5 (Codex P2): Wartegrund des Servers behaelt den Hinweis */
+     const grund=(why==='live_nicht_frisch'||why==='wartet_sichtung_fehlt'?'Warte auf neue LIVE-Sichtung nach der Prüfung. Noch nicht reserviert.'
        :why==='wartet_sichtung_fuer_anforderung'?'Warte auf frische LIVE-Sichtung, um die Prüfung anzufordern. Noch nicht reserviert.'
        :why==='beleg_alt'?'Prüfergebnis zu alt. Noch nicht reserviert.'
        :why==='status_unklar'?'LIVE-Status gerade unklar. Noch nicht reserviert.'
        :why==='kein_pruefbudget'?'Prüfbudget gerade ausgeschöpft, Prüfung wird nachgeholt. Noch nicht reserviert.'
        :why==='anforderung_erneuert'?'Prüfung wurde neu angefordert, warte auf das neue Ergebnis. Noch nicht reserviert.'
        :why==='wartet_anderer_raum'||why==='wartet_beleg_ungueltig'?'Prüfergebnis passt noch nicht zu diesem LIVE. Noch nicht reserviert.'
-       :why==='anforderung_unklar'?'Prüfanforderung gerade unklar. Noch nicht reserviert.':waitText());
+       :why==='anforderung_unklar'?'Prüfanforderung gerade unklar. Noch nicht reserviert.':null);
+     show(grund?grund+(vorRecheck()?zusatz():''):waitText());
      later();
    }catch(e){
      if(current()){
        const msg=typeof e?.zoe==='string'?e.zoe:'Status unklar. Bitte Meine Auswahl prüfen.';
        /* Pruefer-P2 (9a7ca39): vom Server geschlossen -> nichts abbrechen, nur den Grund melden */
        /* 30-min-Hinweis: Fristende nennt die voraussichtliche neue Pruefung, solange sie bevorsteht */
-       const zus=e?.closed&&e?.reason==='frist'&&Number.isFinite(recheckFrom)&&jetztSrv()<recheckFrom?' Neue Prüfung voraussichtlich ab '+uhrBerlin(recheckFrom)+' Uhr.':'';
+       const zus=e?.closed&&e?.reason==='frist'&&vorRecheck()?' Neue Prüfung voraussichtlich ab '+uhrBerlin(recheckFrom)+' Uhr.':'';
        if(e?.closed){job.order=0;stopAuto();await refresh();return toast(msg+zus)}
        /* Statusfehler: Auftrag nicht verwaisen lassen. Abbruch ABWARTEN; scheitert er, bleibt die neutrale
           Warnung stehen (Codex P2 9a7ca39), sonst der Grund */
