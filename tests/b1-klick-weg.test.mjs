@@ -77,7 +77,7 @@ async function setup({inMaster = true, labels = []} = {}) {
 }
 
 // Oberflaeche: echtes Bundle, Adapter wie ZoeAdmin.tsx, Server-Teil aus dem Originalquelltext
-async function mountUi(db, {hold = null, cancelFails = false, storage: shared = null, statusHold = null, nav = false, itemOver = {}, resultOver = {}, perf = null} = {}) {
+async function mountUi(db, {hold = null, cancelFails = false, storage: shared = null, statusHold = null, nav = false, itemOver = {}, resultOver = {}, perf = null, queryFn = null, extraItems = []} = {}) {
   const nodes = {}, handlers = {}, storage = shared ?? new Map(), timers = []
   const lookup = (key) => nodes[key] ??= {after() {}, dataset: {}, innerHTML: '', hidden: true, addEventListener() {}, removeEventListener() {}, querySelectorAll() { return [] }, querySelector() { return null }, classList: {toggle() {}, remove() {}, add() {}}}
   nodes.dialog = {open: false, innerHTML: '', dataset: {}, addEventListener() {}, showModal() { this.open = true }, close() { this.open = false },
@@ -96,9 +96,14 @@ async function mountUi(db, {hold = null, cancelFails = false, storage: shared = 
   vm.runInContext(read('public/zoe-ui/zoe.js'), ctx)
   const item = () => ({id: SEC, market: 'DE', handle: 'anna', live: true, eligible: 'free', status: 'active', version: 0, own: false, takeRoom: ROOM, session: START, ...itemOver})
   const fail = (m) => Object.assign(new Error(m), {zoe: m})
-  const calls = {decide: 0, status: 0, cancel: 0}
+  const calls = {decide: 0, status: 0, cancel: 0, query: 0}
   const api = {
-    query: async () => ({total: 1, items: [item()], counts: {own: 0, live: 1, mine: 0, watch: 0}, summary: {asOf: 'Test'}, ...resultOver}),
+    query: async () => {
+      const i = calls.query++
+      const r = queryFn ? await queryFn(i) : resultOver
+      if (r instanceof Error) throw r
+      return {total: 1 + extraItems.length, items: [item(), ...extraItems.map((o) => ({...item(), ...o}))], counts: {own: 0, live: 1, mine: 0, watch: 0}, summary: {asOf: 'Test'}, ...r}
+    },
     async decide({state, version, expectRoom, expectSession}) {
       calls.decide++
       assert.equal(state, 'mine')
@@ -519,15 +524,6 @@ test('Klickfenster: Zeit ueber performance.now (nie rueckwaerts), Tab-Rueckkehr 
   assert.match(UI_SRC, /\(result\?\.takeWindow===true&&Number\.isFinite\(srvNow\(\)\)\?srvNow\(\):Date\.now\(\)\)>=p\.scoutUntil/)   // scoutUntil ueber Serverzeit
 })
 
-test('Klickfenster: Zeitanker ab Anfragestart; vorab geladene Startdaten ab Navigationsbeginn (performance 0)', async () => {
-  // Anfrage startet bei perf 1000, Sichtung 170 s alt: aktiv. Vorab-Daten bei perf 15000 (15 s nach Navigation):
-  // Anker 0 -> 15 s vergangen -> 185 s -> grau, obwohl die Uebernahme erst jetzt geschieht
-  assert.ok((await fenster(170_000)).ui.html().includes('data-a="mine"'))
-  const {ui} = await fenster(170_000, {perfStart: 15_000, result: {vorab: true, vorabPerf: 15_000}})
-  assert.ok(!ui.html().includes('data-a="mine"'), 'vorab: konservativ grau')
-  const ADM = read('components/zoe-ui/ZoeAdmin.tsx')
-})
-
 test('Klickfenster: eigene Auswahl ("Zurück") bleibt; neues Bestaetigen prueft das aktuelle Profil ("Rückgängig" frei, s. Folgecommit)', async () => {
   const {ui} = await fenster(600_000, {over: {status: 'mine'}})
   assert.ok(ui.html().includes('data-a="active"'), 'Zurück bleibt')
@@ -573,28 +569,8 @@ test('Folgecommit 0ad025b: "Rückgängig" bleibt frei, auch wenn das Fenster zwi
   assert.match(UI_SRC, /if\(a==='undo'&&undo\)return decide\(undo,undo\.previous,true\);/)
   assert.match(UI_SRC, /if\(state==='mine'&&!reverse&&cur&&takeShut\(cur\)\)\{toast\(takeShut\(cur\)\);return\}/)
   // ein NEUES Bestaetigen (Knopf data-a="mine") wird weiter vor stopAuto am Fenster gemessen
-  assert.match(UI_SRC, /if\(b\?\.dataset\.a==='mine'\)\{const did=b\.closest\('\[data-id\]'\)\?\.dataset\.id,q=result\?\.items\.find\(i=>i\.id===did\);const w=q&&takeShut\(q\);if\(w\)return toast\(w\)\}/)
-})
-
-test('Folgecommit 0ad025b: Navigation innerhalb der App - Vorab-Daten nie zu spaet grau, hoechstens 15 s zu frueh', async () => {
-  // Dokument seit 10 Min. offen (performance.now = 600 s), Adapter jetzt angelegt, Sichtung 10 s alt: aktiv
-  {
-    const {ui} = await fenster(10_000, {perfStart: 600_000, result: {vorab: true, vorabPerf: 600_000}})
-    assert.ok(ui.html().includes('data-a="mine"'), 'weiche Navigation: nicht grau')
-  }
-  // Grenze: Sichtung 166 s alt -> mit 15 s Vorbehalt 181 s -> grau (hoechstens 15 s zu frueh), 164 s -> aktiv
-  assert.ok(!(await fenster(166_000, {perfStart: 600_000, result: {vorab: true, vorabPerf: 600_000}})).ui.html().includes('data-a="mine"'))
-  assert.ok((await fenster(164_000, {perfStart: 600_000, result: {vorab: true, vorabPerf: 600_000}})).ui.html().includes('data-a="mine"'))
-  // hartes Laden: Adapter bei 2 s angelegt -> Anker 0 -> 2 s vergangen
-  assert.ok((await fenster(170_000, {perfStart: 2_000, result: {vorab: true, vorabPerf: 2_000}})).ui.html().includes('data-a="mine"'))
-  // ohne gueltigen Adapterzeitpunkt: grau (kein Anker)
-  assert.ok(!(await fenster(10_000, {perfStart: 2_000, result: {vorab: true}})).ui.html().includes('data-a="mine"'))
-  const ADM = read('components/zoe-ui/ZoeAdmin.tsx')
-  assert.match(ADM, /return \{ \.\.\.pre\.data, vorab: true, vorabPerf: bornPerf \};/)
-  // gleiches Hoechstalter in Adapter und Oberflaeche
-  const inAdm = Number(ADM.match(/const INITIAL_MAX_AGE_MS = ([0-9_]+);/)[1].replace(/_/g, ''))
-  const inUi = Number(read('vendor/zoe-ui/src/ui.js').match(/const VORAB_MAX_MS=([0-9]+);/)[1])
-  assert.equal(inUi, inAdm)
+  assert.match(UI_SRC, /if\(b\?\.dataset\.a==='mine'\)\{const did=b\.closest\('\[data-id\]'\)\?\.dataset\.id,q=result\?\.items\.find\(i=>i\.id===did\);/)
+  assert.match(UI_SRC, /const w=q&&takeShut\(q\);if\(w\)return toast\(w\)\}\n if\(b&&\['off','mine','active','undo','global-active','confirm-off'\]\.includes\(b\.dataset\.a\)\)stopAuto\(\);/)
 })
 
 test('Folgecommit 0ad025b: performance.now rueckwaerts -> Zeitbasis verworfen, grau bis zu neuen Daten', async () => {
@@ -609,4 +585,219 @@ test('Folgecommit 0ad025b: performance.now rueckwaerts -> Zeitbasis verworfen, g
 test('Folgecommit 0ad025b: scoutUntil ueber Serverzeit nur bei takeWindow (Notabschaltung stellt altes Verhalten her)', () => {
   const UI_SRC = read('vendor/zoe-ui/src/ui.js')
   assert.match(UI_SRC, /\(result\?\.takeWindow===true&&Number\.isFinite\(srvNow\(\)\)\?srvNow\(\):Date\.now\(\)\)>=p\.scoutUntil/)
+})
+
+
+// ---- Klickfenster, Folgecommit zu 23a2cf1 (Codex/Pruefer A/B, Oberchat Weg A, Codex PROFIL-1904) ----
+const fresh = (alterMs) => ({seenAt: SRV_NOW - alterMs, takeUntil: SRV_NOW - alterMs + GATE.TAKE_SICHTUNG_MAX_MS})
+const mitUhr = (clock, over = {}) => ({perf: {now: () => clock.t}, itemOver: fresh(10_000), ...over})
+
+test('Weg A: Vorab-Daten setzen keinen Anker; genau ein stiller Startabruf, bis dahin "Stand wird aktualisiert …"', async () => {
+  const db = await setup()
+  const clock = {t: 5_000}
+  let los
+  const zweiter = new Promise((r) => { los = r })
+  const ui = await mountUi(db, mitUhr(clock, {queryFn: async (i) => {
+    if (i === 0) return {takeWindow: true, serverNow: SRV_NOW, vorab: true}
+    await zweiter
+    return {takeWindow: true, serverNow: SRV_NOW}
+  }}))
+  await ui.click('profile')
+  assert.equal(ui.calls.query, 2, 'genau ein Startabruf')
+  assert.ok(!ui.html().includes('data-a="mine"'), 'bis zur Antwort grau')
+  assert.ok(ui.html().includes('Stand wird aktualisiert …'))
+  los()
+  for (let i = 0; i < 12; i++) await settle()
+  ui.winHandlers.focus()
+  for (let i = 0; i < 6; i++) await settle()
+  assert.ok(ui.html().includes('data-a="mine"'), 'nach dem Startabruf aktiv')
+  assert.equal(ui.calls.query, 2, 'kein weiterer Abruf')
+})
+
+test('Weg A: ZOE_TAKE_FENSTER=0 (takeWindow aus) -> kein Startabruf, Ablauf wie heute', async () => {
+  const db = await setup()
+  const clock = {t: 5_000}
+  const ui = await mountUi(db, mitUhr(clock, {queryFn: async () => ({takeWindow: false, serverNow: SRV_NOW, vorab: true})}))
+  await ui.click('profile')
+  assert.equal(ui.calls.query, 1)
+  assert.ok(ui.html().includes('data-a="mine"'))
+})
+
+test('Weg A: Startabruf scheitert -> keine Wiederholung, Text "Aktueller Stand fehlt noch", nach regulaerem Abruf weg', async () => {
+  const db = await setup()
+  const clock = {t: 5_000}
+  let scheitern
+  const zweiter = new Promise((r) => { scheitern = r })
+  const ui = await mountUi(db, mitUhr(clock, {queryFn: async (i) => {
+    if (i === 0) return {takeWindow: true, serverNow: SRV_NOW, vorab: true}
+    if (i === 1) { await zweiter; return Object.assign(new Error('weg'), {zoe: 'weg'}) }
+    return {takeWindow: true, serverNow: SRV_NOW}
+  }}))
+  await ui.click('profile')                                         // Profil offen, Startabruf laeuft
+  scheitern()
+  for (let i = 0; i < 12; i++) await settle()
+  assert.equal(ui.calls.query, 2)
+  assert.ok(!ui.html().includes('data-a="mine"'))
+  assert.ok(ui.html().includes('Aktueller Stand fehlt noch. Bestätigen geht nach der nächsten Aktualisierung.'))
+  assert.ok(!ui.html().includes('Stand wird aktualisiert …'))
+  await ui.instance.refresh()                                       // naechste regulaere Aktualisierung
+  for (let i = 0; i < 12; i++) await settle()
+  assert.equal(ui.calls.query, 3)
+  await ui.click('profile')
+  assert.ok(ui.html().includes('data-a="mine"'))
+  assert.ok(!ui.html().includes('Aktueller Stand fehlt noch'))
+})
+
+test('Weg A: "Rückgängig" bleibt bedienbar, auch waehrend "Stand wird aktualisiert" und nach gescheitertem Startabruf', () => {
+  const UI_SRC = read('vendor/zoe-ui/src/ui.js')
+  // die Fenstersperre in decide() gilt nur ohne reverse; "Rückgängig" ruft decide(undo,undo.previous,true)
+  assert.match(UI_SRC, /if\(a==='undo'&&undo\)return decide\(undo,undo\.previous,true\);/)
+  assert.match(UI_SRC, /if\(state==='mine'&&!reverse&&cur&&takeShut\(cur\)\)\{toast\(takeShut\(cur\)\);return\}/)
+  // die Sperre vor stopAuto greift nur fuer den Knopf data-a="mine", nicht fuer data-a="undo"
+  assert.match(UI_SRC, /if\(b\?\.dataset\.a==='mine'\)\{const did=b\.closest\('\[data-id\]'\)\?\.dataset\.id,q=result\?\.items\.find\(i=>i\.id===did\);/)
+})
+
+test('Zwei Zeitschaetzungen: Zukunftspruefung streng (ab Eingang), 180-s-Grenze konservativ (ab Anfragestart)', async () => {
+  // Anfrage dauert 5 s (performance laeuft waehrend der Abfrage weiter)
+  const lauf = async (alterOderZukunft) => {
+    const db = await setup()
+    const clock = {t: 10_000}
+    const ui = await mountUi(db, {perf: {now: () => clock.t}, itemOver: {seenAt: SRV_NOW + alterOderZukunft, takeUntil: SRV_NOW + alterOderZukunft + GATE.TAKE_SICHTUNG_MAX_MS},
+      queryFn: async () => { clock.t += 5_000; return {takeWindow: true, serverNow: SRV_NOW} }})
+    await ui.click('profile')
+    return ui.html()
+  }
+  // Sichtung 3 s nach serverNow: obere Schaetzung haelt sie fuer vergangen, untere (streng) fuer Zukunft -> grau
+  const z = await lauf(3_000)
+  assert.ok(!z.includes('data-a="mine"'), 'Zukunft streng')
+  assert.ok(z.includes('LIVE-Sichtung fehlt'))
+  // Sichtung 177 s alt: untere Schaetzung 177 s (aktiv), obere 182 s -> grau (konservativ)
+  assert.ok(!(await lauf(-177_000)).includes('data-a="mine"'), '180-s-Grenze konservativ')
+  // Sichtung 170 s alt: beide unter 180 s -> aktiv
+  assert.ok((await lauf(-170_000)).includes('data-a="mine"'))
+})
+
+test('Rueckschritt von performance.now waehrend einer laufenden Anfrage -> Antwort setzt keine Zeitbasis (grau)', async () => {
+  const db = await setup()
+  const clock = {t: 600_000}
+  const ui = await mountUi(db, {perf: {now: () => clock.t}, itemOver: fresh(10_000),
+    queryFn: async () => { clock.t -= 60_000; return {takeWindow: true, serverNow: SRV_NOW} }})
+  await ui.click('profile')
+  assert.ok(!ui.html().includes('data-a="mine"'))
+  assert.ok(ui.html().includes('Aktueller Stand fehlt noch'))
+})
+
+test('PROFIL-1904 (Codex): Ablauf im offenen Profil waehrend laufender Statusantwort wird nachgeholt', async () => {
+  const db = await setup()
+  let release
+  const statusHold = new Promise((r) => { release = r })
+  const clock = {t: 1000}
+  const seenAt = SRV_NOW - 170000
+  const ui = await mountUi(db, {statusHold, perf: {now: () => clock.t}, resultOver: {takeWindow: true, serverNow: SRV_NOW}, itemOver: {seenAt, takeUntil: seenAt + 180000}})
+  await ui.click('mine')
+  await ui.click('profile')
+  const t = ui.timers.find((x) => x.f && x.ms === 30000)
+  const f = t.f; t.f = null
+  const running = f()
+  for (let i = 0; i < 6; i++) await settle()
+  assert.ok(ui.nodes.dialog.open)
+  assert.ok(ui.nodes.dialog.innerHTML.includes('data-a="mine"'))
+  clock.t += 20000
+  ui.winHandlers.focus()
+  release()
+  await running
+  for (let i = 0; i < 12; i++) await settle()
+  ui.winHandlers.focus()
+  assert.ok(!ui.nodes.dialog.open || !ui.nodes.dialog.innerHTML.includes('data-a="mine"'), 'expired button remains')
+})
+
+test('PROFIL-1904: jedes Zuruecksetzen von pending holt checkTake nach (auch die zwei Stellen ausserhalb von finally)', () => {
+  const UI_SRC = read('vendor/zoe-ui/src/ui.js')
+  // nur noch ein einziges "pending=false" (in der Hilfsfunktion), alle Stellen rufen sie auf
+  assert.equal((UI_SRC.match(/[;{]pending=false/g) || []).length, 1)
+  assert.match(UI_SRC, /function pendingAus\(\)\{pending=false;if\(!disposed\)checkTake\(\)\}/)
+  assert.ok((UI_SRC.match(/pendingAus\(\)/g) || []).length >= 6)
+  // das offene Profil merkt sich seinen gezeichneten Stand; nachgeholt wird nur ohne pending
+  assert.match(UI_SRC, /profilStand=\{id:p\.id,shut:!!takeShut\(p\)\}/)
+})
+
+test('PROFIL-1904: nach dem Schliessen der Ansicht (destroy) zeichnet checkTake nichts mehr', async () => {
+  const db = await setup()
+  const clock = {t: 1000}
+  const ui = await mountUi(db, {perf: {now: () => clock.t}, resultOver: {takeWindow: true, serverNow: SRV_NOW}, itemOver: fresh(170_000)})
+  await ui.click('profile')
+  ui.instance.destroy()
+  const vorher = ui.nodes.dialog.innerHTML
+  clock.t += 20_000
+  ui.winHandlers.focus()                                             // Harness entfernt Listener nicht: darf nichts tun
+  for (let i = 0; i < 6; i++) await settle()
+  assert.equal(ui.nodes.dialog.innerHTML, vorher)
+})
+
+test('scoutUntil vor stopAuto (Oberchat 18:59): Auftrag A laeuft, Klick auf B mit abgelaufener Pruefung -> A bleibt', async () => {
+  for (const takeWindow of [true, false]) {
+    const db = await setup()
+    const clock = {t: 1000}
+    const abgelaufen = Math.min(SRV_NOW, Date.now()) - 60_000
+    const ui = await mountUi(db, {perf: {now: () => clock.t}, resultOver: {takeWindow, serverNow: SRV_NOW}, itemOver: fresh(10_000),
+      extraItems: [{id: 'sec_bert', handle: 'bert', scoutUntil: abgelaufen}]})
+    await ui.click('mine')                                           // Auftrag A startet
+    assert.equal(ui.calls.decide, 1, String(takeWindow))
+    await ui.click('mine', 'sec_bert')                               // Klick auf B: Pruefung abgelaufen
+    assert.equal(ui.calls.cancel, 0, 'A nicht abgebrochen ' + takeWindow)
+    assert.equal(ui.calls.decide, 1, 'keine neue Anforderung ' + takeWindow)
+    assert.match(ui.toast(), /Prüfung abgelaufen\. Daten werden neu geladen\./)
+    assert.equal(ui.pending(), 1, 'Auftrag A wartet weiter ' + takeWindow)
+  }
+})
+
+test('scoutUntil vor stopAuto: Auftrag A laeuft, zulaessiger Klick auf B beendet A wie heute', async () => {
+  for (const takeWindow of [true, false]) {
+    const db = await setup()
+    const clock = {t: 1000}
+    const ui = await mountUi(db, {perf: {now: () => clock.t}, resultOver: {takeWindow, serverNow: SRV_NOW}, itemOver: fresh(10_000),
+      extraItems: [{id: 'sec_bert', handle: 'bert', scoutUntil: Math.max(SRV_NOW, Date.now()) + 600_000}]})
+    await ui.click('mine')
+    await ui.click('mine', 'sec_bert')
+    assert.equal(ui.calls.cancel, 1, 'A beendet ' + takeWindow)
+  }
+})
+
+test('Weg A (Codex KETTE-1917): verspaetete Startantwort nach Marktwechsel verworfen, regulaerer Abruf loest auf', async () => {
+  const db = await setup()
+  const clock = {t: 5_000}
+  let spaet
+  const halt = new Promise((r) => { spaet = r })
+  const ui = await mountUi(db, mitUhr(clock, {queryFn: async (i) => {
+    if (i === 0) return {takeWindow: true, serverNow: SRV_NOW, vorab: true}
+    if (i === 1) { await halt; return {takeWindow: true, serverNow: SRV_NOW - 3_600_000} }   // spaete Startantwort (alt)
+    return {takeWindow: true, serverNow: SRV_NOW}
+  }}))
+  await ui.click('market-FR')                                       // Marktwechsel waehrend des Startabrufs
+  for (let i = 0; i < 12; i++) await settle()
+  spaet()
+  for (let i = 0; i < 12; i++) await settle()
+  await ui.click('profile')
+  assert.equal(ui.calls.query, 3)
+  assert.ok(!ui.html().includes('Stand wird aktualisiert'), 'nicht dauerhaft "wird aktualisiert"')
+  assert.ok(ui.html().includes('data-a="mine"'), 'Zeitbasis aus dem regulaeren Abruf, nicht aus der spaeten Startantwort')
+})
+
+test('Weg A (Codex KETTE-1917): verspaetete Startantwort nach dem Abbau der Ansicht zeichnet nichts', async () => {
+  const db = await setup()
+  const clock = {t: 5_000}
+  let spaet
+  const halt = new Promise((r) => { spaet = r })
+  const ui = await mountUi(db, mitUhr(clock, {queryFn: async (i) => {
+    if (i === 0) return {takeWindow: true, serverNow: SRV_NOW, vorab: true}
+    await halt
+    return {takeWindow: true, serverNow: SRV_NOW}
+  }}))
+  await ui.click('profile')
+  ui.instance.destroy()
+  const vorher = ui.html()
+  spaet()
+  for (let i = 0; i < 12; i++) await settle()
+  assert.equal(ui.html(), vorher)
+  assert.equal(ui.calls.query, 2)
 })
