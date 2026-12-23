@@ -342,6 +342,13 @@ create or replace function public.live_take_open(p_market text)
     from public.live_take_orders o
     join public.live_rooms r on r.market = o.market and r.room_id = o.room_id and r.creator_id = o.creator_id
    where o.market = p_market and o.state = 'offen' and o.expires_at > now()
+     -- Pruefer-P2 (c82fdfc): kein Pruefbudget fuer Auftraege, die finish sicher ablehnt
+     and r.status <> 'ended'
+     and not exists (select 1 from public.live_eligibility_checks x where x.market = o.market and x.creator_id = o.creator_id
+                       and x.checked_at >= o.clicked_at and x.result <> 'eligible')
+     and not exists (select 1 from public.live_take_results y where y.market = o.market and y.creator_id = o.creator_id
+                       and y.checked_at >= o.clicked_at and y.result <> 'eligible')
+     and not exists (select 1 from public.live_personal_hides h where h.user_id = o.user_id and h.creator_id = o.creator_id)
    order by o.clicked_at;
 $$;
 

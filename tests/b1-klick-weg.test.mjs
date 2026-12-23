@@ -69,12 +69,12 @@ async function setup({inMaster = true, labels = []} = {}) {
 }
 
 // Oberflaeche: echtes Bundle, Adapter wie ZoeAdmin.tsx, Server-Teil aus dem Originalquelltext
-async function mountUi(db, {hold = null} = {}) {
-  const nodes = {}, handlers = {}, storage = new Map(), timers = []
+async function mountUi(db, {hold = null, cancelFails = false, storage: shared = null, statusHold = null} = {}) {
+  const nodes = {}, handlers = {}, storage = shared ?? new Map(), timers = []
   const lookup = (key) => nodes[key] ??= {after() {}, dataset: {}, innerHTML: '', hidden: true, addEventListener() {}, removeEventListener() {}, querySelectorAll() { return [] }, querySelector() { return null }, classList: {toggle() {}, remove() {}, add() {}}}
   nodes.dialog = {open: false, innerHTML: '', dataset: {}, addEventListener() {}, showModal() { this.open = true }, close() { this.open = false }, querySelector() { return null }}
   const root = {querySelector: lookup, addEventListener: (k, fn) => handlers[k] = fn, removeEventListener: (k) => { delete handlers[k] }}
-  const store = {getItem: (k) => storage.get(k), setItem: (k, v) => storage.set(k, v)}
+  const store = {getItem: (k) => storage.get(k), setItem: (k, v) => storage.set(k, String(v)), removeItem: (k) => storage.delete(k)}
   const window = {sessionStorage: store, localStorage: store, location: {assign() {}}, scrollTo() {}, addEventListener() {}, removeEventListener() {}, dispatchEvent() {}}
   const ctx = vm.createContext({window, AbortController, Event, setInterval() {}, clearInterval() {},
     setTimeout: (f, ms) => { timers.push({f, ms}); return timers.length }, clearTimeout: (i) => { if (timers[i - 1]) timers[i - 1].f = null }})
@@ -93,11 +93,12 @@ async function mountUi(db, {hold = null} = {}) {
     },
     async takeStatus({order}) {
       calls.status++
+      if (statusHold) await statusHold                     // Statusabfrage laeuft, Antwort steht aus
       const res = await lib.takeStatus(db.supabase, {data: {order}}, () => {}, 'kein Zugriff', {bad_request: 'bad'})
       if (!res.ok) throw fail(res.message)
       return res.done ? {done: true, revision: res.revision} : {done: false, reason: res.reason}
     },
-    async takeCancel({order}) { calls.cancel++; calls.cancelled = [...(calls.cancelled ?? []), order]; await db.as('authenticated', A, `select public.live_take_cancel($1)`, [order]) },
+    async takeCancel({order}) { calls.cancel++; calls.cancelled = [...(calls.cancelled ?? []), order]; if (cancelFails) throw fail('kaputt'); await db.as('authenticated', A, `select public.live_take_cancel($1)`, [order]) },
   }
   const instance = window.ZoeUI.mount({shadowRoot: root}, api, {start: 'live', market: 'DE'})
   for (let i = 0; i < 4; i++) await settle()
@@ -113,7 +114,7 @@ async function mountUi(db, {hold = null} = {}) {
     for (let i = 0; i < 12; i++) await settle()
     return true
   }
-  return {instance, timers, click, tick, calls, status: () => lookup('#take-status'), toast: () => lookup('.toast').innerHTML,
+  return {instance, timers, storage, click, tick, calls, status: () => lookup('#take-status'), toast: () => lookup('.toast').innerHTML,
     pending: () => timers.filter((x) => x.f && x.ms === 30000).length}
 }
 
@@ -231,20 +232,22 @@ test('Pruefer-P2 (7054c37): beleg_alt laesst weiter warten; neue Pruefung reserv
 
 test('Pruefer-P2 (7054c37): Abbrechen waehrend laufender Statusabfrage wirkt (Auftrag abgebrochen, nichts reserviert)', async () => {
   const db = await setup()
-  const ui = await mountUi(db)
+  let releaseStatus
+  const statusHold = new Promise((r) => { releaseStatus = r })
+  const ui = await mountUi(db, {statusHold})
   await ui.click('mine')
   await db.worker(); await db.seen()
   // Statusabfrage starten und vor ihrem Ende abbrechen: Abbruch wird nicht mehr durch pending verschluckt
   const t = ui.timers.filter((x) => x.f && x.ms === 30000).shift(); const f = t.f; t.f = null
-  const running = f()
-  await ui.click('cancel-take')
-  await running
+  const running = f()                                       // pending=true, Abfrage haengt
+  await ui.click('cancel-take')                            // Abbruch wird NICHT verschluckt und laeuft zuerst
   for (let i = 0; i < 12; i++) await settle()
   assert.equal(ui.calls.cancel, 1)
-  const [o] = await db.orders()
-  // Wettlauf: entweder Abbruch zuerst (abgebrochen, keine Reservierung) oder Abschluss zuerst (erledigt, ehrlich gemeldet)
-  if (o.state === 'abgebrochen') assert.equal(await db.decision(), undefined)
-  else { assert.equal(o.state, 'erledigt'); assert.match(ui.toast(), /Dir zugeordnet/) }
+  assert.deepEqual((await db.orders()).map((o) => o.state), ['abgebrochen'])
+  releaseStatus(); await running                           // erst jetzt erreicht die Abfrage live_take_finish
+  for (let i = 0; i < 12; i++) await settle()
+  assert.deepEqual((await db.orders()).map((o) => o.state), ['abgebrochen'])
+  assert.equal(await db.decision(), undefined)
 })
 
 test('Pruefer-P2 (7054c37): klassischer Admin reserviert nicht mehr ohne Auftrag; Auftrags-ID als String wird angenommen', async () => {
@@ -257,4 +260,50 @@ test('Pruefer-P2 (7054c37): klassischer Admin reserviert nicht mehr ohne Auftrag
   assert.deepEqual([res.retry, res.order], ['auftrag', 42])
   const other = {rpc: async () => ({data: null, error: {code: '42501', message: 'permission denied'}})}
   assert.match((await lib.greenTail(other, SEC, 'DE', ROOM, START, {expectedVersion: 0})).message, /Bestätigen fehlgeschlagen/)
+})
+
+test('Codex B1-0845: Adapter takeCancel wirft bei {ok:false} (Originalquelltext ZoeAdmin.tsx)', async () => {
+  const adm = read('components/zoe-ui/ZoeAdmin.tsx')
+  const i = adm.indexOf('      async takeCancel({ order }) {'), j = adm.indexOf('\n      },', i)
+  assert.ok(i > 0 && j > i)
+  const method = stripTypeScriptTypes('function __m(zoeTakeCancel: any, fail: any) { const o = {' + adm.slice(i, j) + '\n      }}; return o }') + '\nreturn __m(zoeTakeCancel, fail)'
+  const make = (res) => new Function('zoeTakeCancel', 'fail', method)(async () => res, (m) => Object.assign(new Error(m), {zoe: m}))
+  await assert.rejects(make({ok: false}).takeCancel({order: 7}))
+  await make({ok: true}).takeCancel({order: 7})
+})
+
+test('Codex B1-0845: gescheiterter Abbruch wird neutral gemeldet, auch nach Abbau beim naechsten Oeffnen', async () => {
+  const db = await setup()
+  const ui = await mountUi(db, {cancelFails: true})
+  await ui.click('mine')
+  await ui.click('cancel-take')
+  for (let i = 0; i < 12; i++) await settle()
+  assert.match(ui.toast(), /Abbruch nicht bestätigt\. Bitte Meine Auswahl prüfen\./)
+  assert.doesNotMatch(ui.toast(), /nicht reserviert/i)
+  // Abbau waehrend ausstehender Klick-Antwort, Abbruch scheitert: Hinweis bleibt fuer das naechste Oeffnen
+  let release
+  const hold = new Promise((r) => { release = r })
+  const db2 = await setup()
+  const v = await mountUi(db2, {hold, cancelFails: true})
+  const clicking = v.click('mine')
+  for (let i = 0; i < 12; i++) await settle()
+  v.instance.destroy(); release(); await clicking
+  for (let i = 0; i < 12; i++) await settle()
+  assert.equal(v.storage.get('zoe:abbruch-offen'), '1')
+  const again = await mountUi(db2, {storage: v.storage})
+  assert.match(again.toast(), /Abbruch nicht bestätigt\. Bitte Meine Auswahl prüfen\./)
+  assert.equal(again.storage.get('zoe:abbruch-offen'), undefined)
+})
+
+test('Pruefer-P2 (c82fdfc): Fehler in der Statusabfrage bricht den Auftrag ab (keine Waise fuer den Pruefdienst)', async () => {
+  const db = await setup()
+  const ui = await mountUi(db)
+  await ui.click('mine')
+  await db.pg.exec(`alter function public.live_take_finish(bigint) rename to live_take_finish_weg`)   // Abfrage scheitert
+  await ui.tick()
+  for (let i = 0; i < 12; i++) await settle()
+  assert.match(ui.toast(), /Status nicht lesbar/)
+  assert.equal(ui.calls.cancel, 1)
+  assert.deepEqual((await db.orders()).map((o) => o.state), ['abgebrochen'])
+  assert.deepEqual(await db.worker(), [])
 })

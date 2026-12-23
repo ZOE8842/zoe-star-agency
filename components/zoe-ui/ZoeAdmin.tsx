@@ -92,7 +92,9 @@ export function ZoeAdmin({ start, market, initial = null }: { start: ZoeView; ma
         return res.done ? { done: true as const, revision: res.revision } : { done: false as const, reason: res.reason };
       },
       async takeCancel({ order }) {
-        await zoeTakeCancel({ order });
+        // Codex B1-0845: ein nicht bestaetigter Abbruch ist KEIN Erfolg
+        const res = await zoeTakeCancel({ order });
+        if (!res.ok) throw fail("Abbruch nicht bestätigt.");
       },
       // ZOE 1.4: globales Deaktivieren (Masterliste, Dialog mit Begruendung)
       async global({ id, action, version, confirm, reason }) {
