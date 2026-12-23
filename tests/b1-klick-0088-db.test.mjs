@@ -33,6 +33,8 @@ const BASE = `
     handle text, room_id text, result text not null check (result in ('eligible','not_eligible','unknown','error')), checked_at timestamptz not null,
     source text not null check (source ~ '^[a-z0-9_]{2,40}$'), reason text, created_at timestamptz not null default now(),
     unique (market, creator_id, source, checked_at));
+  create table public.live_personal_hides (user_id uuid not null, creator_id text not null, market text, handle text,
+    primary key (user_id, creator_id));
   grant usage on schema auth to anon, authenticated; grant usage on schema public to anon, authenticated, service_role;
   grant execute on function auth.uid() to anon, authenticated;
   grant execute on function public.portal_is_allowed_admin() to anon, authenticated;
@@ -451,4 +453,16 @@ test('Pruefer-P3 (statisch): benannte Belegfrist, Rechte service_role nur lesend
   assert.match(M, /notify pgrst, 'reload schema';\ncommit;/)
   assert.match(BACK, /notify pgrst, 'reload schema';\ncommit;/)
   assert.match(BACK, /VORHER die App zurückrollen/)
+})
+
+test('Pruefer-P3 (7054c37): im zweiten Tab ausgeblendet -> nicht reserviert, Grund ausgeblendet', async () => {
+  const t = await db()
+  await t.room()
+  const c = await t.click()
+  await t.seen()
+  await t.report(c.order)
+  await t.pg.query(`insert into public.live_personal_hides values ($1,$2,'DE','anna')`, [A, SEC])
+  const f = await t.finish(c.order)
+  assert.deepEqual([f.ok, f.state, f.reason], [false, 'abgelehnt', 'ausgeblendet'])
+  assert.equal(await t.decision(), undefined)
 })

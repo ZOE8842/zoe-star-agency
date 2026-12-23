@@ -211,10 +211,18 @@ export async function zoeDecide(raw: unknown): Promise<DecideOutcome> {
       p_session: expectSession,
       p_expected_version: plan.expectedVersion,
     });
-    if (clickError) return { ok: false, message: "Bestätigen per Auftrag ist noch nicht eingerichtet (Migration 0088 offen). Nichts angefordert." };
+    if (clickError) {
+      // Pruefer-P3: nur eine fehlende Funktion ist "Migration offen"; sonst allgemeiner Fehler (nie Rueckfall)
+      const missing = clickError.code === "PGRST202" || clickError.code === "42883" || /does not exist|could not find the function/i.test(clickError.message ?? "");
+      return { ok: false, message: missing
+        ? "Bestätigen per Auftrag ist noch nicht eingerichtet (Migration 0088 offen). Nichts angefordert."
+        : "Bestätigen fehlgeschlagen. Nichts reserviert. Bitte Status prüfen." };
+    }
     const c = (click ?? {}) as { ok?: unknown; reason?: unknown; order?: unknown; expires_at?: unknown };
-    if (c.ok === true && typeof c.order === "number" && typeof c.expires_at === "string") {
-      return { ok: false, retry: "auftrag", order: c.order, expiresAt: Date.parse(c.expires_at),
+    const order = asOrderId(c.order);
+    if (c.ok === true && order !== null) {
+      // expires_at fehlt oder ist unlesbar: Auftrag trotzdem verfolgen (NaN = Frist unbekannt)
+      return { ok: false, retry: "auftrag", order, expiresAt: typeof c.expires_at === "string" ? Date.parse(c.expires_at) : Number.NaN,
         message: "Ausgewählt. Prüfung läuft. Noch nicht reserviert." };
     }
     return { ok: false, message: TAKE_CLICK_MESSAGES[String(c.reason)] ?? "Nichts angefordert. Bitte Status prüfen." };
@@ -273,6 +281,12 @@ export async function zoeAdminGlobal(raw: unknown): Promise<DecideOutcome> {
   return mapDecideResult(res as { ok?: unknown; reason?: unknown; version?: unknown } | null, "active");
 }
 
+// Pruefer-P3: bigint kann als Zahl oder als Ziffern-String ankommen
+function asOrderId(v: unknown): number | null {
+  const n = typeof v === "number" ? v : typeof v === "string" && /^[1-9][0-9]{0,15}$/.test(v) ? Number(v) : Number.NaN;
+  return Number.isSafeInteger(n) && n > 0 ? n : null;
+}
+
 // ENTWURF 0088 · Meldungen zu live_take_click (kein Auftrag angelegt)
 const TAKE_CLICK_MESSAGES: Record<string, string> = {
   live_not_fresh: "Letzte LIVE-Sichtung älter als 3 Minuten. Nichts angefordert. Bitte warten, bis das Profil wieder frisch gesehen wurde.",
@@ -298,11 +312,12 @@ const TAKE_END_MESSAGES: Record<string, string> = {
   version_conflict: "Inzwischen anders vergeben oder entschieden. Nicht reserviert.",
   nutzer: "Abgebrochen. Nicht reserviert.",
   neuer_klick: "Durch neue Auswahl ersetzt.",
+  ausgeblendet: "Für dich ausgeblendet. Nicht reserviert.",
 };
 
 export type TakeStatus =
   | { ok: true; done: true; revision: number }
-  | { ok: true; done: false; waiting: true; reason: "wartet" | "live_nicht_frisch" }
+  | { ok: true; done: false; waiting: true; reason: "wartet" | "live_nicht_frisch" | "beleg_alt" | "status_unklar" }
   | { ok: false; message: string };
 
 const OrderInput = z.object({ order: z.number().int().min(1) });
@@ -316,14 +331,21 @@ export async function zoeTakeStatus(raw: unknown): Promise<TakeStatus> {
   const { data, error } = await supabase.rpc("live_take_finish", { p_order_id: parsed.data.order });
   if (error) return { ok: false, message: "Status nicht lesbar. Nicht reserviert." };
   const r = (data ?? {}) as { ok?: unknown; state?: unknown; reason?: unknown; version?: unknown };
-  if (r.ok === true && r.state === "erledigt" && typeof r.version === "number") {
+  const version = typeof r.version === "number" ? r.version : typeof r.version === "string" && /^[0-9]{1,9}$/.test(r.version) ? Number(r.version) : null;
+  if (r.ok === true && r.state === "erledigt" && version !== null) {
     revalidatePath("/portal/admin/scouting/live");
-    return { ok: true, done: true, revision: r.version };
+    return { ok: true, done: true, revision: version };
   }
-  if (r.state === "offen" && (r.reason === "wartet" || r.reason === "live_nicht_frisch")) {
+  // Pruefer-P2: auch beleg_alt (neue Pruefung kommt) und status_unklar laesst der Server offen -> weiter warten
+  if (r.state === "offen" && (r.reason === "wartet" || r.reason === "live_nicht_frisch" || r.reason === "beleg_alt" || r.reason === "status_unklar")) {
     return { ok: true, done: false, waiting: true, reason: r.reason };
   }
   if (r.reason === "not_owner") return { ok: false, message: "Auftrag gehört nicht zu dir. Nichts reserviert." };
+  // Pruefer-P3: zweiter Tab, Auftrag schon erledigt -> ehrlich melden statt "Nicht reserviert"
+  if (r.state === "erledigt") {
+    revalidatePath("/portal/admin/scouting/live");
+    return { ok: false, message: "Bereits zugeordnet (anderer Tab). Ansicht neu laden." };
+  }
   return { ok: false, message: TAKE_END_MESSAGES[String(r.reason)] ?? "Nicht reserviert. Bitte Status prüfen." };
 }
 
