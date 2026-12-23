@@ -141,7 +141,8 @@ test('R2 + 22.12.: Masterliste getrennt, ehrliche Historie, kein Scout-Video meh
   const ui = readFileSync(new URL('../vendor/zoe-ui/src/ui.js', import.meta.url), 'utf8')
   assert.match(ui, /'Aktiver Bestand \(Haupt-PC\): '\+t\+st\+' · Hier nur der 6-h-Ausschnitt: '/)
   assert.match(ui, /Suche, Sortierung und Seiten gelten nur für diesen Ausschnitt/)
-  assert.match(ui, /Nicht belegt: Für fremde Creator liegen im Portal keine früheren LIVE-Termine/)
+  // 7.1.9 (Codex-Patch): statt Pauschaltext echte Raummeldungen der letzten 30 Tage, sofern vorhanden
+  assert.match(readFileSync(new URL('../vendor/zoe-ui/src/creator-detail.js', import.meta.url), 'utf8'), /'<h3>Raummeldungen · '\+\(detail\.days===30\?'letzte 30 Tage':'aktueller Ausschnitt'\)/)
   // Vorgabe Nesip 22.12.: kein Videospieler und kein Platzhalter fuer fremde LIVEs
   assert.doesNotMatch(ui, /openScoutStream|scoutPlayer\(|noVideo\(/)
   assert.match(ui, /if\(p\.live&&p\.own\)cleanVideo=api\.attachPreview/)

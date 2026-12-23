@@ -6,7 +6,7 @@ function creatorDetailPanel(detail) {
   const flag = v => v == null ? '–' : v ? 'Ja' : 'Nein';
   const fact = (name, value) => '<div><dt>'+name+'</dt><dd>'+esc(value)+'</dd></div>';
   const o = detail.official;
-  const official = o ? '<h3>Entwicklung · '+esc(o.month)+'</h3><small>Backstage · '+instant(o.at)+' Uhr</small>'+
+  const official = detail.own===false ? '' : o ? '<h3>Entwicklung · '+esc(o.month)+'</h3><small>Backstage · '+instant(o.at)+' Uhr</small>'+
     '<dl>'+fact('LIVE-Zeit',time(o.liveMinutes))+fact('Diamanten (Monat)',fmt(o.diamonds))+fact('Agenturanteil USD',o.revenueUsd==null?'–':Number(o.revenueUsd).toLocaleString('de-DE',{minimumFractionDigits:2,maximumFractionDigits:2}))+fact('Gültige Tage',fmt(o.validDays))+
     fact('Liga',o.league || '–')+fact('Star Creator',flag(o.starCreator))+
     fact('LIVE Pro',flag(o.livePro))+fact('Graduierungen',fmt(o.graduations))+'</dl>'+(o.league==null&&o.starCreator==null&&o.livePro==null&&o.graduations==null?'<small>Liga, Star Creator, LIVE Pro und Graduierung fehlen noch (Teamliste mit stabiler ID offen).</small>':'') :
@@ -20,7 +20,8 @@ function creatorDetailPanel(detail) {
   });
   const tips = (!detail.connected?'Raumdaten nicht verbunden.':detail.ambiguous?'Widersprüchliche Einträge ausgeblendet.':rows.length?'':'Kein bestätigter Raum im geladenen Zeitraum.');
   return '<section class="creator-detail" aria-label="Creator-Entwicklung">'+official+
-    '<h3>Raummeldungen · letzte 6 Stunden</h3><small>Berliner Zeit · Ausschnitt aus dem Feed</small>'+
+    (detail.support?'<details><summary>Supporter-Historie · 30 Tage · '+fmt(detail.support.giftTotal)+' Geschenkereignisse</summary>'+supportBlock({supporter:detail.support},'ok')+'</details>':'')+
+    '<h3>Raummeldungen · '+(detail.days===30?'letzte 30 Tage':'aktueller Ausschnitt')+'</h3><small>Berliner Zeit · Ausschnitt aus dem Feed</small>'+
     (tips?'<p>'+tips+'</p>':'')+(rows.length?'<ul>'+rows.slice(0,3).join('')+'</ul>':'')+
     (rows.length>3?'<details><summary>Weitere Meldungen ('+(rows.length-3)+')</summary><ul>'+rows.slice(3).join('')+'</ul></details>':'')+'</section>';
 }

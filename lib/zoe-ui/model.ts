@@ -78,15 +78,16 @@ export interface ZoeProfile {
   eligible: ZoeEligible;
   diamonds: number | null;
   eyes: number | null;
-  /** Hotfix 7.1.9: Backstage ACU (Ø gleichzeitige Zuschauer), nur eigene Creator, nie als aktuelle Zuschauer */
-  avgEyes?: number | null;
-  /** Hotfix 7.1.9: Startzeit aus Backstage-Dauer (auf die Minute gerundet) -> Anzeige "seit ca." */
-  startApprox?: boolean;
   minutes: number | null;
   days: number | null;
   sessions: number | null;
   likes: number | null;
-  views: number | null;
+  views: number | null; // viewers_total, Gesamtzuschauer
+  plays?: number | null; // views_total, tatsächliche Aufrufe
+  average?: number | null;
+  measuredDuration?: boolean;
+  /** Hotfix 7.1.9: ungefaehrer Start = Messzeit des Teamstands minus gemessene Dauer (Anzeige "seit ca.") */
+  seitCa?: number;
   league?: string;
   watch?: string | null; // Kachel-Hinweis, nur bei zugeordnetem Geschenk an diesen Creator
   // neuestes zugeordnetes Geschenk (Kurzform fuer die bestehende Profilzeile)
@@ -167,6 +168,7 @@ export interface ZoeResponse {
   // P0 RK-0535 (20.12.): Grund, wenn counts.live null ist (Pause ausserhalb Fenster,
   // Ausfall/nicht erreichbar, nicht verbunden). Bei aktueller Quelle nicht gesetzt.
   liveReason?: string;
+  supportDays?: number | null;
   markings?: ZoeMarking[]; // Supporter 1.4: markierte Supporter im Markt (ohne Klarnamen)
   // Glocke (CODE_04, lib/zoe-ui/supporter.ts): null = aus/keine Verbindung, [] = keine
   alerts?: { creatorId: string; handle: string; supporter: string; giftName: string | null; count: number; at: number }[] | null;
@@ -283,7 +285,9 @@ function indexCheck(map: Map<string, CandCheck>, c: CandCheck) {
   const prior = map.get(c.id);
   if (!prior || c.at > prior.at) map.set(c.id, c);
   else if (c.at === prior.at && (prior.room !== c.room || prior.eligible !== c.eligible))
-    map.set(c.id, { ...c, eligible: null });
+    map.set(c.id, { id: c.id, market: prior.market, room: c.room, at: c.at, eligible: null });
+  else if (c.at === prior.at && prior.invitation !== c.invitation)
+    map.set(c.id, { ...prior, invitation: undefined });
 }
 
 export function coverageFor(
@@ -644,6 +648,7 @@ export interface CandRoom {
 }
 
 export interface CandCheck {
+  invitation?: "regular" | "premium";
   id: string;
   market: ZoeMarket;
   room: string | null;
@@ -668,7 +673,8 @@ export interface CandOwn {
   listed: boolean;
   diamonds: number | null;
   teamMeasuredAt?: number;
-  teamMetrics?: { start: number | null; eyes: number | null; views: number | null; avg?: number | null };
+  teamMetrics?: { start: number | null; eyes: number | null; views: number | null;
+    average?: number | null; plays?: number | null; likes?: number | null; duration?: number | null };
   roomId?: string | null; // aus der vollstaendigen Backstage-Liste, falls geliefert (Text)
 }
 
@@ -685,7 +691,7 @@ export function ownMetrics(
   live: boolean | null,
   room: CandRoom | undefined,
   now: number,
-): Pick<ZoeProfile, "diamonds" | "eyes" | "minutes" | "views" | "likes" | "notes" | "backstageRoomId" | "avgEyes" | "startApprox"> {
+): Pick<ZoeProfile, "diamonds" | "eyes" | "minutes" | "views" | "likes" | "notes" | "backstageRoomId" | "plays" | "average" | "measuredDuration" | "seitCa"> {
   const notes: ZoeNotes = {};
   // Codex P2: liefert Backstage eine Raum-ID, gilt nur ein Feed-Raum mit GENAU dieser ID.
   // Sonst keine Kennzahlen aus einem anderen LIVE mischen.
@@ -715,7 +721,8 @@ export function ownMetrics(
   // Neue Felder ergaenzen fehlende Raumwerte. Eine echte 0 ist ein Messwert.
   const team = bsRoom ? o.teamMetrics : undefined;
   const start = room?.startKnown ? room.start : team?.start;
-  const minutes = start != null && start > 0 && start <= now ? Math.floor((now - start) / 60_000) : null;
+  const minutes = team?.duration != null ? Math.floor(team.duration / 60)
+    : start != null && start > 0 && start <= now ? Math.floor((now - start) / 60_000) : null;
   if (minutes === null) notes.minutes = room ? "Startzeit unbekannt" : noRoom;
   // Vergleiche nur dieselbe Sitzung und zwei bekannte Messzeiten.
   // Aktuellere Werte einzeln bevorzugen. 0 ist ein echter Messwert.
@@ -724,17 +731,18 @@ export function ownMetrics(
   const eyes = newerTeam ? team.eyes ?? room?.viewersNow ?? null : room?.viewersNow ?? team?.eyes ?? null;
   if (eyes === null) notes.eyes = room ? "Raum ohne Zuschauerzahl" : noRoom;
   const views = newerTeam ? team.views ?? room?.viewersTotal ?? null : room?.viewersTotal ?? team?.views ?? null;
-  if (views === null) notes.views = room ? "Aufrufe nicht gemeldet" : noRoom;
+  if (views === null) notes.views = room ? "Gesamtzuschauer nicht gemeldet" : noRoom;
   return {
     diamonds,
     eyes,
     minutes,
     views,
-    likes: room ? room.likes : null,
+    plays: team?.plays ?? null,
+    average: team?.average ?? null,
+    measuredDuration: team?.duration != null,
+    ...(team?.duration != null && o.teamMeasuredAt != null && o.teamMeasuredAt <= now ? { seitCa: o.teamMeasuredAt - team.duration * 1000 } : {}),
+    likes: room?.likes ?? team?.likes ?? null,
     notes,
-    // Hotfix 7.1.9: Ø Zuschauer nur aus Backstage (ACU), Start aus Backstage-Dauer ist gerundet
-    ...(team && typeof team.avg === "number" ? { avgEyes: team.avg } : {}),
-    ...(minutes !== null && !room?.startKnown && team?.start != null ? { startApprox: true } : {}),
     // ZOE 1.7: Feldname backstageRoomId (Text), nur eigene laufende Lives
     backstageRoomId: bsRoom ?? (room ? roomIdText(room.room) : null) ?? undefined,
   };
@@ -860,8 +868,7 @@ export function buildCandidates(input: CandInput): ZoeProfile[] {
     const checkById = new Map<string, CandCheck>();
     for (const check of input.checks) {
       if (check.market !== market) continue;
-      const prev = checkById.get(check.id);
-      if (!prev || check.at > prev.at) checkById.set(check.id, check);
+      indexCheck(checkById, { id: check.id, room: check.room, market, at: check.at, eligible: check.eligible, invitation: check.invitation });
     }
     // Match an explicit Backstage room first. Without one, consider the latest
     // status per handle, including ended and unknown. Never revive older data.
@@ -918,6 +925,7 @@ export function buildCandidates(input: CandInput): ZoeProfile[] {
       out.push({
         id,
         ...media,
+        ...(media.videoKey && proof?.invitation ? { invitation: proof.invitation } : {}),
         version: decision?.version ?? 0,
         handle: r.handle,
         session: r.start,

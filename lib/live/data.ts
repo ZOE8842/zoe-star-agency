@@ -55,11 +55,21 @@ export interface RoomRow {
   check_requested_at: string | null;
 }
 
-const ROOM_COLUMNS =
+export const ROOM_COLUMNS =
   "market,room_id,handle,creator_id,started_at,first_seen_at,status,status_at," +
   "in_master,is_team,viewers_now,viewers_total,likes_total,diamonds_session,gifters_count," +
   "followers_new,comments_count,follower_count,guest_count,observed_since,measured_at,source," +
   "labels,check_requested_at";
+
+export async function readMarkedEvents(sb: SupabaseClient, since: string, until: string, market?: Market) {
+  return readPages((lo, hi) => {
+    const query = sb.from("live_room_events")
+      .select("market,room_id,event_id,kind,occurred_at,recipient_role,gift_name,gift_count,diamonds,final,realtime,supporter_ref", {count:"exact"})
+      .eq("supporter_marked", true).gte("occurred_at", since).lte("occurred_at", until);
+    if (market) query.eq("market", market);
+    return query.order("occurred_at", { ascending: false }).order("market").order("event_id").range(lo,hi);
+  }, ["market", "event_id"]);
+}
 
 export interface EventRow {
   market: Market;
@@ -117,7 +127,8 @@ export interface TeamSnapshot {
   liveTotal: number | null;
   // roomId: aktuelle Raum-ID als Text, nur wenn die Backstage-Liste sie liefert (Meine Creator 1.4)
   liveNow: { handle: string; diamonds: number | null; roomId: string | null;
-    teamMetrics?: { start: number | null; eyes: number | null; views: number | null; avg?: number | null };
+    teamMetrics?: { start: number | null; eyes: number | null; views: number | null;
+    average?: number | null; plays?: number | null; likes?: number | null; duration?: number | null };
   }[];
 }
 
@@ -145,7 +156,7 @@ export async function hasLiveAccess(sb: SupabaseClient): Promise<boolean> {
   return !error && data === true;
 }
 
-function toRoom(row: RoomRow): LiveRoom | null {
+export function toRoom(row: RoomRow): LiveRoom | null {
   const at = ms(row.status_at);
   const start = ms(row.started_at) ?? ms(row.first_seen_at);
   if (at === null || start === null) return null;
@@ -204,7 +215,7 @@ export async function loadLiveData(sb: SupabaseClient, now: number, zoe?: { team
       .in("source", ["scout_feed","room_ws"]).gte("status_at", since)
       .order("status_at", {ascending:false}).order("market").order("room_id").range(lo,hi), ["market","room_id"]),
     readPages((lo, hi) => sb.from("live_eligibility_checks")
-      .select("market,creator_id,room_id,result,checked_at,source", {count:"exact"})
+      .select("market,creator_id,room_id,result,checked_at,source,reason", {count:"exact"})
       .gte("checked_at", iso(now - 2 * 3600_000))
       .order("checked_at", {ascending:false}).order("market").order("creator_id").order("source")
       .range(lo,hi), ["market","creator_id","source","checked_at"]),
@@ -218,13 +229,7 @@ export async function loadLiveData(sb: SupabaseClient, now: number, zoe?: { team
       .select("id", { count: "exact", head: true })
       .is("seen_at", null)
       .gte("created_at", iso(now - 24 * 3600_000))),
-    optionalRead(sb
-      .from("live_room_events")
-      .select("market,room_id,event_id,kind,occurred_at,recipient_role,gift_name,gift_count,diamonds,final,realtime,supporter_ref")
-      .eq("supporter_marked", true)
-      .gte("occurred_at", since)
-      .order("occurred_at", { ascending: false })
-      .limit(2000)),
+    optionalRead(readMarkedEvents(sb, since, iso(now))),
     !zoe ? teamQuery : zoe.teamMarket ? teamQuery.eq("market", zoe.teamMarket) : teamQuery.limit(0),
     // GELB 1 (Codex P2): Team-Identitaeten getrennt und ohne Quellenfilter laden, damit
     // eigene Creator (z. B. Backstage-Zeile im anderen Markt) nie als Scout-Treffer erscheinen.
@@ -256,6 +261,7 @@ export async function loadLiveData(sb: SupabaseClient, now: number, zoe?: { team
     creator_id: string;
     room_id: string | null;
     result: string;
+    reason?: string;
     checked_at: string;
   }[]) {
     const at = ms(c.checked_at);
@@ -264,6 +270,8 @@ export async function loadLiveData(sb: SupabaseClient, now: number, zoe?: { team
       id: c.creator_id,
       market: c.market,
       room: c.room_id,
+      ...(c.reason === "zoe:invite:regular" ? { invitation: "regular" as const }
+        : c.reason === "zoe:invite:premium" ? { invitation: "premium" as const } : {}),
       eligible: c.result === "eligible" ? true : c.result === "not_eligible" ? false : null,
       at,
     });
@@ -308,7 +316,7 @@ export async function loadLiveData(sb: SupabaseClient, now: number, zoe?: { team
   data.events = data.readGaps?.events ? [] : (events.data ?? []) as EventRow[];
   const teamCount = (n: unknown) => typeof n === "number" && Number.isSafeInteger(n) && n >= 0 ? n : null;
   for (const t of (teamBs.data ?? []) as { market: Market; scraped_at: string; live_count: number | null; live_total: number | null; live_now: unknown }[]) {
-    const list = Array.isArray(t.live_now) ? (t.live_now as { handle?: unknown; diamonds?: unknown; room_id?: unknown; started_at?: unknown; viewers_now?: unknown; viewers_total?: unknown }[]) : [];
+    const list = Array.isArray(t.live_now) ? (t.live_now as { handle?: unknown; diamonds?: unknown; room_id?: unknown; started_at?: unknown; viewers_now?: unknown; viewers_total?: unknown; viewers_avg?: unknown; views_total?: unknown; likes_total?: unknown; duration_seconds?: unknown }[]) : [];
     const byRoom = new Map<string, number>();
     for (const e of list) if (typeof e?.room_id === "string") byRoom.set(e.room_id, (byRoom.get(e.room_id) ?? 0) + 1);
     const sampled = ms(t.scraped_at);
@@ -325,13 +333,17 @@ export async function loadLiveData(sb: SupabaseClient, now: number, zoe?: { team
           const start = rawStart !== null && rawStart > 0 && sampled !== null && rawStart <= sampled ? rawStart : null;
           const eyes = teamCount(e.viewers_now);
           const views = teamCount(e.viewers_total);
-          const avg = teamCount((e as { viewers_avg?: unknown }).viewers_avg); // Hotfix 7.1.9: ACU, Ø Zuschauer
-          const hasMetrics = roomId && byRoom.get(roomId) === 1 && (start !== null || eyes !== null || views !== null || avg !== null);
+          const average = typeof e.viewers_avg === "number" && Number.isFinite(e.viewers_avg) && e.viewers_avg >= 0 ? e.viewers_avg : null;
+          const plays = teamCount(e.views_total);
+          const likes = teamCount(e.likes_total);
+          const duration = teamCount(e.duration_seconds);
+          const hasMetrics = roomId && byRoom.get(roomId) === 1 &&
+            [start, eyes, views, average, plays, likes, duration].some(v => v !== null);
           return {
             handle: e.handle as string,
             diamonds: typeof e.diamonds === "number" ? e.diamonds : null,
             roomId,
-            ...(hasMetrics ? { teamMetrics: { start, eyes, views, ...(avg !== null ? { avg } : {}) } } : {}),
+            ...(hasMetrics ? { teamMetrics: { start, eyes, views, average, plays, likes, duration } } : {}),
           };
         }),
     });

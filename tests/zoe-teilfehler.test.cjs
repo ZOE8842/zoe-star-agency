@@ -26,9 +26,9 @@ function fake(market,fail,mode='error',snapshot,atTime=at,seen=atTime,extra={}){
  const event={market,room_id:room.room_id,event_id:'test-a',kind:'gift',occurred_at:atTime,recipient_role:'host',gift_name:'fixture',gift_count:1,diamonds:1,final:true,realtime:true,supporter_ref:'wl:999'}
  const data={
   live_personal_hides:mode==='hidden'?[{creator_id:mark,market,handle:room.handle}]:[],
-  live_room_events:[event,{...event},{...event,kind:'visit',event_id:'test-b'}],
+  live_room_events:[event,{...event,kind:'visit',event_id:'test-b'}],
   live_rooms:[room],
-  live_eligibility_checks:[{market,creator_id:mark,room_id:'100100',result:mode==='bound'?'not_eligible':'eligible',checked_at:atTime,source:'test_fixture'}],
+  live_eligibility_checks:[{market,creator_id:mark,room_id:'100100',result:mode==='bound'?'not_eligible':'eligible',checked_at:atTime,source:'test_fixture',reason:market==='DE'?'zoe:invite:premium':'zoe:invite:regular'}],
   live_source_health:['scout_feed','room_ws','backstage_team_live'].map(service=>({market,service,state:service==='room_ws'&&mode==='blocked'?'blocked':'ok',last_success_at:atTime,reported_at:atTime})),
   live_team_backstage:[{market,scraped_at:atTime,live_count:1,live_total:2,live_now:[{handle:'own_fixture',diamonds:123,room_id:'200200'}]}],
   live_alert_settings:{armed_at:atTime},
@@ -65,6 +65,7 @@ for(const market of ['DE','FR']){
      assert.equal(d.counts.live,1)
      assert.equal(d.items[0]?.id,mark)
      assert.equal(d.items[0]?.eligible,'free')
+     assert.equal(d.items[0]?.invitation,market==='DE'?'premium':'regular')
     } else {
      assert.equal(d.counts.own,1)
      assert.equal(d.items.find(x=>x.own)?.diamonds,123)
@@ -130,7 +131,8 @@ for (const market of ['DE','FR']) {
    assert.equal(r.ok,true)
    assert.equal(r.data.supportState,'missing')
    assert.equal(r.data.alerts,null)
-   assert.match(r.data.notice,/Profildaten/)
+   // Ohne sichtbare Profile wird keine Profilabfrage mehr ausgeführt.
+   assert.equal(/Profildaten/.test(r.data.notice),mode==='reject')
    assert.deepEqual(r.data.items.map(x=>x.id),mode==='reject'?[mark]:[])
   })
  }
@@ -162,6 +164,8 @@ for(const market of ['DE','FR'])for(const view of ['own','today']){
   return r.data.items.find(x=>x.own && x.live)
  }
  test(market+' '+view+' Import bis Anzeige bei getrennter Raumverbindung',async()=>{
+   const sampled=await read({viewers_total:540,viewers_avg:12.5,duration_seconds:1860,views_total:701,likes_total:0})
+   assert.deepEqual([sampled.minutes,sampled.eyes,sampled.average,sampled.views,sampled.plays,sampled.likes],[31,null,12.5,540,701,0])
    const p=await read(metrics)
    assert.deepEqual([p.diamonds,p.minutes,p.eyes,p.views],[123,31,0,540])
    const q=await read({room_id:'222222'})
@@ -400,3 +404,32 @@ if(process.env.ZOE_TEST_CAPTURE==='1'){
    })
  }
 }
+
+test('Markierte Ereignisse auch bei kleinem Seitenlimit vollständig lesen',async()=>{
+ const {readMarkedEvents}=readModule('./lib/live/data')
+ const rows=Array.from({length:2351},(_,i)=>({market:'FR',event_id:String(i)}))
+ const sb={from(name){
+   assert.equal(name,'live_room_events')
+   const q=new Proxy({},{get(_,key){
+     if(key==='range')return lo=>({data:rows.slice(lo,lo+399),count:rows.length,error:null})
+     return ()=>q
+   }})
+   return q
+ }}
+ const result=await readMarkedEvents(sb,at,at,'FR')
+ assert.deepEqual(result.data,rows)
+})
+test('Historie ohne Scouting-Freigabe, Agentur nur mit stabiler Watchlist-Zuordnung',async()=>{
+ const {supporterHistory}=readModule('./lib/zoe-ui/history')
+ const sb=fake('DE',null,'bound',undefined,at,at,{recruit_watchlist:[{id:999,supporter_id:'stableTeam'}]})
+ const data=await loadLiveData(sb,now)
+ data.roster.set('stableTeam','DE')
+ const {marks}=await supporterHistory(sb,'DE',data,now)
+ assert.equal(marks[0].agency,'ZOE Star Agency')
+ assert.equal(marks[0].recipients[0].diamonds,1)
+ assert.equal(marks[0].recipients[0].units,1)
+ assert.equal(marks[0].gifts,1)
+ assert.equal(JSON.stringify(marks).includes('stableTeam'),false)
+ data.roster.clear()
+ assert.equal((await supporterHistory(sb,'DE',data,now)).marks[0].agency,undefined)
+})

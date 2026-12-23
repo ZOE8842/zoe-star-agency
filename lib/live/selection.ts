@@ -52,6 +52,7 @@ export interface RoomRecord {
 }
 
 export interface CheckRecord {
+  invitation?: "regular" | "premium";
   id: string;
   market: Market;
   room: string | null;

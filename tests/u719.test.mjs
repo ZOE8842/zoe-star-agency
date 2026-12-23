@@ -1,4 +1,4 @@
-// Hotfix 7.1.9 (Integration 00): viewers_avg (ACU, "Ø Zuschauer"), "seit ca." bei Start aus Backstage-Dauer,
+// Hotfix 7.1.9 (Integration 00): Team-Messwerte aus dem Codex-Patch, "seit ca." aus Messzeit minus Dauer,
 // Tageswechsel = Backstage-Tag (00:00 UTC = 01:00 Berlin). Aufruf: node --test tests/u719.test.mjs
 import test from 'node:test'
 import assert from 'node:assert/strict'
@@ -9,30 +9,32 @@ const read = (p) => readFileSync(new URL('../' + p, import.meta.url), 'utf8').re
 const load = async (p) => import('data:text/javascript;base64,' +
   Buffer.from(stripTypeScriptTypes(read(p)).replace(/^import .*$/gm, '')).toString('base64'))
 
-test('viewers_avg: Route nimmt es optional an, Sync uebernimmt nur ganze Zahlen, Laden traegt es als avg', () => {
-  assert.match(read('app/api/sync/live-rooms/route.ts'), /viewers_avg: count\.optional\(\)\.catch\(undefined\),/)
-  assert.match(read('lib/sync/live-rooms.ts'), /for \(const key of \["viewers_now", "viewers_total", "viewers_avg"\] as const\)/)
-  const data = read('lib/live/data.ts')
-  assert.match(data, /const avg = teamCount\(\(e as \{ viewers_avg\?: unknown \}\)\.viewers_avg\);/)
-  assert.match(data, /teamMetrics: \{ start, eyes, views, \.\.\.\(avg !== null \? \{ avg \} : \{\}\) \}/)
+test('Team-Messwerte (Codex-Patch): viewers_avg, views_total, likes_total, duration_seconds optional bis zur Anzeige', () => {
+  const route = read('app/api/sync/live-rooms/route.ts')
+  for (const f of ['viewers_avg', 'views_total', 'likes_total', 'duration_seconds']) assert.match(route, new RegExp(f + ': '))
+  assert.match(read('lib/sync/live-rooms.ts'), /"viewers_now", "viewers_total", "views_total", "likes_total", "duration_seconds"/)
+  assert.match(read('lib/live/data.ts'), /teamMetrics: \{ start, eyes, views, average, plays, likes, duration \}/)
+  // Integration 00: Zusammenfuehrung mit dem Uebersichts-Weg behaelt alle Felder je Feld
+  assert.match(read('lib/zoe-ui/server.ts'), /average: a\.average \?\? b\.average \?\? null, plays: a\.plays \?\? b\.plays \?\? null,/)
 })
 
-test('Anzeige: "Ø Zuschauer" nur bei eigenen LIVEs mit Wert, nie als aktuelle Zuschauer; "seit ca." bei gerundetem Start', async () => {
+test('Anzeige: Ø Zuschauer getrennt, "aktuell nicht gemessen" ohne viewers_now, "seit ca." aus Messzeit minus Dauer', async () => {
   const M = await load('lib/zoe-ui/model.ts')
-  const now = Date.parse('2026-12-23T01:30:00Z')
-  const own = (teamMetrics) => ({market: 'DE', handle: 'a', listed: true, diamonds: 5, roomId: '7700000000000000001', teamMetrics})
-  const a = M.ownMetrics(own({start: now - 31 * 60_000, eyes: null, views: null, avg: 17}), true, undefined, now)
-  assert.equal(a.avgEyes, 17)
-  assert.equal(a.eyes, null)              // ACU ersetzt NICHT die aktuellen Zuschauer
-  assert.equal(a.minutes, 31)
-  assert.equal(a.startApprox, true)
+  const now = Date.parse('2026-12-23T01:30:00Z'), at = now - 4 * 60_000
+  const own = (teamMetrics) => ({market: 'DE', handle: 'a', listed: true, diamonds: 5, roomId: '7700000000000000001', teamMeasuredAt: at, teamMetrics})
+  const a = M.ownMetrics(own({start: null, eyes: null, views: 120, average: 17, plays: 400, likes: 9, duration: 31 * 60}), true, undefined, now)
+  assert.equal(a.average, 17)
+  assert.equal(a.eyes, null)                 // Ø ersetzt NICHT die aktuellen Zuschauer
+  assert.equal(a.measuredDuration, true)
+  assert.equal(a.seitCa, at - 31 * 60_000)   // Start = Messzeit minus gemessene Dauer
   const b = M.ownMetrics(own({start: null, eyes: 4, views: 9}), true, undefined, now)
-  assert.equal(b.avgEyes, undefined)
-  assert.equal(b.startApprox, undefined)
+  assert.equal(b.seitCa, undefined)
   const ui = read('vendor/zoe-ui/src/ui.js')
-  assert.match(ui, /p\.own&&p\.live&&Number\.isFinite\(p\.avgEyes\)\?\[\['Ø Zuschauer',fmt\(p\.avgEyes\)\]\]/)
-  assert.match(ui, /p\.startApprox\?' · seit ca\. '/)
-  assert.ok(read('public/zoe-ui/zoe.js').includes('Ø Zuschauer'))
+  assert.match(ui, /\['Zuschauer',p\.live&&p\.eyes!=null\?fmt\(p\.eyes\):p\.own&&p\.live\?'aktuell nicht gemessen'/)
+  assert.match(ui, /\['Ø Zuschauer',fmt\(p\.live\?p\.average:null\)\]/)
+  assert.match(ui, /Number\.isFinite\(p\.seitCa\)\?' · seit ca\. '/)
+  const bundle = read('public/zoe-ui/zoe.js')
+  assert.ok(bundle.includes('aktuell nicht gemessen') && bundle.includes('seit ca.'))
 })
 
 test('Tageswechsel: Tageswert folgt dem Backstage-Tag (00:00 UTC), nicht dem Berliner Kalendertag', async () => {

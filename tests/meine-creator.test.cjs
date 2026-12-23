@@ -77,7 +77,7 @@ test("Backstage ohne Diamanten: Raumwert nur mit Kennzeichnung, sonst Grund", ()
   const c = M.ownMetrics({ handle: "c", market: "DE", listed: true, diamonds: 5 }, true, room("c", { startKnown: false, viewersTotal: null }), now);
   assert.match(c.notes.minutes, /Startzeit unbekannt/);
   // Hotfix 7.1.7 (Team-Messwerte aus Backstage): echter Grund statt Verweis auf die Raumverbindung
-  assert.match(c.notes.views, /Aufrufe nicht gemeldet/);
+  assert.match(c.notes.views, /Gesamtzuschauer nicht gemeldet/);
 });
 
 test("Raum-ID aus der Backstage-Liste hat Vorrang vor dem Feed-Raum", () => {
