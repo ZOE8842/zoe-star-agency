@@ -33,7 +33,8 @@
 --   Negativbefunde zählen je Markt (Backstage DE/FR prüft getrennt); eine Reservierung gilt marktübergreifend.
 --   OFFENE LÜCKE (Prüfer-P2): live_decide('green') und live_request_check bleiben für authenticated aufrufbar.
 --   Eine Reservierung ohne Auftrag ist per direktem RPC weiter möglich, bis eine Folgemigration den Grün-Pfad in
---   live_decide sperrt (erst NACH Umstellung der App, eigene Entscheidung).
+--   live_decide sperrt (erst NACH Umstellung der App, eigene Entscheidung). Der klassische Admin (decideLive,
+--   altes LIVE-Raster) nutzt diesen Weg heute; der App-Entwurf prep/b1-klick-app sperrt dort „Übernehmen“.
 --   Rückweg: zuerst die App zurückrollen (sie ruft live_take_* auf), dann 0088_rueckweg.
 --   Budget: manuelle Prüfungen laufen nicht über live_check_attempt (Stundenbudget); Zählung mit 02 klären.
 --
@@ -255,6 +256,13 @@ begin
                          or (x.status_at = o.click_live_at and x.room_id > o.room_id))))) then
     perform public.live_take_close(o.id, 'abgelehnt', 'anderer_raum');
     return jsonb_build_object('ok', false, 'state', 'abgelehnt', 'reason', 'anderer_raum'); end if;
+
+  -- Pruefer-P3 (7054c37): im zweiten Tab fuer mich ausgeblendet -> nicht reservieren
+  -- live_personal_hides besteht in Produktion (persoenliches Ausblenden, Paket ZOE 1.4)
+  if exists (
+       select 1 from public.live_personal_hides h where h.user_id = v_uid and h.creator_id = o.creator_id) then
+    perform public.live_take_close(o.id, 'abgelehnt', 'ausgeblendet');
+    return jsonb_build_object('ok', false, 'state', 'abgelehnt', 'reason', 'ausgeblendet'); end if;
 
   -- Fremdreservierung / Versionswechsel
   select * into d from public.live_decisions where creator_id = o.creator_id for update;
