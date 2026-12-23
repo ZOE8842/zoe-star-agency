@@ -46,6 +46,7 @@ Entscheidung Oberchat: **einheitlicher Weg**.
    - „Fremde“ Anforderungen der letzten Stunde, die nicht im Protokoll stehen (zum Beispiel klassisches Bestätigen), werden abgezogen, wie im Raster.
    - Ist das Protokoll jünger als eine Stunde (Raster: vollStunde), gilt das fail-closed als Budget ausgeschöpft.
    - Bei `budget`, `block` oder Übergang wartet der Auftrag. finish versucht es höchstens alle 30 Sekunden je Auftrag erneut. Nach 15 Minuten endet der Auftrag mit `kein_pruefbudget`.
+   - **B1-RASTER-1301 (Codex):** Fordert inzwischen jemand anderes denselben Raum an (Raster über `live_check_attempt` oder klassisch über `live_request_check`), hängt sich der wartende Auftrag vor jedem eigenen Versuch an diese Anforderung, wie in Fall b. finish fordert dann nicht selbst an und überschreibt `check_requested_at` nie. Geprüft wird unter Marktsperre (der Raster wartet) und Zeilensperre (`live_request_check` wartet). Liegt die Anforderung in der Zukunft, wird abgelehnt (`anforderung_zukunft`), ohne zu überschreiben. Frist und Belegregeln bleiben unverändert.
    - Abgelehnte Versuche schreiben kein Protokoll und verbrauchen kein Budget, weil `live_check_attempt` vor dem INSERT zurückkehrt. Pro Aufruf bleiben das Aufräumen alter Zeilen und eine kurze Marktsperre.
    - **Lücke (nicht exakt):** Gezählt wird unter der Marktsperre von `live_check_attempt`. `live_request_check` nimmt diese Sperre aber nicht. Setzt es genau dazwischen eine Anforderung, wird sie erst beim nächsten Aufruf abgezogen. Das Budget kann deshalb höchstens um die Zahl der in diesem Moment gleichzeitig laufenden `live_request_check`-Aufrufe überschritten werden. Der Raster hat dieselbe Lücke schon heute. Der Paralleltest 7b zeigt, dass `live_request_check` die Marktsperre nicht abwartet.
 3. **Abschluss** `live_take_finish(order_id)`, nur durch Browser-Polling:
@@ -98,7 +99,7 @@ Eine Gegenreihenfolge kommt nicht vor. Jeder RPC-Aufruf ist eine eigene Transakt
 
 ## Tests
 
-**DB-Test** `tests/b1-klick-0088-db.test.mjs` (PGlite): 17 von 17 bestanden.
+**DB-Test** `tests/b1-klick-0088-db.test.mjs` (PGlite): 22 von 22 bestanden. Dazu gehören fünf Fälle zu B1-RASTER-1301: Raster beantwortet positiv (Codex-Test), Raster unbeantwortet, Raster negativ/unknown/error, Anforderung über `live_request_check`, Zukunftszeit. Vier davon liefen vor dem Fix rot.
 - Grundlage sind die Originalfunktionen aus Produktion, die Tabellen mit den Constraints aus Produktion und die Rechte wie in Produktion.
 - Gegen v5 (cd94d66) laufen 15 von 17 rot.
 - Abgedeckt sind:
@@ -116,7 +117,7 @@ Eine Gegenreihenfolge kommt nicht vor. Jeder RPC-Aufruf ist eine eigene Transakt
   - Rückweg: Originalfunktionen bytegleich, idempotent
 - Mutationsproben, nur lokal: Werden die Sitzungsprüfung, die Sichtung nach der Anforderung oder die Budgetsperre im Klick entfernt, schlagen Tests fehl.
 
-**Paralleltest** `0088_paralleltest.mjs`: 13 von 13 bestanden.
+**Paralleltest** `0088_paralleltest.mjs`: 14 von 14 bestanden.
 - Echte Sitzungen gegen eine lokale Wegwerf-Postgres (embedded-postgres 17.12.0-beta.19, nur 127.0.0.1:55432, Ordner `C:\Projects\_pgtest`).
 - Codex hat das Skript vor dem Einsatz freigegeben. Es löscht nichts. Der Datenordner wurde nach dem Lauf von Hand gelöscht, nachdem `tasklist` keinen Postgres-Prozess mehr zeigte.
 - Geprüft sind:
@@ -130,6 +131,7 @@ Eine Gegenreihenfolge kommt nicht vor. Jeder RPC-Aufruf ist eine eigene Transakt
   - Klick gegen `live_request_check` auf denselben Raum: anhängen, keine zweite Anforderung
   - Lücke 7b: `live_request_check` wartet nicht auf die Marktsperre
   - `live_decide` gegen finish: genau eine Reservierung
-  - 20 wartende Aufträge mal 3 Abrufe: Raster p95 62 ms, je Auftrag ein Versuch in 30 Sekunden, Protokoll unverändert
+  - 20 wartende Aufträge mal 3 Abrufe: Raster p95 55 ms, je Auftrag ein Versuch in 30 Sekunden, Protokoll unverändert
+  - Fall 10: Ein wartender Auftrag trifft auf eine Raster-Anforderung, die in offener Transaktion unter Marktsperre gesetzt wird. finish wartet, hängt sich an und überschreibt nicht. Es bleibt bei einem Versuch.
 
 Offen ist der Test auf der echten Supabase-Datenbank. Er ist erst nach Freigabe in einem Branch-Projekt erlaubt.
