@@ -16,6 +16,8 @@ test('Euler v3 → echte ZOE-Importschemata → Supporter-Zuordnung DE und FR, o
     ['-B','-c',script],{cwd:'tools',encoding:'utf8'}))
   for(const [index,market] of ['DE','FR'].entries()){
     const events=pairs[index].events.map(x=>EventSchema.parse(x))
+    // aus R5 uebernommen, an Nachtrag04/supporter_gifts angepasst: Serie ohne groupId = msgId
+    assert.deepEqual(events.map(x=>x.event_id),['g:'+room+':1:wl_19','v:'+room+':wl_19'])
     const metric=MetricSchema.parse(pairs[index].metrics[0])
     assert.equal(metric.market,market)
     assert.equal(metric.viewers_now,0)
