@@ -1,12 +1,12 @@
 const test=require("node:test"),assert=require("node:assert/strict"),fs=require("node:fs"),vm=require("node:vm")
 const tick=()=>new Promise(r=>setImmediate(r))
-function mount(file,roomTest=false){
+function mount(file,roomTest=false,timers={}){
  const nodes={}, loads=[], path=[], edits=[], store=new Map()
  const localStorage={getItem:k=>store.get(k),setItem:(k,v)=>store.set(k,v)}
  const win={addEventListener(){},removeEventListener(){},dispatchEvent(){},scrollTo(){},sessionStorage:localStorage,location:{assign:s=>path.push(s)}}
  function node(){return {after(){},classList:{toggle(){},remove(){}},dataset:{},events:{},querySelector:k=>nodes[k]??=node(),querySelectorAll:()=>[],contains:()=>true,addEventListener(k,f){this.events[k]=f},removeEventListener(){},setAttribute(k,v){this[k]=v},showModal(){this.open=true},close(){this.open=false}}}
  const root=node()
- const ctx={window:win,localStorage,AbortController,Event,setInterval:()=>1,setTimeout:()=>1,clearInterval(){},clearTimeout(){},console}
+ const ctx={window:win,localStorage,AbortController,Event,setInterval:()=>1,setTimeout:()=>1,clearInterval(){},clearTimeout(){},console,...timers}
  vm.runInNewContext(fs.readFileSync('public/zoe-ui/'+file,'utf8'),ctx)
  const app=win.ZoeUI.mount({shadowRoot:root},{query:q=>new Promise((resolve,reject)=>loads.push({...q,resolve,reject})),decide(q){edits.push(q);throw Error('test')}},{start:'live',market:'DE',roomTest})
  const click=(a,id)=>root.events.click({target:{closest:s=>s==='[data-a]'?{dataset:{a},closest:()=>id?{dataset:{id}}:null}:null}})
@@ -151,4 +151,75 @@ test('zoe.js offenes Profil: Link weg nach misslungenem Abruf, sofort zurueck na
  app.refresh();await resolve()
  assert.match(nodes.dialog.innerHTML,/tiktok.com\/@probe_de\/live/)
  app.destroy()
+})
+
+for(const market of ['DE','FR'])for(const filter of ['gift','visit'])for(const view of ['live','own']){
+ test(market+' '+view+' '+filter+' inaktive Erfassung, Historie, Wiederanlauf und Filter löschen',async()=>{
+   const {app,click,resolve,nodes,loads,profile,edits}=mount('zoe.js')
+   const p={...profile,market,own:view==='own'}
+   const result=()=>nodes['#results'].innerHTML
+   await resolve()
+   if(market==='FR'){click('market-FR');await resolve(p)}
+   if(view==='own'){click('go-own');await resolve(p)}
+   click('watch');click('sup-'+filter)
+   assert.equal(loads.at(-1).support,filter)
+   assert.equal(loads.at(-1).market,market)
+   await resolve(null,{supportState:'inactive'})
+   assert.match(result(),/Erfassung aus/)
+   assert.doesNotMatch(result(),/Keine Treffer/)
+   assert.match(result(),/data-a="clear"/)
+   app.refresh();await resolve(p,{supportState:'inactive',ownList:{state:'complete',shown:1,total:1,note:'Test'}})
+   assert.match(result(),/probe_de/)
+   assert.match(result(),/Erfassung aus/)
+   app.refresh();await resolve(null,{supportState:'ok'})
+   assert.match(result(),/Keine Treffer/)
+   assert.doesNotMatch(result(),/Erfassung aus/)
+   app.refresh();await resolve(null,{supportState:'missing'})
+   assert.match(result(),/Daten nicht verfügbar/)
+   click('clear');assert.equal(loads.at(-1).support,'all')
+   await resolve(p,{supportState:'inactive',ownList:{state:'complete',shown:1,total:1,note:'Test'}})
+   assert.match(result(),/probe_de/)
+   assert.equal(edits.length,0)
+   app.destroy()
+ })
+}
+
+function delayed(){
+ const timers=new Map()
+ const a=mount('zoe.js',false,{setTimeout(fn,ms){timers.set(fn,ms);return fn},clearTimeout(fn){timers.delete(fn)}})
+ return {...a,advance(){for(const [fn,ms] of [...timers])if(ms===12000){timers.delete(fn);fn()}}}
+}
+test('Lange Antwort im ersten Aufruf: Hinweis ohne automatische Zweitanfrage, danach Daten',async()=>{
+ const {app,advance,nodes,loads,resolve}=delayed()
+ advance()
+ assert.match(nodes['#body'].innerHTML,/Erneut versuchen/)
+ assert.equal(loads.length,1)
+ await resolve()
+ assert.match(nodes['#results'].innerHTML,/probe_de/)
+ assert.doesNotMatch(nodes['#body'].innerHTML,/dauert länger/)
+ app.destroy()
+})
+test('Meine Creator: manueller Neuversuch, alte Antwort und alte Zeitgeber bleiben wirkungslos',async()=>{
+ const {app,advance,nodes,loads,click,resolve,profile,edits}=delayed()
+ click('go-own');advance()
+ assert.match(nodes['#body'].innerHTML,/dauert länger/)
+ click('retry')
+ assert.equal(loads.length,3)
+ assert.equal(loads.at(-1).view,'today')
+ assert.doesNotMatch(nodes['#body'].innerHTML,/Erneut versuchen/)
+ await resolve(null,{ownList:{state:'empty',shown:0,total:0,note:'Test'}})
+ const html=nodes['#body'].innerHTML
+ loads[1].resolve({items:[profile],total:1});loads[0].reject(Error('alt'));await tick();advance()
+ assert.equal(nodes['#body'].innerHTML,html)
+ assert.equal(edits.length,0)
+ app.destroy()
+})
+test('Bestehende Daten bei langer Hintergrundaktualisierung erhalten',async()=>{
+ const {app,advance,nodes,resolve}=delayed()
+ await resolve()
+ const html=nodes['#body'].innerHTML
+ app.refresh();advance()
+ assert.equal(nodes['#body'].innerHTML,html)
+ await resolve()
+ app.destroy();advance()
 })

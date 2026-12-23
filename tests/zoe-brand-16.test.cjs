@@ -9,7 +9,7 @@ for(const file of ['zoe.js','scout-1.1.js'])for(const market of ['DE','FR'])test
  const win={addEventListener(){},removeEventListener(){},dispatchEvent(){},scrollTo(){},sessionStorage:localStorage}
  function node(){return {after(){},classList:{remove(){},toggle(){}},dataset:{},events:{},querySelector:k=>nodes[k]??=node(),querySelectorAll:s=>s==='[data-appearance]'?[toggle]:[],contains:()=>true,addEventListener(k,f){this.events[k]=f},removeEventListener(){},setAttribute(k,v){this[k]=v},showModal(){this.open=true},close(){this.open=false}}}
  const toggle=node(),root=node()
- vm.runInNewContext(load('public/zoe-ui/'+file),{window:win,localStorage,AbortController,Event,setInterval:()=>1,clearInterval(){},clearTimeout(){},console})
+ vm.runInNewContext(load('public/zoe-ui/'+file),{window:win,localStorage,AbortController,Event,setInterval:()=>1,clearInterval(){},setTimeout:()=>1/* 7.1.9: Hinweis nach 12 s */,clearTimeout(){},console})
  const app=win.ZoeUI.mount({shadowRoot:root},{query:args=>{loads.push(args);return new Promise(()=>{})},decide(){throw Error()}},{start:'live',market})
  const shell=nodes['.shell'],html=nodes.header.innerHTML
  assert.match(html,new RegExp('/brand/zoe-'+market.toLowerCase()+'-161.webp'))

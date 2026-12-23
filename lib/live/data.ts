@@ -117,7 +117,7 @@ export interface TeamSnapshot {
   liveTotal: number | null;
   // roomId: aktuelle Raum-ID als Text, nur wenn die Backstage-Liste sie liefert (Meine Creator 1.4)
   liveNow: { handle: string; diamonds: number | null; roomId: string | null;
-    teamMetrics?: { start: number | null; eyes: number | null; views: number | null };
+    teamMetrics?: { start: number | null; eyes: number | null; views: number | null; avg?: number | null };
   }[];
 }
 
@@ -325,12 +325,13 @@ export async function loadLiveData(sb: SupabaseClient, now: number, zoe?: { team
           const start = rawStart !== null && rawStart > 0 && sampled !== null && rawStart <= sampled ? rawStart : null;
           const eyes = teamCount(e.viewers_now);
           const views = teamCount(e.viewers_total);
-          const hasMetrics = roomId && byRoom.get(roomId) === 1 && (start !== null || eyes !== null || views !== null);
+          const avg = teamCount((e as { viewers_avg?: unknown }).viewers_avg); // Hotfix 7.1.9: ACU, Ø Zuschauer
+          const hasMetrics = roomId && byRoom.get(roomId) === 1 && (start !== null || eyes !== null || views !== null || avg !== null);
           return {
             handle: e.handle as string,
             diamonds: typeof e.diamonds === "number" ? e.diamonds : null,
             roomId,
-            ...(hasMetrics ? { teamMetrics: { start, eyes, views } } : {}),
+            ...(hasMetrics ? { teamMetrics: { start, eyes, views, ...(avg !== null ? { avg } : {}) } } : {}),
           };
         }),
     });

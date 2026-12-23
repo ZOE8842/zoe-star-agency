@@ -131,6 +131,8 @@ const TeamSchema = z.object({
       started_at: z.string().max(40).datetime({ offset: true }).optional().catch(undefined),
       viewers_now: count.optional().catch(undefined),
       viewers_total: count.optional().catch(undefined),
+      // Hotfix 7.1.9: Backstage-Indikator ACU (durchschnittlich gleichzeitige Zuschauer), NICHT aktuelle Zuschauer
+      viewers_avg: count.optional().catch(undefined),
     }))
     .max(300),
 });

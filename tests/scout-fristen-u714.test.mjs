@@ -55,8 +55,10 @@ test('Streng bleiben: Uebernahme 3 Min., neue Pruefauftraege 6 Min.; Anzeige nut
   assert.match(data, /const shown = data\.connected \? select\(selectInput\(data, m, now, "board"\)\) : res;/)
   assert.match(data, /\.\.\.feedStatus\(data, m, now, shown\),/)
   assert.match(srv, /supporterAlerts\(data, select\(selectInput\(data, req\.market, now\)\)\.scout/)
-  assert.match(srv, /select\(selectInput\(data, m, now, "board"\)\)\.scout\.map/)
-  assert.equal((sync.match(/selectInput\(data, (m|market), now\)\)/g) ?? []).length, 2)
+  assert.match(srv, /select\(selectInput\(data, m, now, "board"\)\)/)
+  // 7.1.9: beide Aktionspfade weiter mit strengem Standard (ohne "board")
+  assert.equal((sync.match(/selectInput\(data, (m|market), now\)/g) ?? []).length, 2)
+  assert.doesNotMatch(sync, /selectInput\(data, (m|market), now, "board"\)/)
 })
 
 test('C1: im LIVE-Scouting kein Knopf zur Masterliste', () => {

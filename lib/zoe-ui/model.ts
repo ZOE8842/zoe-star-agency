@@ -78,6 +78,10 @@ export interface ZoeProfile {
   eligible: ZoeEligible;
   diamonds: number | null;
   eyes: number | null;
+  /** Hotfix 7.1.9: Backstage ACU (Ø gleichzeitige Zuschauer), nur eigene Creator, nie als aktuelle Zuschauer */
+  avgEyes?: number | null;
+  /** Hotfix 7.1.9: Startzeit aus Backstage-Dauer (auf die Minute gerundet) -> Anzeige "seit ca." */
+  startApprox?: boolean;
   minutes: number | null;
   days: number | null;
   sessions: number | null;
@@ -622,6 +626,7 @@ export interface CandRoom {
   room: string;
   handle: string;
   status: "live" | "ended" | "unknown" | "error";
+  measuredAt?: number | null; // Zeitpunkt der Raummessung, nicht des LIVE-Status
   at: number; // status_at
   start: number; // started_at oder erste Sichtung
   startKnown: boolean;
@@ -662,7 +667,8 @@ export interface CandOwn {
   // im neuesten Backstage-Stand gelistet?
   listed: boolean;
   diamonds: number | null;
-  teamMetrics?: { start: number | null; eyes: number | null; views: number | null };
+  teamMeasuredAt?: number;
+  teamMetrics?: { start: number | null; eyes: number | null; views: number | null; avg?: number | null };
   roomId?: string | null; // aus der vollstaendigen Backstage-Liste, falls geliefert (Text)
 }
 
@@ -679,7 +685,7 @@ export function ownMetrics(
   live: boolean | null,
   room: CandRoom | undefined,
   now: number,
-): Pick<ZoeProfile, "diamonds" | "eyes" | "minutes" | "views" | "likes" | "notes" | "backstageRoomId"> {
+): Pick<ZoeProfile, "diamonds" | "eyes" | "minutes" | "views" | "likes" | "notes" | "backstageRoomId" | "avgEyes" | "startApprox"> {
   const notes: ZoeNotes = {};
   // Codex P2: liefert Backstage eine Raum-ID, gilt nur ein Feed-Raum mit GENAU dieser ID.
   // Sonst keine Kennzahlen aus einem anderen LIVE mischen.
@@ -711,9 +717,13 @@ export function ownMetrics(
   const start = room?.startKnown ? room.start : team?.start;
   const minutes = start != null && start > 0 && start <= now ? Math.floor((now - start) / 60_000) : null;
   if (minutes === null) notes.minutes = room ? "Startzeit unbekannt" : noRoom;
-  const eyes = room?.viewersNow ?? team?.eyes ?? null;
+  // Vergleiche nur dieselbe Sitzung und zwei bekannte Messzeiten.
+  // Aktuellere Werte einzeln bevorzugen. 0 ist ein echter Messwert.
+  const newerTeam = !!team && o.teamMeasuredAt != null && o.teamMeasuredAt <= now &&
+    room?.measuredAt != null && room.measuredAt > 0 && o.teamMeasuredAt > room.measuredAt;
+  const eyes = newerTeam ? team.eyes ?? room?.viewersNow ?? null : room?.viewersNow ?? team?.eyes ?? null;
   if (eyes === null) notes.eyes = room ? "Raum ohne Zuschauerzahl" : noRoom;
-  const views = room?.viewersTotal ?? team?.views ?? null;
+  const views = newerTeam ? team.views ?? room?.viewersTotal ?? null : room?.viewersTotal ?? team?.views ?? null;
   if (views === null) notes.views = room ? "Aufrufe nicht gemeldet" : noRoom;
   return {
     diamonds,
@@ -722,6 +732,9 @@ export function ownMetrics(
     views,
     likes: room ? room.likes : null,
     notes,
+    // Hotfix 7.1.9: Ø Zuschauer nur aus Backstage (ACU), Start aus Backstage-Dauer ist gerundet
+    ...(team && typeof team.avg === "number" ? { avgEyes: team.avg } : {}),
+    ...(minutes !== null && !room?.startKnown && team?.start != null ? { startApprox: true } : {}),
     // ZOE 1.7: Feldname backstageRoomId (Text), nur eigene laufende Lives
     backstageRoomId: bsRoom ?? (room ? roomIdText(room.room) : null) ?? undefined,
   };

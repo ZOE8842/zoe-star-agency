@@ -17,7 +17,7 @@
 import { createClient as createSrClient, type SupabaseClient } from "@supabase/supabase-js";
 import { writeAudit } from "@/lib/audit/log";
 import { buildEventsByRoom, loadLiveData, selectInput, toLiveEvents, isMissingRelation } from "@/lib/live/data";
-import { BOARD_ROOM_TTL_MS, CHECK_BLOCK, CHECK_HOUR_CAP, CHECK_TTL_MS, MARKETS, UNBEANTWORTET_MIT_PROTOKOLL_MS, anforderbar, istNeu, planCheckRequests, select, signals, type CheckCandidate } from "@/lib/live/selection";
+import { BOARD_CHECK_TTL_MS, BOARD_ROOM_TTL_MS, CHECK_BLOCK, CHECK_HOUR_CAP, CHECK_TTL_MS, MARKETS, UNBEANTWORTET_MIT_PROTOKOLL_MS, anforderbar, istNeu, planCheckRequests, select, signals, type CheckCandidate } from "@/lib/live/selection";
 import { normalizeLiveHandle, sourceState } from "@/lib/live/view";
 
 import { collectStarts, type StartReply } from "@/lib/scout/start-sync";
@@ -35,7 +35,7 @@ export interface LivePayload {
     live_total?: number | null;
     live_now: {
       handle: string; diamonds?: number | null; room_id?: string;
-      started_at?: string; viewers_now?: number; viewers_total?: number;
+      started_at?: string; viewers_now?: number; viewers_total?: number; viewers_avg?: number;
     }[];
   }[];
   // 0078: belegte Profildaten aus der Masterliste (optional)
@@ -76,7 +76,7 @@ function cleanTeam(team: LivePayload["team"]): { rows: LivePayload["team"]; drop
         // Nur eindeutige Sitzungen in diesem Markt und Abruf. Keine Schaetzung aus der ersten Sichtung.
         if (handles.get(h) === 1 && rooms.get(e.room_id) === 1) {
           if (e.started_at && Date.parse(e.started_at) <= Date.parse(t.scraped_at)) item.started_at = e.started_at;
-          for (const key of ["viewers_now", "viewers_total"] as const) {
+          for (const key of ["viewers_now", "viewers_total", "viewers_avg"] as const) {
             const n = e[key];
             if (typeof n === "number" && Number.isSafeInteger(n) && n >= 0) item[key] = n;
           }
@@ -252,7 +252,12 @@ async function autoRequestChecksMarket(
   if (market === "FR" && recent > 0) return 0;
   const blockLeft = Math.max(0, CHECK_BLOCK - recent);
   if (!blockLeft) return 0;
-  const res = select(selectInput(data, market, now));
+  const input = selectInput(data, market, now);
+  const res = select(input);
+  // Dieselbe raumgenaue Pruefung wie im Board, nur fuer die Reihenfolge.
+  // Die untenstehende strenge Sichtungsfrist bleibt unveraendert.
+  const confirmed = new Map(select({ ...input, checkTTL: BOARD_CHECK_TTL_MS }).scout
+    .map(s => [s.id, s.room] as const));
   // Hotfix 7.1.6 (Codex-P1): Alarm-Raeume koennen noch in "scout" liegen (frisch frei geprueft), brauchen
   // aber nach einem Geschenk eine Nachpruefung; sie kommen mit Kennzeichen alarm in denselben Plan
   const alarmKey = (s: { market: string; room: string; row: { creator_id: string | null } }) => `${s.market}|${s.row.creator_id}|${s.room}`;
@@ -267,6 +272,7 @@ async function autoRequestChecksMarket(
     .map((s) => ({
       id: s.id, market: s.market, room: s.room, handle: s.row.handle, at: s.at,
       neu: s.row.in_master !== true,
+      retainFree: s.row.in_master === true && confirmed.get(s.id) === s.room,
       requestedAt: s.row.check_requested_at ? Date.parse(s.row.check_requested_at) : null,
       requestedRaw: s.row.check_requested_at ?? null,
       // Hotfix 7.1.6: juengstes Ergebnis fuer diesen Creator in diesem Raum (beliebiges Ergebnis)

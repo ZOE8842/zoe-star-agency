@@ -21,6 +21,7 @@ import {
   formatAge,
   formatLocal,
   freshness,
+  overviewSession,
   parseCardNumber,
   parseCount,
   parsePercent,
@@ -55,7 +56,6 @@ import {
 import { buildDashboard, type DashBoard } from "./dashboard";
 import { applyDayValue, dayIndicators, latestDayValue, type DayValueRow } from "./day-value";
 import { indicatorState, loadHeute } from "./heute-load";
-import { countSupport } from "@/lib/heute/aufgaben";
 
 const TZ = "Europe/Berlin";
 const OWN_HISTORY_DAYS = 7;
@@ -146,16 +146,30 @@ async function loadSnapshots(sb: SupabaseClient, market: ZoeMarket, now: number)
   }
 }
 
-function liveList(v: unknown): { handle: string; diamonds: number | null }[] {
+type OverviewLive = Pick<CandOwn, "handle" | "diamonds" | "roomId" | "teamMetrics" | "teamMeasuredAt">;
+function liveList(v: unknown, measured = NaN): OverviewLive[] {
   if (!Array.isArray(v)) return [];
-  const out: { handle: string; diamonds: number | null }[] = [];
+  const out: OverviewLive[] = [];
+  const byRoom = new Map<string, number>();
+  const byHandle = new Map<string, number>();
   for (const e of v as { username?: unknown; diamonds?: unknown }[]) {
     if (!e || typeof e.username !== "string") continue;
     const handle = normalizeLiveHandle(e.username);
     if (!handle) continue;
-    out.push({ handle, diamonds: typeof e.diamonds === "number" && Number.isFinite(e.diamonds) ? e.diamonds : null });
+    const row: OverviewLive = { handle, diamonds: typeof e.diamonds === "number" && Number.isFinite(e.diamonds) ? e.diamonds : null };
+    byHandle.set(handle,(byHandle.get(handle) ?? 0)+1);
+    const session = overviewSession(e, measured);
+    if (session.room_id) {
+      row.roomId = session.room_id;
+      byRoom.set(row.roomId,(byRoom.get(row.roomId) ?? 0)+1);
+      row.teamMeasuredAt = measured;
+      row.teamMetrics = { start: session.started_at ? Date.parse(session.started_at) : null,
+        eyes: session.viewers_now ?? null, views: session.viewers_total ?? null };
+    }
+    out.push(row);
   }
-  return out;
+  return out.map(e => e.roomId && (byRoom.get(e.roomId)!==1 || byHandle.get(e.handle)!==1)
+    ? { handle:e.handle, diamonds:e.diamonds } : e);
 }
 
 function lite(r: SnapRow): SnapshotLite {
@@ -306,8 +320,8 @@ function ownInfo(state: SnapState, market: ZoeMarket, now: number): OwnInfo {
   // Ist sie aelter als 15 Min. (10-min-Takt + Puffer), zeigt die App niemanden mehr als
   // "gerade live", sondern "Stand HH:MM, veraltet" und die Zahl als unklar (keine falsche Null).
   const liveFresh = freshness(latest.scraped_at, now, LIVE_LIST_STALE_MIN);
-  const listed = latest.live_status === "listed" ? liveList(latest.live_now) : [];
-  const own: CandOwn[] = listed.map((e) => ({ handle: e.handle, market, listed: !liveFresh.stale, diamonds: e.diamonds }));
+  const listed = latest.live_status === "listed" ? liveList(latest.live_now, Date.parse(latest.scraped_at)) : [];
+  const own: CandOwn[] = listed.map((e) => ({ ...e, market, listed: !liveFresh.stale }));
   for (const r of older) {
     for (const e of liveList(r.live_now)) own.push({ handle: e.handle, market, listed: false, diamonds: null });
   }
@@ -389,6 +403,37 @@ function ownInfo(state: SnapState, market: ZoeMarket, now: number): OwnInfo {
 
 // ── LIVE-Tabellen (0068) ───────────────────────────────────────────────────
 
+// Diagnose nur fuer die gleiche Auswahl wie board.pending. Keine Auskunft
+// ueber Abholung, Abschluss oder einen laufenden Auftrag auf dem Haupt-PC.
+function checkWindow(data: LiveData, market: ZoeMarket, pending: readonly LiveData["rooms"][number][], now: number): string {
+  const times = new Map<string,number>();
+  const key = (id: string, room: string | null) => JSON.stringify([id, room || null]);
+  for (const c of data.checks) {
+    if (c.market !== market || !Number.isFinite(c.at)) continue;
+    const k = key(c.id, c.room ?? null);
+    times.set(k, Math.max(times.get(k) ?? -Infinity, c.at));
+  }
+  let never = 0, inside = 0, expired = 0, answered = 0, unknown = 0;
+  for (const r of pending) {
+    const raw = r.row.check_requested_at;
+    if (raw === null) { never++; continue; }
+    const at = Date.parse(raw);
+    const exact = times.get(key(r.id, r.room)) ?? -Infinity;
+    const other = times.get(key(r.id, null)) ?? -Infinity;
+    // Ergebnisse werden nur fuer die letzten 2 h geladen. Aeltere
+    // Auftraege daher nie voreilig als unbeantwortet ausweisen.
+    if (!r.row.creator_id || !Number.isFinite(at) || at > now || now-at > 7200000 || exact > now || other > now) unknown++;
+    else if (exact >= at) answered++;
+    else if (other >= at) unknown++;
+    else if (now-at <= 15*60000) inside++;
+    else expired++;
+  }
+  return " Prüfaufträge dieser Auswahl ohne frische Prüfung · ohne Auftrag " + never +
+    ", im 15-Minuten-Fenster " + inside + ", außerhalb " + expired +
+    ", mit Raumantwort " + answered + ", Zuordnung unklar " + unknown +
+    ". Die beiden Zeitgruppen zählen Aufträge ohne belegte Raumantwort. Abholung unbekannt.";
+}
+
 function feedText(full: BoardView | null, market: ZoeMarket, now: number): { text: string; asOf: string } {
   if (!full) return { text: `Scout-Feed ${market}: noch nicht verbunden.`, asOf: "nicht verbunden" };
   const board = full.markets[market];
@@ -422,6 +467,7 @@ function candRooms(data: LiveData): CandRoom[] {
     backstage: !r.row.in_master && Array.isArray(r.row.labels) && r.row.labels.includes("backstage"),
     frSuche: r.row.market === "FR" && Array.isArray(r.row.labels) && r.row.labels.includes("fr_suche"),
     diamonds: r.row.diamonds_session === null ? null : Number(r.row.diamonds_session),
+    measuredAt: r.row.measured_at ? Date.parse(r.row.measured_at) : null,
     viewersNow: r.row.viewers_now,
     viewersTotal: r.row.viewers_total,
     likes: r.row.likes_total === null ? null : Number(r.row.likes_total),
@@ -486,7 +532,12 @@ function teamNow(info: OwnInfo, snapshots: SnapState, team: LiveData["teamBackst
     }
     return ids.size ? { ...info, own: info.own.map((p) => {
       const e = ids.get(p.handle);
-      return p.listed && e?.roomId ? { ...p, roomId: e.roomId, teamMetrics: e.teamMetrics } : p;
+      if (!p.listed || !e?.roomId || (p.roomId && p.roomId !== e.roomId)) return p;
+      // Gleicher Messzeitpunkt. Ist bereits ein Raum bekannt, nur genau diesen ergaenzen.
+      const a = p.teamMetrics, b = e.teamMetrics;
+      return { ...p, roomId: e.roomId, teamMeasuredAt: at, teamMetrics: a && b ? {
+        start: a.start ?? b.start, eyes: a.eyes ?? b.eyes, views: a.views ?? b.views, avg: a.avg ?? b.avg ?? null,
+      } : a ?? b };
     }) } : info;
   }
   // Integration 1.4 (Codex-P2 Runde 2): Ein NEUERER, aber unbrauchbarer Team-Stand
@@ -502,7 +553,7 @@ function teamNow(info: OwnInfo, snapshots: SnapState, team: LiveData["teamBackst
     // Codex-P3 Runde 3: nur gueltige TikTok-Handles (wie tiktokLiveUrl in lib/live/view.ts)
     if (!handle || !/^[a-z0-9._]{2,24}$/.test(handle) || handle.startsWith(".") || handle.endsWith(".") || seen.has(handle)) return reject();
     seen.add(handle);
-    live.push({ market, handle, listed: true, diamonds: Number.isFinite(e.diamonds) ? e.diamonds : null, roomId: e.roomId ?? null, teamMetrics: e.teamMetrics });
+    live.push({ market, handle, listed: true, diamonds: Number.isFinite(e.diamonds) ? e.diamonds : null, roomId: e.roomId ?? null, teamMeasuredAt: at, teamMetrics: e.teamMetrics });
   }
   const history = info.own.filter(p => !seen.has(p.handle)).map(p => ({...p, listed: false, diamonds: null}));
   const time = formatLocal(new Date(at).toISOString(), TZ);
@@ -711,17 +762,15 @@ export async function zoeQueryData(
   if (!recruiting && own === base && (snaps.kind === "failed" || snaps.kind === "missing") && !rosterExtra.length) {
     return { ok: false, message: base.text };
   }
+  let checkNote = "";
   const freeIds = Object.fromEntries(
-    MARKETS.map((m) => [
-      m,
-      // Paket 1.7 (Abgleich): frei nur bei Quellzustand "ok" des Marktes; sonst keine
-      // Karten und die Anzeige nennt den Quellzustand (nie eine stille Null)
-      new Set(
-        data.connected && !data.problem && sourceState(data.health, "scout_feed", m, now, BOARD_FEED_TTL_MS) === "ok"
-          ? select(selectInput(data, m, now, "board")).scout.map((s) => s.id)
-          : [],
-      ),
-    ]),
+    MARKETS.map((m) => {
+      const shown = data.connected && !data.problem && sourceState(data.health, "scout_feed", m, now, BOARD_FEED_TTL_MS) === "ok"
+        ? select(selectInput(data, m, now, "board")) : null;
+      if (shown && recruiting && m === req.market && shown.pending.length)
+        checkNote = checkWindow(data, m, shown.pending, now);
+      return [m, new Set(shown?.scout.map((s) => s.id) ?? [])];
+    }),
   ) as Record<ZoeMarket, Set<string>>;
 
   // Supporter 1.4: markierte Geschenke je sec_uid. Zugeordnet wird nur ein
@@ -863,7 +912,7 @@ export async function zoeQueryData(
     summary = { ...own.summary, asOf: feed.asOf };
     // B3 (20.12.): kurzer Hinweis sichtbar, lange Diagnose einklappbar (noticeMore)
     const quelle = feedState === "ok" ? "Quelle aktuell" : `Stand unklar: ${sourceLabel(feedState, now)}`;
-    noticeMore = feed.text + (diag ? " " + funnelText(diag) : "");
+    noticeMore = feed.text + checkNote + (diag ? " " + funnelText(diag) : "");
     notice =
       `Scout-Feed ${req.market}: ${quelle}.` +
       (req.view === "master"
@@ -901,11 +950,16 @@ export async function zoeQueryData(
   // Update 7: Dashboard-Bereiche nur fuer die Ansicht "Heute" (dash), Scouting-Zahl und
   // Supporter-Zuordnung aus diesem Abruf (keine zweite LIVE-Abfrage)
   const liveOut = showGap ? null : recruiting && feedState !== "ok" ? null : counted.live;
+  // Dashboard und Glocke nutzen dieselben qualifizierten Hinweise, nie den
+  // Sechs-Stunden-Verlauf als Alarm. Die Historie bleibt auch bei Ausfall lesbar.
+  const currentAlerts = alertOk && board?.markets[req.market].roomWs === "ok"
+    ? supporterAlerts(data, select(selectInput(data, req.market, now)).scout, req.market, now)
+    : null;
   const heute = req.view === "today" && req.dash && dv
     ? await loadHeute(sb, req.market, now, viewer, {
         indicators: dv.indicators,
         scoutLive: feedState === "ok" && hides.ready ? liveOut : null,
-        supporter: att ? countSupport(att, req.market, 6)?.gifts ?? null : null,
+        supporter: currentAlerts?.length ?? null,
       }).catch(() => undefined)
     : undefined;
 
@@ -941,7 +995,7 @@ export async function zoeQueryData(
       ...(recruiting && feedState !== "ok" ? { liveReason: sourceLabel(feedState, now) } : showGap && gap ? { liveReason: gap } : {}),
       markings: att ? markingsFor(att, req.market) : [],
       // Glocke: nur bestaetigte, live empfangene Host-Geschenke in geprueft freien Raeumen ab Scharfschaltung
-      alerts: alertOk ? supporterAlerts(data, select(selectInput(data, req.market, now)).scout, req.market, now) : null,
+      alerts: currentAlerts,
       // Abgleich 1.7: inaktive Erfassung klar ausweisen (Raumverbindung nicht "ok")
       supportState: !supportOk ? "missing" : board.markets[req.market].roomWs === "ok" ? "ok" : "inactive",
       alertState: alertState(alertOk, data.armedAt, board ? board.markets[req.market].roomWs : null, data.events, req.market, now),

@@ -229,3 +229,174 @@ test('Tageswert: leere oder zeitlich falsche Werte ersetzen keinen belastbaren S
  assert.equal(latestDayValue([{...valid,source_at:'2026-12-21T23:59:59Z'}],'DE',now),null)
  for(const diamonds of [0,'0','10301'])assert.equal(latestDayValue([{...valid,diamonds}],'DE',now).diamonds,diamonds)
 })
+for(const market of ['DE','FR'])for(const kind of ['active','blocked','disarmed','bound']){
+ test(market+' Dashboard: Hinweis nur bei aktueller, aktiver Zuordnung '+kind,async()=>{
+  const extra=kind==='disarmed'?{live_alert_settings:{armed_at:null}}:{}
+  const sb=fake(market,null,kind,undefined,at,at,extra)
+  const r=await zoeQueryData(sb,{market,view:'today',search:'',only:false,order:'diamonds',offset:0,limit:30,dash:true},now,'test_viewer')
+  assert.equal(r.ok,true)
+  assert.ok(r.data.heute)
+  assert.equal(r.data.heute.focus.some(t=>t.key==='supporter'),kind==='active')
+  assert.equal(r.data.markings.length,1)
+  if(kind==='blocked')assert.equal(r.data.alerts,null)
+ })
+}
+
+// Optionale, ausschliesslich synthetische Exportdatei aus test_zoe_session.fixture.
+if(process.env.ZOE_TEST_SYNTHETIC_13==='1')for(const market of ['DE','FR']){
+ test(market+' isolierter Zwei-Seiten-Export 8+5 bis Dashboard, ein einziger Stand',async()=>{
+   const payload=JSON.parse(fs.readFileSync('local-team-test.json','utf8'))
+   const snapshot=cleanTeam(payload.team.map(x=>TeamSchema.parse(x))).rows.find(x=>x.market===market)
+   assert.equal(snapshot.live_count,13)
+   const earlier={scraped_at:'2026-12-22T21:38:00Z',logical_today_start:'2026-12-22T00:00:00Z',
+     live_count:13,live_total:81,live_status:'listed',live_list_complete:false,
+     live_now:snapshot.live_now.slice(0,8).map(x=>({username:x.handle,diamonds:x.diamonds}))}
+   const sb=fake(market,null,'blocked',snapshot,at,at,{backstage_overview_snapshots:[earlier]})
+   const r=await zoeQueryData(sb,{market,view:'today',search:'',only:false,order:'diamonds',offset:0,limit:8},now,'test_viewer')
+   assert.equal(r.ok,true)
+   assert.equal(r.data.ownList.state,'complete')
+   assert.equal(r.data.total,13)
+   assert.equal(r.data.items.length,13)
+   const ids=new Set()
+   for(const [index,p] of r.data.items.entries()){
+     assert.deepEqual([p.market,p.diamonds,p.minutes,p.eyes,p.views],[market,12-index,31,0,112-index])
+     ids.add(p.backstageRoomId)
+   }
+   assert.equal(ids.size,13)
+ })
+}
+
+for(const market of ['DE','FR']) {
+ for(const age of [15,16,61])test(market+' Auftrag nach '+age+' Minuten, ohne aktuelle Antwort',async()=>{
+   const req=new Date(now-age*60000).toISOString()
+   const room={market,room_id:'100100',creator_id:mark,handle:'fixture_1',in_master:true,is_team:false,status:'live',status_at:at,started_at:req,first_seen_at:req,source:'scout_feed',check_requested_at:req}
+   const extra={live_rooms:[room],live_eligibility_checks:[{market,creator_id:mark,room_id:'100101',result:'eligible',checked_at:at,source:'test_fixture'}]}
+   const result=await zoeQueryData(fake(market,null,'blocked',undefined,at,at,extra),{market,view:'live',search:'',only:false,order:'diamonds',offset:0,limit:30},now,'test_viewer')
+   assert.equal(result.data.items.length,0)
+   assert.ok(result.data.noticeMore.includes('im 15-Minuten-Fenster '+(age===15?1:0)+', außerhalb '+(age>15?1:0)))
+   assert.doesNotMatch(result.data.noticeMore,/fixture_1|100100/)
+ })
+ test(market+' Diagnose trennt fehlende, alte und nicht zuordenbare Antworten',async()=>{
+   const req=new Date(now-20*60000).toISOString()
+   const rooms=[null,req,req,new Date(now-121*60000).toISOString(),req,req].map((r,i)=>({market,room_id:String(2000+i),creator_id:mark+i,handle:'fixture_'+i,in_master:true,is_team:false,status:'live',status_at:at,started_at:req,first_seen_at:req,source:'scout_feed',check_requested_at:r}))
+   const checks=[1,2,4,5].map(i=>({market,creator_id:mark+i,room_id:i===1?null:rooms[i].room_id,result:i===2?'unknown':'eligible',checked_at:i===5?new Date(now-30*60000).toISOString():at,source:'test_fixture'}))
+   const result=await zoeQueryData(fake(market,null,'blocked',undefined,at,at,{live_rooms:rooms,live_eligibility_checks:checks}),{market,view:'live',search:'',only:false,order:'diamonds',offset:0,limit:30},now,'test_viewer')
+   assert.equal(result.data.items.length,1)
+   assert.match(result.data.noticeMore,/ohne Auftrag 1, im 15-Minuten-Fenster 0, außerhalb 1, mit Raumantwort 1, Zuordnung unklar 2/)
+ })
+}
+
+if(process.env.ZOE_TEST_CAPTURE==='1'){
+ const payload=JSON.parse(readFileSync('local-capture-test.json','utf8'))
+ const make=section(route,'const MAX_FUTURE_MS','const RoomSchema')+section(route,'const EventSchema','const CheckSchema')
+ const EventSchema=new Function('z','Date',stripTypeScriptTypes(make)+';return EventSchema')(z,class extends Date{static now(){return now}})
+ for(const market of ['DE','FR']){
+  const snapshot=cleanTeam(payload.team.map(x=>TeamSchema.parse(x))).rows.find(x=>x.market===market)
+  const rid=snapshot.live_now[0].room_id
+  const received=payload.events.map(x=>EventSchema.parse(x)).filter(x=>x.market===market && x.supporter_marked)
+  const room={market,room_id:rid,creator_id:mark,handle:'fixture_1',in_master:false,is_team:true,status:'live',status_at:at,
+   started_at:snapshot.live_now[0].started_at,first_seen_at:at,source:'room_ws',diamonds_session:null,
+   likes_total:null,viewers_now:null,viewers_total:null,observed_since:null}
+  const read=async(support,events,blocked=false,view='own')=>{
+   const access=fake(market,null,blocked?'blocked':'ok',view==='own'?snapshot:null,at,at,{
+     live_rooms:blocked?[]:[{...room,is_team:view==='own',in_master:view==='live'}],
+     live_room_events:events,
+     live_team_backstage:view==='live'?[]:[snapshot],
+     live_eligibility_checks:[{market,creator_id:mark,room_id:rid,result:'eligible',checked_at:at,source:'test_fixture'}]
+   })
+   const r=await zoeQueryData(access,{market,view,search:'',only:false,support,order:'diamonds',offset:0,limit:30},now,'test_viewer')
+   assert.equal(r.ok,true,r.message)
+   return r.data
+  }
+  test(market+' 02 Zuschauer unabhängig von 04',async()=>{
+   const r=await read('all',[],true)
+   const p=r.items[0]
+   assert.equal(r.supportState,'inactive')
+   assert.deepEqual([p.diamonds,p.minutes,p.eyes,p.views],[123,31,market==='DE'?0:17,540])
+  })
+  for (const age of [90,10])test(market+' Zuschauer nach Messzeit bei Raumalter '+age,async()=>{
+   const measured_at=new Date(now-age*1000).toISOString()
+   const db=fake(market,null,'ok',snapshot,at,at,{live_rooms:[{...room,viewers_now:44,viewers_total:800,measured_at}],live_room_events:[]})
+   const result=await zoeQueryData(db,{market,view:'own',search:'',only:false,support:'all',order:'diamonds',offset:0,limit:30},now,'test_viewer')
+   const p=result.data.items[0]
+   assert.deepEqual([p.eyes,p.views],age===90?[market==='DE'?0:17,540]:[44,800])
+  })
+  for(const view of ['own','live']){
+   test(market+' '+view+' 04 markierte Geschenke/Besuche bis Profil',async()=>{
+    assert.equal(received.length,4)
+    for(const filter of ['gift','visit']){
+     const r=await read(filter,received,false,view)
+     assert.equal(r.items.length,1)
+     const p=r.items[0],s=p.supporter
+     assert.deepEqual([s.giftTotal,s.gifts[0].count,s.visitTotal,s.supporters,s.inRoomTotal],[1,3,1,1,1])
+     assert.equal(s.unassigned.guest,1)
+     assert.equal(s.unassigned.unknown,1)
+     if(view==='own')assert.deepEqual([p.minutes,p.eyes,p.views],[31,market==='DE'?0:17,540])
+    }
+   })
+   test(market+' '+view+' 04 Fremdgeschenk und Anwesenheit nicht als Hostgeschenk',async()=>{
+    const others=received.filter(x=>x.recipient_role!=='host')
+    assert.equal((await read('gift',others,false,view)).items.length,0)
+    assert.equal((await read('visit',others,false,view)).items.length,1)
+    assert.equal((await read('visit',received.filter(x=>x.kind==='gift'),false,view)).items.length,0)
+   })
+  }
+ }
+}
+
+// Uebersicht und Team kommen ueber getrennte Leser. Keine Netzwerk- oder Datenbankaufrufe.
+{
+ const parse=readModule('./lib/backstage/overview-parse')
+ const overviewRoute='app/api/sync/backstage-overview/route.ts'
+ const schema=section(overviewRoute,'const MAX_ITEMS_PER_BATCH','export async function POST')
+ const Overview=new Function('z','isValidTimeZone',stripTypeScriptTypes(schema)+';return BodySchema')(z,parse.isValidTimeZone)
+ const dbRow=section('lib/sync/backstage-overview.ts','export function toDbRow','export async function syncBackstageOverview').replace('export ','')
+ const toRow=new Function('METRIC_KEYS',stripTypeScriptTypes(dbRow)+';return toDbRow')(parse.METRIC_KEYS)
+ const id='7711111111111111100'
+ const base={username:'fixture_1',diamonds:12,room_id:id,viewers_now:0,viewers_total:540,started_at:'2026-12-22T21:08:30Z'}
+ function build(market,rows){
+   const overview={scraped_at:'2026-12-22T22:39:30',day_anchor:{logical_today_start:'2026-12-22T01:00:00'},
+     live_now:rows,live_count:rows.length,live_total:81,metrics:{diamonds:{current:'54,30K'}}}
+   const item=Overview.parse({snapshots:[{overview,region:market,source_tz:'Europe/Berlin',scraped_at_utc:at}]}).snapshots[0]
+   const row=toRow(parse.parseOverviewDocument(item.overview,item.region,item.source_tz,item.scraped_at_utc),null,{})
+   assert.equal(row.scraped_at,at)
+   assert.equal(row.live_status,'listed')
+   return row
+ }
+ for(const market of ['DE','FR']){
+   const query=async(view,rows,team=[])=>{
+     const row=build(market,rows)
+     const db=fake(market,null,'blocked',undefined,at,at,{backstage_overview_snapshots:[row],live_team_backstage:team,live_rooms:[],live_room_events:[]})
+     const r=await zoeQueryData(db,{market,view,search:'',only:false,order:'diamonds',offset:0,limit:30},now,'test_viewer')
+     assert.ok(r.ok,r.message)
+     return r.data.items.find(p=>p.own&&p.handle==='fixture_1')
+   }
+   for(const view of ['today','own'])test(market+' Übersicht → '+view+' mit Messwerten, ohne Raumverbindung',async()=>{
+     const x=await query(view,[base])
+     assert.deepEqual([x.minutes,x.eyes,x.views,x.diamonds,x.backstageRoomId],[31,0,540,12,id])
+   })
+   test(market+' Übersicht optionale Felder isoliert, Uhrzeit und Zähler prüfen',async()=>{
+     const row=build(market,[{...base,viewers_now:-1,viewers_total:'2K',started_at:'2026-12-22T23:40:00Z',private_extra:'excluded'}]).live_now[0]
+     assert.equal(row.room_id,id)
+     for(const k of ['viewers_now','viewers_total','started_at','private_extra'])assert.equal(row[k],undefined)
+     const x=await query('today',[{...base,started_at:'2026-12-22T21:07:00',viewers_total:1.75}])
+     assert.deepEqual([x.minutes,x.eyes,x.views],[null,0,null])
+   })
+   test(market+' Übersicht ohne eindeutigen Raum behält nur Diamanten',async()=>{
+     for(const rows of [[{...base,room_id:Number(id)}],[{...base,room_id:'0'}],[base,{...base,username:'probe_2'}]]){
+       const x=await query('own',rows)
+       assert.deepEqual([x.minutes,x.eyes,x.views,x.diamonds],[null,null,null,12])
+     }
+   })
+   test(market+' Übersicht zeitgleich mit anderer Sitzung übernimmt keine fremden Werte',async()=>{
+     const team=[{market,scraped_at:at,live_count:1,live_total:2,live_now:[{handle:'fixture_1',room_id:'991',viewers_now:777,viewers_total:888}]}]
+     const x=await query('own',[base],team)
+     assert.deepEqual([x.backstageRoomId,x.eyes,x.views],[id,0,540])
+   })
+   test(market+' Übersicht zeitgleich mit identischem Raum ergänzt nur fehlende Daten',async()=>{
+     const team=[{market,scraped_at:at,live_count:1,live_total:2,live_now:[{handle:'fixture_1',room_id:id,viewers_now:777}]}]
+     const x=await query('own',[{...base,viewers_now:undefined}],team)
+     assert.deepEqual([x.backstageRoomId,x.eyes,x.views,x.minutes],[id,777,540,31])
+   })
+ }
+}

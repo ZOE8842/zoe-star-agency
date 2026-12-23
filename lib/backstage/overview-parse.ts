@@ -70,7 +70,34 @@ export interface ParsedMetric {
 
 export type LiveStatus = "listed" | "confirmed_empty" | "unknown";
 
-export interface LiveEntry {
+export interface LiveSession {
+  room_id?: string;
+  started_at?: string;
+  viewers_now?: number;
+  viewers_total?: number;
+}
+
+/** Nur explizite Felder derselben Backstage-Zeile. Kein Join ueber den Namen. */
+export function overviewSession(v: unknown, measured: number): LiveSession {
+  if (!isRecord(v) || !Number.isFinite(measured) || typeof v.room_id !== "string" ||
+      !/^[1-9][0-9]{0,19}$/.test(v.room_id)) return {};
+  const out: LiveSession = { room_id: v.room_id };
+  for (const k of ["viewers_now","viewers_total"] as const) {
+    const n = v[k];
+    if (typeof n === "number" && Number.isSafeInteger(n) && n >= 0) out[k] = n;
+  }
+  const raw = v.started_at;
+  if (typeof raw === "string" && raw.length <= 40 &&
+      /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/.test(raw)) {
+    const t = Date.parse(raw);
+    const date = raw.slice(0,10);
+    if (t > 0 && t <= measured && new Date(date+"T00:00:00Z").toISOString().slice(0,10) === date)
+      out.started_at = new Date(t).toISOString();
+  }
+  return out;
+}
+
+export interface LiveEntry extends LiveSession {
   username: string;
   diamonds: number | null;
   diamonds_raw: string | null;
@@ -414,7 +441,8 @@ export function parseOverviewDocument(
     if (!username) continue;
     const p = parseLiveDiamonds(e.diamonds);
     if (p.status === "unparsed") unparsedLive++;
-    liveNow.push({ username, diamonds: p.value, diamonds_raw: p.raw, diamonds_status: p.status });
+    liveNow.push({ username, diamonds: p.value, diamonds_raw: p.raw, diamonds_status: p.status,
+      ...overviewSession(e, scrapedAt ? Date.parse(scrapedAt) : NaN) });
   }
   if (unparsedLive > 0) issues.push(`${unparsedLive} LIVE-Diamantenwerte nicht lesbar`);
 

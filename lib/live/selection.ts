@@ -357,6 +357,8 @@ export interface CheckCandidate {
   requestedRaw?: string | null;
   /** Hotfix 7.1.6 (00): Alarm braucht eine Nachpruefung (Geschenk nach der letzten Pruefung) */
   alarm?: boolean;
+  /** Der aktuelle Masterraum steht mit positiver Raumpruefung in der Board-Auswahl. */
+  retainFree?: boolean;
 }
 
 // Hotfix 7.1.6 (Korrektur Oberchat 22.12., C2 "sichtbar solange live"): Ein Raum darf erneut
@@ -365,12 +367,10 @@ export interface CheckCandidate {
 //   * dieses Ergebnis aelter als ERNEUERN_AB_MS ist und der Raum danach erneut gesichtet wurde.
 //     ERNEUERN_AB_MS = Anzeige-Gueltigkeit (BOARD_CHECK_TTL_MS, 25 Min.) minus die laengste
 //     Antwortzeit (Sync 5 Min. + Pruefdienst-Takt 10 Min.) = 10 Min., damit das neue Ergebnis da ist,
-//     bevor das alte in der Anzeige ablaeuft. Neue Raeume gehen immer vor (Sortierung).
+//     bevor das alte in der Anzeige ablaeuft. Bei Ueberlast schuetzt der Plan einen Teil der faelligen Masterraeume.
 // Der alte Auftrag ist dann > 10 Min. alt, also ausserhalb des 10-Min.-Blockzaehlers. Fuer den
 // Stundenzaehler rechnet der Sync verdeckte Versuche nach (verdeckteVersuche in live-rooms.ts).
-// Unbeantwortete Auftraege werden NIE automatisch wiederholt: es gibt keinen Nachweis
-// "abgeholt/gescheitert" vs. "nie abgeholt" (Vorgabe: ohne Nachweis keine Wiederholung).
-// Eine echte, einmalige Wiederholung braucht ein Versuchs-/Quittungsfeld (Migration).
+// 7.1.8: Fuer unbeantwortete Auftraege gelten die getrennten Grenzen unten.
 export const ERNEUERN_AB_MS = BOARD_CHECK_TTL_MS - 15 * 60_000;
 export type Anforderung = "neu" | "zyklus" | "alarm" | "unbeantwortet";
 /** Hotfix 7.1.7 (Entscheidung Oberchat 23.12., Codex-P2): unbeantworteter Auftrag darf nach diesem
@@ -418,7 +418,7 @@ export function planCheckRequests(
   if (!budget) return [];
   const seenRoom = new Set<string>();
   const seenId = new Set<string>();
-  return pending
+  const ordered = pending
     // Hotfix 7.1.6: nicht mehr nur requestedAt === null, sondern anforderbar() (ohne opts.now wie bisher)
     .filter((c) => c.market === market && anforderbar(c, opts.now, opts.unbeantwortetNach) !== null && typeof c.id === "string" && c.id && c.room)
     // Korrektur Oberchat: neue (nie angeforderte) Raeume vor Erneuerungen; je Art Masterliste vor "neu"
@@ -431,6 +431,26 @@ export function planCheckRequests(
       seenRoom.add(c.room);
       seenId.add(c.id);
       return true;
-    })
-    .slice(0, budget);
+    });
+  const first = ordered.slice(0, budget);
+  if (ordered.length <= budget || budget < 2 || opts.now === undefined) return first;
+  const now = opts.now;
+  // Nur bei Konkurrenz: bis zu 5 der 30 Plaetze fuer rechtzeitige
+  // Nachpruefungen bereits bestaetigter Masterraeume. Nicht mehr Auftraege.
+  const quota = Math.ceil(budget / 6);
+  // Bei erneut gesichteten, wieder zulaessigen unbeantworteten Masterraeumen
+  // einen dieser Plaetze nach Alter nutzen. Keine eigene Wiederholungslogik.
+  const recovery = ordered.filter(c => c.neu === false && c.at <= now &&
+    now - c.at <= BOARD_ROOM_TTL_MS && anforderbar(c, now, opts.unbeantwortetNach) === "unbeantwortet")
+    .sort((a,b) => a.requestedAt! - b.requestedAt!)[0];
+  const due = ordered.filter((c) => c.retainFree === true && c.neu === false &&
+    c.requestedAt !== null && c.checkedAt != null && c.checkedAt >= c.requestedAt && c.at > c.checkedAt &&
+    c.at <= now && now - c.at <= BOARD_ROOM_TTL_MS &&
+    now - c.checkedAt > ERNEUERN_AB_MS && now - c.checkedAt <= BOARD_CHECK_TTL_MS)
+    .sort((a,b) => a.checkedAt! - b.checkedAt!)
+    .slice(0, quota - (recovery ? 1 : 0));
+  if (recovery) due.push(recovery);
+  if (!due.length) return first;
+  const keep = new Set(due);
+  return [...due, ...first.filter(c => !keep.has(c))].slice(0, budget);
 }
