@@ -77,23 +77,25 @@ async function setup({inMaster = true, labels = []} = {}) {
 }
 
 // Oberflaeche: echtes Bundle, Adapter wie ZoeAdmin.tsx, Server-Teil aus dem Originalquelltext
-async function mountUi(db, {hold = null, cancelFails = false, storage: shared = null, statusHold = null, nav = false, itemOver = {}} = {}) {
+async function mountUi(db, {hold = null, cancelFails = false, storage: shared = null, statusHold = null, nav = false, itemOver = {}, resultOver = {}, perf = null} = {}) {
   const nodes = {}, handlers = {}, storage = shared ?? new Map(), timers = []
   const lookup = (key) => nodes[key] ??= {after() {}, dataset: {}, innerHTML: '', hidden: true, addEventListener() {}, removeEventListener() {}, querySelectorAll() { return [] }, querySelector() { return null }, classList: {toggle() {}, remove() {}, add() {}}}
-  nodes.dialog = {open: false, innerHTML: '', dataset: {}, addEventListener() {}, showModal() { this.open = true }, close() { this.open = false }, querySelector() { return null }}
+  nodes.dialog = {open: false, innerHTML: '', dataset: {}, addEventListener() {}, showModal() { this.open = true }, close() { this.open = false },
+    // Klickfenster-Tests: offenes Detail erkennen (wie der Browser ueber data-id)
+    querySelector(sel) { const m = sel === '[data-id]' && /data-id="([^"]+)"/.exec(this.innerHTML); return m ? {dataset: {id: m[1]}} : null }}
   const root = {querySelector: lookup, addEventListener: (k, fn) => handlers[k] = fn, removeEventListener: (k) => { delete handlers[k] }}
   const store = {getItem: (k) => storage.get(k), setItem: (k, v) => storage.set(k, String(v)), removeItem: (k) => storage.delete(k)}
   const winHandlers = {}
   const window = {sessionStorage: store, localStorage: store, location: nav ? {pathname: '/portal/admin/zoe', search: '', hash: '#zoe-live', assign() {}} : {assign() {}},
     history: nav ? {pushState() {}, replaceState() {}} : undefined, scrollTo() {}, addEventListener: (k, fn) => { winHandlers[k] = fn }, removeEventListener() {}, dispatchEvent() {}}
-  const ctx = vm.createContext({window, document: {cookie: '', baseURI: 'https://test.invalid/', title: ''}, AbortController, Event, setInterval() {}, clearInterval() {},
+  const ctx = vm.createContext({window, document: {cookie: '', baseURI: 'https://test.invalid/', title: ''}, AbortController, Event, setInterval() {}, clearInterval() {}, ...(perf ? {performance: perf} : {}),
     setTimeout: (f, ms) => { timers.push({f, ms}); return timers.length }, clearTimeout: (i) => { if (timers[i - 1]) timers[i - 1].f = null }})
   vm.runInContext(read('public/zoe-ui/zoe.js'), ctx)
   const item = () => ({id: SEC, market: 'DE', handle: 'anna', live: true, eligible: 'free', status: 'active', version: 0, own: false, takeRoom: ROOM, session: START, ...itemOver})
   const fail = (m) => Object.assign(new Error(m), {zoe: m})
   const calls = {decide: 0, status: 0, cancel: 0}
   const api = {
-    query: async () => ({total: 1, items: [item()], counts: {own: 0, live: 1, mine: 0, watch: 0}, summary: {asOf: 'Test'}}),
+    query: async () => ({total: 1, items: [item()], counts: {own: 0, live: 1, mine: 0, watch: 0}, summary: {asOf: 'Test'}, ...resultOver}),
     async decide({state, version, expectRoom, expectSession}) {
       calls.decide++
       assert.equal(state, 'mine')
@@ -489,4 +491,82 @@ test('Zweig 1: ein bereits laufender FR-Auftrag laeuft ueber zoeTakeStatus norma
   const st = await lib.takeStatus(db.supabase, {data: {order: c.order}}, () => {}, 'kein Zugriff', {bad_request: 'bad'})
   assert.equal(st.ok, true, JSON.stringify(st))
   assert.equal(st.done, false)
+})
+
+
+// ---- Zweig 1, Commit 2 (Oberchat 23.12.): Klickfenster - "Bestätigen" nur bei Sichtung <= live_take_klick_frist ----
+const SRV_NOW = Date.parse('2026-12-23T16:00:00Z')
+const fenster = async (alterMs, {perfStart = 1000, over = {}} = {}) => {
+  const db = await setup()
+  const clock = {t: perfStart}
+  const seenAt = SRV_NOW - alterMs
+  const ui = await mountUi(db, {perf: {now: () => clock.t}, resultOver: {takeWindow: true, serverNow: SRV_NOW},
+    itemOver: {seenAt, takeUntil: seenAt + GATE.TAKE_SICHTUNG_MAX_MS, ...over}})
+  await ui.click('profile')
+  return {db, ui, clock}
+}
+
+test('Klickfenster: App-Frist = SQL live_take_klick_frist (gleiche Quelle), Klick lehnt erst UEBER der Frist ab', () => {
+  const m = M.match(/function public\.live_take_klick_frist\(\) returns interval\s+language sql immutable[^$]*\$\$ select interval '(\d+) minutes' \$\$/)
+  assert.ok(m, 'live_take_klick_frist im Entwurf')
+  assert.equal(GATE.TAKE_SICHTUNG_MAX_MS, Number(m[1]) * 60_000)
+  assert.match(M, /r\.status_at < v_now - public\.live_take_klick_frist\(\)/)   // genau die Frist ist noch erlaubt
+  assert.equal(GATE.takeUntilFor({takeRoom: '7001', seenAt: 1000}), 1000 + GATE.TAKE_SICHTUNG_MAX_MS)
+  for (const p of [{seenAt: 1000}, {takeRoom: '', seenAt: 1000}, {takeRoom: '7001'}, {takeRoom: '7001', seenAt: NaN}, {takeRoom: '7001', seenAt: Infinity}])
+    assert.equal(GATE.takeUntilFor(p), undefined, JSON.stringify(p))
+  assert.equal(GATE.takeWindowEnabled({}), true)
+  assert.equal(GATE.takeWindowEnabled({ZOE_TAKE_FENSTER: '0'}), false)
+})
+
+test('Klickfenster: Sichtung 170 s -> aktiv; 185 s -> grau mit Hinweis, Klick schickt nichts', async () => {
+  {
+    const {ui} = await fenster(170_000)
+    assert.ok(ui.html().includes('data-a="mine"'))
+  }
+  const {ui, db} = await fenster(185_000)
+  assert.ok(!ui.html().includes('data-a="mine"'))
+  assert.ok(ui.html().includes('Zuletzt vor 3 Min. LIVE gesehen. Bestätigen geht erst nach der nächsten Sichtung.'))
+  await ui.click('mine')
+  assert.equal(ui.calls.decide, 0)
+  assert.equal((await db.pg.query(`select count(*)::int n from public.live_take_orders`)).rows[0].n, 0)
+})
+
+test('Klickfenster: Grenzwert genau 180 s aktiv (wie Server), 180001 ms grau', async () => {
+  assert.ok((await fenster(180_000)).ui.html().includes('data-a="mine"'))
+  assert.ok(!(await fenster(180_001)).ui.html().includes('data-a="mine"'))
+})
+
+test('Klickfenster: fehlende Werte (takeUntil, takeRoom, seenAt, serverNow) -> grau', async () => {
+  for (const over of [{takeUntil: undefined}, {takeRoom: undefined}, {seenAt: undefined}, {takeUntil: NaN}]) {
+    const {ui} = await fenster(10_000, {over})
+    assert.ok(!ui.html().includes('data-a="mine"'), JSON.stringify(over))
+    assert.ok(ui.html().includes('LIVE-Sichtung fehlt. Bestätigen geht erst nach der nächsten Sichtung.'), JSON.stringify(over))
+  }
+  const db = await setup()
+  const ui = await mountUi(db, {perf: {now: () => 0}, resultOver: {takeWindow: true}, itemOver: {seenAt: SRV_NOW, takeUntil: SRV_NOW + 180_000}})
+  await ui.click('profile')
+  assert.ok(!ui.html().includes('data-a="mine"'), 'ohne serverNow grau')
+})
+
+test('Klickfenster: Zeit laeuft ueber performance.now, Rueckkehr in den Tab bewertet sofort neu; Browseruhr egal', async () => {
+  const {ui, clock} = await fenster(170_000)
+  assert.ok(ui.html().includes('data-a="mine"'))
+  clock.t += 20_000                                                // 20 s spaeter (Tab im Hintergrund)
+  ui.winHandlers.focus()
+  for (let i = 0; i < 6; i++) await settle()
+  assert.ok(!ui.html().includes('data-a="mine"'), 'nach Rueckkehr grau')
+  assert.ok(ui.html().includes('Zuletzt vor 3 Min. LIVE gesehen'))
+  // die Oberflaeche setzt das Fenster nie selbst zurueck: nur neue Serverdaten (takeUntil/serverNow) machen aktiv
+  const UI_SRC = read('vendor/zoe-ui/src/ui.js')
+  assert.doesNotMatch(UI_SRC, /takeUntil\s*=[^=]/)
+  assert.doesNotMatch(UI_SRC, /Date\.now\(\)[^\n]*takeUntil|takeUntil[^\n]*Date\.now\(\)/)
+})
+
+test('Klickfenster: eigene Auswahl ("Zurück") bleibt bei abgelaufener Sichtung sichtbar; ohne takeWindow wie bisher', async () => {
+  const {ui} = await fenster(600_000, {over: {status: 'mine'}})
+  assert.ok(ui.html().includes('data-a="active"'), 'Zurück bleibt')
+  const db = await setup()
+  const alt = await mountUi(db, {itemOver: {seenAt: SRV_NOW - 600_000, takeUntil: SRV_NOW - 420_000}})
+  await alt.click('profile')
+  assert.ok(alt.html().includes('data-a="mine"'), 'Schalter aus: unveraendert')
 })

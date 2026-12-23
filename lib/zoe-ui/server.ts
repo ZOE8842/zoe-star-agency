@@ -17,7 +17,7 @@ import { prepareCreatorDetails, type OfficialCreator } from "./creator-detail";
 import { readMonthlyMetrics } from "@/lib/planung/snapshot";
 import { alertState, roomAttribution, attributeEvents, markingsFor, supportFor, tileHint, type ZoeSupport } from "@/lib/supporter/events";
 import { supporterAlerts } from "@/lib/zoe-ui/supporter";
-import { takeBlockedText } from "@/lib/zoe-ui/take-gate";
+import { takeBlockedText, takeUntilFor, takeWindowEnabled } from "@/lib/zoe-ui/take-gate";
 import {
   computeDelta,
   formatAge,
@@ -902,6 +902,9 @@ export async function zoeQueryData(
   for (const p of page.items) {
     const gesperrt = p.own ? null : takeBlockedText(p.market);
     if (gesperrt) p.takeBlocked = gesperrt;
+    // Commit 2: Klickfenster aus derselben Frist wie live_take_click (take-gate.ts)
+    const bis = p.own ? undefined : takeUntilFor(p);
+    if (bis !== undefined) p.takeUntil = bis;
   }
   if (recruiting) {
     const [profiles, history] = await Promise.allSettled([
@@ -1063,6 +1066,9 @@ export async function zoeQueryData(
       // R2 (03): aktiver Bestand getrennt vom 6-h-Ausschnitt (nur Zahl und Stand, keine Liste)
       ...(recruiting ? { masterActive: masterListOf(data, req.market) } : {}),
       teamOK: !own.stale && own.liveCount !== null,
+      // Commit 2 (Klickfenster): Schalter und Serverzeit fuer die Karte
+      takeWindow: takeWindowEnabled(),
+      serverNow: Date.now(),
       total: page.total,
       items: page.items,
       // B3 (20.12.): ohne aktuelle Quelle keine 0, sondern "Stand unklar" (null)

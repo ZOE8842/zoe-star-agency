@@ -15,6 +15,22 @@ export function takeFrEnabled(env: Record<string, string | undefined> = process.
   return env.ZOE_TAKE_FR === "1";
 }
 
+// Commit 2 (Klickfenster, Oberchat 23.12.): "Bestätigen" nur, solange die Sichtung des gebundenen Raums hoechstens
+// so alt ist, wie live_take_click (0088) beim Klick zulaesst: live_take_klick_frist() = 3 Min., Ablehnung bei
+// status_at < now - Frist (genau 180 s ist noch erlaubt). Gleiche Fristquelle: ein Test vergleicht diesen Wert mit
+// der SQL-Funktion. Notabschaltung: ZOE_TAKE_FENSTER=0 (fehlend = an); wirkt erst nach neuem Deployment.
+export const TAKE_SICHTUNG_MAX_MS = 180_000;
+
+export function takeWindowEnabled(env: Record<string, string | undefined> = process.env): boolean {
+  return env.ZOE_TAKE_FENSTER !== "0";
+}
+
+/** Ende des Klickfensters (ms UTC) aus der Sichtung des gebundenen Raums; ohne Raum oder gueltige Zeit undefined */
+export function takeUntilFor(p: { takeRoom?: string; seenAt?: number }): number | undefined {
+  if (!p.takeRoom || typeof p.seenAt !== "number" || !Number.isFinite(p.seenAt)) return undefined;
+  return p.seenAt + TAKE_SICHTUNG_MAX_MS;
+}
+
 /** Sperrtext fuer einen Markt, oder null wenn "Bestätigen" erlaubt ist. Der Markt muss aus Serverdaten stammen. */
 export function takeBlockedText(market: string, env: Record<string, string | undefined> = process.env): string | null {
   return market === "FR" && !takeFrEnabled(env) ? FR_TAKE_TEXT : null;

@@ -54,6 +54,7 @@ export interface ZoeProfile {
   avatar?: string;
   videoKey?: string;
   takeRoom?: string; // B1 (Codex-P2 0731): Raum-ID als Bindung fuer "Bestaetigen", unabhaengig von der Videoanzeige
+  takeUntil?: number; // Commit 2 (Klickfenster): Sichtung des takeRoom + live_take_klick_frist (ms UTC, vom Server)
   takeBlocked?: string; // Zweig 1: "Bestätigen" serverseitig gesperrt (z. B. FR ohne ZOE_TAKE_FR), Hinweistext fuer die Karte
   scoutUntil?: number; // excl. expiry of the current pair (room, positive check)
   backstageRoomId?: string; // Nur autorisierte eigene LIVE-Sitzung, nie als JS-Zahl.
@@ -168,6 +169,10 @@ export interface ZoeResponse {
   refreshing?: boolean;
   items: ZoeProfile[];
   counts: ZoeCounts;
+  // Commit 2 (Klickfenster): an = Karte prueft takeUntil; serverNow = Serverzeit der Antwort (ms UTC) fuer die
+  // Uhrabweichung (die Oberflaeche rechnet ab hier mit performance.now(), nicht mit der Browseruhr)
+  takeWindow?: boolean;
+  serverNow?: number;
   // R2 (03): aktiver Bestand der Masterliste (Haupt-PC, Health master_list) getrennt vom
   // 6-h-Ausschnitt (counts.master). total null = unbekannt; at = Stand der Datei.
   masterActive?: { total: number | null; at: number | null };

@@ -109,6 +109,19 @@ function mount(el,api,opts={}){
      return fmt(result.total)+' von '+fmt(count)+' LIVE-Profilen verfügbar';
    return fmt(count)+' gerade live';
  }
+ /* Commit 2 (Klickfenster): Serverzeit = serverNow der Antwort + vergangene Zeit seit Ankunft (performance.now).
+    Eine verstellte oder nachtraeglich geaenderte Browseruhr wirkt damit nicht. */
+ const perfNow=()=>typeof performance!=='undefined'&&typeof performance.now==='function'?performance.now():NaN;
+ let srvBase=null;
+ const srvNow=()=>srvBase?srvBase.t+(perfNow()-srvBase.p):NaN;
+ /* Hinweis, wenn "Bestätigen" wegen zu alter oder fehlender Sichtung ruht; null = Knopf aktiv. Nur bei takeWindow. */
+ function takeShut(p){
+  if(!result||result.takeWindow!==true||!p)return null;
+  const n=srvNow();
+  if(!p.takeRoom||!Number.isFinite(p.takeUntil)||!Number.isFinite(p.seenAt)||!Number.isFinite(n))return 'LIVE-Sichtung fehlt. Bestätigen geht erst nach der nächsten Sichtung.';
+  if(n>p.takeUntil)return 'Zuletzt vor '+Math.max(0,Math.floor((n-p.seenAt)/60000))+' Min. LIVE gesehen. Bestätigen geht erst nach der nächsten Sichtung.';
+  return null;
+ }
  function toast(msg,allow=false){if(disposed)return;clearTimeout(notice);let t=$('.toast');t.hidden=false;t.innerHTML=esc(msg)+(allow?btn('undo','Rückgängig'):'');notice=setTimeout(()=>t.hidden=true,5200)}
  function close(){if(dialog.open)dialog.close();cleanVideo?.();cleanVideo=null;dialog.innerHTML=''}
  function show(html,cl=''){
@@ -154,7 +167,7 @@ function mount(el,api,opts={}){
  /* ZOE-1.1 U4: von jemand anderem reserviert → keine Aktion, nur Hinweis */
  if(p.status==='taken')return '<div class="blocked">Reserviert</div>';
  /* ZOE-1.1 U4: Rot blendet nur für mich aus (keine globale Deaktivierung) */
- return `<div class="decisions ${wide?'wide':''}" data-id="${id}">${/* R2: bei eigener Reservierung kein Ausblenden, nur Zurück */mine?'':`<button data-a="off" class="no" aria-label="@${esc(p.handle)} für mich ausblenden" title="Ablehnen (nur für mich)">${ic('X',21)}<span>Ablehnen</span></button>`}${wide?'':icon('profile','Info','Profil von @'+p.handle,'info',19)}${/* Zweig 1: serverseitig gesperrt (FR ohne Schalter) -> Hinweis statt Knopf */!mine&&p.eligible==='free'&&p.takeBlocked?`<div class="blocked">${esc(p.takeBlocked)}</div>`:mine||p.eligible==='free'?`<button data-a="${mine?'active':'mine'}" class="yes" title="${mine?'Freigeben':'Mir zuordnen'}" aria-label="@${esc(p.handle)} ${mine?'freigeben':'mir zuordnen'}">${ic(mine?'RotateCcw':'Check',21)}<span>${mine?'Zurück':'Bestätigen'}</span></button>`:wide?'<div class="blocked">Zusage erst nach Prüfung</div>':''/* 22.12.: Status steht auf der Karte */}</div>`;
+ return `<div class="decisions ${wide?'wide':''}" data-id="${id}">${/* R2: bei eigener Reservierung kein Ausblenden, nur Zurück */mine?'':`<button data-a="off" class="no" aria-label="@${esc(p.handle)} für mich ausblenden" title="Ablehnen (nur für mich)">${ic('X',21)}<span>Ablehnen</span></button>`}${wide?'':icon('profile','Info','Profil von @'+p.handle,'info',19)}${/* Zweig 1: serverseitig gesperrt (FR ohne Schalter) -> Hinweis statt Knopf */!mine&&p.eligible==='free'&&(p.takeBlocked||takeShut(p))?`<div class="blocked">${esc(p.takeBlocked||takeShut(p))}</div>`:mine||p.eligible==='free'?`<button data-a="${mine?'active':'mine'}" class="yes" title="${mine?'Freigeben':'Mir zuordnen'}" aria-label="@${esc(p.handle)} ${mine?'freigeben':'mir zuordnen'}">${ic(mine?'RotateCcw':'Check',21)}<span>${mine?'Zurück':'Bestätigen'}</span></button>`:wide?'<div class="blocked">Zusage erst nach Prüfung</div>':''/* 22.12.: Status steht auf der Karte */}</div>`;
  }
  const watch=p=>p.watch?`<span class="watch">${ic('Star',14)} ${esc(p.watch)}</span>`:'';
  function liveURL(p){
@@ -570,6 +583,7 @@ function mount(el,api,opts={}){
  const dialogId=dialog.open&&dialog.querySelector('[data-id]')?.dataset.id;
  const prior=dialogId&&result?.items.find(i=>i.id===dialogId);
  result=res;
+ srvBase=Number.isFinite(res&&res.serverNow)?{t:res.serverNow,p:perfNow()}:null;takeKey=takeShutKey();
  lastOk=Date.now();stale=false;bgFailed=false;/* Codex P2 (Abgleich 1.7): vor dem Profil-Neuaufbau */
  if(prior){
    const next=res.items.find(i=>i.id===dialogId);
@@ -616,7 +630,16 @@ function mount(el,api,opts={}){
  const s=Date.now()-lastOk>staleAfter;
  if(s!==stale||force){stale=s;if(s&&dialog.open&&dialog.querySelector('[data-id]'))close();paint(true)}
  }
- const staleTimer=setInterval(()=>checkStale(),15000);
+ /* Commit 2: Schluessel der ruhenden Karten; aendert er sich, Liste und offenes Detail neu zeichnen */
+ let takeKey='';
+ function takeShutKey(){return result&&result.takeWindow===true&&Array.isArray(result.items)?result.items.filter(i=>!i.own&&takeShut(i)).map(i=>i.id).join(','):''}
+ function checkTake(){
+  if(disposed||!result)return;
+  const k=takeShutKey();if(k===takeKey)return;takeKey=k;paint(true);
+  const id=dialog.open&&dialog.querySelector('[data-id]')?.dataset?.id,p=id&&result.items.find(i=>i.id===id);
+  if(p&&!pending)profile(p);
+ }
+ const staleTimer=setInterval(()=>{checkStale();checkTake()},15000);
  function resetView(){
  removeTiles();close();result=null;undo=undefined;clearTimeout(notice);$('.toast').hidden=true;
  stale=false;bgFailed=false;$('#notice').innerHTML='';$('#stale').innerHTML='';shell.classList.remove('stale');
@@ -636,6 +659,8 @@ function mount(el,api,opts={}){
  async function decide(p,state,reverse=false,confirm){
  /* Zweig 1: gesperrtes Bestätigen nie an den Server schicken (der Server lehnt ohnehin ab) */
  if(state==='mine'&&p&&p.takeBlocked){toast(p.takeBlocked);return}
+ /* Commit 2: Klickfenster abgelaufen -> nichts an den Server (der Server lehnt mit live_not_fresh ab) */
+ if(state==='mine'&&p&&takeShut(p)){toast(takeShut(p));return}
  if(pending||!p)return;
  stopAuto();/* Hotfix 7.1.5: jede neue Entscheidung beendet ein laufendes automatisches Bestaetigen */
  const gen=autoGen;
@@ -855,6 +880,10 @@ function mount(el,api,opts={}){
  refresh()
  }
  const bindings=new AbortController();
+ /* Commit 2: nach Ruhezustand oder Tabwechsel sofort neu bewerten (kein Datenabruf) */
+ window.addEventListener?.('focus',()=>checkTake(),{signal:bindings.signal});
+ window.addEventListener?.('pageshow',()=>checkTake(),{signal:bindings.signal});
+ if(typeof document!=='undefined'&&typeof document.addEventListener==='function')document.addEventListener('visibilitychange',()=>{if(document.visibilityState!=='hidden')checkTake()},{signal:bindings.signal});
  if(navURL)window.addEventListener('popstate',()=>{
    if(disposed)return;
    if(routeView()!==view)go(routeView(),false,false);
