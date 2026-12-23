@@ -718,7 +718,12 @@ def euler_einmal(room, handle, api_key, *, control_dir, approved, watchlist, kon
             freigabe = False
         if not freigabe:
             return {"zustand": "lokale_startsperre", "grund": "locked_or_unauthorized"}
-        if buch._halt or buch.halt.exists():
+        # Codex-P2: auch den Buchinhalt (pruefung_noetig) vor dem Kontingentabruf pruefen; Lesefehler sperrt
+        try:
+            buch_halt = buch._halt or buch.halt.exists() or buch._lesen()["pruefung_noetig"]
+        except Exception:
+            buch_halt = True
+        if buch_halt:
             return {"zustand": "lokale_startsperre", "grund": "locked_or_unauthorized"}
         try:
             frei = kontingent() is True

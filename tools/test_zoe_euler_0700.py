@@ -201,6 +201,15 @@ class TestPrueferNachtrag(unittest.TestCase):
         out = e.euler_einmal(context(), "test", "testschluessel", control_dir=str(self.euler),
                              approved=lambda *_: True, watchlist=lambda: LIST, kontingent=k)
         self.assertEqual(out["zustand"], "lokale_startsperre")
+        # Codex-P2: Halt nur in versuche.json (ohne .halt) oder unlesbares Buch -> ebenfalls kein Kontingentabruf
+        (self.euler / "versuche.json.halt").unlink()
+        (self.euler / "versuche.json").write_text(json.dumps({"rooms": [], "pruefung_noetig": True}))
+        for inhalt in (None, "{kaputt"):
+            if inhalt:
+                (self.euler / "versuche.json").write_text(inhalt)
+            out = e.euler_einmal(context(), "test", "testschluessel", control_dir=str(self.euler),
+                                 approved=lambda *_: True, watchlist=lambda: LIST, kontingent=k)
+            self.assertEqual(out["zustand"], "lokale_startsperre")
         k.assert_not_called()
         connect.assert_not_called()
 
