@@ -856,7 +856,58 @@ test('Folgecommit 479e701 (Pruefer B P2): steht performance.now im Ruhezustand s
 
 test('Folgecommit 479e701: Zeit in takeShut einmal gelesen; Antwort zeichnet Profil nicht neu, solange pending', () => {
   const UI_SRC = read('vendor/zoe-ui/src/ui.js')
-  assert.match(UI_SRC, /function takeShut\(p\)\{\n  if\(!result\|\|result\.takeWindow!==true\|\|!p\)return null;\n  const v=perfNow\(\)/)
+  assert.match(UI_SRC, /function takeShut\(p\)\{\n  if\(!result\|\|result\.takeWindow!==true\|\|!p\)return null;\n  schlafPruefen\(\);[^\n]*\n  const v=perfNow\(\)/)
   assert.match(UI_SRC, /\}else if\(dialog\.querySelector\('\.bigperson'\)&&!api\.demo&&!pending\)\{/)
   assert.doesNotMatch(UI_SRC, /Folgecommit 23a2cf1: zwei Schaetzungen/)
+})
+
+
+// ---- Klickfenster, Folgecommit zu f20535e (Codex P2, Pruefer A/B P3) ----
+test('Folgecommit f20535e (Codex P2): Schlaf waehrend laufender Anfrage -> Antwort setzt keine Basis', async () => {
+  const db = await setup()
+  const clock = {t: 1_000}
+  const wall = {t: Date.parse('2026-12-23T16:00:00Z')}
+  const ui = await mountUi(db, {perf: {now: () => clock.t}, wall, itemOver: fresh(150_000),
+    queryFn: async () => { wall.t += 60_000; return {takeWindow: true, serverNow: SRV_NOW} }})   // 60 s Schlaf, perf steht
+  await ui.click('profile')
+  assert.ok(!ui.html().includes('data-a="mine"'), 'keine Basis nach Schlaf in der Anfrage')
+  assert.ok(ui.html().includes('Aktueller Stand fehlt noch'))
+})
+
+test('Folgecommit f20535e (Pruefer A/B P3): Klick direkt nach dem Aufwachen (ohne Takt) schickt nichts', async () => {
+  const db = await setup()
+  const clock = {t: 1_000}
+  const wall = {t: Date.parse('2026-12-23T16:00:00Z')}
+  const ui = await mountUi(db, {perf: {now: () => clock.t}, wall, resultOver: {takeWindow: true, serverNow: SRV_NOW}, itemOver: fresh(150_000)})
+  await ui.click('profile')
+  assert.ok(ui.html().includes('data-a="mine"'))
+  wall.t += 60_000                                                   // Schlaf, kein focus/Takt
+  await ui.click('mine')
+  assert.equal(ui.calls.decide, 0, 'Klick nach Schlaf geht nicht an den Server')
+  assert.equal(ui.calls.query, 1, 'kein zusaetzlicher Abruf')
+})
+
+test('Folgecommit f20535e (Pruefer A P3-4): Schlaf-Erkennung ruft nichts ab; konstanter Versatz der Browseruhr ohne Wirkung', async () => {
+  const db = await setup()
+  const clock = {t: 1_000}
+  const wall = {t: Date.parse('2026-12-23T16:00:00Z') + 5 * 3_600_000}   // Browseruhr 5 h vor
+  const ui = await mountUi(db, {perf: {now: () => clock.t}, wall, resultOver: {takeWindow: true, serverNow: SRV_NOW}, itemOver: fresh(150_000)})
+  await ui.click('profile')
+  clock.t += 20_000; wall.t += 20_000                                // beide Uhren laufen gleich: 170 s, aktiv
+  ui.winHandlers.focus()
+  for (let i = 0; i < 6; i++) await settle()
+  assert.ok(ui.html().includes('data-a="mine"'), 'Versatz allein macht nicht grau')
+  clock.t += 20_000; wall.t += 20_000                                // 190 s: grau wegen Alter
+  ui.winHandlers.focus()
+  for (let i = 0; i < 6; i++) await settle()
+  assert.ok(!ui.html().includes('data-a="mine"'))
+  assert.ok(ui.html().includes('Zuletzt vor 3 Min. LIVE gesehen'), 'Grund ist das Alter, nicht der Versatz')
+  assert.equal(ui.calls.query, 1)
+})
+
+test('Folgecommit f20535e (Pruefer B P3-4): bei pending verpasste Profil-Aktualisierung wird nachgeholt (profilStand verworfen)', () => {
+  const UI_SRC = read('vendor/zoe-ui/src/ui.js')
+  assert.match(UI_SRC, /\}else if\(dialog\.querySelector\('\.bigperson'\)&&!api\.demo&&pending\)\{profilStand=null\}/)
+  assert.match(UI_SRC, /function takeShut\(p\)\{\n  if\(!result\|\|result\.takeWindow!==true\|\|!p\)return null;\n  schlafPruefen\(\);/)
+  assert.match(UI_SRC, / schlafPruefen\(\);const reqPerf=perfNow\(\),reqGen=perfGen,reqWall=Date\.now\(\);/)
 })

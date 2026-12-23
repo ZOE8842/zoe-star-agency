@@ -285,6 +285,7 @@ function mount(el,api,opts={}){
  /* Hinweis, wenn "Bestätigen" wegen zu alter, zukuenftiger oder fehlender Sichtung ruht; null = Knopf aktiv. Nur bei takeWindow. */
  function takeShut(p){
   if(!result||result.takeWindow!==true||!p)return null;
+  schlafPruefen();/* Folgecommit f20535e: auch im Klickweg (kein Warten auf den Takt) */
   const v=perfNow();/* Folgecommit 479e701: einmal lesen, n und lo aus demselben Wert */
   const n=srvBase&&Number.isFinite(v)?srvBase.t+(v-srvBase.p):NaN,lo=srvLo&&Number.isFinite(v)?srvLo.t+(v-srvLo.p):NaN;
   if(!Number.isFinite(n)||!Number.isFinite(lo))return startAbruf===1?'Stand wird aktualisiert …':'Aktueller Stand fehlt noch. Bestätigen geht nach der nächsten Aktualisierung.';
@@ -746,7 +747,7 @@ function mount(el,api,opts={}){
  try{
  // Der Server filtert die eigene LIVE-Liste vor der Seiteneinteilung.
  const source=view==='own'&&liveOnly?'today':view;
- const reqPerf=perfNow(),reqGen=perfGen;/* Klickfenster: Zeitanker ab Start der Anfrage (serverNow entsteht danach -> konservativ) */
+ schlafPruefen();const reqPerf=perfNow(),reqGen=perfGen,reqWall=Date.now();/* Folgecommit f20535e: Schlaf vor und waehrend der Anfrage erkennen *//* Klickfenster: Zeitanker ab Start der Anfrage (serverNow entsteht danach -> konservativ) */
  const res=await api.query(view==='today'?{view:source,market,search,order,only,support,offset,limit,dash:true}:{view:source,market,search,order,only,support,offset,limit});/* Update 7: dash nur für das Dashboard */
  if(token!==now)return;
  if(res.total<=offset&&offset){offset=0;return refresh()}
@@ -759,7 +760,9 @@ function mount(el,api,opts={}){
  result=res;
  /* Folgecommit 479e701: Vorab-Daten (Adapter, vorab:true) setzen keinen Anker. Sonst oben = Anfragestart, unten =
     Eingang; ist performance.now seit dem Anfragestart zurueckgelaufen, setzt die Antwort keine Zeitbasis. */
- const recvPerf=perfNow(),gueltig=res&&res.vorab!==true&&Number.isFinite(res.serverNow)&&Number.isFinite(reqPerf)&&Number.isFinite(recvPerf)&&recvPerf>=reqPerf&&perfGen===reqGen;
+ const recvPerf=perfNow(),gueltig=res&&res.vorab!==true&&Number.isFinite(res.serverNow)&&Number.isFinite(reqPerf)&&Number.isFinite(recvPerf)&&recvPerf>=reqPerf&&perfGen===reqGen
+  /* Folgecommit f20535e (Codex P2): Schlaf waehrend der Anfrage (Browseruhr laeuft > 2 s weiter als performance.now) */
+  &&Number.isFinite(reqWall)&&(Date.now()-reqWall)-(recvPerf-reqPerf)<=2000;
  srvBase=gueltig?{t:res.serverNow,p:reqPerf}:null;srvLo=gueltig?{t:res.serverNow,p:recvPerf}:null;
  if(gueltig&&startAbruf!==0)startAbruf=3;
  if(gueltig)wallMark={w:Date.now(),v:recvPerf};
@@ -776,7 +779,7 @@ function mount(el,api,opts={}){
      if(!testURL(next)||next.backstageRoomId!==prior.backstageRoomId)close();
    }else if(dialog.querySelector('.bigperson')&&!api.demo&&!pending){
      const y=dialog.scrollTop;profile(next);dialog.scrollTop=y
-   }
+   }else if(dialog.querySelector('.bigperson')&&!api.demo&&pending){profilStand=null}/* Folgecommit f20535e (Pruefer B P3-4): neue Daten nach pending nachholen */
  }
  busy=false;paint(quiet);
  /* Weg A: genau ein stiller Startabruf je Mount, nur bei Vorab-Daten und takeWindow; ein schon laufender
