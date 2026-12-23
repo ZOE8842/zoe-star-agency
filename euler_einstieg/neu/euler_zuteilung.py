@@ -37,6 +37,14 @@ HANDLE_RE = re.compile(r"[a-z0-9_.]{1,64}", re.ASCII)               # = euler_au
 FRISCH_S = 300                    # Pruefer-2 R2 P3-1: nur Raeume mit letzter Sichtung <= 5 Min. (ein Feed-Takt)
 
 
+def norm_handle(raw) -> str:
+    """Kopie von live_raster_sync.norm_handle (Abgleich mit 00, PAAR-0051): jeden Leerraum entfernen, klein schreiben,
+    alle fuehrenden @ entfernen; kein Text -> "". Muss gleich bleiben (Test vergleicht mit der Raster-Basis)."""
+    if not isinstance(raw, str):
+        return ""
+    return re.sub(r"\s+", "", raw).lower().lstrip("@")
+
+
 def _iso(dt: datetime) -> str:
     return dt.astimezone(timezone.utc).isoformat(timespec="milliseconds")
 
@@ -96,6 +104,16 @@ def _zeile(r: dict, rows, team_handles, jetzt: datetime) -> dict | None:
         hat_zeilen = bool(zeilen)
         if hat_zeilen and not seen:
             return None
+        # PAAR-0051 (Buero, 24.12.): der Raster kann den Handle einer neueren Zeile ohne gueltige ID uebernehmen und die
+        # alte ID behalten (gemischtes Paar). Verbunden wird per Handle. Deshalb muss der gewaehlte Handle zum JUENGSTEN
+        # belegten Paar aus ID und Handle passen (Zeilen mit sec_uid == creator und vorhandenem username). Ein neuer Name
+        # mit passender ID bleibt zulaessig; widersprechen sich Paare gleicher Zeit oder ist username kein Text: None.
+        # Fehlt username ganz (aeltere Eingaben), gibt es keinen Paarvergleich.
+        paare = [x for x in zeilen if x.get("sec_uid") == creator and "username" in x]
+        if paare:
+            letzter = max(_zeit(x) for x in paare)
+            if any(norm_handle(x["username"]) != handle for x in paare if _zeit(x) == letzter):
+                return None
         neueste = max(seen) if hat_zeilen else status
         if (jetzt - neueste).total_seconds() > FRISCH_S:
             return None                               # Sitzung womoeglich vorbei: nie fuer einen 4404-Halt zuteilen

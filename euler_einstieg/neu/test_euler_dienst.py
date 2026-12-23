@@ -713,6 +713,65 @@ class Zuteilung(Basis):
                 rooms, _, _ = raster.build_feed(gut, {"test_creator": lang})
                 self.assertIsNotNone(Z._zeile(rooms[(markt, T.ROOM)], gut, set(), jetzt))
 
+    def test_frische_id_mit_fremdem_handle(self):
+        """PAAR-0051 (Buero, 24.12.), direkt: der gewaehlte Handle muss zum juengsten belegten Paar aus ID und
+        Handle passen; ein neuer Name mit passender ID bleibt zulaessig; Konflikt gleicher Zeit -> None."""
+        jetzt = datetime.fromtimestamp(T.NOW / 1000, timezone.utc)
+        for markt in ("DE", "FR"):
+            with self.subTest(markt=markt):
+                r = kandidat(market=markt, handle="anderer", status_at=E.iso(T.NOW - 1000))
+                alt = dict(sichtungen(T.ROOM, 60)[0], sec_uid=CREATOR, username="test_creator")
+                neu = dict(sichtungen(T.ROOM, 1)[0], sec_uid="", username="anderer")
+                self.assertIsNone(Z._zeile(r, [alt, neu], set(), jetzt))
+                neu["sec_uid"] = CREATOR
+                self.assertIsNotNone(Z._zeile(r, [neu, alt], set(), jetzt))
+                konflikt = dict(neu, username="test_creator")
+                self.assertIsNone(Z._zeile(r, [neu, konflikt], set(), jetzt))
+                # Normalisierung wie der Raster (norm_handle): Leerraum entfernen, klein, fuehrende @
+                for roh in ("@Anderer", " anderer ", "@@ANDERER", "and erer"):
+                    self.assertIsNotNone(Z._zeile(r, [dict(neu, username=roh)], set(), jetzt), roh)
+                # username vorhanden, aber kein Text: belegt kein Paar -> None
+                self.assertIsNone(Z._zeile(r, [dict(neu, username=None)], set(), jetzt))
+                # username fehlt ganz (aeltere Eingaben ohne Namen): kein Paarvergleich, wie bisher
+                ohne_name = {k: v for k, v in neu.items() if k != "username"}
+                self.assertIsNotNone(Z._zeile(r, [ohne_name], set(), jetzt))
+
+    def test_norm_handle_gleich_wie_raster(self):
+        """Abgleich mit 00 (PAAR-0051): euler_zuteilung.norm_handle == live_raster_sync.norm_handle (Basis)."""
+        waehlen()
+        for roh in ("@Anna", " anna ", "an na", "@@anna", "ANNA", "\tA n\nna@", "", None, 7, ["anna"]):
+            with self.subTest(roh=repr(roh)):
+                self.assertEqual(Z.norm_handle(roh), _RASTER.norm_handle(roh))
+
+    def test_mischidentitaet_ueber_echte_raster_zusammenfuehrung(self):
+        """PAAR-0051 ueber den echten build_feed (basis/live_raster_sync.py): gueltige ID A mit Handle 'test_creator',
+        danach gleicher Raum mit leerer ID und Handle 'anderer'. Der Raster behaelt A und nimmt 'anderer' -> die
+        Zuteilung darf das gemischte Paar nicht zuteilen, weder bei 60 s noch bei 301 s. Echte Umbenennung mit
+        passender ID bleibt zulaessig."""
+        jetzt = datetime.fromtimestamp(T.NOW / 1000, timezone.utc)
+        waehlen()
+        raster = _RASTER
+        def zeile(alter_s, sec, name):
+            return {"username": name, "room_id": T.ROOM, "sec_uid": sec, "zuschauer": 5, "channel": "test",
+                    "_batch_at": datetime.fromtimestamp((T.NOW - alter_s * 1000) / 1000, timezone.utc)}
+        for lang, markt in (("de", "DE"), ("fr", "FR")):
+            master = {"test_creator": lang, "anderer": lang, "neuer_name": lang}
+            for alter in (60, 301):
+                with self.subTest(markt=markt, alter=alter):
+                    rows = [zeile(alter, CREATOR, "test_creator"), zeile(1, "", "anderer")]
+                    rooms, _, _ = raster.build_feed(rows, master)
+                    r = rooms[(markt, T.ROOM)]
+                    self.assertEqual((r["creator_id"], r["handle"]), (CREATOR, "anderer"))   # gemischt (Raster)
+                    self.assertIsNone(Z._zeile(r, rows, set(), jetzt))
+            with self.subTest(markt=markt, fall="umbenennung"):
+                rows = [zeile(60, CREATOR, "test_creator"), zeile(1, CREATOR, "neuer_name")]
+                rooms, _, _ = raster.build_feed(rows, master)
+                r = rooms[(markt, T.ROOM)]
+                self.assertEqual((r["creator_id"], r["handle"]), (CREATOR, "neuer_name"))
+                z = Z._zeile(r, rows, set(), jetzt)
+                self.assertIsNotNone(z)
+                self.assertEqual(z["handle"], "neuer_name")
+
     def test_nur_frisch_gesehene_raeume(self):
         """Pruefer-2 R2 P3-1: letzte Sichtung (Feed oder status_at) hoechstens 5 Min. vor dem Schreiben."""
         alt = kandidat(status_at=E.iso(T.NOW - 301_000))
