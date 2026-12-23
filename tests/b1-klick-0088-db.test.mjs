@@ -689,13 +689,13 @@ test('v6.3 P1: beantwortet ohne ausreichende Belege - Erneuerung erst nach 10 Mi
   }
 })
 
-test('v6.3 P2: fremde unbeantwortete Anforderung aelter als 15 Min. (Pruefdienst verwirft sie) -> pruefung_nicht_moeglich, kein Auftrag', async () => {
+test('v6.3 P2: fremde unbeantwortete Anforderung aelter als 21 Min. (Pruefdienst verwirft sie, v6.6 inkl. Sync) -> pruefung_nicht_moeglich, kein Auftrag', async () => {
   const h = await db()
-  const r0 = new Date(Date.now() - 20 * 60_000).toISOString()
+  const r0 = new Date(Date.now() - 22 * 60_000).toISOString()
   await h.room({req: r0})
   const c = await h.click()
   assert.deepEqual([c.ok, c.reason], [false, 'pruefung_nicht_moeglich'], JSON.stringify(c))
-  assert.ok(c.retry_in_s > 2300 && c.retry_in_s <= 2400, String(c.retry_in_s))
+  assert.ok(c.retry_in_s > 2180 && c.retry_in_s <= 2280, String(c.retry_in_s))   // v6.6: 22 Min. alt -> 38 Min. bis 60
   assert.equal(+(await h.req()), +new Date(r0))
   assert.equal((await h.pg.query(`select count(*)::int n from public.live_take_orders`)).rows[0].n, 0)
 })
@@ -743,7 +743,7 @@ for (const name of ['Sichtung', 'Befund']) {
 test('v6.4 Codex P2: wartender Auftrag haengt sich nicht an eine tote fremde Anforderung (> 15 Min.) -> pruefung_nicht_moeglich', async () => {
   const h = await db()
   const c = await budgetWartend(h)
-  await h.pg.query(`update public.live_rooms set check_requested_at = now() - interval '20 minutes' where room_id = $1`, [ROOM])
+  await h.pg.query(`update public.live_rooms set check_requested_at = now() - interval '22 minutes' where room_id = $1`, [ROOM])
   const before = await h.req()
   const f = await h.finish(c.order)
   assert.deepEqual([f.state, f.reason], ['abgelehnt', 'pruefung_nicht_moeglich'], JSON.stringify(f))
@@ -838,8 +838,8 @@ test('v6.5 Pruefer B P2-1: angehaengter Auftrag endet, sobald die unbeantwortete
   const c = await h.click()
   assert.equal((await h.order(c.order)).request_kind, 'angehaengt')
   // 2 Min. spaeter: Anforderung 16 Min. alt, weiter unbeantwortet
-  await h.pg.query(`update public.live_rooms set check_requested_at = check_requested_at - interval '2 minutes'`)
-  await h.pg.query(`update public.live_take_orders set request_at = request_at - interval '2 minutes', click_req_at = click_req_at - interval '2 minutes' where id = $1`, [c.order])
+  await h.pg.query(`update public.live_rooms set check_requested_at = check_requested_at - interval '8 minutes'`)
+  await h.pg.query(`update public.live_take_orders set request_at = request_at - interval '8 minutes', click_req_at = click_req_at - interval '8 minutes' where id = $1`, [c.order])
   assert.deepEqual(await h.finish(c.order).then((f) => [f.state, f.reason]), ['abgelehnt', 'pruefung_nicht_moeglich'])
 })
 
@@ -850,9 +850,9 @@ test('v6.5 Pruefer B P2-1: eigene unbeantwortete Anforderung > 15 Min. mit verbr
   await h.pg.query(`insert into public.live_check_attempts (market, room_id, creator_id, kind, attempted_at) values ('DE',$1,$2,'unbeantwortet',$3)`, [ROOM, SEC, r0])
   const c = await h.click()
   assert.equal((await h.order(c.order)).request_kind, 'angehaengt')
-  await h.pg.query(`update public.live_check_attempts set attempted_at = attempted_at - interval '2 minutes' where room_id = $1`, [ROOM])
-  await h.pg.query(`update public.live_rooms set check_requested_at = check_requested_at - interval '2 minutes'`)
-  await h.pg.query(`update public.live_take_orders set request_at = request_at - interval '2 minutes', click_req_at = click_req_at - interval '2 minutes' where id = $1`, [c.order])
+  await h.pg.query(`update public.live_check_attempts set attempted_at = attempted_at - interval '8 minutes' where room_id = $1`, [ROOM])
+  await h.pg.query(`update public.live_rooms set check_requested_at = check_requested_at - interval '8 minutes'`)
+  await h.pg.query(`update public.live_take_orders set request_at = request_at - interval '8 minutes', click_req_at = click_req_at - interval '8 minutes' where id = $1`, [c.order])
   assert.deepEqual(await h.finish(c.order).then((f) => [f.state, f.reason]), ['abgelehnt', 'pruefung_nicht_moeglich'])
 })
 
@@ -894,4 +894,136 @@ test('v6.5 Pruefer A/B P3: Nachholweg fordert nur mit frischer Sichtung (<= 6 Mi
   assert.equal(f.state, 'offen', JSON.stringify(f))
   assert.equal(await h.attempts(), 30)
   assert.equal(await h.req(), null)
+})
+
+// ---- v6.6 (Codex P2/P3 zu 9685996) ----
+test('v6.6 Codex P2: eigene Anforderung > 15 Min., Antwort aus der Sperrwartezeit -> keine neue Anforderung', async () => {
+  const h = await db()
+  const r0 = new Date(Date.now() - 16 * 60_000).toISOString()
+  await h.room({req: r0})
+  await h.pg.query(`insert into public.live_check_attempts (market, room_id, creator_id, kind, attempted_at) values ('DE',$1,$2,'neu',$3)`, [ROOM, SEC, r0])
+  await h.pg.exec('begin')
+  try {
+    await h.pg.query(`select pg_sleep(0.3)`)
+    await h.befund('eligible')                                    // checked_at = Uhrzeit > now(): gerade eingetroffene Antwort
+    await h.seen()
+    const c = await h.click()
+    assert.equal(await h.attempts(), 1, JSON.stringify(c))         // keine Erneuerung, Wiederholung nicht verbraucht
+    assert.equal((await h.req()).toISOString(), r0)
+  } finally { await h.pg.exec('rollback') }
+})
+
+test('v6.6 Codex P2: fremde Anforderung > 21 Min., Antwort aus der Sperrwartezeit -> kein pruefung_nicht_moeglich', async () => {
+  const h = await db()
+  const r0 = new Date(Date.now() - 22 * 60_000).toISOString()
+  await h.room({req: r0})
+  await h.pg.exec('begin')
+  try {
+    await h.pg.query(`select pg_sleep(0.3)`)
+    await h.befund('eligible')
+    await h.seen()
+    const c = await h.click()
+    assert.notEqual(c.reason, 'pruefung_nicht_moeglich', JSON.stringify(c))
+    assert.equal((await h.req()).toISOString(), r0)
+  } finally { await h.pg.exec('rollback') }
+})
+
+test('v6.6 Codex P2: angehaengter Auftrag endet nicht, wenn die Antwort in der Sperrwartezeit eintrifft', async () => {
+  const h = await db()
+  await h.room({req: new Date(Date.now() - 14 * 60_000).toISOString()})
+  const c = await h.click()
+  assert.equal((await h.order(c.order)).request_kind, 'angehaengt')
+  await h.pg.query(`update public.live_rooms set check_requested_at = check_requested_at - interval '8 minutes'`)
+  await h.pg.query(`update public.live_take_orders set request_at = request_at - interval '8 minutes', click_req_at = click_req_at - interval '8 minutes' where id = $1`, [c.order])
+  await h.pg.exec('begin')
+  try {
+    await h.pg.query(`select pg_sleep(0.3)`)
+    await h.befund('eligible')
+    const f = await h.finish(c.order)
+    assert.notEqual(f.reason, 'pruefung_nicht_moeglich', JSON.stringify(f))
+    assert.equal(f.state, 'offen', JSON.stringify(f))
+  } finally { await h.pg.exec('rollback') }
+})
+
+test('v6.6 Codex P3: Nachholweg fordert bei zukuenftiger Sichtung nicht an', async () => {
+  const h = await db()
+  const c = await budgetWartend(h)
+  await h.pg.query(`update public.live_rooms set status_at = now() + interval '1 minute' where room_id = $1`, [ROOM])
+  const f = await h.finish(c.order)
+  assert.equal(f.state, 'offen', JSON.stringify(f))
+  assert.equal(await h.attempts(), 30)
+  assert.equal(await h.req(), null)
+})
+
+test('v6.6 Codex P3: Nachholweg fordert bei Sichtung genau 6 Min. alt nicht an (BOARD_ROOM_TTL_MS < 360000)', async () => {
+  const h = await db()
+  const c = await budgetWartend(h)
+  await h.pg.exec('begin')
+  try {
+    await h.pg.query(`update public.live_rooms set status_at = now() - interval '6 minutes' where room_id = $1`, [ROOM])
+    const f = await h.finish(c.order)
+    assert.equal(f.state, 'offen', JSON.stringify(f))
+    assert.equal(await h.attempts(), 30)
+    assert.equal(await h.req(), null)
+  } finally { await h.pg.exec('rollback') }
+})
+
+test('v6.6 Pruefer A P3-3: Nachholweg ohne frische Sichtung meldet eigenen Wartegrund (noch nicht geprueft)', async () => {
+  const h = await db()
+  const c = await budgetWartend(h)
+  await h.pg.query(`update public.live_rooms set status_at = clock_timestamp() - interval '10 minutes' where room_id = $1`, [ROOM])
+  assert.deepEqual(await h.finish(c.order).then((f) => [f.state, f.reason]), ['offen', 'wartet_sichtung_fuer_anforderung'])
+})
+
+test('v6.6 Pruefer A P3-6: eigene unbeantwortete Anforderung > 15 Min. mit freier Wiederholung -> Auftrag wartet', async () => {
+  const h = await db()
+  const r0 = new Date(Date.now() - 14 * 60_000).toISOString()
+  await h.room({req: r0})
+  await h.pg.query(`insert into public.live_check_attempts (market, room_id, creator_id, kind, attempted_at) values ('DE',$1,$2,'neu',$3)`, [ROOM, SEC, r0])
+  const c = await h.click()
+  assert.equal((await h.order(c.order)).request_kind, 'angehaengt')
+  await h.pg.query(`update public.live_check_attempts set attempted_at = attempted_at - interval '8 minutes' where room_id = $1`, [ROOM])
+  await h.pg.query(`update public.live_rooms set check_requested_at = check_requested_at - interval '8 minutes'`)
+  await h.pg.query(`update public.live_take_orders set request_at = request_at - interval '8 minutes', click_req_at = click_req_at - interval '8 minutes' where id = $1`, [c.order])
+  const f = await h.finish(c.order)
+  assert.equal(f.state, 'offen', JSON.stringify(f))
+  assert.equal(await h.attempts(), 1)
+})
+
+test('v6.6 (Oberchat SICHTUNG-1549): Schutzregel wertet eine Zukunftssichtung nicht als neue Sichtung nach der Antwort', async () => {
+  const h = await db()
+  const r0 = new Date(Date.now() - 20 * 60_000).toISOString()
+  await h.room({req: r0})
+  await h.pg.query(`insert into public.live_check_attempts (market, room_id, creator_id, kind, attempted_at) values ('DE',$1,$2,'neu',$3)`, [ROOM, SEC, r0])
+  await h.befund('eligible', {ago: '12 minutes'})                 // beantwortet, Antwort aelter als ERNEUERN_AB_MS
+  await h.pg.query(`update public.live_rooms set status_at = now() + interval '90 seconds' where room_id = $1`, [ROOM])
+  const g = (await h.pg.query(`select p_grund from public.live_take_halten('DE',$1,$2,$3::timestamptz,now())`, [ROOM, SEC, r0])).rows[0].p_grund
+  assert.equal(g, 'beantwortet')                                   // Zukunftssichtung zaehlt nicht (Raster: s.at <= now)
+})
+
+test('v6.6 Pruefer B P2-2: angehaengter Auftrag wartet bis 21 Min. (Antwort kann noch per Sync kommen), dann Ende', async () => {
+  const h = await db()
+  await h.room({req: new Date(Date.now() - 14 * 60_000).toISOString()})
+  const c = await h.click()
+  assert.equal((await h.order(c.order)).request_kind, 'angehaengt')
+  const schiebe = (iv) => Promise.all([
+    h.pg.query(`update public.live_rooms set check_requested_at = check_requested_at - $1::interval`, [iv]),
+    h.pg.query(`update public.live_take_orders set request_at = request_at - $2::interval, click_req_at = click_req_at - $2::interval where id = $1`, [c.order, iv])])
+  await schiebe('90 seconds')                                      // 15:30
+  assert.equal((await h.finish(c.order)).state, 'offen')
+  await schiebe('5 minutes')                                       // 20:30
+  assert.equal((await h.finish(c.order)).state, 'offen')
+  // Antwort trifft spaet ein, gepruefte Zeit 14:40 nach der Anforderung (vor der 15-Min.-Grenze)
+  await h.pg.query(`insert into public.live_eligibility_checks (market, creator_id, room_id, result, checked_at, source)
+    select 'DE', $1, $2, 'eligible', check_requested_at + interval '14 minutes 40 seconds', 'backstage_pruefdienst' from public.live_rooms where room_id = $2`, [SEC, ROOM])
+  const f = await h.finish(c.order)
+  assert.notEqual(f.reason, 'pruefung_nicht_moeglich', JSON.stringify(f))
+})
+
+test('v6.6 Pruefer B P2-2: fremde unbeantwortete Anforderung 20 Min. alt -> Klick haengt an (noch nicht tot)', async () => {
+  const h = await db()
+  await h.room({req: new Date(Date.now() - 20 * 60_000).toISOString()})
+  const c = await h.click()
+  assert.equal(c.ok, true, JSON.stringify(c))
+  assert.equal((await h.order(c.order)).request_kind, 'angehaengt')
 })

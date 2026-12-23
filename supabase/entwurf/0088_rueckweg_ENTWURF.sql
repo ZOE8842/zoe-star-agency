@@ -12,6 +12,7 @@ drop function if exists public.live_take_click(text, text, text, bigint, integer
 drop function if exists public.live_take_anfordern(text, text, text);
 drop function if exists public.live_take_halten(text, text, text, timestamptz, timestamptz);
 drop function if exists public.live_take_erneuern_ab();
+drop function if exists public.live_take_tot_ab();
 drop function if exists public.live_take_belege(text, text, text, timestamptz);
 drop function if exists public.live_take_beantwortet(text, text, text, timestamptz, timestamptz);
 drop function if exists public.live_take_close(bigint, text, text);
