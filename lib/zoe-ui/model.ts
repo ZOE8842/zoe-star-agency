@@ -172,8 +172,7 @@ export interface ZoeResponse {
   // Uhrabweichung (die Oberflaeche rechnet ab hier mit performance.now(), nicht mit der Browseruhr)
   takeWindow?: boolean;
   serverNow?: number;
-  vorab?: boolean; // vom Adapter vorab geladene Startdaten
-  vorabPerf?: number; // performance.now() beim Anlegen des Adapters (Zeitanker minus Hoechstalter, ui.js)
+  vorab?: boolean; // vom Adapter vorab geladene Startdaten (setzen keinen Zeitanker, ui.js stoesst einen Startabruf an)
   // R2 (03): aktiver Bestand der Masterliste (Haupt-PC, Health master_list) getrennt vom
   // 6-h-Ausschnitt (counts.master). total null = unbekannt; at = Stand der Datei.
   masterActive?: { total: number | null; at: number | null };

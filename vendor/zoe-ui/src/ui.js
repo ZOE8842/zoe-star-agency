@@ -114,18 +114,25 @@ function mount(el,api,opts={}){
  let perfLast=-Infinity;
  /* Folgecommit 0ad025b (Pruefer B P3-1): laeuft performance.now rueckwaerts, gilt die Zeitbasis als verloren
     (srvBase verworfen -> grau bis zu neuen Serverdaten), statt sie einzufrieren */
- const perfNow=()=>{const v=typeof performance!=='undefined'&&typeof performance.now==='function'?performance.now():NaN;if(!Number.isFinite(v))return NaN;if(v<perfLast){srvBase=null;perfLast=v;return NaN}perfLast=v;return v};
- let srvBase=null;
- const VORAB_MAX_MS=15000;/* = INITIAL_MAX_AGE_MS in components/zoe-ui/ZoeAdmin.tsx (Test vergleicht) */
- const srvNow=()=>{if(!srvBase)return NaN;const v=perfNow();return srvBase&&Number.isFinite(v)?srvBase.t+(v-srvBase.p):NaN};
+ const perfNow=()=>{const v=typeof performance!=='undefined'&&typeof performance.now==='function'?performance.now():NaN;if(!Number.isFinite(v))return NaN;if(v<perfLast){srvBase=null;srvLo=null;perfLast=v;return NaN}perfLast=v;return v};
+ /* Folgecommit 23a2cf1: zwei Schaetzungen der Serverzeit. srvBase (oben, Anker = Anfragestart) ueberschaetzt die
+    vergangene Zeit -> 180-s-Grenze konservativ; srvLo (unten, Anker = Eingang der Antwort) unterschaetzt sie ->
+    Zukunftspruefung streng. Vorab-Daten setzen nie einen Anker (Weg A, Oberchat): genau ein stiller Startabruf. */
+ let srvBase=null,srvLo=null,startAbruf=0;/* 0 = keiner, 1 = laeuft, 2 = gescheitert, 3 = erledigt */
+ const srvAt=w=>{const v=perfNow();const b=w==='lo'?srvLo:srvBase;return b&&Number.isFinite(v)?b.t+(v-b.p):NaN};
+ const srvNow=()=>srvAt('hi');
+ const srvLow=()=>srvAt('lo');
  /* Hinweis, wenn "Bestätigen" wegen zu alter, zukuenftiger oder fehlender Sichtung ruht; null = Knopf aktiv. Nur bei takeWindow. */
  function takeShut(p){
   if(!result||result.takeWindow!==true||!p)return null;
-  const n=srvNow();
-  if(!p.takeRoom||!Number.isFinite(p.takeUntil)||!Number.isFinite(p.seenAt)||!Number.isFinite(n)||p.seenAt>n)return 'LIVE-Sichtung fehlt. Bestätigen geht erst nach der nächsten Sichtung.';
+  const n=srvNow(),lo=srvLow();
+  if(!Number.isFinite(n)||!Number.isFinite(lo))return startAbruf===1?'Stand wird aktualisiert …':'Aktueller Stand fehlt noch. Bestätigen geht nach der nächsten Aktualisierung.';
+  if(!p.takeRoom||!Number.isFinite(p.takeUntil)||!Number.isFinite(p.seenAt)||p.seenAt>lo)return 'LIVE-Sichtung fehlt. Bestätigen geht erst nach der nächsten Sichtung.';
   if(n>p.takeUntil)return 'Zuletzt vor '+Math.max(0,Math.floor((n-p.seenAt)/60000))+' Min. LIVE gesehen. Bestätigen geht erst nach der nächsten Sichtung.';
   return null;
  }
+ /* Ablauf der Pruefung (scoutUntil): Serverzeit bei takeWindow, sonst wie bisher die Browseruhr */
+ function scoutAbgelaufen(p){return p.scoutUntil!=null&&(result?.takeWindow===true&&Number.isFinite(srvNow())?srvNow():Date.now())>=p.scoutUntil}
  function toast(msg,allow=false){if(disposed)return;clearTimeout(notice);let t=$('.toast');t.hidden=false;t.innerHTML=esc(msg)+(allow?btn('undo','Rückgängig'):'');notice=setTimeout(()=>t.hidden=true,5200)}
  function close(){if(dialog.open)dialog.close();cleanVideo?.();cleanVideo=null;dialog.innerHTML=''}
  function show(html,cl=''){
@@ -333,6 +340,7 @@ function mount(el,api,opts={}){
     (url?`<a class="ttlink" href="${esc(url)}" target="_blank" rel="noopener noreferrer">LIVE öffnen · extern ${ic('ExternalLink',14)}</a>`:'<small class="ttlink">Kein gültiger Link</small>')+'</article>';
  }
  function profile(p){
+ profilStand={id:p.id,shut:!!takeShut(p)};/* PROFIL-1904: gezeichneter Fensterstand */
  let stats=[[p.own&&!p.diamondsCalc?'Diamanten':'Diamanten (berechnet)'/* 7.1.9: Raumwert = Geschenke × Katalogpreis, kein Messwert */,fmt(p.live?p.diamonds:null)],[p.measuredDuration?'Dauer bei Messung':'Dauer',p.live?time(p.minutes):'–'],['Zuschauer',p.live&&p.eyes!=null?fmt(p.eyes):p.own&&p.live?'aktuell nicht gemessen'/* 7.1.9: viewers_now fehlt */:'–'],['Zuschauer gesamt',p.live&&p.views!=null?fmt(p.views):p.live&&Number.isFinite(p.viewsEst)?'ca. '+fmt(Math.round(p.viewsEst))+' (Schätzung laut Backstage)'/* 7.1.9: nie Messwert */:'–'],['Ø Zuschauer',p.live&&p.average!=null?fmt(p.average):p.live&&Number.isFinite(p.averageEst)?'ca. Ø '+fmt(Math.round(p.averageEst))+' (Schätzung laut Backstage)':'–'],['Aufrufe',fmt(p.live?p.plays:null)],['Likes',fmt(p.live?p.likes:null)],['Liga',esc(p.league||p.detail?.official?.league||'–')]];
  show(`<div data-id="${esc(p.id)}">${bar('Creator-Profil')}<div class="bigperson">${avatar(p)}<div><h2>@${esc(p.handle)}</h2><small>${p.market==='FR'?'Frankreich':'Deutschland'} · ${label(p)} ${p.live?'· LIVE':''}</small></div></div>
  ${p.live?`${p.own?'<div id="preview"></div>':''/* 22.12.: kein Video-Platzhalter fuer fremde LIVEs */}${api.demo?'<small>Beispielprofil · simulierte LIVE-Daten</small>':(liveURL(p)?`<a href="${esc(liveURL(p))}" target="_blank" rel="noopener noreferrer" title="Externe Seite (TikTok)">LIVE öffnen · extern ${ic('ExternalLink',16)}</a>`:'<small>Kein gültiger TikTok-Link (Handle ungeprüft oder Stand unklar).</small>')+(testURL(p)?btn('room-test','LIVE ansehen','restore'):'')}`:''}
@@ -588,14 +596,13 @@ function mount(el,api,opts={}){
  const dialogId=dialog.open&&dialog.querySelector('[data-id]')?.dataset.id;
  const prior=dialogId&&result?.items.find(i=>i.id===dialogId);
  result=res;
- /* Klickfenster: vorab geladene Startdaten (Adapter, vorab:true) entstanden nach dem Navigationsbeginn =
-    performance-Nullpunkt -> Anker 0, sonst Start der Anfrage. Beides ueberschaetzt die vergangene Zeit nur
-    (Knopf eher zu frueh grau, nie zu spaet), ohne Browseruhr. */
- /* Folgecommit 0ad025b (Codex/Pruefer B P2): bei Vorab-Daten Anker = Anlegen des Adapters (vorabPerf) minus
-    Hoechstalter der Vorab-Daten (15 s, ZoeAdmin INITIAL_MAX_AGE_MS), mindestens 0. Gilt fuer hartes Laden und
-    Navigation innerhalb der App; ohne gueltigen vorabPerf kein Anker (grau bis zu neuen Daten). */
- const anker=res&&res.vorab===true?(Number.isFinite(res.vorabPerf)?Math.max(0,res.vorabPerf-VORAB_MAX_MS):NaN):reqPerf;
- srvBase=Number.isFinite(res&&res.serverNow)&&Number.isFinite(anker)?{t:res.serverNow,p:anker}:null;takeKey=takeShutKey();
+ /* Folgecommit 23a2cf1: Vorab-Daten (Adapter, vorab:true) setzen keinen Anker. Sonst oben = Anfragestart, unten =
+    Eingang; ist performance.now seit dem Anfragestart zurueckgelaufen, setzt die Antwort keine Zeitbasis. */
+ const recvPerf=perfNow(),gueltig=res&&res.vorab!==true&&Number.isFinite(res.serverNow)&&Number.isFinite(reqPerf)&&Number.isFinite(recvPerf)&&recvPerf>=reqPerf;
+ srvBase=gueltig?{t:res.serverNow,p:reqPerf}:null;srvLo=gueltig?{t:res.serverNow,p:recvPerf}:null;
+ if(gueltig&&startAbruf!==0)startAbruf=3;
+ const startNoetig=res&&res.vorab===true&&res.takeWindow===true&&startAbruf===0;if(startNoetig)startAbruf=1;
+ takeKey=takeShutKey();
  lastOk=Date.now();stale=false;bgFailed=false;/* Codex P2 (Abgleich 1.7): vor dem Profil-Neuaufbau */
  if(prior){
    const next=res.items.find(i=>i.id===dialogId);
@@ -608,7 +615,11 @@ function mount(el,api,opts={}){
    }
  }
  busy=false;paint(quiet);
+ /* Weg A: genau ein stiller Startabruf je Mount, nur bei Vorab-Daten und takeWindow; ein schon laufender
+    regulaerer Abruf zaehlt (er erhoeht token, die Startantwort wird dann verworfen) */
+ if(startNoetig&&!disposed)Promise.resolve().then(()=>{if(!disposed&&!busy)refresh(true);else if(startAbruf===1&&!busy)startAbruf=2});
  }catch(e){if(token!==now)return;busy=false;markBusy(false);
+ if(startAbruf===1){startAbruf=2;takeKey='';}/* Weg A: Startabruf gescheitert, keine Wiederholung */
  /* ZOE-Patch P6: misslungener Hintergrund-Refresh laesst den letzten Stand stehen und meldet es */
  if(quiet&&result){if(dialog.className==='room-test-dialog')close();bgFailed=true;
    /* Codex P2 (Abgleich 1.7): offenes Profil ohne veralteten LIVE-Link neu zeichnen */
@@ -643,15 +654,19 @@ function mount(el,api,opts={}){
  if(s!==stale||force){stale=s;if(s&&dialog.open&&dialog.querySelector('[data-id]'))close();paint(true)}
  }
  /* Klickfenster: Schluessel der ruhenden Karten; aendert er sich, Liste und ggf. offenes Profil neu zeichnen */
- let takeKey='';
+ let takeKey='',profilStand=null;
+ /* PROFIL-1904: jedes Zuruecksetzen von pending holt checkTake nach (nicht nach dem Schliessen der Ansicht) */
+ function pendingAus(){pending=false;if(!disposed)checkTake()}
  function takeShutKey(){return result&&result.takeWindow===true&&Array.isArray(result.items)?result.items.filter(i=>!i.own&&takeShut(i)).map(i=>i.id).join(','):''}
  function checkTake(){
   if(disposed||!result)return;
-  const k=takeShutKey();if(k===takeKey)return;const alt=new Set(takeKey.split(',')),neu=new Set(k.split(','));takeKey=k;paint(true);
-  /* nur ein offenes Profil (.bigperson, nicht Demo), nur wenn sich genau dieses aendert; Scrollposition bleibt */
-  if(!dialog.open||api.demo||!dialog.querySelector('.bigperson'))return;
+  /* Liste sofort neu, wenn sich die Menge ruhender Karten aendert (auch waehrend pending) */
+  const k=takeShutKey();if(k!==takeKey){takeKey=k;paint(true)}
+  /* PROFIL-1904: offenes Profil (.bigperson, nicht Demo) neu, sobald sein gezeichneter Stand nicht mehr stimmt und
+     nichts laeuft; sonst beim naechsten Aufruf (pendingAus ruft checkTake). Scrollposition bleibt. */
+  if(pending||!dialog.open||api.demo||!dialog.querySelector('.bigperson'))return;
   const id=dialog.querySelector('[data-id]')?.dataset?.id,p=id&&result.items.find(i=>i.id===id);
-  if(p&&!pending&&alt.has(id)!==neu.has(id)){const y=dialog.scrollTop;profile(p);dialog.scrollTop=y}
+  if(p&&(!profilStand||profilStand.id!==id||profilStand.shut!==!!takeShut(p))){const y=dialog.scrollTop;profile(p);dialog.scrollTop=y}
  }
  const staleTimer=setInterval(()=>{checkStale();checkTake()},15000);
  function resetView(){
@@ -699,13 +714,13 @@ function mount(el,api,opts={}){
    /* Codex B1-0831: Ansicht abgebaut oder andere Entscheidung waehrend der Antwort -> genau diesen Auftrag abbrechen */
    if(disposed)return cancelOrder(order);
    if(gen!==autoGen){cancelOrder(order);return toast('Auswahl durch eine andere Aktion beendet. Nicht reserviert.')}
-   close();await refresh();pending=false;
+   close();await refresh();pendingAus();
    if(disposed)return cancelOrder(order);
    if(gen!==autoGen){cancelOrder(order);return toast('Auswahl durch eine andere Aktion beendet. Nicht reserviert.')}
    return startOrder(p,order,e.expiresAt)}
- if(state==='mine'&&e?.retry==='pruefung'&&!confirm){close();await refresh();pending=false;if(gen!==autoGen)return;return startAuto(p.id,p.version,p)}
+ if(state==='mine'&&e?.retry==='pruefung'&&!confirm){close();await refresh();pendingAus();if(gen!==autoGen)return;return startAuto(p.id,p.version,p)}
  close();await refresh();toast(typeof e?.zoe==='string'?e.zoe:'Änderung nicht bestätigt. Bitte Status prüfen.')}/* ZOE-Patch P4 (toast escaped selbst) */
- finally{pending=false}
+ finally{pendingAus()}
  }
  /* ENTWURF 0088: Warten auf den Abschluss genau eines Auftrags. Abfragen verlaengern nichts; reserviert
     wird nur, wenn der Server (live_take_finish) alles belegt. Abbruch, andere Entscheidung, Ansichts- oder
@@ -764,7 +779,7 @@ function mount(el,api,opts={}){
        if(disposed||autoGen!==mine)return;
        toast(ok?'Statusabfrage fehlgeschlagen, Auswahl abgebrochen. Nicht reserviert.':CANCEL_UNCONFIRMED);
      }
-   }finally{pending=false}
+   }finally{pendingAus()}
  };
  later();
  }
@@ -817,7 +832,7 @@ function mount(el,api,opts={}){
      if(e?.retry==='pruefung'&&current()){showWait(waiting);later()}
      else if(e?.retry==='auftrag'&&Number.isSafeInteger(e?.order)){stopAuto();/* Pruefer-P3: keine Waise */await refresh();if(await cancelOrder(e.order))toast('Auswahl abgebrochen. Nicht reserviert.')}
      else{stopAuto();await refresh();toast(typeof e?.zoe==='string'?e.zoe:'Änderung nicht bestätigt. Bitte Status prüfen.')}
-   }finally{pending=false}
+   }finally{pendingAus()}
  };
  later();
  }
@@ -828,7 +843,10 @@ function mount(el,api,opts={}){
  if(b?.dataset.a==='warn-ok'){const w=$('#take-warn');if(w){w.hidden=true;w.innerHTML=''}return}
  /* Hotfix 7.1.5 (Codex-P2): jede Entscheidung beendet ein automatisches Bestaetigen, auch waehrend eines Versuchs */
  /* Klickfenster: abgelaufenes "Bestätigen" vor stopAuto abfangen (bricht sonst einen laufenden Auftrag ab) */
- if(b?.dataset.a==='mine'){const did=b.closest('[data-id]')?.dataset.id,q=result?.items.find(i=>i.id===did);const w=q&&takeShut(q);if(w)return toast(w)}
+ if(b?.dataset.a==='mine'){const did=b.closest('[data-id]')?.dataset.id,q=result?.items.find(i=>i.id===did);
+  /* Oberchat 18:59: abgelaufene Pruefung vor stopAuto abweisen (gleiche Zeitquelle wie unten, scoutAbgelaufen) */
+  if(q&&scoutAbgelaufen(q)){close();refresh(true);return toast('Prüfung abgelaufen. Daten werden neu geladen.')}
+  const w=q&&takeShut(q);if(w)return toast(w)}
  if(b&&['off','mine','active','undo','global-active','confirm-off'].includes(b.dataset.a))stopAuto();
  /* ENTWURF 0088 (Pruefer-P2 7054c37): Abbrechen wirkt auch waehrend einer laufenden Abfrage */
  if(b?.dataset.a==='cancel-take'){stopAuto();return toast('Automatische Bestätigung abgebrochen.')}
@@ -847,7 +865,7 @@ function mount(el,api,opts={}){
    return go(view)
  }/* ZOE-1.1 U6 + 1.3: veraltete Anfragen verwirft token in refresh() */
  /* Klickfenster: Ablauf der Pruefung ueber die Serverzeit, solange bekannt (nicht ueber die Browseruhr) */
- if((a==='profile'||a==='mine')&&p&&p.scoutUntil!=null&&(result?.takeWindow===true&&Number.isFinite(srvNow())?srvNow():Date.now())>=p.scoutUntil){close();refresh(true);return toast('Prüfung abgelaufen. Daten werden neu geladen.')}
+ if((a==='profile'||a==='mine')&&p&&scoutAbgelaufen(p)){close();refresh(true);return toast('Prüfung abgelaufen. Daten werden neu geladen.')}
  if(a==='profile'&&p&&(stale||bgFailed))return toast('Stand veraltet. Bitte zuerst aktualisieren.');
  if(a==='room-test'&&p&&testURL(p)){
    return show(bar('LIVE-Ansicht')+roomTestMarkup(p,testURL(p),liveURL(p)),'room-test-dialog');
@@ -912,7 +930,7 @@ function mount(el,api,opts={}){
  listen('change',e=>{if(e.target.tagName==='SELECT'){order=e.target.value;offset=0;refresh()}});
  listen('submit',async e=>{e.preventDefault();
  /* ZOE 1.4: globales Deaktivieren (eigene Admin-Aktion), Fehlertext vom Server anzeigen */
- if(e.target.dataset.global==='deactivate'){stopAuto();if(pending)return;const id=e.target.dataset.id,p=result?.items.find(i=>i.id===id),reason=(e.target.querySelector('textarea')?.value||'').trim();if(!p||reason.length<3||reason.length>200){toast('Bitte eine Begründung mit 3 bis 200 Zeichen eingeben.');return}pending=true;try{await api.global({id:p.id,action:'deactivate',version:p.version,confirm:'GLOBAL:deactivate:'+p.id,reason});close();await refresh();toast('Global deaktiviert',false)}catch(err){close();await refresh();toast(typeof err?.zoe==='string'?err.zoe:'Nicht geändert. Bitte Status prüfen.')}finally{pending=false}return}
+ if(e.target.dataset.global==='deactivate'){stopAuto();if(pending)return;const id=e.target.dataset.id,p=result?.items.find(i=>i.id===id),reason=(e.target.querySelector('textarea')?.value||'').trim();if(!p||reason.length<3||reason.length>200){toast('Bitte eine Begründung mit 3 bis 200 Zeichen eingeben.');return}pending=true;try{await api.global({id:p.id,action:'deactivate',version:p.version,confirm:'GLOBAL:deactivate:'+p.id,reason});close();await refresh();toast('Global deaktiviert',false)}catch(err){close();await refresh();toast(typeof err?.zoe==='string'?err.zoe:'Nicht geändert. Bitte Status prüfen.')}finally{pendingAus()}return}
  const inputs=[...e.target.querySelectorAll('input')];try{await api.saveSlots(e.target.dataset.id,inputs.flatMap((f,i)=>f.value?[weekdays[i]+' '+f.value]:[]));close();await refresh();toast('Zeiten gespeichert')}catch{close();toast('Nicht gespeichert')}});
  dialog.addEventListener('cancel',e=>{e.preventDefault();close()});
  dialog.addEventListener('click',e=>{if(e.target===dialog&&e.clientX<dialog.getBoundingClientRect().left)close()});
