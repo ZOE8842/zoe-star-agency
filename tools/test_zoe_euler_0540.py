@@ -192,3 +192,23 @@ class TestPrueferBefunde(unittest.TestCase):
             self.assertEqual(r.stats["no_gift"], 1)
         # repeatEnd "1" beendet die Serie wie 1
         self.assertEqual(len(one(msg(5, repeatEnd="1", gift=dict(name="Rose", type=1)))), 1)
+
+
+class TestEuler0553Laenge(unittest.TestCase):
+    def test_event_id_hoechstens_200_zeichen(self):
+        # 19-stellige Raum-ID, wl_19: 172 Ziffern -> 200 Zeichen zulaessig, 173 -> 201 Zeichen verworfen
+        for market in ("DE", "FR"):
+            r = context(market)
+            ok = one(msg(1, groupId="1" * 172), room=r)
+            self.assertEqual([len(x["event_id"]) for x in ok], [200], market)
+            r = context(market)
+            self.assertEqual(one(msg(2, groupId="1" * 173), room=r), [], market)
+            self.assertEqual(r.stats["event_id_invalid"], 1, market)
+            self.assertEqual(r.seen, set(), market)                       # nicht als gesehen gemerkt
+            # fuehrende Nullen zaehlen nach der Normalisierung nicht: 50 Nullen + 172 Ziffern -> 200 Zeichen
+            r = context(market)
+            self.assertEqual([len(x["event_id"]) for x in one(msg(3, groupId="0" * 50 + "1" * 172), room=r)], [200])
+            r = context(market)
+            self.assertEqual(one(msg(4, groupId="0" * 50 + "1" * 173), room=r), [])
+            # kein Ausweichen auf msgId bei zu langer Gruppe
+            self.assertEqual(r.stats["event_id_invalid"], 1)

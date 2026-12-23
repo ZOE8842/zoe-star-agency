@@ -61,6 +61,8 @@ def digits(value, size=32):
 # wie supporter_gifts.SEC_UID_RE/watch_from_items: Format und mindestens ein Grossbuchstabe
 SEC_UID_RE = re.compile(r"^[A-Za-z0-9_-]{20,128}\Z")
 WATCH_MAX_AGE_MS = 300000
+# gleiche Regel wie EventSchema.event_id in app/api/sync/live-rooms/route.ts
+EVENT_ID_RE = re.compile(r"[A-Za-z0-9:_.-]{3,200}")
 
 
 def watch_index(snapshot, now):
@@ -252,6 +254,11 @@ class Room:
             category = "visit"
             # wie supporter_gifts.visit_event: ein Besuch je Raum und Supporter
             event_id = f"v:{self.base['room_id']}:wl_{ref}"
+            # EULER-0553: fertige ID vor dem Merken pruefen wie die Import-API (^[A-Za-z0-9:_.-]{3,200}$);
+            # zu lang -> auslassen, weder kuerzen noch auf msgId ausweichen
+            if not EVENT_ID_RE.fullmatch(event_id):
+                self.stats["event_id_invalid"] += 1
+                return
         else:
             category = "gift"
             gift = data.get("gift")
@@ -294,6 +301,11 @@ class Room:
                 self.stats["no_event_id"] += 1
                 return
             event_id = f"g:{self.base['room_id']}:{series}:wl_{ref}"
+            # EULER-0553: fertige ID vor dem Merken pruefen wie die Import-API (^[A-Za-z0-9:_.-]{3,200}$);
+            # zu lang -> auslassen, weder kuerzen noch auf msgId ausweichen
+            if not EVENT_ID_RE.fullmatch(event_id):
+                self.stats["event_id_invalid"] += 1
+                return
             if ("*", event_id) in self.seen or (self.base["market"], event_id) in self.seen or event_id in events:
                 self.stats["duplicate"] += 1  # erstes Ereignis gilt (wie Tally.seen_ids)
                 return
