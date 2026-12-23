@@ -6,12 +6,8 @@ import assert from 'node:assert/strict'
 import {readFileSync} from 'node:fs'
 import {PGlite} from '@electric-sql/pglite'
 
-const M = readFileSync(new URL('../supabase/entwurf/0088_live_take_orders_ENTWURF.sql', import.meta.url), 'utf8').replace(/
-/g, '
-')   // Zeilenenden unabhaengig von autocrlf
-const BACK = readFileSync(new URL('../supabase/entwurf/0088_rueckweg_ENTWURF.sql', import.meta.url), 'utf8').replace(/
-/g, '
-')
+const M = readFileSync(new URL('../supabase/entwurf/0088_live_take_orders_ENTWURF.sql', import.meta.url), 'utf8').replace(/\r\n/g, '\n')   // Zeilenenden unabhaengig von autocrlf
+const BACK = readFileSync(new URL('../supabase/entwurf/0088_rueckweg_ENTWURF.sql', import.meta.url), 'utf8').replace(/\r\n/g, '\n')
 const A = '00000000-0000-4000-8000-00000000000a'   // Admin Nesip
 const B = '00000000-0000-4000-8000-00000000000b'   // zweiter Admin
 const SEC = 'sec_anna', ROOM = '7001'
