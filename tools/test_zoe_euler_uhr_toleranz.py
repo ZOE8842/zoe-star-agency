@@ -29,7 +29,8 @@ class TestGrenzen(unittest.TestCase):
 
     def test_alter_grenzen(self):
         # Alter = NOW - generated_at
-        for alter, ok in ((-30000, True), (-30001, False), (-1, True), (0, True),
+        # VERTRAG-0100 (00, Vertragstest auf bd7fe4d): dazu -1 s; 0, -1 ms, -30 s, knapp darueber, obere Grenze
+        for alter, ok in ((-30000, True), (-30001, False), (-1000, True), (-1, True), (0, True),
                           (300000, True), (300001, False)):
             for zulu in (False, True):                                   # R2 (Pruefer P3): Server liefert "...Z"
                 with self.subTest(alter=alter, zulu=zulu):
