@@ -14,7 +14,7 @@
 
 import { requireAdmin } from "@/lib/supabase/auth-helpers";
 import { hasLiveAccess } from "@/lib/live/data";
-import { nextScoutWindowStart, scoutWindowStart, sourceState, type HealthRow } from "@/lib/live/view";
+import { nextScoutWindowStart, SCOUT_DAUERBETRIEB, scoutWindowStart, sourceState, type HealthRow } from "@/lib/live/view";
 import {
   buildDbSnapshot,
   type DbCheckRow,
@@ -133,6 +133,9 @@ function feedQuietFor(
   market: string,
   now: number,
 ): { feedQuiet?: boolean; feedNextAt?: number; feedSinceAt?: number } {
+  // Hotfix 7.1.10 (Nesip 23.12.2026): 24 Std. Betrieb, keine geplante Ruhe. Ein fehlender
+  // Feed erscheint nie als "Außerhalb Scout-Fenster", sondern als Ausfall.
+  if (SCOUT_DAUERBETRIEB) return {};
   if (health.error || !Array.isArray(health.data)) return {};
   const ms = (v: unknown) => (typeof v === "string" && Number.isFinite(Date.parse(v)) ? Date.parse(v) : null);
   const rows: HealthRow[] = (health.data as Record<string, unknown>[]).map((h) => ({

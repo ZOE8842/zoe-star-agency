@@ -72,10 +72,15 @@ export type SourceState = "not_connected" | "blocked" | "unreachable" | "stale" 
 
 // ── Scout-Fenster ──────────────────────────────────────────────────────────
 // Gleiche Liste wie 03_Skripte/_schedule.py SCOUT_WINDOWS (Berliner Zeit,
-// von-Stunde inklusive, bis-Stunde exklusiv, 24 = Mitternacht). Ausserhalb
-// dieser Zeiten laeuft der Scout-Feed planmaessig nicht: das ist kein Ausfall.
-// Update 4 (Entscheidung Nesip 22.12.2026): durchgehend ausser 02:00-08:00 Berlin.
-export const SCOUT_WINDOWS: ReadonlyArray<readonly [number, number]> = [[8, 24], [0, 2]];
+// von-Stunde inklusive, bis-Stunde exklusiv, 24 = Mitternacht).
+// Hotfix 7.1.10 (Entscheidung Nesip 23.12.2026, 02:55): 24 Stunden Betrieb ohne
+// Nachtpause, C8 entfaellt. Es gibt damit KEINE planmaessige Ruhe mehr: fehlt der
+// Feed, ist das zu jeder Uhrzeit ein Ausfall (veraltet / nicht erreichbar).
+export const SCOUT_WINDOWS: ReadonlyArray<readonly [number, number]> = [[0, 24]];
+// Dauerbetrieb, wenn die Fenster jede Stunde des Tages abdecken.
+export const SCOUT_DAUERBETRIEB: boolean = Array.from({ length: 24 }, (_, h) => h).every((h) =>
+  SCOUT_WINDOWS.some(([a, b]) => a <= h && h < b),
+);
 // Anlaufzeit nach Fensterbeginn (wie FEED_STALE_MIN im Dienst): bis der erste
 // Feed-Lauf durch ist, gilt fehlender Feed ebenfalls nicht als Ausfall.
 export const FEED_WINDOW_GRACE_MS = 12 * 60_000;
@@ -97,6 +102,7 @@ export function berlinClock(t: number): string {
 }
 
 export function inScoutWindow(t: number): boolean {
+  if (SCOUT_DAUERBETRIEB) return Number.isFinite(t);
   const h = berlinHour(t);
   return SCOUT_WINDOWS.some(([a, b]) => a <= h && h < b);
 }
@@ -106,16 +112,20 @@ function floorHour(t: number): number {
   return Math.floor(t / HOUR_MS) * HOUR_MS;
 }
 
-/** Beginn des laufenden Fensters (oder null, wenn ausserhalb). */
+/** Beginn des laufenden Fensters (oder null, wenn ausserhalb). Im Dauerbetrieb
+ *  gibt es keinen Fensterbeginn und damit keine Anlaufzeit: immer null. */
 export function scoutWindowStart(t: number): number | null {
+  if (SCOUT_DAUERBETRIEB) return null;
   if (!inScoutWindow(t)) return null;
   let s = floorHour(t);
   for (let i = 0; i < 24 && inScoutWindow(s - HOUR_MS); i++) s -= HOUR_MS;
   return s;
 }
 
-/** Naechster Fensterbeginn nach t (innerhalb von 48 Stunden, sonst null). */
+/** Naechster Fensterbeginn nach t (innerhalb von 48 Stunden, sonst null). Im
+ *  Dauerbetrieb gibt es keinen naechsten Beginn: immer null. */
 export function nextScoutWindowStart(t: number): number | null {
+  if (SCOUT_DAUERBETRIEB) return null;
   let n = floorHour(t) + HOUR_MS;
   for (let i = 0; i < 48; i++, n += HOUR_MS) {
     if (inScoutWindow(n) && !inScoutWindow(n - HOUR_MS)) return n;
@@ -125,6 +135,8 @@ export function nextScoutWindowStart(t: number): number | null {
 
 /** Feed planmaessig still: ausserhalb des Fensters oder in der Anlaufzeit. */
 export function feedPlannedQuiet(t: number): boolean {
+  // Dauerbetrieb: nie planmaessig still, ein fehlender Feed ist immer ein Ausfall
+  if (SCOUT_DAUERBETRIEB) return false;
   if (!Number.isFinite(t)) return false;
   const start = scoutWindowStart(t);
   return start === null || t - start < FEED_WINDOW_GRACE_MS;
@@ -132,6 +144,7 @@ export function feedPlannedQuiet(t: number): boolean {
 
 /** Kurztext mit der naechsten Fensterzeit, z. B. "Außerhalb Scout-Fenster · nächstes ab 02:00". */
 export function feedWindowText(t: number): string {
+  if (SCOUT_DAUERBETRIEB) return "Scout läuft durchgehend (24 Std.)";
   const start = scoutWindowStart(t);
   if (start !== null) return `Scout-Fenster seit ${berlinClock(start)}, erster Lauf folgt`;
   const next = nextScoutWindowStart(t);
@@ -217,7 +230,9 @@ export function emptyText(state: SourceState, tab: "scout" | "team"): string {
     case "stale":
       return "Datenstand veraltet. Der letzte erfolgreiche Abgleich ist zu alt.";
     case "outside_window":
-      return "Außerhalb des Scout-Fensters (Pause 02–08 Uhr). Kein Ausfall, der Feed läuft im nächsten Fenster wieder. Das heißt nicht, dass niemand LIVE ist.";
+      return SCOUT_DAUERBETRIEB
+        ? "Quelle nicht erreichbar. Das heißt nicht, dass niemand LIVE ist."
+        : "Außerhalb des Scout-Fensters. Kein Ausfall, der Feed läuft im nächsten Fenster wieder. Das heißt nicht, dass niemand LIVE ist.";
     case "ok":
       return tab === "team"
         ? "Niemand aus dem eigenen Team LIVE laut Backstage (aktueller Stand)."
@@ -229,6 +244,8 @@ export function emptyText(state: SourceState, tab: "scout" | "team"): string {
 }
 
 export function sourceLabel(state: SourceState, now?: number): string {
+  // Dauerbetrieb: ein (alter) Ruhe-Zustand wird nie als Pause beschriftet
+  if (state === "outside_window" && SCOUT_DAUERBETRIEB) return "Quelle nicht erreichbar";
   if (state === "outside_window") return typeof now === "number" ? feedWindowText(now) : "Außerhalb Scout-Fenster";
   return {
     not_connected: "Noch nicht verbunden",

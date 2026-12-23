@@ -211,73 +211,83 @@ test("Trigger-Ereignis exakt wie signals: realtime:false verdraengt keinen guelt
 // ── Scout-Fenster (feat/feed-fenster, 20.12.2026) ─────────────────────────
 const W = new Function(
   stripTypeScriptTypes(readFileSync("lib/live/view.ts", "utf8")).replace(/^import .*$/gm, "").replace(/^export /gm, "") +
-    "\nreturn { sourceState, sourceLabel, emptyText, inScoutWindow, nextScoutWindowStart, scoutWindowStart, feedWindowText, feedPlannedQuiet };",
+    "\nreturn { sourceState, sourceLabel, emptyText, inScoutWindow, nextScoutWindowStart, scoutWindowStart, feedWindowText, feedPlannedQuiet, SCOUT_WINDOWS, SCOUT_DAUERBETRIEB };",
 )();
 const B = (s) => Date.parse(s); // Zeiten mit Offset angeben
 
-// Update 4 (Nesip 22.12.2026): Fenster durchgehend ausser 02:00-08:00 Berlin
-test("Scout-Fenster: Fenstergrenzen in Berliner Zeit, naechstes Fenster", () => {
-  assert.equal(W.inScoutWindow(B("2026-12-19T23:59:00+01:00")), true);
-  assert.equal(W.inScoutWindow(B("2026-12-20T00:00:00+01:00")), true);
-  assert.equal(W.inScoutWindow(B("2026-12-20T01:59:00+01:00")), true);
-  assert.equal(W.inScoutWindow(B("2026-12-20T02:00:00+01:00")), false);
-  assert.equal(W.inScoutWindow(B("2026-12-20T07:59:00+01:00")), false);
-  assert.equal(W.inScoutWindow(B("2026-12-20T08:00:00+01:00")), true);
-  assert.equal(W.nextScoutWindowStart(B("2026-12-20T02:00:48+01:00")), B("2026-12-20T08:00:00+01:00"));
-  assert.equal(W.nextScoutWindowStart(B("2026-12-20T07:10:00+01:00")), B("2026-12-20T08:00:00+01:00"));
-  // durchgehendes Fenster ueber Mitternacht: Beginn bleibt 08:00 des Vortags
-  assert.equal(W.scoutWindowStart(B("2026-12-20T20:10:00+01:00")), B("2026-12-20T08:00:00+01:00"));
-  assert.equal(W.scoutWindowStart(B("2026-12-20T01:10:00+01:00")), B("2026-12-19T08:00:00+01:00"));
-  // Sommerzeit: 01:30 Berlin = 23:30 UTC (im Fenster), 02:30 Berlin = 00:30 UTC (Pause)
-  assert.equal(W.inScoutWindow(B("2026-06-30T23:30:00Z")), true);
-  assert.equal(W.inScoutWindow(B("2026-07-01T00:30:00Z")), false);
-  assert.equal(W.feedWindowText(B("2026-12-20T02:00:48+01:00")), "Außerhalb Scout-Fenster · nächstes ab 08:00");
-  assert.equal(W.feedWindowText(B("2026-12-20T08:05:00+01:00")), "Scout-Fenster seit 08:00, erster Lauf folgt");
+// Hotfix 7.1.10 (Entscheidung Nesip 23.12.2026, 02:55): 24 Std. Betrieb ohne Nachtpause, C8 entfaellt.
+// Es gibt keine geplante Ruhe mehr: ein fehlender Feed ist zu jeder Uhrzeit ein Ausfall.
+const NACHT = [
+  "2026-12-20T00:00:00+01:00", // Mitternacht
+  "2026-12-20T01:59:00+01:00",
+  "2026-12-20T02:00:00+01:00", // frueheres Pausenende-Beginn
+  "2026-12-20T02:01:00+01:00",
+  "2026-12-20T05:00:00+01:00",
+  "2026-12-20T07:59:00+01:00",
+  "2026-12-20T08:00:00+01:00", // fruehere Anlaufzeit
+  "2026-12-20T08:05:00+01:00",
+  "2026-12-19T23:59:00+01:00",
+  // Zeitumstellung: Sommerzeit-Beginn 29.03.2026 (02:00 -> 03:00), Ende 25.10.2026 (03:00 -> 02:00)
+  "2026-03-29T00:59:00Z", "2026-03-29T01:00:00Z", "2026-03-29T01:30:00Z",
+  "2026-10-25T00:30:00Z", "2026-10-25T01:00:00Z", "2026-10-25T01:30:00Z",
+  // Sommerzeit 02:30 Berlin = 00:30 UTC
+  "2026-07-01T00:30:00Z",
+];
+
+test("Dauerbetrieb: Fenster deckt jede Minute ab, kein Fensterbeginn, keine Anlaufzeit, kein naechstes Fenster", () => {
+  assert.equal(W.SCOUT_DAUERBETRIEB, true);
+  assert.deepEqual(W.SCOUT_WINDOWS, [[0, 24]]);
+  for (const s of NACHT) {
+    const t = B(s);
+    assert.equal(W.inScoutWindow(t), true, s);
+    assert.equal(W.feedPlannedQuiet(t), false, s);
+    assert.equal(W.scoutWindowStart(t), null, s);
+    assert.equal(W.nextScoutWindowStart(t), null, s);
+    assert.doesNotMatch(W.feedWindowText(t), /Außerhalb|nächstes ab|erster Lauf folgt/, s);
+  }
+  // jede volle Stunde eines DST-Tages und eines Normaltages
+  for (const day of ["2026-03-29", "2026-10-25", "2026-12-23"]) {
+    for (let m = 0; m < 26 * 60; m += 7) {
+      const t = B(`${day}T00:00:00Z`) - 2 * 3_600_000 + m * 60_000;
+      assert.equal(W.feedPlannedQuiet(t), false, `${day} +${m}`);
+    }
+  }
+  assert.equal(W.inScoutWindow(NaN), false);
+  assert.equal(W.feedPlannedQuiet(NaN), false);
 });
 
-test("Scout-Fenster: ausserhalb = eigener Zustand, Ausfall im Fenster bleibt nicht erreichbar, nie niemand LIVE", () => {
-  // Fensterende 02:00: Feed-Datei fehlt, Fehlerbericht 02:00:48
+test("Dauerbetrieb: nachts fehlender Feed ist Ausfall, nie 'Außerhalb Scout-Fenster', nie niemand LIVE", () => {
+  // frueher typischer Fall: Fensterende 02:00, Dienst meldet outside_window
   const err = { service: "scout_feed", market: "DE", state: "unknown", lastSuccessAt: B("2026-12-20T01:55:20+01:00"),
     lastErrorAt: B("2026-12-20T02:00:48+01:00"), lastErrorKind: "outside_window", reportedAt: B("2026-12-20T02:00:48+01:00") };
-  const st = W.sourceState([err], "scout_feed", "DE", B("2026-12-20T02:01:00+01:00"));
-  assert.equal(st, "outside_window");
-  assert.equal(W.sourceLabel(st, B("2026-12-20T02:01:00+01:00")), "Außerhalb Scout-Fenster · nächstes ab 08:00");
-  assert.doesNotMatch(W.emptyText(st, "scout"), /^Niemand/);
-  assert.match(W.emptyText(st, "scout"), /nicht, dass niemand LIVE ist/);
-  // Anlaufzeit: 08:05 ohne frischen Feed = noch planmaessig still
-  assert.equal(W.sourceState([err], "scout_feed", "DE", B("2026-12-20T08:05:00+01:00")), "outside_window");
-  // Dienst schweigt nach der Anlaufzeit (08:20): echter Ausfall, nicht erreichbar
-  assert.equal(W.sourceState([err], "scout_feed", "DE", B("2026-12-20T08:20:00+01:00")), "unreachable");
-  // Ausfall mitten im Fenster bleibt nicht erreichbar
-  const inWin = { ...err, state: "error", lastErrorKind: "no_fresh_feed", lastErrorAt: B("2026-12-19T23:57:03+01:00"), reportedAt: B("2026-12-19T23:57:03+01:00"), lastSuccessAt: B("2026-12-19T23:40:00+01:00") };
-  assert.equal(W.sourceState([inWin], "scout_feed", "DE", B("2026-12-19T23:57:30+01:00")), "unreachable");
-  // gesperrt geht immer vor
+  for (const s of NACHT.filter((x) => B(x) > B("2026-12-20T02:00:48+01:00") && B(x) < B("2026-12-21T00:00:00+01:00"))) {
+    const st = W.sourceState([err], "scout_feed", "DE", B(s));
+    assert.notEqual(st, "outside_window", s);
+    assert.equal(st, "unreachable", s);
+    assert.doesNotMatch(W.sourceLabel(st, B(s)), /Außerhalb/);
+    assert.match(W.emptyText(st, "scout"), /nicht, dass niemand LIVE ist/);
+  }
+  // Pausenmeldung ohne Fehlerzeit, letzter Erfolg alt: veraltet (kein Pause-Text)
+  const still = { service: "scout_feed", market: "DE", state: "unknown", lastSuccessAt: B("2026-12-20T01:40:00+01:00"),
+    lastErrorAt: null, lastErrorKind: null, reportedAt: B("2026-12-20T01:40:00+01:00") };
+  for (const s of ["2026-12-20T02:30:00+01:00", "2026-12-20T08:05:00+01:00", "2026-12-21T00:10:00+01:00"]) {
+    assert.equal(W.sourceState([still], "scout_feed", "DE", B(s)), "stale", s);
+  }
+  // Ausfall um 01:59 bleibt um 02:00 und 03:30 nicht erreichbar
+  const f = { ...still, state: "error", lastErrorAt: B("2026-12-20T01:59:00+01:00"), lastErrorKind: "no_fresh_feed", reportedAt: B("2026-12-20T01:59:00+01:00") };
+  assert.equal(W.sourceState([f], "scout_feed", "DE", B("2026-12-20T02:00:00+01:00")), "unreachable");
+  assert.equal(W.sourceState([f], "scout_feed", "DE", B("2026-12-20T03:30:00+01:00")), "unreachable");
+  // gesperrt geht immer vor; frischer Feed nachts bleibt ok
   assert.equal(W.sourceState([{ ...err, state: "blocked" }], "scout_feed", "DE", B("2026-12-20T02:01:00+01:00")), "blocked");
-  // anderer Dienst (Backstage-Team) kennt kein Scout-Fenster
-  assert.equal(W.sourceState([{ ...inWin, service: "backstage_overview" }], "backstage_overview", "DE", B("2026-12-20T02:01:00+01:00"), 75 * 60000), "unreachable");
-  // frischer Feed ausserhalb (Einmal-Test) bleibt ok
   const ok = { service: "scout_feed", market: "DE", state: "ok", lastSuccessAt: B("2026-12-20T02:58:00+01:00"), lastErrorAt: null, lastErrorKind: null, reportedAt: B("2026-12-20T02:58:30+01:00") };
   assert.equal(W.sourceState([ok], "scout_feed", "DE", B("2026-12-20T03:00:00+01:00")), "ok");
+  // alter Ruhe-Zustand wird nie als Pause beschriftet; Leertext ohne "Pause"
+  assert.equal(W.sourceLabel("outside_window", B("2026-12-20T03:00:00+01:00")), "Quelle nicht erreichbar");
+  assert.equal(W.sourceLabel("outside_window"), "Quelle nicht erreichbar");
+  assert.doesNotMatch(W.emptyText("outside_window", "scout"), /Pause|Außerhalb|Kein Ausfall/);
 });
 
-test("Scout-Fenster, Codex-Gate P1: echter Ausfall wird nie durch die Uhr verdeckt", () => {
-  // Fehler um 01:59 im Fenster bleibt um 02:00 (ausserhalb) nicht erreichbar
-  const f1159 = { service: "scout_feed", market: "DE", state: "error", lastSuccessAt: B("2026-12-20T01:40:00+01:00"),
-    lastErrorAt: B("2026-12-20T01:59:00+01:00"), lastErrorKind: "no_fresh_feed", reportedAt: B("2026-12-20T01:59:00+01:00") };
-  assert.equal(W.sourceState([f1159], "scout_feed", "DE", B("2026-12-20T02:00:00+01:00")), "unreachable");
-  assert.equal(W.sourceState([f1159], "scout_feed", "DE", B("2026-12-20T03:30:00+01:00")), "unreachable");
-  // Fehler um 08:05 in der Anlaufzeit bleibt sichtbar
-  const f0705 = { ...f1159, lastErrorAt: B("2026-12-20T08:05:00+01:00"), reportedAt: B("2026-12-20T08:05:00+01:00"), lastErrorKind: "feed_file_unreadable" };
-  assert.equal(W.sourceState([f0705], "scout_feed", "DE", B("2026-12-20T08:06:00+01:00")), "unreachable");
-  // echter Fehler, auch wenn der Bericht nicht "error" heisst (z. B. degraded mit eigener Kennung)
-  const deg = { ...f1159, state: "degraded", lastErrorKind: "master_unreadable", lastErrorAt: B("2026-12-20T01:59:00+01:00") };
-  assert.notEqual(W.sourceState([deg], "scout_feed", "DE", B("2026-12-20T02:05:00+01:00")), "outside_window");
-  // Fehler ohne Kennung zaehlt als echt
-  assert.equal(W.sourceState([{ ...f1159, state: "unknown", lastErrorKind: null }], "scout_feed", "DE", B("2026-12-20T02:05:00+01:00")), "unreachable");
-  // nach erfolgreichem Feed (spaeterer ok-Bericht) ist der alte Fehler aufgehoben: Pause wird wieder angezeigt
-  const erholt = { ...f1159, state: "ok", lastSuccessAt: B("2026-12-20T01:58:00+01:00"), reportedAt: B("2026-12-20T01:59:30+01:00") };
-  assert.equal(W.sourceState([erholt], "scout_feed", "DE", B("2026-12-20T02:30:00+01:00")), "outside_window");
-  // Pausenmeldung des Dienstes (outside_window) wird nicht als Fehler gewertet
-  const pause = { ...f1159, state: "unknown", lastErrorKind: "outside_window", lastErrorAt: B("2026-12-20T02:05:00+01:00"), reportedAt: B("2026-12-20T02:05:00+01:00") };
-  assert.equal(W.sourceState([pause], "scout_feed", "DE", B("2026-12-20T02:06:00+01:00")), "outside_window");
+test("Dauerbetrieb: Scout-Bindungen geben nie feedQuiet weiter", () => {
+  const pb = readFileSync("lib/scout/project-bindings.ts", "utf8").replace(/\r\n/g, "\n");
+  assert.match(pb, /if \(SCOUT_DAUERBETRIEB\) return \{\};\n  if \(health\.error/);
 });
