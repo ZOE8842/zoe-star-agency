@@ -49,6 +49,27 @@ for (const m of ['DE', 'FR']) {
     p = profil(eingabe([raum('2001')], [{id: 'secA', market: m, room: '2001', eligible: true, at: now - 2 * min}]))
     assert.equal(p.eligible, 'free')
     assert.equal(p.invitation, undefined)
+    // Pruefer P2-5: neuere Pruefung nicht frei (mit Marke) -> keine Einladungsart
+    p = profil(eingabe([raum('2001')], [{id: 'secA', market: m, room: '2001', eligible: true, at: now - 3 * min, invite: 'regular'},
+      {id: 'secA', market: m, room: '2001', eligible: false, at: now - 1 * min, invite: 'premium'}]))
+    assert.equal(p.invitation, undefined)
+    // Pruefer P2-5: Marke aus dem anderen Markt zaehlt nie
+    const anderer = m === 'DE' ? 'FR' : 'DE'
+    p = profil(eingabe([raum('2001')], [{id: 'secA', market: m, room: '2001', eligible: true, at: now - 3 * min},
+      {id: 'secA', market: anderer, room: '2001', eligible: true, at: now - 1 * min, invite: 'premium'}]))
+    assert.equal(p.eligible, 'free')
+    assert.equal(p.invitation, undefined)
+  })
+
+  test(`${m}: Durchlauf select() -> freeIds -> buildCandidates mit Marke`, () => {
+    const pruef = [{id: 'secA', market: m, room: '2001', eligible: true, at: now - 2 * min, invite: 'regular'}]
+    const r = S.select({market: m, rooms: [{id: 'secA', market: m, room: '2001', live: true, at: now - min, start: now - 30 * min}],
+      checks: pruef, master: new Set(['secA']), roster: new Map(), decided: new Set(), blocked: new Set(), now,
+      roomTTL: S.BOARD_SEEN_TTL_MS, checkTTL: S.BOARD_CHECK_TTL_MS})
+    const freeIds = {DE: new Set(), FR: new Set(), [m]: new Set(r.scout.map((s) => s.id))}
+    const p = profil(eingabe([raum('2001')], pruef, {freeIds}))
+    assert.equal(p.eligible, 'free')
+    assert.equal(p.invitation, 'regular')
   })
 
   // ── (2) Tageswechsel: alte Raeume bleiben gesperrt ──────────────────────
@@ -121,5 +142,7 @@ for (const m of ['DE', 'FR']) {
 test('Pruefdienst-Uebertragung: reason der Pruefzeile wird gelesen', () => {
   const src = readFileSync(new URL('../lib/live/data.ts', import.meta.url), 'utf8')
   assert.match(src, /select\("market,creator_id,room_id,result,checked_at,source,reason"/)
-  assert.match(src, /const invite = c\.result === "eligible" \? inviteAusReason\(c\.reason\) : null;/)
+  // Marke nur aus der Quelle des Pruefdiensts (Pruefer P2-2)
+  assert.match(src, /const invite = c\.result === "eligible" && c\.source === PRUEFDIENST_QUELLE \? inviteAusReason\(c\.reason\) : null;/)
+  assert.match(src, /export const PRUEFDIENST_QUELLE = "backstage_pruefdienst";/)
 })

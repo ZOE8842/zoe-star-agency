@@ -186,6 +186,9 @@ function emptyData(problem: string | null, connected = false): LiveData {
 // Das Raster benötigt die Alarmzahl und beide Teamlisten. ZOE zeigt eigene
 // Supporterhinweise und braucht nur auf Heute/Creator eine aktuelle Teamliste.
 // Leere Abfragen behalten die Prüfung auf fehlende Tabellen und Lesefehler.
+// Quelle der raumgenauen Prüfzeilen (Prüfdienst DE/FR am Haupt-PC); nur sie darf die Einladungsart setzen
+export const PRUEFDIENST_QUELLE = "backstage_pruefdienst";
+
 export async function loadLiveData(sb: SupabaseClient, now: number, zoe?: { teamMarket: Market | null }, mode: "strict" | "zoe-display" = "strict"): Promise<LiveData> {
   // Nur die Anzeige darf trotz Ausfall optionaler Abfragen weiterarbeiten.
   // Entscheidungen, Sync und klassisches Raster behalten den strengen Standard.
@@ -259,11 +262,14 @@ export async function loadLiveData(sb: SupabaseClient, now: number, zoe?: { team
     result: string;
     checked_at: string;
     reason?: string | null;
+    source?: string;
   }[]) {
     const at = ms(c.checked_at);
     if (at === null) continue;
-    // Einladungsart nur bei positiver Prüfung (Regel: eligible nur mit Regular/Premium)
-    const invite = c.result === "eligible" ? inviteAusReason(c.reason) : null;
+    // Einladungsart nur bei positiver Prüfung des Prüfdiensts (Regel: eligible nur mit Regular/Premium).
+    // Hinweis (Prüfer P2): invite gehört zum Prüfobjekt; zwei gleichzeitige Zeilen mit und ohne Marke
+    // gelten in select() als widersprüchlich -> Prüfung offen (fail-closed).
+    const invite = c.result === "eligible" && c.source === PRUEFDIENST_QUELLE ? inviteAusReason(c.reason) : null;
     data.checks.push({
       id: c.creator_id,
       market: c.market,
