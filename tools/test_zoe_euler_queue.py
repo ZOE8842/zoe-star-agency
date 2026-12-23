@@ -187,7 +187,7 @@ class QueueTest(unittest.TestCase):
 
     @patch('websockets.sync.client.connect')
     @patch('zoe_euler.time.time_ns', return_value=NOW * 1000000)
-    def test_probe_reserve_und_absolute_frist(self, clock, connect):
+    def test_probe_reserve_und_volle_ablagefrist(self, clock, connect):
         # Stand 07ee60c-Befunde: probe kuerzt die Ablage NICHT (volle eigene Frist); Lesen endet eine Reserve vorher
         gesehen = []
         echt = e._enqueue_mit_frist
@@ -291,6 +291,36 @@ class QueueTest(unittest.TestCase):
                                      kontingent=lambda: True, enqueue=lambda _: True)
             self.assertEqual(out, {'zustand': 'lokale_startsperre', 'grund': 'kontrollordner', 'sperre': 'euler_halt'})
             self.assertNotIn('instanz.lock', os.listdir(tmp))
+
+    @patch('websockets.sync.client.connect')
+    @patch('zoe_euler.time.time_ns', return_value=NOW * 1000000)
+    def test_guard_freigabe_ungueltig_haelt(self, clock, connect):
+        # Codex/Pruefer P2 (9b39f5d): erst True, im laufenden guard None -> Halt (kein Rueckweg)
+        ws = connect.return_value.__enter__.return_value
+        ws.recv.side_effect = [json.dumps(sample())]
+        for spaeter, zustand in ((None, 'euler_ungeprueft'), (1, 'euler_ungeprueft'), (False, 'lokale_startsperre')):
+            werte = iter([True, True, spaeter, spaeter, spaeter])
+            with tempfile.TemporaryDirectory() as tmp:
+                e.VersuchsBuch(__import__('pathlib').Path(tmp) / 'versuche.json').anlegen()
+                ws.recv.side_effect = [json.dumps(sample())]
+                out = e.euler_einmal(context(), 't', 'd', control_dir=tmp, approved=lambda *_: next(werte, spaeter),
+                                     watchlist=lambda: LIST, kontingent=lambda: True, enqueue=lambda _: True)
+                self.assertEqual(out['zustand'], zustand, spaeter)
+                if spaeter is None or spaeter == 1:
+                    self.assertEqual(out['grund'], 'freigabe_ungueltig')
+                    self.assertEqual(e.sperrgrund(tmp), 'euler_halt')
+
+    def test_unc_varianten_und_typ(self):
+        for pfad in ('\\\\server\\share\\z', '//server/share/z', '/\\server\\share\\z', '\\/server/share/z',
+                     '\\\\?\\UNC\\server\\share\\z'):
+            with patch('pathlib.Path.is_dir', return_value=True):       # Netz nie anfragen; Abweisung nur durch die Pruefung
+                out = e.euler_einmal(context(), 't', 'd', control_dir=pfad, approved=lambda *_: True,
+                                     watchlist=lambda: LIST, kontingent=lambda: True, enqueue=lambda _: True)
+            self.assertEqual(out, {'zustand': 'lokale_startsperre', 'grund': 'kontrollordner', 'sperre': 'euler_halt'}, pfad)
+        for typ in (None, b'C:/x', 5):
+            out = e.euler_einmal(context(), 't', 'd', control_dir=typ, approved=lambda *_: True,
+                                 watchlist=lambda: LIST, kontingent=lambda: True, enqueue=lambda _: True)
+            self.assertEqual(out['grund'], 'kontrollordner', typ)
 
 if __name__ == '__main__':
     unittest.main()

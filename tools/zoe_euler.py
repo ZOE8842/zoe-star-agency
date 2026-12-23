@@ -758,10 +758,15 @@ def probe(room, handle, api_key, *, control_dir, approved, reserve_once, watchli
     def guard():
         path = Path(control_dir)
         if (not path.is_absolute() or not path.is_dir()
-                or any(f.name.casefold() == "gesperrt.txt" for f in path.iterdir())
-                or approved(room.base.copy(), handle) is not True):
+                or any(f.name.casefold() == "gesperrt.txt" for f in path.iterdir())):
             # Pruefung unveraendert (kein Ausnahmeweg fuer Euler), nur eigener Zustand
             raise LokaleStartsperre("locked_or_unauthorized")
+        antwort = approved(room.base.copy(), handle)
+        if antwort is False:
+            raise LokaleStartsperre("locked_or_unauthorized")  # bewusste Nicht-Freigabe
+        if antwort is not True:
+            # Codex/Pruefer P2 (9b39f5d): ungueltiger Freigabewert ist ein Fehler, kein bewusster Stopp -> Halt
+            raise EulerUngeprueft("freigabe_ungueltig")
 
     if not re.fullmatch(r"[a-z0-9._]{1,64}", handle) or not api_key or not api_key.strip():
         raise ValueError("invalid_session")
@@ -796,8 +801,9 @@ def probe(room, handle, api_key, *, control_dir, approved, reserve_once, watchli
         # Never pass the URL, headers, raw exception or raw frames to application logs.
         logger = logging.Logger("zoe.euler.private", level=logging.CRITICAL + 1)
         logger.propagate = False
-        # P2 (Codex-Review Startskript): frist_s ist die GESAMTFRIST ab Verbindungsaufbau, inklusive Aufbau
-        # (open_timeout) und Abbau (close_timeout 2 s). Danach endet der Lauf regulaer.
+        # frist_s ist die GESAMTFRIST ab Verbindungsaufbau inklusive Aufbau (open_timeout) und Abbau (close_timeout 2 s).
+        # Sie haelt, solange guard/approved und die Verarbeitung nach dem letzten Empfang hoechstens 1 s brauchen
+        # (Lese-Reserve ENQUEUE_RESERVE_S); eine haengende Freigabepruefung verlaengert den Lauf (EULER.md).
         until = time.monotonic() + frist_s - 2
         with connect("wss://ws.eulerstream.com?" + query, open_timeout=max(0.1, min(8, until - time.monotonic())),
                      close_timeout=2, max_size=1000000, proxy=None, logger=logger) as ws:
@@ -818,7 +824,6 @@ def probe(room, handle, api_key, *, control_dir, approved, reserve_once, watchli
                 except TimeoutError:
                     continue
                 guard()
-                # Codex-P2 (c848774): Ablage nur mit der RESTFRIST, damit die Gesamtfrist haelt
                 # nur der direkte Empfangspfad ist Echtzeit; Nachlauf/Replay (convert direkt, EulerLauf) bleibt False
                 # Codex-P2 (07ee60c): KEINE Kuerzung der Ablage am Laufende (sonst falscher Dauer-Halt durch
                 # Verarbeitungszeit); die Ablage hat ueberall dieselbe Frist ENQUEUE_FRIST_S ab ihrem Start.
@@ -858,7 +863,7 @@ def probe(room, handle, api_key, *, control_dir, approved, reserve_once, watchli
     return ergebnis()
 
 
-FESTE_GRUENDE = frozenset({"no_queue", "queue_failed", "locked_or_unauthorized", "stopped", "empty_watchlist", "no_attempt", "andere_instanz",
+FESTE_GRUENDE = frozenset({"freigabe_ungueltig", "no_queue", "queue_failed", "locked_or_unauthorized", "stopped", "empty_watchlist", "no_attempt", "andere_instanz",
                            "kontrollordner", "source_stop_unknown", "invalid_session", "invalid_frist"})
 
 
@@ -893,9 +898,13 @@ def euler_einmal(room, handle, api_key, *, control_dir, approved, watchlist, kon
     from pathlib import Path
     # Pruefer-A P2 (759afdf): ohne Ablage keine Verbindung (sonst gelten IDs als gesehen, Zeilen gehen verloren).
     # Konfigurationsfehler des Aufrufers: kein Euler-Kontakt, kein Versuch verbraucht, kein Halt.
+    # Pruefer P3 (9b39f5d): falscher Typ fail-closed; UNC ueber den NORMALISIERTEN Pfad (auch /\server, \/server)
+    if not isinstance(control_dir, (str, os.PathLike)):
+        return {"zustand": "lokale_startsperre", "grund": "kontrollordner", "sperre": "euler_halt"}
     ordner = Path(control_dir)
-    # Pruefer-B P3 (07ee60c): nur lokale Platte (kein UNC-/Netzpfad, O_EXCL dort nicht sicher atomar)
-    if str(control_dir).startswith(("\\\\", "//")) or not ordner.is_absolute() or not ordner.is_dir():
+    # nur lokale Platte (kein UNC-Pfad, O_EXCL dort nicht sicher atomar); gemappte Netzlaufwerke erkennt das NICHT
+    if (ordner.drive.startswith(("\\\\", "//")) or str(ordner).startswith("\\\\")
+            or not ordner.is_absolute() or not ordner.is_dir()):
         # Pruefer-A P2 (d65b94d): nicht lesbarer/fehlender Kontrollordner ist fail-closed eine Sperre (kein Rueckweg)
         return {"zustand": "lokale_startsperre", "grund": "kontrollordner", "sperre": "euler_halt"}
     if enqueue is None or not callable(enqueue):

@@ -211,6 +211,12 @@ Grenzen der Zustandsmeldung (Prüfer 76922ec, P3):
   4. Für einen neuen Versuch die Handsperre löschen (eigene Freigabe). Ein Raum, der schon in `versuche.json` steht, ergibt `no_attempt` und damit sofort wieder einen Halt. Ein neuer Versuch geht nur mit einem neuen Raum (neue `room_id`). Eine leere Watchlist ergibt ebenfalls einen Halt.
 - **Fremde ALL-Zeile:** Eine `room_euler`/ALL-Zeile mit `blocked` (von einem anderen Schreiber, `health_row` erzeugt nie ALL) bleibt stehen, bis sie in der Datenbank bereinigt wird. Das ist fail-closed.
 - Eine Handsperre, deren erste Zeile wie „Euler <Wort>: <wort>“ aussieht, gilt als automatischer Halt (fail-closed, Randfall).
-- `approved()`: Nur genau `False` gilt als bewusste Nicht-Freigabe (Rückweg). Andere Werte (`None`, `1`, `"ja"`) und Ausnahmen ergeben `euler_halt`.
-- Kontrollordner: nur lokale Platte. UNC- und Netzpfade werden abgewiesen (`kontrollordner`/`euler_halt`).
+- `approved()`: Nur genau `False` gilt als bewusste Nicht-Freigabe (Rückweg), beim Start und im laufenden `guard()`. Andere Werte (`None`, `1`, `"ja"`) ergeben beim Start `euler_halt`, im Lauf `freigabe_ungueltig` mit Halt. Ausnahmen ergeben beim Start `euler_halt`, im Lauf einen Halt (`source_stop_unknown`).
+- Kontrollordner: nur lokale Platte. UNC-Pfade werden auch in Mischschreibweisen über den normalisierten Pfad abgewiesen (`kontrollordner`/`euler_halt`), ebenso ein falscher Typ. Gemappte Netzlaufwerke (`Z:\`), `subst` und Junctions erkennt die Prüfung NICHT. Den Ordner deshalb auf `%LOCALAPPDATA%\zoe_euler` (lokale Platte) setzen.
 - Verwaiste `instanz.lock` bei bestehendem automatischem Halt: Der Halt bleibt sichtbar (`andere_instanz`/`euler_halt`).
+
+**Stand der Fristaussagen (gilt, ersetzt ältere Abschnitte):**
+- Überholt sind die Aussage „Gesamtfrist höchstens 60 s“ ohne Einschränkung, „Ablage auf Restzeit begrenzt“ und „Reserve 1 s“.
+- Es gilt: Das Lesen endet 6 s vor `until` (`until` = Start + `frist_s` − 2 s Abbau). Jede Ablage hat volle 5 s ab ihrem Start.
+- Die Gesamtfrist hält, solange `guard()`/`approved()` und die Verarbeitung nach dem letzten Empfang höchstens 1 s brauchen. Darüber hinaus verlängert sich der Lauf um diese Zeit.
+- Nach dem Löschen der Handsperre (Schritt 4) führt auch `kontingent()` ≠ `True` zu einem Halt.
