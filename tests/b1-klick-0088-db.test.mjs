@@ -38,10 +38,11 @@ const BASE = `
   grant execute on function public.portal_is_allowed_admin() to anon, authenticated;
 `
 
-async function db() {
+async function db({rule = 'streng'} = {}) {
   const pg = new PGlite()
   await pg.exec(BASE)
   await pg.exec(M)
+  if (rule !== 'streng') await pg.exec(`create or replace function public.live_take_live_rule() returns text language sql immutable as $$ select '${rule}'::text $$`)
   await pg.query(`select set_config('test.admins', $1, false)`, [A + ',' + B])
   const as = async (role, uid, sql, params = []) => {
     await pg.query(`select set_config('test.uid', $1, false)`, [uid ?? ''])
@@ -86,7 +87,7 @@ test('Gluecksfall: Klick, Ergebnis genau dieses Auftrags, Abschluss reserviert e
   assert.equal((await t.finish(c.order)).reason, 'wartet')
   assert.equal((await t.as('service_role', null, `select * from public.live_take_open('DE')`)).length, 1)
   assert.equal(await t.report(c.order), 'ok')
-  assert.equal(await t.report(c.order), 'already_reported')
+  assert.equal(await t.report(c.order), 'ok')                 // weitere Meldung erlaubt (Befundhistorie)
   const f = await t.finish(c.order)
   assert.deepEqual([f.ok, f.state, f.version], [true, 'erledigt', 1])
   assert.equal((await t.decision()).decided_by, A)
@@ -182,18 +183,27 @@ test('nach dem Klick: Ende, Sitzungswechsel, anderer Raum, Teamwechsel, Fremdres
   }
 })
 
-test('fehlende Sichtung nach dem Klick sperrt nicht (Variante B), altes Pruefergebnis aber schon (3-Min.-Regel)', async () => {
-  const t = await db()
+test('LIVE-Regel: streng verlangt frische Sichtung auch beim Abschluss, beim_klick (Variante B) nicht; altes Pruefergebnis nie', async () => {
+  const s = await db()
+  await s.room()
+  const e = await s.click()
+  await s.report(e.order)
+  await s.pg.query(`update public.live_rooms set status_at = now() - interval '12 minutes'`)   // keine neue Sichtung
+  assert.deepEqual(await s.finish(e.order), {ok: false, state: 'offen', reason: 'live_nicht_frisch'})
+  assert.equal(await s.decision(), undefined)
+  await s.pg.query(`update public.live_rooms set status_at = now()`)                          // neue Sichtung
+  assert.equal((await s.finish(e.order)).ok, true)
+  const t = await db({rule: 'beim_klick'})
   await t.room()
   const c = await t.click()
   await t.report(c.order)
-  await t.pg.query(`update public.live_rooms set status_at = now() - interval '12 minutes'`)   // keine neue Sichtung
+  await t.pg.query(`update public.live_rooms set status_at = now() - interval '12 minutes'`)
   assert.equal((await t.finish(c.order)).ok, true)
   const u = await db()
   await u.room()
   const d = await u.click()
   await u.report(d.order)
-  await u.pg.query(`update public.live_eligibility_checks set checked_at = now() - interval '4 minutes'`)
+  await u.pg.query(`update public.live_take_results set checked_at = now() - interval '4 minutes'`)
   await u.pg.query(`update public.live_take_orders set clicked_at = clicked_at - interval '5 minutes'`)
   assert.deepEqual([(await u.finish(d.order)).state, (await u.order(d.order)).reason], ['abgelaufen', 'beleg_alt'])
 })
@@ -220,8 +230,56 @@ test('Rueckweg entfernt alle neuen Objekte, Bestand bleibt', async () => {
   const left = await t.pg.query(`select count(*)::int n from pg_proc where proname like 'live_take%'`)
   assert.equal(left.rows[0].n, 0)
   assert.equal((await t.pg.query(`select to_regclass('public.live_take_orders') r`)).rows[0].r, null)
-  const col = await t.pg.query(`select count(*)::int n from information_schema.columns where table_name = 'live_eligibility_checks' and column_name = 'take_order_id'`)
-  assert.equal(col.rows[0].n, 0)
+  assert.equal((await t.pg.query(`select to_regclass('public.live_take_results') r`)).rows[0].r, null)
   assert.equal((await t.decision()).state, 'green')                        // gesetzte Reservierung bleibt
-  assert.equal((await t.pg.query(`select count(*)::int n from public.live_eligibility_checks`)).rows[0].n, 1)
+  const cols = await t.pg.query(`select count(*)::int n from information_schema.columns where table_name = 'live_eligibility_checks'`)
+  assert.equal(cols.rows[0].n, 10)                                          // Bestandstabelle unveraendert
+})
+
+test('Codex-P1: spaeterer Negativbefund nach positivem Ergebnis geht nicht verloren', async () => {
+  const t = await db()
+  await t.room()
+  const c = await t.click()
+  assert.equal(await t.report(c.order, 'eligible'), 'ok')
+  assert.equal(await t.report(c.order, 'not_eligible'), 'ok')
+  const f = await t.finish(c.order)
+  assert.deepEqual([f.ok, f.state, f.reason], [false, 'abgelehnt', 'negativ'])
+  assert.equal(await t.decision(), undefined)
+})
+
+test('Codex-P1: Negativbefund aus dem Auftrag eines anderen Admins beendet ebenfalls', async () => {
+  const t = await db()
+  await t.room()
+  const a = await t.click(A)
+  const b = await t.click(B)
+  await t.report(a.order, 'eligible')
+  await t.report(b.order, 'not_eligible')
+  assert.equal((await t.finish(a.order)).reason, 'negativ')
+})
+
+test('Codex-P2: gleiches Ergebnis automatisch und manuell (gleiche Quelle, gleicher Zeitpunkt) ohne Konflikt', async () => {
+  const t = await db()
+  await t.room()
+  const c = await t.click()
+  const at = (await t.pg.query(`select clock_timestamp() t`)).rows[0].t
+  await t.pg.query(`insert into public.live_eligibility_checks (market, creator_id, room_id, result, checked_at, source)
+    values ('DE',$1,$2,'eligible',$3,'pruefdienst_de')`, [SEC, ROOM, at])
+  const r = await t.as('service_role', null, `select public.live_take_report($1,'eligible',$2,$3,'pruefdienst_de',null) r`, [c.order, at, ROOM])
+  assert.equal(r[0].r, 'ok')
+  const d = await t.click(B)
+  const r2 = await t.as('service_role', null, `select public.live_take_report($1,'eligible',clock_timestamp(),$2,'pruefdienst_de',null) r`, [d.order, ROOM])
+  assert.equal(r2[0].r, 'ok')                                              // zweiter Auftrag, gleicher Befund
+  assert.equal((await t.finish(c.order)).ok, true)
+})
+
+test('Codex-P1/P2 (statisch): Sperrreihenfolge Creator vor Auftrag, Zeit nach Sperre', () => {
+  for (const fn of ['live_take_finish', 'live_take_report']) {
+    const body = M.slice(M.indexOf('function public.' + fn + '('), M.indexOf('$$;', M.indexOf('function public.' + fn + '(')))
+    const lock = body.indexOf('perform public.live_lock_creator(v_creator);')
+    assert.ok(lock > 0 && lock < body.indexOf('for update'), fn)
+    assert.ok(body.indexOf('v_now := clock_timestamp();') > lock, fn)
+    assert.doesNotMatch(body, /v_now timestamptz := now\(\)/, fn)
+  }
+  // Standard ist die strenge LIVE-Regel (keine stillschweigende Lockerung)
+  assert.match(M, /live_take_live_rule\(\) returns text\s+language sql immutable set search_path to 'pg_catalog' as \$\$ select 'streng'::text \$\$/)
 })
