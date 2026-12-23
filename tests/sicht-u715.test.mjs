@@ -42,7 +42,9 @@ test('C4: Zeile "live seit HH:MM" bzw. "gesichtet seit HH:MM", nie "gerade live"
 test('Detail kompakt: leere Felder weg, Fusstext passt zu "Ablehnen"/"Bestätigen", Supporter-Hinweis eine Zeile', () => {
   // Karten-Korrektur P2-3: nur Zusatzfelder ohne Wert fallen weg; Diamanten, Dauer, Zuschauer, Gesamt bleiben ("–" mit Grund)
   assert.match(ui, /stats=profileStats\(p,stats\)/)
-  assert.match(ui, /\.filter\(\(\[,v\],i\)=>i<4\|\|v!=='–'&&v!==''\)/)
+  // Folgeauftrag P8: Pflichtfelder ueber ihren Schluessel, nicht ueber die Position
+  assert.match(ui, /\.filter\(\(\[,v,,k\]\)=>k\|\|v!=='–'&&v!==''\)/)
+  for (const k of ['diamonds', 'minutes', 'eyes', 'views']) assert.match(ui, new RegExp(`'–'(?:/\\*[^*]*\\*/)?,'${k}'\\]`), k)
   assert.match(ui, /„Ablehnen“ gilt nur für dich, alle anderen sehen das Profil weiter\. „Bestätigen“ reserviert es für dich allein\./)
   assert.doesNotMatch(ui, /„Zu mir“ reserviert/)
   // 7.1.11: differenzierter Grund, weiterhin eine Zeile mit "Keine bestätigte Null"

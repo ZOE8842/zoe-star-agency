@@ -109,6 +109,28 @@ test('P2-2 Scouts: diamondsPartial und berechnet gelangen ins Profil, echte 0 bl
 })
 
 // ── P1-2 Messzeit je Wert ────────────────────────────────────────────────
+test('P1-2 Dauer: Messzeit des Team-Stands bei gemessener Dauer, sonst "aus Startzeit berechnet"', () => {
+  const team = {market: 'DE', handle: 'a', listed: true, diamonds: 5, roomId: ROOM, teamMeasuredAt: at, teamMetrics: {start: null, eyes: 1, views: 2, duration: 50 * 60}}
+  const a = M.ownMetrics(team, true, undefined, now)
+  assert.equal(a.minutes, 50)
+  assert.deepEqual(a.stand.minutes, {at, src: 'team'})
+  // Dauer aus aelterem Team-Stand: eigene Messzeit (teamDurationAt)
+  const older = M.ownMetrics({...team, teamDurationAt: at - 60_000}, true, undefined, now)
+  assert.deepEqual(older.stand.minutes, {at: at - 60_000, src: 'team'})
+  // aus Startzeit berechnet (Raum)
+  const b = M.ownMetrics({market: 'DE', handle: 'a', listed: true, diamonds: 5, roomId: ROOM}, true, room(), now)
+  assert.equal(b.minutes, 50)
+  assert.deepEqual(b.stand.minutes, {at: null, src: 'start'})
+  // keine Dauer: keine Messzeit
+  const c = M.ownMetrics({market: 'DE', handle: 'a', listed: true, diamonds: 5}, true, undefined, now)
+  assert.equal(c.stand.minutes, undefined)
+  // Scouts: Dauer immer aus der Startzeit
+  const sc = M.buildCandidates({now, checks: [], freeIds: {DE: new Set(), FR: new Set()}, decisions: [], watch: new Map(), own: [],
+    ownStale: {DE: false, FR: false}, roomTTL: 7 * 60_000, checkTTL: 5 * 60_000, rooms: [room({id: 'sec1', isTeam: false, inMaster: true})]})[0]
+  assert.deepEqual(sc.stand.minutes, {at: null, src: 'start'})
+  assert.equal(UI.standText({stand: {minutes: {at: null, src: 'start'}}}, 'minutes'), 'aus Startzeit berechnet')
+})
+
 test('P1-2 Zuschauer/Gesamt: Team-Stand oder Raummeldung mit eigener Messzeit, 0 ist ein Messwert', () => {
   const own = (eyes, views, teamAt = at) => ({market: 'DE', handle: 'a', listed: true, diamonds: 5, diamondsAt: teamAt, roomId: ROOM,
     teamMeasuredAt: teamAt, teamMetrics: {start: null, eyes, views}})
@@ -143,10 +165,16 @@ test('P1-2 standText: Berliner Zeit HH:MM, Raummeldung benannt', () => {
 // ── Anzeige-Helfer ───────────────────────────────────────────────────────
 test('Anzeige: "ca." bei gerundet, nie die nackte Zahl; Kennzeichnung berechnet/Teilwert; 0 und – ehrlich', () => {
   assert.equal(UI.diaVal({diamonds: 1200, diamondsRounded: true}), 'ca. 1.200')
+  // Karte/Zeile: Wert ohne Vorsatz, "gerundet" steht als eigene Zeile darunter (diaMark)
+  assert.equal(UI.diaVal({diamonds: 1200, diamondsRounded: true}, true), '1.200')
+  assert.equal(UI.diaVal({diamonds: 1200}, true), '1.200')
   assert.equal(UI.diaVal({diamonds: 1200}), '1.200')
   assert.equal(UI.diaVal({diamonds: 0}), '0')
   assert.equal(UI.diaVal({diamonds: null, diamondsRounded: true}), '–')
-  assert.match(UI.diaMark({diamonds: 1200, diamondsRounded: true}), /gerundet/)
+  assert.equal(UI.diaMark({diamonds: 1200, diamondsRounded: true}), '<small class="dnote">gerundet</small>')
+  assert.equal(UI.diaMark({diamonds: null, diamondsRounded: true}), '')
+  // Kennzeichnung ist kein <em> (sonst greift die Trennstrich-Regel .facts em)
+  assert.match(UI.diaMark({diamonds: 300, diamondsCalc: true}), /^<small class="dnote">berechnet<\/small>$/)
   assert.match(UI.diaMark({diamonds: 300, diamondsCalc: true}), /berechnet/)
   assert.doesNotMatch(UI.diaMark({diamonds: 300, diamondsCalc: true}), /Teilwert/)
   assert.match(UI.diaMark({diamonds: 300, diamondsCalc: true, diamondsPartial: true}), /Teilwert/)
@@ -154,7 +182,18 @@ test('Anzeige: "ca." bei gerundet, nie die nackte Zahl; Kennzeichnung berechnet/
   assert.equal(UI.diaMark({diamonds: null, diamondsCalc: true}), '')
   const r = UI.ownRow({id: 'bs:DE:a', handle: 'a', live: true, diamonds: 1200, diamondsRounded: true, notes: {}}, '', '')
   assert.match(r, /ca\. 1\.200/)
-  assert.match(r, /gerundet/)
+  assert.doesNotMatch(r, />gerundet</)
+})
+
+test('Layout: Kennzeichnung ohne Trennstrich-Regel und ohne nowrap, verbreitert .stat nicht', () => {
+  const css = read('vendor/zoe-ui/src/meine-creator.css')
+  assert.doesNotMatch(css, /\.dmark/)
+  const rule = css.match(/\.dnote\{[^}]*\}/)?.[0] ?? ''
+  assert.doesNotMatch(rule, /nowrap/)
+  // in .stat: Raster, Kennzeichnung nur so breit wie ihr laengstes Wort (kein Flex-Zuwachs)
+  assert.match(css, /\.stat\.marked\{display:grid;/)
+  assert.match(css, /\.stat\.marked \.dnote\{[^}]*width:min-content/)
+  assert.doesNotMatch(read('public/zoe-ui/zoe.js'), /class=\\?"dmark/)
 })
 
 // ── Bundle: Kachel, Zeile, Profil ────────────────────────────────────────
@@ -187,30 +226,57 @@ async function mountOwn(items) {
 const ownItem = (extra) => ({id: 'bs:DE:a', handle: 'a', market: 'DE', own: true, live: true, status: 'active', eligible: 'own',
   diamonds: 1200, eyes: 12, minutes: 50, views: 99, likes: null, plays: null, average: null, history: [], notes: {}, ...extra})
 
-test('Bundle: Zeile zeigt "ca. 1.200" und "gerundet", nie die nackte Zahl', async () => {
-  const ui = await mountOwn([ownItem({diamondsRounded: true, stand: {diamonds: {at, src: 'team'}}})])
+test('Bundle: Karte und Zeile kennzeichnen gerundet/berechnet in eigener Zeile unter dem Wert', async () => {
+  const ui = await mountOwn([ownItem({diamondsRounded: true, stand: {diamonds: {at, src: 'team'}}}),
+    ownItem({id: 'bs:DE:b', handle: 'b', diamonds: 300, diamondsCalc: true, diamondsPartial: true})])
   const html = ui.results()
-  assert.match(html, /ca\. 1\.200/)
-  assert.match(html, /gerundet/)
-  assert.doesNotMatch(html, /<\/svg>1\.200/)
+  assert.match(html, /<div class="facts" title="Stand 21:04">.*?<\/svg>1\.200<em><\/em>.*?<\/div><small class="dnote">gerundet<\/small>/)
+  // berechnet: nicht in .facts, sondern eigene Zeile darunter
+  assert.match(html, /<\/svg>300<em><\/em>.*?<\/div><small class="dnote">berechnet · Teilwert<\/small>/)
   // Listenansicht (gleiche Zeile wie Dashboard "Jetzt LIVE")
   await ui.press('list')
   const rows = ui.results()
   assert.match(rows, /class="row"/)
-  assert.match(rows, /<span class="stat" title="Stand 21:04">.*ca\. 1\.200<em class="dmark">gerundet<\/em><\/span>/)
+  assert.match(rows, /<span class="stat marked" title="Stand 21:04">.*?1\.200<small class="dnote">gerundet<\/small><\/span>/)
+  assert.match(rows, /<span class="stat marked" title="">.*?300<small class="dnote">berechnet · Teilwert<\/small><\/span>/)
 })
 
 test('Bundle: Profil mit Messzeit je Wert, Raummeldung benannt, gerundet/berechnet/Teilwert', async () => {
   const ui = await mountOwn([ownItem({diamondsRounded: true, stand: {diamonds: {at, src: 'team'}, eyes: {at: roomAt, src: 'room'}, views: {at, src: 'team'}}})])
   const html = await ui.open('bs:DE:a')
-  assert.match(html, /ca\. 1\.200/)
-  assert.match(html, /gerundet/)
-  assert.match(html, /Stand 21:04/)
+  assert.match(html, /<strong title="gerundet">ca\. 1\.200<\/strong><small class="stand">Stand 21:04<\/small>/)
+  assert.doesNotMatch(html, />gerundet/)                  // P6: nur einmal (ca. + Tooltip)
   assert.match(html, /aus Raummeldung, Stand 21:02/)
   const calc = await mountOwn([ownItem({diamonds: 300, diamondsCalc: true, diamondsPartial: true})])
   const c = await calc.open('bs:DE:a')
-  assert.match(c, /berechnet/)
-  assert.match(c, /Teilwert/)
+  // P5: Kennzeichnung nur in der Unterzeile, Ueberschrift bleibt "Diamanten"
+  assert.match(c, /<small>Diamanten<\/small><strong>300<\/strong><small class="stand">berechnet · Teilwert<\/small>/)
+  assert.doesNotMatch(c, /Diamanten \(berechnet\)/)
+  // P1-2: Dauer mit Messzeit bzw. Herkunft
+  const dur = await mountOwn([ownItem({measuredDuration: true, stand: {minutes: {at, src: 'team'}}})])
+  assert.match(await dur.open('bs:DE:a'), /<small>Dauer bei Messung<\/small><strong>50 min<\/strong><small class="stand">Stand 21:04<\/small>/)
+  const st = await mountOwn([ownItem({stand: {minutes: {at: null, src: 'start'}}})])
+  assert.match(await st.open('bs:DE:a'), /<small>Dauer<\/small><strong>50 min<\/strong><small class="stand">aus Startzeit berechnet<\/small>/)
+  // Scout: Ueberschrift ebenfalls nur "Diamanten"
+  const sc = await mountOwn([ownItem({own: false, eligible: 'free', id: 'sec1', diamonds: 300, diamondsCalc: true})])
+  const sh = await sc.open('sec1')
+  assert.match(sh, /<small>Diamanten<\/small><strong>300<\/strong><small class="stand">berechnet<\/small>/)
+})
+
+test('P2-3 eigene Creator ohne aktuelle Zuschauer: "–" mit Grund aus notes, sonst "aktuell nicht gemessen"', async () => {
+  const a = await mountOwn([ownItem({eyes: null, notes: {eyes: 'Raum ohne Zuschauerzahl'}})])
+  assert.match(await a.open('bs:DE:a'), /<small>Zuschauer<\/small><strong>–<\/strong><small class="stand">Raum ohne Zuschauerzahl<\/small>/)
+  const b = await mountOwn([ownItem({eyes: null})])
+  assert.match(await b.open('bs:DE:a'), /<small>Zuschauer<\/small><strong>–<\/strong><small class="stand">aktuell nicht gemessen<\/small>/)
+})
+
+test('P7 LIVE-Stand unklar: Felder nur "–", Hinweis einmal', async () => {
+  const why = 'LIVE-Stand unklar (Backstage veraltet oder nicht lesbar)'
+  const ui = await mountOwn([ownItem({live: null, diamonds: null, eyes: null, minutes: null, views: null,
+    notes: {diamonds: why, minutes: why, eyes: why, views: why}})])
+  const html = await ui.open('bs:DE:a')
+  assert.equal(html.split(why).length - 1, 1)
+  for (const label of ['Diamanten', 'Dauer', 'Zuschauer', 'Zuschauer gesamt']) assert.ok(html.includes('<small>' + label + '</small><strong>–</strong></div>'), label)
 })
 
 test('P2-3 Profil: Zuschauer, Gesamt, Diamanten, Dauer immer sichtbar; fehlend "–" mit Grund; 0 bleibt 0; Grund escaped', async () => {
@@ -233,6 +299,6 @@ test('P2-3 Profil: Zuschauer, Gesamt, Diamanten, Dauer immer sichtbar; fehlend "
   assert.match(o, /<small>Zuschauer gesamt<\/small><strong>–<\/strong><small class="stand">nicht LIVE<\/small>/)
 })
 
-test('Cache-Kennung 71-karten in ZoeOverlay', () => {
-  assert.match(read('components/zoe-ui/ZoeOverlay.tsx'), /src="\/zoe-ui\/zoe\.js\?v=71-karten"/)
+test('Cache-Kennung 72-karten in ZoeOverlay', () => {
+  assert.match(read('components/zoe-ui/ZoeOverlay.tsx'), /src="\/zoe-ui\/zoe\.js\?v=72-karten"/)
 })

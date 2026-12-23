@@ -116,8 +116,9 @@ export interface ZoeProfile {
 export type ZoeNoteKey = "diamonds" | "minutes" | "eyes" | "views";
 // Karten-Korrektur P1-2: Messzeit (ms UTC, null = unbekannt) und Herkunft eines Werts.
 // team = Backstage-Stand (Team-Liste oder Uebersicht), room = Raumzeile aus live_rooms.
-export interface ZoeStand { at: number | null; src: "team" | "room" }
-export type ZoeStandMap = Partial<Record<"diamonds" | "eyes" | "views", ZoeStand>>;
+// start = Dauer aus jetzt minus Startzeit berechnet (keine eigene Messzeit).
+export interface ZoeStand { at: number | null; src: "team" | "room" | "start" }
+export type ZoeStandMap = Partial<Record<"diamonds" | "minutes" | "eyes" | "views", ZoeStand>>;
 export type ZoeNotes = Partial<Record<ZoeNoteKey, string>>;
 
 // Meine Creator 1.4: Zustand der eigenen LIVE-Liste je Markt.
@@ -793,6 +794,8 @@ export function ownMetrics(
   const minutes = team?.duration != null ? Math.floor(team.duration / 60)
     : start != null && start > 0 && start <= now ? Math.floor((now - start) / 60_000) : null;
   if (minutes === null) notes.minutes = room ? "Startzeit unbekannt" : noRoom;
+  // Folgeauftrag P1-2: Dauer bei Messung traegt die Messzeit des Team-Stands, sonst "aus Startzeit berechnet"
+  if (minutes !== null) stand.minutes = team?.duration != null ? { at: teamAt(durAt), src: "team" } : { at: null, src: "start" };
   // Vergleiche nur dieselbe Sitzung und zwei bekannte Messzeiten.
   // Aktuellere Werte einzeln bevorzugen. 0 ist ein echter Messwert.
   const newerTeam = !!team && o.teamMeasuredAt != null && o.teamMeasuredAt <= now &&
@@ -839,6 +842,8 @@ function scoutStand(r: CandRoom): ZoeStandMap {
   const s: ZoeStand = { at: r.measuredAt != null && r.measuredAt > 0 ? r.measuredAt : null, src: "room" };
   const out: ZoeStandMap = {};
   if (r.diamonds !== null) out.diamonds = s;
+  // Folgeauftrag P1-2: Scout-Dauer ist immer aus der Startzeit berechnet
+  if (r.startKnown) out.minutes = { at: null, src: "start" };
   if (r.viewersNow !== null) out.eyes = s;
   if (r.viewersTotal !== null) out.views = s;
   return out;

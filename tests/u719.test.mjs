@@ -30,7 +30,9 @@ test('Anzeige: Ø Zuschauer getrennt, "aktuell nicht gemessen" ohne viewers_now,
   const b = M.ownMetrics(own({start: null, eyes: 4, views: 9}), true, undefined, now)
   assert.equal(b.seitCa, undefined)
   const ui = read('vendor/zoe-ui/src/ui.js')
-  assert.match(ui, /\['Zuschauer',p\.live&&p\.eyes!=null\?fmt\(p\.eyes\):p\.own&&p\.live\?'aktuell nicht gemessen'/)
+  // Karten-Korrektur P4: fehlende Zuschauer stehen als "–", der Grund "aktuell nicht gemessen" in der Unterzeile
+  assert.match(ui, /\['Zuschauer',p\.live&&p\.eyes!=null\?fmt\(p\.eyes\):'–'/)
+  assert.match(ui, /k==='eyes'&&p\.own&&p\.live\?'aktuell nicht gemessen'/)
   assert.match(ui, /\['Ø Zuschauer',p\.live&&p\.average!=null\?fmt\(p\.average\)/)
   assert.match(ui, /Number\.isFinite\(p\.seitCa\)\?' · seit ca\. '/)
   const bundle = read('public/zoe-ui/zoe.js')
@@ -83,7 +85,10 @@ test('Codex-P2 R1: berechnete Diamanten auch bei eigenen Creatorn gekennzeichnet
   assert.equal(m.diamondsCalc, true)
   assert.match(m.notes.diamonds, /berechnet/)
   const ui = read('vendor/zoe-ui/src/ui.js')
-  assert.match(ui, /\[\[p\.own&&!p\.diamondsCalc\?'Diamanten':'Diamanten \(berechnet\)'/)
+  // Karten-Korrektur P5: Kennzeichnung "berechnet" in der Unterzeile (diaText), Ueberschrift "Diamanten"
+  assert.match(ui, /\[\['Diamanten'/)
+  assert.match(ui, /k==='diamonds'\?\[diaText\(p\),standText\(p,'diamonds'\)\]/)
+  assert.match(read('vendor/zoe-ui/src/meine-creator.js'), /if\(p\.diamondsCalc&&!p\.diamondsRounded\)return p\.diamondsPartial\?'berechnet · Teilwert':'berechnet'/)
   assert.match(read('lib/live/data.ts'), /diamonds: row\.source === "room_ws" \? null : num\(row\.diamonds_session\),/)
   assert.match(read('lib/zoe-ui/server.ts'), /r\.row\.source === "room_ws" \? null : Number\(r\.row\.diamonds_session\)/)
   const h = read('lib/zoe-ui/history.ts')

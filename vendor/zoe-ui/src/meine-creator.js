@@ -14,21 +14,30 @@ function ownBanner(list){
  return `<div class="ownlist ${cls}" role="status"><strong>${esc(head)} · ${count}</strong><small>${esc(list.note)}</small></div>`;
 }
 
-// Karten-Korrektur P2-1: gerundete Backstage-Diamanten nie als exakte Zahl ("ca. 1.200")
-function diaVal(p){
+// Karten-Korrektur P2-1: gerundete Backstage-Diamanten nie als exakte Zahl ("ca. 1.200").
+// short = Karte/Zeile: ohne Vorsatz, dort steht "gerundet" als eigene Zeile darunter (diaMark),
+// damit .facts und .stat nicht breiter werden (Folgeauftrag P1). Je Stelle nur EINE Kennzeichnung (P6).
+function diaVal(p,short=false){
  if(p.diamonds==null)return '–';
- return (p.diamondsRounded?'ca. ':'')+fmt(p.diamonds);
+ return (p.diamondsRounded&&!short?'ca. ':'')+fmt(p.diamonds);
 }
-// Karten-Korrektur P2-1/P2-2: kurze Kennzeichnung neben dem Wert (gerundet, berechnet, Teilwert)
+// Karten-Korrektur P2-2: Kennzeichnung berechnet/Teilwert (Profil-Unterzeile). Gerundet steht im
+// Profil als "ca." mit Tooltip "gerundet".
 function diaText(p){
  if(p.diamonds==null)return '';
- if(p.diamondsRounded)return 'gerundet';
- if(p.diamondsCalc)return p.diamondsPartial?'berechnet · Teilwert':'berechnet';
+ if(p.diamondsCalc&&!p.diamondsRounded)return p.diamondsPartial?'berechnet · Teilwert':'berechnet';
  return '';
 }
+// Folgeauftrag P1: eigenes Element statt <em> (".facts em" ist der 1-px-Trennstrich), ohne nowrap,
+// steht unter dem Wert und traegt nichts zur Breite bei (CSS .dnote, contain:inline-size).
+// Karte und Zeile: gerundet, berechnet oder Teilwert
 function diaMark(p){
- const t=diaText(p);
- return t?`<em class="dmark">${esc(t)}</em>`:'';
+ const t=p.diamonds!=null&&p.diamondsRounded?'gerundet':diaText(p);
+ return t?`<small class="dnote">${esc(t)}</small>`:'';
+}
+// Tooltip fuer Karte und Zeile: Messzeit, ohne neue Zeile
+function diaTitle(p){
+ return standText(p,'diamonds');
 }
 // Karten-Korrektur P1-2: Messzeit je Wert in Berliner Zeit (HH:MM). Wert aus der Raumzeile
 // statt aus dem Team-Stand wird benannt. Ohne Wert kein Text.
@@ -36,6 +45,7 @@ function standText(p,key){
  const s=p&&p.stand&&p.stand[key];
  if(!s)return '';
  const hm=Number.isFinite(s.at)?new Date(s.at).toLocaleTimeString('de-DE',{timeZone:'Europe/Berlin',hour:'2-digit',minute:'2-digit'}):'unbekannt';
+ if(s.src==='start')return 'aus Startzeit berechnet';
  return (s.src==='room'?'aus Raummeldung, Stand ':'Stand ')+hm;
 }
 
@@ -47,6 +57,6 @@ function ownCell(label,value,note){
 function ownRow(p,room,url){
  const n=p.notes||{};
  return `<div class="ownrow" data-id="${esc(p.id)}"><button class="person" data-a="profile"><span class="avatar"><span class="portrait placeholder">${esc(String(p.handle).slice(0,2).toUpperCase())}</span></span><div><strong>@${esc(p.handle)}</strong><small>${p.live?'<i class="red"></i>LIVE':p.live===null?'LIVE unklar':'nicht LIVE'}</small></div></button>
- <div class="owncells">${ownCell('Diamanten',stone()+diaVal(p)+(n.diamonds?'':diaMark(p))/* Karten-Korrektur: Grund vom Server nennt "berechnet" schon */,n.diamonds)}${ownCell(p.measuredDuration?'Dauer bei Messung':'Dauer',time(p.minutes),n.minutes)}${ownCell('Zuschauer',fmt(p.eyes),n.eyes)}${ownCell('Zuschauer gesamt',fmt(p.views),n.views)}</div>
+ <div class="owncells">${ownCell('Diamanten',(p.diamondsRounded&&p.diamonds!=null?'<span title="gerundet">':'<span>')+stone()+diaVal(p)+'</span>'+(n.diamonds||!diaText(p)?'':diaMark(p))/* Karten-Korrektur: Grund vom Server nennt "berechnet" schon */,n.diamonds)}${ownCell(p.measuredDuration?'Dauer bei Messung':'Dauer',time(p.minutes),n.minutes)}${ownCell('Zuschauer',fmt(p.eyes),n.eyes)}${ownCell('Zuschauer gesamt',fmt(p.views),n.views)}</div>
  ${url?`<div class="room-actions">${liveLink(url,p.handle)}</div>`:''}</div>`; /* Update 3 (Nesip 20.12.): keine Wiedergabe eigener LIVEs in ZOE, nur externer TikTok-Link */
 }
