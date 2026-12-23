@@ -575,3 +575,33 @@ test('HISTORIE-AGENTUR-1100: Server meldet den Agenturausfall als Teilfehler, oh
   assert.doesNotMatch(r.data.notice,/stableTeam|wl:|999|offline|fixture error/,art)
  }
 })
+// MASTER-1511 (Codex 23.12.): eine ausdrueckliche Feed-/Backstage-Quelle des aktuellen Raums darf nicht durch einen
+// aelteren Master-Raum desselben Creators verdeckt werden (Aktion prueft den aktuellen Raum). Freistatus unveraendert.
+for(const market of ['DE','FR'])for(const label of ['neu','backstage'])for(const current of [false,true]){
+ test('MASTER-1510 '+market+' '+label+' aktueller Masterstatus '+current,async()=>{
+  const base={market,room_id:'100100',creator_id:mark,handle:'fixture_1',in_master:current,is_team:false,status:'live',status_at:at,started_at:at,first_seen_at:at,source:'scout_feed',diamonds_session:null,likes_total:null,viewers_now:25,viewers_total:50,observed_since:null,labels:[label]}
+  const old=new Date(now-3600000).toISOString()
+  const prior={...base,room_id:'100099',in_master:true,status:'ended',status_at:old,started_at:old,first_seen_at:old,labels:[]}
+  const sb=fake(market,null,'error',undefined,at,at,{live_rooms:[prior,base]})
+  const result=await zoeQueryData(sb,{market,view:'live',search:'',only:false,order:'diamonds',offset:0,limit:30},now,'test_viewer')
+  assert.equal(result.data.items.length,1)
+  const p=result.data.items[0]
+  assert.equal(p.eligible,'free')
+  assert.equal(p.takeRoom,base.room_id)
+  assert.equal(p.quelle,current?'master':label)
+  assert.equal(!!p.neu,!current)
+ })
+}
+// MASTER-1511 (00, Gegenfall): ohne ausdrueckliches neu/backstage-Label bleibt die Masterkennung des aelteren Raums
+test('MASTER-1511 Gegenfall: aktueller Raum ohne Label und ohne in_master erbt die Masterkennung wie bisher',async()=>{
+ for(const market of ['DE','FR']){
+  const base={market,room_id:'100100',creator_id:mark,handle:'fixture_1',in_master:false,is_team:false,status:'live',status_at:at,started_at:at,first_seen_at:at,source:'scout_feed',diamonds_session:null,likes_total:null,viewers_now:25,viewers_total:50,observed_since:null,labels:[]}
+  const old=new Date(now-3600000).toISOString()
+  const prior={...base,room_id:'100099',in_master:true,status:'ended',status_at:old,started_at:old,first_seen_at:old}
+  const sb=fake(market,null,'error',undefined,at,at,{live_rooms:[prior,base]})
+  const result=await zoeQueryData(sb,{market,view:'live',search:'',only:false,order:'diamonds',offset:0,limit:30},now,'test_viewer')
+  assert.equal(result.data.items.length,1)
+  assert.equal(result.data.items[0].quelle,'master')
+  assert.equal(result.data.items[0].eligible,'free')
+ }
+})

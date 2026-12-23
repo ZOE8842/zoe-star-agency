@@ -455,6 +455,11 @@ function feedText(full: BoardView | null, market: ZoeMarket, now: number): { tex
 function candRooms(data: LiveData): CandRoom[] {
   const master = new Set(data.rooms.filter(r => r.row.in_master && r.row.creator_id)
     .map(r => r.market + ":" + r.row.creator_id));
+  // MASTER-1511 (Codex 23.12.): Eine ausdrueckliche Feed-/Backstage-Quelle des aktuellen Raums darf nicht durch
+  // einen aelteren Master-Raum desselben Creators verdeckt werden (die Aktion prueft den aktuellen Raum). Ohne
+  // Label bleibt die Masterkennung wie bisher. Freistatus, Agentur- und Teampruefung sind davon unberuehrt.
+  const isNew = (r: LiveData["rooms"][number]) => !r.row.in_master && Array.isArray(r.row.labels)
+    && (r.row.labels.includes("neu") || r.row.labels.includes("backstage"));
   return data.rooms.map((r) => ({
     id: r.row.creator_id,
     market: r.market,
@@ -464,9 +469,9 @@ function candRooms(data: LiveData): CandRoom[] {
     at: r.at,
     start: r.start,
     startKnown: r.row.started_at !== null,
-    inMaster: r.row.in_master || master.has(r.market + ":" + r.row.creator_id),
+    inMaster: r.row.in_master || (!isNew(r) && master.has(r.market + ":" + r.row.creator_id)),
     isTeam: r.row.is_team,
-    neu: !r.row.in_master && Array.isArray(r.row.labels) && (r.row.labels.includes("neu") || r.row.labels.includes("backstage")),
+    neu: isNew(r),
     backstage: !r.row.in_master && Array.isArray(r.row.labels) && r.row.labels.includes("backstage"),
     frSuche: r.row.market === "FR" && Array.isArray(r.row.labels) && r.row.labels.includes("fr_suche"),
     // 7.1.9: berechneter Raumwert (Geschenke × Katalogpreis); bei room_ws ignoriert
