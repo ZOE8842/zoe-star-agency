@@ -510,7 +510,12 @@ function teamNow(info: OwnInfo, snapshots: SnapState, team: LiveData["teamBackst
   const metricsOnly = overview?.live_status === "unknown" && overview.live_count == null &&
     Array.isArray(overview.live_now) && overview.live_now.length === 0 &&
     Number.isFinite(dayStart) && dayStart <= now && stamp <= now && stamp >= dayStart;
-  if (!latest || !at || at > now || (at < stamp && !(metricsOnly && at >= dayStart))) return info;
+  if (!latest || !at || at > now) return info;
+  // Hotfix 7.1.10 (Sichtpruefung 23.12. 03:04): Ist die Uebersicht NEUER als der Team-Stand,
+  // bleibt ihre LIVE-Liste massgeblich. Die Team-Felder (Dauer, Schaetzwerte, Raum-ID) gingen
+  // bisher komplett verloren ("kein Raum"). Jetzt je Profil ergaenzt, nur aus einem frischen
+  // Team-Stand (hoechstens 15 Min.) und nur fuer dieselbe Sitzung.
+  if (at < stamp && !(metricsOnly && at >= dayStart)) return mergeTeamFields(info, latest, at, now, stamp);
   // Integration 1.4 (Codex-P2 aus 1.3): Ein abgelaufener Team-Stand ist neuer als die
   // Uebersicht. Ein Rueckfall auf die aeltere Uebersicht wuerde dort noch gelistete,
   // inzwischen beendete Lives zurueckholen. Deshalb: niemand gilt als LIVE, Zahl unklar
@@ -529,24 +534,7 @@ function teamNow(info: OwnInfo, snapshots: SnapState, team: LiveData["teamBackst
        (overview.live_count != null && overview.live_count !== latest.liveCount))) {
     // Codex P2: gleicher Stand, Ueberblick gilt; Raum-IDs aus der Teamliste trotzdem
     // ergaenzen, wenn der Handle exakt passt (Raum-ID nur als Ziffern-Text)
-    const ids = new Map<string, (typeof latest.liveNow)[number] | null>();
-    for (const e of latest.liveNow) {
-      const h = normalizeLiveHandle(e.handle);
-      if (h) ids.set(h, ids.has(h) ? null : e);
-    }
-    return ids.size ? { ...info, own: info.own.map((p) => {
-      const e = ids.get(p.handle);
-      if (!p.listed || !e?.roomId || (p.roomId && p.roomId !== e.roomId)) return p;
-      // Gleicher Messzeitpunkt. Ist bereits ein Raum bekannt, nur genau diesen ergaenzen.
-      const a = p.teamMetrics, b = e.teamMetrics;
-      return { ...p, roomId: e.roomId, teamMeasuredAt: at, teamMetrics: a && b ? {
-        start: a.start ?? b.start, eyes: a.eyes ?? b.eyes, views: a.views ?? b.views,
-        // 7.1.9 (Codex-Patch): Backstage-Zuschauer/Aufrufe/Likes/Dauer ebenso je Feld ergaenzen
-        average: a.average ?? b.average ?? null, plays: a.plays ?? b.plays ?? null,
-        likes: a.likes ?? b.likes ?? null, duration: a.duration ?? b.duration ?? null,
-        totalEst: a.totalEst ?? b.totalEst ?? null, avgEst: a.avgEst ?? b.avgEst ?? null,
-      } : a ?? b };
-    }) } : info;
+    return mergeTeamFields(info, latest, at, now, stamp);
   }
   // Integration 1.4 (Codex-P2 Runde 2): Ein NEUERER, aber unbrauchbarer Team-Stand
   // (unvollstaendig, ungueltige oder doppelte Handles) darf nicht auf die aeltere
@@ -568,6 +556,52 @@ function teamNow(info: OwnInfo, snapshots: SnapState, team: LiveData["teamBackst
   return { ...info, own: [...live, ...history], liveCount: n, stale: false, teamAt: at,
     text: "Jetzt LIVE · Team " + market + " · " + time + " · " + n + " Profile. Tageswerte · " + info.summary.asOf + ".",
   };
+}
+
+// Team-Felder je Profil aus dem Team-Stand ergaenzen (gleicher oder aelterer Stand als die
+// Uebersicht). Nur: Profil laut Uebersicht LIVE, Handle im Team-Stand eindeutig, Raum-ID
+// vorhanden, bei bekanntem Raum genau dieser. Aelterer Stand hoechstens TEAM_LIVE_STALE_MS alt
+// und nicht weiter als TEAM_LIVE_STALE_MS vor der Uebersicht. Messzeit bleibt die des
+// Team-Stands (fuer "seit ca." = Messzeit - Dauer). Nichts passend: unveraendert (gleiches Objekt).
+function mergeTeamFields(info: OwnInfo, latest: LiveData["teamBackstage"][number], at: number, now: number, stamp: number): OwnInfo {
+  if (at < stamp && (now - at > TEAM_LIVE_STALE_MS || stamp - at > TEAM_LIVE_STALE_MS)) return info;
+  const ids = new Map<string, (typeof latest.liveNow)[number] | null>();
+  for (const e of latest.liveNow) {
+    const h = normalizeLiveHandle(e.handle);
+    if (h) ids.set(h, ids.has(h) ? null : e);
+  }
+  if (!ids.size) return info;
+  let changed = false;
+  const own = info.own.map((p) => {
+    const e = ids.get(p.handle);
+    if (!p.listed || !e?.roomId || (p.roomId && p.roomId !== e.roomId)) return p;
+    // Ist bereits ein Raum bekannt, nur genau diesen ergaenzen.
+    const a = p.teamMetrics, raw = e.teamMetrics;
+    // aelterer Team-Stand: nur Felder ergaenzen, die die Uebersicht nicht hat (Uebersicht ist neuer).
+    if (at < stamp && !raw) return p;
+    // Codex-P2 (Messzeit, Runde 2): Momentwerte (Zuschauer jetzt/gesamt) aus dem AELTEREN Team-Stand
+    // nie ergaenzen, sie wuerden sonst die neuere Messzeit der Uebersicht erben. Raumwerte gehen vor.
+    const b = raw && at < stamp ? { ...raw, eyes: null, views: null } : raw;
+    // Codex-P2 (Sitzung): kennt die Uebersicht einen Start, muss der Team-Start (Messzeit - Dauer)
+    // auf 5 Min. dazu passen; ohne Team-Start und ohne Dauer ist dieselbe Sitzung nicht belegt.
+    // Beides: vermutlich eine beendete Sitzung, nichts mischen.
+    const bStart = b?.start ?? (b?.duration != null ? at - b.duration * 1000 : null);
+    if (at < stamp && a?.start != null && (bStart == null || Math.abs(a.start - bStart) > 5 * 60_000)) return p;
+    changed = true;
+    // Codex-P2 (Messzeit): die Messzeit der Uebersichtswerte bleibt; kommt die Dauer aus dem
+    // aelteren Team-Stand, bekommt sie eine eigene Messzeit ("seit ca." = Messzeit - Dauer).
+    const older = at < stamp && !!a;
+    const durFromTeam = older && b?.duration != null && a!.duration == null;
+    return { ...p, roomId: e.roomId, teamMeasuredAt: older ? p.teamMeasuredAt ?? at : at,
+      ...(durFromTeam ? { teamDurationAt: at } : {}), teamMetrics: a && b ? {
+      start: a.start ?? b.start, eyes: a.eyes ?? b.eyes, views: a.views ?? b.views,
+      // 7.1.9 (Codex-Patch): Backstage-Zuschauer/Aufrufe/Likes/Dauer ebenso je Feld ergaenzen
+      average: a.average ?? b.average ?? null, plays: a.plays ?? b.plays ?? null,
+      likes: a.likes ?? b.likes ?? null, duration: a.duration ?? b.duration ?? null,
+      totalEst: a.totalEst ?? b.totalEst ?? null, avgEst: a.avgEst ?? b.avgEst ?? null,
+    } : a ?? b };
+  });
+  return changed ? { ...info, own } : info;
 }
 
 const RECRUITING = new Set(["live", "master", "mine", "off", "hidden"]);

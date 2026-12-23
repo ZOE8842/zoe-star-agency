@@ -681,6 +681,8 @@ export interface CandOwn {
   listed: boolean;
   diamonds: number | null;
   teamMeasuredAt?: number;
+  /** 7.1.10: eigene Messzeit der Dauer, wenn sie aus einem aelteren Team-Stand ergaenzt wurde. */
+  teamDurationAt?: number;
   teamMetrics?: { start: number | null; eyes: number | null; views: number | null;
     average?: number | null; plays?: number | null; likes?: number | null; duration?: number | null;
     totalEst?: number | null; avgEst?: number | null };
@@ -732,6 +734,8 @@ export function ownMetrics(
   // Nur im frischen Team-Snapshot derselben Sitzung. Keine Scout- oder Supporter-Freigabe.
   // Neue Felder ergaenzen fehlende Raumwerte. Eine echte 0 ist ein Messwert.
   const team = bsRoom ? o.teamMetrics : undefined;
+  // Messzeit der Dauer (7.1.10, Codex-P2): eigene Zeit, wenn die Dauer aus einem aelteren Team-Stand kommt
+  const durAt = o.teamDurationAt ?? o.teamMeasuredAt ?? null;
   const start = room?.startKnown ? room.start : team?.start;
   const minutes = team?.duration != null ? Math.floor(team.duration / 60)
     : start != null && start > 0 && start <= now ? Math.floor((now - start) / 60_000) : null;
@@ -755,7 +759,7 @@ export function ownMetrics(
     ...(diamondsCalc ? { diamondsCalc: true } : {}),
     ...(team?.totalEst != null ? { viewsEst: team.totalEst } : {}),
     ...(team?.avgEst != null ? { averageEst: team.avgEst } : {}),
-    ...(team?.duration != null && o.teamMeasuredAt != null && o.teamMeasuredAt <= now ? { seitCa: o.teamMeasuredAt - team.duration * 1000 } : {}),
+    ...(team?.duration != null && durAt != null && durAt <= now ? { seitCa: durAt - team.duration * 1000 } : {}),
     likes: room?.likes ?? team?.likes ?? null,
     notes,
     // ZOE 1.7: Feldname backstageRoomId (Text), nur eigene laufende Lives
