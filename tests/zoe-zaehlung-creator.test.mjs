@@ -143,3 +143,18 @@ test('Raumzeit nicht endlich (Infinity/NaN) zaehlt in funnelFor wie in coverageF
     assert.equal(c, 1, String(bad))
   }
 })
+
+test('masterAlsNeu zaehlt nur tatsaechlich sichtbare Karten (Codex P2 zu d9617f5: ungueltiger Handle -> nicht sichtbar)', () => {
+  const rooms = [room('secJ', 1013, {at: NOW - 3_000_000, handle: 'Ungueltig!!'}), room('secJ', 2013, {inMaster: false, neu: true, handle: 'Ungueltig!!'})]
+  const inp = input(rooms, {
+    checks: [{id: 'secJ', market: 'DE', room: '2013', at: NOW - 30_000, eligible: true}],
+    freeIds: {DE: new Set(['secJ']), FR: new Set()},
+  })
+  const all = M.buildCandidates(inp)
+  const karte = all.find((p) => p.id === 'secJ')
+  assert.notEqual(karte?.eligible, 'free', 'Karte nicht frei sichtbar')
+  const f = M.funnelFor(inp, all, 'DE')
+  assert.equal(f.visible, 0)
+  assert.equal(f.masterAlsNeu, 0)
+  assert.doesNotMatch(M.funnelText(f), /Master-Creator mit Karte/)
+})
