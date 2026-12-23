@@ -209,7 +209,13 @@ test('LIVE-Regel: streng verlangt frische Sichtung auch beim Abschluss, beim_kli
   await u.report(d.order)
   await u.pg.query(`update public.live_take_results set checked_at = now() - interval '4 minutes'`)
   await u.pg.query(`update public.live_take_orders set clicked_at = clicked_at - interval '5 minutes'`)
-  assert.deepEqual([(await u.finish(d.order)).state, (await u.order(d.order)).reason], ['abgelaufen', 'beleg_alt'])
+  // Pruefer-P2 (6d28d6d): altes Ergebnis schliesst nicht, Auftrag bleibt offen und wird erneut zur Pruefung geliefert
+  assert.deepEqual({...(await u.finish(d.order))}, {ok: false, state: 'offen', reason: 'beleg_alt'})
+  const open = await u.as('service_role', null, `select * from public.live_take_open('DE')`)
+  assert.deepEqual(open.map((x) => [Number(x.order_id), x.needs_check]), [[d.order, true]])
+  await u.seen()
+  assert.equal(await u.report(d.order), 'ok')
+  assert.equal((await u.finish(d.order)).ok, true)
 })
 
 test('fremder Admin kann Auftrag weder abschliessen noch abbrechen; neuer Klick ersetzt eigenen alten Auftrag', async () => {
@@ -369,4 +375,80 @@ test('Codex 0800-2: Abschluss sichert neu ab; Ende eines AELTEREN Raums stoppt n
     select 'DE','7005',creator_id,handle,started_at,first_seen_at,'live',status_at from public.live_rooms where room_id = '7001'`)
   await u.report(d.order)
   assert.equal((await u.finish(d.order)).reason, 'anderer_raum')                            // gleicher Zeitpunkt, groessere ID
+})
+
+test('Pruefer-P1 (6d28d6d): Negativbefund mit Zukunftszeit zaehlt (automatisch und manuell), eligible aus der Zukunft nicht', async () => {
+  const t = await db()
+  await t.room()
+  const c = await t.click()
+  await t.seen()
+  await t.pg.query(`insert into public.live_eligibility_checks (market, creator_id, room_id, result, checked_at, source)
+    values ('DE',$1,$2,'not_eligible', clock_timestamp() + interval '60 seconds', 'pruefdienst_auto')`, [SEC, ROOM])
+  await t.report(c.order, 'eligible')
+  assert.equal((await t.finish(c.order)).reason, 'negativ')
+  const u = await db()
+  await u.room()
+  const d = await u.click()
+  await u.seen()
+  const future = `select public.live_take_report($1,$2,clock_timestamp() + interval '30 seconds',$3,'pruefdienst_de',null) r`
+  assert.equal((await u.as('service_role', null, future, [d.order, 'eligible', ROOM]))[0].r, 'bad_time')
+  assert.equal((await u.as('service_role', null, future, [d.order, 'not_eligible', ROOM]))[0].r, 'ok')   // gekappt gespeichert
+  await u.report(d.order, 'eligible')
+  assert.equal((await u.finish(d.order)).reason, 'negativ')
+  assert.equal(await u.decision(), undefined)
+})
+
+test('Pruefer-P2 (6d28d6d): nachgelieferter started_at ist dieselbe Sitzung; spaeterer Start nicht', async () => {
+  for (const [delta, ok] of [[0, true], [-60000, true], [60000, false]]) {
+    const t = await db()
+    await t.room()
+    await t.pg.query(`update public.live_rooms set started_at = null`)
+    const c = await t.click()
+    assert.equal(c.ok, true)
+    assert.equal((await t.order(c.order)).started_known, false)
+    await t.pg.query(`update public.live_rooms set started_at = first_seen_at + $1 * interval '1 millisecond'`, [delta])
+    await t.seen()
+    await t.report(c.order)
+    const f = await t.finish(c.order)
+    assert.equal(f.ok, ok, String(delta))
+    if (!ok) assert.equal(f.reason, 'session_changed')
+  }
+})
+
+test('Pruefer-P3: Status unknown/error ist kein Ende (offen), ended schon', async () => {
+  for (const [status, state, reason] of [['unknown', 'offen', 'status_unklar'], ['error', 'offen', 'status_unklar'], ['ended', 'abgelehnt', 'ended']]) {
+    const t = await db()
+    await t.room()
+    const c = await t.click()
+    await t.report(c.order)
+    await t.pg.query(`update public.live_rooms set status = $1`, [status])
+    const f = await t.finish(c.order)
+    assert.deepEqual([f.state, f.reason], [state, reason], status)
+  }
+})
+
+test('Pruefer-P3: neuerer Raum im ANDEREN Markt -> kein Auftrag; p_session ausserhalb -> bad_request; Duplikat einmal', async () => {
+  const t = await db()
+  await t.room({ago: '60 seconds'})
+  await t.room({market: 'FR', room: '8001', ago: '10 seconds'})
+  assert.equal((await t.click()).reason, 'anderer_raum')
+  const u = await db()
+  await u.room()
+  assert.equal((await u.click(A, {session: 253402300800000})).reason, 'bad_request')
+  const c = await u.click()
+  const at = (await u.pg.query(`select clock_timestamp() t`)).rows[0].t
+  const q = `select public.live_take_report($1,'eligible',$2,$3,'pruefdienst_de',null) r`
+  assert.equal((await u.as('service_role', null, q, [c.order, at, ROOM]))[0].r, 'ok')
+  assert.equal((await u.as('service_role', null, q, [c.order, at, ROOM]))[0].r, 'duplicate')
+  assert.equal((await u.pg.query(`select count(*)::int n from public.live_take_results`)).rows[0].n, 1)
+})
+
+test('Pruefer-P3 (statisch): benannte Belegfrist, Rechte service_role nur lesend, Schema-Neuladen, Rueckweg-Hinweis', () => {
+  assert.match(M, /live_take_beleg_frist\(\) returns interval\s+language sql immutable set search_path to 'pg_catalog' as \$\$ select interval '3 minutes' \$\$/)
+  assert.doesNotMatch(M.slice(M.indexOf('function public.live_take_finish(')), /interval '3 minutes'/)
+  assert.match(M, /revoke insert, update, delete, truncate on table public\.live_take_orders from service_role;/)
+  assert.match(M, /revoke insert, update, delete, truncate on table public\.live_take_results from service_role;/)
+  assert.match(M, /notify pgrst, 'reload schema';\ncommit;/)
+  assert.match(BACK, /notify pgrst, 'reload schema';\ncommit;/)
+  assert.match(BACK, /VORHER die App zurückrollen/)
 })
