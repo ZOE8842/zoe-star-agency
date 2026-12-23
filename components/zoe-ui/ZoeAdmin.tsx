@@ -88,7 +88,7 @@ export function ZoeAdmin({ start, market, initial = null }: { start: ZoeView; ma
       // ENTWURF 0088: Auftrag abfragen (verlaengert nichts) und abbrechen
       async takeStatus({ order }) {
         const res = await zoeTakeStatus({ order });
-        if (!res.ok) throw fail(res.message);
+        if (!res.ok) throw Object.assign(fail(res.message), res.closed ? { closed: true } : {});
         return res.done ? { done: true as const, revision: res.revision } : { done: false as const, reason: res.reason };
       },
       async takeCancel({ order }) {

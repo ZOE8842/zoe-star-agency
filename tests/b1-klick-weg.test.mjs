@@ -69,14 +69,16 @@ async function setup({inMaster = true, labels = []} = {}) {
 }
 
 // Oberflaeche: echtes Bundle, Adapter wie ZoeAdmin.tsx, Server-Teil aus dem Originalquelltext
-async function mountUi(db, {hold = null, cancelFails = false, storage: shared = null, statusHold = null} = {}) {
+async function mountUi(db, {hold = null, cancelFails = false, storage: shared = null, statusHold = null, nav = false} = {}) {
   const nodes = {}, handlers = {}, storage = shared ?? new Map(), timers = []
   const lookup = (key) => nodes[key] ??= {after() {}, dataset: {}, innerHTML: '', hidden: true, addEventListener() {}, removeEventListener() {}, querySelectorAll() { return [] }, querySelector() { return null }, classList: {toggle() {}, remove() {}, add() {}}}
   nodes.dialog = {open: false, innerHTML: '', dataset: {}, addEventListener() {}, showModal() { this.open = true }, close() { this.open = false }, querySelector() { return null }}
   const root = {querySelector: lookup, addEventListener: (k, fn) => handlers[k] = fn, removeEventListener: (k) => { delete handlers[k] }}
   const store = {getItem: (k) => storage.get(k), setItem: (k, v) => storage.set(k, String(v)), removeItem: (k) => storage.delete(k)}
-  const window = {sessionStorage: store, localStorage: store, location: {assign() {}}, scrollTo() {}, addEventListener() {}, removeEventListener() {}, dispatchEvent() {}}
-  const ctx = vm.createContext({window, AbortController, Event, setInterval() {}, clearInterval() {},
+  const winHandlers = {}
+  const window = {sessionStorage: store, localStorage: store, location: nav ? {pathname: '/portal/admin/zoe', search: '', hash: '#zoe-live', assign() {}} : {assign() {}},
+    history: nav ? {pushState() {}, replaceState() {}} : undefined, scrollTo() {}, addEventListener: (k, fn) => { winHandlers[k] = fn }, removeEventListener() {}, dispatchEvent() {}}
+  const ctx = vm.createContext({window, document: {cookie: '', baseURI: 'https://test.invalid/', title: ''}, AbortController, Event, setInterval() {}, clearInterval() {},
     setTimeout: (f, ms) => { timers.push({f, ms}); return timers.length }, clearTimeout: (i) => { if (timers[i - 1]) timers[i - 1].f = null }})
   vm.runInContext(read('public/zoe-ui/zoe.js'), ctx)
   const item = () => ({id: SEC, market: 'DE', handle: 'anna', live: true, eligible: 'free', status: 'active', version: 0, own: false, takeRoom: ROOM, session: START})
@@ -95,10 +97,11 @@ async function mountUi(db, {hold = null, cancelFails = false, storage: shared = 
       calls.status++
       if (statusHold) await statusHold                     // Statusabfrage laeuft, Antwort steht aus
       const res = await lib.takeStatus(db.supabase, {data: {order}}, () => {}, 'kein Zugriff', {bad_request: 'bad'})
-      if (!res.ok) throw fail(res.message)
+      if (!res.ok) throw Object.assign(fail(res.message), res.closed ? {closed: true} : {})
       return res.done ? {done: true, revision: res.revision} : {done: false, reason: res.reason}
     },
-    async takeCancel({order}) { calls.cancel++; calls.cancelled = [...(calls.cancelled ?? []), order]; if (cancelFails) throw fail('kaputt'); await db.as('authenticated', A, `select public.live_take_cancel($1)`, [order]) },
+    // adaptertreu wie ZoeAdmin.tsx: {ok:false} ist ein Fehler (Pruefer-P3 9a7ca39)
+    async takeCancel({order}) { calls.cancel++; calls.cancelled = [...(calls.cancelled ?? []), order]; if (cancelFails) throw fail('kaputt'); const r = await db.as('authenticated', A, `select public.live_take_cancel($1) r`, [order]); if (r[0].r.ok !== true) throw fail('Abbruch nicht bestätigt.') },
   }
   const instance = window.ZoeUI.mount({shadowRoot: root}, api, {start: 'live', market: 'DE'})
   for (let i = 0; i < 4; i++) await settle()
@@ -114,7 +117,7 @@ async function mountUi(db, {hold = null, cancelFails = false, storage: shared = 
     for (let i = 0; i < 12; i++) await settle()
     return true
   }
-  return {instance, timers, storage, click, tick, calls, status: () => lookup('#take-status'), toast: () => lookup('.toast').innerHTML,
+  return {instance, timers, storage, window, winHandlers, click, tick, calls, status: () => lookup('#take-status'), toast: () => lookup('.toast').innerHTML,
     pending: () => timers.filter((x) => x.f && x.ms === 30000).length}
 }
 
@@ -302,8 +305,55 @@ test('Pruefer-P2 (c82fdfc): Fehler in der Statusabfrage bricht den Auftrag ab (k
   await db.pg.exec(`alter function public.live_take_finish(bigint) rename to live_take_finish_weg`)   // Abfrage scheitert
   await ui.tick()
   for (let i = 0; i < 12; i++) await settle()
-  assert.match(ui.toast(), /Status nicht lesbar/)
+  assert.match(ui.toast(), /Status unklar\. Bitte Meine Auswahl prüfen\./)
   assert.equal(ui.calls.cancel, 1)
   assert.deepEqual((await db.orders()).map((o) => o.state), ['abgebrochen'])
   assert.deepEqual(await db.worker(), [])
+})
+
+test('Pruefer-1 P2 (9a7ca39): vom Server geschlossener Auftrag (Frist/Negativ) -> richtiger Grund, KEIN Abbruch, keine Fehlwarnung', async () => {
+  for (const [change, grund] of [
+    [(db) => db.pg.query(`update public.live_take_orders set clicked_at = clicked_at - interval '16 minutes', expires_at = expires_at - interval '16 minutes'`), /Prüfung kam nicht rechtzeitig/],
+    [(db) => db.pg.query(`insert into public.live_eligibility_checks (market, creator_id, room_id, result, checked_at, source) values ('DE',$1,$2,'not_eligible',clock_timestamp(),'pruefdienst_auto')`, [SEC, ROOM]), /Prüfung negativ/],
+  ]) {
+    const db = await setup()
+    const ui = await mountUi(db)
+    await ui.click('mine')
+    await change(db)
+    await ui.tick()
+    for (let i = 0; i < 12; i++) await settle()
+    assert.equal(ui.calls.cancel, 0)
+    assert.match(ui.toast(), grund)
+    assert.doesNotMatch(ui.toast(), /Abbruch nicht bestätigt/)
+  }
+})
+
+test('Codex P2 (9a7ca39): Statusfehler UND gescheiterter Abbruch -> neutrale Abbruchwarnung bleibt stehen', async () => {
+  const db = await setup()
+  const ui = await mountUi(db, {cancelFails: true})
+  await ui.click('mine')
+  await db.pg.exec(`alter function public.live_take_finish(bigint) rename to live_take_finish_weg`)
+  await ui.tick()
+  for (let i = 0; i < 12; i++) await settle()
+  assert.equal(ui.calls.cancel, 1)
+  assert.match(ui.toast(), /Abbruch nicht bestätigt\. Bitte Meine Auswahl prüfen\./)
+  assert.deepEqual((await db.orders()).map((o) => o.state), ['offen'])   // nichts reserviert, nur unbestaetigt
+  assert.equal(await db.decision(), undefined)
+})
+
+test('Codex P3 (9a7ca39): popstate waehrend ausstehender Klick-Antwort bricht genau diesen Auftrag ab', async () => {
+  const db = await setup()
+  let release
+  const hold = new Promise((r) => { release = r })
+  const ui = await mountUi(db, {hold, nav: true})
+  assert.equal(typeof ui.winHandlers.popstate, 'function')
+  const clicking = ui.click('mine')
+  for (let i = 0; i < 12; i++) await settle()
+  ui.window.location.hash = '#zoe-mine'                    // Browser zurueck/vor
+  ui.winHandlers.popstate()
+  release(); await clicking
+  for (let i = 0; i < 12; i++) await settle()
+  assert.equal(ui.calls.cancel, 1)
+  assert.deepEqual((await db.orders()).map((o) => o.state), ['abgebrochen'])
+  assert.equal(ui.pending(), 0)
 })

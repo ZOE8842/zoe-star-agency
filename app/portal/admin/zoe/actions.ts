@@ -318,7 +318,8 @@ const TAKE_END_MESSAGES: Record<string, string> = {
 export type TakeStatus =
   | { ok: true; done: true; revision: number }
   | { ok: true; done: false; waiting: true; reason: "wartet" | "live_nicht_frisch" | "beleg_alt" | "status_unklar" }
-  | { ok: false; message: string };
+  // closed: der Server hat den Auftrag selbst geschlossen (kein Abbruch noetig); sonst Status unklar
+  | { ok: false; message: string; closed?: true };
 
 const OrderInput = z.object({ order: z.number().int().min(1) });
 
@@ -329,7 +330,8 @@ export async function zoeTakeStatus(raw: unknown): Promise<TakeStatus> {
   const parsed = OrderInput.safeParse(raw);
   if (!parsed.success) return { ok: false, message: DECIDE_MESSAGES.bad_request };
   const { data, error } = await supabase.rpc("live_take_finish", { p_order_id: parsed.data.order });
-  if (error) return { ok: false, message: "Status nicht lesbar. Nicht reserviert." };
+  // Pruefer-P3 (9a7ca39): Antwort fehlt -> Ausgang unklar, nicht "nicht reserviert" behaupten
+  if (error) return { ok: false, message: "Status unklar. Bitte Meine Auswahl prüfen." };
   const r = (data ?? {}) as { ok?: unknown; state?: unknown; reason?: unknown; version?: unknown };
   const version = typeof r.version === "number" ? r.version : typeof r.version === "string" && /^[0-9]{1,9}$/.test(r.version) ? Number(r.version) : null;
   if (r.ok === true && r.state === "erledigt" && version !== null) {
@@ -340,13 +342,17 @@ export async function zoeTakeStatus(raw: unknown): Promise<TakeStatus> {
   if (r.state === "offen" && (r.reason === "wartet" || r.reason === "live_nicht_frisch" || r.reason === "beleg_alt" || r.reason === "status_unklar")) {
     return { ok: true, done: false, waiting: true, reason: r.reason };
   }
-  if (r.reason === "not_owner") return { ok: false, message: "Auftrag gehört nicht zu dir. Nichts reserviert." };
+  if (r.reason === "not_owner") return { ok: false, message: "Auftrag gehört nicht zu dir. Nichts reserviert.", closed: true };
   // Pruefer-P3: zweiter Tab, Auftrag schon erledigt -> ehrlich melden statt "Nicht reserviert"
   if (r.state === "erledigt") {
     revalidatePath("/portal/admin/scouting/live");
-    return { ok: false, message: "Bereits zugeordnet (anderer Tab). Ansicht neu laden." };
+    return { ok: false, message: "Bereits zugeordnet (anderer Tab). Ansicht neu laden.", closed: true };
   }
-  return { ok: false, message: TAKE_END_MESSAGES[String(r.reason)] ?? "Nicht reserviert. Bitte Status prüfen." };
+  // Server hat geschlossen (state abgelehnt/abgelaufen/abgebrochen): Grund melden, KEIN Abbruch mehr senden
+  if (r.state === "abgelehnt" || r.state === "abgelaufen" || r.state === "abgebrochen") {
+    return { ok: false, message: TAKE_END_MESSAGES[String(r.reason)] ?? "Nicht reserviert. Bitte Status prüfen.", closed: true };
+  }
+  return { ok: false, message: "Status unklar. Bitte Meine Auswahl prüfen." };
 }
 
 // Abbrechen: danach reserviert nichts mehr automatisch.
