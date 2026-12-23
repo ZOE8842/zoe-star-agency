@@ -63,6 +63,8 @@ export function ZoeAdmin({ start, market, initial = null }: { start: ZoeView; ma
     // nur einmal, nur fuer genau dieselbe Startabfrage, nur kurz nach dem Laden
     let pending = initial;
     const born = Date.now();
+    // Klickfenster: Zeitpunkt des Anlegens auf der performance-Uhr (Anker fuer Vorab-Daten, ui.js)
+    const bornPerf = typeof performance !== "undefined" ? performance.now() : NaN;
     return {
       staleAfterMs: STALE_AFTER_MS,
       async query(input) {
@@ -70,7 +72,7 @@ export function ZoeAdmin({ start, market, initial = null }: { start: ZoeView; ma
         const pre = pending;
         pending = null;
         // Codex P3: Alter ab dem Serverabruf (at) UND ab dem Laden pruefen
-        if (pre && Date.now() - pre.at < INITIAL_MAX_AGE_MS && Date.now() - born < INITIAL_MAX_AGE_MS && sameRequest(pre.req, input)) return { ...pre.data, vorab: true }; // Klickfenster-Anker (ui.js)
+        if (pre && Date.now() - pre.at < INITIAL_MAX_AGE_MS && Date.now() - born < INITIAL_MAX_AGE_MS && sameRequest(pre.req, input)) return { ...pre.data, vorab: true, vorabPerf: bornPerf }; // Klickfenster-Anker (ui.js)
         const res = await zoeQuery(input);
         if (!res.ok) throw fail(res.message);
         return res.data;

@@ -263,10 +263,13 @@ function mount(el,api,opts={}){
  }
  /* Klickfenster: Serverzeit = serverNow der Antwort + vergangene Zeit (performance.now, nie rueckwaerts).
     Eine verstellte oder nachtraeglich geaenderte Browseruhr wirkt damit nicht. */
- let perfMax=-Infinity;
- const perfNow=()=>{const v=typeof performance!=='undefined'&&typeof performance.now==='function'?performance.now():NaN;if(!Number.isFinite(v))return NaN;if(v>perfMax)perfMax=v;return perfMax};
+ let perfLast=-Infinity;
+ /* Folgecommit 0ad025b (Pruefer B P3-1): laeuft performance.now rueckwaerts, gilt die Zeitbasis als verloren
+    (srvBase verworfen -> grau bis zu neuen Serverdaten), statt sie einzufrieren */
+ const perfNow=()=>{const v=typeof performance!=='undefined'&&typeof performance.now==='function'?performance.now():NaN;if(!Number.isFinite(v))return NaN;if(v<perfLast){srvBase=null;perfLast=v;return NaN}perfLast=v;return v};
  let srvBase=null;
- const srvNow=()=>srvBase?srvBase.t+(perfNow()-srvBase.p):NaN;
+ const VORAB_MAX_MS=15000;/* = INITIAL_MAX_AGE_MS in components/zoe-ui/ZoeAdmin.tsx (Test vergleicht) */
+ const srvNow=()=>{if(!srvBase)return NaN;const v=perfNow();return srvBase&&Number.isFinite(v)?srvBase.t+(v-srvBase.p):NaN};
  /* Hinweis, wenn "Bestätigen" wegen zu alter, zukuenftiger oder fehlender Sichtung ruht; null = Knopf aktiv. Nur bei takeWindow. */
  function takeShut(p){
   if(!result||result.takeWindow!==true||!p)return null;
@@ -740,7 +743,11 @@ function mount(el,api,opts={}){
  /* Klickfenster: vorab geladene Startdaten (Adapter, vorab:true) entstanden nach dem Navigationsbeginn =
     performance-Nullpunkt -> Anker 0, sonst Start der Anfrage. Beides ueberschaetzt die vergangene Zeit nur
     (Knopf eher zu frueh grau, nie zu spaet), ohne Browseruhr. */
- srvBase=Number.isFinite(res&&res.serverNow)&&Number.isFinite(reqPerf)?{t:res.serverNow,p:res.vorab===true?0:reqPerf}:null;takeKey=takeShutKey();
+ /* Folgecommit 0ad025b (Codex/Pruefer B P2): bei Vorab-Daten Anker = Anlegen des Adapters (vorabPerf) minus
+    Hoechstalter der Vorab-Daten (15 s, ZoeAdmin INITIAL_MAX_AGE_MS), mindestens 0. Gilt fuer hartes Laden und
+    Navigation innerhalb der App; ohne gueltigen vorabPerf kein Anker (grau bis zu neuen Daten). */
+ const anker=res&&res.vorab===true?(Number.isFinite(res.vorabPerf)?Math.max(0,res.vorabPerf-VORAB_MAX_MS):NaN):reqPerf;
+ srvBase=Number.isFinite(res&&res.serverNow)&&Number.isFinite(anker)?{t:res.serverNow,p:anker}:null;takeKey=takeShutKey();
  lastOk=Date.now();stale=false;bgFailed=false;/* Codex P2 (Abgleich 1.7): vor dem Profil-Neuaufbau */
  if(prior){
    const next=res.items.find(i=>i.id===dialogId);
@@ -819,7 +826,8 @@ function mount(el,api,opts={}){
  /* Klickfenster: gegen das aktuelle Profil aus den Serverdaten pruefen - das gespeicherte undo-Objekt traegt
     kein takeUntil (sonst waere "Rückgängig" immer gesperrt). Abgelaufen -> nichts an den Server. */
  const cur=state==='mine'&&p&&Array.isArray(result?.items)?result.items.find(i=>i.id===p.id)||p:p;
- if(state==='mine'&&cur&&takeShut(cur)){toast(takeShut(cur));return}
+ /* Folgecommit 0ad025b: "Rückgängig" (reverse) bleibt frei, auch wenn das Fenster inzwischen abgelaufen ist */
+ if(state==='mine'&&!reverse&&cur&&takeShut(cur)){toast(takeShut(cur));return}
  if(pending||!p)return;
  stopAuto();/* Hotfix 7.1.5: jede neue Entscheidung beendet ein laufendes automatisches Bestaetigen */
  const gen=autoGen;
@@ -991,7 +999,7 @@ function mount(el,api,opts={}){
    return go(view)
  }/* ZOE-1.1 U6 + 1.3: veraltete Anfragen verwirft token in refresh() */
  /* Klickfenster: Ablauf der Pruefung ueber die Serverzeit, solange bekannt (nicht ueber die Browseruhr) */
- if((a==='profile'||a==='mine')&&p&&p.scoutUntil!=null&&(Number.isFinite(srvNow())?srvNow():Date.now())>=p.scoutUntil){close();refresh(true);return toast('Prüfung abgelaufen. Daten werden neu geladen.')}
+ if((a==='profile'||a==='mine')&&p&&p.scoutUntil!=null&&(result?.takeWindow===true&&Number.isFinite(srvNow())?srvNow():Date.now())>=p.scoutUntil){close();refresh(true);return toast('Prüfung abgelaufen. Daten werden neu geladen.')}
  if(a==='profile'&&p&&(stale||bgFailed))return toast('Stand veraltet. Bitte zuerst aktualisieren.');
  if(a==='room-test'&&p&&testURL(p)){
    return show(bar('LIVE-Ansicht')+roomTestMarkup(p,testURL(p),liveURL(p)),'room-test-dialog');

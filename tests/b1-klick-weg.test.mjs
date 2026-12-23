@@ -516,25 +516,24 @@ test('Klickfenster: Zeit ueber performance.now (nie rueckwaerts), Tab-Rueckkehr 
   const UI_SRC = read('vendor/zoe-ui/src/ui.js')
   assert.doesNotMatch(UI_SRC, /takeUntil\s*=[^=]/)                 // nur neue Serverdaten machen wieder aktiv
   assert.doesNotMatch(UI_SRC, /Date\.now\(\)[^\n]*takeUntil|takeUntil[^\n]*Date\.now\(\)/)
-  assert.match(UI_SRC, /\(Number\.isFinite\(srvNow\(\)\)\?srvNow\(\):Date\.now\(\)\)>=p\.scoutUntil/)   // scoutUntil ueber Serverzeit
+  assert.match(UI_SRC, /\(result\?\.takeWindow===true&&Number\.isFinite\(srvNow\(\)\)\?srvNow\(\):Date\.now\(\)\)>=p\.scoutUntil/)   // scoutUntil ueber Serverzeit
 })
 
 test('Klickfenster: Zeitanker ab Anfragestart; vorab geladene Startdaten ab Navigationsbeginn (performance 0)', async () => {
   // Anfrage startet bei perf 1000, Sichtung 170 s alt: aktiv. Vorab-Daten bei perf 15000 (15 s nach Navigation):
   // Anker 0 -> 15 s vergangen -> 185 s -> grau, obwohl die Uebernahme erst jetzt geschieht
   assert.ok((await fenster(170_000)).ui.html().includes('data-a="mine"'))
-  const {ui} = await fenster(170_000, {perfStart: 15_000, result: {vorab: true}})
+  const {ui} = await fenster(170_000, {perfStart: 15_000, result: {vorab: true, vorabPerf: 15_000}})
   assert.ok(!ui.html().includes('data-a="mine"'), 'vorab: konservativ grau')
   const ADM = read('components/zoe-ui/ZoeAdmin.tsx')
-  assert.match(ADM, /sameRequest\(pre\.req, input\)\) return \{ \.\.\.pre\.data, vorab: true \};/)
 })
 
-test('Klickfenster: eigene Auswahl ("Zurück") bleibt; "Rückgängig" nach Freigeben prueft das aktuelle Profil', async () => {
+test('Klickfenster: eigene Auswahl ("Zurück") bleibt; neues Bestaetigen prueft das aktuelle Profil ("Rückgängig" frei, s. Folgecommit)', async () => {
   const {ui} = await fenster(600_000, {over: {status: 'mine'}})
   assert.ok(ui.html().includes('data-a="active"'), 'Zurück bleibt')
   // decide() nutzt fuer die Pruefung das aktuelle Profil aus result.items, nicht das gespeicherte undo-Objekt
   const UI_SRC = read('vendor/zoe-ui/src/ui.js')
-  assert.match(UI_SRC, /const cur=state==='mine'&&p&&Array\.isArray\(result\?\.items\)\?result\.items\.find\(i=>i\.id===p\.id\)\|\|p:p;\n if\(state==='mine'&&cur&&takeShut\(cur\)\)/)
+  assert.match(UI_SRC, /const cur=state==='mine'&&p&&Array\.isArray\(result\?\.items\)\?result\.items\.find\(i=>i\.id===p\.id\)\|\|p:p;\n \/\* Folgecommit 0ad025b[^\n]*\*\/\n if\(state==='mine'&&!reverse&&cur&&takeShut\(cur\)\)/)
   // abgelaufenes Bestaetigen wird VOR stopAuto abgefangen (bricht keinen laufenden Auftrag ab)
   const g = UI_SRC.indexOf("const w=q&&takeShut(q);if(w)return toast(w)}"), s = UI_SRC.indexOf("'global-active','confirm-off'].includes(b.dataset.a))stopAuto();")
   assert.ok(g > 0 && s > g)
@@ -564,4 +563,50 @@ test('Klickfenster: ohne takeWindow wie bisher', async () => {
   const alt = await mountUi(db, {itemOver: {seenAt: SRV_NOW - 600_000, takeUntil: SRV_NOW - 420_000}})
   await alt.click('profile')
   assert.ok(alt.html().includes('data-a="mine"'), 'Schalter aus: unveraendert')
+})
+
+
+// ---- Klickfenster, Folgecommit zu 0ad025b (Codex/Pruefer A/B) ----
+test('Folgecommit 0ad025b: "Rückgängig" bleibt frei, auch wenn das Fenster zwischen Freigeben und Rückgängig abgelaufen ist', () => {
+  const UI_SRC = read('vendor/zoe-ui/src/ui.js')
+  // undo ruft decide(undo, undo.previous, true): reverse = true -> keine Fenstersperre (Server entscheidet)
+  assert.match(UI_SRC, /if\(a==='undo'&&undo\)return decide\(undo,undo\.previous,true\);/)
+  assert.match(UI_SRC, /if\(state==='mine'&&!reverse&&cur&&takeShut\(cur\)\)\{toast\(takeShut\(cur\)\);return\}/)
+  // ein NEUES Bestaetigen (Knopf data-a="mine") wird weiter vor stopAuto am Fenster gemessen
+  assert.match(UI_SRC, /if\(b\?\.dataset\.a==='mine'\)\{const did=b\.closest\('\[data-id\]'\)\?\.dataset\.id,q=result\?\.items\.find\(i=>i\.id===did\);const w=q&&takeShut\(q\);if\(w\)return toast\(w\)\}/)
+})
+
+test('Folgecommit 0ad025b: Navigation innerhalb der App - Vorab-Daten nie zu spaet grau, hoechstens 15 s zu frueh', async () => {
+  // Dokument seit 10 Min. offen (performance.now = 600 s), Adapter jetzt angelegt, Sichtung 10 s alt: aktiv
+  {
+    const {ui} = await fenster(10_000, {perfStart: 600_000, result: {vorab: true, vorabPerf: 600_000}})
+    assert.ok(ui.html().includes('data-a="mine"'), 'weiche Navigation: nicht grau')
+  }
+  // Grenze: Sichtung 166 s alt -> mit 15 s Vorbehalt 181 s -> grau (hoechstens 15 s zu frueh), 164 s -> aktiv
+  assert.ok(!(await fenster(166_000, {perfStart: 600_000, result: {vorab: true, vorabPerf: 600_000}})).ui.html().includes('data-a="mine"'))
+  assert.ok((await fenster(164_000, {perfStart: 600_000, result: {vorab: true, vorabPerf: 600_000}})).ui.html().includes('data-a="mine"'))
+  // hartes Laden: Adapter bei 2 s angelegt -> Anker 0 -> 2 s vergangen
+  assert.ok((await fenster(170_000, {perfStart: 2_000, result: {vorab: true, vorabPerf: 2_000}})).ui.html().includes('data-a="mine"'))
+  // ohne gueltigen Adapterzeitpunkt: grau (kein Anker)
+  assert.ok(!(await fenster(10_000, {perfStart: 2_000, result: {vorab: true}})).ui.html().includes('data-a="mine"'))
+  const ADM = read('components/zoe-ui/ZoeAdmin.tsx')
+  assert.match(ADM, /return \{ \.\.\.pre\.data, vorab: true, vorabPerf: bornPerf \};/)
+  // gleiches Hoechstalter in Adapter und Oberflaeche
+  const inAdm = Number(ADM.match(/const INITIAL_MAX_AGE_MS = ([0-9_]+);/)[1].replace(/_/g, ''))
+  const inUi = Number(read('vendor/zoe-ui/src/ui.js').match(/const VORAB_MAX_MS=([0-9]+);/)[1])
+  assert.equal(inUi, inAdm)
+})
+
+test('Folgecommit 0ad025b: performance.now rueckwaerts -> Zeitbasis verworfen, grau bis zu neuen Daten', async () => {
+  const {ui, clock} = await fenster(100_000)
+  assert.ok(ui.html().includes('data-a="mine"'))
+  clock.t -= 60_000
+  ui.winHandlers.focus()
+  for (let i = 0; i < 6; i++) await settle()
+  assert.ok(!ui.html().includes('data-a="mine"'), 'Rueckschritt: grau statt eingefroren')
+})
+
+test('Folgecommit 0ad025b: scoutUntil ueber Serverzeit nur bei takeWindow (Notabschaltung stellt altes Verhalten her)', () => {
+  const UI_SRC = read('vendor/zoe-ui/src/ui.js')
+  assert.match(UI_SRC, /\(result\?\.takeWindow===true&&Number\.isFinite\(srvNow\(\)\)\?srvNow\(\):Date\.now\(\)\)>=p\.scoutUntil/)
 })
