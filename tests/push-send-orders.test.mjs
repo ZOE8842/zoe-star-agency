@@ -126,3 +126,33 @@ test('Codex P2: nach Fehlschlag von Hand neu ausgestellter Link -> link_manual i
   assert.equal(p.rows.find((r) => r.creator_id === A).link_manual, true)
   await assert.rejects(() => d.req([A], 'SENDEN 1'), /link_manual/)
 })
+
+test('0086 Migration und Rückweg: laufen, wiederholbar, push_device_plan danach exakt wie 0077, Rechte nur service_role', async () => {
+  const pg = new PGlite()
+  await pg.exec(`create role anon; create role authenticated; create role service_role; create schema auth;
+    create function auth.uid() returns uuid language sql stable as $$ select null::uuid $$;
+    create table public.profiles (id uuid primary key, role text); create table public.portal_settings (admin_ids uuid[]);
+    create function public.portal_is_allowed_admin() returns boolean language sql stable as $$ select false $$;`)
+  await pg.exec(r('0070_push_planung.sql'))
+  await pg.exec(r('0077_push_geraeteversand.sql'))
+  const q1 = async (sql) => Object.values((await pg.query(sql)).rows[0])[0]
+  const planHash = () => q1(`select md5(replace(prosrc, chr(13), '')) from pg_proc where proname = 'push_device_plan'`)
+  const vorher = await planHash()
+  const rb = readFileSync(new URL('../supabase/rueckweg/0086_rueckweg.sql', import.meta.url), 'utf8')
+  for (let i = 0; i < 2; i++) {                                   // zweimal: Migration und Rückweg wiederholbar
+    await pg.exec(r('0086_push_send_orders.sql'))
+    await pg.exec(r('0086_push_send_orders.sql'))
+    assert.notEqual(await planHash(), vorher)                     // 0086 erweitert den Plan
+    for (const f of ['push_send_request(uuid, date, text[], text)', 'push_send_claim()', 'push_send_heartbeat(bigint, uuid)',
+                     'push_send_finish(bigint, uuid, text, text)', 'push_send_stand(date)', 'push_device_plan(text, date)', 'push_send_admin_ok(uuid)']) {
+      for (const role of ['anon', 'authenticated']) assert.equal(await q1(`select has_function_privilege('${role}', 'public.${f}', 'execute')`), false, role + f)
+      assert.equal(await q1(`select has_function_privilege('service_role', 'public.${f}', 'execute')`), true, f)
+    }
+    await pg.exec(rb)
+    await pg.exec(rb)
+    assert.equal(await planHash(), vorher)                         // exakt wie 0077
+    assert.equal(await q1(`select to_regclass('public.push_send_orders')`), null)
+    assert.equal(await q1(`select count(*)::int from pg_proc where proname like 'push_send%'`), 0)
+    assert.equal(await q1(`select has_function_privilege('authenticated', 'public.push_device_plan(text, date)', 'execute')`), false)
+  }
+})
