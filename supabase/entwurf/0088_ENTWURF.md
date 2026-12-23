@@ -63,7 +63,7 @@ Restrisiko: Automatische Ergebnisse kommen ohne Creator-Sperre über den Import,
 - Das Warten in ui.js fragt `live_take_finish` ab und zeigt Restfrist, Grund und „bei Auswahl LIVE“.
 - Abbrechen ruft `live_take_cancel` auf.
 
-## Tests (PGlite, `tests/b1-klick-0088-db.test.mjs`, 18/18)
+## Tests (PGlite, `tests/b1-klick-0088-db.test.mjs`, 27/27)
 
 Abgedeckt sind:
 - Rechte
