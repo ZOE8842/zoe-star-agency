@@ -473,6 +473,8 @@ function candRooms(data: LiveData): CandRoom[] {
     start: r.start,
     startKnown: r.row.started_at !== null,
     inMaster: r.row.in_master || (!isNew(r) && master.has(r.market + ":" + r.row.creator_id)),
+    // Vortags-Masterbeleg (Oberchat 23.12.): roher Beleg getrennt, nur fuer masterIdsToday; Vererbung oben bleibt
+    inMasterRaw: r.row.in_master === true,
     isTeam: r.row.is_team,
     // V1-0630 (Codex-P2): zoe_*-Labels erreichen die Datenbank nur aus scout_feed-Meldungen (route.ts filtert),
     // deshalb nicht mehr an row.source binden (source folgt measured_at, labels folgen status_at).

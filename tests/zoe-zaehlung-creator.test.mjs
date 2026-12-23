@@ -158,3 +158,29 @@ test('masterAlsNeu zaehlt nur tatsaechlich sichtbare Karten (Codex P2 zu d9617f5
   assert.equal(f.masterAlsNeu, 0)
   assert.doesNotMatch(M.funnelText(f), /Master-Creator mit Karte/)
 })
+
+// ---- Vortags-Masterbeleg (Oberchat 23.12., Vorbestand-P2): masterIdsToday liest nur den rohen Raumbeleg ----
+// candRooms (server.ts) vererbt inMaster von jedem Masterraum des Creators im Datenfenster, auch vom Vortag.
+// Fuer "heute Master" zaehlt nur ein heutiger Raum, der selbst als Master belegt ist (row.in_master).
+test('Vortags-Masterbeleg: heutiger Raum mit nur vererbtem inMaster zaehlt nicht als heute Master', () => {
+  const gestern = NOW - 24 * 3_600_000
+  const inp = input([
+    room('secV', 900, {at: gestern, start: gestern - 3_600_000}),                 // Vortag: roher Masterbeleg
+    room('secV', 2020, {inMaster: true, inMasterRaw: false, at: NOW - 60_000}),   // heute: nur vererbt
+  ])
+  assert.equal(M.coverageFor(inp, 'DE', master).seenToday, 0)
+  assert.equal(M.funnelFor(inp, M.buildCandidates(inp), 'DE').master, 0)
+  // Karte/Quelle bleibt wie bisher (vererbtes inMaster), Bestaetigen pruefte schon den rohen Beleg
+  const karte = M.buildCandidates(inp).find((p) => p.id === 'secV' && p.market === 'DE')
+  assert.equal(karte?.quelle, 'master')
+})
+
+test('Vortags-Masterbeleg: heutiger Raum mit rohem Beleg zaehlt weiter; ohne Feld gilt inMaster (Altdaten/Tests)', () => {
+  const a = input([room('secW', 2021, {inMaster: true, inMasterRaw: true, at: NOW - 60_000})])
+  assert.equal(M.coverageFor(a, 'DE', master).seenToday, 1)
+  assert.equal(M.funnelFor(a, M.buildCandidates(a), 'DE').master, 1)
+  const b = input([room('secX', 2022, {at: NOW - 60_000})])
+  assert.equal(M.coverageFor(b, 'DE', master).seenToday, 1)
+  const SRV = readFileSync(new URL('../lib/zoe-ui/server.ts', import.meta.url), 'utf8')
+  assert.match(SRV, /inMasterRaw: r\.row\.in_master === true,/)
+})

@@ -347,11 +347,13 @@ function indexCheck(map: Map<string, CandCheck>, c: CandCheck) {
     map.set(c.id, { ...prior, invitation: undefined });
 }
 
-// Creator-IDs (stabil) mit heutigem Masterbeleg im Markt: mindestens ein heutiger Raum mit inMaster
+// Creator-IDs (stabil) mit heutigem Masterbeleg im Markt: mindestens ein heutiger Raum, der SELBST als Master belegt
+// ist (Oberchat 23.12., Vorbestand-P2): inMaster ist in candRooms vererbt (auch vom Vortag), daher der rohe Beleg
+// inMasterRaw; fehlt das Feld (Altdaten/Tests), gilt inMaster wie bisher
 function masterIdsToday(input: CandInput, market: ZoeMarket): Set<string> {
   const out = new Set<string>();
   for (const r of todayOnly(input.rooms, input.now, (x) => x.at))
-    if (r.market === market && hasStableId(r.id) && r.inMaster && r.at <= input.now) out.add(r.id as string);
+    if (r.market === market && hasStableId(r.id) && (r.inMasterRaw ?? r.inMaster) && r.at <= input.now) out.add(r.id as string);
   return out;
 }
 
@@ -745,6 +747,7 @@ export interface CandRoom {
   start: number; // started_at oder erste Sichtung
   startKnown: boolean;
   inMaster: boolean;
+  inMasterRaw?: boolean; // roher Beleg dieses Raums (row.in_master), ohne Vererbung; nur masterIdsToday liest ihn
   neu?: boolean; // (b) neuer Feed-Kandidat ohne Masterliste
   backstage?: boolean; // (c) Backstage-Vorschlag (Label "backstage")
   scoutLabels?: readonly string[] | null;
