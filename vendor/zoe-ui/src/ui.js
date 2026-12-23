@@ -767,8 +767,10 @@ function mount(el,api,opts={}){
  /* 30-min-Hinweis: vor recheckFrom nicht "Prüfung läuft", sondern Uhrzeit und Frist; liegt recheckFrom nach der
     Frist, ehrlich dazusagen. Ohne bekannte Pruefzeit der heutige Text. */
  /* Folgecommit 76c05e5 (Codex P2): nur Serverwerte; Restdauer gegen die eigene Uhr (Versatz der Browseruhr wirkt nicht) */
- const recheckBis=Number.isFinite(recheckFrom)&&Number.isFinite(recheckIn)&&recheckIn>0?Date.now()+recheckIn:NaN;
- const vorRecheck=()=>Number.isFinite(recheckBis)&&Date.now()<recheckBis;
+ /* Folgecommit c57a209 (Codex P2): Restdauer monoton ueber performance.now (Uhrspruenge der Browseruhr wirken nicht);
+    nur ohne performance.now die Browseruhr */
+ const recheckOk=Number.isFinite(recheckFrom)&&Number.isFinite(recheckIn)&&recheckIn>0,recheckP0=perfNow(),recheckW0=Date.now();
+ const vorRecheck=()=>{if(!recheckOk)return false;const v=perfNow();return Number.isFinite(recheckP0)&&Number.isFinite(v)?v-recheckP0<recheckIn:Date.now()-recheckW0<recheckIn};
  const zusatz=()=>' Neue Prüfung voraussichtlich ab '+uhrBerlin(recheckFrom)+' Uhr'+(until?', Frist bis '+until+' Uhr':'')
    +(Number.isFinite(expiresAt)&&recheckFrom>=expiresAt?'. Die neue Prüfung liegt voraussichtlich nach der Frist, in diesem Auftrag ist dann keine Reservierung zu erwarten':'')+'.';
  const waitText=()=>{

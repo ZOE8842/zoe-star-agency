@@ -1088,3 +1088,23 @@ test('Hinweisablauf im offenen Profil ohne Aenderung des Klickfensters', async (
   assert.equal(dialog.scrollTop,70)
   await db.pg.close()
 })
+
+test('Folgecommit c57a209 (Codex P2): Restdauer monoton (performance.now) - Uhrsprung der Browseruhr im Auftrag wirkt nicht', async () => {
+  const db = await setup()
+  const rf = Date.now() + 10 * 60_000
+  const clock = {t: 1_000}
+  const wall = {t: Date.now()}
+  const ui = await mountUi(db, {perf: {now: () => clock.t}, wall, recheckFrom: rf, itemOver: {lastCheckAt: rf - MJ.PRUEF_FRISCHE_MS, recheckFrom: rf}})
+  await ui.click('profile')
+  await ui.click('mine')
+  assert.ok(ui.status().innerHTML.includes('Neue Prüfung voraussichtlich ab ' + uhr(rf) + ' Uhr'))
+  wall.t += 3_600_000                                              // Browseruhr springt 1 h vor, perf laeuft normal
+  clock.t += 30_000
+  await ui.tick()
+  let st = ui.status().innerHTML
+  assert.ok(!st.includes('Prüfung läuft') && st.includes('Neue Prüfung voraussichtlich ab'), st)
+  clock.t += 10 * 60_000                                           // Restdauer wirklich abgelaufen
+  await ui.tick()
+  st = ui.status().innerHTML
+  assert.ok(!st.includes('Neue Prüfung voraussichtlich ab'), st)
+})
