@@ -58,22 +58,82 @@ def digits(value, size=32):
     return isinstance(value, str) and len(value) <= size and re.fullmatch("[1-9][0-9]*", value)
 
 
+# wie supporter_gifts.SEC_UID_RE/watch_from_items: Format und mindestens ein Grossbuchstabe
+SEC_UID_RE = re.compile(r"^[A-Za-z0-9_-]{20,128}\Z")
+WATCH_MAX_AGE_MS = 300000
+
+
 def watch_index(snapshot, now):
-    items = snapshot["items"]
-    generated = timestamp(snapshot["generated_at"])
-    if (not isinstance(items, list) or type(snapshot["count"]) is not int
-            or len(items) != snapshot["count"] or not 0 <= now - generated <= 300000):
-        raise ValueError("invalid_watchlist")
-    refs, seen = {}, set()
+    """EULER-ONLY-0540 Punkt 10: Watchlist -> ({sec_uid: (ref, activated_ms)}, vollstaendig).
+
+    * Gesamtantwort unvollstaendig (Zaehler passt nicht, kein Stand, aelter als 5 Min.): keine Markierung.
+    * Einzelne ungueltige Zeilen fallen weg und machen den Stand "unvollstaendig".
+    * Widerspruechliche Identitaeten (eine sec_uid mit zwei IDs, eine ID mit zwei sec_uid): beide raus.
+    Wirft nie fuer einzelne Zeilen, damit Raumwerte (Zuschauer, Likes) weiter verarbeitet werden."""
+    try:
+        items, count = snapshot["items"], snapshot["count"]
+        generated = timestamp(snapshot["generated_at"])
+    except (TypeError, KeyError, ValueError, AttributeError):
+        return {}, False
+    if (not isinstance(items, list) or type(count) is not int or len(items) != count
+            or not 0 <= now - generated <= WATCH_MAX_AGE_MS):
+        return {}, False
+    complete = True
+    by_sec, by_ref = {}, {}
     for item in items:
-        key, ref = item["supporter_id"], str(item["id"])
-        active = timestamp(item["activated_at"])
-        if (not uid(key) or not digits(ref, 18) or ref in seen or key in refs
-                or item.get("active", True) is not True or active > generated):
-            raise ValueError("invalid_watchlist")
+        try:
+            key, wid = item["supporter_id"], item["id"]
+            active = timestamp(item["activated_at"])
+        except (TypeError, KeyError, ValueError, AttributeError):
+            complete = False
+            continue
+        ref = str(wid) if type(wid) is int else wid
+        if (not isinstance(key, str) or not SEC_UID_RE.match(key) or not re.search(r"[A-Z]", key)
+                or not digits(ref, 18) or item.get("active", True) is not True or active > generated):
+            complete = False
+            continue
+        if key in by_sec:
+            complete = False  # doppelte Zeile fuer dieselbe sec_uid: Stand ist auffaellig
+        by_sec.setdefault(key, set()).add((ref, active))
+        by_ref.setdefault(ref, set()).add(key)
+    refs = {}
+    for key, entries in by_sec.items():
+        if len({r for r, _ in entries}) != 1:
+            complete = False  # eine sec_uid mit zwei IDs
+            continue
+        # gleiche ID mehrfach: die SPAETESTE Aktivierung gilt (strenger, nichts vor einer Aktivierung)
+        ref, active = max(entries, key=lambda e: e[1])
+        if len(by_ref[ref]) != 1:
+            complete = False  # eine ID mit zwei sec_uid
+            continue
         refs[key] = (ref, active)
-        seen.add(ref)
-    return refs
+    return refs, complete
+
+
+def source_ms(value):
+    """EULER-ONLY-0540 Punkt 8, wie supporter_gifts.source_time: int(x or 0); > 10**12 ms, > 10**9 s,
+    sonst kein Zeitbeleg (None). Keine Ersatzzeit."""
+    try:
+        ct = int(value or 0)
+    except (TypeError, ValueError):
+        return None
+    if ct > 10**12:
+        return ct
+    if ct > 10**9:
+        return ct * 1000
+    return None
+
+
+def as_count(value):
+    """EULER-ONLY-0540 Punkt 6 (bewusste Abweichung von supporter_gifts, dort 0 -> 1): Menge nur, wenn
+    sie belegt ist. Fehlend, leer, 0, negativ, bool oder nicht wandelbar -> None (Menge unbelegt)."""
+    if value is None or isinstance(value, bool):
+        return None
+    try:
+        n = int(value)
+    except (TypeError, ValueError):
+        return None
+    return n if n > 0 else None
 
 
 def as_int(value):
@@ -92,27 +152,37 @@ def gift_name(value):
 
 class Room:
     """One existing room from the trusted raster. No eligibility decisions here."""
-    def __init__(self, market, room_id, creator_id, started_at, host_id=None, host_sec_uid=None, seen=None):
+    def __init__(self, market, room_id, creator_id, started_at, host_id=None, host_sec_uid=None, seen=None,
+                 connected_at=None):
         # host_id: numerische User-ID des Hosts aus derselben, eindeutig zugeordneten Sitzung (Raster).
         # host_sec_uid: sec_uid des Hosts aus room_info. "host" nur, wenn beides vorliegt und
         # host_sec_uid == creator_id (wie supporter_gifts.host_is_clear, Abgleich 23.12. Punkt 1).
         # seen: gemeinsame Menge (market, event_id) fuer den ganzen Lauf, wie Tally.seen_ids
-        # (Punkt 3). Ohne Angabe gilt eine eigene Menge je Instanz. PFLICHT bei einer spaeteren
-        # Integration: der Laufrahmen gibt allen Room-Instanzen eines Laufs DIESELBE Menge.
+        # (Punkt 3). Ohne Angabe gilt eine eigene Menge je Instanz. Der Laufrahmen EulerLauf gibt
+        # allen Room-Instanzen eines Laufs DIESELBE Menge.
+        # connected_at: Beginn der Euler-Verbindung (ISO), Grundlage fuer Echtzeit (Punkt 9).
         if market not in ("DE", "FR") or not digits(room_id) or not uid(creator_id):
             raise ValueError("invalid_room")
-        if host_id is not None and not digits(host_id, 20):
+        # Punkt 11: fehlende numerische Host-ID (None, "", "0") bei sonst zulaessigem Raum -> nur unknown
+        if host_id in (None, "", "0", 0):
+            host_id = None
+        elif not digits(host_id, 20):
             raise ValueError("invalid_room")
         self.base = dict(market=market, room_id=room_id)
         self.creator = creator_id
         self.host_id = host_id
         self.host_sec = host_sec_uid if isinstance(host_sec_uid, str) else None
         self.start = timestamp(started_at)
+        self.connected = timestamp(connected_at) if connected_at else None
         self.stats = Counter()
         self.seen = seen if isinstance(seen, set) else set()  # Schluessel (market, event_id) wie Tally.seen_ids
+        self.watch_complete = None
 
     def convert(self, bundle, snapshot, now, *, realtime=False):
-        watch = watch_index(snapshot, now)
+        watch, complete = watch_index(snapshot, now)
+        self.watch_complete = complete
+        if not complete:
+            self.stats["watch_incomplete"] += 1  # Punkt 10: als unvollstaendig melden
         messages = bundle["messages"]
         if not isinstance(messages, list):
             raise ValueError("invalid_bundle")
@@ -124,7 +194,7 @@ class Room:
                 self.stats["invalid"] += 1
         # erst nach vollstaendigem Buendel als gesehen merken (Abbruch -> nichts verloren markiert)
         self.seen.update((self.base["market"], k) for k in events)
-        return {"events": list(events.values()), "metrics": list(metrics.values())}
+        return {"events": list(events.values()), "metrics": list(metrics.values()), "watch_complete": complete}
 
     def _read(self, message, now, watch, realtime, metrics, events):
         kind, data = message["type"], message["data"]
@@ -146,14 +216,14 @@ class Room:
         common = data["common"]
         if common["roomId"] != self.base["room_id"]:
             raise RuntimeError("wrong_room")
-        raw = str(common["createTime"])
-        if not digits(raw) or len(raw) not in (10, 13):
-            raise ValueError("invalid_time")
-        at = int(raw) * (1000 if len(raw) == 10 else 1)
-        if not self.start <= at <= now:
-            self.stats["outside_session"] += 1
+        at = source_ms(common.get("createTime"))
+        if at is None:
+            self.stats["no_source_time"] += 1  # Punkt 8: ohne Zeitbeleg kein Ereignis, keine Ersatzzeit
             return
-        when = iso(at)
+        if at < self.start:
+            self.stats["outside_session"] += 1  # vor Sitzungsbeginn verwerfen
+            return
+        when = iso(min(at, now))  # wie Raster: occurred_at = min(Quellzeit, Ankunft)
         if kind in ("WebcastRoomUserSeqMessage", "WebcastLikeMessage"):
             # Never substitute totalUser (cumulative) for current viewers.
             n = str(data["total"])
@@ -163,7 +233,7 @@ class Room:
             metrics.setdefault(when, dict(self.base, source="room_ws", measured_at=when))[key] = int(n)
             return
         sender = data["user"]["secUid"]
-        if sender not in watch or at < watch[sender][1]:
+        if sender not in watch or at < watch[sender][1] or now < watch[sender][1]:
             self.stats["unmarked"] += 1
             return
         ref = watch[sender][0]
@@ -188,17 +258,24 @@ class Room:
                 return
             # Empfaenger wie supporter_gifts.gift_event (Weg A, P1 Pruefer 02):
             # keine ID -> unknown; erkennbar anderer Empfaenger (Gast) -> verwerfen; Host unklar -> unknown
-            to_id = str((data.get("toUser") or {}).get("id") or "")
+            to_user = data.get("toUser") or {}
+            to_id = str(to_user.get("id") or "")
+            to_sec = to_user.get("secUid")
             role = "host"
             if not to_id or to_id == "0":
                 self.stats["unknown_recipient"] += 1
                 role = "unknown"
-            elif self.host_id and self.host_id != "0" and to_id != self.host_id:
+            elif self.host_id and to_id != self.host_id:
                 self.stats["guest"] += 1
                 return
-            elif not (self.host_id and self.host_id != "0" and self.host_sec == self.creator):
+            elif not (self.host_id and self.host_sec == self.creator):
                 # Punkt 1: wie host_is_clear, zusaetzlich sec_uid des Hosts == creator_id
                 self.stats["host_unclear"] += 1
+                role = "unknown"
+            elif uid(to_sec) and to_sec != self.creator:
+                # EULER-ONLY-0540 P1: ID passt zum Host, die gueltige sec_uid des Empfaengers widerspricht.
+                # Keine Host-Zuordnung (damit auch kein Host-Alarm).
+                self.stats["recipient_conflict"] += 1
                 role = "unknown"
             # Punkt 2: Serie wie supporter_gifts: int(group_id) or int(message_id), <= 0 -> kein Ereignis
             series = as_int(data.get("groupId")) or as_int(common.get("msgId"))
@@ -209,12 +286,16 @@ class Room:
             if (self.base["market"], event_id) in self.seen or event_id in events:
                 self.stats["duplicate"] += 1  # erstes Ereignis gilt (wie Tally.seen_ids)
                 return
-            # Punkt 6/7: Anzahl 0 -> 1; Grenzen 1..1.000.000 und Anzahl x Katalogpreis 0..100.000.000
-            count = as_int(data.get("repeatCount")) or 1
-            per = as_int(gift.get("diamondCount")) or 0
-            if not 1 <= count <= 1000000 or not 0 <= count * per <= 100000000:
-                self.stats["limit"] += 1
-                return
+            # Punkt 6 neu (EULER-ONLY-0540): Menge nur, wenn belegt, sonst None (nicht als 1 gezaehlt).
+            # Punkt 7: Grenzen 1..1.000.000 und Anzahl x Katalogpreis 0..100.000.000, nur bei belegter Menge.
+            count = as_count(data.get("repeatCount"))
+            if count is None:
+                self.stats["count_unbelegt"] += 1
+            else:
+                per = as_int(gift.get("diamondCount")) or 0
+                if not 1 <= count <= 1000000 or not 0 <= count * per <= 100000000:
+                    self.stats["limit"] += 1
+                    return
             name = gift_name(gift.get("name"))
         if (self.base["market"], event_id) in self.seen or event_id in events:
             self.stats["duplicate"] += 1  # erstes Ereignis gilt (wie Tally.seen_ids)
@@ -222,7 +303,52 @@ class Room:
         events[event_id] = dict(self.base, event_id=event_id, occurred_at=when, kind=category,
                                 supporter_ref="wl:" + ref, supporter_marked=True, recipient_role=role,
                                 gift_count=count, gift_name=name, diamonds=None, final=True,
-                                realtime=realtime is True and now - at <= 60000)
+                                realtime=(realtime is True and self.connected is not None
+                                          and at >= self.connected - 5000 and 0 <= now - at <= 60000))
+
+
+class EulerLauf:
+    """EULER-ONLY-0540 Punkt 4: Laufrahmen nur fuer Euler, isoliert vorbereitet (keine Verbindung hier).
+
+    * EINE Menge seen (market, event_id) fuer alle Room-Instanzen des Laufs (Duplikatschutz je Lauf).
+    * Je Markt und Raum hoechstens EIN Leser; ein zweiter Leser fuer denselben Raum wird abgewiesen.
+    * Nur Quelle "euler". Ein anderer Leser (z. B. TikTokLive) wird abgewiesen, es gibt keinen Rueckfall.
+    * Der Lauf trifft keine Scouting-Entscheidung: Ein Raum braucht nur eine eindeutige Zuordnung aus dem
+      vertrauenswuerdigen Raster (Markt, Raum, creator_id, Start), keine Einladbarkeit/Freigabe.
+    Die globale Sperre (GESPERRT.txt, DEVICE_BLOCKED) prueft weiter der Aufrufer bzw. probe().guard()."""
+
+    SOURCE = "euler"
+
+    def __init__(self):
+        self.seen = set()
+        self.rooms = {}
+        self.stats = Counter()
+
+    def open_room(self, market, room_id, creator_id, started_at, *, host_id=None, host_sec_uid=None,
+                  connected_at=None, source="euler"):
+        if source != self.SOURCE:
+            self.stats["fremde_quelle"] += 1
+            raise PermissionError("only_euler")
+        key = (market, room_id)
+        if key in self.rooms:
+            self.stats["paralleler_leser"] += 1
+            raise PermissionError("room_already_open")
+        room = Room(market, room_id, creator_id, started_at, host_id=host_id, host_sec_uid=host_sec_uid,
+                    seen=self.seen, connected_at=connected_at)
+        self.rooms[key] = room
+        return room
+
+    def close_room(self, market, room_id):
+        room = self.rooms.pop((market, room_id), None)
+        if room is not None:
+            self.stats.update(room.stats)
+        return room is not None
+
+    def convert(self, market, room_id, bundle, snapshot, now, *, realtime=False):
+        room = self.rooms.get((market, room_id))
+        if room is None:
+            raise PermissionError("room_not_open")
+        return room.convert(bundle, snapshot, now, realtime=realtime)
 
 
 def batches(rows):
@@ -262,7 +388,7 @@ def probe(room, handle, api_key, *, control_dir, approved, reserve_once, watchli
     guard()
     now = lambda: time.time_ns() // 1000000
     snapshot = watchlist()
-    if not watch_index(snapshot, now()):
+    if not watch_index(snapshot, now())[0]:
         raise PermissionError("empty_watchlist")
     if reserve_once(room.base.copy(), handle) is not True:
         raise PermissionError("no_attempt")

@@ -1,0 +1,138 @@
+"""EULER-ONLY-0540 (Codex-Entscheidung 23.12.2026): P1 Empfaenger-Widerspruch, Punkte 8 bis 11 und
+Laufrahmen nur fuer Euler. Offline, kein Netz, keine Schluessel. Aufruf: python -m pytest -q test_zoe_euler_0540.py"""
+import unittest
+
+import zoe_euler as e
+from test_zoe_euler import NOW, ROOM, HOST, HOST_ID, SENDER, LIST, msg, context, sample
+
+
+def one(*messages, room=None, realtime=False, snapshot=LIST, now=NOW):
+    return (room or context()).convert(dict(messages=list(messages)), snapshot, now, realtime=realtime)["events"]
+
+
+class TestP1Widerspruch(unittest.TestCase):
+    def test_id_passt_sec_widerspricht_kein_host(self):
+        for market in ("DE", "FR"):
+            r = context(market)
+            rows = one(msg(toUser={"id": HOST_ID, "secUid": "C" * 24}), room=r)
+            self.assertEqual([x["recipient_role"] for x in rows], ["unknown"], market)
+            self.assertEqual(r.stats["recipient_conflict"], 1, market)
+            # gleiche sec_uid -> weiter host; ohne sec_uid -> wie supporter_gifts host
+            self.assertEqual([x["recipient_role"] for x in one(msg(2, toUser={"id": HOST_ID, "secUid": HOST}),
+                                                               room=context(market))], ["host"])
+            self.assertEqual([x["recipient_role"] for x in one(msg(3, toUser={"id": HOST_ID}),
+                                                               room=context(market))], ["host"])
+            # ungueltige sec_uid (kein Format) widerspricht nicht
+            self.assertEqual([x["recipient_role"] for x in one(msg(4, toUser={"id": HOST_ID, "secUid": "x"}),
+                                                               room=context(market))], ["host"])
+
+
+class TestPunkt8Zeit(unittest.TestCase):
+    def test_kein_zeitbeleg_keine_ersatzzeit(self):
+        for raw in (None, "", "0", "123", "abc"):
+            m = msg()
+            if raw is None:
+                del m["data"]["common"]["createTime"]
+            else:
+                m["data"]["common"]["createTime"] = raw
+            r = context()
+            self.assertEqual(one(m, room=r), [], raw)
+            self.assertEqual(r.stats["no_source_time"] + r.stats["invalid"], 1, raw)
+
+    def test_vor_beginn_und_vor_aktivierung(self):
+        vor_beginn = msg()
+        vor_beginn["data"]["common"]["createTime"] = str(NOW - 20000)  # Sitzung ab NOW-10000
+        self.assertEqual(one(vor_beginn), [])
+        vor_aktiv = msg()
+        vor_aktiv["data"]["common"]["createTime"] = str(NOW - 6000)    # Watchlist ab NOW-5000
+        self.assertEqual(one(vor_aktiv), [])
+        # Ankunft vor Aktivierung (Uhr des Dienstes) -> ebenfalls nicht
+        self.assertEqual(one(msg(), now=NOW - 5001, snapshot=dict(LIST, generated_at=e.iso(NOW - 5001))), [])
+
+
+class TestPunkt9Echtzeit(unittest.TestCase):
+    def test_beide_grenzen(self):
+        verbunden = e.iso(NOW - 3000)
+        r = lambda: context(connected_at=verbunden)
+        self.assertTrue(one(msg(), room=r(), realtime=True)[0]["realtime"])
+        # aelter als 60 s -> nicht Echtzeit
+        alt = msg()
+        alt["data"]["common"]["createTime"] = str(NOW - 2000)
+        self.assertTrue(one(alt, room=r(), realtime=True, now=NOW + 58000)[0]["realtime"])
+        self.assertFalse(one(alt, room=r(), realtime=True, now=NOW + 58001)[0]["realtime"])
+        # vor Verbindungsbeginn minus 5 s -> nicht Echtzeit (keine rueckwirkenden Alarme)
+        frueh = msg()
+        frueh["data"]["common"]["createTime"] = str(NOW - 4000)
+        self.assertFalse(one(frueh, room=context(connected_at=e.iso(NOW + 2000)), realtime=True)[0]["realtime"])
+        self.assertTrue(one(frueh, room=context(connected_at=e.iso(NOW + 1000)), realtime=True)[0]["realtime"])
+        # ohne Verbindungsbeginn oder ohne realtime-Schalter -> nie Echtzeit
+        self.assertFalse(one(msg(), room=context(), realtime=True)[0]["realtime"])
+        self.assertFalse(one(msg(), room=r(), realtime=False)[0]["realtime"])
+
+
+class TestPunkt10Watchlist(unittest.TestCase):
+    def item(self, i, sec, act=NOW - 5000, **extra):
+        return dict(id=i, supporter_id=sec, activated_at=e.iso(act), **extra)
+
+    def snap(self, items):
+        return dict(generated_at=e.iso(NOW), count=len(items), items=items)
+
+    def test_ungueltige_zeile_auslassen(self):
+        items = [self.item(19, SENDER), self.item(20, "kurz"), self.item(21, "b" * 24),  # kein Grossbuchstabe
+                 self.item(22, "D" * 24, active=False), {"id": 23}]
+        refs, complete = e.watch_index(self.snap(items), NOW)
+        self.assertEqual(refs, {SENDER: ("19", NOW - 5000)})
+        self.assertFalse(complete)
+        rows = one(msg(), snapshot=self.snap(items))
+        self.assertEqual([x["supporter_ref"] for x in rows], ["wl:19"])
+
+    def test_widerspruechliche_identitaeten(self):
+        # eine sec_uid mit zwei IDs -> raus
+        refs, complete = e.watch_index(self.snap([self.item(19, SENDER), self.item(20, SENDER)]), NOW)
+        self.assertEqual((refs, complete), ({}, False))
+        # eine ID mit zwei sec_uid -> beide raus
+        refs, complete = e.watch_index(self.snap([self.item(19, SENDER), self.item(19, "E" * 24)]), NOW)
+        self.assertEqual((refs, complete), ({}, False))
+        self.assertEqual(one(msg(), snapshot=self.snap([self.item(19, SENDER), self.item(19, "E" * 24)])), [])
+
+    def test_alter_und_gesamtantwort(self):
+        self.assertEqual(e.watch_index(dict(LIST, generated_at=e.iso(NOW - 300001)), NOW), ({}, False))
+        self.assertEqual(e.watch_index(dict(LIST, count=2), NOW), ({}, False))
+        self.assertEqual(e.watch_index({"items": []}, NOW), ({}, False))
+        self.assertEqual(e.watch_index(LIST, NOW)[1], True)
+
+
+class TestPunkt11HostId(unittest.TestCase):
+    def test_fehlende_host_id_unknown(self):
+        for hid in (None, "", "0"):
+            r = context(host_id=hid)
+            self.assertEqual([x["recipient_role"] for x in one(msg(), room=r)], ["unknown"], hid)
+            self.assertEqual(r.stats["host_unclear"], 1, hid)
+        with self.assertRaises(ValueError):
+            context(host_id="abc")       # ungueltige (nicht fehlende) ID bleibt unzulaessig
+        with self.assertRaises(ValueError):
+            e.Room("DE", ROOM, "kurz", e.iso(NOW - 10000))  # Raumzulassung bleibt streng
+
+
+class TestLaufrahmen(unittest.TestCase):
+    def test_eine_menge_ein_leser_nur_euler(self):
+        lauf = e.EulerLauf()
+        a = lauf.open_room("DE", ROOM, HOST, e.iso(NOW - 10000), host_id=HOST_ID, host_sec_uid=HOST)
+        self.assertIs(a.seen, lauf.seen)
+        with self.assertRaises(PermissionError):
+            lauf.open_room("DE", ROOM, HOST, e.iso(NOW - 10000))                  # zweiter Leser
+        with self.assertRaises(PermissionError):
+            lauf.open_room("FR", ROOM, HOST, e.iso(NOW - 10000), source="tiktoklive")  # kein Rueckfall
+        self.assertEqual(len(lauf.convert("DE", ROOM, dict(messages=[msg(1, groupId="5")]), LIST, NOW)["events"]), 1)
+        # Raum geschlossen und neu geoeffnet (neue Instanz): Duplikatschutz gilt weiter fuer den Lauf
+        self.assertTrue(lauf.close_room("DE", ROOM))
+        lauf.open_room("DE", ROOM, HOST, e.iso(NOW - 10000), host_id=HOST_ID, host_sec_uid=HOST)
+        self.assertEqual(lauf.convert("DE", ROOM, dict(messages=[msg(2, groupId="5")]), LIST, NOW)["events"], [])
+        with self.assertRaises(PermissionError):
+            lauf.convert("FR", ROOM, dict(messages=[]), LIST, NOW)                  # nicht geoeffnet
+        self.assertEqual(lauf.stats["paralleler_leser"], 1)
+        self.assertEqual(lauf.stats["fremde_quelle"], 1)
+
+
+if __name__ == "__main__":
+    unittest.main()

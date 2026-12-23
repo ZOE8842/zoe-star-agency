@@ -28,9 +28,10 @@ def sample():
                           msg(3, "RoomUserSeq", total="0"), msg(4, "Like", total="19")])
 
 
-def context(market="DE", host_id=HOST_ID, host_sec=HOST, seen=None):
+def context(market="DE", host_id=HOST_ID, host_sec=HOST, seen=None, connected_at=None):
     # 7.1.13-Angleichung: Host nur mit host_sec_uid == creator_id (wie supporter_gifts.host_is_clear)
-    return e.Room(market, ROOM, HOST, e.iso(NOW-10000), host_id=host_id, host_sec_uid=host_sec, seen=seen)
+    return e.Room(market, ROOM, HOST, e.iso(NOW-10000), host_id=host_id, host_sec_uid=host_sec, seen=seen,
+                  connected_at=connected_at)
 
 
 class TestEuler(unittest.TestCase):
@@ -85,11 +86,11 @@ class TestEuler(unittest.TestCase):
 
     def test_incomplete(self):
         # Angleichung an supporter_gifts (Punkte 5/6): offen nur bei laufender Serie eines serienfaehigen
-        # Geschenks; repeatCount 0 zaehlt als 1. Unmarkiert oder ohne common: nichts. Anzahl wie int() (auch bool) wie supporter_gifts.
+        # Geschenks. Unmarkiert oder ohne common: nichts. EULER-ONLY-0540 Punkt 6: Menge 0 ist unbelegt (None).
         self.assertFalse(self.events(msg(repeatEnd=0, gift=dict(name="Rose", type=1)),
                                      msg(user={}), msg(common={})))
         rows = self.events(msg(repeatCount=0))
-        self.assertEqual([x["gift_count"] for x in rows], [1])
+        self.assertEqual([x["gift_count"] for x in rows], [None])
 
     def test_duplicate(self):
         # erstes Ereignis gilt (wie supporter_gifts), kein Verwerfen beider
@@ -106,16 +107,33 @@ class TestEuler(unittest.TestCase):
             self.events(dict(type="workerInfo", data={"schemaVersion":"v1"}))
 
     def test_time(self):
-        for t in (NOW-6000,NOW+1):
+        # EULER-ONLY-0540 Punkt 8: vor Watchlist-Aktivierung oder vor Sitzungsbeginn verwerfen, ohne Zeitbeleg nichts
+        for t in (NOW-6000, NOW-20000, 0, "x"):
             m=msg()
             m["data"]["common"]["createTime"]=str(t)
-            self.assertFalse(self.events(m))
+            self.assertFalse(self.events(m), t)
+        # Quelluhr leicht voraus: Ereignis bleibt, occurred_at = min(Quellzeit, Ankunft) wie im Raster
+        m=msg()
+        m["data"]["common"]["createTime"]=str(NOW+1)
+        self.assertEqual([x["occurred_at"] for x in self.events(m)], [e.iso(NOW)])
+        # Sekunden statt Millisekunden wie supporter_gifts.source_time
+        m=msg()
+        m["data"]["common"]["createTime"]=str(NOW//1000)
+        self.assertEqual(len(self.events(m)), 1)
 
     def test_watch(self):
-        for bad in [dict(LIST,count=2),dict(LIST,generated_at=e.iso(NOW-300001)),
-                    dict(LIST,count=2,items=LIST["items"]*2)]:
-            with self.assertRaises(ValueError):
-                context().convert(sample(),bad,NOW)
+        # EULER-ONLY-0540 Punkt 10: unvollstaendige Gesamtantwort oder zu alter Stand
+        # -> keine Markierung, Stand "unvollstaendig"; Raumwerte bleiben erhalten (kein Abbruch)
+        for bad in [dict(LIST,count=2),dict(LIST,generated_at=e.iso(NOW-300001))]:
+            out=context().convert(sample(),bad,NOW)
+            self.assertEqual(out["events"],[])
+            self.assertFalse(out["watch_complete"])
+            self.assertEqual(len(out["metrics"]),1)
+        # identische doppelte Zeile: eindeutig (wie supporter_gifts), aber als unvollstaendig gemeldet
+        out=context().convert(sample(),dict(LIST,count=2,items=LIST["items"]*2),NOW)
+        self.assertEqual(len(out["events"]),2)
+        self.assertFalse(out["watch_complete"])
+        self.assertTrue(context().convert(sample(),LIST,NOW)["watch_complete"])
 
     def test_batches(self):
         rows = self.events(*(msg(i) for i in range(1,3002)))
