@@ -117,7 +117,8 @@ export type ZoeNoteKey = "diamonds" | "minutes" | "eyes" | "views";
 // Karten-Korrektur P1-2: Messzeit (ms UTC, null = unbekannt) und Herkunft eines Werts.
 // team = Backstage-Stand (Team-Liste oder Uebersicht), room = Raumzeile aus live_rooms.
 // start = Dauer aus jetzt minus Startzeit berechnet (keine eigene Messzeit).
-export interface ZoeStand { at: number | null; src: "team" | "room" | "start" }
+// older (P1-1): Feldwert aus einer aelteren Messzeile als der juengsten des Raums (live_room_metrics).
+export interface ZoeStand { at: number | null; src: "team" | "room" | "start"; older?: boolean }
 export type ZoeStandMap = Partial<Record<"diamonds" | "minutes" | "eyes" | "views", ZoeStand>>;
 export type ZoeNotes = Partial<Record<ZoeNoteKey, string>>;
 

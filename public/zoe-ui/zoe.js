@@ -1073,7 +1073,8 @@ function standText(p,key){
  if(!s)return '';
  const hm=Number.isFinite(s.at)?new Date(s.at).toLocaleTimeString('de-DE',{timeZone:'Europe/Berlin',hour:'2-digit',minute:'2-digit'}):'unbekannt';
  if(s.src==='start')return 'aus Startzeit berechnet';
- return (s.src==='room'?'aus Raummeldung, Stand ':'Stand ')+hm;
+ // P1-1: Feldwert aus einer aelteren Messzeile als der juengsten des Raums
+ return (s.src==='room'?'aus Raummeldung, ':'')+(s.older?'älterer Wert, ':'')+(s.src==='room'?'Stand ':'Stand ')+hm;
 }
 
 // Ein Wert mit Grund, wenn er fehlt oder eingeschraenkt ist

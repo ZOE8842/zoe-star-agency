@@ -13,6 +13,7 @@ import { buildBoard, isMissingRelation, loadLiveData, selectInput, type BoardVie
 import { BOARD_CHECK_TTL_MS, BOARD_FEED_TTL_MS, BOARD_SEEN_TTL_MS, MARKETS, select } from "@/lib/live/selection";
 import { normalizeLiveHandle, sourceLabel, sourceState, tiktokLiveUrl, TEAM_LIVE_STALE_MS } from "@/lib/live/view";
 import { pageRooms, supporterHistory } from "./history";
+import { applyFieldMetrics, loadFieldMetrics } from "./field-metrics";
 import { prepareCreatorDetails, type OfficialCreator } from "./creator-detail";
 import { readMonthlyMetrics } from "@/lib/planung/snapshot";
 import { alertState, roomAttribution, attributeEvents, markingsFor, supportFor, tileHint, type ZoeSupport } from "@/lib/supporter/events";
@@ -914,12 +915,17 @@ export async function zoeQueryData(
   // ZOE 1.5 (03/09): Profilindex eigener Creator, ein Index je Anfrage, nur die
   // ausgelieferte Seite. Mehrdeutige Handles werden nie zusammengefuehrt.
   const ownHandles = page.items.filter(p => p.own).map(p => p.handle.toLowerCase());
-  const [roomsResult, supportResult, portraits] = await Promise.allSettled([
+  // P1-1: Messwerte je Feld (live_room_metrics), EINE Abfrage fuer alle Raeume dieser Seite
+  const [roomsResult, supportResult, portraits, fieldsResult] = await Promise.allSettled([
     pageRooms(sb, req.market, page.items, now),
     supportOk ? supporterHistory(sb, req.market, data, now) : Promise.resolve(null),
     ownHandles.length ? sb.from("profiles").select("tiktok_username,avatar_url")
       .eq("role", "creator").eq("status", "active").in("tiktok_username", ownHandles) : null,
+    loadFieldMetrics(sb, req.market, page.items, now),
   ]);
+  // Fehler: Werte bleiben wie bisher (Raumzeile mit ihrer Messzeit), dazu ein Teilfehler-Hinweis
+  if (fieldsResult.status === "fulfilled") applyFieldMetrics(page.items, fieldsResult.value, now);
+  else extrasMissing.push("Messwerte je Feld");
   const history = supportResult.status === "fulfilled" ? supportResult.value : null;
   if (supportResult.status === "rejected") extrasMissing.push(String((supportResult.reason as Error)?.message) === "support_history_too_large"
     ? "Supporter-Historie (über 3.000 Ereignisse, nur aktuelles 6-Std.-Fenster)" : "Supporter-Historie");
