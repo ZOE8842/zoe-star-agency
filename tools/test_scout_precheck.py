@@ -84,8 +84,18 @@ class TestScout(unittest.TestCase):
         self.assertEqual(m.merge_labels(None, None), [])
         self.assertEqual(len(m.merge_labels(['a%d' % i for i in range(20)], ['zoe_de_sample'])), 10)
         # Pruefer-P2: V1-Signale anderer Quellen bleiben, alte Probe-Namen fallen weg
-        self.assertEqual(m.merge_labels(['zoe_speech_ar_only','neu','zoe_speech_de'], ['zoe_de_sample']),
-                         ['neu','zoe_speech_ar_only','zoe_de_sample'])
+        self.assertEqual(m.merge_labels(['zoe_speech_ar_only','neu'], ['zoe_de_sample']), ['neu','zoe_speech_ar_only','zoe_de_sample'])
+        # Codex 0744: widerspruechliche Altmarkierung (ar_only + speech_de/fr) wird komplett neutralisiert,
+        # damit nach dem Merge kein "Nur Arabisch" entsteht (sechs Konfliktfaelle)
+        def reasons(labels):   # Nachbildung von scoutReasons (lib/zoe-ui/model.ts), nur Sprachteil
+            return 'zoe_speech_ar_only' in labels and 'zoe_speech_de' not in labels and 'zoe_speech_fr' not in labels
+        for old in (['zoe_speech_de'], ['zoe_speech_fr'], ['zoe_speech_de','zoe_speech_fr']):
+            for fresh in ([], ['zoe_still_review']):
+                before = ['neu','zoe_speech_ar_only'] + old
+                out = m.merge_labels(before, fresh)
+                self.assertFalse(reasons(before))
+                self.assertFalse(reasons(out), (old, fresh, out))
+                self.assertEqual(out, ['neu'] + fresh, (old, fresh))
         full = m.merge_labels(['zoe_static_confirmed'] + ['a%d' % i for i in range(9)], ['zoe_de_sample','zoe_speech_ar_only'])
         self.assertEqual(full[:2], ['zoe_static_confirmed','zoe_de_sample'])
         self.assertNotIn('zoe_speech_ar_only', m.merge_labels([], ['zoe_speech_ar_only']))   # Probe erzeugt keine V1-Signale

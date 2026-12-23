@@ -120,6 +120,10 @@ def merge_labels(existing, new):
     new = [l for l in new if isinstance(l, str)] if isinstance(new, (list, tuple)) else []
     keep = [l for l in KEEP if l in existing]
     signals = [l for l in existing if l.startswith("zoe_") and l not in REPLACED]
+    # Codex 0744: scoutReasons wertet zoe_speech_de/fr als Gegensignal zu zoe_speech_ar_only. Werden die alten
+    # Namen entfernt, darf "Nur Arabisch" nicht neu entstehen: bei Widerspruch (Herkunft unklar) beide neutralisieren.
+    if "zoe_speech_ar_only" in existing and ("zoe_speech_de" in existing or "zoe_speech_fr" in existing):
+        signals = [l for l in signals if l != "zoe_speech_ar_only"]
     fresh = [l for l in new if l in OWN]
     other = [l for l in existing if l not in KEEP and not l.startswith("zoe_")]
     out = []
