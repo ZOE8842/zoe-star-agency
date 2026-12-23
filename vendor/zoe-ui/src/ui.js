@@ -282,7 +282,7 @@ function mount(el,api,opts={}){
    const f=typeof zoeFlags==='object'&&zoeFlags[p.market]?zoeFlags[p.market].svg:esc(p.market);
    return `<button class="scout-row" role="listitem" data-a="profile" data-id="${esc(p.id)}" aria-label="Details @${esc(p.handle)}">`+
     `<span class="sr-flag" aria-label="${esc(p.market)}">${f}</span><strong>@${esc(p.handle)}</strong>`+
-    `<span class="sr-meta"><span class="chip q-${esc(p.quelle||'master')}">${quelleText(p)}</span><span class="chip">${typText(p)}</span><span>${esc(liveSeit(p))}</span></span>${ic('ChevronRight',18)}</button>`;
+    `<span class="sr-meta"><span class="chip q-${esc(p.quelle||'master')}">${quelleText(p)}</span><span class="chip">${typText(p)}</span><span>${esc(liveSeit(p))}${/* 00: V1-0630 Vorcheck-Grund, aus dem Patch in die Quelle uebernommen */view==='live'&&p.scoutReasons?.length?' &middot; '+esc(p.scoutReasons.join(' / ')):''}</span></span>${ic('ChevronRight',18)}</button>`;
  }
  function scoutCard(p){
    const [k,txt]=pruefStatus(p);

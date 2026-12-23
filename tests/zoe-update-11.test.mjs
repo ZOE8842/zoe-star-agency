@@ -133,7 +133,7 @@ test('Keine doppelte Leiste: auf ZOE-Seiten nur natives Ersatzmenue, das nach de
   assert.match(read('components/zoe-ui/ZoeSwitch.module.css'), /:global\(html\[data-zoe-ui="ready"\]\) \.bar \{\s*display: none;/)
   for (const f of ['components/zoe-ui/ZoeOverlay.tsx', 'components/scout/ZoeOverlay.tsx']) {
     assert.match(read(f), /document\.documentElement\.dataset\.zoeUi = "ready"/, f)
-    assert.match(read(f), f.includes('scout/') ? /\?v=18-reload"/ /* 01+20: Scout mit Aktualisieren-Knopf */ : /\?v=43-h2"/, f)   // R2: zoe.js neu
+    assert.match(read(f), f.includes('scout/') ? /\?v=18-reload"/ /* 01+20: Scout mit Aktualisieren-Knopf */ : /\?v=44-v1"/, f)   // R2: zoe.js neu
   }
   // Rueckwege in den ZOE-Oberflaechen
   assert.match(read('components/zoe-ui/ZoeAdmin.tsx'), /href: ZOE_CLASSIC_ADMIN/)
