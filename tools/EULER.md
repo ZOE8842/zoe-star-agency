@@ -199,13 +199,18 @@ Grenzen der Zustandsmeldung (Prüfer 76922ec, P3):
 
 **Nachtrag 1e54064-Befunde:**
 - **Ablage am Laufende:** Das Lesen endet `ENQUEUE_RESERVE_S` = Ablagefrist + 1 s (6 s) vor der Gesamtfrist. Ein Frame kurz vor dem Lese-Ende hat damit dieselben 5 s Ablagezeit wie mitten im Lauf. Mit Ablage gilt die Mindestfrist `MIN_FRIST_MIT_ABLAGE_S` (18 s), sonst kommt `invalid_frist`.
-  - Restrisiko: Eine Ablage, die länger als 5 s braucht, führt wie mitten im Lauf zu `queue_failed` und Halt. Das ist gewollt, weil dann die Ablage selbst gestört ist.
+  - Seit dem Folgestand bekommt jede Ablage, auch die am Laufende, ihre volle eigene Frist von 5 s ab Start der Ablage, ohne Kürzung durch die Gesamtfrist. Damit gibt es keinen falschen Dauer-Halt durch Verarbeitungszeit vor der Ablage.
+  - Restrisiko: Eine Ablage, die 5 s oder länger braucht, führt wie mitten im Lauf zu `queue_failed` und Halt. Das ist gewollt, weil dann die Ablage selbst gestört ist.
+  - Gesamtfrist: Sie hält, solange `guard()`/`approved()` und die Verarbeitung (`json`, `convert`) nach dem letzten Empfang zusammen höchstens 1 s brauchen, denn die Reserve beträgt 6 s. Eine hängende Freigabeprüfung oder ein hängender Kontrollordner verlängert den Lauf um diese Zeit, ohne Obergrenze. Das war schon vorher so und ist offen benannt.
 - **Fail-closed:** Ist der Kontrollordner nicht beschreibbar oder lesbar (Lock oder Verzeichnisliste), kommt `kontrollordner`/`euler_halt`. Eine Freigabeprüfung, die eine Ausnahme wirft, ergibt `euler_halt`.
 - **Bewusste Nicht-Freigabe:** `approved()` liefert `False` (Nesip gibt nicht frei). Das ist neben der Handsperre der zweite bewusste Rückweg (`sperre=lokal`), außer ein automatischer Halt liegt vor.
-- **Sperre aufheben (Mensch, nach Prüfung):**
-  1. `versuche.json.halt` löschen, in `versuche.json` `pruefung_noetig` auf `false` setzen, eine liegengebliebene `versuche.json.lock` entfernen.
-  2. Die automatische `GESPERRT.txt` durch eine Handsperre ersetzen, damit vor einer neuen Entscheidung kein Versuch läuft: in PowerShell `Set-Content -Path "$env:LOCALAPPDATA\zoe_euler\GESPERRT.txt" -Value "Handsperre Nesip" -Encoding UTF8`. Text in UTF-8, nicht leer, nicht mit „Euler …:“ beginnend.
-  3. Den Aufrufer einmal laufen lassen. Die Handsperre greift vor jedem Euler-Kontakt, der Lauf meldet nur `lokale_startsperre`/`lokal`, und die Anzeige fällt auf `room_ws` zurück.
-  4. Für einen neuen Versuch die Handsperre löschen (eigene Freigabe).
+- **Sperre aufheben (Mensch, nach Prüfung), Reihenfolge wichtig:**
+  1. ZUERST die Handsperre setzen, damit zwischen den Schritten kein Versuch läuft: die bestehende automatische `GESPERRT.txt` ersetzen, in PowerShell mit `Set-Content -Path "$env:LOCALAPPDATA\zoe_euler\GESPERRT.txt" -Value "Handsperre Nesip" -Encoding UTF8`. Text in UTF-8, nicht leer, nicht mit „Euler …:“ beginnend (BOM unschädlich). Der Pfad muss zum Konto des geplanten Tasks passen.
+  2. Danach den Halt im Buch lösen: `versuche.json.halt` löschen, in `versuche.json` `pruefung_noetig` auf `false` setzen. Eine liegengebliebene `versuche.json.lock` und eine verwaiste `instanz.lock` entfernen (nur wenn sicher kein Lauf aktiv ist).
+  3. Den Aufrufer laufen lassen, und zwar für JEDEN betroffenen Markt (DE und FR haben je eine Zeile). Die Handsperre greift vor jedem Euler-Kontakt, der Lauf meldet `lokale_startsperre`/`lokal`. Danach prüfen, dass die Anzeige in beiden Märkten auf `room_ws` zurückgefallen ist.
+  4. Für einen neuen Versuch die Handsperre löschen (eigene Freigabe). Ein Raum, der schon in `versuche.json` steht, ergibt `no_attempt` und damit sofort wieder einen Halt. Ein neuer Versuch geht nur mit einem neuen Raum (neue `room_id`). Eine leere Watchlist ergibt ebenfalls einen Halt.
 - **Fremde ALL-Zeile:** Eine `room_euler`/ALL-Zeile mit `blocked` (von einem anderen Schreiber, `health_row` erzeugt nie ALL) bleibt stehen, bis sie in der Datenbank bereinigt wird. Das ist fail-closed.
 - Eine Handsperre, deren erste Zeile wie „Euler <Wort>: <wort>“ aussieht, gilt als automatischer Halt (fail-closed, Randfall).
+- `approved()`: Nur genau `False` gilt als bewusste Nicht-Freigabe (Rückweg). Andere Werte (`None`, `1`, `"ja"`) und Ausnahmen ergeben `euler_halt`.
+- Kontrollordner: nur lokale Platte. UNC- und Netzpfade werden abgewiesen (`kontrollordner`/`euler_halt`).
+- Verwaiste `instanz.lock` bei bestehendem automatischem Halt: Der Halt bleibt sichtbar (`andere_instanz`/`euler_halt`).

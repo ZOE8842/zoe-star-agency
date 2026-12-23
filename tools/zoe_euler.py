@@ -820,7 +820,9 @@ def probe(room, handle, api_key, *, control_dir, approved, reserve_once, watchli
                 guard()
                 # Codex-P2 (c848774): Ablage nur mit der RESTFRIST, damit die Gesamtfrist haelt
                 # nur der direkte Empfangspfad ist Echtzeit; Nachlauf/Replay (convert direkt, EulerLauf) bleibt False
-                rows = room.convert(json.loads(raw), snapshot, now(), realtime=True, enqueue=enqueue, enqueue_bis=until)
+                # Codex-P2 (07ee60c): KEINE Kuerzung der Ablage am Laufende (sonst falscher Dauer-Halt durch
+                # Verarbeitungszeit); die Ablage hat ueberall dieselbe Frist ENQUEUE_FRIST_S ab ihrem Start.
+                rows = room.convert(json.loads(raw), snapshot, now(), realtime=True, enqueue=enqueue)
                 for event in rows["events"]:
                     if event["event_id"] in unique:
                         continue
@@ -892,7 +894,8 @@ def euler_einmal(room, handle, api_key, *, control_dir, approved, watchlist, kon
     # Pruefer-A P2 (759afdf): ohne Ablage keine Verbindung (sonst gelten IDs als gesehen, Zeilen gehen verloren).
     # Konfigurationsfehler des Aufrufers: kein Euler-Kontakt, kein Versuch verbraucht, kein Halt.
     ordner = Path(control_dir)
-    if not ordner.is_absolute() or not ordner.is_dir():
+    # Pruefer-B P3 (07ee60c): nur lokale Platte (kein UNC-/Netzpfad, O_EXCL dort nicht sicher atomar)
+    if str(control_dir).startswith(("\\\\", "//")) or not ordner.is_absolute() or not ordner.is_dir():
         # Pruefer-A P2 (d65b94d): nicht lesbarer/fehlender Kontrollordner ist fail-closed eine Sperre (kein Rueckweg)
         return {"zustand": "lokale_startsperre", "grund": "kontrollordner", "sperre": "euler_halt"}
     if enqueue is None or not callable(enqueue):
@@ -904,6 +907,9 @@ def euler_einmal(room, handle, api_key, *, control_dir, approved, watchlist, kon
     try:
         fd = os.open(instanz, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
     except FileExistsError:
+        # Pruefer-B P2 (07ee60c): liegt ein automatischer Halt, bleibt er sichtbar (auch bei verwaister instanz.lock)
+        if sperrgrund(ordner) == "euler_halt":
+            return {"zustand": "lokale_startsperre", "grund": "andere_instanz", "sperre": "euler_halt"}
         raise EulerNichtVersucht("andere_instanz") from None
     except OSError:
         # Codex-P2 (1e54064): Ordner nicht beschreibbar/lesbar -> fail-closed Sperre, kein Rueckweg
@@ -920,11 +926,14 @@ def euler_einmal(room, handle, api_key, *, control_dir, approved, watchlist, kon
         buch = VersuchsBuch(ordner / "versuche.json")
         # Pruefer-P2: vor jedem Euler-Kontakt (auch Kontingentabruf) lokal pruefen: Freigabe und Halt im Buch
         try:
-            freigabe = approved(room.base.copy(), handle) is True
+            antwort = approved(room.base.copy(), handle)
         except Exception:
             # Pruefer-B P2 (1e54064): Freigabe nicht pruefbar -> fail-closed Sperre
             return {"zustand": "lokale_startsperre", "grund": "locked_or_unauthorized", "sperre": "euler_halt"}
-        if not freigabe:
+        if antwort is not True and antwort is not False:
+            # Pruefer-B P3 (07ee60c): None, 1, "ja" usw. sind ein Konfigurationsfehler, keine bewusste Entscheidung
+            return {"zustand": "lokale_startsperre", "grund": "locked_or_unauthorized", "sperre": "euler_halt"}
+        if antwort is False:
             # bewusste Nicht-Freigabe durch Nesip (approved liefert False): Rueckweg wie eine Handsperre, ausser es
             # liegt ein automatischer Halt (dann bleibt die Sperre sichtbar)
             return {"zustand": "lokale_startsperre", "grund": "locked_or_unauthorized", "sperre": sperrgrund(ordner) or "lokal"}

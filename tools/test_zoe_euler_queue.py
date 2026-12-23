@@ -188,7 +188,7 @@ class QueueTest(unittest.TestCase):
     @patch('websockets.sync.client.connect')
     @patch('zoe_euler.time.time_ns', return_value=NOW * 1000000)
     def test_probe_reserve_und_absolute_frist(self, clock, connect):
-        # Pruefer A/B, Codex P2 (d65b94d): probe reicht die ABSOLUTE Frist weiter; Lesen endet eine Reserve vorher
+        # Stand 07ee60c-Befunde: probe kuerzt die Ablage NICHT (volle eigene Frist); Lesen endet eine Reserve vorher
         gesehen = []
         echt = e._enqueue_mit_frist
 
@@ -202,39 +202,51 @@ class QueueTest(unittest.TestCase):
             e.probe(context(), 't', 'd', control_dir=tmp, approved=lambda *_: True, reserve_once=lambda *_: True,
                     watchlist=lambda: LIST, enqueue=lambda _: True)
         self.assertEqual(len(gesehen), 1)
-        self.assertIsNotNone(gesehen[0])
+        self.assertIsNone(gesehen[0])   # Befund 07ee60c: Ablage nie durch die Gesamtfrist gekuerzt
         src = open(e.__file__, encoding='utf-8').read()
         self.assertIn('lese_ende = until - (ENQUEUE_RESERVE_S if enqueue is not None else 0)', src)
 
     @patch('websockets.sync.client.connect')
     @patch('zoe_euler.time.time_ns', return_value=NOW * 1000000)
     def test_spaeter_frame_hat_volle_ablagefrist(self, clock, connect):
-        # Befund 1e54064: ein Frame direkt am Lese-Ende hat noch die VOLLE Ablagefrist (kein falscher Dauer-Halt)
-        gesehen = []
-        echt = e._enqueue_mit_frist
+        # Pruefer-A P2 / Codex P2 (07ee60c): Frame GENAU am Lese-Ende, danach langsame Verarbeitung (approved 2 s).
+        # Die Ablage bekommt trotzdem die volle Frist (keine Kuerzung) -> kein falscher Dauer-Halt.
+        self.assertGreaterEqual(e.ENQUEUE_RESERVE_S, e.ENQUEUE_FRIST_S + 1)
         t = [1000.0]
+        start = t[0]
+        frist = 60
+        lese_ende = start + frist - 2 - e.ENQUEUE_RESERVE_S
+        geliefert = []
+        fristen = []
 
         def mono():
             return t[0]
 
         def recv(timeout):
-            t[0] += timeout      # Zeit laeuft bis kurz vor das Lese-Ende
-            if not gesehen:
+            if not geliefert and t[0] + timeout >= lese_ende - 0.5:
+                t[0] = lese_ende - 0.01            # Frame kommt 10 ms vor dem Lese-Ende
+                geliefert.append(1)
                 return json.dumps(sample())
+            t[0] += timeout
             raise TimeoutError()
 
+        def langsam(*_):
+            if geliefert:
+                t[0] += 2.0                         # langsame Freigabepruefung nach dem Empfang
+            return True
+
         def spion(enqueue, teile, frist_s=None, bis=None):
-            gesehen.append(bis - t[0])
+            fristen.append((frist_s, bis))
             return True
         ws = connect.return_value.__enter__.return_value
         ws.recv.side_effect = recv
         with patch.object(e, '_enqueue_mit_frist', spion), patch('zoe_euler.time.monotonic', side_effect=mono), \
                 tempfile.TemporaryDirectory() as tmp:
-            e.probe(context(), 't', 'd', control_dir=tmp, approved=lambda *_: True, reserve_once=lambda *_: True,
-                    watchlist=lambda: LIST, enqueue=lambda _: True)
-        self.assertTrue(gesehen)
-        self.assertGreaterEqual(gesehen[0], e.ENQUEUE_FRIST_S)    # Restzeit fuer die Ablage >= volle Frist
-        _ = echt
+            out = e.probe(context(), 't', 'd', control_dir=tmp, approved=langsam, reserve_once=lambda *_: True,
+                          watchlist=lambda: LIST, enqueue=lambda _: True, frist_s=frist)
+        self.assertEqual(len(fristen), 1)
+        self.assertEqual(fristen[0], (None, None))     # volle eigene Frist, keine Kuerzung durch die Gesamtfrist
+        self.assertEqual(out['zustand'], 'verbunden')
 
     def test_bis_in_vergangenheit(self):
         import time as _t
@@ -255,6 +267,25 @@ class QueueTest(unittest.TestCase):
             out = e.euler_einmal(context(), 't', 'd', control_dir=tmp, approved=lambda *_: False, watchlist=lambda: LIST,
                                  kontingent=lambda: True, enqueue=lambda _: True)
             self.assertEqual(out['sperre'], 'lokal')                       # bewusste Nicht-Freigabe
+            with patch('pathlib.Path.iterdir', side_effect=PermissionError('x')):          # iterdir-Zweig
+                out = e.euler_einmal(context(), 't', 'd', control_dir=tmp, approved=lambda *_: True, watchlist=lambda: LIST,
+                                     kontingent=lambda: True, enqueue=lambda _: True)
+            self.assertEqual(out, {'zustand': 'lokale_startsperre', 'grund': 'kontrollordner', 'sperre': 'euler_halt'})
+            for komisch in (None, 1, 'ja'):                                                    # kein bool
+                out = e.euler_einmal(context(), 't', 'd', control_dir=tmp, approved=lambda *_, k=komisch: k,
+                                     watchlist=lambda: LIST, kontingent=lambda: True, enqueue=lambda _: True)
+                self.assertEqual(out['sperre'], 'euler_halt', komisch)
+            out = e.euler_einmal(context(), 't', 'd', control_dir='\\\\server\\share\\zoe_euler', approved=lambda *_: True,
+                                 watchlist=lambda: LIST, kontingent=lambda: True, enqueue=lambda _: True)
+            self.assertEqual(out['grund'], 'kontrollordner')                                   # UNC abgewiesen
+            # verwaiste instanz.lock bei automatischem Halt: Halt bleibt sichtbar
+            open(os.path.join(tmp, 'instanz.lock'), 'w').close()
+            e.euler_sperren(tmp, 'euler_abgelehnt')
+            out = e.euler_einmal(context(), 't', 'd', control_dir=tmp, approved=lambda *_: True, watchlist=lambda: LIST,
+                                 kontingent=lambda: True, enqueue=lambda _: True)
+            self.assertEqual(out, {'zustand': 'lokale_startsperre', 'grund': 'andere_instanz', 'sperre': 'euler_halt'})
+            os.remove(os.path.join(tmp, 'instanz.lock'))
+            os.remove(os.path.join(tmp, 'GESPERRT.txt'))
             with patch('os.open', side_effect=PermissionError('x')):
                 out = e.euler_einmal(context(), 't', 'd', control_dir=tmp, approved=lambda *_: True, watchlist=lambda: LIST,
                                      kontingent=lambda: True, enqueue=lambda _: True)
