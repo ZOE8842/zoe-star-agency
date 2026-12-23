@@ -96,7 +96,7 @@ Gleichheitstests: `tools/test_zoe_euler_angleich.py` lädt `supporter_gifts.py` 
   - `euler_ungeprueft` → `degraded`
   - `lokale_startsperre` → `degraded`/`lokale_startsperre` (kein Euler-Fehler, aber Erfassung aus)
 - Die App (`lib/live/view.ts captureState`, eingebaut in `lib/live/data.ts`) nimmt für die Supporter-Erfassung die Euler-Zeile, solange Euler höchstens 60 Minuten alt gemeldet hat, und **immer**, solange eine Euler-Zeile `blocked` ist. Ohne Euler-Zeile und bei älteren Zeilen ohne Sperre gilt unverändert `room_ws`.
-- Meldet Euler zuletzt `lokale_startsperre`, ist Euler bewusst aus, und es gilt wieder `room_ws` (Rückweg über `GESPERRT.txt` im Euler-Ordner).
+- Meldet Euler zuletzt `lokale_startsperre` mit `sperre=lokal` (Handsperre), ist Euler bewusst aus, und es gilt wieder `room_ws` (Rückweg über `GESPERRT.txt` im Euler-Ordner). Nach einem automatischen Halt meldet der Aufrufer `blocked`/`euler_halt`. Dann gibt es **keinen** Rückfall auf `room_ws` (siehe `sperrgrund` unten, Hinweis von 02 zu v32).
 - Eine Euler-Zeile mit Markt ALL zählt nur als Sperre, nie als `ok` für alle Märkte.
 - Eine Sperre des alten Lesers bleibt sichtbar, wenn sie frisch ist (`last_error_at` höchstens 30 Minuten alt) oder nach dem letzten Euler-Erfolg liegt. Maßgeblich ist der Sperrzeitpunkt, nicht `reported_at`, weil der Raster die alte Sperre von 04:56 bei jedem Lauf erneut meldet.
 - Damit überlagert die alte Sperre des alten Lesers (`room_ws`/ALL, 04:56) keinen neuen Euler-Stand. Echte Euler-Sperren, Fehler und veraltete Meldungen bleiben sichtbar (`tests/euler-anzeige.test.mjs`).
@@ -222,3 +222,39 @@ Grenzen der Zustandsmeldung (Prüfer 76922ec, P3):
 - Es gilt: Das Lesen endet 6 s vor `until` (`until` = Start + `frist_s` − 2 s Abbau). Jede Ablage hat volle 5 s ab ihrem Start.
 - Die Gesamtfrist hält, solange `guard()`/`approved()` und die Verarbeitung nach dem letzten Empfang höchstens 1 s brauchen. Darüber hinaus verlängert sich der Lauf um diese Zeit.
 - Nach dem Löschen der Handsperre (Schritt 4) führt auch `kontingent()` ≠ `True` zu einem Halt.
+
+
+## Übernahme Sammelweg und Aufrufer v32 (23.12.2026, Agent 00, nur Entwurf, kein Start)
+
+- **Herkunft:** 02, Endstand v32. Codex und unabhängiger Prüfer melden für diesen Stand kein P1 und kein P2. Den vollständigen Bericht hat Oberchat. Übernommen aus `C:\Projects\_zoe_euler_spool` nach `tools/`. Vorher geprüft: keine Zugangsdaten, keine Rohdaten, keine Personendaten, nur synthetische IDs.
+- **Prüfsummen** (SHA-256, erste 12 Zeichen):
+  - Bei 02: `euler_spool.py` 82a584f0fab1, `euler_aufrufer.py` fe8addd06030, Adapter `vendor/zoe_euler.py` f8b84ef9d019. Der Adapter ist inhaltsgleich mit `tools/zoe_euler.py` aus a18f7c7, deshalb wird die Kopie in `vendor` nicht übernommen.
+  - Im Repo, Zeilenenden normalisiert: `euler_spool.py` fe8e382edf1e, `euler_aufrufer.py` ebd7777bcfe1. Einzige Änderung gegenüber 02 ist der Kopfkommentar in `euler_spool.py` („Adapter-Vertrag … a18f7c7“ statt 1e54064, P3 von 02, nur Text).
+- **Tests:** 35 Dateien `tools/test_euler_*.py`, laufen nur in Temp-Ordnern und ohne Netz. Zusammen mit den Adaptertests: 1026 bestanden, 1 übersprungen.
+- **Standard AUS:** `main()` verweigert `--aktiv`. Ein Start braucht eine eigene Freigabe. Am Raster ist nichts geändert. Versuchsbuch `versuche.json` und Ablageorte legt erst `einrichten()` an, als bewusster eigener Schritt.
+- **Offene Entscheidungen** (Nesip/00):
+  - Soll `versand_freigabe` auch die Zustandsmeldung (Health) abdecken? Dazu gibt es den Hinweis im Modulkopf von `euler_aufrufer.py`.
+  - Die drei getrennten Schritte mit Rückweg und Freigabe bleiben unverändert: Kontingent über `limits()`, Raster-Schalter `--euler-spool` mit Standard AUS, erster Lauf mit einem Raum.
+- **Halt aufheben** (Konstante `AUFHEBEN` in `euler_aufrufer.py`, wörtlich):
+
+```
+Halt aufheben (nur ein Mensch, nach Pruefung der Ursache), in dieser Reihenfolge:
+  1. Handsperre setzen: GESPERRT.txt mit eigenem Text im Euler-Kontrollordner anlegen, vorgesehen
+     %LOCALAPPDATA%\zoe_euler\GESPERRT.txt; eine dort vorhandene automatische GESPERRT.txt (Kopf
+     "Euler <Zeit>: <Grund>") durch eigenen Text ersetzen. Die GESPERRT.txt des alten Lesers in
+     %LOCALAPPDATA%\zoe_live_raster\GESPERRT.txt bleibt unberuehrt: weder ersetzen noch loeschen noch verschieben
+     (der Code kann diesen Ordner nie als Ablage verwenden, euler_spool.VERBOTENE_TEILE).
+  2. Adapter-Halt loesen: versuche.json.halt entfernen UND pruefung_noetig im Versuchsbuch zuruecksetzen;
+     liegengebliebene instanz.lock und versuche.json.lock nur entfernen, wenn kein Prozess laeuft (EULER.md).
+  3. EULER_AUFRUFER_HALT und EULER_LAUF_VORBEHALT in BEIDEN Halt-Orten loeschen (Kontrollordner und Halt-Ordner).
+  4. sende_gesperrt.txt (nach 401/403/429) und versand_laeuft.txt (ungeklaertes Versandende) nach Pruefung loeschen.
+  5. watch_reparatur.txt: nur loeschen, wenn die genannten Buendel geprueft/abgewertet sind (sonst reparatur_noetig).
+  6. Den bisherigen Prozess beenden (der Prozess-Halt _PROZESS_HALT gilt bis zum Prozessende) und erst danach
+     neu starten.
+  7. Zuletzt die in Schritt 1 gesetzte Handsperre %LOCALAPPDATA%\zoe_euler\GESPERRT.txt entfernen (nie die des alten
+     Lesers). Der naechste Lauf in einem NEUEN Prozess startet dann normal.
+Halt von Hand: EULER_AUFRUFER_HALT mit eigenem Text (oder GESPERRT.txt) anlegen, nie eine automatische Halt-Datei
+("Euler-Aufrufer: ...") kopieren.
+Nie ueber Zeitablauf: Halt, Vorbehalt, Sendesperre und Versandmarker hebt kein Code selbst auf. Nur
+watch_reparatur.txt raeumt der naechste Start selbst ab, nachdem er die Abwertung nachgeholt hat.
+```
