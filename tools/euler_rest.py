@@ -4,6 +4,8 @@
 Nur Entwurf: Schalter KATALOGE_AKTIV ist AUS. Echtbetrieb erst nach Nesips direktem Ja.
 Der Schalter wirkt NUR als Modulkonstante (kein Uebersteuern per Aufruf, wie verbindung_regeln P1).
 
+Nur ueber suche_agenturen / raum_geschenke nutzen. EulerRest._get ist privat und prueft trotzdem selbst
+Erfolgscode, Parameter (agencies) und Raumzulassung (room_gifts) (Codex P1).
 Schutz je Anfrage (in dieser Reihenfolge, alles vor dem Netz):
   1. Schalter AUS -> keine Anfrage
   2. Route nur aus der Freigabeliste ROUTEN, fester Host api.eulerstream.com, keine Weiterleitung
@@ -11,7 +13,7 @@ Schutz je Anfrage (in dieser Reihenfolge, alles vor dem Netz):
   3. Haltdatei KATALOG_HALT.txt oder GESPERRT.txt im Euler-Kontrollordner -> keine Anfrage
   4. Deduplizierung: gleiche Route + Parameter im selben Lauf -> gemerktes Ergebnis, keine zweite Anfrage
   5. Lokales Tageskontingent je Route (Datei, atomar geschrieben); Lesefehler sperrt (fail-closed)
-  6. genau EIN Versuch, Timeout je Socket-Operation und Gesamtfrist, Groessenlimit der Antwort
+  6. genau EIN Versuch, Timeout je Socket-Operation, Gesamtfrist ab Verbindungsaufbau, Groessenlimit
   7. 401/403/429 -> KATALOG_HALT.txt schreiben: keine weitere Anfrage bis ein Mensch die Datei entfernt
 Protokoll je Route nur: Zeit, HTTP-Status, Zustand, Nutzanzahl, Verbrauch. Keine Rohdaten, keine Schluessel.
 """
@@ -73,7 +75,8 @@ def _jetzt():
 
 
 class EulerRest:
-    """Ein Objekt je Lauf. get(path, params) -> (status, dict|None)."""
+    """Ein Objekt je Lauf und Sitzung. Nicht threadsicher (Codex P3): ein Client je Lauf, Sitzung und Thread.
+    Anfragen nur ueber suche_agenturen / raum_geschenke; _get ist privat und prueft die Schranken selbst."""
 
     def __init__(self, api_key_fn, kontroll_ordner, *, lauf_id, sitzung_id, verbindung=HTTPSConnection, uhr=_jetzt):
         # Pruefer B P2: ein Client gehoert genau zu einem Lauf und einer Sitzung (Dedup gilt nur dort)
@@ -85,6 +88,8 @@ class EulerRest:
         self._verbindung = verbindung  # fuer Tests ersetzbar
         self._uhr = uhr
         self._gemerkt = {}  # Deduplizierung je Lauf
+        self._erlaubter_raum = None  # nur waehrend raum_geschenke gesetzt (Codex P1)
+        self._sperre_behalten = False  # True, wenn die Haltdatei nicht geschrieben werden konnte
         self.protokoll = []  # nur Status, Nutzanzahl, Zeit, Verbrauch
 
     # -- Schutz vor dem Netz ------------------------------------------------------------------
@@ -154,15 +159,30 @@ class EulerRest:
         try:
             self._halt_datei(route, status)
         except OSError:
-            pass  # Merker im Prozess haelt trotzdem; Datei fehlt -> im Protokoll sichtbar ueber zustand
+            # Codex P2: ohne Haltdatei bleibt die Sperrdatei liegen -> auch andere Prozesse fragen nicht an
+            self._sperre_behalten = True
 
     def _halt_datei(self, route, status):
         (self._ordner / HALT_DATEI).write_text(
             f"Euler-Katalog gestoppt: route={route} http={status} zeit={self._uhr().isoformat(timespec='seconds')}\n"
             "Keine weitere Anfrage, bis ein Mensch diese Datei nach Pruefung entfernt.\n", encoding="utf-8")
 
-    # -- Anfrage ------------------------------------------------------------------------------
-    def get(self, path, params):
+    def _schranken(self, route, path, params):
+        # Codex P1: die fachlichen Schranken gelten im Client selbst, nicht nur in den Hilfsfunktionen
+        if ERFOLGSCODE.get(route) is None:
+            raise KatalogGesperrt("unverified_code")  # kein belegter Erfolgscode -> kein Abruf
+        if route == "agencies":
+            q = params.get("query")
+            if (set(params) != {"query", "page"} or str(params.get("page")) != "1" or type(q) is not str
+                    or q != q.strip() or not 3 <= len(q) <= 128 or not q.isprintable()):
+                raise KatalogGesperrt("parameter_ungueltig")
+        elif route == "room_gifts":
+            raum = path.split("/")[3]
+            if params or self._erlaubter_raum is None or raum != self._erlaubter_raum:
+                raise KatalogGesperrt("raum_nicht_zugelassen")  # nur ueber raum_geschenke mit Zulassung
+
+    # -- Anfrage (privat: nur ueber suche_agenturen / raum_geschenke) ---------------------------
+    def _get(self, path, params):
         if KATALOGE_AKTIV is not True:
             raise KatalogGesperrt("schalter_aus")
         if _HALT_IM_PROZESS is not None:
@@ -170,6 +190,7 @@ class EulerRest:
         route = self._route(path)
         if type(params) is not dict or any(type(k) is not str or type(v) not in (str, int) for k, v in params.items()):
             raise KatalogGesperrt("parameter_ungueltig")
+        self._schranken(route, path, params)
         # Pruefer A P3: {"page": 1} und {"page": "1"} ergeben dieselbe URL -> derselbe Schluessel
         schluessel = (path, tuple(sorted((k, str(v)) for k, v in params.items())))
         if schluessel in self._gemerkt:
@@ -178,31 +199,36 @@ class EulerRest:
         self._pruefe_halt()
         lock = self._sperre_nehmen()
         try:
-            self._pruefe_halt()  # erneut unter der Sperre: ein anderer Prozess kann gerade gestoppt haben
+            # erneut unter der Sperre: Datei UND Prozessmerker (Codex P2: Wettlauf)
+            if _HALT_IM_PROZESS is not None:
+                raise KatalogGesperrt("halt")
+            self._pruefe_halt()
             return self._anfrage(route, path, params, schluessel)
         finally:
-            try:
-                os.unlink(lock)
-            except OSError:
-                pass  # verwaiste Sperre -> naechster Lauf fragt nicht an (fail-closed)
+            if not self._sperre_behalten:
+                try:
+                    os.unlink(lock)
+                except OSError:
+                    pass  # verwaiste Sperre -> naechster Lauf fragt nicht an (fail-closed)
 
     def _anfrage(self, route, path, params, schluessel):
         kopf = self._kopf()  # vor Kontingent und Netz: fehlt der Schluessel, wird nichts verbraucht
         verbrauch = self._kontingent_buchen(route)
         ziel = path + ("?" + urlencode(sorted(params.items())) if params else "")
-        conn = self._verbindung(HOST, timeout=TIMEOUT_S)
+        # Codex P2: Gesamtfrist ab Verbindungsaufbau, nicht erst nach den Headern
+        ende = time.monotonic() + GESAMT_FRIST_S
+        conn = None
         try:
+            conn = self._verbindung(HOST, timeout=TIMEOUT_S)  # Codex P2: auch Konstruktorfehler filtern
             conn.request("GET", ziel, headers=kopf)
             r = conn.getresponse()
             status = r.status
             if status in (401, 403, 429):
                 # KATALOG-1718: Halt direkt nach der Statuszeile, Body gar nicht lesen
-                # (vorher: Timeout beim Lesen -> netzfehler ohne Halt -> naechste Suche fragte erneut an)
                 self._halt_schreiben(route, status)
                 self._gemerkt[schluessel] = (status, None)
                 self._log(route, "abgerufen", status, verbrauch)
                 return status, None
-            ende = time.monotonic() + GESAMT_FRIST_S
             teile, groesse = [], 0
             while True:
                 if time.monotonic() > ende:
@@ -214,12 +240,18 @@ class EulerRest:
                 if groesse > MAX_BYTES:
                     raise ValueError("zu_gross")
                 teile.append(stueck)
+            if time.monotonic() > ende:
+                raise TimeoutError  # Codex P2: EOF erst nach Fristablauf zaehlt nicht
         except Exception as exc:
             name = type(exc).__name__
             self._log(route, "netzfehler", None, verbrauch)
             raise RuntimeError(f"netz_{name}") from None  # nie Pfad, Parameter oder Schluessel im Text
         finally:
-            conn.close()
+            if conn is not None:
+                try:
+                    conn.close()
+                except Exception:
+                    pass  # Codex P2: Fehler beim Schliessen nicht nach aussen
             del kopf  # Schluessel nicht laenger als noetig im Frame halten
         try:
             doc = json.loads(b"".join(teile))
@@ -233,8 +265,11 @@ class EulerRest:
         return ergebnis
 
     def _kopf(self):
-        # Pruefer A P3: Schluessel nur in dieser kurzen Hilfsfunktion, nicht als lokale Variable in get()
-        key = self._key_fn()
+        # Pruefer A P3: Schluessel nur in dieser kurzen Hilfsfunktion; Codex P2: Fehler des Providers filtern
+        try:
+            key = self._key_fn()
+        except Exception:
+            raise KatalogGesperrt("schluessel_fehlt") from None
         if type(key) is not str or not re.fullmatch(r"[\x21-\x7e]{8,200}", key):
             raise KatalogGesperrt("schluessel_fehlt")
         return {"x-api-key": key, "Accept": "application/json"}
@@ -264,7 +299,7 @@ class _GetMitSperre:
 
     def __call__(self, path, params):
         try:
-            return self._client.get(path, params)
+            return self._client._get(path, params)
         except KatalogGesperrt as exc:
             self.sperre = str(exc)
             raise
@@ -306,7 +341,11 @@ def raum_geschenke(client: EulerRest, room: str, *, zugelassen_aktiv, katalog: R
         return "nicht_zugelassen", None
     start = len(client.protokoll)
     g = _GetMitSperre(client)
-    erg = _mit_sperre(room_gifts(g, room, success_code=ERFOLGSCODE["room_gifts"]), g)
+    client._erlaubter_raum = room  # nur fuer diesen einen Aufruf freigegeben
+    try:
+        erg = _mit_sperre(room_gifts(g, room, success_code=ERFOLGSCODE["room_gifts"]), g)
+    finally:
+        client._erlaubter_raum = None
     katalog.merken(lauf_id, sitzung_id, erg)
     client._nutz("room_gifts", erg[0], len(erg[1][1]) if erg[1] else 0, start)
     return erg

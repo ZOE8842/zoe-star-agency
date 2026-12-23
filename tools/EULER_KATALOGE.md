@@ -8,27 +8,31 @@ Echtbetrieb erst nach Nesips direktem Ja.
 | Datei | Inhalt |
 | --- | --- |
 | `tools/euler_catalogs.py` | Adapter `room_gifts`, `agencies`, `gift_listed` (Vorlage Codex, geprüft) und `RaumKatalog` (nur ein Lauf und eine Sitzung) |
-| `tools/euler_rest.py` | abgesicherter Client `EulerRest.get(path, params)` sowie `suche_agenturen` und `raum_geschenke` |
+| `tools/euler_rest.py` | abgesicherter Client `EulerRest` (Anfrage nur privat über `_get`) sowie `suche_agenturen` und `raum_geschenke` |
 | `tools/test_euler_catalogs.py`, `tools/test_euler_rest.py` | Tests ohne Netz |
 
 Die Dateien von 02 (v37: Spool, Aufrufer, Adapter `zoe_euler.py`) sind nicht angefasst.
 
-## Schutz je Anfrage (`EulerRest.get`)
+## Schutz je Anfrage (`EulerRest._get`)
+
+Es gibt kein öffentliches `get`. Auch ein direkter Aufruf von `_get` prüft die Schranken selbst (Codex-Review zu 27c0325, P1). Ohne belegten Erfolgscode der Route gibt es keinen Abruf. Für agencies gelten genau `query` (3 bis 128 Zeichen, druckbar, ohne Rand-Leerzeichen) und `page=1`. room_gifts ist nur für den Raum erlaubt, den `raum_geschenke` nach der Zulassungsprüfung für diesen einen Aufruf freigibt.
 
 1. Schalter AUS: keine Anfrage. Er gilt nur als Modulkonstante, ein Aufruf kann ihn nicht übersteuern, und nur ein echtes `True` schaltet ein.
 2. Freigabeliste: Nur `/webcast/rooms/<id>/gifts` und `/webcast/agencies/catalog/search` sind erlaubt. Der Host `api.eulerstream.com` ist fest. `http.client` folgt keiner Weiterleitung, ein 3xx gilt als `http_error`.
 3. Liegt `KATALOG_HALT.txt` oder `GESPERRT.txt` im Euler-Kontrollordner, oder hat der Prozess schon einen Halt gemerkt, gibt es keine Anfrage. Eine exklusive Sperrdatei `katalog.lock` (O_EXCL) sorgt dafür, dass nur ein Prozess gleichzeitig Kontingent bucht und anfragt. Liegt sie schon, auch verwaist nach einem Absturz, gibt es keine Anfrage, bis ein Mensch sie entfernt.
 4. Deduplizierung: Gleiche Route und Parameter (Werte als Text normalisiert) liefern das gemerkte Ergebnis, es geht keine zweite Anfrage raus. Ein Client gehört genau zu einem Lauf und einer Sitzung (`lauf_id`, `sitzung_id`). `raum_geschenke` lehnt einen Client aus einer anderen Sitzung ab (`sitzung_wechsel`).
 5. Lokales Tageskontingent je Route (`katalog_kontingent.json`, UTC-Tag, atomar): agencies 50, room_gifts 100. Ist die Datei unlesbar, wird gesperrt.
-6. Ein Versuch, Timeout 10 s je Socket-Operation, Gesamtfrist 20 s, höchstens 1 MB Antwort.
+6. Ein Versuch, Timeout 10 s je Socket-Operation, Gesamtfrist 20 s **ab Verbindungsaufbau**. Endet die Antwort erst nach Fristablauf, gilt das ebenfalls als Zeitüberschreitung. Höchstens 1 MB Antwort. Bei 401, 403 oder 429 wird der Body gar nicht gelesen.
 7. Bei 401, 403 oder 429 merkt sich der Prozess zuerst den Halt, auch wenn das Schreiben der Datei scheitert. Danach wird `KATALOG_HALT.txt` geschrieben (nur Route, Status, Zeit). Danach gibt es keine Anfrage mehr, bis ein Mensch die Datei entfernt. Der Merker im Prozess gilt bis zum Neustart des Prozesses, auch wenn die Datei schon entfernt ist (strenger als die Datei). Restrisiko: Scheitert das Schreiben der Datei, ist nur der eigene Prozess gestoppt, ein zweiter Prozess würde weiter anfragen. Die Sperrdatei `katalog.lock` verhindert dabei nur gleichzeitige, nicht spätere Anfragen. Es gibt keine Wiederholung.
-8. Netzfehler kommen nur als `netz_<Typ>`, ohne Pfad, Parameter oder Schlüssel und ohne verkettete Ausnahme.
+8. Netzfehler (auch beim Verbindungsaufbau) kommen nur als `netz_<Typ>`, ohne Pfad, Parameter oder Schlüssel und ohne verkettete Ausnahme. Fehler des Schlüssel-Providers ergeben `gesperrt_schluessel_fehlt`, Fehler beim Schließen gehen nicht nach außen.
+9. Scheitert das Schreiben der Haltdatei, bleibt `katalog.lock` liegen. Damit fragt auch kein anderer Prozess mehr an. Unter der Sperre werden Prozessmerker und Haltdatei erneut geprüft.
+10. Nicht threadsicher: ein Client je Lauf, Sitzung und Thread.
 
 **Protokoll** (`client.protokoll`) je Route nur: Zeit, HTTP-Status, Art (abgerufen/dedupliziert/netzfehler), Zustand, Nutzanzahl und Verbrauch heute. Keine Rohdaten, keine Suchbegriffe, keine Namen, keine Schlüssel.
 
 **Reihenfolge:** Erst wird der Schlüssel geprüft, dann das Kontingent gebucht, dann angefragt. Ein fehlender Schlüssel verbraucht nichts.
 
-**Restpunkte (P3, bewusst offen):** Die Gesamtfrist wird zwischen den Leseschritten geprüft, ein einzelner Leseschritt kann bis zum Socket-Timeout von 10 s dauern. Fehlt die Kontingentdatei, beginnt die Zählung bei 0, wer sie löscht, setzt das Tagesbudget zurück. Für den Echtbetrieb sollte sie im geschützten Kontrollordner liegen.
+**Restpunkte (P3, bewusst offen):** Die Gesamtfrist wird zwischen den Leseschritten und nach dem Ende geprüft. Ein einzelner blockierender Schritt kann bis zum Socket-Timeout von 10 s dauern. Fehlt die Kontingentdatei, beginnt die Zählung bei 0, wer sie löscht, setzt das Tagesbudget zurück. Für den Echtbetrieb sollte sie im geschützten Kontrollordner liegen.
 
 ## Erfolgscode je Route (HTTP 200 allein ist kein Erfolg)
 

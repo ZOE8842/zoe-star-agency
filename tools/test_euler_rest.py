@@ -73,7 +73,7 @@ class Schalter(Basis):
             c, st = self.client()
             self.assertEqual(E.suche_agenturen(c, "ZOE STAR"), ("aus", None))
             with self.assertRaises(E.KatalogGesperrt):
-                c.get("/webcast/agencies/catalog/search", {"query": "x"})
+                c._get("/webcast/agencies/catalog/search", {"query": "x"})
             self.assertEqual(st["anfragen"], 0)
         finally:
             self.an.start()
@@ -100,7 +100,7 @@ class Weg(Basis):
         for path in ("/accounts/me", "/webcast/rooms/1/chat", "https://evil/x", "/webcast/rooms/../gifts",
                      "/webcast/agencies/catalog/search/../x", "/webcast/rooms/" + R + "/gifts\n"):
             with self.assertRaises(E.KatalogGesperrt):
-                c.get(path, {})
+                c._get(path, {})
         self.assertEqual(st["anfragen"], 0)
 
     def test_weiterleitung_wird_nicht_verfolgt(self):
@@ -134,7 +134,7 @@ class Stopp(Basis):
     def test_netzfehler_ohne_schluessel_im_text(self):
         c, st = self.client(fehler=ConnectionResetError("geheim " + KEY))
         with self.assertRaises(RuntimeError) as ctx:
-            c.get("/webcast/agencies/catalog/search", {"query": "ZOE STAR", "page": 1})
+            c._get("/webcast/agencies/catalog/search", {"query": "ZOE STAR", "page": 1})
         self.assertEqual(str(ctx.exception), "netz_ConnectionResetError")
         self.assertIsNone(ctx.exception.__cause__)
         self.assertTrue(ctx.exception.__suppress_context__)
@@ -174,8 +174,8 @@ class PrueferA(Basis):
 
     def test_dedup_normalisiert(self):
         c, st = self.client()
-        c.get("/webcast/agencies/catalog/search", {"query": "ZOE STAR", "page": 1})
-        c.get("/webcast/agencies/catalog/search", {"query": "ZOE STAR", "page": "1"})
+        c._get("/webcast/agencies/catalog/search", {"query": "ZOE STAR", "page": 1})
+        c._get("/webcast/agencies/catalog/search", {"query": "ZOE STAR", "page": "1"})
         self.assertEqual(st["anfragen"], 1)
 
     def test_kontingent_unschreibbar_keine_anfrage(self):
@@ -304,6 +304,131 @@ class Katalog1718(Basis):
         c, st = self.client()
         self.assertEqual(E.suche_agenturen(c, "Test")[0], "empty")
         self.assertEqual(st["anfragen"], 1)
+
+
+class Codex27c0325(Basis):
+    """Befunde Codex-Review zu 27c0325, je Punkt ein Test."""
+
+    def test_p1_kein_oeffentliches_get(self):
+        c, st = self.client()
+        self.assertFalse(hasattr(c, "get"))
+
+    def test_p1_direktaufruf_prueft_schranken(self):
+        c, st = self.client()
+        # room_gifts: ohne belegten Erfolgscode kein Abruf, auch direkt
+        with self.assertRaises(E.KatalogGesperrt) as ctx:
+            c._get(f"/webcast/rooms/{R}/gifts", {})
+        self.assertEqual(str(ctx.exception), "unverified_code")
+        # mit Code, aber ohne Zulassung ueber raum_geschenke
+        with mock.patch.dict(E.ERFOLGSCODE, {"room_gifts": 200}):
+            with self.assertRaises(E.KatalogGesperrt) as ctx:
+                c._get(f"/webcast/rooms/{R}/gifts", {})
+            self.assertEqual(str(ctx.exception), "raum_nicht_zugelassen")
+        # agencies: nur query + page=1
+        for params in ({"query": "ZOE STAR"}, {"query": "ZOE STAR", "page": 2},
+                       {"query": "ZOE STAR", "page": 1, "x": "y"}, {"query": " ZOE ", "page": 1},
+                       {"query": "ab", "page": 1}):
+            with self.assertRaises(E.KatalogGesperrt):
+                c._get("/webcast/agencies/catalog/search", params)
+        self.assertEqual(st["anfragen"], 0)
+
+    def test_p1_halt_vor_body_auch_bei_uebergrossem_body(self):
+        c, st = self.client(status=429, body=b"x" * (E.MAX_BYTES * 3))
+        self.assertEqual(E.suche_agenturen(c, "ZOE STAR"), ("limited", None))
+        self.assertTrue((self.ordner / E.HALT_DATEI).exists())
+
+    def _uhr_client(self, beim):
+        # Uhr rueckt nur dort vor, wo "beim" es sagt: "request" (langsamer Aufbau) oder "read" (EOF nach Frist)
+        uhr = {"t": 0.0}
+        v, st = attrappe(body=b"")
+        alt_request = v.request
+
+        def request(selbst, *a, **kw):
+            if beim == "request":
+                uhr["t"] += E.GESAMT_FRIST_S + 5
+            return alt_request(selbst, *a, **kw)
+
+        class Spaet(Antwort):
+            def read(self, n=-1):
+                if beim == "read":
+                    uhr["t"] += E.GESAMT_FRIST_S + 5
+                return b""
+        v.request = request
+        v.getresponse = lambda selbst: Spaet(200, b"")
+        c = E.EulerRest(lambda: KEY, self.ordner, lauf_id="l1", sitzung_id="s1", verbindung=v, uhr=UHR)
+        return c, st, uhr
+
+    def test_p2_gesamtfrist_ab_verbindungsaufbau(self):
+        c, st, uhr = self._uhr_client("request")
+        with mock.patch.object(E.time, "monotonic", side_effect=lambda: uhr["t"]):
+            self.assertEqual(E.suche_agenturen(c, "ZOE STAR"), ("client_error", None))
+        self.assertEqual(c.protokoll[0]["art"], "netzfehler")
+
+    def test_p2_eof_nach_fristablauf(self):
+        c, st, uhr = self._uhr_client("read")
+        with mock.patch.object(E.time, "monotonic", side_effect=lambda: uhr["t"]):
+            self.assertEqual(E.suche_agenturen(c, "ZOE STAR"), ("client_error", None))
+
+    def test_p2_troepfelnder_body(self):
+        uhr = {"t": 0.0}
+
+        def monotonic():
+            uhr["t"] += 3.0  # jede Abfrage der Uhr ist ein "langsamer" Leseschritt
+            return uhr["t"]
+
+        class Tropfen(Antwort):
+            def read(self, n=-1):
+                return b" "  # nie EOF, immer ein Byte
+        v, st = attrappe()
+        v.getresponse = lambda self: Tropfen(200, b"")
+        c = E.EulerRest(lambda: KEY, self.ordner, lauf_id="l1", sitzung_id="s1", verbindung=v, uhr=UHR)
+        with mock.patch.object(E.time, "monotonic", side_effect=monotonic):
+            self.assertEqual(E.suche_agenturen(c, "ZOE STAR"), ("client_error", None))
+        self.assertEqual(st["anfragen"], 1)
+
+    def test_p2_haltdatei_scheitert_sperrdatei_bleibt(self):
+        c, st = self.client(status=403, body={"code": 403})
+        with mock.patch.object(E.EulerRest, "_halt_datei", side_effect=OSError("drive")):
+            self.assertEqual(E.suche_agenturen(c, "ZOE STAR"), ("denied", None))
+        self.assertTrue((self.ordner / E.SPERR_LOCK).exists())
+        E._HALT_IM_PROZESS = None  # "anderer Prozess": kennt den Merker nicht
+        c2, st2 = self.client()
+        self.assertEqual(E.suche_agenturen(c2, "andere"), ("gesperrt_belegt", None))
+        self.assertEqual(st2["anfragen"], 0)
+
+    def test_p2_merker_unter_sperre_erneut_geprueft(self):
+        c, st = self.client()
+        echt = E.EulerRest._sperre_nehmen
+
+        def nehmen(selbst):
+            pfad = echt(selbst)
+            E._HALT_IM_PROZESS = "agencies:429"  # anderer Thread stoppt genau jetzt
+            return pfad
+        with mock.patch.object(E.EulerRest, "_sperre_nehmen", nehmen):
+            self.assertEqual(E.suche_agenturen(c, "ZOE STAR"), ("gesperrt_halt", None))
+        self.assertEqual(st["anfragen"], 0)
+
+    def test_p2_ausnahmen_gefiltert(self):
+        def boom():
+            raise RuntimeError("geheim " + KEY)
+        v, st = attrappe()
+        c = E.EulerRest(boom, self.ordner, lauf_id="l1", sitzung_id="s1", verbindung=v, uhr=UHR)
+        self.assertEqual(E.suche_agenturen(c, "ZOE STAR"), ("gesperrt_schluessel_fehlt", None))
+        self.assertEqual(st["anfragen"], 0)
+
+        class KaputtKonstruktor:
+            def __init__(self, host, timeout=None):
+                raise OSError("dns " + KEY)
+        c = E.EulerRest(lambda: KEY, self.ordner, lauf_id="l1", sitzung_id="s1", verbindung=KaputtKonstruktor, uhr=UHR)
+        with self.assertRaises(RuntimeError) as ctx:
+            c._get("/webcast/agencies/catalog/search", {"query": "ZOE STAR", "page": 1})
+        self.assertEqual(str(ctx.exception), "netz_OSError")
+        self.assertNotIn(KEY, repr(ctx.exception))
+
+        v, st = attrappe(body={"code": 200, "agencies": [], "has_more": False})
+        v.close = lambda self: (_ for _ in ()).throw(OSError("close " + KEY))
+        c = E.EulerRest(lambda: KEY, self.ordner, lauf_id="l2", sitzung_id="s1", verbindung=v, uhr=UHR)
+        self.assertEqual(E.suche_agenturen(c, "andere")[0], "empty")  # close-Fehler geht nicht nach aussen
 
 
 class DedupKontingent(Basis):
