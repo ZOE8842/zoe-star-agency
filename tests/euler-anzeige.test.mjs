@@ -42,8 +42,10 @@ test('echte Euler-Sperre bleibt sichtbar, auch neben einem alten room_ws-ok', ()
 
 test('veraltete oder fehlerhafte Euler-Meldung wird nicht als ok angezeigt', () => {
   assert.equal(V.captureState([...altLeser, euler('DE', 'ok', {ok: 30, rep: 30})], 'DE', NOW), 'stale')
-  for (const kind of ['euler_ungeprueft', 'lokale_startsperre', 'kein_import'])
-    assert.equal(V.captureState([euler('DE', 'degraded', {err: 1, kind})], 'DE', NOW), V.sourceState([euler('DE', 'degraded', {err: 1, kind})], 'room_euler', 'DE', NOW))
+  // Pruefer-A P3: mit room_ws-ok daneben pruefen (sonst trivial gleich)
+  const wsOk = [{service: 'room_ws', market: 'DE', state: 'ok', lastSuccessAt: min(1), lastErrorAt: null, lastErrorKind: null, reportedAt: min(1)}]
+  for (const kind of ['euler_ungeprueft', 'kein_import', 'teilabdeckung'])
+    assert.notEqual(V.captureState([...wsOk, euler('DE', 'degraded', {err: 1, kind})], 'DE', NOW), 'ok', kind)
   assert.notEqual(V.captureState([...altLeser, euler('DE', 'degraded', {err: 1, kind: 'euler_ungeprueft'})], 'DE', NOW), 'ok')
 })
 
@@ -72,4 +74,21 @@ test('Pruefer-2 P1: Euler "verbunden ohne Import" (degraded kein_import) ist nie
   const row = euler('DE', 'degraded', {err: 1, kind: 'kein_import'})
   assert.notEqual(V.captureState([...altLeser, row], 'DE', NOW), 'ok')
   assert.notEqual(V.captureState([row], 'DE', NOW), 'ok')
+})
+
+test('Codex-P2 (7b31b43): letzter Euler-Erfolg zaehlt auch, wenn Euler jetzt degraded meldet', () => {
+  const rows = [...altLeser, euler('DE', 'degraded', {ok: 2, err: 1, kind: 'kein_import', rep: 1})]
+  assert.equal(V.captureState(rows, 'DE', NOW), V.sourceState([rows.at(-1)], 'room_euler', 'DE', NOW))
+  assert.notEqual(V.captureState(rows, 'DE', NOW), 'blocked')            // alte Sperre 04:56 schlaegt nicht durch
+})
+
+test('Pruefer-B P2 (Rueckweg): Euler meldet zuletzt lokale_startsperre -> wieder room_ws', () => {
+  const wsOk = [{service: 'room_ws', market: 'DE', state: 'ok', lastSuccessAt: min(1), lastErrorAt: null, lastErrorKind: null, reportedAt: min(1)}]
+  assert.equal(V.captureState([...wsOk, euler('DE', 'degraded', {err: 1, kind: 'lokale_startsperre'})], 'DE', NOW), 'ok')
+  assert.equal(V.captureState([...altLeser, euler('DE', 'degraded', {err: 1, kind: 'lokale_startsperre'})], 'DE', NOW), 'blocked')
+})
+
+test('Pruefer-B P3: eine Euler-ALL-Zeile mit ok gilt nicht fuer die Maerkte (nur Sperren aus ALL zaehlen)', () => {
+  assert.equal(V.captureState([...altLeser, euler('ALL', 'ok', {ok: 1})], 'FR', NOW), 'blocked')   // wie ohne Euler
+  assert.equal(V.captureState([...altLeser, euler('ALL', 'blocked', {err: 1, kind: 'x'}), euler('FR', 'ok', {ok: 1})], 'FR', NOW), 'blocked')
 })

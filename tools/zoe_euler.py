@@ -186,7 +186,7 @@ class Room:
         self.seen = seen if isinstance(seen, set) else set()  # Schluessel (market, event_id) wie Tally.seen_ids
         self.watch_complete = None
 
-    def convert(self, bundle, snapshot, now, *, realtime=False):
+    def convert(self, bundle, snapshot, now, *, realtime=False, enqueue=None):
         watch, complete = watch_index(snapshot, now)
         self.watch_complete = complete
         if not complete:
@@ -200,11 +200,24 @@ class Room:
                 self._read(message, now, watch, realtime, metrics, events)
             except (TypeError, AttributeError, KeyError, ValueError, OverflowError):
                 self.stats["invalid"] += 1
+        # EULER-QUEUE-0916 (Codex-Patch, von 00 geprueft): Uebergabe NUR an eine lokale, atomare, dauerhafte
+        # Ablage des Aufrufers (02). Kein Netz, kein neuer Raum, keine Rohframes. enqueue muss genau True liefern,
+        # nachdem ALLE Teilpakete des Buendels dauerhaft uebernommen sind; sonst Stopp, bevor IDs als gesehen gelten.
+        # True belegt nur die lokale Annahme, NICHT den Import beim Server (dafuer import_abgleich).
+        rows = {"events": list(events.values()), "metrics": list(metrics.values()), "watch_complete": complete}
+        if enqueue is not None and (events or metrics):
+            try:
+                accepted = enqueue(tuple(batches(rows))) is True
+            except Exception:  # Text der Ausnahme nie weitergeben (kann Pfade/Schluessel enthalten)
+                accepted = False
+            if not accepted:
+                self.stats["queue_failed"] += 1
+                raise EulerUngeprueft("queue_failed")
         # erst nach vollstaendigem Buendel als gesehen merken (Abbruch -> nichts verloren markiert)
         self.seen.update((self.base["market"], k) for k in events)
         # Pruefer-P2: derselbe Raum unter anderem Markt im selben Lauf -> kein zweites Ereignis
         self.seen.update(("*", k) for k in events)
-        return {"events": list(events.values()), "metrics": list(metrics.values()), "watch_complete": complete}
+        return rows
 
     def _read(self, message, now, watch, realtime, metrics, events):
         kind, data = message["type"], message["data"]
@@ -432,7 +445,30 @@ ZUSTAND_TEXT = {
 }
 
 
-def health_row(market, zustand, now_ms, *, importiert=False, grund=None, last_success_ms=None):
+def import_abgleich(teile, antworten, *, watch_complete):
+    """EULER-QUEUE-0916 Punkt 2: Abgleich der gesendeten Teilpakete mit den Server-Antworten von
+    /api/sync/live-rooms ({written: {events, metrics}, events_rejected?}). ok (fuer health_row importiert=True) NUR,
+    wenn die Watchlist vollstaendig war, jede Antwort vorliegt, nichts verworfen wurde, nicht mehr angenommen als
+    gesendet und mindestens eine Zeile angenommen wurde. Nur Zaehler, keine Inhalte."""
+    teile, antworten = list(teile or ()), list(antworten or ())
+    gesendet = {"events": sum(len(t.get("events", ())) for t in teile), "metrics": sum(len(t.get("metrics", ())) for t in teile)}
+    angenommen, verworfen, vollstaendig = {"events": 0, "metrics": 0}, 0, len(antworten) == len(teile) and bool(teile)
+    for a in antworten:
+        written = a.get("written") if isinstance(a, dict) else None
+        if not isinstance(written, dict):
+            vollstaendig = False
+            continue
+        for k in angenommen:
+            n = written.get(k, 0)
+            angenommen[k] += n if isinstance(n, int) and not isinstance(n, bool) and n >= 0 else 0
+        r = a.get("events_rejected", 0)
+        verworfen += r if isinstance(r, int) and not isinstance(r, bool) and r > 0 else 0
+    ok = (watch_complete is True and vollstaendig and verworfen == 0
+          and all(angenommen[k] <= gesendet[k] for k in angenommen) and sum(angenommen.values()) >= 1)
+    return {"ok": ok, "gesendet": gesendet, "angenommen": angenommen, "verworfen": verworfen, "vollstaendig": vollstaendig}
+
+
+def health_row(market, zustand, now_ms, *, importiert=False, abdeckung=None, grund=None, last_success_ms=None):
     """ENTWURF (EULER-WERT-0901 Punkt 4): eigene Zustandsmeldung fuer /api/sync/live-rooms (health[]),
     service "room_euler". Abbildung: verbunden UND Import angenommen (importiert=True) -> ok;
     verbunden ohne angenommenen Import -> degraded "kein_import" (Pruefer-2 P1: Verbindung ist noch keine Erfassung);
@@ -440,9 +476,16 @@ def health_row(market, zustand, now_ms, *, importiert=False, grund=None, last_su
     (kein Euler-Fehler, aber die Erfassung laeuft nicht; Pruefer-2 P3). Keine Personendaten, nur feste Gruende."""
     if market not in ("DE", "FR") or zustand not in ZUSTAENDE:
         raise ValueError("invalid_health")
-    erfasst = zustand == "verbunden" and importiert is True
+    # Pruefer-B P2 (7b31b43): ok fuer den MARKT nur, wenn alle zugeteilten Raeume einen angenommenen Import haben.
+    # abdeckung = (raeume_mit_import, raeume_zugeteilt); ohne Angabe nie ok.
+    voll = (isinstance(abdeckung, tuple) and len(abdeckung) == 2
+            and all(isinstance(x, int) and not isinstance(x, bool) for x in abdeckung)
+            and 1 <= abdeckung[1] == abdeckung[0])
+    erfasst = zustand == "verbunden" and importiert is True and voll
     if erfasst:
         state, kind = "ok", None
+    elif zustand == "verbunden" and importiert is True:
+        state, kind = "degraded", "teilabdeckung"
     elif zustand == "verbunden":
         state, kind = "degraded", "kein_import"
     elif zustand == "euler_abgelehnt":
@@ -590,7 +633,7 @@ class VersuchsBuch:
         return z
 
 
-def probe(room, handle, api_key, *, control_dir, approved, reserve_once, watchlist, frist_s=60):
+def probe(room, handle, api_key, *, control_dir, approved, reserve_once, watchlist, frist_s=60, enqueue=None):
     """Isolated diagnostic only. No room switching, retry, database or raw event output.
 
     The host worker owns approval and its persistent, atomic single-attempt ledger.
@@ -655,7 +698,7 @@ def probe(room, handle, api_key, *, control_dir, approved, reserve_once, watchli
                 except TimeoutError:
                     continue
                 guard()
-                rows = room.convert(json.loads(raw), snapshot, now())
+                rows = room.convert(json.loads(raw), snapshot, now(), enqueue=enqueue)
                 for event in rows["events"]:
                     if event["event_id"] in unique:
                         continue
@@ -666,6 +709,8 @@ def probe(room, handle, api_key, *, control_dir, approved, reserve_once, watchli
                     for field in ("viewers_now", "likes_total"):
                         if field in metric:
                             report[field] += 1
+    except EulerUngeprueft:
+        raise  # queue_failed: fester Grund, kein Euler-Fehler, keine Rohdaten
     except LokaleStartsperre:
         # Sperre waehrend der Verbindung: lokaler Stopp, kein Euler-Fehler. Codex-P2: nur die eigene
         # Sperre, nicht jeder PermissionError (connect() kann selbst einen werfen -> ungeprueft).
@@ -689,7 +734,7 @@ def probe(room, handle, api_key, *, control_dir, approved, reserve_once, watchli
     return ergebnis()
 
 
-FESTE_GRUENDE = frozenset({"locked_or_unauthorized", "stopped", "empty_watchlist", "no_attempt", "andere_instanz",
+FESTE_GRUENDE = frozenset({"queue_failed", "locked_or_unauthorized", "stopped", "empty_watchlist", "no_attempt", "andere_instanz",
                            "kontrollordner", "source_stop_unknown", "invalid_session", "invalid_frist"})
 
 
@@ -707,7 +752,7 @@ def euler_sperren(control_dir, grund):
     return True
 
 
-def euler_einmal(room, handle, api_key, *, control_dir, approved, watchlist, kontingent, frist_s=60):
+def euler_einmal(room, handle, api_key, *, control_dir, approved, watchlist, kontingent, frist_s=60, enqueue=None):
     """Produktiver Einzellauf NUR ueber Euler (Entscheidung Nesip 23.12.2026 06:45, ENTSCHEIDUNGEN_NESIP.md):
 
     * control_dir ist der EIGENE Euler-Kontrollordner (z. B. %LOCALAPPDATA%\\zoe_euler) mit eigener
@@ -760,7 +805,7 @@ def euler_einmal(room, handle, api_key, *, control_dir, approved, watchlist, kon
         else:
             try:
                 erg = probe(room, handle, api_key, control_dir=str(ordner), approved=approved,
-                            reserve_once=buch.reserve_once, watchlist=watchlist, frist_s=frist_s)
+                            reserve_once=buch.reserve_once, watchlist=watchlist, frist_s=frist_s, enqueue=enqueue)
             except BaseException as exc:  # auch Abbruch per Strg+C endet mit Zustand und Halt
                 erg = exc
         z = zustand(erg)

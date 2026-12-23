@@ -221,18 +221,23 @@ export const WS_BLOCK_FRESH_MS = 30 * 60_000; // frische Sperre des alten Lesers
 
 export function captureState(rows: HealthRow[], market: string, now: number): SourceState {
   const ws = sourceState(rows, "room_ws", market, now);
-  const own = rows.filter((r) => r.service === "room_euler" && (r.market === market || r.market === "ALL"));
+  // Pruefer-B P3: eine ALL-Zeile darf nur sperren, nie "ok" fuer alle Maerkte behaupten
+  const own = rows.filter((r) => r.service === "room_euler" && (r.market === market || (r.market === "ALL" && r.state !== "ok")));
   const lastReport = Math.max(...own.map((r) => r.reportedAt ?? r.lastSuccessAt ?? r.lastErrorAt ?? -Infinity));
   // Pruefer-2 P2 (Rueckweg): Euler-Zeilen werden nie geloescht; meldet Euler 60 Min. nichts, gilt wieder room_ws
   if (!own.length || !Number.isFinite(lastReport) || now - lastReport > EULER_ABANDON_MS) return ws;
-  const euler = sourceState(rows, "room_euler", market, now);
+  // Pruefer-B P2 (Rueckweg): meldet Euler zuletzt die eigene lokale Sperre, ist Euler bewusst aus -> room_ws
+  const newest = own.reduce((a, b) => ((b.reportedAt ?? -Infinity) > (a.reportedAt ?? -Infinity) ? b : a));
+  if (newest.lastErrorKind === "lokale_startsperre" && newest.state !== "ok") return ws;
+  const euler = sourceState(rows.filter((r) => r.service !== "room_euler" || own.includes(r)), "room_euler", market, now);
   if (ws === "blocked") {
     // Pruefer-2 P2: eine FRISCHE Sperre des alten Lesers bleibt sichtbar. Massgeblich ist der Zeitpunkt der Sperre
     // (last_error_at), nicht reported_at: der Raster meldet die alte Sperre von 04:56 bei jedem Lauf erneut.
     const blockAt = Math.max(...rows
       .filter((r) => r.service === "room_ws" && r.state === "blocked" && (r.market === market || r.market === "ALL"))
       .map((r) => r.lastErrorAt ?? r.reportedAt ?? -Infinity));
-    const eulerOk = Math.max(...own.map((r) => (r.state === "ok" ? r.lastSuccessAt ?? -Infinity : -Infinity)));
+    // Codex-P2 (7b31b43): letzter Euler-Erfolg zaehlt unabhaengig vom aktuellen Zustand
+    const eulerOk = Math.max(...own.map((r) => r.lastSuccessAt ?? -Infinity));
     if (!Number.isFinite(blockAt) || now - blockAt <= WS_BLOCK_FRESH_MS || blockAt >= eulerOk) return "blocked";
   }
   return euler;

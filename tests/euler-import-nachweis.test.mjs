@@ -53,7 +53,7 @@ print(json.dumps(out))
 const DEPLOYED = read('tests/fixtures/live_ingest_deployed_2026-12-23.sql')
 const ROUTE = read('app/api/sync/live-rooms/route.ts')
 const schemaSrc = ROUTE.slice(ROUTE.indexOf('const MAX_BODY_BYTES'), ROUTE.indexOf('export async function POST'))
-const S = new Function('z', 'normalizeLiveHandle', stripTypeScriptTypes(schemaSrc) + '; return {BodySchema, EventSchema, MAX_BODY_BYTES}')(
+const S = new Function('z', 'normalizeLiveHandle', stripTypeScriptTypes(schemaSrc) + '; return {BodySchema, EventSchema, HealthSchema, MAX_BODY_BYTES}')(
   z, (h) => String(h).toLowerCase())
 
 async function db() {
@@ -116,4 +116,25 @@ test('Import bis Datenbank: markierte Geschenke und Besuche bei eigenen und frem
 test('Fixture ist die deployte live_ingest (md5 aus pg_get_functiondef der Produktion, 23.12.)', () => {
   assert.equal(createHash('md5').update(DEPLOYED).digest('hex'), '91c091ba2420339dacab88ab64a99d89')
   assert.equal(DEPLOYED.length, 13677)
+})
+
+test('health_row-Zeilen bestehen HealthSchema und landen per live_ingest in live_source_health', async () => {
+  const code = `
+import json, sys
+sys.path.insert(0, sys.argv[1])
+import zoe_euler as e
+NOW = int(sys.argv[2])
+print(json.dumps([e.health_row("DE", "verbunden", NOW, importiert=True, abdeckung=(1, 1)),
+                  e.health_row("FR", "euler_abgelehnt", NOW, grund="handshake_403"),
+                  e.health_row("DE", "lokale_startsperre", NOW + 1)]))
+`
+  const r = spawnSync('python', ['-I', '-c', code, TOOLS, String(NOW)], {encoding: 'utf8'})
+  assert.equal(r.status, 0, r.stderr)
+  const rows = JSON.parse(r.stdout)
+  for (const row of rows) S.HealthSchema.parse(row)
+  const pg = await db()
+  await pg.query(`select public.live_ingest($1::jsonb)`, [JSON.stringify({health: rows.slice(0, 2)})])
+  await pg.query(`select public.live_ingest($1::jsonb)`, [JSON.stringify({health: rows.slice(2)})])
+  const got = (await pg.query(`select market, state, last_error_kind from public.live_source_health where service = 'room_euler' order by market`)).rows
+  assert.deepEqual(got.map((x) => [x.market, x.state, x.last_error_kind]), [['DE', 'degraded', 'lokale_startsperre'], ['FR', 'blocked', 'handshake_403']])
 })

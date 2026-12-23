@@ -89,12 +89,15 @@ Gleichheitstests: `tools/test_zoe_euler_angleich.py` lädt `supporter_gifts.py` 
 
 **Eigene Zustandsmeldung (Entwurf):**
 - `health_row(market, zustand, now_ms, importiert=…, grund=…)` erzeugt eine `health[]`-Zeile mit `service="room_euler"`. Abbildung:
-  - `verbunden` und Import angenommen (`importiert=True`) → `ok`
+  - `verbunden`, Import angenommen (`importiert=True`) und alle zugeteilten Räume mit Import (`abdeckung=(n, n)`) → `ok`
+  - `verbunden` mit Import, aber nicht alle Räume → `degraded`/`teilabdeckung` (ein Raum ist kein Markt-ok)
   - `verbunden` ohne angenommenen Import → `degraded`/`kein_import` (Verbindung ist noch keine Erfassung)
   - `euler_abgelehnt` → `blocked`
   - `euler_ungeprueft` → `degraded`
   - `lokale_startsperre` → `degraded`/`lokale_startsperre` (kein Euler-Fehler, aber Erfassung aus)
 - Die App (`lib/live/view.ts captureState`, eingebaut in `lib/live/data.ts`) nimmt für die Supporter-Erfassung die Euler-Zeile, solange Euler höchstens 60 Minuten alt gemeldet hat. Sonst und ohne Euler-Zeile gilt unverändert `room_ws`.
+- Meldet Euler zuletzt `lokale_startsperre`, ist Euler bewusst aus, und es gilt wieder `room_ws` (Rückweg über `GESPERRT.txt` im Euler-Ordner).
+- Eine Euler-Zeile mit Markt ALL zählt nur als Sperre, nie als `ok` für alle Märkte.
 - Eine Sperre des alten Lesers bleibt sichtbar, wenn sie frisch ist (`last_error_at` höchstens 30 Minuten alt) oder nach dem letzten Euler-Erfolg liegt. Maßgeblich ist der Sperrzeitpunkt, nicht `reported_at`, weil der Raster die alte Sperre von 04:56 bei jedem Lauf erneut meldet.
 - Damit überlagert die alte Sperre des alten Lesers (`room_ws`/ALL, 04:56) keinen neuen Euler-Stand. Echte Euler-Sperren, Fehler und veraltete Meldungen bleiben sichtbar (`tests/euler-anzeige.test.mjs`).
 
@@ -118,4 +121,42 @@ Rückweg unverändert:
 Grenzen der Zustandsmeldung (Prüfer 76922ec, P3):
 - Gründe ohne Euler-Kontakt (`kontingent`, `empty_watchlist`, `no_attempt`) erscheinen als `degraded` („nicht erreichbar“). Gemeint ist „nicht versucht“, nicht „Euler-Fehler“.
 - „ok“ für einen Markt bedeutet: Für mindestens einen Raum wurde ein Import angenommen. Eine vollständige Erfassung aller Räume belegt es nicht.
+- Eine Euler-Sperre bleibt höchstens 60 Minuten nach der letzten Euler-Meldung sichtbar. Danach gilt wieder `room_ws`. Das ist nur richtig, wenn Euler nach einer Ablehnung wirklich stoppt (eigene `GESPERRT.txt`).
 - `health_row` erzeugt nur DE/FR. Eine Euler-Zeile mit ALL (nur von einem anderen Schreiber) würde als Sperre für jeden Markt gelten (fail-closed).
+
+## Präzisierung Blocker 3 und Bauvorschlag Sammelweg/Aufrufer (23.12.2026, Agent 00, nur Entwurf, kein Start)
+
+**Blocker 3 präzisiert (Oberchat 23.12.):**
+- Der freigegebene Einzeltest vom 23.12. um 06:57 war `verbunden` (46,4 s, keine Supporter-Ereignisse). Der Zugang hat zu diesem Zeitpunkt also funktioniert.
+- Offen sind nicht der Schlüssel an sich, sondern zwei Punkte:
+  - das Kontingent bzw. der Tarif für den Dauerbetrieb (Verbindungen je Stunde und Tag, gleichzeitige Räume)
+  - die Frage, ob der Zugang im Dauerbetrieb trägt
+- Der Einzeltest ist verbraucht (Versuchsbuch). Es gibt keinen neuen Raumversuch ohne neue Freigabe.
+
+**Bauvorschlag Sammelweg (Blocker 1), Teil 00 im Adapter:**
+- Neue Funktion `euler_sammeln(room, handle, api_key, *, control_dir, approved, watchlist, kontingent, frist_s, ausgabe)` neben `euler_einmal`.
+  - Gleiche Schutzkette: eigene `GESPERRT.txt`, `instanz.lock`, Freigabe, Halt im Versuchsbuch, Kontingent nur bei `True`, Raumgrenze.
+  - Zusätzlich übergibt sie jedes umgewandelte Bündel (`Room.convert`) über `ausgabe(teil)` an den Aufrufer, und zwar pro `batches()`-Teil, ohne Rohframes.
+- Die Zustandsmeldung entsteht erst nach der Antwort des Imports: `health_row(..., importiert=True)` nur, wenn der Aufrufer meldet, dass `/api/sync/live-rooms` mindestens ein Ereignis oder eine Kennzahl angenommen hat. Sonst `degraded`/`kein_import`.
+- Tests offline: Bündel → `ausgabe` → Import-Vertrag (wie `tests/euler-import-nachweis.test.mjs`), Sperren, Doppelstart, Rückgabe ohne Schlüssel.
+
+**Bauvorschlag Aufrufer (Blocker 2), Teil 02 im Raster (`live_raster_sync.py`):**
+- Raumwahl: nur Räume aus der bestehenden, autorisierten Raumliste mit eindeutiger Sitzung. Höchstens ein Leser je `room_id` (über `EulerLauf`, eine `seen`-Menge je Lauf). Feste Obergrenze gleichzeitiger Räume nach Kontingent.
+- Übergabe: `ausgabe(teil)` legt die Teile in die bestehende Sync-Warteschlange. Der normale Sync sendet sie mit derselben Authentifizierung (kein eigener POST im Adapter). Die Antwort „angenommen“ geht an `health_row`.
+- Zustandsmeldung je Markt im selben Sync (`health[]`, service `room_euler`).
+
+**Schutz vor Doppelstart:**
+- Der Adapter hat seine `instanz.lock` im Euler-Kontrollordner (lokale Platte, nicht Drive).
+- Der Raster prüft zusätzlich die eigene Laufsperre und startet nicht, wenn ein Euler-Lauf aktiv ist.
+- Die Windows-Aufgabe läuft mit „IgnoreNew“ (keine zweite Instanz).
+- Der alte Leser bleibt durch seine eigene `GESPERRT.txt` gesperrt. Es gibt keinen Rückfall auf ihn.
+
+**Rückweg:**
+- `GESPERRT.txt` im Euler-Kontrollordner anlegen oder den Aufruf im Raster abschalten.
+- Ohne Euler-Meldung fällt die Anzeige nach 60 Minuten auf `room_ws` zurück. Kein Datenbankeingriff.
+- Bereits importierte Ereignisse bleiben normale Ereignisse, wie bisher.
+
+**Belege für den Diamantwert (Voraussetzung für einen späteren Wert):**
+- Dokumentation oder Schema von Euler (v3) zu `gift.diamondCount` (Einzelpreis oder Summe) und zur Combo-Serie (`repeatCount`, `repeatEnd`, `groupId`), oder
+- mindestens zwei echte Euler-Mitschnitte bekannter Geschenke (Einzelgeschenk und Combo) im freigegebenen Betrieb, deren Wert mit dem Backstage-Wert desselben Raums übereinstimmt.
+- Bis dahin bleibt `diamonds=None`.
