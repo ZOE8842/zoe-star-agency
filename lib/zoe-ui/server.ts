@@ -599,8 +599,10 @@ function mergeTeamFields(info: OwnInfo, latest: LiveData["teamBackstage"][number
     // aelteren Team-Stand, bekommt sie eine eigene Messzeit ("seit ca." = Messzeit - Dauer).
     const older = at < stamp && !!a;
     const durFromTeam = older && b?.duration != null && a!.duration == null;
+    // Folgecommit f7fce46 (Pruefer A/B P2): ebenso die Backstage-Schaetzung der Gesamtzuschauer
+    const estFromTeam = older && b?.totalEst != null && a!.totalEst == null;
     return { ...p, roomId: e.roomId, teamMeasuredAt: older ? p.teamMeasuredAt ?? at : at,
-      ...(durFromTeam ? { teamDurationAt: at } : {}), teamMetrics: a && b ? {
+      ...(durFromTeam ? { teamDurationAt: at } : {}), ...(estFromTeam ? { teamEstAt: at } : {}), teamMetrics: a && b ? {
       start: a.start ?? b.start, eyes: a.eyes ?? b.eyes, views: a.views ?? b.views,
       // 7.1.9 (Codex-Patch): Backstage-Zuschauer/Aufrufe/Likes/Dauer ebenso je Feld ergaenzen
       average: a.average ?? b.average ?? null, plays: a.plays ?? b.plays ?? null,

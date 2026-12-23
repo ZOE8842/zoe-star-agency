@@ -730,6 +730,8 @@ export interface CandOwn {
   teamMeasuredAt?: number;
   /** 7.1.10: eigene Messzeit der Dauer, wenn sie aus einem aelteren Team-Stand ergaenzt wurde. */
   teamDurationAt?: number;
+  /** Folgecommit f7fce46: eigene Messzeit der Schaetzung totalEst, wenn sie aus einem aelteren Team-Stand ergaenzt wurde. */
+  teamEstAt?: number;
   teamMetrics?: { start: number | null; eyes: number | null; views: number | null;
     average?: number | null; plays?: number | null; likes?: number | null; duration?: number | null;
     totalEst?: number | null; avgEst?: number | null };
@@ -817,7 +819,7 @@ export function ownMetrics(
   if (viewsStand) stand.views = viewsStand;
   // Folgecommit b0c0a43 (Codex P2): ohne Messwert zeigt das Profil die Backstage-Schaetzung; sie stammt aus
   // demselben Team-Stand und traegt dessen Messzeit
-  else if (views === null && team?.totalEst != null) stand.views = { at: teamAt(o.teamMeasuredAt), src: "team" };
+  else if (views === null && team?.totalEst != null) stand.views = { at: teamAt(o.teamEstAt ?? o.teamMeasuredAt), src: "team" };
   return {
     diamonds,
     eyes,

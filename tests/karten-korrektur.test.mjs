@@ -314,3 +314,14 @@ test('Folgecommit b0c0a43 (Codex P2): geschaetzte Gesamtzuschauer tragen die Mes
   const n = M.ownMetrics({...own, teamMetrics: {start: null, eyes: 3, views: null}}, true, undefined, now)
   assert.equal(n.stand.views, undefined)
 })
+
+test('Folgecommit f7fce46 (Pruefer A/B P2): Schaetzung aus aelterem Team-Stand traegt dessen Messzeit (teamEstAt)', () => {
+  const alt = at - 14 * 60_000
+  const own = {market: 'DE', handle: 'a', listed: true, diamonds: 5, roomId: ROOM, teamMeasuredAt: at, teamEstAt: alt,
+    teamMetrics: {start: null, eyes: 3, views: null, totalEst: 800}}
+  assert.deepEqual(M.ownMetrics(own, true, undefined, now).stand.views, {at: alt, src: 'team'})
+  // mergeTeamFields setzt teamEstAt, wenn die Schaetzung aus dem aelteren Team-Stand ergaenzt wird
+  const SRV = readFileSync(new URL('../lib/zoe-ui/server.ts', import.meta.url), 'utf8')
+  assert.match(SRV, /const estFromTeam = older && b\?\.totalEst != null && a!\.totalEst == null;/)
+  assert.match(SRV, /\.\.\.\(estFromTeam \? \{ teamEstAt: at \} : \{\}\)/)
+})
