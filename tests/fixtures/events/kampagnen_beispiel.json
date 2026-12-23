@@ -1,0 +1,351 @@
+[
+ {
+  "tag": "seite1",
+  "json": {
+   "ActivityList": [
+    {
+     "ActivityID": "7719620817545428998",
+     "Name": "LIVE FEST Global Star Campaign",
+     "StartTime": "1797465600",
+     "EndTime": "1797893400",
+     "TimeZone": "Africa/Abidjan",
+     "MemberCount": "14",
+     "AppliedActivityTemplate": {
+      "Name": "[LIVE FEST] Global Template B (Tier 3-4)",
+      "TemplateID": "7716472564398407681"
+     },
+     "ActivityComponentList": [
+      {
+       "ActivityComponentList": [
+        {
+         "CalculationCriteriaList": [
+          {
+           "metric_key": 1,
+           "factor": "1"
+          },
+          {
+           "metric_key": 2,
+           "factor": "2"
+          },
+          {
+           "metric_key": 14,
+           "factor": "60"
+          }
+         ],
+         "Extra": {},
+         "PromotionCondition": {
+          "PromotionSubConditionList": [
+           {}
+          ]
+         }
+        }
+       ],
+       "CalculationCriteriaList": [
+        {
+         "metric_key": 1,
+         "factor": "1"
+        },
+        {
+         "metric_key": 2,
+         "factor": "2"
+        },
+        {
+         "metric_key": 14,
+         "factor": "60"
+        }
+       ],
+       "Extra": {},
+       "PromotionCondition": {}
+      },
+      {
+       "ActivityComponentList": [
+        {
+         "Extra": {},
+         "PkConfig": {
+          "BracketConfig": {
+           "RoundTimeList": [
+            {
+             "RoundNumber": "1"
+            },
+            {
+             "RoundNumber": "2"
+            },
+            {
+             "RoundNumber": "3"
+            }
+           ]
+          }
+         }
+        }
+       ],
+       "Extra": {}
+      }
+     ]
+    },
+    {
+     "ActivityID": "7719620817578901511",
+     "Name": "LIVE FEST Global Premier Campaign",
+     "StartTime": "1797465600",
+     "EndTime": "1797893400",
+     "TimeZone": "Africa/Abidjan",
+     "MemberCount": "15",
+     "AppliedActivityTemplate": {
+      "Name": "[LIVE FEST] Global Template C (Tier 5-10)",
+      "TemplateID": "7716472564398473217"
+     },
+     "ActivityComponentList": [
+      {
+       "ActivityComponentList": [
+        {
+         "CalculationCriteriaList": [
+          {
+           "metric_key": 2,
+           "factor": "3"
+          },
+          {
+           "metric_key": 14,
+           "factor": "60"
+          }
+         ],
+         "Extra": {},
+         "PromotionCondition": {
+          "PromotionSubConditionList": [
+           {}
+          ]
+         }
+        }
+       ],
+       "CalculationCriteriaList": [
+        {
+         "metric_key": 2,
+         "factor": "3"
+        },
+        {
+         "metric_key": 14,
+         "factor": "60"
+        }
+       ],
+       "Extra": {},
+       "PromotionCondition": {}
+      },
+      {
+       "ActivityComponentList": [
+        {
+         "Extra": {},
+         "PkConfig": {
+          "BracketConfig": {
+           "RoundTimeList": [
+            {
+             "RoundNumber": "1"
+            },
+            {
+             "RoundNumber": "2"
+            },
+            {
+             "RoundNumber": "3"
+            }
+           ]
+          }
+         }
+        }
+       ],
+       "Extra": {}
+      }
+     ]
+    },
+    {
+     "ActivityID": "7713020504000643080",
+     "Name": "❄️ SHORT CHALLENGE DEZEMBER❄️",
+     "StartTime": "1796079600",
+     "EndTime": "1796943599",
+     "TimeZone": "Europe/Berlin",
+     "MemberCount": "76",
+     "AppliedActivityTemplate": {
+      "TemplateID": "0"
+     },
+     "ActivityComponentList": [
+      {
+       "ActivityComponentList": [
+        {
+         "Extra": {},
+         "PromotionCondition": {},
+         "TaskGameplayConfig": {
+          "TaskGameplayItemList": [
+           {
+            "StageTaskList": [
+             {
+              "TaskDetailList": [
+               {
+                "MetricKey": 5,
+                "Target": "1200"
+               },
+               {
+                "MetricKey": 20,
+                "Target": "8"
+               }
+              ]
+             }
+            ]
+           }
+          ]
+         }
+        }
+       ],
+       "Extra": {},
+       "PromotionCondition": {},
+       "TaskGameplayConfig": {
+        "TaskGameplayItemList": [
+         {
+          "StageTaskList": [
+           {
+            "TaskDetailList": [
+             {
+              "MetricKey": 5,
+              "Target": "1200"
+             },
+             {
+              "MetricKey": 20,
+              "Target": "8"
+             }
+            ]
+           }
+          ]
+         }
+        ]
+       }
+      }
+     ]
+    },
+    {
+     "ActivityID": "7712277571622453255",
+     "Name": "❄️ WINTERFINALE 2026 ❄️ Liga 1",
+     "StartTime": "1795734000",
+     "EndTime": "1797289199",
+     "TimeZone": "Europe/Berlin",
+     "MemberCount": "10",
+     "AppliedActivityTemplate": {
+      "TemplateID": "0"
+     },
+     "ActivityComponentList": [
+      {
+       "ActivityComponentList": [
+        {
+         "CalculationCriteriaList": [
+          {
+           "metric_key": 1,
+           "factor": "1"
+          },
+          {
+           "metric_key": 5,
+           "factor": "10"
+          }
+         ],
+         "Extra": {},
+         "PromotionCondition": {}
+        }
+       ],
+       "CalculationCriteriaList": [
+        {
+         "metric_key": 1,
+         "factor": "1"
+        },
+        {
+         "metric_key": 5,
+         "factor": "10"
+        }
+       ],
+       "Extra": {},
+       "PromotionCondition": {}
+      }
+     ]
+    }
+   ]
+  }
+ },
+ {
+  "tag": "seite1-doppelt",
+  "json": {
+   "ActivityList": [
+    {
+     "ActivityID": "7719620817545428998",
+     "Name": "LIVE FEST Global Star Campaign",
+     "StartTime": "1797465600",
+     "EndTime": "1797893400",
+     "TimeZone": "Africa/Abidjan",
+     "MemberCount": "14",
+     "AppliedActivityTemplate": {
+      "Name": "[LIVE FEST] Global Template B (Tier 3-4)",
+      "TemplateID": "7716472564398407681"
+     },
+     "ActivityComponentList": [
+      {
+       "ActivityComponentList": [
+        {
+         "CalculationCriteriaList": [
+          {
+           "metric_key": 1,
+           "factor": "1"
+          },
+          {
+           "metric_key": 2,
+           "factor": "2"
+          },
+          {
+           "metric_key": 14,
+           "factor": "60"
+          }
+         ],
+         "Extra": {},
+         "PromotionCondition": {
+          "PromotionSubConditionList": [
+           {}
+          ]
+         }
+        }
+       ],
+       "CalculationCriteriaList": [
+        {
+         "metric_key": 1,
+         "factor": "1"
+        },
+        {
+         "metric_key": 2,
+         "factor": "2"
+        },
+        {
+         "metric_key": 14,
+         "factor": "60"
+        }
+       ],
+       "Extra": {},
+       "PromotionCondition": {}
+      },
+      {
+       "ActivityComponentList": [
+        {
+         "Extra": {},
+         "PkConfig": {
+          "BracketConfig": {
+           "RoundTimeList": [
+            {
+             "RoundNumber": "1"
+            },
+            {
+             "RoundNumber": "2"
+            },
+            {
+             "RoundNumber": "3"
+            }
+           ]
+          }
+         }
+        }
+       ],
+       "Extra": {}
+      }
+     ]
+    }
+   ]
+  }
+ }
+]

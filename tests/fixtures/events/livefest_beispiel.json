@@ -1,0 +1,93 @@
+{
+ "stand": "2026-12-20T03:22",
+ "meilensteine": [
+  {
+   "ziel": 5119972,
+   "bonus": 4700000,
+   "frist_unix": 1797897599,
+   "spur": "Global Bronze"
+  }
+ ],
+ "top": [
+  {
+   "platz": 1,
+   "name": "Team Perfect",
+   "punkte": 10833853,
+   "abstand_vorne": 0,
+   "platz_gestern": 1
+  },
+  {
+   "platz": 2,
+   "name": "Z.O ENT",
+   "punkte": 8548840,
+   "abstand_vorne": 2285013,
+   "platz_gestern": 2
+  },
+  {
+   "platz": 3,
+   "name": "Aura Creative Network",
+   "punkte": 8436684,
+   "abstand_vorne": 112156,
+   "platz_gestern": 3
+  },
+  {
+   "platz": 4,
+   "name": "AIM_BR",
+   "punkte": 8315663,
+   "abstand_vorne": 121021,
+   "platz_gestern": 4
+  },
+  {
+   "platz": 5,
+   "name": "Sterling Peak Media",
+   "punkte": 7172812,
+   "abstand_vorne": 1142851,
+   "platz_gestern": 5
+  }
+ ],
+ "umgebung": [
+  {
+   "platz": 159,
+   "name": "B . Agency",
+   "punkte": 2129924,
+   "abstand_vorne": 10984,
+   "platz_gestern": 152
+  },
+  {
+   "platz": 160,
+   "name": "LGROUP",
+   "punkte": 2127961,
+   "abstand_vorne": 1963,
+   "platz_gestern": 145
+  },
+  {
+   "platz": 161,
+   "name": "ZOE Star",
+   "punkte": 2116389,
+   "abstand_vorne": 11572,
+   "platz_gestern": 161
+  },
+  {
+   "platz": 162,
+   "name": "timeverse",
+   "punkte": 2104601,
+   "abstand_vorne": 11788,
+   "platz_gestern": 147
+  },
+  {
+   "platz": 163,
+   "name": "Octopus Agency",
+   "punkte": 2094964,
+   "abstand_vorne": 9637,
+   "platz_gestern": 157
+  }
+ ],
+ "eigen": {
+  "platz": 161,
+  "name": "ZOE Star",
+  "punkte": 2116389,
+  "abstand_vorne": 11572,
+  "platz_gestern": 161
+ },
+ "meilenstein_diamanten": 2116389
+}
