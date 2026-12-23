@@ -124,7 +124,7 @@ Hinweis: Ältere Belege nennen die Tarifgrenze für WebSockets noch „unbekannt
 - **Tagesabrufe und Stundenkontingent:** 50.000 je Tag, 10.000 je Stunde, 500 je Minute (rate_limits 05:29). Unter der unbelegten Annahme „1 Anfrage je Aufbau“ ergäbe die volle Erfassung aller DE-Feed-Räume und der FR-Suche im Fenster 10.368 + 670 = 11.038 Aufbauten in rund 18 Std., im Mittel etwa 610 je Stunde (6 % von 10.000) und 22 % von 50.000 im Fenster. Eine Hochrechnung auf 24 Std. ist nicht belegt.
 - **Unsere eigenen lokalen Startgrenzen (Abschnitt 0, unverändert):** 1 Raum je Lauf, `MAX_PARALLEL` 1, 60 s je Versuch, 20 je Stunde und 500 je Tag als harte Grenze im Code, `KONTINGENT.json` höchstens 100 Räume je Tag, Selbstende nach 3 Min.
 - **Tarif und Stufen auseinanderhalten:** Die 250 sind nur die Tarifkapazität. Die hier vorgeschlagenen Stufen nutzen davon höchstens 9 (Stufe 3, `MAX_PARALLEL` 9). Maßgeblich ist immer der lokale Wert der jeweiligen Stufe (1, 1, 3 oder 9), nie die 250.
-- **Was Stufe 3 abdeckt:** Mit 9 Plätzen etwa das Mittel (9,3) der DE-Räume mit Prüfanforderung, nicht deren Spitze (22) und nicht zusätzlich die eigenen Creator. Rein rechnerisch würde der Tarif auch 22 + 13 = 35 tragen (illustrative Summe aus zwei verschiedenen Messzeitpunkten, Überschneidung unbekannt); das wäre aber eine eigene Stufe über 3, die hier nicht vorgeschlagen wird.
+- **Was Stufe 3 abdeckt:** Mit 9 Plätzen etwa das Mittel (9,3) der DE-Räume mit Prüfanforderung, nicht deren Spitze (22) und nicht zusätzlich die eigenen Creator. Rein rechnerisch würde der Tarif auch 22 + 13 = 35 tragen (illustrative Summe aus zwei verschiedenen Messzeitpunkten, Überschneidung unbekannt); das wäre aber eine eigene Stufe über 3, die hier nicht vorgeschlagen wird. In der gemessenen Spitze decken die 9 Plätze höchstens 9 von 22 gleichzeitig LIVE-Räumen dieser Teilgruppe ab, also höchstens 41 %, ohne die eigenen Creator. Eine Vollabdeckung lässt sich aus Stufe 3 nicht ableiten (MESSUNG-2349).
 - **Alle Räume:** Für alle DE-Feed-Räume reichen 250 nicht, die Spitze lag allein bei 270; mit der FR-Suche (Spitze 37) erst recht nicht. Eine Vollabdeckung aller Räume ist damit nicht möglich und wird nicht empfohlen.
 - **Empfohlene Rangfolge für die lokalen Plätze der jeweiligen Stufe** (Vorschlag, teils abweichend von heute): 1. eigene Creator DE und FR; 2. Räume mit offener Raster-Prüfanforderung DE; 3. Räume der FR-Suche mit offener Prüfung; 4. übrige Räume nach Zuschauern. Die Ordnung „DE vor FR“ bei den Prüfungen ist neu (die heutige Zuteilung ordnet nicht nach Markt, Abschnitt 1); ihre Umsetzung in `neu\euler_zuteilung.py` ist freigabepflichtig.
 
@@ -132,12 +132,18 @@ Hinweis: Ältere Belege nennen die Tarifgrenze für WebSockets noch „unbekannt
 
 | Stufe | Räume parallel | Dauer je Verbindung | Versuche je Std. / Tag | Raumminuten je Std. | Geschätzter Verbrauch | Voraussetzungen und Code-Änderungen |
 | --- | --- | --- | --- | --- | --- | --- |
-| 0 Probe | 1 | 60 s | 1 / 4 | höchstens 1 | ≤ 4 je Tag (0,01 % von 50.000), 1 von 250 Verbindungen | keine Code-Änderung, nur KONTINGENT.json; **keine registrierte Aufgabe**: jeder Lauf wird einzeln von einem Menschen mit `--aktiv` gestartet, mit Lesung davor und danach (siehe „Verbrauch messen“); Voraussetzungen siehe unten |
+| 0 Verbrauchsprobe | 1 | 60 s | 1 / 4 | höchstens 1 | ≤ 4 je Tag (0,01 % von 50.000), 1 von 250 Verbindungen | keine Code-Änderung, nur KONTINGENT.json; **keine registrierte Aufgabe**: jeder Lauf wird einzeln von einem Menschen mit `--aktiv` gestartet, mit Lesung davor und danach (siehe „Verbrauch messen“); Voraussetzungen siehe unten |
 | 1 Einzelbetrieb | 1 | 60 s | 10 / 100 (Takt 5 Min., ohne die Läufe in den letzten 10 Min. einer Stunde) | höchstens 10 | ≤ 100 je Tag (0,2 %), ≤ 10 je Std. (0,1 % von 10.000), 1 von 250 | Code-Änderung: automatische Verbrauchsmessung im Dienst (siehe „Verbrauch messen“), dann Aufgabe registrieren; Werte liegen unter den harten Grenzen 20/500 im Code und unter 100 Räumen je Tag aus 0 |
 | 2 Länger, wenige | 3 | bis 10 Min. | 18 / 300 | höchstens 180 | ≤ 300 je Tag (0,6 %), ≤ 18 je Std. (0,18 %), 3 von 250 | Nesip ändert in 0: Räume je Lauf (`MAX_RAEUME`) und eine freigegebene Mehrraum-Schleife, `MAX_PARALLEL` 3, Dauer 10 Min. (`FRIST_S` im Dienst und die feste Obergrenze 5 ≤ frist_s ≤ 60 in `probe()`), Selbstende nach 3 Min. und Aufgaben-Zeitlimit PT4M, Tagesgrenze 100 → 300 Räume; dazu gebaut und geprüft: Abschnitte 2–4 und 2a (Lease, Versand nach Raumende, Watchlist-Erneuerung), Quelle für den Sitzungsbeginn |
 | 3 Ziel DE | 9 | bis Raumende, höchstens 60 Min. | 30 / 600 | bis 540 | ≤ 600 je Tag (1,2 %), ≤ 30 je Std. (0,3 %), 9 von 250 (3,6 %) | wie Stufe 2, dazu `MAX_PARALLEL` 9, Dauer 60 Min., Tagesgrenze 600, harte Grenzen im Code über 20/500 (30 je Std.) |
 
 Empfohlen ist höchstens ein Verbindungsaufbau je Minute (Abstand ≥ 60 s zwischen zwei Aufbauten), auch in Stufe 3; das ist strenger als heute. Die Zuteilung wählt heute über DE und FR (room_id über alle Märkte). Soll FR erst später dazukommen, wäre eine Beschränkung auf DE eine eigene, freigabepflichtige Änderung in `neu\euler_zuteilung.py`; ohne diese Änderung laufen beide Märkte in jeder Stufe gemeinsam.
+
+**Kennzahl für spätere reguläre Läufe (MESSUNG-2349):** Abdeckung = belegte Raumminuten ÷ benötigte Raumminuten im selben Zeitfenster, getrennt in vier Gruppen: DE eigene Creator, DE übrige Räume, FR eigene Creator, FR übrige Räume.
+- **Belegte Raumminuten:** Zeit verbundener Räume mit Raumbeleg aus dem Lauf des Dienstes. Ob die heutigen Lauf- und Health-Zähler dafür je Raum Beginn, Ende und Raumbeleg liefern, ist **ungeprüft**; fehlt das, ist eine eigene, freigabepflichtige Erfassung nötig.
+- **Benötigte Raumminuten:** LIVE-Zeit der jeweiligen Gruppe im Fenster, wie in `kq_euler_abdeckung.py` als Band (untere und obere Grenze) aus den Feed-Sichtungen.
+- **Eigene Creator:** Der Feed und die Abdeckungsquelle kennzeichnen eigene Creator nicht. Die Trennung eigene/übrige ist dort **unbelegt** und wird so ausgewiesen; eigene Creator lassen sich nur über den Team-Stand „Jetzt LIVE“ zuordnen, dessen Lesungen gestört sein können.
+- Die Kennzahl wird nur aus regulären Läufen berechnet, nie aus erzwungenen Raumversuchen, und nicht aus Stufe 0.
 
 **Voraussetzungen für Stufe 0:**
 - Nesips direktes Ja zur Aktivierung laut EINSTIEG.
@@ -146,7 +152,7 @@ Empfohlen ist höchstens ein Verbindungsaufbau je Minute (Abstand ≥ 60 s zwisc
 - Die technische Nutzbarkeit im Betrieb ist **unbelegt**. Belegt ist nur ein Einzeltest am 23.12. 06:57 (ein eigener DE-Raum, 46,4 s, „verbunden“). Die Buchung allein ist laut Sichtnachweis 05:33 kein End-to-End-Nachweis.
 
 **Stufenweiser Beginn:**
-1. Stufe 0 erst nach den Voraussetzungen oben, nur als Einzelläufe von Hand ohne registrierte Aufgabe. Ziel: Import, Health und Rückfall der App einmal echt sehen.
+1. Stufe 0 erst nach den Voraussetzungen oben, nur als Einzelläufe von Hand ohne registrierte Aufgabe. **Zweck ist allein die Verbrauchsprobe** (Verbrauch je Verbindung nach „Verbrauch messen“). Was dabei an Import, Health und Rückfall der App zu sehen ist, ist nur eine Nebenbeobachtung und keine Abnahme (MESSUNG-2349).
 2. Weiter nur mit Nesips Freigabe der nächsten Stufe und wenn die laufende Stufe ohne jeden Abbruchgrund lief:
    - von 0 nach 1: mindestens 4 Verbindungen (bei 4 je Tag also mindestens 1 Tag);
    - von 1 nach 2: mindestens 24 Std. und mindestens 50 Verbindungen;
