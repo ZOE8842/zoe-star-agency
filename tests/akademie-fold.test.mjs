@@ -158,3 +158,27 @@ test('1.7: Backstage-Abgleich getrennt von Gruppen, optional und streng geprüft
   s.backstage.groupNotInBackstage = ['kein gültiger Handle!']
   assert.equal(parseAkademie(s, NOW).kind, 'failed')
 })
+
+test('Nesip 23.12.: Luana Queen ohne Gruppe bekommt ihre fällige Lektion (Plan, Tabelle, Senden) und wird nie gesperrt', async () => {
+  const T = await import(url(ts('lib/akademie/tabelle.ts')))
+  const S = await import(url(ts('lib/akademie/senden.ts')))
+  const s = snap()
+  // Luana: T1 + R1 erhalten, R2 offen, in KEINER Gruppe, feste Ausnahme
+  s.people = s.people.map(x => x.handle === 'luanaqueeen'
+    ? {...x, sent: ['T1', 'R1'], sentAt: {T1: '2026-12-10T10:00+01:00', R1: '2026-12-11T10:00+01:00'}, lang: 'DE', format: 'Folien + Video'} : x)
+  const {st, order: o} = order(s, 'DE')
+  const job = o.jobs.find(j => j.handle === 'luanaqueeen')
+  assert.ok(job, 'Luana steht im Fold-Plan')
+  assert.equal(job.lessonId, 'R2')
+  const profile = st.profiles.find(p => p.handle === 'luanaqueeen')
+  assert.deepEqual([profile.extra, profile.groups.length], [true, 0])
+  const rows = T.buildTabRows(st.profiles, st.data.lessons, [], {today: o.jobs.map(j => ({id: j.id, lessonId: j.lessonId, dueOn: j.dueOn})), later: []})
+  const row = rows.find(r => r.handle === 'luanaqueeen')
+  assert.deepEqual([row.auswaehlbar, row.next, row.zustand], [true, 'R2', 'faellig'])
+  const plan = S.sendenPlan(T.vorbereiten(rows, new Set([row.key])), new Set())
+  assert.deepEqual(plan.items.map(i => [i.handle, i.lektion]), [['luanaqueeen', 'R2']])
+  // vollständig (alle Lektionen erhalten) -> "alles erhalten", nichts mehr zu senden, aber nicht gesperrt
+  const voll = order(snap(), 'DE')
+  assert.equal(voll.order.jobs.some(j => j.handle === 'luanaqueeen'), false)
+  assert.equal(voll.st.profiles.some(p => p.handle === 'luanaqueeen'), true)
+})
