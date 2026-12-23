@@ -20,7 +20,7 @@ const settle = () => new Promise((r) => setImmediate(r))
 
 // --- Originalquelltext aus actions.ts (Gruen-Ende von zoeDecide, Meldungen, zoeTakeStatus) ---------------
 const slice = (from, to) => { const i = ACT.indexOf(from); const j = ACT.indexOf(to, i); assert.ok(i > 0 && j > i, from); return ACT.slice(i, j) }
-const msgs = stripTypeScriptTypes(slice('const TAKE_CLICK_MESSAGES', 'export type TakeStatus'))
+const msgs = stripTypeScriptTypes(slice('// Pruefer-P3: bigint kann als Zahl', 'export type TakeStatus'))
 const clickBody = slice('    const { data: click, error: clickError }', '\n  }\n\n  const { data: res, error } = await supabase.rpc("live_decide"')
 const statusBody = slice('  const { data, error } = await supabase.rpc("live_take_finish"', '\n}\n\n// Abbrechen')
 const lib = new Function(stripTypeScriptTypes(`function __lib() {
@@ -69,11 +69,11 @@ async function setup({inMaster = true, labels = []} = {}) {
 }
 
 // Oberflaeche: echtes Bundle, Adapter wie ZoeAdmin.tsx, Server-Teil aus dem Originalquelltext
-async function mountUi(db) {
+async function mountUi(db, {hold = null} = {}) {
   const nodes = {}, handlers = {}, storage = new Map(), timers = []
-  const lookup = (key) => nodes[key] ??= {after() {}, dataset: {}, innerHTML: '', hidden: true, addEventListener() {}, querySelectorAll() { return [] }, querySelector() { return null }, classList: {toggle() {}, remove() {}, add() {}}}
+  const lookup = (key) => nodes[key] ??= {after() {}, dataset: {}, innerHTML: '', hidden: true, addEventListener() {}, removeEventListener() {}, querySelectorAll() { return [] }, querySelector() { return null }, classList: {toggle() {}, remove() {}, add() {}}}
   nodes.dialog = {open: false, innerHTML: '', dataset: {}, addEventListener() {}, showModal() { this.open = true }, close() { this.open = false }, querySelector() { return null }}
-  const root = {querySelector: lookup, addEventListener: (k, fn) => handlers[k] = fn}
+  const root = {querySelector: lookup, addEventListener: (k, fn) => handlers[k] = fn, removeEventListener: (k) => { delete handlers[k] }}
   const store = {getItem: (k) => storage.get(k), setItem: (k, v) => storage.set(k, v)}
   const window = {sessionStorage: store, localStorage: store, location: {assign() {}}, scrollTo() {}, addEventListener() {}, removeEventListener() {}, dispatchEvent() {}}
   const ctx = vm.createContext({window, AbortController, Event, setInterval() {}, clearInterval() {},
@@ -88,6 +88,7 @@ async function mountUi(db) {
       calls.decide++
       assert.equal(state, 'mine')
       const res = await lib.greenTail(db.supabase, SEC, 'DE', expectRoom, expectSession, {expectedVersion: version})
+      if (hold) await hold                                  // Antwort zurueckhalten (Codex B1-0831)
       throw Object.assign(fail(res.message), res.retry ? {retry: res.retry} : {}, 'order' in res ? {order: res.order, expiresAt: res.expiresAt} : {})
     },
     async takeStatus({order}) {
@@ -96,9 +97,9 @@ async function mountUi(db) {
       if (!res.ok) throw fail(res.message)
       return res.done ? {done: true, revision: res.revision} : {done: false, reason: res.reason}
     },
-    async takeCancel({order}) { calls.cancel++; await db.as('authenticated', A, `select public.live_take_cancel($1)`, [order]) },
+    async takeCancel({order}) { calls.cancel++; calls.cancelled = [...(calls.cancelled ?? []), order]; await db.as('authenticated', A, `select public.live_take_cancel($1)`, [order]) },
   }
-  window.ZoeUI.mount({shadowRoot: root}, api, {start: 'live', market: 'DE'})
+  const instance = window.ZoeUI.mount({shadowRoot: root}, api, {start: 'live', market: 'DE'})
   for (let i = 0; i < 4; i++) await settle()
   const click = async (a, id = SEC) => {
     const button = {dataset: {a}, closest: (s) => s === '[data-id]' ? {dataset: {id}} : null, setAttribute() {}}
@@ -112,7 +113,7 @@ async function mountUi(db) {
     for (let i = 0; i < 12; i++) await settle()
     return true
   }
-  return {click, tick, calls, status: () => lookup('#take-status'), toast: () => lookup('.toast').innerHTML,
+  return {instance, timers, click, tick, calls, status: () => lookup('#take-status'), toast: () => lookup('.toast').innerHTML,
     pending: () => timers.filter((x) => x.f && x.ms === 30000).length}
 }
 
@@ -189,4 +190,71 @@ test('Weg 6: ohne Migration 0088 kein Rueckfall (nichts angefordert)', async () 
   const supabase = {rpc: async () => ({data: null, error: {message: 'function public.live_take_click does not exist'}})}
   const res = await lib.greenTail(supabase, SEC, 'DE', ROOM, START, {expectedVersion: 0})
   assert.deepEqual(res, {ok: false, message: 'Bestätigen per Auftrag ist noch nicht eingerichtet (Migration 0088 offen). Nichts angefordert.'})
+})
+
+test('Codex B1-0831: Ansicht wird abgebaut, waehrend die Klick-Antwort aussteht -> genau dieser Auftrag wird abgebrochen', async () => {
+  const db = await setup()
+  let release
+  const hold = new Promise((r) => { release = r })
+  const ui = await mountUi(db, {hold})
+  const clicking = ui.click('mine')                         // Antwort haengt
+  for (let i = 0; i < 12; i++) await settle()
+  assert.deepEqual((await db.orders()).map((o) => o.state), ['offen'])   // Auftrag ist schon angelegt
+  ui.instance.destroy()                                     // wie ZoeOverlay beim Abbau
+  release()
+  await clicking
+  for (let i = 0; i < 12; i++) await settle()
+  assert.equal(ui.timers.filter((x) => x.f && x.ms === 30000).length, 0)
+  assert.equal(ui.calls.cancel, 1)
+  const [o] = await db.orders()
+  assert.deepEqual(ui.calls.cancelled, [Number(o.id)])      // nur der eigene Auftrag dieses Klicks
+  assert.deepEqual([o.state, o.reason], ['abgebrochen', 'nutzer'])
+  assert.deepEqual(await db.worker(), [])                   // Pruefdienst bekommt ihn nicht mehr
+  assert.equal(await db.decision(), undefined)
+})
+
+test('Pruefer-P2 (7054c37): beleg_alt laesst weiter warten; neue Pruefung reserviert danach', async () => {
+  const db = await setup()
+  const ui = await mountUi(db)
+  await ui.click('mine')
+  await db.worker()
+  await db.pg.query(`update public.live_take_results set checked_at = checked_at - interval '5 minutes'`)
+  await db.pg.query(`update public.live_take_orders set clicked_at = clicked_at - interval '6 minutes'`)
+  await db.seen()
+  await ui.tick()
+  assert.match(ui.status().innerHTML, /Prüfergebnis zu alt, neue Prüfung angefordert/)
+  assert.equal(ui.pending(), 1)                           // wartet weiter
+  assert.deepEqual(await db.worker(), ['ok'])             // needs_check liefert ihn erneut
+  await ui.tick()
+  assert.match(ui.toast(), /Dir zugeordnet/)
+})
+
+test('Pruefer-P2 (7054c37): Abbrechen waehrend laufender Statusabfrage wirkt (Auftrag abgebrochen, nichts reserviert)', async () => {
+  const db = await setup()
+  const ui = await mountUi(db)
+  await ui.click('mine')
+  await db.worker(); await db.seen()
+  // Statusabfrage starten und vor ihrem Ende abbrechen: Abbruch wird nicht mehr durch pending verschluckt
+  const t = ui.timers.filter((x) => x.f && x.ms === 30000).shift(); const f = t.f; t.f = null
+  const running = f()
+  await ui.click('cancel-take')
+  await running
+  for (let i = 0; i < 12; i++) await settle()
+  assert.equal(ui.calls.cancel, 1)
+  const [o] = await db.orders()
+  // Wettlauf: entweder Abbruch zuerst (abgebrochen, keine Reservierung) oder Abschluss zuerst (erledigt, ehrlich gemeldet)
+  if (o.state === 'abgebrochen') assert.equal(await db.decision(), undefined)
+  else { assert.equal(o.state, 'erledigt'); assert.match(ui.toast(), /Dir zugeordnet/) }
+})
+
+test('Pruefer-P2 (7054c37): klassischer Admin reserviert nicht mehr ohne Auftrag; Auftrags-ID als String wird angenommen', async () => {
+  const live = read('app/portal/admin/scouting/live/actions.ts')
+  const g = live.indexOf('if (inp.action === "green") {')
+  assert.ok(g > 0)
+  assert.match(live.slice(g, g + 400), /return \{ ok: false, message: "Übernehmen geht nur noch im ZOE-Admin/)
+  const supabase = {rpc: async () => ({data: {ok: true, order: '42', expires_at: '2026-12-23T09:15:00Z'}, error: null})}
+  const res = await lib.greenTail(supabase, SEC, 'DE', ROOM, START, {expectedVersion: 0})
+  assert.deepEqual([res.retry, res.order], ['auftrag', 42])
+  const other = {rpc: async () => ({data: null, error: {code: '42501', message: 'permission denied'}})}
+  assert.match((await lib.greenTail(other, SEC, 'DE', ROOM, START, {expectedVersion: 0})).message, /Bestätigen fehlgeschlagen/)
 })

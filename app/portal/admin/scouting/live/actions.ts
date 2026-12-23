@@ -76,6 +76,11 @@ export async function decideLive(raw: unknown): Promise<DecideResult> {
   }
 
   if (inp.action === "green") {
+    // ENTWURF 0088 (Pruefer-P2 7054c37): Reservieren nur noch ueber den gebundenen Auftrag im ZOE-Admin.
+    // Der klassische Weg (live_request_check -> live_decide green) waere sonst eine Reservierung ohne Auftrag.
+    return { ok: false, message: "Übernehmen geht nur noch im ZOE-Admin („Bestätigen“). Nichts angefordert, nichts reserviert." };
+  }
+  if (false as boolean) {
     const now = Date.now();
     const data = await loadLiveData(supabase, now);
     if (!data.connected) return { ok: false, message: "Noch nicht verbunden." };

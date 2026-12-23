@@ -45,7 +45,16 @@ function mount(el,api,opts={}){
     alle Regeln prueft weiter der Server (live_decide). Ein zweiter Druck oder Ablehnen bricht ab. */
  const AUTO_GAP_MS_U715=30000,AUTO_MAX_MS_U715=25*60000;let autoTake=null,autoGen=0;
  /* Codex-P2: autoGen macht auch einen noch ausstehenden Start ungueltig (Abbruch waehrend des ersten Aufrufs) */
- function stopAuto(){autoGen++;if(autoTake){clearTimeout(autoTake.timer);/* ENTWURF 0088: offener Auftrag wird abgebrochen */if(autoTake.order&&api.takeCancel)Promise.resolve(api.takeCancel({order:autoTake.order})).catch(()=>{});autoTake=null;$('#take-status').hidden=true}}
+ /* ENTWURF 0088 (Codex B1-0831): genau diesen Auftrag abbrechen. Fehler sichtbar melden (nicht verschlucken);
+    ein nicht abgebrochener Auftrag reserviert trotzdem nichts, weil nur diese Oberflaeche ihn abschliesst. */
+ function cancelOrder(order){
+   if(!Number.isSafeInteger(order)||order<1||!api.takeCancel)return Promise.resolve();
+   return Promise.resolve().then(()=>api.takeCancel({order})).catch(()=>{
+     if(!disposed)toast('Auftrag konnte nicht abgebrochen werden. Er wird nicht reserviert und läuft ab.');
+     else try{window.console?.warn?.('ZOE: Auftrag '+order+' konnte beim Schliessen nicht abgebrochen werden')}catch{}
+   });
+ }
+ function stopAuto(){autoGen++;if(autoTake){clearTimeout(autoTake.timer);/* ENTWURF 0088: offener Auftrag wird abgebrochen */if(autoTake.order)cancelOrder(autoTake.order);autoTake=null;$('#take-status').hidden=true}}
  let view=Object.hasOwn(modes,opts.start)?NO_MASTER(opts.start):'live',market=opts.market==='FR'?'FR':'DE',order='diamonds',only=false,offset=0,search='',layout='grid',result,token=0,undo,notice,throttle,month=false,pending=false,slotMap={},cleanVideo,lastOk=0,stale=false,bgFailed=false,support='all';/* ZOE-Patch P6, S1 */
  if(!api.demo){
    try{const saved=/(?:^|; *)zoe_admin_region=(DE|FR)(?:;|$)/.exec(document.cookie)?.[1];if(saved)market=saved}catch{}
@@ -628,7 +637,17 @@ function mount(el,api,opts={}){
  close();await refresh();toast(reverse?'Änderung rückgängig gemacht':global?'Global wieder aktiv':({off:'Für dich ausgeblendet',mine:'Dir zugeordnet',active:p.hidden?'Wieder eingeblendet':'Wieder aktiv'})[state],!reverse&&!global);
  }catch(e){
  /* ENTWURF 0088: Klick wurde gebundener Auftrag, Abschluss nur ueber takeStatus */
- if(state==='mine'&&e?.retry==='auftrag'&&Number.isSafeInteger(e?.order)&&!confirm){close();await refresh();pending=false;if(gen!==autoGen)return;return startOrder(p,e.order,e.expiresAt)}
+ if(state==='mine'&&e?.retry==='auftrag'&&!confirm){
+   const order=Number.isSafeInteger(e?.order)&&e.order>0?e.order:null;
+   /* ohne gueltige Kennung kann nichts abgeschlossen werden: nicht warten, klar melden */
+   if(order===null){if(disposed)return;close();await refresh();return toast('Auftrag ohne gültige Kennung. Nicht reserviert. Bitte Status prüfen.')}
+   /* Codex B1-0831: Ansicht abgebaut oder andere Entscheidung waehrend der Antwort -> genau diesen Auftrag abbrechen */
+   if(disposed)return cancelOrder(order);
+   if(gen!==autoGen){cancelOrder(order);return toast('Auswahl durch eine andere Aktion beendet. Nicht reserviert.')}
+   close();await refresh();pending=false;
+   if(disposed)return cancelOrder(order);
+   if(gen!==autoGen){cancelOrder(order);return toast('Auswahl durch eine andere Aktion beendet. Nicht reserviert.')}
+   return startOrder(p,order,e.expiresAt)}
  if(state==='mine'&&e?.retry==='pruefung'&&!confirm){close();await refresh();pending=false;if(gen!==autoGen)return;return startAuto(p.id,p.version,p)}
  close();await refresh();toast(typeof e?.zoe==='string'?e.zoe:'Änderung nicht bestätigt. Bitte Status prüfen.')}/* ZOE-Patch P4 (toast escaped selbst) */
  finally{pending=false}
@@ -664,7 +683,9 @@ function mount(el,api,opts={}){
        undo={id:p.id,version:r.revision,previous:'active'};await refresh();toast('Dir zugeordnet',true);return;
      }
      if(!current())return;
-     show(r&&r.reason==='live_nicht_frisch'?'Warte auf neue LIVE-Sichtung nach der Auswahl. Noch nicht reserviert.':wait);
+     show(r&&r.reason==='live_nicht_frisch'?'Warte auf neue LIVE-Sichtung nach der Auswahl. Noch nicht reserviert.'
+       :r&&r.reason==='beleg_alt'?'Prüfergebnis zu alt, neue Prüfung angefordert. Noch nicht reserviert.'
+       :r&&r.reason==='status_unklar'?'LIVE-Status gerade unklar. Noch nicht reserviert.':wait);
      later();
    }catch(e){
      if(current()){job.order=0;stopAuto();await refresh();toast(typeof e?.zoe==='string'?e.zoe:'Nicht reserviert. Bitte Status prüfen.')}
@@ -728,6 +749,8 @@ function mount(el,api,opts={}){
  const b=e.target.closest('[data-a]');
  /* Hotfix 7.1.5 (Codex-P2): jede Entscheidung beendet ein automatisches Bestaetigen, auch waehrend eines Versuchs */
  if(b&&['off','mine','active','undo','global-active','confirm-off'].includes(b.dataset.a))stopAuto();
+ /* ENTWURF 0088 (Pruefer-P2 7054c37): Abbrechen wirkt auch waehrend einer laufenden Abfrage */
+ if(b?.dataset.a==='cancel-take'){stopAuto();return toast('Automatische Bestätigung abgebrochen.')}
  if(!b||pending)return;
  const a=b.dataset.a,id=b.closest('[data-id]')?.dataset.id,p=result?.items.find(i=>i.id===id);
  if(a==='cancel-take'){stopAuto();return toast('Automatische Bestätigung abgebrochen.')}
