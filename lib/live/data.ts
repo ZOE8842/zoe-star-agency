@@ -63,11 +63,13 @@ export const ROOM_COLUMNS =
   "labels,check_requested_at";
 
 export async function readMarkedEvents(sb: SupabaseClient, since: string, until: string, market?: Market,
-  onWatchFail: "error" | "empty" = "error") {
+  onWatchFail: "error" | "empty" = "error", end: "inclusive" | "exclusive" = "inclusive") {
   const read = await readPages((lo, hi) => {
     const query = sb.from("live_room_events")
       .select("market,room_id,event_id,kind,occurred_at,recipient_role,gift_name,gift_count,diamonds,final,realtime,supporter_ref", {count:"exact"})
-      .eq("supporter_marked", true).gte("occurred_at", since).lte("occurred_at", until);
+      .eq("supporter_marked", true).gte("occurred_at", since);
+    if (end === "exclusive") query.lt("occurred_at", until);
+    else query.lte("occurred_at", until);
     if (market) query.eq("market", market);
     return query.order("occurred_at", { ascending: false }).order("market").order("event_id").range(lo,hi);
   }, ["market", "event_id"]);

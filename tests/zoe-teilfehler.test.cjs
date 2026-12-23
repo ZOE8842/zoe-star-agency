@@ -490,3 +490,33 @@ test('7.1.11: Supporter-Zustand nennt den Grund der Raumverbindung',async()=>{
  const miss=await zoeQueryData(fake('DE','live_room_events','error'),{market:'DE',view:'live',search:'',only:false,order:'diamonds',offset:0,limit:30},now,'test_viewer')
  assert.deepEqual([miss.data.supportState,miss.data.supportRoomWs],['missing',undefined])
 })
+
+test('Historie: exakt sechs Stunden alte Ereignisse belegen keinen der 3000 historischen Plaetze',async()=>{
+ const {supporterHistory,HISTORY_MAX_EVENTS}=readModule('./lib/zoe-ui/history')
+ const boundary=new Date(now-6*3600000).toISOString()
+ const calls=[]
+ const rows=Array.from({length:HISTORY_MAX_EVENTS},(_,i)=>({market:'DE',event_id:String(i),supporter_ref:null,occurred_at:new Date(Date.parse(boundary)-1).toISOString()}))
+ const sb={from(table){
+   assert.equal(table,'live_room_events')
+   let head=false,exclusive=false,page=[]
+   const q=new Proxy({},{get(_,key){
+     if(key==='then')return resolve=>{
+       calls.push([head,exclusive])
+       resolve({error:null,count:rows.length+Number(!exclusive),data:head?null:page})
+     }
+     return (...args)=>{
+       if(key==='range')page=rows.slice(args[0],args[1]+1)
+       if(key==='select')head=!!args[1]?.head
+       if(key==='lt'||key==='lte'){
+         assert.deepEqual(args,['occurred_at',boundary])
+         exclusive=key==='lt'
+       }
+       return q
+     }
+   }})
+   return q
+ }}
+ await supporterHistory(sb,'DE',{events:[],rooms:[],roster:new Map()},now)
+ assert.deepEqual(calls[0],[true,true])
+ assert.ok(calls.length>1 && calls.slice(1).every(([head,exclusive])=>!head && exclusive))
+})

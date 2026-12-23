@@ -46,10 +46,11 @@ export async function supporterHistory(sb: SupabaseClient, market: ZoeMarket, da
   // Erst zaehlen (nur Kopf), dann lesen: kein unbegrenzter Vollabruf bei wachsendem Bestand
   const head = await sb.from("live_room_events").select("event_id", { count: "exact", head: true })
     .eq("supporter_marked", true).eq("market", market)
-    .gte("occurred_at", iso(now - month)).lte("occurred_at", iso(boundary));
+    .gte("occurred_at", iso(now - month)).lt("occurred_at", iso(boundary));
   if (head.error || typeof head.count !== "number") throw new Error("support_history_incomplete");
   if (head.count > HISTORY_MAX_EVENTS) throw new Error("support_history_too_large");
-  const events = await readMarkedEvents(sb, iso(now - month), iso(boundary), market);
+  // Die Grenze selbst gehoert bereits zum aktuellen Fenster (gte).
+  const events = await readMarkedEvents(sb, iso(now - month), iso(boundary), market, "error", "exclusive");
   if (!events.data) throw new Error("support_history_incomplete");
   const rows = [
     ...data.events.filter(e => e.market === market),
