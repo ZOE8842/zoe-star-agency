@@ -773,7 +773,7 @@ export async function zoeQueryData(
   const candInput: Parameters<typeof buildCandidates>[0] = {
     now,
     rooms: candRooms(data),
-    checks: data.checks.map((c) => ({ id: c.id, market: c.market, room: c.room, eligible: c.eligible, at: c.at })),
+    checks: data.checks.map((c) => ({ id: c.id, market: c.market, room: c.room, eligible: c.eligible, at: c.at, ...(c.invite ? { invite: c.invite } : {}) })),
     freeIds,
     decisions: data.decisions.map((d) => ({
       id: d.creator_id,

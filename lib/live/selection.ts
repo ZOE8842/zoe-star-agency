@@ -58,6 +58,15 @@ export interface CheckRecord {
   eligible: boolean | null; // null = unbekannt oder Fehler
   at: number;
   ambiguous?: boolean;
+  // Einladungsart aus der Prüfzeile (reason enthält "zoe:invite:regular|premium"), sonst fehlt das Feld
+  invite?: "regular" | "premium";
+}
+
+/** Einladungsart aus dem reason-Text einer Prüfzeile; nur die feste Marke zählt, sonst null. */
+export function inviteAusReason(reason: unknown): "regular" | "premium" | null {
+  if (typeof reason !== "string") return null;
+  const m = /(?:^|\s)zoe:invite:(regular|premium)(?=\s|$)/.exec(reason);
+  return m ? (m[1] as "regular" | "premium") : null;
 }
 
 export interface SelectInput<R extends RoomRecord = RoomRecord> {

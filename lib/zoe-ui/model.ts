@@ -644,6 +644,7 @@ export interface CandCheck {
   room: string | null;
   eligible: boolean | null;
   at: number;
+  invite?: "regular" | "premium"; // nur aus der Prüfzeile (zoe:invite:*)
 }
 
 export interface CandDecision {
@@ -912,6 +913,9 @@ export function buildCandidates(input: CandInput): ZoeProfile[] {
         ...(r.frSuche ? { frSuche: true } : {}),
         ...(r.neu && !r.inMaster ? { neu: true } : {}),
         ...(eligible === "free" && proof?.eligible === true && proof.room === r.room ? { checkedAt: proof.at } : {}),
+        // Einladungsart nur aus DER Prüfung, die frei belegt (gleicher Raum, nach Raumbeginn)
+        ...(eligible === "free" && proof?.eligible === true && proof.room === r.room && proof.at >= r.start && proof.invite
+          ? { invitation: proof.invite } : {}),
         // Update 7: Quelle klein auf der Karte (Masterliste / neu aus dem Feed / Backstage-Vorschlag)
         quelle: r.inMaster ? "master" : r.backstage ? "backstage" : "neu",
         ...(input.profiles?.get(id) ? { masterProfile: input.profiles.get(id) } : {}),

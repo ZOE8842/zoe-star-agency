@@ -14,6 +14,7 @@ import {
   BOARD_FEED_TTL_MS,
   CHECK_TTL_MS,
   MARKETS,
+  inviteAusReason,
   select,
   signals,
   type CheckRecord,
@@ -204,7 +205,7 @@ export async function loadLiveData(sb: SupabaseClient, now: number, zoe?: { team
       .in("source", ["scout_feed","room_ws"]).gte("status_at", since)
       .order("status_at", {ascending:false}).order("market").order("room_id").range(lo,hi), ["market","room_id"]),
     readPages((lo, hi) => sb.from("live_eligibility_checks")
-      .select("market,creator_id,room_id,result,checked_at,source", {count:"exact"})
+      .select("market,creator_id,room_id,result,checked_at,source,reason", {count:"exact"})
       .gte("checked_at", iso(now - 2 * 3600_000))
       .order("checked_at", {ascending:false}).order("market").order("creator_id").order("source")
       .range(lo,hi), ["market","creator_id","source","checked_at"]),
@@ -257,15 +258,19 @@ export async function loadLiveData(sb: SupabaseClient, now: number, zoe?: { team
     room_id: string | null;
     result: string;
     checked_at: string;
+    reason?: string | null;
   }[]) {
     const at = ms(c.checked_at);
     if (at === null) continue;
+    // Einladungsart nur bei positiver Prüfung (Regel: eligible nur mit Regular/Premium)
+    const invite = c.result === "eligible" ? inviteAusReason(c.reason) : null;
     data.checks.push({
       id: c.creator_id,
       market: c.market,
       room: c.room_id,
       eligible: c.result === "eligible" ? true : c.result === "not_eligible" ? false : null,
       at,
+      ...(invite ? { invite } : {}),
     });
   }
   data.decisions = (decisions.data ?? []) as DecisionRowDb[];
