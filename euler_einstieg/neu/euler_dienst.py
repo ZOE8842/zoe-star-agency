@@ -47,9 +47,13 @@ HIER = Path(__file__).resolve().parent
 SCHEDULE_PFAD = Path(r"G:\Meine Ablage\TikTok Agency\03_Skripte\_schedule.py")
 SYNC_PFAD = "/api/sync/live-rooms"
 GENAU_AN = (b"an", b"an\n", b"an\r\n")
-MAX_RAEUME = 1
-FRIST_S = 60
-KONTINGENT_MAX_STUNDE, KONTINGENT_MAX_TAG = 20, 500       # harte Obergrenzen fuer die Handdatei
+# EIGENE LOKALE GRENZEN dieses Entwurfs, KEINE Tarifgrenzen von Euler (Oberchat 23.12.). Belegt ist nur der
+# Community-Plan fuer Signatur-Anfragen (60/Min., 500/Std., 1.500/Tag, 100 Raeume/Tag, Kommentar in
+# live_raster_sync.py); fuer gleichzeitige WebSocket-Verbindungen gibt es keinen Beleg. Zusammen ergeben die Werte
+# hoechstens 20 Versuche x 60 s = 20 Raumminuten je Stunde; 9 parallele DE-Raeume ganzstuendig brauchten 540.
+MAX_RAEUME = 1                                         # lokal: ein Raum je Lauf
+FRIST_S = 60                                           # lokal: Adapterfrist je Versuch (inkl. Auf-/Abbau)
+KONTINGENT_MAX_STUNDE, KONTINGENT_MAX_TAG = 20, 500       # lokal: harte Obergrenzen fuer die Handdatei
 ZEITLIMIT_S = 30
 ZUTEILUNG_MAX_ALTER_S = 180                           # Pruefer-2 R2 P3-1: Dienst startet ~50 s nach dem Raster
 

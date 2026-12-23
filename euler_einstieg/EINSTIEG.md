@@ -102,6 +102,10 @@ Aufruf: `cd neu && python -B test_euler_dienst.py`. Die vorhandene Suite in `too
 - **Versuchsbuch:** ein Versuch je Raum, dauerhaft. Damit gibt es je LIVE-Sitzung höchstens EIN Lesen von 60 s. Für Besuche und Geschenke über die ganze Sitzung reicht das nicht; das ist eine Betriebsentscheidung.
 - **Leere Watchlist** führt im Adapter zu einem Halt.
 - **Kontingentgrenzen:** Tarif und Dauerbetrieb sind offen. `KONTINGENT.json` setzt ein Mensch. Abstimmung mit `euler_kontingent.json` des Rasters (TikTokLive-Signaturen): keine.
+- **Eigene lokale Grenzen, keine Tarifgrenzen:** `MAX_RAEUME` 1 je Lauf, `FRIST_S` 60 s je Versuch, höchstens 20 je Stunde und 500 je Tag in `KONTINGENT.json`.
+  - Zusammen sind das höchstens 20 Versuche × 60 s = 20 Raumminuten je Stunde. Für 9 parallele DE-Räume über die ganze Stunde wären 540 nötig.
+  - Belegt ist nur der Community-Plan für Signatur-Anfragen (60/Min., 500/Std., 1.500/Tag, 100 Räume/Tag; Kommentar im Raster, Nesip 22.12.). Für gleichzeitige WebSocket-Verbindungen gibt es keinen Beleg, das bleibt offen.
+  - Länger laufende Verbindungen: siehe `KONZEPT_DAUERVERBINDUNG.md`, nur Konzept.
 - **Schlüsselname:** Der Raster liest `EULERSTREAM_API_KEY` (bzw. secrets.env), `zoe_euler.__main__` liest `EULER_API_KEY`. Der Dienst nutzt nur die Umgebung mit `EULERSTREAM_API_KEY`.
 - **Annahme:** Die Route nimmt Teile nur mit `{"metrics":[...]}` an, so wie `{"events":[...]}`. Das ist im Python-Test nicht nachweisbar, sondern nur im App-Vertragstest.
 - **Uhrzeit:** Der Adapter verlangt `jetzt >= generated_at` der Watchlist. Geht die lokale Uhr hinter dem Server nach, gilt die Watchlist als leer, und es folgt ein Halt. Die Uhr des Haupt-PCs muss synchron sein.
