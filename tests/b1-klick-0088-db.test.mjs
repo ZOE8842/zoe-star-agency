@@ -1109,5 +1109,11 @@ test('v6.7 Pruefer A P3-2: Folge-finish nach dem Anhaengen in Fall c - positiv r
     const ist = erwartet.length === 2 ? [f.ok, f.state] : [f.ok, f.state, f.reason]
     assert.deepEqual(ist, erwartet, ergebnis + ' ' + JSON.stringify(f))
     assert.equal((await h.decision()) !== undefined, ergebnis === 'eligible', ergebnis)
+    // Codex FOLGETEST-1702: wiederholtes finish aendert die Entscheidung nicht, keine neue Pruefanforderung
+    const d0 = await h.decision()
+    await h.finish(c.order)
+    assert.deepEqual(await h.decision(), d0, ergebnis)
+    assert.equal(await h.attempts(), 0, ergebnis)
+    assert.equal((await h.req()).toISOString(), r0, ergebnis)
   }
 })
