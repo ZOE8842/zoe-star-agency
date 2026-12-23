@@ -43,7 +43,7 @@ function visitDetails(m){
  const size=rows.length<m.visits?fmt(rows.length)+' von '+fmt(m.visits):fmt(rows.length);
  return '<details class="suprec"><summary>Erfasste Eintritte ('+size+')</summary>'+
    rows.map(v=>'<small>'+esc(v.handle||'Host nicht belegt')+' · '+supWhen(v.at)+'</small>').join('')+
-   '<small>Der Eintritt belegt weder ein Geschenk noch die Aufenthaltsdauer.</small></details>';
+   '<small class="supnote">Der Eintritt belegt weder ein Geschenk noch die Aufenthaltsdauer.</small></details>';
 }
 function supportSheet(res,current){
  const marks=res.markings||[];

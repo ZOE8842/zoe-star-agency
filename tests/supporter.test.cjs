@@ -415,7 +415,7 @@ test("HISTORIE-1015b: handle im Gast-Hinweis wird escaped, Einzahl und Mehrzahl 
 });
 
 // BESUCHE-1201 (Codex 23.12.): je Markierung bis zu 20 neueste erfasste Eintritte mit Host und Berliner Zeit.
-// Eigene Pruefung 00: attributeEvents sortiert NICHT nach Zeit -> markingsFor sortiert selbst vor dem Kuerzen.
+// attributeEvents sortiert att.visits nach Zeit absteigend; markingsFor uebernimmt die ersten 20.
 test("BESUCHE-1201: Besuchsverlauf trennt Markt, Besuch und Geschenk, ohne interne Kennungen", () => {
   for (const market of ["DE", "FR"]) {
     const sites = rooms.map((r) => ({ ...r, market }));
@@ -446,27 +446,22 @@ test("BESUCHE-1201: Liste begrenzt die Ausgabe auf 20, nicht die Gesamtzahl", ()
   assert.match(UI.supportSheet({ markings: [m] }, "all"), /Erfasste Eintritte \(20 von 21\)/);
 });
 
-test("BESUCHE-1201 (00): neueste 20 auch bei ungeordneter Eingabe (aktuelles Fenster + nachgeladene Historie in Teilmengen)", () => {
-  const v = (min) => ({ market: "DE", hostId: HOST_A, hostHandle: "test_host_a", supporter: "Watchlist #19", supporterRef: "wl:19", at: now - min * 60000 });
-  // aktuelles Fenster (neu), danach zwei Historien-Teilmengen in Datenbank-Reihenfolge (aufsteigend bzw. gemischt)
-  const fenster = [v(30), v(2), v(200)];
-  const teil1 = Array.from({ length: 15 }, (_, i) => v(1000 + i));      // alt, aufsteigend
-  const teil2 = [v(1), v(5000), v(4), v(3), v(300), v(10), v(7), v(6), v(9), v(8), v(11), v(12), v(13), v(14), v(15), v(16), v(17)];
-  const m = S.markingsFor({ gifts: [], visits: [...fenster, ...teil1, ...teil2] }, "DE")[0];
-  const minuten = m.visitHistory.map((x) => (now - Date.parse(x.at)) / 60000);
-  assert.deepEqual(minuten, [1, 2, 3, 4, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 30, 200, 300, 1000]);
-  assert.equal(m.visits, 35);
-  // gleiche Zeit: feste Reihenfolge, unabhaengig von der Eingabe
-  const a = { ...v(1), hostHandle: "b_host" }, b = { ...v(1), hostId: null, hostHandle: "x" }, c = v(1);
-  const r1 = S.markingsFor({ gifts: [], visits: [a, b, c] }, "DE")[0].visitHistory;
-  const r2 = S.markingsFor({ gifts: [], visits: [c, b, a] }, "DE")[0].visitHistory;
-  assert.deepEqual(r1, r2);
-});
-
 test("BESUCHE-1201 (00): ohne Eintritt kein Verlauf; Geschenk-lastAt bleibt getrennt", () => {
   const att = S.attributeEvents(rows, rooms, now);
   for (const m of S.markingsFor(att, "DE")) {
     if (m.visits === 0) assert.equal(m.visitHistory, undefined);
     else assert.equal(m.visitHistory.length, Math.min(m.visits, 20));
   }
+});
+
+test("BESUCHE-1201: Hinweiszeile abgesetzt, Gleichstand ueber attributeEvents fest", () => {
+  const visits = Array.from({ length: 3 }, (_, i) => ({ market: "DE", hostId: HOST_A, hostHandle: "test_host_a", supporter: "Watchlist #19", supporterRef: "wl:19", at: now - i * 60000 }));
+  const html = UI.supportSheet({ markings: S.markingsFor({ gifts: [], visits }, "DE") }, "all");
+  assert.match(html, /<small class="supnote">Der Eintritt belegt weder ein Geschenk noch die Aufenthaltsdauer\.<\/small>/);
+  // gleiche Zeit: attributeEvents ordnet nach eventId, unabhaengig von der Eingabereihenfolge
+  const sites = rooms.map((r) => ({ ...r, market: "DE" }));
+  const e = (id, room) => ev(id, { kind: "visit", room_id: room, occurred_at: iso(2), supporter_ref: "wl:19" });
+  const r1 = S.markingsFor(S.attributeEvents([e("va", "7001"), e("vb", "7002")], sites, now), "DE")[0].visitHistory;
+  const r2 = S.markingsFor(S.attributeEvents([e("vb", "7002"), e("va", "7001")], sites, now), "DE")[0].visitHistory;
+  assert.deepEqual(r1, r2);
 });

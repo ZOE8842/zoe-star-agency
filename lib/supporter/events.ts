@@ -558,21 +558,14 @@ export function markingsFor(att: Attribution, market: SupportMarket, agencies = 
     const m = get(v.supporterRef, v.supporter);
     m.visits++;
     m.last = Math.max(m.last, v.at);
+    // attributeEvents liefert att.visits bereits nach Zeit absteigend (events.ts, visits.sort am Ende),
+    // auch fuer aktuelles Fenster + 30-Tage-Historie (ein gemeinsamer Aufruf). Daher genuegen die ersten 20.
     // Handle nur mit stabiler Host-ID; ohne Zuordnung kein Handle (Raum-Handle kann wechseln/fremd sein)
     const list = seen.get(v.supporterRef) ?? [];
-    list.push({ handle: v.hostId && v.hostHandle ? "@" + v.hostHandle : null, at: v.at });
+    if (list.length < 20) list.push({ handle: v.hostId && v.hostHandle ? "@" + v.hostHandle : null, at: v.at });
     seen.set(v.supporterRef, list);
   }
-  // attributeEvents liefert die Eintritte NICHT zeitlich sortiert (aktuelles Fenster + nachgeladene Historie):
-  // erst nach Zeit absteigend sortieren (bei Gleichstand fest nach Handle, ohne Handle zuletzt), dann kuerzen.
-  const recent = (ref: string) => {
-    const list = seen.get(ref);
-    if (!list) return undefined;
-    return [...list]
-      .sort((a, b) => b.at - a.at || (a.handle === b.handle ? 0 : a.handle === null ? 1 : b.handle === null ? -1 : a.handle < b.handle ? -1 : 1))
-      .slice(0, 20)
-      .map((x) => ({ handle: x.handle, at: new Date(x.at).toISOString() }));
-  };
+  const recent = (ref: string) => seen.get(ref)?.map((x) => ({ handle: x.handle, at: new Date(x.at).toISOString() }));
   return [...by.entries()]
     .map(([ref, m]) => ({
       ref,
