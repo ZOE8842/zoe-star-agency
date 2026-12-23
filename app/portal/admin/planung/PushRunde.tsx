@@ -4,7 +4,7 @@
 // Yang-Liste kopieren, Versand an Yang von Hand bestätigen. Nichts wird automatisch gesendet.
 
 import { useState } from "react";
-import { createLinksAction, markSentAction, revokeLinkAction, syncWeekRosterAction, yangExportAction } from "./push-actions";
+import { createLinksAction, foldVersandAction, foldVersandPlanAction, markSentAction, revokeLinkAction, syncWeekRosterAction, yangExportAction } from "./push-actions";
 
 type Item = { creatorId: string; handle: string; version: number; slots: number; alreadySent: boolean };
 type Link = { creatorId: string; handle: string; language: string; message: string };
@@ -17,6 +17,7 @@ export function PushRunde({ connected, canSync, storageReady, listStatus }: { st
   // neue Links an die Liste anhängen (gleiche Person: neuer Link ersetzt den alten in der Anzeige)
   const addLinks = (n: Link[]) => setLinks((old) => [...old.filter((o) => !n.some((x) => x.creatorId === o.creatorId)), ...n]);
   const [copied, setCopied] = useState<string | null>(null);
+  const [fold, setFold] = useState<{ week: string; offen: { creatorId: string; handle: string }[]; stand: Record<string, number> } | null>(null);
 
   async function run<T>(f: () => Promise<T>, done: (r: T) => void) {
     setBusy(true); setMsg("");
@@ -46,7 +47,33 @@ export function PushRunde({ connected, canSync, storageReady, listStatus }: { st
           onClick={() => run(yangExportAction, (r) => { if (r.ok) setYang({ campaignId: r.campaignId, text: r.text, items: r.items, skipped: r.skipped }); else setMsg(r.message); })}>
           Liste für Yang
         </button>
+        <button type="button" style={btn} disabled={busy || !connected}
+          onClick={() => run(foldVersandPlanAction, (r) => { if (r.ok) setFold({ week: r.week, offen: r.offen, stand: r.stand }); else setMsg(r.message); })}>
+          Persönliche Links per Fold senden …
+        </button>
       </div>
+      {fold && (
+        <div style={{ marginTop: 12, padding: 10, border: "1px solid #9a3412", borderRadius: 10 }}>
+          <strong>Fold-Versand Woche ab {fold.week}</strong>
+          <p style={{ fontSize: 13, margin: "4px 0" }}>
+            {fold.offen.length} Empfänger ohne Antwort und ohne bisherigen Geräteversand. Bisherige Aufträge: {Object.entries(fold.stand).map(([k, v]) => `${k} ${v}`).join(", ") || "keine"}.
+            {" "}Der Haupt-PC sendet je Auftrag genau eine Person vom DE-Fold (45–60 s Abstand) und hält bei jeder Unklarheit an.
+          </p>
+          {fold.offen.length > 0 && (
+            <button type="button" style={{ ...btn, borderColor: "#9a3412" }} disabled={busy}
+              onClick={() => {
+                const soll = `SENDEN ${fold.offen.length}`;
+                const ein = prompt(`An ${fold.offen.length} Creator je eine persönliche Nachricht mit Link vom DE-Fold senden?
+Zum Bestätigen genau eingeben: ${soll}`);
+                if (ein === null) return;
+                run(() => foldVersandAction(fold.offen.map((o) => o.creatorId), ein.trim(), fold.week), (r) => { setMsg(r.ok ? `${r.angelegt} Sendeaufträge angelegt${r.doppelt ? `, ${r.doppelt} schon beauftragt` : ""}. Der Haupt-PC arbeitet sie einzeln ab.` : r.message); if (r.ok) setFold(null); });
+              }}>
+              {fold.offen.length} Sendeaufträge anlegen
+            </button>
+          )}
+          <button type="button" style={btn} onClick={() => setFold(null)}>Schließen</button>
+        </div>
+      )}
       {msg && <p role="status" style={{ fontSize: 14, margin: "10px 0 0" }}>{msg}</p>}
 
       {links.length > 0 && (

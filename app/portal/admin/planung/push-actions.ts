@@ -15,6 +15,7 @@ import { hashToken } from "@/lib/push/store";
 import { buildYang, type OverviewRow, type YangExport } from "@/lib/push/yang";
 import { personalMessage } from "@/lib/push/dates";
 import { testWeek } from "@/lib/push/time";
+import { createClient as createServiceClient } from "@supabase/supabase-js";
 
 type Fail = { ok: false; message: string };
 const NOT_CONNECTED: Fail = { ok: false, message: "Push-Speicher nicht verbunden (Migration 0070 nicht eingespielt)." };
@@ -123,4 +124,76 @@ export async function markSentAction(campaignId: unknown, items: unknown): Promi
     if ((data as { ok?: boolean })?.ok) marked++; else conflicts++;
   }
   return { ok: true, marked, conflicts };
+}
+
+// ---------------------------------------------------------------------------------------------------------
+// 05 · Fold-Versand der persönlichen Links (Regel F: nur auf Nesips Knopfdruck). Diese Aktionen legen NUR
+// Aufträge an (0086 push_send_request, nur service_role). Gesendet wird am Haupt-PC je Auftrag genau eine Person.
+// Der Plan wird hier auf dem Server neu berechnet; aus dem Browser zählen nur IDs und der Bestätigungstext.
+
+type FoldPlanRow = { creator_id: string; handle: string; eligible: boolean; origin?: string; submitted: boolean; device_status: string | null;
+  link_manual?: boolean; order_offen?: boolean };
+const FOLD_MAX = 100; // höchstens so viele Aufträge je Knopfdruck; Rest im nächsten Durchgang (gleiche Regel wie 0086)
+
+function foldClient() {
+  const url = process.env.NEXT_PUBLIC_SUPABASE_URL, key = process.env.SUPABASE_SERVICE_ROLE_KEY;
+  return url && key ? createServiceClient(url, key, { auth: { autoRefreshToken: false, persistSession: false } }) : null;
+}
+
+async function foldPlan(sr: NonNullable<ReturnType<typeof foldClient>>, week: string) {
+  const [plan, stand] = await Promise.all([
+    sr.rpc("push_device_plan", { p_market: "DE", p_week_start: week }),
+    sr.rpc("push_send_stand", { p_week_start: week }),
+  ]);
+  if (plan.error || stand.error) return null;
+  const p = plan.data as { ok?: boolean; roster_complete?: boolean; rows?: FoldPlanRow[] };
+  if (!p?.ok) return { offen: [] as { creatorId: string; handle: string }[], stand: {}, vollstaendig: false };
+  const offen = (p.rows ?? [])
+    // Codex P2: dieselben Regeln wie push_send_request (sonst kippt ein einzelner Eintrag die ganze Anfrage)
+    .filter((r) => r.eligible && r.origin !== "test" && !r.submitted && !r.link_manual && !r.order_offen
+      && (r.device_status === null || r.device_status === "fehlgeschlagen"))
+    .map((r) => ({ creatorId: r.creator_id, handle: r.handle }))
+    .sort((a, b) => a.creatorId.localeCompare(b.creatorId))
+    .slice(0, FOLD_MAX);
+  return { offen, stand: (stand.data ?? {}) as Record<string, number>, vollstaendig: !!p.roster_complete };
+}
+
+export async function foldVersandPlanAction(): Promise<Fail | { ok: true; week: string; offen: { creatorId: string; handle: string }[]; stand: Record<string, number> }> {
+  const sb = await guard();
+  if (!sb) return { ok: false, message: "Kein Zugriff." };
+  const sr = foldClient();
+  if (!sr) return { ok: false, message: "Sendeweg nicht verbunden (Server-Schlüssel fehlt)." };
+  const week = testWeek(new Date());
+  const p = await foldPlan(sr, week);
+  if (!p) return { ok: false, message: "Sendeweg nicht verbunden (0077/0086 nicht eingespielt)." };
+  if (!p.vollstaendig) return { ok: false, message: "Wochenliste unvollständig. Erst die Wochenliste übernehmen." };
+  return { ok: true, week, offen: p.offen, stand: p.stand };
+}
+
+export async function foldVersandAction(ids: unknown, bestaetigung: unknown, vorschauWoche: unknown): Promise<Fail | { ok: true; angelegt: number; doppelt: number }> {
+  const { supabase } = await requireAdmin();
+  if (!(await hasLiveAccess(supabase))) return { ok: false, message: "Kein Zugriff." };
+  const sr = foldClient();                       // nur zum LESEN des Plans; angelegt wird mit der Admin-Sitzung
+  if (!sr) return { ok: false, message: "Sendeweg nicht verbunden (Server-Schlüssel fehlt)." };
+  if (!Array.isArray(ids) || ids.length < 1 || ids.length > 100 || !ids.every((x) => typeof x === "string" && /^[0-9]{5,25}$/.test(x))) {
+    return { ok: false, message: "Auswahl ungültig." };
+  }
+  const week = testWeek(new Date());
+  // Codex P2: nur für genau die Woche, die in der Vorschau stand (kein stiller Wochenwechsel)
+  if (vorschauWoche !== week) return { ok: false, message: "Die Woche hat inzwischen gewechselt. Neu laden und noch einmal prüfen." };
+  const p = await foldPlan(sr, week);
+  if (!p || !p.vollstaendig) return { ok: false, message: "Sendeweg oder Wochenliste nicht bereit." };
+  const soll = p.offen.map((o) => o.creatorId);
+  const ist = [...(ids as string[])].sort();
+  // Codex-Muster Akademie: weicht der neu berechnete Plan ab oder passt die Bestätigung nicht, wird nichts angelegt
+  if (JSON.stringify(soll) !== JSON.stringify(ist) || bestaetigung !== `SENDEN ${soll.length}`) {
+    await supabase.rpc("push_send_request", { p_week_start: week, p_creator_ids: [], p_bestaetigung: "STAND GEAENDERT" });
+    return { ok: false, message: "Der Stand hat sich geändert oder die Bestätigung passt nicht. Neu laden und noch einmal prüfen." };
+  }
+  // Codex-P1 7.2: Anlegen NUR mit dem Sitzungs-Client (auth.uid() = Admin), nie mit service_role
+  const { data, error } = await supabase.rpc("push_send_request", { p_week_start: week, p_creator_ids: soll, p_bestaetigung: bestaetigung });
+  if (error) return { ok: false, message: "Aufträge abgelehnt (Stand geändert). Es wurde nichts angelegt." };
+  const d = data as { ok?: boolean; created?: number; duplicates?: number; reason?: string };
+  if (!d?.ok) return { ok: false, message: d?.reason === "forbidden" ? "Kein Zugriff." : "Nicht bestätigt. Es wurde nichts angelegt." };
+  return { ok: true, angelegt: d.created ?? 0, doppelt: d.duplicates ?? 0 };
 }
