@@ -275,6 +275,9 @@ export interface ZoeFunnel {
   hiddenMine: number; // davon fuer den Betrachter persoenlich ausgeblendet
   visible: number; // alle persönlich sichtbaren Scout-Profile vor Suche, Supporter-Filter und Seitenteilung
   visibleBySource?: { master: number; neu: number; backstage: number; unknown: number };
+  // 23.12. (Pruefer A/B): Master-Creator (Abdeckung je Creator), deren freie Karte als neu/Backstage zaehlt,
+  // weil ihr aktueller Raum neu ist - schliesst die Rechnung der Zaehlerfolge
+  masterAlsNeu?: number;
 }
 
 // ── Abdeckung der Masterliste (ZOE 1.6) ─────────────────────────────────────
@@ -377,7 +380,8 @@ export function funnelText(f: ZoeFunnel): string {
     (f.previousDay ? ` (davon ${f.previousDay} vom Vortag ausgeblendet)` : "") +
     ` → ${f.ids} Creator → −${f.team} eigene → −${f.notMaster} nicht Masterliste → ${f.master} Master-Kandidaten` +
     ` → ${f.liveFresh} frisch LIVE → ${f.freeFresh} frisch als frei geprüft` +
-    ` → −${f.reserved} reserviert, −${f.globalOff} global aus, −${f.hiddenMine} für mich ausgeblendet → ${v?.master ?? f.visible} aus der Masterliste angezeigt.` + total +
+    ` → −${f.reserved} reserviert, −${f.globalOff} global aus, −${f.hiddenMine} für mich ausgeblendet → ${v?.master ?? f.visible} aus der Masterliste angezeigt` +
+    (f.masterAlsNeu ? ` (dazu ${f.masterAlsNeu} Master-Creator mit Karte neu/Backstage, aktueller Raum neu)` : "") + "." + total +
     // ZOE 1.6: Restfunktionen des alten LIVE-Rasters
     ` Identität offen (ohne stabile ID, nie entscheidbar): ${f.noId} Raumzeilen.` +
     (f.coverage ? " " + coverageText(f.coverage, f.coverageNow ?? Date.now()) : "") +
@@ -440,7 +444,8 @@ export function funnelFor(input: CandInput, list: ZoeProfile[], market: ZoeMarke
   const teamIds = new Set(input.rooms.filter((r) => r.isTeam && r.id).map((r) => r.id as string));
   const latest = new Map<string, CandRoom>();
   for (const r of rows) {
-    if (!hasStableId(r.id)) continue;
+    // Pruefer B P3 (9abc56c): nicht endliche Zeiten wie in coverageFor (todayOnly) nie als juengster Raum
+    if (!hasStableId(r.id) || !Number.isFinite(r.at)) continue;
     const prev = latest.get(r.id);
     if (!prev || prev.at < r.at || (prev.at === r.at && prev.room < r.room)) latest.set(r.id, r);
   }
@@ -507,6 +512,8 @@ export function funnelFor(input: CandInput, list: ZoeProfile[], market: ZoeMarke
     hiddenMine: of((id) => freshFree(id) && hidden.has(id) && dec.get(id)?.state !== "green" && dec.get(id)?.state !== "red"),
     visible: visibleBySource.master + visibleBySource.neu + visibleBySource.backstage + visibleBySource.unknown,
     visibleBySource,
+    masterAlsNeu: master.filter((id) => !latest.get(id)!.inMaster && freshFree(id) && dec.get(id)?.state !== "green" &&
+      dec.get(id)?.state !== "red" && !hidden.has(id)).length,
   };
 }
 

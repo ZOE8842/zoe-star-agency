@@ -110,3 +110,36 @@ test('Masterraum nur mit Zukunftszeit ist kein Beleg (masterIdsToday)', () => {
   assert.equal(M.coverageFor(inp, 'DE', master).seenToday, 0)
   assert.equal(M.funnelFor(inp, M.buildCandidates(inp), 'DE').master, 0)
 })
+
+// ---- Nachtrag 2 (Pruefer B P2/P3, Pruefer A P3 zu 9abc56c) ----
+test('Zaehlerfolge erklaert Master-Creator mit Karte neu (masterAlsNeu), Rechnung geht auf', () => {
+  const inp = input(wechsel(), {
+    checks: [{id: 'secA', market: 'DE', room: '2001', at: NOW - 30_000, eligible: true}],
+    freeIds: {DE: new Set(['secA']), FR: new Set()},
+  })
+  const f = M.funnelFor(inp, M.buildCandidates(inp), 'DE')
+  assert.equal(f.masterAlsNeu, 1)
+  const angezeigt = f.freeFresh - f.reserved - f.globalOff - f.hiddenMine
+  assert.equal(angezeigt, f.visibleBySource.master + f.masterAlsNeu)
+  assert.match(M.funnelText(f), /0 aus der Masterliste angezeigt \(dazu 1 Master-Creator mit Karte neu\/Backstage, aktueller Raum neu\)\./)
+})
+
+test('ohne Raumwechsel kein Zusatz in der Zaehlerfolge', () => {
+  const inp = input([room('secB', 1002)], {
+    checks: [{id: 'secB', market: 'DE', room: '1002', at: NOW - 30_000, eligible: true}],
+    freeIds: {DE: new Set(['secB']), FR: new Set()},
+  })
+  const f = M.funnelFor(inp, M.buildCandidates(inp), 'DE')
+  assert.equal(f.masterAlsNeu, 0)
+  assert.doesNotMatch(M.funnelText(f), /Master-Creator mit Karte/)
+})
+
+test('Raumzeit nicht endlich (Infinity/NaN) zaehlt in funnelFor wie in coverageFor nicht', () => {
+  for (const bad of [Infinity, NaN]) {
+    const inp = input([room('secI', 1012, {at: NOW - 600_000}), room('secI', 2012, {inMaster: false, neu: true, at: bad})])
+    const c = M.coverageFor(inp, 'DE', master).seenToday
+    const f = M.funnelFor(inp, M.buildCandidates(inp), 'DE').master
+    assert.equal(f, c, String(bad))
+    assert.equal(c, 1, String(bad))
+  }
+})
