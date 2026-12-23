@@ -44,8 +44,7 @@ async function mountScout(decideImpl, lookupTarget) {
   // Stand aendern und neu laden (wie der 30-s-Abgleich der App)
   const setVersion = (v) => { version = v }
   const setRoom = (r) => { room = r }
-  const refresh = async () => { handlers.click({target: {closest: () => ({dataset: {a: 'reload'}, closest: () => null, setAttribute() {}})}}); for (let i = 0; i < 6; i++) await settle() }
-  return {click, tick, calls, status: () => lookup('#take-status'), toast: () => lookup('.toast').innerHTML, pending30, setVersion, setRoom, refresh}
+  return {click, tick, calls, status: () => lookup('#take-status'), toast: () => lookup('.toast').innerHTML, pending30, setVersion, setRoom}
 }
 
 const retryErr = () => Object.assign(new Error('Frische Prüfung angefordert.'), {zoe: 'Frische Prüfung angefordert.', retry: 'pruefung'})
@@ -180,4 +179,19 @@ test('B1 (Codex-P2 0731): Raumwechsel zwischen Anzeige und Erstklick: Server bek
   assert.equal(ui.calls[0].expectRoom, '123456789')
   assert.equal(ui.pending30(), 0)        // kein automatisches Warten, keine Wiederholung
   assert.match(ui.toast(), /Status hat sich geändert/)
+})
+
+test('Codex-P2 (c418b6b): Rueckgaengig nach Freigabe mit Pruefanforderung wartet mit Handle und bestaetigt', async () => {
+  const ui = await mountScout((n) => {
+    if (n === 1) return {revision: 5, previous: 'mine'}      // Freigeben
+    if (n === 2) throw retryErr()                             // Rueckgaengig = mine, Pruefung angefordert
+    return {revision: 6, previous: 'active'}
+  }, (query, item) => ({items: [{...item, version: 5}]}))
+  await ui.click('active')
+  await ui.click('undo')
+  assert.match(ui.status().innerHTML, /@anna/)
+  await ui.tick()
+  assert.equal(ui.calls.length, 3)
+  assert.deepEqual({...ui.calls[2]}, {id: 'sec1', state: 'mine', version: 5, expectRoom: '123456789', expectSession: 1700000000000})
+  assert.match(ui.toast(), /Dir zugeordnet/)
 })

@@ -622,7 +622,7 @@ function mount(el,api,opts={}){
  /* B1 (Codex-P2 0731): jedes "mine" (Erstklick und Rückgängig) bindet sich an Raum und Sitzung des Profils; fehlt sie, lehnt der Server ab */
  const bind=state==='mine'?{expectRoom:p.takeRoom,expectSession:p.session}:{};
  const rc=await api.decide(confirm?{id:p.id,state,version:p.version,confirm}:{id:p.id,state,version:p.version,...bind});
- undo={id:p.id,version:rc.revision,previous:rc.previous,takeRoom:p.takeRoom,session:p.session};
+ undo={id:p.id,version:rc.revision,previous:rc.previous,takeRoom:p.takeRoom,session:p.session,handle:p.handle,market:p.market};/* Codex-P2: Warten nach Rueckgaengig braucht den Handle */
  /* ZOE-1.1 U4: globales Aktivieren ohne Rückgängig-Knopf (Rückgängig wäre sonst nur persönliches Ausblenden) */
  const global=state==='active'&&p.status==='off'&&!p.hidden;
  close();await refresh();toast(reverse?'Änderung rückgängig gemacht':global?'Global wieder aktiv':({off:'Für dich ausgeblendet',mine:'Dir zugeordnet',active:p.hidden?'Wieder eingeblendet':'Wieder aktiv'})[state],!reverse&&!global);
@@ -675,7 +675,7 @@ function mount(el,api,opts={}){
    try{
      /* 00 (Codex/Pruefer-P2): Server prueft gedrueckten Raum und Sitzung, auch ohne gefundenen Eintrag */
      const rc=await api.decide({id,state:'mine',version,expectRoom:original.takeRoom,expectSession:original.session});
-     stopAuto();undo={id,version:rc.revision,previous:rc.previous,takeRoom:original.takeRoom,session:original.session};await refresh();toast('Dir zugeordnet',true);
+     stopAuto();undo={id,version:rc.revision,previous:rc.previous,takeRoom:original.takeRoom,session:original.session,handle:original.handle,market:original.market};await refresh();toast('Dir zugeordnet',true);
    }catch(e){
      if(e?.retry==='pruefung'&&current()){showWait(waiting);later()}
      else{stopAuto();await refresh();toast(typeof e?.zoe==='string'?e.zoe:'Änderung nicht bestätigt. Bitte Status prüfen.')}

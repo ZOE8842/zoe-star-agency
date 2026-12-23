@@ -183,7 +183,7 @@ export async function zoeDecide(raw: unknown): Promise<DecideOutcome> {
     // B1 (Codex-P2 0731): ohne Bindung an Raum UND Sitzung nie zuordnen und nie anfordern
     // (sonst waehlte der Server bei Raumwechsel den neuesten Raum, ggf. eine andere Sitzung).
     if (expectRoom === undefined || expectSession === undefined) {
-      return { ok: false, message: "Stand veraltet. Nichts bestätigt, keine Prüfung angefordert. Bitte neu laden und erneut bestätigen." };
+      return { ok: false, message: "Nichts bestätigt, keine Prüfung angefordert: Stand veraltet oder LIVE nicht mehr belegt. Bitte neu laden." };
     }
     // Gruen: wie decideLive (scouting/live/actions.ts) frische LIVE- und
     // Einladbarkeitspruefung NACH der serverseitigen Anforderung verlangen.
@@ -192,7 +192,8 @@ export async function zoeDecide(raw: unknown): Promise<DecideOutcome> {
     if (!data.connected || data.problem) return { ok: false, message: "Noch nicht verbunden." };
     const room = data.rooms
       .filter((r) => r.market === market && r.id === id)
-      .sort((a, b) => b.at - a.at)[0];
+      // Pruefer-P3: gleicher Tie-Break wie buildCandidates (bei gleichem at gewinnt die groessere Raum-ID)
+      .sort((a, b) => b.at - a.at || (a.room < b.room ? 1 : a.room > b.room ? -1 : 0))[0];
     if (!room) return { ok: false, message: DECIDE_MESSAGES.room_unknown };
     roomId = room.room;
     // B1 (Codex-P2): anderer Raum oder andere Sitzung als gedrueckt -> nichts bestaetigen, nichts anfordern
