@@ -1292,6 +1292,86 @@ class Codexd587e82(LokalerTropfServer):
         self.assertEqual(str(E.KatalogGesperrt("halt")), "halt")
 
 
+class Codex9820f03(Codexd587e82):
+    """Codex-Review zu 9820f03: chunked-Ende nach RFC 9112 Abschnitt 8 festhalten; _log mit abgesicherter Uhr."""
+    test_1_content_length_nicht_erfuellt = None
+    test_1_ohne_laenge_und_ohne_chunked = None
+    test_1_chunked_vollstaendig_ok = None
+    test_1_chunked_abgeschnitten = None
+    test_2_body_faelle_je_status = None
+    test_2_eindeutige_fehlerantwort_nimmt_halt_zurueck = None
+    test_3_runtimeerror_mit_schluessel_aus_uhr = None
+    test_3_sperrcode_nur_aus_fester_liste = None
+
+    # 1) RFC 9112 Abschnitt 8: unvollstaendig nur, wenn der Nullchunk fehlt
+    def test_1_nullchunk_da_trailer_fehlt_vollstaendig(self):
+        body = json.dumps({"code": 200, "agencies": [], "has_more": False}).encode()
+        stueck = (format(len(body), "x") + CRLF).encode() + body + CRLF.encode() + ("0" + CRLF).encode()  # EOF
+        kopf = self._antwort(["200 OK", "Transfer-Encoding: chunked"], stueck)
+        erg, _ = self._lauf(self._server(kopf, lambda: []))
+        self.assertEqual(erg, ("empty", ((), False)))
+        self.assertIsNone(E._HALT_IM_PROZESS)
+
+    def test_1_nullchunk_fehlt_unklar(self):
+        body = json.dumps({"code": 200, "agencies": [], "has_more": False}).encode()
+        stueck = (format(len(body), "x") + CRLF).encode() + body + CRLF.encode()  # kein Nullchunk, dann EOF
+        kopf = self._antwort(["200 OK", "Transfer-Encoding: chunked"], stueck)
+        erg, _ = self._lauf(self._server(kopf, lambda: []))
+        self._unklar(erg)
+
+    # 2) _log: Uhr-Callback wirft
+    def _uhr_wirft(self, ausnahme, ab=1):
+        aufrufe = {"n": 0}
+
+        def uhr():
+            aufrufe["n"] += 1
+            if aufrufe["n"] > ab:
+                raise ausnahme
+            return UHR()
+        return uhr
+
+    def test_2_dedup_weg_uhr_wirft(self):
+        v, st = attrappe(body={"code": 200, "agencies": [], "has_more": False})
+        uhr = self._uhr_wirft(RuntimeError("uhr " + KEY), ab=10**6)
+        c = E.EulerRest(lambda: KEY, self.ordner, lauf_id="l1", sitzung_id="s1", verbindung=v, uhr=uhr)
+        self.assertEqual(E.suche_agenturen(c, "ZOE STAR")[0], "empty")
+        c._uhr = self._uhr_wirft(RuntimeError("uhr " + KEY), ab=0)  # ab jetzt wirft jede Uhrabfrage
+        self.assertEqual(E.suche_agenturen(c, "ZOE STAR")[0], "empty")  # dedupliziert, keine Ausnahme
+        self.assertEqual(st["anfragen"], 1)
+        self.assertIsNone(c.protokoll[-1]["zeit"])
+        self.assertNotIn(KEY, repr(c.protokoll))
+
+    def test_2_ungueltige_suche_uhr_wirft(self):
+        v, st = attrappe()
+        c = E.EulerRest(lambda: KEY, self.ordner, lauf_id="l1", sitzung_id="s1", verbindung=v,
+                        uhr=self._uhr_wirft(RuntimeError("uhr " + KEY), ab=0))
+        self.assertEqual(E.suche_agenturen(c, "x"), ("invalid_query", None))  # keine Ausnahme nach aussen
+        self.assertEqual(c.protokoll[-1]["zustand"], "invalid_query")
+        self.assertIsNone(c.protokoll[-1]["zeit"])
+        self.assertEqual(st["anfragen"], 0)
+
+    def test_2_abbruch_aus_uhr_ohne_meldung_und_ohne_kette(self):
+        v, st = attrappe()
+        c = E.EulerRest(lambda: KEY, self.ordner, lauf_id="l1", sitzung_id="s1", verbindung=v,
+                        uhr=self._uhr_wirft(KeyboardInterrupt("uhr " + KEY), ab=0))
+        try:
+            E.suche_agenturen(c, "x")
+            self.fail("keine Ausnahme")
+        except KeyboardInterrupt as exc:
+            self.assertEqual(exc.args, ())
+            self._ohne_schluessel(exc)
+
+    def test_2_halt_bleibt_wenn_uhr_beim_protokoll_wirft(self):
+        # Netzfehler nach dem Senden, dann wirft die Uhr beim Protokollieren: Halt muss erhalten bleiben
+        v, st = attrappe()
+        v.getresponse = lambda selbst: (_ for _ in ()).throw(OSError("netz"))
+        c = E.EulerRest(lambda: KEY, self.ordner, lauf_id="l1", sitzung_id="s1", verbindung=v,
+                        uhr=self._uhr_wirft(RuntimeError("uhr " + KEY), ab=1))
+        self.assertEqual(E.suche_agenturen(c, "ZOE STAR"), ("client_error", None))
+        self.assertIsNotNone(E._HALT_IM_PROZESS)
+        self.assertTrue((self.ordner / E.HALT_DATEI).exists() or (self.ordner / E.SPERR_LOCK).exists())
+
+
 class DedupKontingent(Basis):
     def test_dedup_im_lauf(self):
         c, st = self.client(body={"code": 200, "agencies": [], "has_more": False})

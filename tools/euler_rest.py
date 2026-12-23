@@ -260,7 +260,7 @@ class EulerRest:
 
     def _halt_datei(self, route, status):
         (self._ordner / HALT_DATEI).write_text(
-            f"Euler-Katalog gestoppt: route={route} http={status} zeit={self._uhr().isoformat(timespec='seconds')}\n"
+            f"Euler-Katalog gestoppt: route={route} http={status} zeit={self._zeit()}\n"
             "Keine weitere Anfrage, bis ein Mensch diese Datei nach Pruefung entfernt.\n", encoding="utf-8")
 
     def _schranken(self, route, path, params):
@@ -444,6 +444,13 @@ class EulerRest:
                 # Codex d587e82 Punkt 1: vollstaendig nur, wenn belegt: Content-Length genau erfuellt
                 # (http.client: length == 0) oder chunked ohne Fehler bis zum Ende gelesen. Ein Verbindungsende
                 # ohne Laengenangabe ist KEIN Beleg.
+                # Chunked (Codex 9820f03 Punkt 1): RFC 9112 Abschnitt 8: "incomplete if the zero-sized chunk that
+                # terminates the encoding has not been received". Fehlt der Nullchunk, wirft http.client
+                # IncompleteRead -> unklar mit Halt. Fehlen nach dem Nullchunk nur Trailer bzw. abschliessende
+                # Leerzeile (EOF), gilt der Body nach Abschnitt 8 als vollstaendig (kein Umbau an http.client).
+                # Hinweis: Abschnitt 7.1 (ABNF und "finally terminated by an empty line") verlangt die
+                # abschliessende Leerzeile formal; diese Abweichung ist bewusst so entschieden. Beides ist in
+                # Codex9820f03 getestet.
                 laenge = getattr(r, "length", None)
                 vollstaendig = getattr(r, "chunked", False) is True or (type(laenge) is int and laenge == 0)
         except BaseException as exc:  # Pruefer A R4: auch KeyboardInterrupt/SystemExit nach dem Senden halten
@@ -593,8 +600,27 @@ class EulerRest:
             raise KatalogGesperrt("schluessel_fehlt")
         return {"x-api-key": key, "Accept": "application/json"}
 
+    def _zeit(self):
+        """Codex 9820f03 Punkt 2: Uhr abgesichert. Fehler -> None (Eintrag bleibt). Ein Abbruch
+        (KeyboardInterrupt/SystemExit) wird nur eingeordnet und ausserhalb des except neu geworfen,
+        ohne Meldung und ohne Kette."""
+        zeit, abbruch, code = None, None, None
+        try:
+            zeit = self._uhr().isoformat(timespec="seconds")
+        except Exception:
+            zeit = None
+        except BaseException as exc:
+            abbruch, code = _abbruch_einordnen(exc)
+            exc.__traceback__ = None
+            del exc
+        if abbruch is not None:
+            _abbruch_werfen(abbruch, code)
+        return zeit if type(zeit) is str else None
+
     def _log(self, route, art, status, verbrauch, nutzanzahl=None, zustand=None):
-        self.protokoll.append({"route": route, "zeit": self._uhr().isoformat(timespec="seconds"), "art": art,
+        # Zeit vor dem Eintrag holen; ein Abbruch aus der Uhr verhindert nur den Eintrag, nie einen Halt
+        # (Halt wird an allen Stellen VOR dem Protokollieren vorgemerkt bzw. geschrieben)
+        self.protokoll.append({"route": route, "zeit": self._zeit(), "art": art,
                                "http": status, "verbrauch_heute": verbrauch, "nutzanzahl": nutzanzahl,
                                "zustand": zustand})
 
