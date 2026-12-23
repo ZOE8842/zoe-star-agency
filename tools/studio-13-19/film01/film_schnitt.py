@@ -45,9 +45,11 @@ def szenen_clip(arbeit, v, nr, dauer):
 
 
 def logo_clip(arbeit, sprache):
-    logo = arbeit / 'logo' / f'zoe-{sprache.lower()}.webp'
-    if not logo.exists():
-        raise FileNotFoundError('Originallogo fehlt: ' + logo.name)
+    # Update 7.2 (Codex-P2): Start-Skript erlaubt .webp und .png; bei beiden gilt die neueste Datei
+    kandidaten = [p for p in (arbeit / 'logo' / f'zoe-{sprache.lower()}.webp', arbeit / 'logo' / f'zoe-{sprache.lower()}.png') if p.exists()]
+    if not kandidaten:
+        raise FileNotFoundError('Originallogo fehlt: zoe-' + sprache.lower() + '.webp/.png')
+    logo = max(kandidaten, key=lambda p: p.stat().st_mtime)
     ziel = arbeit / 'zwischen' / f'logo_{sprache}.mp4'
     if not ziel.exists():
         # Logo unveraendert (nur skaliert), leichte Zoomfahrt, damit das Bild nicht als eingefroren gilt

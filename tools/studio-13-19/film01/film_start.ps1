@@ -14,7 +14,8 @@ $ErrorActionPreference = 'Stop'
 $ordner = 'C:\ZOE_RENDER\film01'
 $venvFilm = 'C:\ZOE_RENDER\venv_film\Scripts\python.exe'
 New-Item -ItemType Directory -Path "$Arbeit\logo" -Force | Out-Null
-if ($Logo) { if (-not (Test-Path $Logo)) { throw 'Logo-Datei nicht gefunden' }; Copy-Item $Logo "$Arbeit\logo\zoe-$($Sprache.ToLower())$([IO.Path]::GetExtension($Logo))" -Force }
+# Update 7.2 (Codex-P2): nur .webp/.png, alte Kopie der anderen Endung vorher entfernen (kein veraltetes Logo)
+if ($Logo) { if (-not (Test-Path $Logo)) { throw 'Logo-Datei nicht gefunden' }; $endung = [IO.Path]::GetExtension($Logo).ToLower(); if ($endung -notin @('.webp', '.png')) { throw 'Logo nur als .webp oder .png' }; Remove-Item "$Arbeit\logo\zoe-$($Sprache.ToLower()).webp", "$Arbeit\logo\zoe-$($Sprache.ToLower()).png" -ErrorAction SilentlyContinue; Copy-Item $Logo "$Arbeit\logo\zoe-$($Sprache.ToLower())$([IO.Path]::GetExtension($Logo))" -Force }
 $versionen = if ($Modus -eq 'Final') { @('A', 'B') } else { @('A') }
 $schritte = @(
   @{ name = 'text'; exe = $venvFilm; args = @('film_text.py', $Arbeit, $Event); gpu = $true; max = 300 },
