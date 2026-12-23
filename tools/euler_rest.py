@@ -206,6 +206,13 @@ class EulerRest:
         self._sperre_behalten = True
         _HALT_IM_PROZESS = f"{route}:{status}"
 
+    def _halt_zuruecknehmen(self, route):
+        # nur die eigene Vormerkung "unklar" zuruecknehmen (vor dem Senden war kein Halt gesetzt)
+        global _HALT_IM_PROZESS
+        if _HALT_IM_PROZESS == f"{route}:unklar":
+            _HALT_IM_PROZESS = None
+        self._sperre_behalten = False
+
     def _halt_schreiben(self, route, status):
         # Nur Route, Status, Zeit. Kein Inhalt, kein Schluessel. Zuerst der Merker im Prozess (fail-closed).
         # Codex 8bfaf12 P2-1: zuerst Sperre behalten und Merker setzen, dann schreiben. Bricht das Schreiben
@@ -282,6 +289,37 @@ class EulerRest:
                     pass  # verwaiste Sperre -> naechster Lauf fragt nicht an (fail-closed)
 
     def _anfrage(self, route, path, params, schluessel):
+        """Codex 2fb3957: aeussere Huelle. Jede Ausnahme aus der Anfrage (inkl. Schluessel lesen, Netz, Schliessen)
+        wird nur eingeordnet und erst AUSSERHALB aller except/finally neu geworfen: gleiche Art, ohne
+        Originalmeldung, ohne Kette, ohne Frames der inneren Anfrage. Der Schluessel liegt nur im Halter und
+        wird in jedem Fall verworfen."""
+        halter = {"kopf": None}
+        art, wert, code = None, None, None
+        try:
+            return self._anfrage_innen(route, path, params, schluessel, halter)
+        except KatalogGesperrt as exc:
+            art, wert = "sperre", str(exc)  # nur eigene, kurze Codes
+            exc.__traceback__ = None
+        except RuntimeError as exc:
+            m = str(exc)
+            art, wert = "netz", (m if re.fullmatch(r"netz_[A-Za-z0-9_]{1,60}", m) else "netz_unbekannt")
+            exc.__traceback__ = None
+        except BaseException as exc:
+            if isinstance(exc, Exception):
+                art, wert = "intern", "intern_" + type(exc).__name__
+            else:
+                art = "abbruch"
+                wert, code = _abbruch_einordnen(exc)
+            exc.__traceback__ = None
+        finally:
+            halter["kopf"] = None  # Schluessel in jedem Fall verwerfen
+        if art == "sperre":
+            raise KatalogGesperrt(wert)
+        if art == "abbruch":
+            _abbruch_werfen(wert, code)
+        raise RuntimeError(wert)
+
+    def _anfrage_innen(self, route, path, params, schluessel, halter):
         # Codex-Review 4ce45f9 Punkt 2: auch bei direktem Aufruf alle Schranken unmittelbar vor dem Netz
         if KATALOGE_AKTIV is not True:
             raise KatalogGesperrt("schalter_aus")
@@ -293,7 +331,7 @@ class EulerRest:
             raise KatalogGesperrt("route_nicht_freigegeben")
         self._schranken(route, path, params)
         self._pruefe_halt()
-        kopf = self._kopf()  # vor Kontingent und Netz: fehlt der Schluessel, wird nichts verbraucht
+        halter["kopf"] = self._kopf()  # vor Kontingent und Netz: fehlt der Schluessel, wird nichts verbraucht
         verbrauch = self._kontingent_buchen(route)
         ziel = path + ("?" + urlencode(sorted(params.items())) if params else "")
         # Codex P2 / Review 4ce45f9 Punkt 3: Gesamtfrist ab Verbindungsaufbau; ein Zeitgeber schliesst den
@@ -327,6 +365,9 @@ class EulerRest:
         abbruch = None  # Klasse der Abbruchausnahme (KeyboardInterrupt, SystemExit, ...) oder None
         abbruch_code = None
         r = None
+        sperrstatus = False
+        schliess_abbruch = None
+        teile, groesse = [], 0
         try:
             conn = self._verbindung(HOST, timeout=TIMEOUT_S)  # Codex P2: auch Konstruktorfehler filtern
             wecker.start()
@@ -351,8 +392,11 @@ class EulerRest:
                 raise KatalogGesperrt("halt")  # ausserhalb des except (Codex 8bfaf12 P2-4)
             if abgelaufen.is_set() or time.monotonic() > ende:
                 raise TimeoutError
+            # Codex 2fb3957 P2-1: Halt VOR dem Senden vormerken (Merker + Sperre behalten), erst bei eindeutigem
+            # Ausgang zuruecknehmen. Ein Abbruch an beliebiger Stelle danach bleibt so fail-closed.
+            self._halt_vormerken(route, "unklar")
             gesendet = True  # Pruefer A R4: VOR dem Senden setzen (Teilversand zaehlt als gesendet)
-            conn.request("GET", ziel, headers=kopf)
+            conn.request("GET", ziel, headers=halter["kopf"])
             if abgelaufen.is_set():
                 raise TimeoutError
             r = conn.getresponse()
@@ -360,22 +404,20 @@ class EulerRest:
             if status in (401, 403, 429):
                 # KATALOG-1718: Halt direkt nach der Statuszeile, Body gar nicht lesen
                 self._halt_schreiben(route, status)
-                self._gemerkt[schluessel] = (status, None)
-                self._log(route, "abgerufen", status, verbrauch)
-                return status, None
-            teile, groesse = [], 0
-            while True:
+                sperrstatus = True
+            else:
+                while True:
+                    if abgelaufen.is_set() or time.monotonic() > ende:
+                        raise TimeoutError
+                    stueck = r.read(65536)
+                    if not stueck:
+                        break
+                    groesse += len(stueck)
+                    if groesse > MAX_BYTES:
+                        raise ValueError("zu_gross")
+                    teile.append(stueck)
                 if abgelaufen.is_set() or time.monotonic() > ende:
-                    raise TimeoutError
-                stueck = r.read(65536)
-                if not stueck:
-                    break
-                groesse += len(stueck)
-                if groesse > MAX_BYTES:
-                    raise ValueError("zu_gross")
-                teile.append(stueck)
-            if abgelaufen.is_set() or time.monotonic() > ende:
-                raise TimeoutError  # Codex P2: EOF erst nach Fristablauf zaehlt nicht
+                    raise TimeoutError  # Codex P2: EOF erst nach Fristablauf zaehlt nicht
         except BaseException as exc:  # Pruefer A R4: auch KeyboardInterrupt/SystemExit nach dem Senden halten
             # Codex 614b168 (Rest P2-4): hier NUR einordnen und den Halt ohne Dateizugriff vormerken.
             # Halt schreiben, Log und Werfen erst ausserhalb des except, damit keine neue Ausnahme die
@@ -384,8 +426,7 @@ class EulerRest:
                 sperr_grund = str(exc)  # HALT-1747: vor dem Versand gesperrt
             else:
                 if gesendet:
-                    self._halt_vormerken(route, "unklar")  # fail-closed schon vor dem Verlassen des except
-                    halt_noetig = True
+                    halt_noetig = True  # Merker und Sperre sind schon vor dem Senden vorgemerkt
                 fehler_name = type(exc).__name__
                 if not isinstance(exc, Exception):
                     abbruch, abbruch_code = _abbruch_einordnen(exc)
@@ -393,35 +434,42 @@ class EulerRest:
             del exc
         finally:
             wecker.cancel()  # Zeitgeber auf jedem Weg beenden
-            if r is not None:  # Codex 8bfaf12 P2-5: Antwort (auch bei Connection: close) immer schliessen
+            # Codex 2fb3957 P2-2: jede Ressource einzeln schliessen; ein Abbruch beim Schliessen wird nur
+            # eingeordnet und erst nach dem finally (ohne Meldung, ohne Kette) weitergegeben
+            for obj in [r, conn] + list(gehaltene):
+                zu = getattr(obj, "close", None) if obj is not None else None
+                if not callable(zu):
+                    continue
                 try:
-                    r.close()
+                    zu()
                 except Exception:
                     pass
-            if conn is not None:
-                try:
-                    conn.close()
-                except Exception:
-                    pass  # Codex P2: Fehler beim Schliessen nicht nach aussen
-            for sock in gehaltene:  # Pruefer A/B R5: eigene Sockets auf jedem Weg schliessen
-                try:
-                    sock.close()
-                except Exception:
-                    pass
-            del kopf  # Schluessel nicht laenger als noetig im Frame halten
+                except BaseException as fehler_zu:
+                    if schliess_abbruch is None:
+                        schliess_abbruch = _abbruch_einordnen(fehler_zu)
+                    fehler_zu.__traceback__ = None
+                    del fehler_zu
+            halter["kopf"] = None  # Schluessel in jedem Fall verwerfen
         if sperr_grund is not None:
             self._log(route, "halt_vor_versand", None, verbrauch)
             raise KatalogGesperrt(sperr_grund)  # ausserhalb des except: keine Verkettung
+        if halt_noetig:
+            # Review 4ce45f9 Punkt 1: Anfrage abgeschickt, Ausgang unklar -> dauerhaft halten. Merker und
+            # Sperre sind schon vor dem Senden vorgemerkt; ein Abbruch hier bleibt fail-closed.
+            self._halt_schreiben(route, "unklar")
         if fehler_name is not None:
-            if halt_noetig:
-                # Review 4ce45f9 Punkt 1: Anfrage abgeschickt, Ausgang unklar -> dauerhaft halten. Merker und
-                # Sperre sind schon vorgemerkt; ein Abbruch hier bleibt fail-closed und hat keinen __context__.
-                self._halt_schreiben(route, "unklar")
             self._log(route, "netzfehler", None, verbrauch)
-            if abbruch is not None:
-                _abbruch_werfen(abbruch, abbruch_code)  # neu, ohne Originalmeldung, ohne Kette
+        if abbruch is None and schliess_abbruch is not None:
+            abbruch, abbruch_code = schliess_abbruch  # Halt bleibt vorgemerkt (Ausgang nicht eindeutig)
+        if abbruch is not None:
+            _abbruch_werfen(abbruch, abbruch_code)  # neu, ohne Originalmeldung, ohne Kette
+        if fehler_name is not None:
             # Pruefer A R4: ausserhalb des except-Blocks erzeugt -> kein __context__ mit Original-Ausnahme
             raise RuntimeError(f"netz_{fehler_name}")
+        if sperrstatus:
+            self._gemerkt[schluessel] = (status, None)
+            self._log(route, "abgerufen", status, verbrauch)
+            return status, None
         try:
             doc = json.loads(b"".join(teile), object_pairs_hook=_eindeutig)
         except (ValueError, RecursionError):
@@ -429,6 +477,7 @@ class EulerRest:
         if type(doc) is not dict:
             doc = None
         ergebnis = (status, doc)
+        self._halt_zuruecknehmen(route)  # eindeutiger Ausgang: Vormerkung "unklar" zuruecknehmen
         self._gemerkt[schluessel] = ergebnis
         self._log(route, "abgerufen", status, verbrauch)
         return ergebnis

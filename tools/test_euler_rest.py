@@ -1066,6 +1066,110 @@ class Codex614b168(Basis):
         self.assertTrue((self.ordner / E.HALT_DATEI).exists())
 
 
+class Codex2fb3957(Basis):
+    """Codex-Review zu 2fb3957: Ausnahme direkt fangen, Kette, Bericht und Frame-Lokale ohne Schluessel."""
+
+    def _ohne_schluessel(self, exc):
+        import traceback
+        self.assertIsNone(exc.__context__)
+        self.assertIsNone(exc.__cause__)
+        self.assertNotIn(KEY, "".join(traceback.format_exception(exc)))
+        self.assertNotIn(KEY, repr(exc.args))
+        tb = exc.__traceback__
+        while tb is not None:
+            for name, wert in tb.tb_frame.f_locals.items():
+                self.assertNotIn(KEY, repr(wert), f"Frame {tb.tb_frame.f_code.co_name}: {name}")
+            tb = tb.tb_next
+
+    def _fang(self, c):
+        try:
+            c._get("/webcast/agencies/catalog/search", {"query": "ZOE STAR", "page": 1})
+        except BaseException as exc:  # direkt fangen, Traceback behalten
+            return exc
+        self.fail("keine Ausnahme")
+
+    def test_p2_1_abbruch_im_handler_nach_senden(self):
+        # Netzfehler mit Schluessel nach dem Senden, dann Abbruch waehrend der Behandlung (Protokoll)
+        v, st = attrappe()
+        alt = v.request
+
+        def request(selbst, *a, **kw):
+            alt(selbst, *a, **kw)
+            raise OSError("netz " + KEY)
+        v.request = request
+        c = E.EulerRest(lambda: KEY, self.ordner, lauf_id="l1", sitzung_id="s1", verbindung=v, uhr=UHR)
+        with mock.patch.object(E.EulerRest, "_log", side_effect=KeyboardInterrupt("log " + KEY)):
+            exc = self._fang(c)
+        self.assertIsInstance(exc, KeyboardInterrupt)
+        self._ohne_schluessel(exc)
+        self.assertIsNotNone(E._HALT_IM_PROZESS)  # Halt war schon vor dem Senden vorgemerkt
+        # kein erneuter Versand: Haltdatei (regulaer geschrieben) oder liegengebliebene Sperrdatei stoppt alle
+        self.assertTrue((self.ordner / E.HALT_DATEI).exists() or (self.ordner / E.SPERR_LOCK).exists())
+        E._HALT_IM_PROZESS = None  # "anderer Prozess"
+        c2, st2 = self.client()
+        self.assertIn(E.suche_agenturen(c2, "andere")[0], ("gesperrt_halt", "gesperrt_belegt"))
+        self.assertEqual(st2["anfragen"], 0)
+        self.assertEqual(st["anfragen"], 1)
+
+    def test_p2_1_abbruch_direkt_nach_senden(self):
+        v, st = attrappe()
+        v.getresponse = lambda selbst: (_ for _ in ()).throw(KeyboardInterrupt("x " + KEY))
+        c = E.EulerRest(lambda: KEY, self.ordner, lauf_id="l1", sitzung_id="s1", verbindung=v, uhr=UHR)
+        exc = self._fang(c)
+        self.assertIsInstance(exc, KeyboardInterrupt)
+        self._ohne_schluessel(exc)
+        self.assertIsNotNone(E._HALT_IM_PROZESS)
+
+    def test_p2_2_abbruch_beim_schliessen(self):
+        v, st = attrappe(body={"code": 200, "agencies": [], "has_more": False})
+        zu = {"conn": 0}
+
+        def conn_close(selbst):
+            zu["conn"] += 1
+            raise SystemExit("conn " + KEY)
+        v.close = conn_close
+        c = E.EulerRest(lambda: KEY, self.ordner, lauf_id="l1", sitzung_id="s1", verbindung=v, uhr=UHR)
+        with mock.patch.object(Antwort, "close", lambda selbst: (_ for _ in ()).throw(KeyboardInterrupt("r " + KEY)),
+                               create=True):
+            exc = self._fang(c)
+        self.assertIsInstance(exc, KeyboardInterrupt)  # erster Abbruch gewinnt
+        self._ohne_schluessel(exc)
+        self.assertEqual(zu["conn"], 1)  # trotz Abbruch bei r.close wurde auch conn.close versucht
+        self.assertIsNotNone(E._HALT_IM_PROZESS)  # Ausgang nicht eindeutig -> Halt bleibt vorgemerkt
+        self.assertTrue((self.ordner / E.SPERR_LOCK).exists())
+
+    def test_p2_2_erfolg_nimmt_vormerkung_zurueck(self):
+        c, st = self.client(body={"code": 200, "agencies": [], "has_more": False})
+        self.assertEqual(E.suche_agenturen(c, "ZOE STAR")[0], "empty")
+        self.assertIsNone(E._HALT_IM_PROZESS)
+        self.assertFalse((self.ordner / E.SPERR_LOCK).exists())
+        self.assertFalse((self.ordner / E.HALT_DATEI).exists())
+
+    def test_p2_3_abbruch_beim_schluessel_lesen(self):
+        for abbruch in (KeyboardInterrupt("k " + KEY), SystemExit("s " + KEY)):
+            with self.subTest(abbruch=type(abbruch).__name__):
+                E._HALT_IM_PROZESS = None
+
+                def provider():
+                    raise abbruch
+                v, st = attrappe()
+                c = E.EulerRest(provider, self.ordner, lauf_id="l1", sitzung_id="s1", verbindung=v, uhr=UHR)
+                exc = self._fang(c)
+                self.assertIsInstance(exc, type(abbruch))
+                self._ohne_schluessel(exc)
+                if isinstance(exc, SystemExit):
+                    self.assertIsNone(exc.code)  # Text-Code wird nicht uebernommen
+                self.assertEqual(st["anfragen"], 0)
+                self.assertIsNone(E._HALT_IM_PROZESS)  # nichts gesendet -> kein Halt
+                self.assertFalse((self.ordner / E.SPERR_LOCK).exists())
+
+    def test_p3_frames_bei_netzfehler(self):
+        c, st = self.client(fehler=OSError("netz " + KEY))
+        exc = self._fang(c)
+        self.assertIsInstance(exc, RuntimeError)
+        self._ohne_schluessel(exc)
+
+
 class DedupKontingent(Basis):
     def test_dedup_im_lauf(self):
         c, st = self.client(body={"code": 200, "agencies": [], "has_more": False})
