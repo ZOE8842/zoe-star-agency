@@ -649,6 +649,28 @@ class Zuteilung(Basis):
         self.assertEqual(zuteilen(self.p.kontroll, [kandidat(market="DE")], []), 0)
         self.assertEqual(zuteilen(self.p.kontroll, [kandidat(market="FR", room_id="7000000000000000001")], []), 1)
 
+    def test_fremde_sec_uid_erneuert_keine_sichtung(self):
+        """SICHTUNG-0020 (Buero, 24.12.): eine Sichtung derselben room_id mit abweichender gueltiger sec_uid
+        (anderer Creator) liefert weder Frische noch den fruehesten Zeitpunkt; ohne sec_uid wie bisher."""
+        jetzt = datetime.fromtimestamp(T.NOW / 1000, timezone.utc)
+        for markt in ("DE", "FR"):
+            with self.subTest(markt=markt):
+                r = kandidat(market=markt, status_at=E.iso(T.NOW - 400000))
+                fremd = dict(sichtungen(T.ROOM, 1)[0], sec_uid="B" * 24)
+                gleich = dict(sichtungen(T.ROOM, 30)[0], sec_uid=CREATOR)
+                self.assertIsNone(Z._zeile(r, [fremd], set(), jetzt))           # fremd macht nicht frisch
+                self.assertIsNotNone(Z._zeile(r, [gleich], set(), jetzt))
+                self.assertIsNotNone(Z._zeile(r, sichtungen(), set(), jetzt))   # ohne sec_uid: wie bisher
+                # fremde, aeltere Sichtung verschiebt den fruehesten Zeitpunkt nicht
+                frisch = kandidat(market=markt, status_at=E.iso(T.NOW - 30000))
+                alt_fremd = dict(sichtungen(T.ROOM, 200)[0], sec_uid="B" * 24)
+                z = Z._zeile(frisch, [alt_fremd, gleich], set(), jetzt)
+                self.assertEqual(E.timestamp(z["started_at"]), T.NOW - 30000)
+                # ungueltige oder fehlende sec_uid: bisheriges Verhalten (zaehlt mit)
+                kaputt = dict(sichtungen(T.ROOM, 200)[0], sec_uid="kurz")
+                z = Z._zeile(frisch, [kaputt, gleich], set(), jetzt)
+                self.assertEqual(E.timestamp(z["started_at"]), T.NOW - 200000)
+
     def test_nur_frisch_gesehene_raeume(self):
         """Pruefer-2 R2 P3-1: letzte Sichtung (Feed oder status_at) hoechstens 5 Min. vor dem Schreiben."""
         alt = kandidat(status_at=E.iso(T.NOW - 301_000))

@@ -77,7 +77,12 @@ def _zeile(r: dict, rows, team_handles, jetzt: datetime) -> dict | None:
             return None
         if not (isinstance(handle, str) and HANDLE_RE.fullmatch(handle)):
             return None
-        seen = [x.get("_batch_at") for x in rows or () if isinstance(x, dict) and str(x.get("room_id") or "") == room]
+        # SICHTUNG-0020 (Buero, 24.12.): eine Sichtung mit abweichender gueltiger Creator-ID (sec_uid) darf weder
+        # Frische noch den fruehesten Zeitpunkt liefern. Ohne oder mit ungueltiger sec_uid: wie bisher.
+        seen = [x.get("_batch_at") for x in rows or ()
+                if isinstance(x, dict) and str(x.get("room_id") or "") == room
+                and (not isinstance(x.get("sec_uid"), str) or not CREATOR_RE.fullmatch(x["sec_uid"])
+                     or x["sec_uid"] == creator)]
         seen = [s for s in seen if isinstance(s, datetime) and s.tzinfo is not None and s <= jetzt]
         status = datetime.fromisoformat(str(r.get("status_at")).replace("Z", "+00:00"))
         if status.tzinfo is None or status > jetzt:
