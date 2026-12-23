@@ -38,8 +38,17 @@ export async function pageRooms(sb: SupabaseClient, market: ZoeMarket, profiles:
 
 // Separate from current-room filters, alerts and eligibility. Use a single bounded
 // time interval so an older event cannot become a new notification.
+/** Hotfix 7.1.9 (Codex-P2): Obergrenze der 30-Tage-Historie je Abfrage; darueber nur das aktuelle Fenster. */
+export const HISTORY_MAX_EVENTS = 3000;
+
 export async function supporterHistory(sb: SupabaseClient, market: ZoeMarket, data: LiveData, now: number) {
   const boundary = now - 6 * 3600000;
+  // Erst zaehlen (nur Kopf), dann lesen: kein unbegrenzter Vollabruf bei wachsendem Bestand
+  const head = await sb.from("live_room_events").select("event_id", { count: "exact", head: true })
+    .eq("supporter_marked", true).eq("market", market)
+    .gte("occurred_at", iso(now - month)).lte("occurred_at", iso(boundary));
+  if (head.error || typeof head.count !== "number") throw new Error("support_history_incomplete");
+  if (head.count > HISTORY_MAX_EVENTS) throw new Error("support_history_too_large");
   const events = await readMarkedEvents(sb, iso(now - month), iso(boundary), market);
   if (!events.data) throw new Error("support_history_incomplete");
   const rows = [

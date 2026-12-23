@@ -170,7 +170,8 @@ export function toRoom(row: RoomRow): LiveRoom | null {
     live: row.status === "live" ? true : row.status === "ended" ? false : null,
     at,
     start,
-    diamonds: num(row.diamonds_session),
+    // 7.1.9 (02/ChatGPT): diamonds_session ist Geschenke × Katalogpreis; bei room_ws ganz ignorieren
+    diamonds: row.source === "room_ws" ? null : num(row.diamonds_session),
     row,
   };
 }

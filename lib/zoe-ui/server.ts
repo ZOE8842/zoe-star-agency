@@ -469,7 +469,8 @@ function candRooms(data: LiveData): CandRoom[] {
     neu: !r.row.in_master && Array.isArray(r.row.labels) && (r.row.labels.includes("neu") || r.row.labels.includes("backstage")),
     backstage: !r.row.in_master && Array.isArray(r.row.labels) && r.row.labels.includes("backstage"),
     frSuche: r.row.market === "FR" && Array.isArray(r.row.labels) && r.row.labels.includes("fr_suche"),
-    diamonds: r.row.diamonds_session === null ? null : Number(r.row.diamonds_session),
+    // 7.1.9: berechneter Raumwert (Geschenke × Katalogpreis); bei room_ws ignoriert
+    diamonds: r.row.diamonds_session === null || r.row.source === "room_ws" ? null : Number(r.row.diamonds_session),
     measuredAt: r.row.measured_at ? Date.parse(r.row.measured_at) : null,
     viewersNow: r.row.viewers_now,
     viewersTotal: r.row.viewers_total,
@@ -877,7 +878,8 @@ export async function zoeQueryData(
       .eq("role", "creator").eq("status", "active").in("tiktok_username", ownHandles) : null,
   ]);
   const history = supportResult.status === "fulfilled" ? supportResult.value : null;
-  if (supportResult.status === "rejected") extrasMissing.push("Supporter-Historie");
+  if (supportResult.status === "rejected") extrasMissing.push(String((supportResult.reason as Error)?.message) === "support_history_too_large"
+    ? "Supporter-Historie (über 3.000 Ereignisse, nur aktuelles 6-Std.-Fenster)" : "Supporter-Historie");
   if (roomsResult.status === "rejected") extrasMissing.push("Raumhistorie");
   const historyRooms = roomsResult.status === "fulfilled" ? roomsResult.value : data.rooms;
   const getCreatorDetail = prepareCreatorDetails({ ...data, rooms: historyRooms }, now);

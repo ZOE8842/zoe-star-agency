@@ -88,6 +88,8 @@ export interface ZoeProfile {
   measuredDuration?: boolean;
   /** Hotfix 7.1.9: ungefaehrer Start = Messzeit des Teamstands minus gemessene Dauer (Anzeige "seit ca.") */
   seitCa?: number;
+  /** Hotfix 7.1.9: Diamantenwert ist berechnet (Geschenke × Katalogpreis), kein Backstage-Messwert */
+  diamondsCalc?: boolean;
   /** Hotfix 7.1.9: Schaetzwerte laut Backstage (nie Messwert, nie zum Sortieren) */
   viewsEst?: number | null;
   averageEst?: number | null;
@@ -698,7 +700,7 @@ export function ownMetrics(
   live: boolean | null,
   room: CandRoom | undefined,
   now: number,
-): Pick<ZoeProfile, "diamonds" | "eyes" | "minutes" | "views" | "likes" | "notes" | "backstageRoomId" | "plays" | "average" | "measuredDuration" | "seitCa" | "viewsEst" | "averageEst"> {
+): Pick<ZoeProfile, "diamonds" | "eyes" | "minutes" | "views" | "likes" | "notes" | "backstageRoomId" | "plays" | "average" | "measuredDuration" | "seitCa" | "viewsEst" | "averageEst" | "diamondsCalc"> {
   const notes: ZoeNotes = {};
   // Codex P2: liefert Backstage eine Raum-ID, gilt nur ein Feed-Raum mit GENAU dieser ID.
   // Sonst keine Kennzahlen aus einem anderen LIVE mischen.
@@ -713,9 +715,11 @@ export function ownMetrics(
     return { diamonds: null, eyes: null, minutes: null, views: null, likes: null, notes, backstageRoomId: undefined };
   }
   let diamonds: number | null = o.diamonds;
+  let diamondsCalc = false;
   if (diamonds === null) {
     if (room && room.diamonds !== null) {
       diamonds = room.diamonds;
+      diamondsCalc = true;
       // Hotfix 7.1.9 (02): diamonds_session war Anzahl x Katalogpreis, kein Messwert -> klar "berechnet"
       notes.diamonds = room.diamondsPartial
         ? "berechnet (Geschenke × Katalogpreis), erst ab Beobachtungsbeginn, kein Backstage-Wert"
@@ -748,6 +752,7 @@ export function ownMetrics(
     plays: team?.plays ?? null,
     average: team?.average ?? null,
     measuredDuration: team?.duration != null,
+    ...(diamondsCalc ? { diamondsCalc: true } : {}),
     ...(team?.totalEst != null ? { viewsEst: team.totalEst } : {}),
     ...(team?.avgEst != null ? { averageEst: team.avgEst } : {}),
     ...(team?.duration != null && o.teamMeasuredAt != null && o.teamMeasuredAt <= now ? { seitCa: o.teamMeasuredAt - team.duration * 1000 } : {}),

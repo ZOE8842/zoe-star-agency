@@ -72,3 +72,21 @@ test('Kalibrierung 02: Zuschauer-Schaetzwerte (_est) nur als "ca. … (Schätzun
   assert.match(ui, /'ca\. Ø '\+fmt\(Math\.round\(p\.averageEst\)\)\+' \(Schätzung laut Backstage\)'/)
   assert.doesNotMatch(read('lib/zoe-ui/model.ts'), /viewsEst[^\n]*sort|averageEst[^\n]*sort/)
 })
+
+test('Codex-P2 R1: berechnete Diamanten auch bei eigenen Creatorn gekennzeichnet; room_ws-Raumwert ignoriert; Historie begrenzt', async () => {
+  const M = await load('lib/zoe-ui/model.ts')
+  const now = Date.parse('2026-12-23T01:30:00Z')
+  const room = {id: 'x', market: 'DE', room: '7700000000000000001', status: 'live', at: now - 60_000, start: now - 600_000, startKnown: true,
+    inMaster: false, isTeam: true, diamonds: 321, viewersNow: null, viewersTotal: null, likes: null, measuredAt: now - 60_000}
+  const m = M.ownMetrics({market: 'DE', handle: 'a', listed: true, diamonds: null, roomId: '7700000000000000001'}, true, room, now)
+  assert.equal(m.diamonds, 321)
+  assert.equal(m.diamondsCalc, true)
+  assert.match(m.notes.diamonds, /berechnet/)
+  const ui = read('vendor/zoe-ui/src/ui.js')
+  assert.match(ui, /\[\[p\.own&&!p\.diamondsCalc\?'Diamanten':'Diamanten \(berechnet\)'/)
+  assert.match(read('lib/live/data.ts'), /diamonds: row\.source === "room_ws" \? null : num\(row\.diamonds_session\),/)
+  assert.match(read('lib/zoe-ui/server.ts'), /r\.row\.source === "room_ws" \? null : Number\(r\.row\.diamonds_session\)/)
+  const h = read('lib/zoe-ui/history.ts')
+  assert.match(h, /export const HISTORY_MAX_EVENTS = 3000;/)
+  assert.ok(h.indexOf('if (head.count > HISTORY_MAX_EVENTS)') < h.indexOf('await readMarkedEvents('), 'erst zaehlen, dann lesen')
+})
