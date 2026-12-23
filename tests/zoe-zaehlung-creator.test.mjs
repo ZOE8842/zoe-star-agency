@@ -184,3 +184,17 @@ test('Vortags-Masterbeleg: heutiger Raum mit rohem Beleg zaehlt weiter; ohne Fel
   const SRV = readFileSync(new URL('../lib/zoe-ui/server.ts', import.meta.url), 'utf8')
   assert.match(SRV, /inMasterRaw: r\.row\.in_master === true,/)
 })
+
+test('Folgecommit d8d27ce (Pruefer A/B P2): Vortags-Master mit frei geprueftem heutigem Raum - Zaehlerfolge geht auf', () => {
+  const jetzt = Date.parse('2026-12-23T00:30:00Z')                    // 01:30 Berlin, Vortagsraum noch im Fenster
+  const inp = input([
+    room('secV', 900, {at: Date.parse('2026-12-22T22:00:00Z'), start: Date.parse('2026-12-22T21:00:00Z')}),
+    room('secV', 901, {inMaster: true, inMasterRaw: false, at: jetzt - 60_000, start: jetzt - 600_000}),
+  ], {now: jetzt, checks: [{id: 'secV', market: 'DE', room: '901', at: jetzt - 30_000, eligible: true}],
+     freeIds: {DE: new Set(['secV']), FR: new Set()}})
+  const f = M.funnelFor(inp, M.buildCandidates(inp), 'DE')
+  assert.equal(f.master, 0)
+  assert.ok(f.visibleBySource.master <= f.master, JSON.stringify(f.visibleBySource))
+  const angezeigt = f.freeFresh - f.reserved - f.globalOff - f.hiddenMine
+  assert.equal(angezeigt, f.visibleBySource.master + f.masterAlsNeu)
+})
