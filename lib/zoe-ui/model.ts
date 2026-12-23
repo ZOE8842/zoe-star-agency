@@ -460,7 +460,9 @@ export function funnelFor(input: CandInput, list: ZoeProfile[], market: ZoeMarke
   const master = rest.filter((id) => masterIds.has(id) && latest.get(id)!.at <= input.now);
   // Codex P2-1 (35f5156): die Aufteilung nach Quelle folgt der Karte (Kennung des juengsten Raums wie bis 0453cda),
   // nicht der Creator-Abdeckung - eine Karte "neu" zaehlt als neu, auch wenn der Creator heute einen Masterraum hat
-  const masterSet = new Set(rest.filter((id) => latest.get(id)!.inMaster));
+  // Folgecommit d8d27ce (Pruefer A/B P2): Kartenquelle (vererbt) nur fuer heute belegte Master, sonst geht die
+  // Zaehlerfolge nicht auf (Vortags-Master zaehlt nicht in master, darf also nicht in visibleBySource.master)
+  const masterSet = new Set(master.filter((id) => latest.get(id)!.inMaster));
   const byId = new Map(list.filter((p) => p.market === market && !p.own).map((p) => [p.id, p]));
   // Gleiches Sichtbarkeitskriterium wie countsFor. Die bisherigen Vorstufen
   // zählen nur die Masterliste. byId enthält den ganzen Markt vor Seitenteilung.
