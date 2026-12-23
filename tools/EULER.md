@@ -63,3 +63,9 @@ Gleichheitstests: `tools/test_zoe_euler_angleich.py` lädt `supporter_gifts.py` 
 - Vier Zustände (`ZUSTAENDE`): `lokale_startsperre` (GESPERRT.txt oder keine Freigabe, Euler nicht kontaktiert), `euler_ungeprueft` (kein Versuch oder kein belegter Euler-Code), `euler_abgelehnt` (HTTP-Status beim Handshake oder Schließcode von Euler, auch unbekannte Codes), `verbunden` (mit `ende=normal_<code>` bei 1000/4005/4404). Die lokale Sperre erscheint nie als Euler-Fehler.
 - Die Prüfung der GESPERRT.txt vor dem Handshake ist unverändert (kein Ausnahmeweg, kein Ablauf).
 - Die Zuordnung des lokalen Altleserstatus nur zum Direktleser ist NICHT umgesetzt (Geltungsbereich nicht belegt, Prüfung bei 02/04).
+
+### EULER-STATUS-TEST-0641 und Versuchsbuch (vorbereitet, nicht integriert)
+
+- "verbunden" nur mit Raumbeleg: mindestens eine Webcast-Nachricht mit passender `common.roomId` (Feld typisiert in v3.d.ts, echter Mitschnitt fehlt). Offener Socket, ignorierte Frames, `room.status` (connected/connecting), `roomInfo` oder `workerInfo` sind kein Beleg; ohne Beleg bleibt der Zustand `euler_ungeprueft`, auch bei 1000/4005/4404. Widerspruch (falsche roomId) stoppt. Ergebnis zählt `ereignisse` getrennt vom Beleg. Keine Rohframes, keine Personendaten.
+- Nur die eigene Sperre (`LokaleStartsperre`) gilt als lokaler Stopp; ein anderer PermissionError aus connect() ist `euler_ungeprueft`.
+- `VersuchsBuch(path)`: dauerhaft je Markt und Raum ein Versuch über Läufe hinweg; nach Fehler ohne Euler-Code oder Ablehnung `pruefung_noetig = true` und kein neuer Versuch, bis ein Mensch zurücksetzt; nicht lesbarer Stand -> kein Versuch. Nutzung: `reserve_once=buch.reserve_once`, danach `buch.nach_ergebnis(ergebnis_oder_ausnahme)`.

@@ -108,17 +108,47 @@ class Geschlossen(Exception):
 @patch("websockets.sync.client.connect")
 @patch("zoe_euler.time.time_ns", return_value=NOW * 1000000)
 class TestSchliesscodes(unittest.TestCase):
-    def lauf(self, connect, code):
+    def lauf(self, connect, code, frames=()):
         ws = MagicMock()
-        ws.recv.side_effect = Geschlossen(code)
+        ws.recv.side_effect = [json.dumps(f) for f in frames] + [Geschlossen(code)]
         connect.return_value.__enter__.return_value = ws
         with tempfile.TemporaryDirectory() as tmp:
             return run(tmp, reserve=MagicMock(return_value=True))
 
     def test_normales_ende_ist_keine_ablehnung(self, clock, connect):
+        # 0641: je Code mit und ohne Raumbeleg; ohne Beleg bleibt es ungeprueft
+        beleg = dict(messages=[msg()])
         for code in (1000, 4005, 4404):
             out = self.lauf(connect, code)
-            self.assertEqual((out["zustand"], out["ende"]), ("verbunden", f"normal_{code}"), code)
+            self.assertEqual((out["zustand"], out["ende"], out["raumbeleg"]), ("euler_ungeprueft", f"normal_{code}", False), code)
+            out = self.lauf(connect, code, [beleg])
+            self.assertEqual((out["zustand"], out["ende"], out["raumbeleg"]), ("verbunden", f"normal_{code}", True), code)
+            self.assertEqual(out["ereignisse"], 1, code)
+
+    def test_kein_beleg_aus_status_oder_roominfo(self, clock, connect):
+        # room.status connected/connecting und roomInfo (Struktur nicht belegt) sind kein Verbindungsbeleg
+        for frames in ([dict(messages=[dict(type="room.status", data=dict(roomId=ROOM, state="connected"))])],
+                       [dict(messages=[dict(type="room.status", data=dict(roomId=ROOM, state="connecting"))])],
+                       [dict(messages=[dict(type="roomInfo", data=dict(roomId=ROOM))])],
+                       [dict(messages=[dict(type="roomInfo", data=dict(roomId="456"))])],
+                       [dict(messages=[dict(type="workerInfo", data=dict(schemaVersion="v3"))])], []):
+            out = self.lauf(connect, 1000, frames)
+            self.assertEqual((out["zustand"], out["raumbeleg"], out["ereignisse"]), ("euler_ungeprueft", False, 0), frames)
+
+    def test_widerspruch_stoppt(self, clock, connect):
+        falsch = msg()
+        falsch["data"]["common"]["roomId"] = "456"
+        for frames in ([dict(messages=[falsch])],
+                       [dict(messages=[dict(type="room.status", data=dict(roomId="456", state="connected"))])]):
+            with self.assertRaises(e.EulerUngeprueft):
+                self.lauf(connect, 1000, frames)
+
+    def test_fremder_permissionerror_ist_ungeprueft(self, clock, connect):
+        # Codex-P2 0637: ein PermissionError aus connect() ist keine lokale Sperre
+        connect.side_effect = PermissionError("netz")
+        with tempfile.TemporaryDirectory() as tmp, self.assertRaises(e.EulerUngeprueft) as c:
+            run(tmp, reserve=MagicMock(return_value=True))
+        self.assertEqual(e.zustand(c.exception), "euler_ungeprueft")
 
     def test_uebrige_codes_abgelehnt(self, clock, connect):
         for code in (4400, 4401, 4403, 4429, 4500, 4556, 4557, 1011, 4006, 4408, 4555, 4999):
@@ -129,6 +159,46 @@ class TestSchliesscodes(unittest.TestCase):
             connect.side_effect = Abgelehnt(status)
             with tempfile.TemporaryDirectory() as tmp, self.assertRaises(e.EulerAbgelehnt):
                 run(tmp, reserve=MagicMock(return_value=True))
+
+
+class TestVersuchsBuch(unittest.TestCase):
+    def test_dauerhaft_ueber_laeufe(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            pfad = Path(tmp) / "euler_versuche.json"
+            base = dict(market="DE", room_id=ROOM)
+            self.assertTrue(e.VersuchsBuch(pfad).reserve_once(base))
+            self.assertFalse(e.VersuchsBuch(pfad).reserve_once(base))          # neuer Lauf, gleicher Raum
+            self.assertTrue(e.VersuchsBuch(pfad).reserve_once(dict(base, room_id="9007199254740993999")))
+
+    def test_nach_fehler_ohne_code_halt_bis_mensch(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            pfad = Path(tmp) / "euler_versuche.json"
+            b = e.VersuchsBuch(pfad)
+            self.assertTrue(b.reserve_once(dict(market="DE", room_id="111")))
+            self.assertEqual(b.nach_ergebnis(e.EulerUngeprueft("source_stop_unknown")), "euler_ungeprueft")
+            self.assertFalse(b.reserve_once(dict(market="DE", room_id="222")))      # gleicher Prozess
+            self.assertFalse(e.VersuchsBuch(pfad).reserve_once(dict(market="FR", room_id="333")))  # neuer Lauf
+            self.assertTrue(json.loads(pfad.read_text())["pruefung_noetig"])
+            # Ablehnung haelt ebenfalls an; Erfolg nicht
+            p2 = Path(tmp) / "b2.json"
+            b2 = e.VersuchsBuch(p2)
+            b2.reserve_once(dict(market="DE", room_id="111"))
+            b2.nach_ergebnis({"zustand": "verbunden"})
+            self.assertTrue(e.VersuchsBuch(p2).reserve_once(dict(market="DE", room_id="222")))
+            b2.nach_ergebnis(e.EulerAbgelehnt("source_stop_4403"))
+            self.assertFalse(e.VersuchsBuch(p2).reserve_once(dict(market="DE", room_id="333")))
+            # Mensch setzt zurueck -> neuer Raum moeglich, alter bleibt verbraucht
+            data = json.loads(p2.read_text()); data["pruefung_noetig"] = False; p2.write_text(json.dumps(data))
+            self.assertTrue(e.VersuchsBuch(p2).reserve_once(dict(market="DE", room_id="444")))
+            self.assertFalse(e.VersuchsBuch(p2).reserve_once(dict(market="DE", room_id="111")))
+
+    def test_unlesbar_kein_versuch(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            pfad = Path(tmp) / "euler_versuche.json"
+            for inhalt in ("{kaputt", "[]", '{"rooms": "x", "pruefung_noetig": false}', '{"rooms": []}'):
+                pfad.write_text(inhalt)
+                self.assertFalse(e.VersuchsBuch(pfad).reserve_once(dict(market="DE", room_id="111")), inhalt)
+            self.assertFalse(e.VersuchsBuch(Path(tmp) / "fehlt" / "x.json").reserve_once(dict(market="DE", room_id="1")))
 
 
 class TestKeinAndererLeser(unittest.TestCase):

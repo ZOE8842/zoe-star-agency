@@ -226,6 +226,9 @@ class Room:
         common = data["common"]
         if common["roomId"] != self.base["room_id"]:
             raise RuntimeError("wrong_room")
+        # EULER-STATUS-TEST-0641: Raumbeleg = Webcast-Nachricht mit passender common.roomId. room.status,
+        # roomInfo oder workerInfo zaehlen nicht (in der Euler-Doku nicht belegt).
+        self.stats["raumbeleg"] += 1
         at = source_ms(common.get("createTime"))
         if at is None:
             self.stats["no_source_time"] += 1  # Punkt 8: ohne Zeitbeleg kein Ereignis, keine Ersatzzeit
@@ -452,6 +455,63 @@ def zustand(exc_or_result):
     return getattr(exc_or_result, "zustand", "euler_ungeprueft")
 
 
+class VersuchsBuch:
+    """Dauerhaftes Versuchsbudget ueber Laeufe hinweg (Abgleich 04 / Oberchat, 23.12.2026).
+
+    * Je Markt und Raum hoechstens EIN Euler-Versuch, dauerhaft (lokale JSON-Datei, atomar geschrieben).
+    * Nach einem Fehler ohne Euler-Code oder einer Ablehnung: KEIN neuer Versuch fuer irgendeinen Raum,
+      bis ein Mensch die Datei prueft und "pruefung_noetig" selbst zuruecksetzt.
+    * Ist der gespeicherte Stand nicht lesbar oder nicht schreibbar: kein Versuch.
+    Ersetzt nicht GESPERRT.txt; die Sperrpruefung in probe() bleibt davor."""
+
+    def __init__(self, path):
+        from pathlib import Path
+        self.path = Path(path)
+        self._halt = False  # auch wenn das Schreiben des Halts scheitert: dieser Prozess versucht nicht mehr
+
+    def _lesen(self):
+        if not self.path.exists():
+            return {"rooms": [], "pruefung_noetig": False}
+        data = json.loads(self.path.read_text(encoding="utf-8"))
+        if (not isinstance(data, dict) or not isinstance(data.get("rooms"), list)
+                or type(data.get("pruefung_noetig")) is not bool):
+            raise ValueError("versuchsbuch")
+        return data
+
+    def _schreiben(self, data):
+        import os
+        tmp = self.path.with_name(self.path.name + ".tmp")
+        tmp.write_text(json.dumps(data, ensure_ascii=True, sort_keys=True), encoding="utf-8")
+        os.replace(tmp, self.path)
+
+    def reserve_once(self, base, _handle=None):
+        try:
+            data = self._lesen()
+            key = f"{base['market']}:{base['room_id']}"
+            if self._halt or data["pruefung_noetig"] or key in data["rooms"]:
+                return False
+            data["rooms"].append(key)
+            self._schreiben(data)
+            return True
+        except Exception:
+            return False  # Stand nicht lesbar/schreibbar -> kein Versuch
+
+    def nach_ergebnis(self, exc_or_result):
+        """Nach Fehler ohne Code oder Ablehnung dauerhaft anhalten (bis zur Pruefung durch einen Menschen)."""
+        if isinstance(exc_or_result, (EulerUngeprueft, EulerAbgelehnt)):
+            self._halt = True
+            try:
+                data = self._lesen()
+            except Exception:
+                data = {"rooms": [], "pruefung_noetig": True}
+            data["pruefung_noetig"] = True
+            try:
+                self._schreiben(data)
+            except Exception:
+                pass  # Schreiben gescheitert: dieser Prozess haelt ueber _halt an; der Aufrufer meldet es
+        return zustand(exc_or_result)
+
+
 def probe(room, handle, api_key, *, control_dir, approved, reserve_once, watchlist):
     """Isolated diagnostic only. No room switching, retry, database or raw event output.
 
@@ -486,6 +546,14 @@ def probe(room, handle, api_key, *, control_dir, approved, reserve_once, watchli
                        "features.syntheticPresence": "false"})
     report, unique = Counter(), set()
     opened = False
+
+    def ergebnis(**extra):
+        # 0641: "verbunden" nur mit Raumbeleg; offener Socket, ignorierte Frames oder connecting reichen nicht.
+        # Ereignismenge getrennt vom Beleg. Keine Rohframes, keine Personendaten.
+        beleg = room.stats.get("raumbeleg", 0) > 0
+        return {"zustand": "verbunden" if beleg else "euler_ungeprueft", "raumbeleg": beleg,
+                "ereignisse": sum(v for k, v in report.items() if k == "visit" or k.startswith("gift_")),
+                "observed": dict(report), "diagnostics": dict(room.stats), **extra}
     try:
         # Never pass the URL, headers, raw exception or raw frames to application logs.
         logger = logging.Logger("zoe.euler.private", level=logging.CRITICAL + 1)
@@ -512,8 +580,9 @@ def probe(room, handle, api_key, *, control_dir, approved, reserve_once, watchli
                     for field in ("viewers_now", "likes_total"):
                         if field in metric:
                             report[field] += 1
-    except PermissionError:
-        # Sperre waehrend der Verbindung: lokaler Stopp, kein Euler-Fehler
+    except LokaleStartsperre:
+        # Sperre waehrend der Verbindung: lokaler Stopp, kein Euler-Fehler. Codex-P2: nur die eigene
+        # Sperre, nicht jeder PermissionError (connect() kann selbst einen werfen -> ungeprueft).
         raise LokaleStartsperre("stopped") from None
     except Exception as exc:
         # NUR-EULER-0637: kein zweiter Versuch, kein anderer Leser, kein Rueckfall. Der Aufrufer
@@ -524,13 +593,13 @@ def probe(room, handle, api_key, *, control_dir, approved, reserve_once, watchli
         if type(code) is int and opened and code in NORMALES_ENDE:
             # Abgleich 04 (BEFUND_EULER_WS 6.8): 1000 NORMAL, 4005 STREAM_END, 4404 NOT_LIVE sind keine
             # Ablehnung. Die Verbindung bestand und endete regulaer: Zustand "verbunden" mit Ende-Grund.
-            return {"zustand": "verbunden", "ende": f"normal_{code}", "observed": dict(report),
-                    "diagnostics": dict(room.stats)}
+            # 0641: verbunden nur mit Raumbeleg, sonst ungeprueft (auch bei normalem Ende)
+            return ergebnis(ende=f"normal_{code}")
         if type(code) is int:
             # alle uebrigen Codes (auch unbekannte und Zeitueberschreitungen) gelten wie die Stoppregel als Ablehnung
             raise EulerAbgelehnt(f"source_stop_{code}") from None
         raise EulerUngeprueft("source_stop_unknown") from None
-    return {"zustand": "verbunden", "observed": dict(report), "diagnostics": dict(room.stats)}
+    return ergebnis()
 
 
 if __name__ == "__main__":
