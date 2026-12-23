@@ -659,6 +659,7 @@ export interface CandCheck {
   room: string | null;
   eligible: boolean | null;
   at: number;
+  invite?: "regular" | "premium"; // nur aus der Prüfzeile (zoe:invite:*)
 }
 
 export interface CandDecision {
@@ -877,7 +878,9 @@ export function buildCandidates(input: CandInput): ZoeProfile[] {
     const checkById = new Map<string, CandCheck>();
     for (const check of input.checks) {
       if (check.market !== market) continue;
-      indexCheck(checkById, { id: check.id, room: check.room, market, at: check.at, eligible: check.eligible, invitation: check.invitation });
+      // 7.1.9 (00): EIN Markenformat, beide Feldnamen (Codex invitation, 03+21 invite) tragen denselben Wert
+      indexCheck(checkById, { id: check.id, room: check.room, market, at: check.at, eligible: check.eligible,
+        ...(check.invitation ?? check.invite ? { invitation: check.invitation ?? check.invite, invite: check.invite ?? check.invitation } : {}) });
     }
     // Match an explicit Backstage room first. Without one, consider the latest
     // status per handle, including ended and unknown. Never revive older data.
@@ -942,6 +945,9 @@ export function buildCandidates(input: CandInput): ZoeProfile[] {
         ...(r.frSuche ? { frSuche: true } : {}),
         ...(r.neu && !r.inMaster ? { neu: true } : {}),
         ...(eligible === "free" && proof?.eligible === true && proof.room === r.room ? { checkedAt: proof.at } : {}),
+        // Einladungsart nur aus DER Prüfung, die frei belegt (gleicher Raum, nach Raumbeginn)
+        ...(eligible === "free" && proof?.eligible === true && proof.room === r.room && proof.at >= r.start && proof.invite
+          ? { invitation: proof.invite } : {}),
         // Update 7: Quelle klein auf der Karte (Masterliste / neu aus dem Feed / Backstage-Vorschlag)
         quelle: r.inMaster ? "master" : r.backstage ? "backstage" : "neu",
         ...(input.profiles?.get(id) ? { masterProfile: input.profiles.get(id) } : {}),

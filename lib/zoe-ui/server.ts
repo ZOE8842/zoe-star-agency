@@ -829,7 +829,8 @@ export async function zoeQueryData(
   const candInput: Parameters<typeof buildCandidates>[0] = {
     now,
     rooms: candRooms(data),
-    checks: data.checks.map((c) => ({ id: c.id, market: c.market, room: c.room, eligible: c.eligible, at: c.at, invitation: c.invitation })),
+    // 7.1.9: EIN Markenformat (reason-Token zoe:invite:regular|premium, nur eligible, nur Pruefdienst)
+    checks: data.checks.map((c) => ({ id: c.id, market: c.market, room: c.room, eligible: c.eligible, at: c.at, ...(c.invite ? { invitation: c.invite, invite: c.invite } : {}) })),
     freeIds,
     decisions: data.decisions.map((d) => ({
       id: d.creator_id,
