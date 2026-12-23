@@ -208,7 +208,8 @@ test("Profilblock: Zuordnung sichtbar, Gast nicht dem Host zugerechnet, Daten fe
   assert.match(html, /1 Geschenk markierter Supporter im Raum nicht zugeordnet \(an Gäste\)/);
   assert.match(html, /Markiert s1 hat im Raum von @test_host_a geschenkt/); // Weg A
   assert.match(html, /Nicht @test_host_a zugerechnet/);
-  assert.match(html, /Anwesenheit \(kein Geschenk\)/);
+  assert.match(html, /Besuche \(Eintritt, kein Geschenk\)/);   // HISTORIE-1015b: nur Eintritt belegt
+  assert.doesNotMatch(html, /Anwesenheit/);
   assert.match(html, /Wird nie aus Geschenken abgeleitet/);
   assert.match(UI.supportBlock({ handle: "x", supporter: null }, "missing"), /Daten fehlen/);
   // HTML wird escaped
@@ -221,7 +222,9 @@ test("Filterdialog: drei Filter, Markierungen, Hinweis auf fehlende Vollstaendig
   assert.match(html, /data-a="sup-all"/);
   assert.match(html, /data-a="sup-gift" class="supopt on"/);
   assert.match(html, /data-a="sup-visit"/);
-  assert.match(html, /Markiert s2.*0 Ereignisse · 1× anwesend/s);
+  assert.match(html, /Markiert s2.*0 Ereignisse · 1× eingetreten/s);   // HISTORIE-1015b
+  assert.match(html, /Mit Besuch eines markierten Supporters/);
+  assert.doesNotMatch(html, /anwesend|Anwesenheit/);
   assert.match(html, /keine Vollständigkeit für fremde Räume/);
   assert.match(UI.supportSheet({ markings: [], supportState: "ok" }, "all"), /Watchlist leer/);
 });
@@ -305,7 +308,7 @@ test("1.7: Anwesenheit ist kein Geschenk, keine Agenturbindung daraus", () => {
   assert.equal(s.agency, null);
   assert.equal(S.tileHint(s), null);
   const html = UI.supportBlock({ handle: "test_host_a", supporter: s }, "ok");
-  assert.match(html, /Anwesenheit \(kein Geschenk\)/);
+  assert.match(html, /Besuche \(Eintritt, kein Geschenk\)/);
   assert.match(html, /Wird nie aus Geschenken abgeleitet/);
 });
 
@@ -398,4 +401,67 @@ test("Weg A: unbekannter Empfaenger wird als 'im Raum geschenkt' gezeigt, nie de
     [0, 2, 0, ["@test_host_a", "@test_offen"]]);
   const sheet = UI.supportSheet({ markings: S.markingsFor(att, "DE"), supportState: "ok" }, "all");
   assert.match(sheet, /Im Raum geschenkt, Empfänger nicht belegt \(2\)/);
+});
+
+test("HISTORIE-1015b: handle im Gast-Hinweis wird escaped, Einzahl und Mehrzahl stimmen", () => {
+  const sup = (n) => ({ giftTotal: 0, unassigned: { guest: n }, visits: [], visitTotal: 0 });
+  const evil = UI.supportBlock({ handle: '<img src=x onerror=alert(1)>"&', supporter: sup(1) }, "ok");
+  assert.doesNotMatch(evil, /<img/);
+  assert.match(evil, /Nicht @&lt;img src=x onerror=alert\(1\)&gt;&quot;&amp; zugerechnet\./);
+  assert.match(evil, /1 Geschenk markierter Supporter im Raum nicht zugeordnet \(an Gäste\)\./);
+  assert.match(UI.supportBlock({ handle: "a", supporter: sup(2) }, "ok"), /2 Geschenke markierter Supporter/);
+  // ohne handle: fester Text, kein "@"
+  assert.match(UI.supportBlock({ supporter: sup(1) }, "ok"), /Nicht diesem Creator zugerechnet\./);
+});
+
+// BESUCHE-1201 (Codex 23.12.): je Markierung bis zu 20 neueste erfasste Eintritte mit Host und Berliner Zeit.
+// attributeEvents sortiert att.visits nach Zeit absteigend; markingsFor uebernimmt die ersten 20.
+test("BESUCHE-1201: Besuchsverlauf trennt Markt, Besuch und Geschenk, ohne interne Kennungen", () => {
+  for (const market of ["DE", "FR"]) {
+    const sites = rooms.map((r) => ({ ...r, market }));
+    const row = (n, room) => ev("visit" + n, { kind: "visit", market, room_id: room, occurred_at: iso(n), supporter_ref: "wl:19" });
+    const first = row(5, "7001");
+    const att = S.attributeEvents([first, first, row(1, "7002"), row(3, "7003")], sites, now);
+    const m = S.markingsFor(att, market)[0];
+    assert.equal(m.gifts, 0);
+    assert.equal(m.visits, 3);
+    assert.deepEqual(m.recipients, []);
+    assert.deepEqual(m.visitHistory, [{ handle: "@test_host_b", at: iso(1) }, { handle: null, at: iso(3) }, { handle: "@test_host_a", at: iso(5) }]);
+    assert.deepEqual(S.markingsFor(att, market === "DE" ? "FR" : "DE"), []);
+    assert.doesNotMatch(JSON.stringify(m.visitHistory), /wl:|MS4w|7001|7002|7003|test_offen|visit\d/);
+    const html = UI.supportSheet({ markings: [m], supportState: "inactive", supportRoomWs: "blocked" }, "visit");
+    assert.match(html, /@test_host_b.*20\.12\.2026, 20:59 Uhr.*Host nicht belegt.*@test_host_a/s);
+    assert.doesNotMatch(html, /Empfänger \(|im Raum seit|test_offen/);
+    assert.match(html, /Erfassung gesperrt/);
+    m.visitHistory[0].handle = "<img src=x>";
+    assert.doesNotMatch(UI.supportSheet({ markings: [m] }, "visit"), /<img/);
+  }
+});
+
+test("BESUCHE-1201: Liste begrenzt die Ausgabe auf 20, nicht die Gesamtzahl", () => {
+  const visits = Array.from({ length: 21 }, (_, i) => ({ market: "DE", hostId: HOST_A, hostHandle: "test_host_a", supporter: "Watchlist #19", supporterRef: "wl:19", at: now - i * 60000 }));
+  const m = S.markingsFor({ gifts: [], visits }, "DE")[0];
+  assert.equal(m.visitHistory.length, 20);
+  assert.equal(m.visits, 21);
+  assert.match(UI.supportSheet({ markings: [m] }, "all"), /Erfasste Eintritte \(20 von 21\)/);
+});
+
+test("BESUCHE-1201 (00): ohne Eintritt kein Verlauf; Geschenk-lastAt bleibt getrennt", () => {
+  const att = S.attributeEvents(rows, rooms, now);
+  for (const m of S.markingsFor(att, "DE")) {
+    if (m.visits === 0) assert.equal(m.visitHistory, undefined);
+    else assert.equal(m.visitHistory.length, Math.min(m.visits, 20));
+  }
+});
+
+test("BESUCHE-1201: Hinweiszeile abgesetzt, Gleichstand ueber attributeEvents fest", () => {
+  const visits = Array.from({ length: 3 }, (_, i) => ({ market: "DE", hostId: HOST_A, hostHandle: "test_host_a", supporter: "Watchlist #19", supporterRef: "wl:19", at: now - i * 60000 }));
+  const html = UI.supportSheet({ markings: S.markingsFor({ gifts: [], visits }, "DE") }, "all");
+  assert.match(html, /<small class="supnote">Der Eintritt belegt weder ein Geschenk noch die Aufenthaltsdauer\.<\/small>/);
+  // gleiche Zeit: attributeEvents ordnet nach eventId, unabhaengig von der Eingabereihenfolge
+  const sites = rooms.map((r) => ({ ...r, market: "DE" }));
+  const e = (id, room) => ev(id, { kind: "visit", room_id: room, occurred_at: iso(2), supporter_ref: "wl:19" });
+  const r1 = S.markingsFor(S.attributeEvents([e("va", "7001"), e("vb", "7002")], sites, now), "DE")[0].visitHistory;
+  const r2 = S.markingsFor(S.attributeEvents([e("vb", "7002"), e("va", "7001")], sites, now), "DE")[0].visitHistory;
+  assert.deepEqual(r1, r2);
 });
