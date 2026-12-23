@@ -147,6 +147,13 @@ begin
   if r.status <> 'live' or r.status_at > v_now or r.status_at < v_now - public.live_take_klick_frist() then
     return jsonb_build_object('ok', false, 'reason', 'live_not_fresh');
   end if;
+  -- Codex 0800-2: nur der NEUESTE Raum des Creators im Markt ist klickbar (wie buildCandidates:
+  -- neueste Sichtung, bei Gleichstand die groessere Raum-ID). Alte Karte bei schon neuerem Raum: kein Auftrag.
+  if exists (select 1 from public.live_rooms x where x.market = p_market and x.creator_id = p_creator_id
+               and x.room_id <> p_room_id
+               and (x.status_at > r.status_at or (x.status_at = r.status_at and x.room_id > r.room_id))) then
+    return jsonb_build_object('ok', false, 'reason', 'anderer_raum');
+  end if;
 
   -- abgelaufene eigene Aufträge sichtbar schließen. Codex-P2: nur für den bereits gesperrten Creator
   -- (kein Creator-übergreifendes Sperren, sonst Deadlock zwischen zwei Klicks desselben Nutzers)
@@ -216,8 +223,13 @@ begin
   if exists (select 1 from public.live_rooms t where t.creator_id = o.creator_id and t.is_team) or not r.in_master then
     perform public.live_take_close(o.id, 'abgelehnt', 'not_candidate');
     return jsonb_build_object('ok', false, 'state', 'abgelehnt', 'reason', 'not_candidate'); end if;
+  -- Codex 0800-2: neu absichern. Gestoppt wird durch einen anderen Raum, dessen Sitzung NACH der geklickten
+  -- begann (egal ob live oder beendet), oder einen anderen LIVE-Raum, der seit der Klick-Sichtung neuer ist
+  -- (Gleichstand: groessere Raum-ID). Das Ende eines AELTEREN Raums (Sitzung frueher, status <> 'live') stoppt nicht.
   if exists (select 1 from public.live_rooms x where x.creator_id = o.creator_id and x.room_id <> o.room_id
-               and x.status_at > o.clicked_at) then
+               and (coalesce(x.started_at, x.first_seen_at) > o.room_started_at
+                    or (x.status = 'live' and (x.status_at > o.click_live_at
+                         or (x.status_at = o.click_live_at and x.room_id > o.room_id))))) then
     perform public.live_take_close(o.id, 'abgelehnt', 'anderer_raum');
     return jsonb_build_object('ok', false, 'state', 'abgelehnt', 'reason', 'anderer_raum'); end if;
 
@@ -237,7 +249,9 @@ begin
     return jsonb_build_object('ok', false, 'state', 'abgelehnt', 'reason', 'negativ'); end if;
 
   -- 'streng': LIVE-Beleg auch beim Abschluss höchstens 3 Min. alt. Nicht schließen: eine neue Sichtung kann kommen.
-  if public.live_take_live_rule() <> 'beim_klick' and (r.status_at < v_now - interval '3 minutes' or r.status_at > v_now) then
+  -- Codex 0800-1: dazu eine Sichtung NACH dem Klick (wie die geltende Regel status_at >= Anforderung).
+  if public.live_take_live_rule() <> 'beim_klick'
+     and (r.status_at < o.clicked_at or r.status_at < v_now - interval '3 minutes' or r.status_at > v_now) then
     return jsonb_build_object('ok', false, 'state', 'offen', 'reason', 'live_nicht_frisch'); end if;
 
   select * into c from public.live_take_results where order_id = o.id and checked_at <= v_now

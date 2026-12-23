@@ -66,7 +66,9 @@ async function db({rule = 'streng'} = {}) {
   const decision = () => pg.query(`select * from public.live_decisions where creator_id = $1`, [SEC]).then((r) => r.rows[0])
   // Klickzeit kuenstlich in die Vergangenheit legen (now() ist in PGlite nicht steuerbar)
   const age = (id, interval) => pg.query(`update public.live_take_orders set clicked_at = clicked_at - $2::interval, expires_at = expires_at - $2::interval where id = $1`, [id, interval])
-  return {pg, as, room, click, finish, report, auto, order, decision, age, start}
+  // neue Sichtung des geklickten Raums nach dem Klick (Regel 'streng' verlangt sie, Codex 0800-1)
+  const seen = (roomId = ROOM) => pg.query(`update public.live_rooms set status_at = clock_timestamp() where room_id = $1`, [roomId])
+  return {pg, as, room, click, finish, report, auto, order, decision, age, start, seen}
 }
 
 test('Rechte: anon und Nicht-Admin duerfen nichts, Pruefdienst-Funktionen nur service_role', async () => {
@@ -84,6 +86,7 @@ test('Gluecksfall: Klick, Ergebnis genau dieses Auftrags, Abschluss reserviert e
   const t = await db()
   await t.room()
   const c = await t.click()
+  await t.seen()
   assert.equal((await t.finish(c.order)).reason, 'wartet')
   assert.equal((await t.as('service_role', null, `select * from public.live_take_open('DE')`)).length, 1)
   assert.equal(await t.report(c.order), 'ok')
@@ -111,6 +114,7 @@ test('automatische Pruefung (ohne Auftrags-ID) erledigt den Auftrag nicht', asyn
   const t = await db()
   await t.room()
   const c = await t.click()
+  await t.seen()
   await t.auto('eligible')
   assert.equal((await t.finish(c.order)).reason, 'wartet')
   assert.equal(await t.decision(), undefined)
@@ -224,6 +228,7 @@ test('Rueckweg entfernt alle neuen Objekte, Bestand bleibt', async () => {
   const t = await db()
   await t.room()
   const c = await t.click()
+  await t.seen()
   await t.report(c.order)
   await t.finish(c.order)
   await t.pg.exec(BACK)
@@ -261,6 +266,7 @@ test('Codex-P2: gleiches Ergebnis automatisch und manuell (gleiche Quelle, gleic
   const t = await db()
   await t.room()
   const c = await t.click()
+  await t.seen()
   const at = (await t.pg.query(`select clock_timestamp() t`)).rows[0].t
   await t.pg.query(`insert into public.live_eligibility_checks (market, creator_id, room_id, result, checked_at, source)
     values ('DE',$1,$2,'eligible',$3,'pruefdienst_de')`, [SEC, ROOM, at])
@@ -314,4 +320,53 @@ test('Sichtung beim Klick zwischen 3 und 15 Min. alt: kein Auftrag, Grund live_n
   }
   assert.match(M, /live_take_klick_frist\(\) returns interval\s+language sql immutable set search_path to 'pg_catalog' as \$\$ select interval '3 minutes' \$\$/)
   assert.match(M, /r\.status_at < v_now - public\.live_take_klick_frist\(\)/)
+})
+
+test('Codex 0800-1: streng verlangt eine Sichtung NACH dem Klick; erneute Sichtung danach bleibt erfolgreich', async () => {
+  for (const market of ['DE', 'FR']) {
+    const t = await db()
+    await t.room({market, ago: '100 seconds'})
+    const c = await t.click(A, {market})
+    await t.as('service_role', null, `select public.live_take_report($1,'eligible',clock_timestamp(),$2,'pruefdienst_x',null)`, [c.order, ROOM])
+    assert.deepEqual({...(await t.finish(c.order))}, {ok: false, state: 'offen', reason: 'live_nicht_frisch'}, market)
+    await t.pg.query(`update public.live_rooms set status_at = clock_timestamp()`)           // neue Sichtung nach dem Klick
+    assert.equal((await t.finish(c.order)).ok, true, market)
+  }
+})
+
+test('Codex 0800-2: neuerer Raum desselben Creators schon VOR dem Klick -> kein Auftrag; Gleichstand wie Client', async () => {
+  for (const market of ['DE', 'FR']) {
+    const t = await db()
+    await t.room({market, ago: '100 seconds'})
+    await t.room({market, room: '7002', ago: '15 seconds', start: Date.parse('2026-12-23T08:30:00Z')})
+    const r = await t.click(A, {market})
+    assert.deepEqual({...r}, {ok: false, reason: 'anderer_raum'}, market)
+    assert.equal((await t.pg.query(`select count(*)::int n from public.live_take_orders`)).rows[0].n, 0)
+  }
+  // Gleichstand: gleiche Sichtungszeit, groessere Raum-ID gewinnt (wie buildCandidates)
+  const g = await db()
+  await g.room({ago: '20 seconds'})
+  await g.room({room: '7002', ago: '20 seconds'})
+  await g.pg.query(`update public.live_rooms set status_at = (select min(status_at) from public.live_rooms)`)
+  assert.equal((await g.click()).reason, 'anderer_raum')                                    // 7001 < 7002
+  assert.equal((await g.click(A, {room: '7002'})).ok, true)
+})
+
+test('Codex 0800-2: Abschluss sichert neu ab; Ende eines AELTEREN Raums stoppt nicht, neuer Raum gleichzeitig mit groesserer ID schon', async () => {
+  const t = await db()
+  await t.room({room: '6999', ago: '2 minutes', start: Date.parse('2026-12-23T07:00:00Z')})   // aelterer Raum
+  await t.room({ago: '10 seconds'})
+  const c = await t.click()
+  assert.equal(c.ok, true)
+  await t.pg.query(`update public.live_rooms set status = 'ended', status_at = clock_timestamp() where room_id = '6999'`)
+  await t.report(c.order)
+  await t.pg.query(`update public.live_rooms set status_at = clock_timestamp() where room_id = '7001'`)
+  assert.equal((await t.finish(c.order)).ok, true)                                         // aelteres Ende stoppt nicht
+  const u = await db()
+  await u.room({ago: '10 seconds'})
+  const d = await u.click()
+  await u.pg.query(`insert into public.live_rooms (market, room_id, creator_id, handle, started_at, first_seen_at, status, status_at)
+    select 'DE','7005',creator_id,handle,started_at,first_seen_at,'live',status_at from public.live_rooms where room_id = '7001'`)
+  await u.report(d.order)
+  assert.equal((await u.finish(d.order)).reason, 'anderer_raum')                            // gleicher Zeitpunkt, groessere ID
 })
