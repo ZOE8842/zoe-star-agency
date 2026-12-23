@@ -1108,3 +1108,23 @@ test('Folgecommit c57a209 (Codex P2): Restdauer monoton (performance.now) - Uhrs
   st = ui.status().innerHTML
   assert.ok(!st.includes('Neue Prüfung voraussichtlich ab'), st)
 })
+
+test('Folgecommit 57a52f4 (Codex P2): Rueckschritt von performance.now beendet den Hinweis endgueltig, abgelaufener Hinweis kehrt nie zurueck', async () => {
+  for (const art of ['rueckschritt', 'ablauf']) {
+    const db = await setup()
+    const rf = Date.now() + 10 * 60_000
+    const clock = {t: 1_000_000}
+    const ui = await mountUi(db, {perf: {now: () => clock.t}, recheckFrom: rf, itemOver: {lastCheckAt: rf - MJ.PRUEF_FRISCHE_MS, recheckFrom: rf}})
+    await ui.click('profile')
+    await ui.click('mine')
+    assert.ok(ui.status().innerHTML.includes('Neue Prüfung voraussichtlich ab'), art)
+    if (art === 'rueckschritt') clock.t -= 900_000                 // performance.now springt zurueck
+    else clock.t += 11 * 60_000                                    // Restdauer abgelaufen
+    await ui.tick()
+    assert.ok(!ui.status().innerHTML.includes('Neue Prüfung voraussichtlich ab'), art + ' 1')
+    clock.t = art === 'rueckschritt' ? clock.t + 30_000 : 1_000_000 + 60_000   // danach: weiter bzw. zurueck in die Restdauer
+    await ui.tick()
+    await ui.tick()
+    assert.ok(!ui.status().innerHTML.includes('Neue Prüfung voraussichtlich ab'), art + ' 2: kehrt nicht zurueck')
+  }
+})

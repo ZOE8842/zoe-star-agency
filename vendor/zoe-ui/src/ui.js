@@ -770,7 +770,12 @@ function mount(el,api,opts={}){
  /* Folgecommit c57a209 (Codex P2): Restdauer monoton ueber performance.now (Uhrspruenge der Browseruhr wirken nicht);
     nur ohne performance.now die Browseruhr */
  const recheckOk=Number.isFinite(recheckFrom)&&Number.isFinite(recheckIn)&&recheckIn>0,recheckP0=perfNow(),recheckW0=Date.now();
- const vorRecheck=()=>{if(!recheckOk)return false;const v=perfNow();return Number.isFinite(recheckP0)&&Number.isFinite(v)?v-recheckP0<recheckIn:Date.now()-recheckW0<recheckIn};
+ /* Folgecommit 57a52f4 (Codex P2): fail-closed - geht die Zeitbasis verloren (Rueckschritt oder erkannter Schlaf,
+    perfGen aendert sich) oder ist die Restdauer abgelaufen, endet der Hinweis endgueltig (kein Wiederauftauchen) */
+ const recheckGen=perfGen;let recheckAus=!recheckOk;
+ const vorRecheck=()=>{if(recheckAus)return false;const v=perfNow();
+   const weiter=perfGen===recheckGen&&(Number.isFinite(recheckP0)?Number.isFinite(v)&&v-recheckP0<recheckIn:Date.now()-recheckW0<recheckIn);
+   if(!weiter)recheckAus=true;return weiter};
  const zusatz=()=>' Neue Prüfung voraussichtlich ab '+uhrBerlin(recheckFrom)+' Uhr'+(until?', Frist bis '+until+' Uhr':'')
    +(Number.isFinite(expiresAt)&&recheckFrom>=expiresAt?'. Die neue Prüfung liegt voraussichtlich nach der Frist, in diesem Auftrag ist dann keine Reservierung zu erwarten':'')+'.';
  const waitText=()=>{
