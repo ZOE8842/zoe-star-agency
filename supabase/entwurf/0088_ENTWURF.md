@@ -12,7 +12,7 @@ Stand 23.12.2026, 00 (Aura). Das ist nur ein Entwurf. Nichts wird eingespielt oh
 
 Der Einladbarkeitsprüfer liefert kein LIVE-Signal. Brauchbar bleibt aus A nur der Teil „manueller Auftrag mit ID“, und der steckt in B.
 
-**B: LIVE zählt beim Klick** (Dateien `0088_live_take_orders_ENTWURF.sql`, `0088_rueckweg_ENTWURF.sql`). Die Anzeige lautet „bei Auswahl LIVE“, es gibt keine Aussage über das aktuelle LIVE. Das ist eine eigene Produktentscheidung von Nesip.
+**B: LIVE zählt beim Klick** (Umschalter `live_take_live_rule()`: Standard `streng` = 3-Minuten-Regel auch beim Abschluss, keine Lockerung; `beim_klick` erst nach Nesips Entscheidung. Dateien `0088_live_take_orders_ENTWURF.sql`, `0088_rueckweg_ENTWURF.sql`). Die Anzeige lautet „bei Auswahl LIVE“, es gibt keine Aussage über das aktuelle LIVE. Das ist eine eigene Produktentscheidung von Nesip.
 
 ## Ablauf B
 
@@ -24,8 +24,8 @@ Der Einladbarkeitsprüfer liefert kein LIVE-Signal. Brauchbar bleibt aus A nur d
    - Ein Klick mit anderer Bindung bricht den alten Auftrag ab.
 2. **Prüfdienst (02):**
    - `live_take_open(markt)` liefert die offenen Aufträge (order_id, creator_id, handle, room_id, clicked_at, expires_at).
-   - Das Ergebnis meldet `live_take_report(order_id, result, checked_at, room_id, source, reason)` mit genau einer Zeile je Auftrag in live_eligibility_checks (take_order_id).
-   - Automatische Prüfungen setzen nie eine take_order_id.
+   - Das Ergebnis meldet `live_take_report(order_id, result, checked_at, room_id, source, reason)`. Es landet in der eigenen Tabelle live_take_results. Mehrere Meldungen je Auftrag sind erlaubt, die Befundhistorie bleibt erhalten.
+   - live_eligibility_checks bleibt unverändert. Automatische Prüfungen erledigen den Auftrag nie.
 3. **Abschluss:** Die App fragt etwa alle 30 Sekunden `live_take_finish(order_id)` ab. Die Abfrage verlängert nichts. Reserviert wird nur, wenn alles erfüllt ist:
    - Das Ergebnis gehört zu genau diesem Auftrag, ist `eligible` und betrifft denselben Raum.
    - Das Ergebnis ist höchstens 3 Minuten alt.
@@ -35,7 +35,11 @@ Der Einladbarkeitsprüfer liefert kein LIVE-Signal. Brauchbar bleibt aus A nur d
    Sonst wird der Auftrag sichtbar geschlossen: abgelehnt mit Grund, abgelaufen oder abgebrochen.
 4. **Abbrechen:** `live_take_cancel(order_id)`. Danach wird nichts mehr automatisch reserviert.
 
-`live_decide`, `live_request_check` und `live_check_attempt` bleiben unverändert. Der Rückweg entfernt deshalb nur die neuen Objekte.
+Sperrreihenfolge in finish und report: erst der Creator, dann der Auftrag. Die Zeit wird erst nach dem Sperrerwerb bestimmt (clock_timestamp).
+
+Restrisiko: Automatische Ergebnisse kommen ohne Creator-Sperre über den Import, wie heute bei live_decide.
+
+`live_decide`, `live_request_check`, `live_check_attempt` und `live_eligibility_checks` bleiben unverändert. Der Rückweg entfernt deshalb nur die neuen Objekte.
 
 ## Offene Lücken (ausdrücklich benannt)
 
@@ -50,7 +54,7 @@ Der Einladbarkeitsprüfer liefert kein LIVE-Signal. Brauchbar bleibt aus A nur d
 
 - In `pending_checks` je Objekt zusätzlich `auftrag_id` (Zahl) und `art: "manuell"`. Das Raster reicht die Objekte unverändert weiter.
 - Der Prüfdienst sortiert `art=manuell` zuerst ein und umgeht FRISCHE_MIN höchstens einmal je auftrag_id.
-- Das Ergebnis enthält `auftrag_id`. Das CheckSchema in `/api/sync/live-rooms` nimmt `auftrag_id` an. Der Import ruft dafür `live_take_report` auf (service_role), statt direkt einzufügen.
+- Das Ergebnis enthält `auftrag_id`. Das CheckSchema in `/api/sync/live-rooms` nimmt `auftrag_id` an. Der Import ruft dafür zusätzlich `live_take_report` auf (service_role). Die normale Prüfzeile darf daneben wie heute entstehen, ein Konflikt entsteht dabei nicht mehr.
 - Den Nutzer kennt der Prüfdienst nicht. Die Bindung liegt nur in der Datenbank.
 
 ## App (nicht gebaut, Folgeschritt nach Freigabe)
@@ -59,7 +63,7 @@ Der Einladbarkeitsprüfer liefert kein LIVE-Signal. Brauchbar bleibt aus A nur d
 - Das Warten in ui.js fragt `live_take_finish` ab und zeigt Restfrist, Grund und „bei Auswahl LIVE“.
 - Abbrechen ruft `live_take_cancel` auf.
 
-## Tests (PGlite, `tests/b1-klick-0088-db.test.mjs`, 12/12)
+## Tests (PGlite, `tests/b1-klick-0088-db.test.mjs`, 16/16)
 
 Abgedeckt sind:
 - Rechte
@@ -71,7 +75,11 @@ Abgedeckt sind:
 - Abbruch ohne spätere Reservierung
 - Bindungen: falscher Markt, falscher Raum, andere Sitzung, alte Version, LIVE beim Klick nicht frisch, Ergebnis für anderen Raum
 - Nach dem Klick: Ende, Sitzungswechsel, anderer Raum, Teamwechsel, Fremdreservierung
-- Fehlende Sichtung sperrt nicht, altes Prüfergebnis aber schon
+- LIVE-Regel: `streng` verlangt eine frische Sichtung beim Abschluss, `beim_klick` nicht; ein altes Prüfergebnis gilt in keiner der beiden
+- Später Negativbefund nach positivem Ergebnis
+- Negativbefund aus dem Auftrag eines anderen Admins
+- Gleiches Ergebnis automatisch und manuell ohne Unique-Konflikt
+- Sperrreihenfolge und Zeit nach der Sperre (statisch, echte Nebenläufigkeit ist in PGlite nicht prüfbar)
 - Fremder Admin
 - Neuer Klick ersetzt den alten Auftrag
 - Rückweg
