@@ -131,6 +131,10 @@ const TeamSchema = z.object({
       started_at: z.string().max(40).datetime({ offset: true }).optional().catch(undefined),
       viewers_now: count.optional().catch(undefined),
       viewers_total: count.optional().catch(undefined),
+      viewers_avg: z.number().finite().nonnegative().optional().catch(undefined),
+      views_total: count.optional().catch(undefined),
+      likes_total: count.optional().catch(undefined),
+      duration_seconds: count.optional().catch(undefined),
     }))
     .max(300),
 });

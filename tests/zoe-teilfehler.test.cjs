@@ -164,6 +164,8 @@ for(const market of ['DE','FR'])for(const view of ['own','today']){
   return r.data.items.find(x=>x.own && x.live)
  }
  test(market+' '+view+' Import bis Anzeige bei getrennter Raumverbindung',async()=>{
+   const sampled=await read({viewers_total:540,viewers_avg:12.5,duration_seconds:1860,views_total:701,likes_total:0})
+   assert.deepEqual([sampled.minutes,sampled.eyes,sampled.average,sampled.views,sampled.plays,sampled.likes],[31,null,12.5,540,701,0])
    const p=await read(metrics)
    assert.deepEqual([p.diamonds,p.minutes,p.eyes,p.views],[123,31,0,540])
    const q=await read({room_id:'222222'})

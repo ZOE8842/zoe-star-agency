@@ -82,7 +82,10 @@ export interface ZoeProfile {
   days: number | null;
   sessions: number | null;
   likes: number | null;
-  views: number | null;
+  views: number | null; // viewers_total, Gesamtzuschauer
+  plays?: number | null; // views_total, tatsächliche Aufrufe
+  average?: number | null;
+  measuredDuration?: boolean;
   league?: string;
   watch?: string | null; // Kachel-Hinweis, nur bei zugeordnetem Geschenk an diesen Creator
   // neuestes zugeordnetes Geschenk (Kurzform fuer die bestehende Profilzeile)
@@ -280,7 +283,7 @@ function indexCheck(map: Map<string, CandCheck>, c: CandCheck) {
   const prior = map.get(c.id);
   if (!prior || c.at > prior.at) map.set(c.id, c);
   else if (c.at === prior.at && (prior.room !== c.room || prior.eligible !== c.eligible))
-    map.set(c.id, { ...c, eligible: null });
+    map.set(c.id, { id: c.id, market: prior.market, room: c.room, at: c.at, eligible: null });
   else if (c.at === prior.at && prior.invitation !== c.invitation)
     map.set(c.id, { ...prior, invitation: undefined });
 }
@@ -666,7 +669,8 @@ export interface CandOwn {
   // im neuesten Backstage-Stand gelistet?
   listed: boolean;
   diamonds: number | null;
-  teamMetrics?: { start: number | null; eyes: number | null; views: number | null };
+  teamMetrics?: { start: number | null; eyes: number | null; views: number | null;
+    average?: number | null; plays?: number | null; likes?: number | null; duration?: number | null };
   roomId?: string | null; // aus der vollstaendigen Backstage-Liste, falls geliefert (Text)
 }
 
@@ -683,7 +687,7 @@ export function ownMetrics(
   live: boolean | null,
   room: CandRoom | undefined,
   now: number,
-): Pick<ZoeProfile, "diamonds" | "eyes" | "minutes" | "views" | "likes" | "notes" | "backstageRoomId"> {
+): Pick<ZoeProfile, "diamonds" | "eyes" | "minutes" | "views" | "likes" | "notes" | "backstageRoomId" | "plays" | "average" | "measuredDuration"> {
   const notes: ZoeNotes = {};
   // Codex P2: liefert Backstage eine Raum-ID, gilt nur ein Feed-Raum mit GENAU dieser ID.
   // Sonst keine Kennzahlen aus einem anderen LIVE mischen.
@@ -713,18 +717,22 @@ export function ownMetrics(
   // Neue Felder ergaenzen fehlende Raumwerte. Eine echte 0 ist ein Messwert.
   const team = bsRoom ? o.teamMetrics : undefined;
   const start = room?.startKnown ? room.start : team?.start;
-  const minutes = start != null && start > 0 && start <= now ? Math.floor((now - start) / 60_000) : null;
+  const minutes = team?.duration != null ? Math.floor(team.duration / 60)
+    : start != null && start > 0 && start <= now ? Math.floor((now - start) / 60_000) : null;
   if (minutes === null) notes.minutes = room ? "Startzeit unbekannt" : noRoom;
   const eyes = room?.viewersNow ?? team?.eyes ?? null;
   if (eyes === null) notes.eyes = room ? "Raum ohne Zuschauerzahl" : noRoom;
   const views = room?.viewersTotal ?? team?.views ?? null;
-  if (views === null) notes.views = room ? "Aufrufe nicht gemeldet" : noRoom;
+  if (views === null) notes.views = room ? "Gesamtzuschauer nicht gemeldet" : noRoom;
   return {
     diamonds,
     eyes,
     minutes,
     views,
-    likes: room ? room.likes : null,
+    plays: team?.plays ?? null,
+    average: team?.average ?? null,
+    measuredDuration: team?.duration != null,
+    likes: room?.likes ?? team?.likes ?? null,
     notes,
     // ZOE 1.7: Feldname backstageRoomId (Text), nur eigene laufende Lives
     backstageRoomId: bsRoom ?? (room ? roomIdText(room.room) : null) ?? undefined,
@@ -851,7 +859,7 @@ export function buildCandidates(input: CandInput): ZoeProfile[] {
     const checkById = new Map<string, CandCheck>();
     for (const check of input.checks) {
       if (check.market !== market) continue;
-      indexCheck(checkById, check);
+      indexCheck(checkById, { id: check.id, room: check.room, market, at: check.at, eligible: check.eligible, invitation: check.invitation });
     }
     // Match an explicit Backstage room first. Without one, consider the latest
     // status per handle, including ended and unknown. Never revive older data.

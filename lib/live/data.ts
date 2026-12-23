@@ -127,7 +127,8 @@ export interface TeamSnapshot {
   liveTotal: number | null;
   // roomId: aktuelle Raum-ID als Text, nur wenn die Backstage-Liste sie liefert (Meine Creator 1.4)
   liveNow: { handle: string; diamonds: number | null; roomId: string | null;
-    teamMetrics?: { start: number | null; eyes: number | null; views: number | null };
+    teamMetrics?: { start: number | null; eyes: number | null; views: number | null;
+    average?: number | null; plays?: number | null; likes?: number | null; duration?: number | null };
   }[];
 }
 
@@ -315,7 +316,7 @@ export async function loadLiveData(sb: SupabaseClient, now: number, zoe?: { team
   data.events = data.readGaps?.events ? [] : (events.data ?? []) as EventRow[];
   const teamCount = (n: unknown) => typeof n === "number" && Number.isSafeInteger(n) && n >= 0 ? n : null;
   for (const t of (teamBs.data ?? []) as { market: Market; scraped_at: string; live_count: number | null; live_total: number | null; live_now: unknown }[]) {
-    const list = Array.isArray(t.live_now) ? (t.live_now as { handle?: unknown; diamonds?: unknown; room_id?: unknown; started_at?: unknown; viewers_now?: unknown; viewers_total?: unknown }[]) : [];
+    const list = Array.isArray(t.live_now) ? (t.live_now as { handle?: unknown; diamonds?: unknown; room_id?: unknown; started_at?: unknown; viewers_now?: unknown; viewers_total?: unknown; viewers_avg?: unknown; views_total?: unknown; likes_total?: unknown; duration_seconds?: unknown }[]) : [];
     const byRoom = new Map<string, number>();
     for (const e of list) if (typeof e?.room_id === "string") byRoom.set(e.room_id, (byRoom.get(e.room_id) ?? 0) + 1);
     const sampled = ms(t.scraped_at);
@@ -332,12 +333,17 @@ export async function loadLiveData(sb: SupabaseClient, now: number, zoe?: { team
           const start = rawStart !== null && rawStart > 0 && sampled !== null && rawStart <= sampled ? rawStart : null;
           const eyes = teamCount(e.viewers_now);
           const views = teamCount(e.viewers_total);
-          const hasMetrics = roomId && byRoom.get(roomId) === 1 && (start !== null || eyes !== null || views !== null);
+          const average = typeof e.viewers_avg === "number" && Number.isFinite(e.viewers_avg) && e.viewers_avg >= 0 ? e.viewers_avg : null;
+          const plays = teamCount(e.views_total);
+          const likes = teamCount(e.likes_total);
+          const duration = teamCount(e.duration_seconds);
+          const hasMetrics = roomId && byRoom.get(roomId) === 1 &&
+            [start, eyes, views, average, plays, likes, duration].some(v => v !== null);
           return {
             handle: e.handle as string,
             diamonds: typeof e.diamonds === "number" ? e.diamonds : null,
             roomId,
-            ...(hasMetrics ? { teamMetrics: { start, eyes, views } } : {}),
+            ...(hasMetrics ? { teamMetrics: { start, eyes, views, average, plays, likes, duration } } : {}),
           };
         }),
     });
