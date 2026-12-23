@@ -116,7 +116,10 @@ test('Codex-P2: globales Deaktivieren und Entscheidungen beenden das automatisch
   assert.match(ui, /if\(e\.target\.dataset\.global==='deactivate'\)\{stopAuto\(\);/)
   // Abbruch steht VOR der pending-Sperre (auch waehrend eines automatischen Versuchs)
   const flat = ui.replace(/\r?\n/g, ' ')
-  assert.ok(flat.includes("includes(b.dataset.a))stopAuto();  if(!b||pending)return;"))
+  // ENTWURF 0088: dazwischen nur der Abbruch-Knopf, der auch waehrend pending wirkt
+  const i = flat.indexOf("includes(b.dataset.a))stopAuto();"), j = flat.indexOf("if(!b||pending)return;", i)
+  assert.ok(i > 0 && j > i)
+  assert.match(flat.slice(i + 34, j), /^\s*\/\*[^*]*\*\/\s*if\(b\?\.dataset\.a==='cancel-take'\)\{stopAuto\(\);return toast\('Automatische Bestätigung abgebrochen\.'\)\}\s*$/)
 })
 
 test('B1: missing row waits, retries exact handle without list filters, then clears status', async () => {

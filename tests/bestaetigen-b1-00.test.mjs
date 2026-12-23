@@ -64,7 +64,10 @@ test('ENTWURF 0088: Gruen-Pfad legt gebundenen Auftrag an, kein live_request_che
   assert.ok(i > a.indexOf('if (room.room !== expectRoom || room.start !== expectSession)'))
   assert.ok(i > a.indexOf('if (expectRoom === undefined || expectSession === undefined)'))
   assert.match(a, /p_session: expectSession,\n\s+p_expected_version: plan\.expectedVersion,/)
-  assert.match(a, /if \(clickError\) return \{ ok: false, message: "Bestätigen per Auftrag ist noch nicht eingerichtet \(Migration 0088 offen\)\. Nichts angefordert\." \};/)
+  // fehlende Funktion -> "Migration offen", sonst allgemeiner Fehler; nie ein Rueckfall
+  assert.match(a, /if \(clickError\) \{/)
+  assert.match(a, /"Bestätigen per Auftrag ist noch nicht eingerichtet \(Migration 0088 offen\)\. Nichts angefordert\."/)
+  assert.match(a, /"Bestätigen fehlgeschlagen\. Nichts reserviert\. Bitte Status prüfen\."/)
   // live_decide wird fuer Gruen nicht mehr erreicht: der Gruen-Zweig kehrt vor live_decide immer zurueck
   const green = a.slice(i, a.indexOf('const { data: res, error } = await supabase.rpc("live_decide"'))
   assert.match(green, /return \{ ok: false, message: TAKE_CLICK_MESSAGES\[String\(c\.reason\)\] \?\? "Nichts angefordert\. Bitte Status prüfen\." \};\n  \}\n/)
