@@ -126,3 +126,15 @@
  .shell .market.flags{padding:1px}
  .shell header .brand.zoe .zoe-brand{width:44px;height:44px}
 }
+
+/* 2212 · 375 px: mit dem Aktualisieren-Knopf wurde der Kopf zu breit (Glocke ragte heraus).
+   Unter 390 px: „ZOE★“ mit goldenem Stern bleibt, nur „Star Agency/France“ entfällt, engere
+   Abstände, Flaggen 40 × 44 px. Am Ende des letzten Stylesheets, weil Update 7 die Kopfzeile
+   in mehreren späteren Regeln setzt (gilt für zoe.js und scout-1.1.js). */
+@media(max-width:389px){
+ .shell .main header{padding-inline:calc(2px + var(--safe-l, 0px)) calc(2px + var(--safe-r, 0px));gap:2px}
+ .shell .main header .right{gap:2px}
+ .shell .main header .brand.zoe small{display:none}
+ .shell .main header .market.flags{padding:0;gap:2px}
+ .shell .main header .market .flag{width:40px;min-width:40px;padding:0}
+}

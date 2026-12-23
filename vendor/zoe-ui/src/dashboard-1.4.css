@@ -37,3 +37,9 @@ header .burger:focus-visible,.brand.home:focus-visible{outline:2px solid var(--a
 .brand.home{background:transparent;border:0;padding:0;font:inherit;color:inherit;text-align:left;cursor:pointer}
 @media(min-width:996px){header .burger{display:none}}
 .loading{color:var(--sub);padding:12px 0}
+
+/* 2212 · Aktualisieren-Knopf neben Hell/Dunkel, dreht sich während des Abrufs */
+header .reload{width:44px;height:44px;display:grid;place-items:center;border-radius:12px;border:1px solid var(--line);background:var(--surface);color:var(--ink)}
+header .reload.busy svg{animation:zoe-spin 1s linear infinite}
+@keyframes zoe-spin{to{transform:rotate(360deg)}}
+@media(prefers-reduced-motion:reduce){header .reload.busy svg{animation:none;opacity:.5}}
