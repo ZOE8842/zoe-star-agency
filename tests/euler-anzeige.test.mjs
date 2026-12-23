@@ -157,3 +157,26 @@ test('Pruefer-B P3 (b8de801): alte Teilabdeckung (13-60 Min.) heisst nicht errei
   assert.equal(V.captureState([...altLeser, alt], 'DE', NOW), 'unreachable')
   assert.equal(V.captureState([...altLeser, euler('DE', 'ok', {ok: 30, rep: 30})], 'DE', NOW), 'stale')
 })
+
+// ---- Folgecommit zu 5bb924f (Pruefer B P2/P3, Pruefer A P3) ----
+test('Folgecommit 5bb924f (Pruefer B P2): Euler-ALL error (globaler Ausfall) neben Markt-ok verhindert Markt-ok', () => {
+  const rows = [...altLeser, euler('DE', 'ok', {ok: 8, rep: 8}), euler('ALL', 'error', {err: 1, kind: 'adapter_aus', rep: 1})]
+  assert.equal(V.captureState(rows, 'DE', NOW), 'unreachable')
+  // ohne Markt-Zeile bleibt ALL error ohne Wirkung (wie room_ws, heute gesperrt)
+  assert.equal(V.captureState([...altLeser, euler('ALL', 'error', {err: 1, kind: 'adapter_aus', rep: 1})], 'DE', NOW), 'blocked')
+  // ALL degraded (Teilabdeckung) neben Markt-ok: Markt bleibt ok (Entscheidung EULER-ABDECKUNG-1000 unveraendert)
+  assert.equal(V.captureState([...altLeser, euler('DE', 'ok', {ok: 1}), euler('ALL', 'degraded', {err: 1, kind: 'teilabdeckung'})], 'DE', NOW), 'ok')
+  // ALL ok neben Markt-ok bleibt ok (ALL behauptet nie ok, stoert aber auch nicht)
+  assert.equal(V.captureState([...altLeser, euler('DE', 'ok', {ok: 1}), euler('ALL', 'ok', {ok: 1})], 'DE', NOW), 'ok')
+})
+
+test('Folgecommit 5bb924f (Pruefer A/B P3): Euler-Sperre ohne jeden Zeitstempel bleibt Sperre', () => {
+  const wsOk = [{service: 'room_ws', market: 'DE', state: 'ok', lastSuccessAt: min(1), lastErrorAt: null, lastErrorKind: null, reportedAt: min(1)}]
+  const row = {service: 'room_euler', market: 'DE', state: 'blocked', lastSuccessAt: null, lastErrorAt: null, lastErrorKind: 'euler_halt', reportedAt: null}
+  assert.equal(V.captureState([...wsOk, row], 'DE', NOW), 'blocked')
+})
+
+test('Folgecommit 5bb924f (Pruefer B P3): Euler-Erfolg in der Zukunft hebt keine alte room_ws-Sperre auf', () => {
+  const fut = {service: 'room_euler', market: 'DE', state: 'ok', lastSuccessAt: NOW + 10 * 3_600_000, lastErrorAt: null, lastErrorKind: null, reportedAt: NOW + 10 * 3_600_000}
+  assert.equal(V.captureState([...altLeser, fut], 'DE', NOW), 'blocked')
+})
