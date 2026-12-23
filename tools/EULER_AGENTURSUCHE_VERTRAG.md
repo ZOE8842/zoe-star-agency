@@ -56,7 +56,7 @@ Erlaubte Übergänge: `offen → in_arbeit | abgelaufen | ungueltig`, `in_arbeit
 ## 4 · Fristen
 
 - `gueltig_bis = angefragt_at + 15 min`. Danach übernimmt der Haupt-PC nicht mehr, der Server setzt `abgelaufen`.
-- Eine Übernahme gilt 3 min. Kommt in dieser Zeit kein Ergebnis, setzt der Server **`unklar`** (nicht `offen`), weil die Anfrage schon abgeschickt sein kann.
+- Eine Übernahme gilt 3 min. Kommt in dieser Zeit kein Ergebnis, setzt der Server **`unklar` mit `grund = uebernahme_frist`** (nicht `offen`), weil die Anfrage schon abgeschickt sein kann. Am Grund ist erkennbar, dass der Server die Frist gesetzt hat und nicht der Haupt-PC.
 - Abgeholt wird im regulären Lauf des Haupt-PC (heute alle 5 min), höchstens **3 Anfragen je Lauf**, älteste zuerst.
 - Aufbewahrung der Treffer: Vorschlag 30 Tage, Entscheidung bei 00.
 
@@ -77,6 +77,8 @@ Der Server prüft die Ergebnisfelder gegen Abschnitt 2 und verwirft alles andere
 - **Deduplizierung:** Gleicher `query_norm` mit Status `offen` oder `in_arbeit` gibt die bestehende Zeile zurück, es entsteht keine neue. Ein Ergebnis `ok`/`leer` jünger als 24 h wird ebenfalls angezeigt statt neu abgefragt. Vorschlag, Entscheidung bei 00.
 - Höchstens 5 offene Anfragen je Admin.
 - Nach `unklar`, `abgelehnt` oder `limitiert` bietet die Ansicht **keinen** „Erneut versuchen“-Knopf an, solange der Haupt-PC `zugang = halt` meldet.
+- **Neuanfrage (abgestimmt Oberchat/00, 23.12.):** Eine Neuanfrage entsteht nur durch einen **neuen Admin-Klick**. Sie ist ein neuer Auftrag mit neuer `id`, bekommt bei der Übernahme einen neuen Token und läuft durch die normale Budgetbuchung am Haupt-PC. Der alte Auftrag zur selben Suche muss vorher in einem Endzustand sein. Solange er `offen` oder `in_arbeit` ist, liefert ein neuer Klick den alten Auftrag zurück. Es gibt **keinen automatischen zweiten Versuch**. Der Server setzt nie zurück auf `offen` und legt nie selbst einen Auftrag an.
+- **Verspätetes Ergebnis:** Es gilt nur für den Auftrag, zu dem der Token gehört. Ein Ergebnis mit dem alten Token ändert einen neuen Auftrag nie (409).
 
 ## 7 · Anzeige (Pflichttexte)
 
@@ -84,6 +86,10 @@ Der Server prüft die Ergebnisfelder gegen Abschnitt 2 und verwirft alles andere
 - Ist `has_more` wahr: „Weitere Treffer vorhanden, Suche verfeinern.“
 - Bei `leer`: „Kein Katalogtreffer. Das belegt nicht, dass keine Agentur besteht.“
 - Bei Zugang `halt`: „Euler-Zugang gestoppt (Halt). Keine Abfragen, bis ein Mensch den Halt am Haupt-PC prüft.“
+
+## 7a · Referenzmodell und Vertragstests
+
+`tools/euler_agentursuche_vertrag.py` (Klasse `Warteschlange`) bildet die Zustände, Übergänge, Fristen, Deduplizierung und Token-Regeln dieses Vertrags als reine Zustandslogik ab, ohne Netz und ohne Datenbank. `tools/test_euler_agentursuche_vertrag.py` enthält die Vertragstests, darunter: Übernahmefrist ergibt `unklar`/`uebernahme_frist`, nie zurück auf `offen`, ein verspätetes Ergebnis wird einmalig mit gültigem Token übernommen, eine Neuanfrage nur nach Endzustand und mit neuem Token, das alte Token ändert den neuen Auftrag nicht, kein automatischer zweiter Versuch. Server und Migration (00) müssen sich so verhalten.
 
 ## 8 · Teil am Haupt-PC (04, erst nach Zustimmung von 00)
 
