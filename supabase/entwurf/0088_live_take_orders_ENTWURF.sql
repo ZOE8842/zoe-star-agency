@@ -1,4 +1,9 @@
--- 0088 ENTWURF v6.3 · B1 „Bestätigen“: manueller Klick als eigener, gebundener Auftrag (einheitlicher Weg)
+-- 0088 ENTWURF v6.4 · B1 „Bestätigen“: manueller Klick als eigener, gebundener Auftrag (einheitlicher Weg)
+-- v6.4 (Codex P2/P3, Prüfer B P3-1, Prüfer A P3 zu 4f8fde1): Anhängen in finish beachtet die Schutzregel (tote fremde
+-- Anforderung / Zukunftsbefund -> Ende mit Grund); Zukunftsbefund auch ohne Anforderung; Schutzregel und Budgetzählung
+-- gegen now() wie live_check_attempt (Sperrwartezeit verschiebt keine Fenster). Bleibende, marginale Eigenschaft der
+-- eingespielten live_check_attempt: Protokoll und Anforderung tragen now() (Transaktionsbeginn), ein Versuch fällt also
+-- um die Sperrwartezeit (Millisekunden) früher aus dem Stundenfenster.
 -- v6.3 (Prüfer B P1/P2/P3, Prüfer A und Codex P3 zu 78d26f9): beantwortete Anforderung mit gültigen Belegen wird nie
 -- erneuert (anhängen, finish reserviert); beantwortet ohne ausreichende Belege erst nach 10 Min. (ERNEUERN_AB_MS) und
 -- neuer Sichtung erneuern (Raster 'zyklus'), sonst gerade_geprueft; fremde unbeantwortete Anforderung älter als 15 Min.
@@ -197,12 +202,13 @@ declare
   v_ans timestamptz;
   v_seen timestamptz;
 begin
-  if p_req is null then return; end if;
-  -- v6.3 (Pruefer B P3): Befund mit Zeit in der Zukunft -> unklar, nichts anfordern (Raster: checked > now -> null)
+  -- v6.3 (Pruefer B P3): Befund mit Zeit in der Zukunft -> unklar, nichts anfordern (Raster: checked > now -> null).
+  -- v6.4 (Codex P3): auch ohne bestehende Anforderung
   if exists (select 1 from public.live_eligibility_checks x where x.market = p_market and x.creator_id = p_creator
                and (x.room_id = p_room or x.room_id is null) and x.checked_at > p_now) then
     p_grund := 'befund_zukunft'; return;
   end if;
+  if p_req is null then return; end if;
   v_prot := exists (select 1 from public.live_check_attempts a where a.market = p_market and a.room_id = p_room
                       and a.creator_id = p_creator and a.attempted_at = p_req);
   select max(x.checked_at) into v_ans from public.live_eligibility_checks x
@@ -221,7 +227,8 @@ begin
     end if;
   else
     -- v6.3 (Pruefer B P1): beantwortet -> wie Raster 'zyklus' erst, wenn die Antwort aelter als ERNEUERN_AB_MS ist und
-    -- danach erneut gesichtet wurde
+    -- danach erneut gesichtet wurde. Die Sichtungsklausel ist beim Klick gleichwertig (Klick verlangt Sichtung <= 3 Min.,
+    -- status_at steigt nur) und dient als Absicherung fuer den Nachholweg in finish.
     if v_ans >= p_now - public.live_take_erneuern_ab() or v_seen is null or v_seen <= v_ans then
       p_grund := coalesce(p_grund, 'beantwortet'); p_bis := greatest(p_bis, v_ans + public.live_take_erneuern_ab());
     end if;
@@ -247,7 +254,9 @@ declare
 begin
   -- dieselbe Marktsperre wie live_check_attempt (Transaktionssperren sind wiedereintrittsfähig)
   perform pg_advisory_xact_lock(hashtext('live_check_attempt:' || p_market));
-  v_now := clock_timestamp();
+  -- v6.4 (Pruefer B P3-1): Zeitbasis wie live_check_attempt (now() = Transaktionsbeginn), sonst verschiebt eine
+  -- Sperrwartezeit die 60-/9-Min.-Fenster gegenueber dem Protokoll (Budget +1, geschuetzte Anforderung erneuert)
+  v_now := now();
   select check_requested_at into v_req from public.live_rooms
    where market = p_market and room_id = p_room and creator_id = p_creator;
   if not found then p_res := 'bad_request'; return; end if;
@@ -367,8 +376,9 @@ begin
   end if;
   -- v6.2: Anforderung, die nach Raster-Regeln nicht erneuert werden darf (frisch, eigene unbeantwortet < 15 Min.,
   -- fremd < 60 Min.): nie überschreiben, sondern wie Fall b anhängen bzw. wie Fall c prüfen
-  select x.p_grund, x.p_bis into v_grund, v_bis from public.live_take_halten(p_market, p_room_id, p_creator_id, v_req, v_now) x;
-  v_beant := v_req is not null and public.live_take_beantwortet(p_market, p_creator_id, p_room_id, v_req, v_now);
+  -- v6.4 (Pruefer B P3-1): Schutzregel gegen now() (Alter fallen kleiner aus = konservativ, wie live_check_attempt)
+  select x.p_grund, x.p_bis into v_grund, v_bis from public.live_take_halten(p_market, p_room_id, p_creator_id, v_req, now()) x;
+  v_beant := v_req is not null and public.live_take_beantwortet(p_market, p_creator_id, p_room_id, v_req, now());
   if v_beant then
     select x.p_reason into v_b from public.live_take_belege(p_market, p_creator_id, p_room_id, v_now) x;
   end if;
@@ -515,6 +525,14 @@ begin
     -- (fremder Aufruf begann vor dem Klick und wartete auf die Sperre). Zweite Absicherung: live_take_halten in
     -- live_take_anfordern liefert fuer jede geschuetzte Anforderung 'gehalten' (dann ebenfalls anhaengen, nie erneuern).
     if v_req is not null and v_req is distinct from o.click_req_at then
+      -- v6.4 (Codex P2): auch beim Anhaengen die Schutzregel beachten - tote fremde Anforderung oder Zukunftsbefund
+      -- beenden den Auftrag mit Grund statt sicher scheiternd zu warten
+      select x.p_grund into v_kind from public.live_take_halten(o.market, o.room_id, o.creator_id, v_req, now()) x;
+      if v_kind in ('befund_zukunft', 'fremd_ohne_antwort') then
+        v_why := case v_kind when 'befund_zukunft' then 'befund_zukunft' else 'pruefung_nicht_moeglich' end;
+        perform public.live_take_close(o.id, 'abgelehnt', v_why);
+        return jsonb_build_object('ok', false, 'state', 'abgelehnt', 'reason', v_why);
+      end if;
       update public.live_take_orders set request_at = v_req, request_kind = 'angehaengt' where id = o.id;
       o.request_at := v_req; o.request_kind := 'angehaengt';
       select * into r from public.live_rooms where market = o.market and room_id = o.room_id and creator_id = o.creator_id;

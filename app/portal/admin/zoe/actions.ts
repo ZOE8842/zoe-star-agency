@@ -232,7 +232,9 @@ export async function zoeDecide(raw: unknown): Promise<DecideOutcome> {
     const minuten = typeof c.retry_in_s === "number" && Number.isFinite(c.retry_in_s) ? Math.max(1, Math.ceil(c.retry_in_s / 60)) : null;
     const spaeter = minuten ? " In etwa " + minuten + " Min. erneut versuchen." : "";
     if (c.reason === "gerade_geprueft") {
-      return { ok: false, message: "Kürzlich geprüft, Ergebnis reicht nicht für eine Reservierung. Nichts angefordert." + spaeter };
+      // Oberchat (23.12.): neue LIVE-Sichtung ist zusaetzlich noetig; keine Zusage, dass es dann klappt
+      return { ok: false, message: "Kürzlich geprüft, Ergebnis reicht nicht für eine Reservierung. Nichts angefordert. "
+        + (minuten ? "Frühestens in etwa " + minuten + " Min. erneut versuchen, sobald das LIVE neu gesehen wurde." : "Später erneut versuchen, sobald das LIVE neu gesehen wurde.") };
     }
     if (c.reason === "pruefung_nicht_moeglich") {
       return { ok: false, message: "Für dieses LIVE steht noch eine ältere Prüfanforderung ohne Antwort. Eine neue Prüfung ist gerade nicht möglich, nichts angefordert." + spaeter };

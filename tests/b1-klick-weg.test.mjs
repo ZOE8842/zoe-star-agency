@@ -259,7 +259,7 @@ test('0088 v6: Pruefbudget ausgeschoepft -> Klick zeigt Warten, kein Protokoll, 
 test('0088 v6: Hinweis Seite offen lassen steht im Wartetext; gerade geprueft nennt die Wartezeit', async () => {
   assert.match(read('vendor/zoe-ui/src/ui.js'), /Seite bitte offen lassen, bis das Ergebnis da ist\. Wird sie geschlossen, endet der Auftrag ohne Reservierung\./)
   const supabase = {rpc: async () => ({data: {ok: false, reason: 'gerade_geprueft', detail: 'live_not_fresh', retry_in_s: 130}, error: null})}
-  assert.match((await lib.greenTail(supabase, SEC, 'DE', ROOM, START, {expectedVersion: 0})).message, /Kürzlich geprüft.*In etwa 3 Min\. erneut versuchen\./)
+  assert.match((await lib.greenTail(supabase, SEC, 'DE', ROOM, START, {expectedVersion: 0})).message, /Kürzlich geprüft.*Frühestens in etwa 3 Min\. erneut versuchen, sobald das LIVE neu gesehen wurde\./)
   const tot = {rpc: async () => ({data: {ok: false, reason: 'pruefung_nicht_moeglich', retry_in_s: 2350}, error: null})}
   assert.match((await lib.greenTail(tot, SEC, 'DE', ROOM, START, {expectedVersion: 0})).message, /ältere Prüfanforderung ohne Antwort.*In etwa 40 Min\./)
   const zuk = {rpc: async () => ({data: {ok: false, reason: 'befund_zukunft'}, error: null})}
