@@ -34,7 +34,8 @@ def speech(audio, model):
     from faster_whisper.vad import get_speech_timestamps
     votes = []
     for part in np.split(audio[:15 * RATE], 3):
-        spans = get_speech_timestamps(part)
+        # Codex-P2 (V2): ohne Polster zaehlen, sonst erfuellen ~1,2 s Sprache durch 2 x 400 ms Puffer die 2 s
+        spans = get_speech_timestamps(part, speech_pad_ms=0)
         if sum(s["end"]-s["start"] for s in spans) < 2 * RATE:
             return "unknown"
         lang, prob, _ = model.detect_language(audio=part)

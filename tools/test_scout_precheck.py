@@ -58,6 +58,18 @@ class TestScout(unittest.TestCase):
         self.assertEqual(m.assess('changing','fr',True)['labels'],['zoe_game_confirmed','zoe_speech_fr'])
         self.assertEqual(m.assess('changing','ar',1)['labels'],['zoe_ar_sample'])
 
+    def test_vad_ohne_polster(self):
+        # Codex-P2: VAD wird ohne speech_pad_ms aufgerufen; 1,9 s erkannte Sprache je Fenster reichen nicht
+        from unittest.mock import Mock
+        calls = []
+        def vad(part, **kw):
+            calls.append(kw)
+            return [dict(start=0, end=int(m.RATE * 1.9))]
+        with patch('faster_whisper.vad.get_speech_timestamps', side_effect=vad):
+            model = Mock()
+            self.assertEqual(m.speech(np.zeros(m.RATE*15, np.float32), model), 'unknown')
+            model.detect_language.assert_not_called()
+        self.assertEqual(calls[0], {'speech_pad_ms': 0})
     def test_language_consensus(self):
         from unittest.mock import Mock
         with patch('faster_whisper.vad.get_speech_timestamps',return_value=[dict(start=0,end=m.RATE*3)]):
