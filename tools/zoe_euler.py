@@ -77,17 +77,10 @@ def watch_index(snapshot, now):
 
 
 def as_int(value):
-    """Ganzzahl wie supporter_gifts (int(x or 0)): None/""/0 -> 0, Dezimalstring auch mit fuehrenden
-    Nullen. Euler liefert IDs als String; nur [+-]?[0-9]+ ist zulaessig, sonst ValueError."""
-    if value is None or value == "" or value == 0:
-        return 0
-    if isinstance(value, bool):
-        raise ValueError("invalid_number")
-    if isinstance(value, int):
-        return value
-    if isinstance(value, str) and re.fullmatch(r"[+-]?[0-9]{1,64}", value):
-        return int(value)
-    raise ValueError("invalid_number")
+    """Ganzzahl GENAU wie supporter_gifts: int(x or 0). Gleiche Annahmen und Fehler wie dort
+    (Codex-P2: keine eigene Laengengrenze, Leerraum und fuehrende Nullen wie int()). Nicht wandelbare
+    Werte loesen ValueError/TypeError aus und zaehlen in convert() als "invalid"."""
+    return int(value or 0)
 
 
 def gift_name(value):
@@ -104,7 +97,8 @@ class Room:
         # host_sec_uid: sec_uid des Hosts aus room_info. "host" nur, wenn beides vorliegt und
         # host_sec_uid == creator_id (wie supporter_gifts.host_is_clear, Abgleich 23.12. Punkt 1).
         # seen: gemeinsame Menge (market, event_id) fuer den ganzen Lauf, wie Tally.seen_ids
-        # (Punkt 3). Ohne Angabe gilt eine eigene Menge je Instanz.
+        # (Punkt 3). Ohne Angabe gilt eine eigene Menge je Instanz. PFLICHT bei einer spaeteren
+        # Integration: der Laufrahmen gibt allen Room-Instanzen eines Laufs DIESELBE Menge.
         if market not in ("DE", "FR") or not digits(room_id) or not uid(creator_id):
             raise ValueError("invalid_room")
         if host_id is not None and not digits(host_id, 20):
@@ -185,8 +179,9 @@ class Room:
             gift = data.get("gift") or {}
             # Punkt 5: offen ist eine Serie NUR, wenn das Geschenk serienfaehig ist und noch laeuft
             # (supporter_gifts: gift.streakable and ev.streaking). Alles andere gilt als abgeschlossen.
-            # Euler v3: serienfaehig = type 1 bzw. combo true; laeuft = repeatEnd nicht 1.
-            streakable = gift.get("type") == 1 or gift.get("combo") is True
+            # Euler v3 wie TikTokLive: serienfaehig = gift.type == 1 (kein combo-Zusatz, Codex-Review),
+            # laeuft = repeatEnd nicht 1. Noch nicht an echten v3-Aufzeichnungen belegt.
+            streakable = gift.get("type") in (1, "1")
             end = data.get("repeatEnd")
             if streakable and not (end == 1 or end is True):
                 self.stats["open_series"] += 1

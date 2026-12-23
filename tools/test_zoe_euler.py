@@ -85,9 +85,9 @@ class TestEuler(unittest.TestCase):
 
     def test_incomplete(self):
         # Angleichung an supporter_gifts (Punkte 5/6): offen nur bei laufender Serie eines serienfaehigen
-        # Geschenks; repeatCount 0 zaehlt als 1. Unmarkiert, ohne common oder mit bool-Anzahl: nichts.
-        self.assertFalse(self.events(msg(repeatEnd=0, gift=dict(name="Rose", combo=True)),
-                                     msg(user={}), msg(common={}), msg(repeatCount=True)))
+        # Geschenks; repeatCount 0 zaehlt als 1. Unmarkiert oder ohne common: nichts. Anzahl wie int() (auch bool) wie supporter_gifts.
+        self.assertFalse(self.events(msg(repeatEnd=0, gift=dict(name="Rose", type=1)),
+                                     msg(user={}), msg(common={})))
         rows = self.events(msg(repeatCount=0))
         self.assertEqual([x["gift_count"] for x in rows], [1])
 

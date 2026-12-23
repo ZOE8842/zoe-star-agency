@@ -85,7 +85,7 @@ class TestAngleichung(unittest.TestCase):
 
     # Punkt 5: Abschluss wie streakable and streaking
     def test_abschluss(self):
-        laufend = dict(name="Rose", combo=True)
+        laufend = dict(name="Rose", type=1)
         self.assertEqual(one(msg(repeatEnd=0, gift=laufend)), [])
         self.assertEqual(len(one(msg(repeatEnd=1, gift=laufend))), 1)
         self.assertEqual(len(one(msg(repeatEnd=0, gift=dict(name="Rose", type=5, combo=False)))), 1)  # Einzelgeschenk
@@ -123,9 +123,9 @@ class TestGleichMitSupporterGifts(unittest.TestCase):
         return None if out is None else (out["event_id"], out["recipient_role"], out["gift_count"], out["kind"])
 
     def eu_gift(self, *, group=None, msg_id="1", to_id=HOST_ID, host_id=HOST_ID, host_sec=HOST,
-                count=3, per=10, combo=False, end=1, room=None):
+                count=3, per=10, gtype=5, end=1, room=None):
         m = msg(1, groupId=group, toUser={"id": to_id} if to_id else None, repeatCount=count, repeatEnd=end,
-                gift=dict(name="Rose", diamondCount=per, combo=combo))
+                gift=dict(name="Rose", diamondCount=per, type=gtype))
         if msg_id is None:
             del m["data"]["common"]["msgId"]
         else:
@@ -147,13 +147,45 @@ class TestGleichMitSupporterGifts(unittest.TestCase):
             (dict(count=0), dict(count=0)),                                     # 0 -> 1
             (dict(count=1000001), dict(count=1000001)),                         # zu viel -> nichts
             (dict(count=1000000, per=101), dict(count=1000000, per=101)),       # Preisgrenze -> nichts
-            (dict(streakable=True, streaking=True), dict(combo=True, end=0)),   # offene Serie -> nichts
-            (dict(streakable=True, streaking=False), dict(combo=True, end=1)),  # Serie fertig -> Ereignis
-            (dict(streakable=False, streaking=True), dict(combo=False, end=0)), # Einzelgeschenk -> Ereignis
+            (dict(streakable=True, streaking=True), dict(gtype=1, end=0)),   # offene Serie -> nichts
+            (dict(streakable=True, streaking=False), dict(gtype=1, end=1)),  # Serie fertig -> Ereignis
+            (dict(streakable=False, streaking=True), dict(gtype=5, end=0)), # Einzelgeschenk -> Ereignis
+        ]
+        # Codex-Review: GLEICHE Rohwerte an beide Module (Strings wie bei Euler)
+        lang0 = "0" * 64 + "123"
+        faelle += [
+            (dict(group=lang0), dict(group=lang0)),                             # >64 Stellen, mit Nullen
+            (dict(group="9" * 80), dict(group="9" * 80)),                       # 80 Stellen
+            (dict(group=" 77 "), dict(group=" 77 ")),                           # Leerraum wie int()
+            (dict(count="7", per="10"), dict(count="7", per="10")),             # Anzahl/Preis als String
+            (dict(count="0", per="0"), dict(count="0", per="0")),               # "0" -> 1
+            (dict(group="0", msg_id="55"), dict(group="0", msg_id="55")),       # Gruppe "0" -> msgId
         ]
         for b, a in faelle:
             with self.subTest(b=b):
                 self.assertEqual(self.eu_gift(**a), self.sg_gift(**b))
+
+    def sg_visit(self, *, msg_id=1, tally):
+        ev = NS(user=NS(sec_uid=SENDER), base_message=NS(message_id=msg_id, create_time=NOW))
+        watch = {SENDER: SG.Watch(ref="wl:19", since=datetime.fromtimestamp((NOW - 5000) / 1000, timezone.utc))}
+        room = dict(room_id=ROOM, market="DE", creator_id=HOST)
+        out = SG.visit_event(ev, room, watch, datetime.fromtimestamp(NOW / 1000, timezone.utc), False, tally)
+        return None if out is None else (out["event_id"], out["recipient_role"], out["kind"])
+
+    def eu_visit(self, *, msg_id="1", room):
+        m = msg(1, "Member", action=1)
+        if msg_id is None:
+            del m["data"]["common"]["msgId"]
+        rows = one(m, room=room)
+        return (rows[0]["event_id"], rows[0]["recipient_role"], rows[0]["kind"]) if rows else None
+
+    def test_besuch_gleich_ohne_msgid_und_doppelt(self):
+        tally, seen = SG.Tally(), set()
+        b = (self.sg_visit(msg_id=0, tally=tally), self.sg_visit(msg_id=2, tally=tally))
+        a = (self.eu_visit(msg_id=None, room=context(seen=seen)), self.eu_visit(msg_id="2", room=context(seen=seen)))
+        self.assertEqual(a, b)
+        self.assertEqual(a[0], (f"v:{ROOM}:wl_19", "unknown", "visit"))
+        self.assertIsNone(a[1])
 
     def test_duplikat_ueber_instanzen_gleich(self):
         tally = SG.Tally()

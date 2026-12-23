@@ -30,3 +30,19 @@ Quellen sind die [Euler-Kontenschnittstelle](https://www.eulerstream.com/docs/ap
 ## Nachtrag 04 · 23.12.2026
 
 Angeglichen an supporter_gifts.py: Empfaenger ueber toUser.id gegen host_id (ohne ID unknown, Gast verworfen, Host unklar unknown), event_id g:<raum>:<groupId|msgId>:wl_<ref> bzw. v:<raum>:wl_<ref>, erstes Ereignis gilt, Abgleich ueber alle Buendel. probe() nutzt apiKey. Waehrend einer bestehenden TikTok-Sperre (GESPERRT.txt) keine Verbindung, auch nicht ueber EulerStream.
+
+## Angleichung an supporter_gifts (23.12.2026, Agent 00, nur Vorbereitung)
+
+Maßstab: laufendes `supporter_gifts.py` (SHA 5883100b…). Angeglichen sind die Punkte 1 bis 7 aus dem Abgleich:
+Host nur mit `host_is_clear` (Host-ID, `host_sec_uid == creator_id`), Serie `int(groupId) or int(msgId)`
+(<= 0: kein Ereignis), Duplikatschutz je Lauf über `(market, event_id)`, keine msgId-Pflicht,
+offen nur bei `gift.type == 1` und `repeatEnd != 1`, Anzahl 0 → 1, `Anzahl × diamondCount` 0 bis 100.000.000.
+Zahlen werden genau wie dort mit `int(x or 0)` gewandelt.
+
+Pflicht bei einer späteren Integration: Der Laufrahmen übergibt allen `Room`-Instanzen eines Laufs
+dieselbe Menge `seen`. Die Abbildung von `streakable`/`streaking` auf Euler v3 ist noch nicht an echten
+v3-Aufzeichnungen belegt. Nicht geändert (zur Entscheidung bei Codex): Zeitfenster, occurred_at,
+realtime, Watchlist-Validierung, Raumzulassung (Punkte 8 bis 11).
+
+Gleichheitstests: `tools/test_zoe_euler_angleich.py` lädt `supporter_gifts.py` nur lesend
+(`SUPPORTER_GIFTS_PY`, sonst Drive-Pfad). Fehlt die Datei, werden nur diese Vergleiche übersprungen.
