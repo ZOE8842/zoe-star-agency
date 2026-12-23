@@ -4,7 +4,7 @@
 // Yang-Liste kopieren, Versand an Yang von Hand bestätigen. Nichts wird automatisch gesendet.
 
 import { useState } from "react";
-import { createLinksAction, foldVersandAction, foldVersandPlanAction, markSentAction, revokeLinkAction, syncWeekRosterAction, yangExportAction } from "./push-actions";
+import { createLinksAction, deviceResolveAction, foldVersandAction, foldVersandPlanAction, markSentAction, revokeLinkAction, syncWeekRosterAction, yangExportAction } from "./push-actions";
 
 type Item = { creatorId: string; handle: string; version: number; slots: number; alreadySent: boolean };
 type Link = { creatorId: string; handle: string; language: string; message: string };
@@ -17,7 +17,7 @@ export function PushRunde({ connected, canSync, storageReady, listStatus }: { st
   // neue Links an die Liste anhängen (gleiche Person: neuer Link ersetzt den alten in der Anzeige)
   const addLinks = (n: Link[]) => setLinks((old) => [...old.filter((o) => !n.some((x) => x.creatorId === o.creatorId)), ...n]);
   const [copied, setCopied] = useState<string | null>(null);
-  const [fold, setFold] = useState<{ week: string; offen: { creatorId: string; handle: string }[]; stand: Record<string, number> } | null>(null);
+  const [fold, setFold] = useState<{ week: string; offen: { creatorId: string; handle: string }[]; klaeren: { creatorId: string; handle: string; status: string }[]; stand: Record<string, number> } | null>(null);
 
   async function run<T>(f: () => Promise<T>, done: (r: T) => void) {
     setBusy(true); setMsg("");
@@ -48,7 +48,7 @@ export function PushRunde({ connected, canSync, storageReady, listStatus }: { st
           Liste für Yang
         </button>
         <button type="button" style={btn} disabled={busy || !connected}
-          onClick={() => run(foldVersandPlanAction, (r) => { if (r.ok) setFold({ week: r.week, offen: r.offen, stand: r.stand }); else setMsg(r.message); })}>
+          onClick={() => run(foldVersandPlanAction, (r) => { if (r.ok) setFold({ week: r.week, offen: r.offen, klaeren: r.klaeren, stand: r.stand }); else setMsg(r.message); })}>
           Persönliche Links per Fold senden …
         </button>
       </div>
@@ -70,6 +70,30 @@ Zum Bestätigen genau eingeben: ${soll}`);
               }}>
               {fold.offen.length} Sendeaufträge anlegen
             </button>
+          )}
+          {fold.klaeren.length > 0 && (
+            <div style={{ marginTop: 10 }}>
+              <strong style={{ fontSize: 13 }}>Unklare Geräteversände · nach Sichtprüfung am Fold auflösen</strong>
+              {fold.klaeren.map((k) => (
+                <div key={k.creatorId} style={{ display: "flex", flexWrap: "wrap", gap: 6, alignItems: "center", marginTop: 6, fontSize: 13 }}>
+                  <span>@{k.handle} · {k.status}</span>
+                  {(["zugestellt", "fehlgeschlagen"] as const).map((st) => (
+                    <button key={st} type="button" style={btn} disabled={busy}
+                      onClick={() => {
+                        if (!confirm(st === "zugestellt"
+                          ? `Bei @${k.handle} ist die Nachricht laut Sichtprüfung am Fold angekommen?`
+                          : `Bei @${k.handle} ist laut Sichtprüfung nichts angekommen? Die Person kann dann später wieder beauftragt werden (nur auf Knopfdruck).`)) return;
+                        run(() => deviceResolveAction(k.creatorId, st, fold.week), (r) => {
+                          setMsg(r.ok ? `@${k.handle}: als ${r.status} markiert. Es wurde nichts gesendet.` : r.message);
+                          if (r.ok) setFold((f) => f ? { ...f, klaeren: f.klaeren.filter((x) => x.creatorId !== k.creatorId) } : f);
+                        });
+                      }}>
+                      {st === "zugestellt" ? "Ist angekommen" : "Nicht angekommen"}
+                    </button>
+                  ))}
+                </div>
+              ))}
+            </div>
           )}
           <button type="button" style={btn} onClick={() => setFold(null)}>Schließen</button>
         </div>

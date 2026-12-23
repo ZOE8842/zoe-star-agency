@@ -133,6 +133,9 @@ export async function markSentAction(campaignId: unknown, items: unknown): Promi
 
 type FoldPlanRow = { creator_id: string; handle: string; eligible: boolean; origin?: string; submitted: boolean; device_status: string | null;
   link_manual?: boolean; order_offen?: boolean };
+type Klaeren = { creatorId: string; handle: string; status: string };
+// gleiche Zustaende wie push_admin_device_resolve (0077), ohne den Normalfall "gesendet_unbestaetigt"
+const KLAEREN = new Set(["unklar", "link_ausgestellt", "vorbereitet"]);
 const FOLD_MAX = 100; // höchstens so viele Aufträge je Knopfdruck; Rest im nächsten Durchgang (gleiche Regel wie 0086)
 
 function foldClient() {
@@ -147,7 +150,7 @@ async function foldPlan(sr: NonNullable<ReturnType<typeof foldClient>>, week: st
   ]);
   if (plan.error || stand.error) return null;
   const p = plan.data as { ok?: boolean; roster_complete?: boolean; rows?: FoldPlanRow[] };
-  if (!p?.ok) return { offen: [] as { creatorId: string; handle: string }[], stand: {}, vollstaendig: false };
+  if (!p?.ok) return { offen: [] as { creatorId: string; handle: string }[], klaeren: [] as Klaeren[], stand: {}, vollstaendig: false };
   const offen = (p.rows ?? [])
     // Codex P2: dieselben Regeln wie push_send_request (sonst kippt ein einzelner Eintrag die ganze Anfrage)
     .filter((r) => r.eligible && r.origin !== "test" && !r.submitted && !r.link_manual && !r.order_offen
@@ -155,10 +158,15 @@ async function foldPlan(sr: NonNullable<ReturnType<typeof foldClient>>, week: st
     .map((r) => ({ creatorId: r.creator_id, handle: r.handle }))
     .sort((a, b) => a.creatorId.localeCompare(b.creatorId))
     .slice(0, FOLD_MAX);
-  return { offen, stand: (stand.data ?? {}) as Record<string, number>, vollstaendig: !!p.roster_complete };
+  // 7.1.12: haengengebliebene oder unklare Geraeteversaende, die Nesip nach Sichtpruefung aufloest
+  const klaeren = (p.rows ?? [])
+    .filter((r) => r.origin !== "test" && r.device_status !== null && KLAEREN.has(r.device_status))
+    .map((r) => ({ creatorId: r.creator_id, handle: r.handle, status: r.device_status as string }))
+    .sort((a, b) => a.creatorId.localeCompare(b.creatorId));
+  return { offen, klaeren, stand: (stand.data ?? {}) as Record<string, number>, vollstaendig: !!p.roster_complete };
 }
 
-export async function foldVersandPlanAction(): Promise<Fail | { ok: true; week: string; offen: { creatorId: string; handle: string }[]; stand: Record<string, number> }> {
+export async function foldVersandPlanAction(): Promise<Fail | { ok: true; week: string; offen: { creatorId: string; handle: string }[]; klaeren: Klaeren[]; stand: Record<string, number> }> {
   const sb = await guard();
   if (!sb) return { ok: false, message: "Kein Zugriff." };
   const sr = foldClient();
@@ -167,7 +175,27 @@ export async function foldVersandPlanAction(): Promise<Fail | { ok: true; week: 
   const p = await foldPlan(sr, week);
   if (!p) return { ok: false, message: "Sendeweg nicht verbunden (0077/0086 nicht eingespielt)." };
   if (!p.vollstaendig) return { ok: false, message: "Wochenliste unvollständig. Erst die Wochenliste übernehmen." };
-  return { ok: true, week, offen: p.offen, stand: p.stand };
+  return { ok: true, week, offen: p.offen, klaeren: p.klaeren, stand: p.stand };
+}
+
+// 7.1.12 (05, 23.12.2026): unklaren Geraeteversand nach Sichtpruefung von Hand aufloesen. Nur Admin-Sitzung
+// (push_admin_device_resolve prueft portal_is_allowed_admin), kein Versand. "fehlgeschlagen" gibt die Person
+// fuer einen spaeteren Sendeauftrag (wieder nur auf Knopfdruck) frei, "zugestellt" schliesst sie ab.
+export async function deviceResolveAction(creatorId: unknown, status: unknown, vorschauWoche: unknown): Promise<Fail | { ok: true; status: string }> {
+  const sb = await guard();
+  if (!sb) return { ok: false, message: "Kein Zugriff." };
+  if (typeof creatorId !== "string" || !/^[0-9]{5,25}$/.test(creatorId)) return { ok: false, message: "ID ungültig." };
+  if (status !== "zugestellt" && status !== "fehlgeschlagen") return { ok: false, message: "Status ungültig." };
+  const week = testWeek(new Date());
+  if (vorschauWoche !== week) return { ok: false, message: "Die Woche hat inzwischen gewechselt. Neu laden und noch einmal prüfen." };
+  const ov = await sb.rpc("push_admin_week", { p_market: "DE", p_week_start: week });
+  const id = (ov.data as { campaign_id?: string })?.campaign_id;
+  if (ov.error || !id) return NOT_CONNECTED;
+  const { data, error } = await sb.rpc("push_admin_device_resolve", { p_campaign_id: id, p_creator_id: creatorId, p_status: status });
+  if (error) return isMissingRelation(error) ? NOT_CONNECTED : { ok: false, message: "Auflösen fehlgeschlagen." };
+  const d = data as { ok?: boolean; status?: string; reason?: string };
+  if (!d?.ok) return { ok: false, message: d?.reason === "forbidden" ? "Kein Zugriff." : d?.reason === "bad_transition" ? "Dieser Versand ist nicht mehr unklar. Neu laden." : "Abgelehnt." };
+  return { ok: true, status: d.status ?? status };
 }
 
 export async function foldVersandAction(ids: unknown, bestaetigung: unknown, vorschauWoche: unknown): Promise<Fail | { ok: true; angelegt: number; doppelt: number }> {

@@ -204,7 +204,10 @@ async function computeAlerts(sb: SupabaseClient, now: number): Promise<{ armed: 
 // Bekannte Grenze (Codex-P2, wie bei DE): Abstandspruefung, Zaehlen und Setzen sind getrennt.
 // Es gibt nur einen Sync-Dienst; bei zwei gleichzeitigen Syncs kann einmalig ein Block mehr
 // entstehen. Der Pruefer am Haupt-PC (fr_check) begrenzt zusaetzlich selbst.
-export const FR_BLOCK_GAP_MS = 10 * 60_000;
+// 0087 (C10, Freigabe Oberchat 23.12.2026): Blockfenster 9 statt 10 Min., gleich live_check_attempt().
+// Bei Feed-POSTs im 5-Min.-Takt fiel der naechste Block sonst um Sekunden ins alte Fenster (15-Min.-Takt,
+// ca. 120/h statt 180/h). Das Stundenbudget (CHECK_HOUR_CAP) begrenzt weiter auf 180 je Stunde.
+export const FR_BLOCK_GAP_MS = 9 * 60_000;
 // Hotfix 7.1.1 (Befund 02, 22.12.2026): Auch DE hoechstens ein Block je 10 Min. Vorher entstanden
 // im 5-Min-Sync vier Bloecke in 20 Min. (Stundenbudget voll), danach 40 Min. nichts. Der
 // Pruefdienst laeuft alle 10 Min., Auftraege galten nur 5 Min.: Er bekam oft 0 Auftraege und

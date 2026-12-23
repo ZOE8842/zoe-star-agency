@@ -84,3 +84,28 @@ test('Codex-P2: service_role darf das Protokoll lesen; Nachweis "unbeantwortet" 
   await pg.exec('set role service_role')
   assert.equal((await pg.query('select count(*)::int n from public.live_check_attempts')).rows[0].n >= 1, true)
 })
+
+// ── 0087: Blockfenster 9 statt 10 Minuten (C10) ──
+const M87 = readFileSync(new URL('../supabase/migrations/0087_live_check_block_9min.sql', import.meta.url), 'utf8')
+const BACK87 = readFileSync(new URL('../supabase/rueckweg/0087_rueckweg.sql', import.meta.url), 'utf8')
+test('0087: Block nach 9 Min. wieder frei (vorher 10), Stundenbudget bleibt, Rueckweg stellt 10 Min. her', async () => {
+  const pg = await db()
+  await pg.exec(M87)
+  for (let i = 0; i < 4; i++) await pg.exec(`insert into public.live_rooms values ('DE','n${i}','cn${i}',null)`)
+  // zwei Versuche vor 9 Min. 30 s (alter Block)
+  await pg.exec("insert into public.live_check_attempts (market, room_id, creator_id, kind, attempted_at) values ('DE','x1','cx1','neu', now() - interval '9 minutes 30 seconds'), ('DE','x2','cx2','neu', now() - interval '9 minutes 30 seconds')")
+  assert.equal(await call(pg, 'n0', null, 'neu', 180, 2, 'cn0'), 'ok')        // 0087: Block frei
+  assert.equal(await call(pg, 'n1', null, 'neu', 3, 30, 'cn1'), 'budget')     // Stunde zaehlt weiter alles (2 + 1 = 3)
+  // innerhalb von 9 Min. weiter gesperrt
+  await pg.exec("insert into public.live_check_attempts (market, room_id, creator_id, kind, attempted_at) values ('DE','x3','cx3','neu', now() - interval '8 minutes 50 seconds')")
+  assert.equal(await call(pg, 'n2', null, 'neu', 180, 2, 'cn2'), 'block')     // n0 + x3 = 2 im Fenster
+  // Rechte unveraendert
+  const grants = (await pg.query(`select grantee from information_schema.routine_privileges where routine_name='live_check_attempt'`)).rows.map((r) => r.grantee)
+  assert.ok(grants.includes('service_role') && !grants.includes('anon') && !grants.includes('authenticated'))
+  // Rueckweg: wieder 10 Min., der Versuch von vor 9:30 sperrt erneut
+  await pg.exec(BACK87)
+  await pg.exec("delete from public.live_check_attempts where room_id in ('n0','x3')")
+  assert.equal(await call(pg, 'n3', null, 'neu', 180, 2, 'cn3'), 'block')
+  await pg.exec(M87) // wiederholbar
+  assert.equal(await call(pg, 'n3', null, 'neu', 180, 2, 'cn3'), 'ok')
+})
