@@ -1,4 +1,12 @@
-# 0088 ENTWURF v6.4 · „Bestätigen“ als gebundener Klick-Auftrag (einheitlicher Weg)
+# 0088 ENTWURF v6.5 · „Bestätigen“ als gebundener Klick-Auftrag (einheitlicher Weg)
+
+**v6.5 (Codex P2/P3, Prüfer B P2-1/P3, Prüfer A P3 zu 200cd31):**
+- **Tote Anforderung:** Ein angehängter Auftrag endet mit `pruefung_nicht_moeglich`, sobald seine unbeantwortete Anforderung älter als 15 Minuten ist und niemand sie erneuern darf. Das gilt für eine fremde Anforderung unter 60 Minuten und für eine eigene mit verbrauchter Wiederholung. Bisher wartete der Auftrag bis zur Frist. Eine eigene Anforderung ohne verbrauchte Wiederholung darf der Raster einmal erneuern, deshalb wartet der Auftrag dort weiter.
+- **Zählung:** Fremde Anforderungen werden ohne Obergrenze gezählt, auch solche aus der Sperrwartezeit. Das ist konservativ.
+- **Zukunftsbefund:** Er wird gegen die Uhrzeit geprüft. Ein Befund aus der Sperrwartezeit gilt damit nicht mehr als Zukunftsbefund.
+- **Nachholweg:** Er fordert nur bei LIVE und einer Sichtung von höchstens 6 Minuten an (Raster `BOARD_ROOM_TTL_MS`).
+- **Wartezeit:** `retry_in_s` wird gegen `now()` gerechnet und beträgt mindestens 1 Sekunde.
+- **Doku:** Im Ablauf ist klargestellt, dass beim Anhängen an eine geschützte unbeantwortete Anforderung ein Auftrag entsteht.
 
 **v6.4 (Codex P2/P3, Prüfer B P3-1, Prüfer A P3 zu 4f8fde1):**
 - Hängt sich ein wartender Auftrag in finish an eine geänderte Anforderung, beachtet er die Schutzregel. Bei einer toten fremden Anforderung oder einem Zukunftsbefund endet er mit Grund.
@@ -68,7 +76,7 @@ Entscheidung Oberchat: **einheitlicher Weg**.
        - beantwortet, die Antwort ist höchstens 10 Minuten alt oder seither gab es keine neue Sichtung (Raster-`zyklus`)
        - fremd (nicht protokolliert) und höchstens 60 Minuten alt
 
-       Ist sie unbeantwortet, hängt sich der Klick an. Ist sie beantwortet und reichen die Belege nicht, kommt sofort `gerade_geprueft` mit `retry_in_s` bis zum Ende des Schutzes. Ist sie fremd, unbeantwortet und älter als 15 Minuten, holt der Prüfdienst sie nicht mehr. Dann kommt `pruefung_nicht_moeglich` mit `retry_in_s` bis 60 Minuten. In keinem dieser Fälle entsteht ein Auftrag.
+       Ist sie unbeantwortet (und noch beim Prüfdienst), hängt sich der Klick an. **Dabei entsteht ein Auftrag.** Ist sie beantwortet und reichen die Belege nicht, kommt sofort `gerade_geprueft` mit `retry_in_s` bis zum Ende des Schutzes. Ist sie fremd, unbeantwortet und älter als 15 Minuten, holt der Prüfdienst sie nicht mehr. Dann kommt `pruefung_nicht_moeglich` mit `retry_in_s` bis 60 Minuten. In diesen beiden Ablehnungsfällen entsteht kein Auftrag.
      - **Sonst** wird über `live_check_attempt` budgetiert angefordert. Die Art ist `neu`, wenn es keine Anforderung gibt, `zyklus`, wenn die Anforderung beantwortet ist, und `unbeantwortet` sonst. Bei `unbeantwortet` greift `retry_used` der Datenbank, also einmal je Raum.
      - Raumzeile oder creator_id fehlt: `room_unknown`, kein Auftrag.
    - Ablehnungen von `live_check_attempt` außer Budget gelten auch für den Klick, mit eigenem Text:
@@ -135,7 +143,7 @@ Eine Gegenreihenfolge kommt nicht vor. Jeder RPC-Aufruf ist eine eigene Transakt
 
 ## Tests
 
-**DB-Test** `tests/b1-klick-0088-db.test.mjs` (PGlite): 43 von 43 bestanden (Stand v6.4, vier neue Fälle, alle zuerst rot. v6.3: 39 von 39. Mutationen v6.3 bei Zeitbasis Sichtung und Befund, P1 beide Teile, P2 und P3 Zukunftsbefund fallen alle auf. Davor v6.2: 33 von 33, darunter 11 neue Fälle zu den v6.2-Befunden, 8 davon zuerst rot). Mutationsproben v6.2: Befund vor der Anforderung, nur Zielraum, Widerspruch, Zeitbasis, fremde Anforderung überschreiben und Block ohne fremde fallen alle auf. „Anhängen nach clicked_at“ fängt zusätzlich die Schutzregel ab (doppelte Absicherung, Verhalten bleibt richtig). Stand v6.1: 22 von 22. Dazu gehören fünf Fälle zu B1-RASTER-1301: Raster beantwortet positiv (Codex-Test), Raster unbeantwortet, Raster negativ/unknown/error, Anforderung über `live_request_check`, Zukunftszeit. Vier davon liefen vor dem Fix rot.
+**DB-Test** `tests/b1-klick-0088-db.test.mjs` (PGlite): 49 von 49 bestanden (Stand v6.5, fünf neue Fälle, alle zuerst rot. v6.4: 44 von 44, v6.3: 39 von 39. Mutationen v6.3 bei Zeitbasis Sichtung und Befund, P1 beide Teile, P2 und P3 Zukunftsbefund fallen alle auf. Davor v6.2: 33 von 33, darunter 11 neue Fälle zu den v6.2-Befunden, 8 davon zuerst rot). Mutationsproben v6.2: Befund vor der Anforderung, nur Zielraum, Widerspruch, Zeitbasis, fremde Anforderung überschreiben und Block ohne fremde fallen alle auf. „Anhängen nach clicked_at“ fängt zusätzlich die Schutzregel ab (doppelte Absicherung, Verhalten bleibt richtig). Stand v6.1: 22 von 22. Dazu gehören fünf Fälle zu B1-RASTER-1301: Raster beantwortet positiv (Codex-Test), Raster unbeantwortet, Raster negativ/unknown/error, Anforderung über `live_request_check`, Zukunftszeit. Vier davon liefen vor dem Fix rot.
 - Grundlage sind die Originalfunktionen aus Produktion, die Tabellen mit den Constraints aus Produktion und die Rechte wie in Produktion.
 - Gegen v5 (cd94d66) laufen 15 von 17 rot.
 - Abgedeckt sind:

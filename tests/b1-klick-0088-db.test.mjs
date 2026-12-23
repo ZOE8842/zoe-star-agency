@@ -830,3 +830,68 @@ test('v6.4 Randfall (Oberchat): Antwort > 10 Min. ohne Sichtung danach erreicht 
   assert.equal(d.reason, 'gerade_geprueft', JSON.stringify(d))
   assert.ok(d.retry_in_s > 0 && d.retry_in_s <= 15, String(d.retry_in_s))
 })
+
+// ---- v6.5 (Codex P2/P3, Pruefer B P2-1/P3, Pruefer A P3 zu 200cd31) ----
+test('v6.5 Pruefer B P2-1: angehaengter Auftrag endet, sobald die unbeantwortete Anforderung tot ist (fremd > 15 Min.)', async () => {
+  const h = await db()
+  await h.room({req: new Date(Date.now() - 14 * 60_000).toISOString()})
+  const c = await h.click()
+  assert.equal((await h.order(c.order)).request_kind, 'angehaengt')
+  // 2 Min. spaeter: Anforderung 16 Min. alt, weiter unbeantwortet
+  await h.pg.query(`update public.live_rooms set check_requested_at = check_requested_at - interval '2 minutes'`)
+  await h.pg.query(`update public.live_take_orders set request_at = request_at - interval '2 minutes', click_req_at = click_req_at - interval '2 minutes' where id = $1`, [c.order])
+  assert.deepEqual(await h.finish(c.order).then((f) => [f.state, f.reason]), ['abgelehnt', 'pruefung_nicht_moeglich'])
+})
+
+test('v6.5 Pruefer B P2-1: eigene unbeantwortete Anforderung > 15 Min. mit verbrauchter Wiederholung -> pruefung_nicht_moeglich', async () => {
+  const h = await db()
+  const r0 = new Date(Date.now() - 14 * 60_000).toISOString()
+  await h.room({req: r0})
+  await h.pg.query(`insert into public.live_check_attempts (market, room_id, creator_id, kind, attempted_at) values ('DE',$1,$2,'unbeantwortet',$3)`, [ROOM, SEC, r0])
+  const c = await h.click()
+  assert.equal((await h.order(c.order)).request_kind, 'angehaengt')
+  await h.pg.query(`update public.live_check_attempts set attempted_at = attempted_at - interval '2 minutes' where room_id = $1`, [ROOM])
+  await h.pg.query(`update public.live_rooms set check_requested_at = check_requested_at - interval '2 minutes'`)
+  await h.pg.query(`update public.live_take_orders set request_at = request_at - interval '2 minutes', click_req_at = click_req_at - interval '2 minutes' where id = $1`, [c.order])
+  assert.deepEqual(await h.finish(c.order).then((f) => [f.state, f.reason]), ['abgelehnt', 'pruefung_nicht_moeglich'])
+})
+
+test('v6.5 Pruefer A/B P3: Befund aus der Sperrwartezeit ist kein Zukunftsbefund (Vergleich gegen die Uhrzeit)', async () => {
+  const h = await db()
+  await h.room()
+  await h.pg.exec('begin')
+  try {
+    await h.pg.query(`select pg_sleep(0.3)`)
+    await h.befund('eligible')                                    // checked_at = clock > now(), aber nicht in der Zukunft
+    await h.seen()
+    const c = await h.click()
+    assert.notEqual(c.reason, 'befund_zukunft', JSON.stringify(c))
+  } finally { await h.pg.exec('rollback') }
+})
+
+test('v6.5 Codex P2: fremde Anforderung aus der Sperrwartezeit (nach now()) zaehlt im Budget mit', async () => {
+  const h = await db()
+  await h.room()
+  await h.pg.query(`insert into public.live_check_attempts (market, room_id, creator_id, kind, attempted_at)
+    select 'DE', (8000 + g)::text, 'c' || g, 'neu', now() - interval '30 minutes' from generate_series(1,179) g`)
+  await h.pg.exec('begin')
+  try {
+    await h.pg.query(`select pg_sleep(0.3)`)
+    await h.pg.query(`insert into public.live_rooms (market, room_id, creator_id, handle, first_seen_at, status, status_at, in_master, check_requested_at)
+      values ('DE','7100','sec_bert','bert', now(), 'live', now(), true, clock_timestamp())`)
+    await h.seen()
+    const c = await h.click()
+    assert.deepEqual([c.ok, c.waiting], [true, 'kein_pruefbudget'], JSON.stringify(c))
+    assert.equal((await h.pg.query(`select count(*)::int n from public.live_check_attempts where market='DE'`)).rows[0].n, 179)
+  } finally { await h.pg.exec('rollback') }
+})
+
+test('v6.5 Pruefer A/B P3: Nachholweg fordert nur mit frischer Sichtung (<= 6 Min., wie Raster BOARD_ROOM_TTL_MS) an', async () => {
+  const h = await db()
+  const c = await budgetWartend(h)
+  await h.pg.query(`update public.live_rooms set status_at = clock_timestamp() - interval '10 minutes' where room_id = $1`, [ROOM])
+  const f = await h.finish(c.order)
+  assert.equal(f.state, 'offen', JSON.stringify(f))
+  assert.equal(await h.attempts(), 30)
+  assert.equal(await h.req(), null)
+})

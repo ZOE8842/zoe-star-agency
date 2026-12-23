@@ -1,4 +1,7 @@
--- 0088 ENTWURF v6.4 · B1 „Bestätigen“: manueller Klick als eigener, gebundener Auftrag (einheitlicher Weg)
+-- 0088 ENTWURF v6.5 · B1 „Bestätigen“: manueller Klick als eigener, gebundener Auftrag (einheitlicher Weg)
+-- v6.5 (Codex P2/P3, Prüfer B P2-1/P3, Prüfer A P3 zu 200cd31): angehängter Auftrag endet, wenn seine unbeantwortete
+-- Anforderung tot ist (älter als 15 Min. und nicht erneuerbar); fremde Anforderungen ohne Obergrenze gezählt;
+-- Zukunftsbefund gegen die Uhrzeit; Nachholweg nur mit LIVE und Sichtung <= 6 Min.; retry_in_s gegen now(), >= 1 s.
 -- v6.4 (Codex P2/P3, Prüfer B P3-1, Prüfer A P3 zu 4f8fde1): Anhängen in finish beachtet die Schutzregel (tote fremde
 -- Anforderung / Zukunftsbefund -> Ende mit Grund); Zukunftsbefund auch ohne Anforderung; Schutzregel und Budgetzählung
 -- gegen now() wie live_check_attempt (Sperrwartezeit verschiebt keine Fenster). Bleibende, marginale Eigenschaft der
@@ -204,8 +207,9 @@ declare
 begin
   -- v6.3 (Pruefer B P3): Befund mit Zeit in der Zukunft -> unklar, nichts anfordern (Raster: checked > now -> null).
   -- v6.4 (Codex P3): auch ohne bestehende Anforderung
+  -- v6.5 (Pruefer A/B P3): gegen die Uhrzeit, sonst wird ein Befund aus der Sperrwartezeit zum Scheinzukunftsbefund
   if exists (select 1 from public.live_eligibility_checks x where x.market = p_market and x.creator_id = p_creator
-               and (x.room_id = p_room or x.room_id is null) and x.checked_at > p_now) then
+               and (x.room_id = p_room or x.room_id is null) and x.checked_at > greatest(p_now, clock_timestamp())) then
     p_grund := 'befund_zukunft'; return;
   end if;
   if p_req is null then return; end if;
@@ -272,13 +276,13 @@ begin
   -- fremde Anforderungen der letzten Stunde (nicht im Protokoll), wie lib/sync/live-rooms.ts
   select count(*) into v_fremd from public.live_rooms lr
    where lr.market = p_market and lr.creator_id is not null
-     and lr.check_requested_at > v_now - interval '1 hour' and lr.check_requested_at <= v_now
+     and lr.check_requested_at > v_now - interval '1 hour'   -- v6.5 (Codex P2): keine Obergrenze, konservativ
      and not exists (select 1 from public.live_check_attempts a where a.market = lr.market and a.room_id = lr.room_id
                        and a.creator_id = lr.creator_id and a.attempted_at = lr.check_requested_at);
   -- v6.2 (Pruefer P3): fremde Anforderungen des Blockfensters (9 Min.) ziehen auch vom Blockbudget ab (Raster: blockLeft)
   select count(*) into v_fremd_block from public.live_rooms lr
    where lr.market = p_market and lr.creator_id is not null
-     and lr.check_requested_at >= v_now - interval '9 minutes' and lr.check_requested_at <= v_now
+     and lr.check_requested_at >= v_now - interval '9 minutes'   -- v6.5 (Codex P2): keine Obergrenze, konservativ
      and not exists (select 1 from public.live_check_attempts a where a.market = lr.market and a.room_id = lr.room_id
                        and a.creator_id = lr.creator_id and a.attempted_at = lr.check_requested_at);
   if v_req is null then p_kind := 'neu';
@@ -389,12 +393,12 @@ begin
     v_kind := 'angehaengt';
   elsif v_grund = 'fremd_ohne_antwort' then
     return jsonb_build_object('ok', false, 'reason', 'pruefung_nicht_moeglich',
-      'retry_in_s', greatest(0, ceil(extract(epoch from (v_bis - v_now))))::integer);
+      'retry_in_s', greatest(1, ceil(extract(epoch from (v_bis - now()))))::integer);
   elsif v_grund is not null then
     if v_beant then
       -- Fall c: beantwortet, Belege reichen nicht: sofort ablehnen (Wartezeit bis Ende der Sperre)
       return jsonb_build_object('ok', false, 'reason', 'gerade_geprueft', 'detail', v_b,
-        'retry_in_s', greatest(0, ceil(extract(epoch from (v_bis - v_now))))::integer);
+        'retry_in_s', greatest(1, ceil(extract(epoch from (v_bis - now()))))::integer);
     end if;
     v_kind := 'angehaengt';   -- Fall b (unbeantwortet, noch beim Pruefdienst)
   else
@@ -538,7 +542,11 @@ begin
       select * into r from public.live_rooms where market = o.market and room_id = o.room_id and creator_id = o.creator_id;
     end if;
   end if;
-  -- weiterhin keine Anforderung: höchstens alle 30 s erneut budgetiert anfordern
+  -- weiterhin keine Anforderung: höchstens alle 30 s erneut budgetiert anfordern.
+  -- v6.5 (Pruefer B P3-3): nur mit LIVE und Sichtung <= 6 Min. (wie Raster BOARD_ROOM_TTL_MS), sonst warten
+  if o.request_at is null and (r.status <> 'live' or r.status_at < now() - interval '6 minutes') then
+    return jsonb_build_object('ok', false, 'state', 'offen', 'reason', 'wartet_sichtung_fehlt');
+  end if;
   if o.request_at is null then
     if o.attempt_at is null or o.attempt_at <= v_now - public.live_take_versuch_abstand() then
       select x.p_res, x.p_kind into v_res, v_kind from public.live_take_anfordern(o.market, o.room_id, o.creator_id) x;
@@ -578,6 +586,21 @@ begin
   -- Anforderung von außen entfernt oder älter als die des Auftrags: warten (fail-closed)
   if r.check_requested_at is null or r.check_requested_at < o.request_at then
     return jsonb_build_object('ok', false, 'state', 'offen', 'reason', 'anforderung_unklar'); end if;
+
+  -- v6.5 (Pruefer B P2-1): unbeantwortete Anforderung, die der Pruefdienst nicht mehr holt (aelter als 15 Min.,
+  -- PENDING_WINDOW_MS) und die niemand erneuern darf (fremd < 60 Min. oder eigene mit verbrauchter Wiederholung):
+  -- sofort Ende mit Grund statt bis zur Frist zu warten. Eigene ohne verbrauchte Wiederholung: warten (Raster darf
+  -- sie einmal erneuern; dann gilt anforderung_erneuert).
+  if r.check_requested_at = o.request_at and r.check_requested_at < now() - interval '15 minutes'
+     and not public.live_take_beantwortet(o.market, o.creator_id, o.room_id, r.check_requested_at, now())
+     and ((not exists (select 1 from public.live_check_attempts a where a.market = o.market and a.room_id = o.room_id
+                         and a.creator_id = o.creator_id and a.attempted_at = r.check_requested_at)
+           and r.check_requested_at >= now() - interval '1 hour')
+          or exists (select 1 from public.live_check_attempts a where a.market = o.market and a.room_id = o.room_id
+                       and a.creator_id = o.creator_id and a.kind = 'unbeantwortet')) then
+    perform public.live_take_close(o.id, 'abgelehnt', 'pruefung_nicht_moeglich');
+    return jsonb_build_object('ok', false, 'state', 'abgelehnt', 'reason', 'pruefung_nicht_moeglich');
+  end if;
 
   select * into b from public.live_take_belege(o.market, o.creator_id, o.room_id, v_now);
   if b.p_reason <> 'ok' then
