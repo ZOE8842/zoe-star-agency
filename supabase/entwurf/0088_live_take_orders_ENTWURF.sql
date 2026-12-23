@@ -143,11 +143,13 @@ begin
     return jsonb_build_object('ok', false, 'reason', 'live_not_fresh');
   end if;
 
-  -- abgelaufene eigene Aufträge sichtbar schließen
-  update public.live_take_orders set state = 'abgelaufen', reason = 'frist', closed_at = v_now
-   where user_id = v_uid and state = 'offen' and expires_at <= v_now;
+  -- abgelaufene eigene Aufträge sichtbar schließen. Codex-P2: nur für den bereits gesperrten Creator
+  -- (kein Creator-übergreifendes Sperren, sonst Deadlock zwischen zwei Klicks desselben Nutzers)
+  update public.live_take_orders set state = 'abgelaufen', reason = 'frist', closed_at = clock_timestamp()
+   where user_id = v_uid and creator_id = p_creator_id and state = 'offen' and expires_at <= clock_timestamp();
 
   select * into o from public.live_take_orders where user_id = v_uid and creator_id = p_creator_id and state = 'offen' for update;
+  v_now := clock_timestamp();   -- Codex-P2: Zeit nach allen Sperren neu bestimmen
   if found then
     if o.market = p_market and o.room_id = p_room_id and o.room_started_at = coalesce(r.started_at, r.first_seen_at)
        and o.expected_version = p_expected_version then
@@ -304,11 +306,14 @@ begin
   perform public.live_lock_creator(v_creator);
   select * into o from public.live_take_orders where id = p_order_id for update;
   v_now := clock_timestamp();
-  if o.state <> 'offen' or o.expires_at <= v_now then return 'closed'; end if;
   if p_room_id is distinct from o.room_id then return 'wrong_room'; end if;
   if p_checked_at < o.clicked_at or p_checked_at > v_now then return 'bad_time'; end if;
+  -- Codex-P1 (3c0a3eb): auch für geschlossene/abgelaufene Aufträge speichern. Ein verspäteter Negativbefund
+  -- muss parallele offene Aufträge desselben Creators beenden. Der geschlossene Auftrag selbst wird nie mehr
+  -- erledigt (finish verlangt state 'offen').
   insert into public.live_take_results (order_id, market, creator_id, room_id, result, checked_at, source, reason)
   values (o.id, o.market, o.creator_id, o.room_id, p_result, p_checked_at, p_source, left(p_reason, 200));
+  if o.state <> 'offen' or o.expires_at <= v_now then return 'stored_closed'; end if;
   return 'ok';
 end;
 $$;

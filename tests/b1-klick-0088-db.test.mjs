@@ -134,7 +134,7 @@ test('Frist ab Klick: abgelaufen sichtbar, Ergebnis danach wird nicht mehr angen
   await t.room()
   const c = await t.click()
   await t.age(c.order, '16 minutes')
-  assert.equal(await t.report(c.order), 'closed')
+  assert.equal(await t.report(c.order), 'stored_closed')   // gespeichert (Befundhistorie), erledigt aber nichts
   const f = await t.finish(c.order)
   assert.deepEqual([f.state, f.reason], ['abgelaufen', 'frist'])
 })
@@ -144,7 +144,7 @@ test('Abbruch: danach keine automatische Reservierung', async () => {
   await t.room()
   const c = await t.click()
   assert.equal((await t.as('authenticated', A, `select public.live_take_cancel($1) r`, [c.order]))[0].r.ok, true)
-  assert.equal(await t.report(c.order), 'closed')
+  assert.equal(await t.report(c.order), 'stored_closed')
   assert.equal((await t.finish(c.order)).state, 'abgebrochen')
   assert.equal(await t.decision(), undefined)
 })
@@ -282,4 +282,24 @@ test('Codex-P1/P2 (statisch): Sperrreihenfolge Creator vor Auftrag, Zeit nach Sp
   }
   // Standard ist die strenge LIVE-Regel (keine stillschweigende Lockerung)
   assert.match(M, /live_take_live_rule\(\) returns text\s+language sql immutable set search_path to 'pg_catalog' as \$\$ select 'streng'::text \$\$/)
+})
+
+test('Codex-P1 (3c0a3eb): verspaeteter Negativbefund eines abgebrochenen Auftrags beendet den parallelen Auftrag', async () => {
+  const t = await db()
+  await t.room()
+  const a = await t.click(A)
+  const b = await t.click(B)
+  const at = (await t.pg.query(`select clock_timestamp() t`)).rows[0].t   // Befund vor dem Abbruch erhoben
+  await t.report(a.order, 'eligible')
+  await t.as('authenticated', B, `select public.live_take_cancel($1)`, [b.order])
+  const r = await t.as('service_role', null, `select public.live_take_report($1,'not_eligible',$2,$3,'pruefdienst_de',null) r`, [b.order, at, ROOM])
+  assert.equal(r[0].r, 'stored_closed')
+  assert.equal((await t.finish(a.order)).reason, 'negativ')
+  assert.equal(await t.decision(), undefined)
+})
+
+test('Codex-P2 (3c0a3eb, statisch): Aufraeumen beim Klick nur fuer den gesperrten Creator, Zeit nach den Sperren', () => {
+  const body = M.slice(M.indexOf('function public.live_take_click('), M.indexOf('$$;', M.indexOf('function public.live_take_click(')))
+  assert.match(body, /where user_id = v_uid and creator_id = p_creator_id and state = 'offen' and expires_at <= clock_timestamp\(\);/)
+  assert.ok(body.lastIndexOf('v_now := clock_timestamp();') > body.indexOf("state = 'offen' for update;"))
 })

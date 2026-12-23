@@ -63,7 +63,7 @@ Restrisiko: Automatische Ergebnisse kommen ohne Creator-Sperre über den Import,
 - Das Warten in ui.js fragt `live_take_finish` ab und zeigt Restfrist, Grund und „bei Auswahl LIVE“.
 - Abbrechen ruft `live_take_cancel` auf.
 
-## Tests (PGlite, `tests/b1-klick-0088-db.test.mjs`, 16/16)
+## Tests (PGlite, `tests/b1-klick-0088-db.test.mjs`, 18/18)
 
 Abgedeckt sind:
 - Rechte
@@ -82,6 +82,8 @@ Abgedeckt sind:
 - Sperrreihenfolge und Zeit nach der Sperre (statisch, echte Nebenläufigkeit ist in PGlite nicht prüfbar)
 - Fremder Admin
 - Neuer Klick ersetzt den alten Auftrag
+- Verspäteter Negativbefund eines abgebrochenen Auftrags beendet den parallelen Auftrag (Meldungen werden auch für geschlossene Aufträge gespeichert)
+- Aufräumen beim Klick nur für den gesperrten Creator (statisch)
 - Rückweg
 
 Offen ist der Test auf der echten Datenbank. Dieser Test ist erst nach Freigabe in einem Branch-Projekt erlaubt.
