@@ -407,6 +407,8 @@ function feedText(full: BoardView | null, market: ZoeMarket, now: number): { tex
 }
 
 function candRooms(data: LiveData): CandRoom[] {
+  const master = new Set(data.rooms.filter(r => r.row.in_master && r.row.creator_id)
+    .map(r => r.market + ":" + r.row.creator_id));
   return data.rooms.map((r) => ({
     id: r.row.creator_id,
     market: r.market,
@@ -416,7 +418,7 @@ function candRooms(data: LiveData): CandRoom[] {
     at: r.at,
     start: r.start,
     startKnown: r.row.started_at !== null,
-    inMaster: r.row.in_master,
+    inMaster: r.row.in_master || master.has(r.market + ":" + r.row.creator_id),
     isTeam: r.row.is_team,
     neu: !r.row.in_master && Array.isArray(r.row.labels) && (r.row.labels.includes("neu") || r.row.labels.includes("backstage")),
     backstage: !r.row.in_master && Array.isArray(r.row.labels) && r.row.labels.includes("backstage"),
@@ -613,12 +615,12 @@ async function loadScoutProfiles(
   const ids = [...new Set(rooms.filter((r) => r.market === market && r.id && !r.isTeam).map((r) => r.id as string))];
   const num = (v: unknown): number | null => (typeof v === "number" && Number.isSafeInteger(v) ? v : typeof v === "string" && /^[0-9]{1,15}$/.test(v) ? Number(v) : null);
   const ts = (v: unknown): number | null => { const t = typeof v === "string" ? Date.parse(v) : NaN; return Number.isFinite(t) ? t : null; };
-  for (let i = 0; i < ids.length && i < 2000; i += 200) {
+  for (let i = 0; i < ids.length; i += 32) {
     const { data, error } = await sb
       .from("scout_profiles")
       .select("creator_id,follower,seen_count,first_seen,last_seen,ranking_position,creator_type,quelle,quelle_stand")
       .eq("market", market)
-      .in("creator_id", ids.slice(i, i + 200));
+      .in("creator_id", ids.slice(i, i + 32));
     if (error || !Array.isArray(data)) throw new Error("extra_read_failed");
     for (const r of data as Record<string, unknown>[]) {
       const stand = ts(r.quelle_stand);
@@ -773,7 +775,7 @@ export async function zoeQueryData(
   const candInput: Parameters<typeof buildCandidates>[0] = {
     now,
     rooms: candRooms(data),
-    checks: data.checks.map((c) => ({ id: c.id, market: c.market, room: c.room, eligible: c.eligible, at: c.at })),
+    checks: data.checks.map((c) => ({ id: c.id, market: c.market, room: c.room, eligible: c.eligible, at: c.at, invitation: c.invitation })),
     freeIds,
     decisions: data.decisions.map((d) => ({
       id: d.creator_id,
@@ -797,19 +799,19 @@ export async function zoeQueryData(
   };
   // Profil und Historie sind Zusatzinformationen, keine Freigabequellen.
   const extrasMissing: string[] = [];
+  const all = buildCandidates(candInput);
+  const page = queryProfiles(all, req);
   if (recruiting) {
     const [profiles, history] = await Promise.allSettled([
-      loadScoutProfiles(sb, req.market, candInput.rooms),
+      loadScoutProfiles(sb, req.market, page.items.map(p => ({ id: p.id, market: p.market, isTeam: p.own }))),
       loadBeobachtet(sb, req.market, [...freeIds[req.market]]),
     ]);
-    if (profiles.status === "fulfilled") candInput.profiles = profiles.value;
+    if (profiles.status === "fulfilled") { for (const p of page.items) p.masterProfile = profiles.value.get(p.id); }
     else extrasMissing.push("Profildaten");
-    if (history.status === "fulfilled") candInput.beobachtet = history.value;
+    if (history.status === "fulfilled") { for (const p of page.items) p.beobachtet = history.value.get(p.id); }
     else extrasMissing.push("LIVE-Historie");
   }
-  const all = buildCandidates(candInput);
 
-  const page = queryProfiles(all, req);
   // ZOE 1.5 (03/09): Profilindex eigener Creator, ein Index je Anfrage, nur die
   // ausgelieferte Seite. Mehrdeutige Handles werden nie zusammengefuehrt.
   const getCreatorDetail = prepareCreatorDetails(data, now);

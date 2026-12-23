@@ -28,7 +28,7 @@ function fake(market,fail,mode='error',snapshot,atTime=at,seen=atTime,extra={}){
   live_personal_hides:mode==='hidden'?[{creator_id:mark,market,handle:room.handle}]:[],
   live_room_events:[event,{...event},{...event,kind:'visit',event_id:'test-b'}],
   live_rooms:[room],
-  live_eligibility_checks:[{market,creator_id:mark,room_id:'100100',result:mode==='bound'?'not_eligible':'eligible',checked_at:atTime,source:'test_fixture'}],
+  live_eligibility_checks:[{market,creator_id:mark,room_id:'100100',result:mode==='bound'?'not_eligible':'eligible',checked_at:atTime,source:'test_fixture',reason:market==='DE'?'zoe:invite:premium':'zoe:invite:regular'}],
   live_source_health:['scout_feed','room_ws','backstage_team_live'].map(service=>({market,service,state:service==='room_ws'&&mode==='blocked'?'blocked':'ok',last_success_at:atTime,reported_at:atTime})),
   live_team_backstage:[{market,scraped_at:atTime,live_count:1,live_total:2,live_now:[{handle:'own_fixture',diamonds:123,room_id:'200200'}]}],
   live_alert_settings:{armed_at:atTime},
@@ -65,6 +65,7 @@ for(const market of ['DE','FR']){
      assert.equal(d.counts.live,1)
      assert.equal(d.items[0]?.id,mark)
      assert.equal(d.items[0]?.eligible,'free')
+     assert.equal(d.items[0]?.invitation,market==='DE'?'premium':'regular')
     } else {
      assert.equal(d.counts.own,1)
      assert.equal(d.items.find(x=>x.own)?.diamonds,123)
@@ -130,7 +131,8 @@ for (const market of ['DE','FR']) {
    assert.equal(r.ok,true)
    assert.equal(r.data.supportState,'missing')
    assert.equal(r.data.alerts,null)
-   assert.match(r.data.notice,/Profildaten/)
+   // Ohne sichtbare Profile wird keine Profilabfrage mehr ausgeführt.
+   assert.equal(/Profildaten/.test(r.data.notice),mode==='reject')
    assert.deepEqual(r.data.items.map(x=>x.id),mode==='reject'?[mark]:[])
   })
  }

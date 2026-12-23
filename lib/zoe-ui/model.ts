@@ -280,6 +280,8 @@ function indexCheck(map: Map<string, CandCheck>, c: CandCheck) {
   if (!prior || c.at > prior.at) map.set(c.id, c);
   else if (c.at === prior.at && (prior.room !== c.room || prior.eligible !== c.eligible))
     map.set(c.id, { ...c, eligible: null });
+  else if (c.at === prior.at && prior.invitation !== c.invitation)
+    map.set(c.id, { ...prior, invitation: undefined });
 }
 
 export function coverageFor(
@@ -639,6 +641,7 @@ export interface CandRoom {
 }
 
 export interface CandCheck {
+  invitation?: "regular" | "premium";
   id: string;
   market: ZoeMarket;
   room: string | null;
@@ -847,8 +850,7 @@ export function buildCandidates(input: CandInput): ZoeProfile[] {
     const checkById = new Map<string, CandCheck>();
     for (const check of input.checks) {
       if (check.market !== market) continue;
-      const prev = checkById.get(check.id);
-      if (!prev || check.at > prev.at) checkById.set(check.id, check);
+      indexCheck(checkById, check);
     }
     // Match an explicit Backstage room first. Without one, consider the latest
     // status per handle, including ended and unknown. Never revive older data.
@@ -905,6 +907,7 @@ export function buildCandidates(input: CandInput): ZoeProfile[] {
       out.push({
         id,
         ...media,
+        ...(media.videoKey && proof?.invitation ? { invitation: proof.invitation } : {}),
         version: decision?.version ?? 0,
         handle: r.handle,
         session: r.start,

@@ -204,7 +204,7 @@ export async function loadLiveData(sb: SupabaseClient, now: number, zoe?: { team
       .in("source", ["scout_feed","room_ws"]).gte("status_at", since)
       .order("status_at", {ascending:false}).order("market").order("room_id").range(lo,hi), ["market","room_id"]),
     readPages((lo, hi) => sb.from("live_eligibility_checks")
-      .select("market,creator_id,room_id,result,checked_at,source", {count:"exact"})
+      .select("market,creator_id,room_id,result,checked_at,source,reason", {count:"exact"})
       .gte("checked_at", iso(now - 2 * 3600_000))
       .order("checked_at", {ascending:false}).order("market").order("creator_id").order("source")
       .range(lo,hi), ["market","creator_id","source","checked_at"]),
@@ -256,6 +256,7 @@ export async function loadLiveData(sb: SupabaseClient, now: number, zoe?: { team
     creator_id: string;
     room_id: string | null;
     result: string;
+    reason?: string;
     checked_at: string;
   }[]) {
     const at = ms(c.checked_at);
@@ -264,6 +265,8 @@ export async function loadLiveData(sb: SupabaseClient, now: number, zoe?: { team
       id: c.creator_id,
       market: c.market,
       room: c.room_id,
+      ...(c.reason === "zoe:invite:regular" ? { invitation: "regular" as const }
+        : c.reason === "zoe:invite:premium" ? { invitation: "premium" as const } : {}),
       eligible: c.result === "eligible" ? true : c.result === "not_eligible" ? false : null,
       at,
     });
