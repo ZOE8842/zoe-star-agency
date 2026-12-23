@@ -253,11 +253,18 @@ class EulerRest:
                     pass
         wecker = threading.Timer(GESAMT_FRIST_S, abbrechen)
         wecker.daemon = True
+        fehler_name = None
         try:
             conn = self._verbindung(HOST, timeout=TIMEOUT_S)  # Codex P2: auch Konstruktorfehler filtern
             wecker.start()
+            # Pruefer A R4: erst verbinden (inkl. TLS-Handshake), dann Frist pruefen, dann senden
+            verbinden = getattr(conn, "connect", None)
+            if callable(verbinden):
+                verbinden()
+            if abgelaufen.is_set() or time.monotonic() > ende:
+                raise TimeoutError  # Frist schon im Aufbau verbraucht -> gar nicht erst senden
+            gesendet = True  # Pruefer A R4: VOR dem Senden setzen (Teilversand zaehlt als gesendet)
             conn.request("GET", ziel, headers=kopf)
-            gesendet = True  # ab hier hat Euler die Anfrage: unklarer Ausgang -> dauerhaft halten
             if abgelaufen.is_set():
                 raise TimeoutError
             r = conn.getresponse()
@@ -281,14 +288,17 @@ class EulerRest:
                 teile.append(stueck)
             if abgelaufen.is_set() or time.monotonic() > ende:
                 raise TimeoutError  # Codex P2: EOF erst nach Fristablauf zaehlt nicht
-        except Exception as exc:
-            name = type(exc).__name__
+        except BaseException as exc:  # Pruefer A R4: auch KeyboardInterrupt/SystemExit nach dem Senden halten
             if gesendet:
                 # Review 4ce45f9 Punkt 1: Anfrage abgeschickt, Ausgang unklar (z. B. 401/403/429 und danach
                 # Header-Timeout, Verbindungsabbruch, zu grosse Header) -> wie ein Sperrstatus dauerhaft halten
                 self._halt_schreiben(route, "unklar")
             self._log(route, "netzfehler", None, verbrauch)
-            raise RuntimeError(f"netz_{name}") from None  # nie Pfad, Parameter oder Schluessel im Text
+            if not isinstance(exc, Exception):
+                raise  # Abbruch des Prozesses nicht verschlucken (Halt ist schon gesetzt)
+            fehler_name = type(exc).__name__
+            exc.__traceback__ = None  # Pruefer A R4: keine Frames mit dem Schluessel aufbewahren
+            del exc
         finally:
             wecker.cancel()  # Zeitgeber auf jedem Weg beenden
             if conn is not None:
@@ -297,6 +307,9 @@ class EulerRest:
                 except Exception:
                     pass  # Codex P2: Fehler beim Schliessen nicht nach aussen
             del kopf  # Schluessel nicht laenger als noetig im Frame halten
+        if fehler_name is not None:
+            # Pruefer A R4: ausserhalb des except-Blocks erzeugt -> kein __context__ mit Original-Ausnahme
+            raise RuntimeError(f"netz_{fehler_name}")
         try:
             doc = json.loads(b"".join(teile))
         except (ValueError, RecursionError):

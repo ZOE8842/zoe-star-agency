@@ -26,13 +26,18 @@ class Antwort:
         return b
 
 
-def attrappe(status=200, body=None, fehler=None):
+def attrappe(status=200, body=None, fehler=None, fehler_connect=None):
     """Fabrik fuer HTTPSConnection-Ersatz; zaehlt Anfragen und merkt Host und Ziel."""
     st = {"anfragen": 0, "host": None, "ziel": None, "headers": None}
 
     class Verbindung:
         def __init__(self, host, timeout=None):
             st["host"], st["timeout"] = host, timeout
+
+        def connect(self):
+            st["connect"] = st.get("connect", 0) + 1
+            if fehler_connect:
+                raise fehler_connect
 
         def request(self, method, ziel, headers=None):
             st["anfragen"] += 1
@@ -137,8 +142,11 @@ class Stopp(Basis):
             c._get("/webcast/agencies/catalog/search", {"query": "ZOE STAR", "page": 1})
         self.assertEqual(str(ctx.exception), "netz_ConnectionResetError")
         self.assertIsNone(ctx.exception.__cause__)
-        self.assertTrue(ctx.exception.__suppress_context__)
+        self.assertIsNone(ctx.exception.__context__)  # Pruefer A R4: keine Original-Ausnahme in der Kette
         # ueber den Adapter: client_error, genau eine Anfrage, keine Wiederholung
+        # (erster Teil hat nach dem Senden "unklar" gehalten -> fuer den zweiten Teil zuruecksetzen)
+        E._HALT_IM_PROZESS = None
+        (self.ordner / E.HALT_DATEI).unlink(missing_ok=True)
         c, st = self.client(fehler=TimeoutError())
         self.assertEqual(E.suche_agenturen(c, "ZOE STAR"), ("client_error", None))
         self.assertEqual(st["anfragen"], 1)
@@ -454,9 +462,48 @@ class Codex4ce45f9(Basis):
 
     def test_p1_kein_halt_wenn_nichts_gesendet(self):
         # Fehler schon beim Senden (z. B. Verbindung abgelehnt): Euler hat nichts erhalten -> kein Dauerhalt
-        c, st = self.client(fehler=ConnectionRefusedError())
+        c, st = self.client(fehler_connect=ConnectionRefusedError())
         self.assertEqual(E.suche_agenturen(c, "ZOE STAR"), ("client_error", None))
         self.assertFalse((self.ordner / E.HALT_DATEI).exists())
+        self.assertEqual(st["anfragen"], 0)
+
+    def test_r4_fehler_im_senden_gilt_als_gesendet(self):
+        c, st = self.client(fehler=ConnectionResetError())  # Abbruch mitten in request()
+        self.assertEqual(E.suche_agenturen(c, "ZOE STAR"), ("client_error", None))
+        self.assertIn("http=unklar", (self.ordner / E.HALT_DATEI).read_text(encoding="utf-8"))
+
+    def test_r4_frist_im_verbindungsaufbau_verbraucht_kein_senden(self):
+        uhr = {"t": 0.0}
+        v, st = attrappe()
+        alt = v.connect
+
+        def connect(selbst):
+            uhr["t"] += E.GESAMT_FRIST_S + 1  # langsamer TLS-Handshake
+            return alt(selbst)
+        v.connect = connect
+        c = E.EulerRest(lambda: KEY, self.ordner, lauf_id="l1", sitzung_id="s1", verbindung=v, uhr=UHR)
+        with mock.patch.object(E.time, "monotonic", side_effect=lambda: uhr["t"]):
+            self.assertEqual(E.suche_agenturen(c, "ZOE STAR"), ("client_error", None))
+        self.assertEqual(st["anfragen"], 0)  # gar nicht gesendet
+        self.assertFalse((self.ordner / E.HALT_DATEI).exists())
+
+    def test_r4_keyboardinterrupt_nach_senden_haelt(self):
+        v, st = attrappe()
+        v.getresponse = lambda selbst: (_ for _ in ()).throw(KeyboardInterrupt())
+        c = E.EulerRest(lambda: KEY, self.ordner, lauf_id="l1", sitzung_id="s1", verbindung=v, uhr=UHR)
+        with self.assertRaises(KeyboardInterrupt):
+            c._get("/webcast/agencies/catalog/search", {"query": "ZOE STAR", "page": 1})
+        self.assertIsNotNone(E._HALT_IM_PROZESS)
+        self.assertTrue((self.ordner / E.HALT_DATEI).exists())
+
+    def test_r4_keine_frames_mit_schluessel(self):
+        c, st = self.client(fehler=OSError("x"))
+        with self.assertRaises(RuntimeError) as ctx:
+            c._get("/webcast/agencies/catalog/search", {"query": "ZOE STAR", "page": 1})
+        self.assertIsNone(ctx.exception.__context__)
+        import traceback
+        text = "".join(traceback.format_exception(ctx.exception))
+        self.assertNotIn(KEY, text)
 
     def test_p2_direkter_anfrage_aufruf(self):
         c, st = self.client()
