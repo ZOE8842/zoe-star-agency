@@ -487,15 +487,24 @@ def versand_befund(erg) -> str | None:
 #   * Abgleiche tragen keine Laufkennung: Teile aelterer Buendel (Wiederholung offener Buendel) zaehlen hier mit, sind
 #     aber kein neuer Raumbeleg. Den Raumbeleg im Health bildet weiter nur bestaetigt_meta mit eigener Laufkennung.
 #   * Nachweis je Ereignisart (Besuch, Geschenk) nur ueber Zuordnung und Historie der App, nie aus diesen Zaehlern.
+#   * EULERNULL-1035 (Buero 24.12.): Fehlt der Raum in live_rooms, antwortet die App auch auf einen einzelnen Besuch
+#     zweimal mit 200, ok=true, written.events=0, ohne gespeicherte Zeile. Ging die Erstantwort verloren, wertet der
+#     Spool die Folgeantwort als "wiederholt". Ein vollstaendig verlorenes Ereignis sieht dann aus wie eine
+#     Wiederholung. Darum gilt "wiederholt" bei events immer als UNBESTAETIGT (auch bei nur einer Zeile) und wird
+#     separat gezaehlt; abschluss() gibt dazu den Hinweis "events_wiederholt_unbestaetigt" aus. Sicher unterscheiden
+#     liesse sich das nur mit einem Speicherbeleg je Ereignis, ein Zaehler reicht nicht. Kein Neuversand, keine
+#     ID-Aenderung.
 # Rueckgabewerte, Alarme und Health bleiben unveraendert; die Auswertung steht nur zusaetzlich in der Ausgabe.
 ABGLEICH_ARTEN = ("events", "metrics")
 ABGLEICH_STATI = ("vollstaendig", "wiederholt", "fehlbetrag", "verworfen", "unbelegt")
+HINWEIS_EVENTS_WIEDERHOLT = "events_wiederholt_unbestaetigt"
 
 
 def versand_auswertung(erg) -> dict | None:
     """Zaehler je Art und Status aus erg['versand']['abgleiche']; None = kein Versand in diesem Lauf.
     Unbekannte Art oder unbekannter Status -> 'unbekannt'. Fehlt die Liste: {'abgleiche': None} (unbekannt).
-    Nur Zaehler > 0 erscheinen. Wirft nie."""
+    Nur Zaehler > 0 erscheinen. 'unbestaetigt': {'events': Zahl der events-Teile mit Status wiederholt}
+    (EULERNULL-1035, auch bei nur einer Zeile). Wirft nie."""
     try:
         v = erg.get("versand") if isinstance(erg, dict) else None
         if not isinstance(v, dict):
@@ -507,13 +516,24 @@ def versand_auswertung(erg) -> dict | None:
         for a in liste:
             art = a.get("art") if isinstance(a, dict) else None
             st = a.get("status") if isinstance(a, dict) else None
-            art = art if art in ABGLEICH_ARTEN else "unbekannt"
-            st = st if st in ABGLEICH_STATI else "unbekannt"
+            art = art if type(art) is str and art in ABGLEICH_ARTEN else "unbekannt"   # Pruefer-P3: nur echte str
+            st = st if type(st) is str and st in ABGLEICH_STATI else "unbekannt"
             z.setdefault(art, {})
             z[art][st] = z[art].get(st, 0) + 1
-        return {"abgleiche": {art: dict(sorted(s.items())) for art, s in sorted(z.items())}}
+        return {"abgleiche": {art: dict(sorted(s.items())) for art, s in sorted(z.items())},
+                "unbestaetigt": {"events": z.get("events", {}).get("wiederholt", 0)}}
     except Exception:                                 # noqa: BLE001 - Auswertung darf den Abschluss nie stoeren
         return {"abgleiche": None}
+
+
+def versand_hinweis(auswertung) -> str | None:
+    """EULERNULL-1035: separater Hinweis fuer die Ueberwachung, wenn events-Teile als wiederholt (unbestaetigt) kamen.
+    Kein Alarm, keine Aenderung von Rueckgabe oder Health. Wirft nie."""
+    try:
+        n = auswertung["unbestaetigt"]["events"] if isinstance(auswertung, dict) else 0
+        return HINWEIS_EVENTS_WIEDERHOLT if type(n) is int and n > 0 else None
+    except Exception:                                 # noqa: BLE001
+        return None
 
 
 def bestand_befund(p: Pfade) -> str | None:
@@ -560,8 +580,10 @@ def abschluss(p: Pfade, erg) -> int:
         befund = bestand_befund(p)                    # dieser Lauf hat nicht gesendet: wartet etwas?
     if befund:
         alarm_fn(p)(befund)
+    auswertung = versand_auswertung(erg)              # EULERBELEG: nur Zaehler
     print(json.dumps({"euler_dienst": zustand, "halt": bool(erg.get("halt")) if isinstance(erg, dict) else None,
-                      "versand": befund, "abgleich": versand_auswertung(erg)}))   # EULERBELEG: nur Zaehler
+                      "versand": befund, "abgleich": auswertung,
+                      "hinweis": versand_hinweis(auswertung)}))                  # EULERNULL: kein Alarm
     if befund:
         return 3
     return 0 if erfolg(erg) or zustand in ("pause", "keine_zuteilung") else 3

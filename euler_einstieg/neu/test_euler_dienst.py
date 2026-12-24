@@ -16,7 +16,9 @@ from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 HIER = Path(__file__).resolve().parent
-TOOLS = HIER.parent / "tools"
+# EULERNULL-1035 Punkt 4: im Arbeitsordner liegt tools\ neben neu\ (LIESMICH); im frischen Checkout liegt es im
+# Wurzelordner des Repos. Beides geht.
+TOOLS = HIER.parent / "tools" if (HIER.parent / "tools").is_dir() else HIER.parent.parent / "tools"
 sys.dont_write_bytecode = True
 sys.path[:0] = [str(HIER), str(TOOLS)]
 import euler_spool as S  # noqa: E402
@@ -34,9 +36,21 @@ CREATOR = T.HOST                                   # "A"*24, Room-tauglich
 WATCH_ID = T.LIST["items"][0]["id"]
 
 
+ARBEITSORDNER = (HIER.parent / "tools").is_dir()   # voller Aufbau wie bei 02 (LIESMICH): alles Pflicht
+
+
+def kopie_noetig(pfad: Path) -> Path:
+    """Nur fuer Produktionskopien, die bewusst NICHT im Repo liegen (basis/live_raster_sync.py, kopie/, Export der
+    Pruefdienst-Aufgabe). Im frischen Checkout wird der Test mit Grund uebersprungen; im Arbeitsordner fehlt dann
+    ein Teil des Aufbaus, und der Test scheitert (Pruefer/Codex P3: kein stilles Gruen)."""
+    if not pfad.exists() and not ARBEITSORDNER:
+        raise unittest.SkipTest(f"Produktionskopie fehlt: {pfad.relative_to(HIER.parent).as_posix()} (siehe LIESMICH)")
+    return pfad
+
+
 def lade_sched(pause_datei):
     """_schedule aus der Basis-Kopie, PAUSE-Datei auf Temp umgebogen."""
-    spec = importlib.util.spec_from_file_location("sched_test", HIER.parent / "basis" / "_schedule.py")
+    spec = importlib.util.spec_from_file_location("sched_test", HIER.parent / "basis" / "_schedule.py")   # im Repo
     m = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(m)
     m.PAUSE_FILE = Path(pause_datei)
@@ -536,7 +550,8 @@ def waehlen():
     """select_candidates aus basis/live_raster_sync.py (Produktionsstand; Laden fuehrt kein Netz aus)."""
     global _RASTER
     if _RASTER is None:
-        spec = importlib.util.spec_from_file_location("raster_basis_test", HIER.parent / "basis" / "live_raster_sync.py")
+        spec = importlib.util.spec_from_file_location("raster_basis_test",
+                                                      kopie_noetig(HIER.parent / "basis" / "live_raster_sync.py"))
         _RASTER = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(_RASTER)
     return _RASTER.select_candidates
@@ -815,17 +830,17 @@ HAKEN_ENDE = "    # ENDE ENTWURF EULER-ZUTEILUNG\n"
 
 
 def haken_block():
-    q = (HIER.parent / "kopie" / "live_raster_sync.py").read_bytes().decode("utf-8").replace("\r\n", "\n")
+    q = kopie_noetig(HIER.parent / "kopie" / "live_raster_sync.py").read_bytes().decode("utf-8").replace("\r\n", "\n")
     i = q.index(HAKEN_ANFANG)
     return q[i:q.index(HAKEN_ENDE, i) + len(HAKEN_ENDE)]
 
 
 class RasterHaken(Basis):
     def test_nur_der_haken_ist_neu_und_crlf_bleibt(self):
-        roh = (HIER.parent / "kopie" / "live_raster_sync.py").read_bytes()
+        roh = kopie_noetig(HIER.parent / "kopie" / "live_raster_sync.py").read_bytes()
         self.assertEqual(roh.count(b"\n"), roh.count(b"\r\n"))
         neu = roh.decode("utf-8").replace("\r\n", "\n")
-        alt = (HIER.parent / "basis" / "live_raster_sync.py").read_bytes().decode("utf-8").replace("\r\n", "\n")
+        alt = kopie_noetig(HIER.parent / "basis" / "live_raster_sync.py").read_bytes().decode("utf-8").replace("\r\n", "\n")
         for zeile in ("        gespeichert = True\n", "        gespeichert = False\n"):
             self.assertEqual(neu.count(zeile), 1)
             neu = neu.replace(zeile, "")
@@ -833,7 +848,7 @@ class RasterHaken(Basis):
 
     def test_namen_im_haken_nicht_lokal_in_main(self):
         import symtable
-        q = (HIER.parent / "kopie" / "live_raster_sync.py").read_bytes().decode("utf-8")
+        q = kopie_noetig(HIER.parent / "kopie" / "live_raster_sync.py").read_bytes().decode("utf-8")
         main = [c for c in symtable.symtable(q, "r", "exec").get_children() if c.get_name() == "_main"][0]
         lokal = {x.get_name() for x in main.get_symbols() if x.is_local()}
         haken = symtable.symtable("def f():\n" + haken_block(), "h", "exec").get_children()[0]
@@ -1138,7 +1153,9 @@ class Aufgabe(unittest.TestCase):
         ns = {"t": "http://schemas.microsoft.com/windows/2004/02/mit/task"}
 
         def lies(n):
-            return ET.fromstring((HIER.parent / "entwurf" / n).read_bytes().decode("utf-16").replace('encoding="UTF-16"', ""))
+            pfad = HIER.parent / "entwurf" / n
+            pfad = kopie_noetig(pfad) if n.startswith("_export") else pfad       # Aufgaben-Entwurf liegt im Repo
+            return ET.fromstring(pfad.read_bytes().decode("utf-16").replace('encoding="UTF-16"', ""))
         neu, alt = lies("ZOE-Euler-Dienst.xml"), lies("_export_ZOE-Pruefdienst-DE.xml")
         f = lambda x, k: x.findtext(k, namespaces=ns)  # noqa: E731
         self.assertEqual(f(neu, "t:Settings/t:Enabled"), "false")
