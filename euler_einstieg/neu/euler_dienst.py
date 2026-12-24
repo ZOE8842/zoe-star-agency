@@ -35,6 +35,7 @@ import http.client
 import importlib.util as _ilu
 import json
 import os
+import re
 import sys
 import time
 import urllib.error
@@ -431,6 +432,88 @@ def erfolg(erg) -> bool:
             and erg.get("risiko") is False)
 
 
+# VERTRAG-0100 (Oberchat 24.12., App-Vertragstest 00 auf 0818f18): Ablehnung und unklarer Ausgang beim Versand nie
+# still. Bisher gab der Dienst bei Quarantaene (400, *_rejected, unbekannter Raum) und bei 500 nach dem Import 0 zurueck.
+# Jetzt: fester Alarmgrund ohne Rohdaten und Rueckgabe 3. Was haelt und was nur meldet:
+#   * 401/403/429 (auth, rate): Risiko-Riegel, Sendesperre und Halt wie bisher (lauf() meldet risiko/halt).
+#   * Quarantaene (400/413/422, *_rejected, Zaehler ungleich, unbekannter Raum): nur Meldung, kein neuer Halt; das
+#     Buendel liegt in der Quarantaene und wird nicht wiederholt, ein Mensch prueft.
+#   * 5xx, Netzfehler, unbelegte Antwort: Ausgang UNKLAR (der Server kann schon importiert haben). Nur Meldung, kein
+#     Halt; das Buendel bleibt offen und wird im naechsten Lauf idempotent wiederholt (die App zaehlt Duplikate mit 0).
+#     Jeder Lauf mit offenem Buendel meldet erneut (nicht einmalig), die Wiederholung laeuft also nie still.
+#   * Jeder andere Versandfehler (Ablage, Sendersperre belegt, Zusammenfuehrung zurueckgestellt), auch ohne offenes
+#     Buendel: nur Meldung, kein neuer Halt (R2, Pruefer/Codex P2).
+#   * Liegen Buendel aus frueheren Laeufen offen oder in der Quarantaene, waehrend dieser Lauf nicht sendet (keine oder
+#     verbrauchte Zuteilung, Kontingent voll): lesende Pruefung des Spools, Meldung in jedem Lauf (R2, Codex P2). Ohne
+#     neue Zuteilung sendet der Dienst nicht selbst; die Wiederholung kommt mit dem naechsten regulaeren Lauf.
+#   * Bestaetigter Erfolg nur ohne jeden dieser Befunde.
+_VERSAND_KLASSEN = ("server", "netz", "antwort", "ablage", "sperre", "auth", "rate")
+_BUENDEL_RE = re.compile(r"^\d{20}_[0-9a-f]{32}\.json$")    # = euler_spool.NAME_RE
+
+
+def versand_befund(erg) -> str | None:
+    """Fester Alarmgrund aus erg['versand'] (Zaehler von euler_spool.sende_offene), None = nichts zu melden."""
+    v = erg.get("versand") if isinstance(erg, dict) else None
+    if not isinstance(v, dict):
+        return None
+
+    def n(k):
+        x = v.get(k)
+        return x if type(x) is int and x > 0 else 0
+    if n("quarantaene") or n("abgleich_fehler"):
+        return "versand_quarantaene"
+    if v.get("gesperrt") is True:
+        return "versand_gesperrt"                     # Sendersperre belegt: nichts gesendet
+    if n("fehlgeschlagen"):
+        k = v.get("fehler")
+        if k == "server":
+            return "versand_unklar_server"            # 5xx: Import unklar, Buendel offen, idempotente Wiederholung
+        return "versand_offen_" + (k if k in _VERSAND_KLASSEN else "unbekannt")
+    if n("zf_zurueckgestellt"):
+        return "versand_zurueckgestellt"
+    q = v.get("quarantaene_bestand")
+    if type(q) is int and (q > 0 or q == -1):         # -1 = Bestand unbekannt (euler_spool)
+        return "versand_quarantaene_bestand"
+    return None
+
+
+def bestand_befund(p: Pfade) -> str | None:
+    """Nur lesen: offene oder quarantaenierte Buendel im Spool (Dateinamen zaehlen, nichts oeffnen, nichts aendern)."""
+    try:
+        for ordner, grund in ((p.spool / "quarantaene", "versand_quarantaene_bestand"),
+                              (p.spool / "offen", "versand_offen_wartet")):
+            if ordner.is_dir() and any(_BUENDEL_RE.match(x.name) for x in ordner.iterdir()):
+                return grund
+    except OSError:
+        return "versand_bestand_unbekannt"
+    return None
+
+
+def warte_ende(p: Pfade) -> int:
+    """Frueher Ausstieg ohne Versand (Kontingent voll, Zuteilung alt/verbraucht): wartet etwas im Spool -> melden."""
+    befund = bestand_befund(p)
+    if befund:
+        alarm_fn(p)(befund)
+        return 3
+    return 0
+
+
+def abschluss(p: Pfade, erg) -> int:
+    """Rueckgabecode und Ausgabe eines Laufs; Versandbefund -> Alarm (jeder Lauf) und Rueckgabe 3."""
+    zustand = erg.get("zustand") if isinstance(erg, dict) else None
+    befund = versand_befund(erg)
+    if befund is None and not (isinstance(erg, dict) and isinstance(erg.get("versand"), dict)) \
+            and zustand != "pause":
+        befund = bestand_befund(p)                    # dieser Lauf hat nicht gesendet: wartet etwas?
+    if befund:
+        alarm_fn(p)(befund)
+    print(json.dumps({"euler_dienst": zustand, "halt": bool(erg.get("halt")) if isinstance(erg, dict) else None,
+                      "versand": befund}))
+    if befund:
+        return 3
+    return 0 if erfolg(erg) or zustand in ("pause", "keine_zuteilung") else 3
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description="ENTWURF Euler-Dienst (Standard AUS)")
     ap.add_argument("--aktiv", action="store_true", help="nur nach Freigabe durch Nesip")
@@ -469,6 +552,7 @@ def main(argv=None) -> int:
             print("euler_dienst: kein_kontingent (KONTINGENT.json fehlt/ungueltig oder Buch unlesbar)")
         else:
             print("euler_dienst: kein_kontingent (voll)")
+            return warte_ende(p)                      # R2: wartet etwas im Spool, nicht still
         return 0
     E, A, S = module_laden()
     try:
@@ -484,16 +568,14 @@ def main(argv=None) -> int:
         return 0
     if zuteilung_alt(p, jetzt_ms()):
         print("euler_dienst: zuteilung_alt (aelter als 3 Min., kein Lauf)")
-        return 0
+        return warte_ende(p)
     if zuteilung_verbraucht(p, A, jetzt_ms()):
         print("euler_dienst: zuteilung_verbraucht (Raum schon versucht, kein Lauf)")
-        return 0
+        return warte_ende(p)
     sender = Sender(url, bearer)
     erg = lauf_einmal(p, ze=E, A=A, S=S, senden=sender.senden, health_senden=sender.health_senden,
                       watchlist=sender.watchlist, api_key=schluessel, sched=sched, sender=sender)
-    zustand = erg.get("zustand") if isinstance(erg, dict) else None
-    print(json.dumps({"euler_dienst": zustand, "halt": bool(erg.get("halt")) if isinstance(erg, dict) else None}))
-    return 0 if erfolg(erg) or zustand in ("pause", "keine_zuteilung") else 3
+    return abschluss(p, erg)
 
 
 if __name__ == "__main__":
