@@ -33,3 +33,26 @@ test('Zukunftszeit einer ALL-Sperre bleibt Sperre; Euler in der Zukunft hebt kei
   assert.equal(V.captureState([ws, euler('DE', 'ok', {ok: 7200, rep: 7200})], 'DE', NOW), 'blocked')
   assert.equal(V.captureState([euler('ALL', 'blocked', {err: 7200, rep: 7200}), euler('DE', 'ok', {ok: 0, rep: 0})], 'DE', NOW), 'blocked')
 })
+
+// Oberchat 24.12. (Uhr-Fix a): Rueckweg ueber die eigene lokale Startsperre VOR der Zukunftspruefung
+const wsZeile = (market, state) => ({service: 'room_ws', market, state, lastSuccessAt: state === 'ok' ? at(-60) : null,
+  lastErrorAt: state === 'blocked' ? at(-600) : null, lastErrorKind: state === 'blocked' ? 'x' : null, reportedAt: at(-60)})
+const sperre = (m, rep) => euler(m, 'degraded', {err: rep, rep, kind: 'lokale_startsperre'})
+
+test('lokale Startsperre mit Zukunftszeit: Rueckweg auf room_ws (ok bleibt ok, Sperre bleibt Sperre), DE und FR', () => {
+  for (const m of ['DE', 'FR']) {
+    assert.equal(V.captureState([sperre(m, 7200), wsZeile(m, 'ok')], m, NOW), 'ok', m)
+    assert.equal(V.captureState([sperre(m, 7200), wsZeile(m, 'blocked')], m, NOW), 'blocked', m)
+  }
+})
+
+test('Startsperre aelter als eine Zukunftszeile mit ok, ALL error mit Zukunftszeit, Gleichstand: fail-closed', () => {
+  for (const m of ['DE', 'FR']) {
+    assert.equal(V.captureState([sperre(m, -600), euler(m, 'ok', {ok: 7200, rep: 7200}), wsZeile(m, 'ok')], m, NOW), 'unreachable', m)
+    assert.equal(V.captureState([sperre(m, -600), euler('ALL', 'error', {err: 7200, rep: 7200}), wsZeile(m, 'ok')], m, NOW), 'unreachable', m)
+    // Gleichstand der neuesten Zeit mit anderem Zustand: keine Rueckweg-Annahme
+    assert.equal(V.captureState([sperre(m, 7200), euler(m, 'ok', {ok: 7200, rep: 7200}), wsZeile(m, 'ok')], m, NOW), 'unreachable', m)
+    // Euler-Sperre (Markt oder ALL) schliesst den Rueckweg aus
+    assert.equal(V.captureState([sperre(m, 7200), euler('ALL', 'blocked', {err: -60, rep: -60}), wsZeile(m, 'ok')], m, NOW), 'blocked', m)
+  }
+})

@@ -239,13 +239,8 @@ export function captureState(rows: HealthRow[], market: string, now: number): So
   // 60-Minuten-Rueckweg. Aufheben: Mensch setzt den Halt zurueck, Euler meldet dann lokale_startsperre/lokal.
   // Folgecommit 5bb924f (Pruefer A/B P3): eine Sperre ohne Zeitstempel bleibt Sperre (kein Rueckweg).
   if (!own.length) return ws;
-  // Pruefer A P3 (Folge-Update): geht die Adapter-Uhr vor, waere "ok" bis zur Zukunftszeit sichtbar und
-  // live_ingest (0068) ueberschreibt spaetere echte Fehler erst danach. Fail-closed: nicht erreichbar;
-  // eine Sperre (Euler oder frische/alte room_ws-Sperre) bleibt Sperre.
-  const future = own.some((r) => [r.reportedAt, r.lastSuccessAt, r.lastErrorAt]
-    .some((x) => x != null && x > now + EULER_FUTURE_TOLERANCE_MS));
-  if (future && !eulerBlocked) return ws === "blocked" ? "blocked" : "unreachable";
-  if (!eulerBlocked && (!Number.isFinite(lastReport) || now - lastReport > EULER_ABANDON_MS)) return ws;
+  // Oberchat 24.12. (Uhr-Fix a): dieser Rueckweg steht VOR der Zukunftspruefung (bewusst aus = room_ws,
+  // auch bei vorgehender Uhr). Bedingungen unveraendert.
   // Pruefer-B P2 (Rueckweg): meldet Euler zuletzt die eigene lokale Sperre, ist Euler bewusst aus -> room_ws
   // Pruefer-B P2/P3: nur eine echte lokale Sperre (degraded + fester Grund) ist der Rueckweg, und nur wenn keine
   // Euler-Zeile (auch ALL) blocked ist. Gleichstand der Zeiten -> keine Rueckweg-Annahme (fail-closed).
@@ -254,6 +249,13 @@ export function captureState(rows: HealthRow[], market: string, now: number): So
   const newest = own.filter((r) => t(r) === newestAt);
   if (!own.some((r) => r.state === "blocked")
       && newest.every((r) => r.state === "degraded" && r.lastErrorKind === "lokale_startsperre")) return ws;
+  // Pruefer A P3 (Folge-Update): geht die Adapter-Uhr vor, waere "ok" bis zur Zukunftszeit sichtbar und
+  // live_ingest (0068) ueberschreibt spaetere echte Fehler erst danach. Fail-closed: nicht erreichbar;
+  // eine Sperre (Euler oder frische/alte room_ws-Sperre) bleibt Sperre.
+  const future = own.some((r) => [r.reportedAt, r.lastSuccessAt, r.lastErrorAt]
+    .some((x) => x != null && x > now + EULER_FUTURE_TOLERANCE_MS));
+  if (future && !eulerBlocked) return ws === "blocked" ? "blocked" : "unreachable";
+  if (!eulerBlocked && (!Number.isFinite(lastReport) || now - lastReport > EULER_ABANDON_MS)) return ws;
   const euler = sourceState(rows.filter((r) => r.service !== "room_euler" || own.includes(r)), "room_euler", market, now);
   if (ws === "blocked") {
     // Pruefer-2 P2: eine FRISCHE Sperre des alten Lesers bleibt sichtbar. Massgeblich ist der Zeitpunkt der Sperre
