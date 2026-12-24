@@ -1,6 +1,6 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { readPages } from "../live/paged";
-import { EVENT_ROOM_GROUP, ROOM_COLUMNS, ROOM_GROUP, readMarkedEvents, toRoom, type LiveData, type LiveRoom, type RoomRow } from "../live/data";
+import { EVENT_READ_PARALLEL, EVENT_ROOM_GROUP, ROOM_COLUMNS, ROOM_GROUP, readMarkedEvents, toRoom, type LiveData, type LiveRoom, type RoomRow } from "../live/data";
 import { attributeEvents, markingsFor } from "../supporter/events";
 import type { ZoeMarket, ZoeProfile } from "./model";
 
@@ -58,6 +58,25 @@ export const CARD_SCOPE_WINDOW_MS = month + 86400000;
 /** Gesamtfrist des Kartenwegs im Server (Pruefer B P2-2); danach bisheriger Hinweis. */
 export const CARD_HISTORY_TIMEOUT_MS = 3000;
 
+/** Codex P3 / Pruefer B P3-1: nach Ablauf der Frist startet der Kartenweg keine neue Abfrage mehr
+ * (laufende enden von selbst). Jeder from()-Aufruf nach der Frist wirft "card_history_timeout". */
+export function deadlineClient(sb: SupabaseClient, deadline: number, clock: () => number = Date.now): SupabaseClient {
+  return { from: (table: string) => {
+    if (clock() > deadline) throw new Error("card_history_timeout");
+    return sb.from(table);
+  } } as unknown as SupabaseClient;
+}
+
+/** Hoechstens `limit` gleichzeitige Aufgaben, Ergebnis in Eingabereihenfolge. */
+async function mapLimit<T, R>(items: T[], limit: number, fn: (x: T) => PromiseLike<R>): Promise<R[]> {
+  const out: R[] = new Array(items.length);
+  let next = 0;
+  await Promise.all(Array.from({ length: Math.max(1, Math.min(limit, items.length)) }, async () => {
+    while (next < items.length) { const k = next++; out[k] = await fn(items[k]); }
+  }));
+  return out;
+}
+
 /** Teilfehler-Text: "Karten 30 Tage" nur, wenn der Kartenweg fuer die ganze Seite gelang; Karten ohne Zuordnung
  * wegen Mehrdeutigkeit werden genannt. */
 export function historyHint(reason: string, cardOk: boolean, ambiguous: number): string {
@@ -80,13 +99,14 @@ export async function supporterHistory(sb: SupabaseClient, market: ZoeMarket, da
   const groups: (string[] | undefined)[] = [];
   if (onlyRooms) for (let i = 0; i < onlyRooms.length; i += EVENT_ROOM_GROUP) groups.push(onlyRooms.slice(i, i + EVENT_ROOM_GROUP));
   else groups.push(undefined);
-  const heads = await Promise.all(groups.map((g) => {
+  // Pruefer B P3-3: Kopfzaehlungen hoechstens EVENT_READ_PARALLEL gleichzeitig
+  const heads = await mapLimit(groups, EVENT_READ_PARALLEL, (g) => {
     const countQuery = sb.from("live_room_events").select("event_id", { count: "exact", head: true })
       .eq("supporter_marked", true).eq("market", market)
       .gte("occurred_at", iso(now - month)).lt("occurred_at", iso(boundary));
     if (g) countQuery.in("room_id", g);
     return countQuery;
-  }));
+  });
   let total = 0;
   for (const head of heads) {
     if (head.error || typeof head.count !== "number" || !Number.isSafeInteger(head.count) || head.count < 0) {
@@ -99,7 +119,7 @@ export async function supporterHistory(sb: SupabaseClient, market: ZoeMarket, da
   // Die Grenze selbst gehoert bereits zum aktuellen Fenster (gte).
   // Marktweg und Kartenweg: Summe auch an der ersten Leseseite (Nachlieferung); Kartenweg zusaetzlich mit Lesebudget
   const events = await readMarkedEvents(sb, iso(now - month), iso(boundary), market, "error", "exclusive", onlyRooms,
-    { maxTotal: HISTORY_MAX_EVENTS, ...(onlyRooms ? { maxReads: cardReadBudget(groups.length) } : {}) });
+    { maxTotal: HISTORY_MAX_EVENTS, ...(onlyRooms ? { maxReads: cardReadBudget(groups.length), watchParallel: EVENT_READ_PARALLEL } : {}) });
   if (!events.data) {
     throw new Error((events.error as { code?: string } | null)?.code === "history_too_large"
       ? "support_history_too_large" : "support_history_incomplete");

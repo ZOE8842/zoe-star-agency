@@ -182,9 +182,47 @@ test('Raumfenster des Kartenwegs 31 Tage: Raum mit Status vor 30,5 Tagen kommt m
 
 test('Server: Kartenweg mit eigenem Raumfenster, Gesamtfrist, Grund im Log, Hinweis zaehlt uebersprungene Karten',()=>{
   const s=fs.readFileSync('lib/zoe-ui/server.ts','utf8')
-  assert.match(s,/pageRooms\(sb, req\.market, page\.items, now, CARD_SCOPE_WINDOW_MS\)/)
+  assert.match(s,/pageRooms\(guarded, req\.market, page\.items, now, CARD_SCOPE_WINDOW_MS\)/)
+  assert.match(s,/supporterHistory\(guarded, req\.market, data, now, scope\)/)
+  assert.match(s,/deadlineClient\(sb, Date\.now\(\) \+ CARD_HISTORY_TIMEOUT_MS\)/)
+  // Codex P2 (Runde 2): Start auch bei leerem 30-Tage-Ergebnis
+  assert.doesNotMatch(s,/roomsResult\.status === "fulfilled" && roomsResult\.value\.length\)/)
   assert.match(s,/CARD_HISTORY_TIMEOUT_MS/)
   assert.match(s,/console\.warn\("card_history_failed"/)
   assert.match(s,/if \(ids\.size > 1\) cardSkipped\+\+/)
   assert.match(s,/historyHint\(hintReason, true, cardSkipped\)/)
+})
+
+test('Frist: nach Ablauf startet keine neue Abfrage (Codex P3, Pruefer B P3-1), alles oder nichts',async()=>{
+  let t=0
+  const inner=db({live_room_events:[ev('DE','7000000',0)],recruit_watchlist:watch})
+  const g=H.deadlineClient(inner,100,()=>t)
+  const page=vollSeite('DE',24,30)
+  t=50
+  const res=await H.supporterHistory(g,'DE',{events:[],rooms:[],roster:new Map()},now,page)
+  assert.equal(res.att.visits.length,1)
+  const n=inner.log.length
+  t=101                                                         // Frist vorbei
+  await assert.rejects(H.supporterHistory(g,'DE',{events:[],rooms:[],roster:new Map()},now,page))
+  assert.equal(inner.log.length,n,'keine Abfrage nach der Frist')
+  assert.throws(()=>g.from('live_rooms'),/card_history_timeout/)
+})
+
+test('Parallelitaet: Kopfzaehlungen und Watchlist hoechstens 4 gleichzeitig (Pruefer B P3-2/P3-3)',async()=>{
+  const page=vollSeite('FR',48,32)                              // 12 Gruppen
+  const refs=Array.from({length:950},(_,i)=>String(i+1))        // 10 Watchlist-Stuecke zu 100
+  const events=refs.map((r,i)=>({...ev('FR',page[i%page.length].room,i),supporter_ref:'wl:'+r}))
+  const inner=db({live_room_events:events,recruit_watchlist:refs.map(id=>({id,supporter_id:'s',active:true,activated_at:'2026-01-01T00:00:00Z'}))})
+  let open=0,max={head:0,watch:0}
+  // verzoegerte Abfrage: zaehlt gleichzeitig offene Kopfzaehlungen und Watchlist-Abfragen
+  const slow={}
+  slow.from=function(table){const q=inner.from(table);let head=false;const px=new Proxy({},{get(_,key){
+    if(key==='then')return (res,rej)=>{const k=table==='recruit_watchlist'?'watch':head?'head':null
+      if(k){open++;max[k]=Math.max(max[k],open)}
+      setTimeout(()=>{if(k)open--;q.then(res,rej)},2)}
+    return (...a)=>{if(key==='select'&&a[1]?.head)head=true;q[key](...a);return px}}});return px}
+  const res=await H.supporterHistory(slow,'FR',{events:[],rooms:[],roster:new Map()},now,page)
+  assert.equal(res.att.visits.length,950)
+  assert.ok(max.head<=4&&max.head>=2,'Kopfzaehlungen '+max.head)
+  assert.ok(max.watch<=4&&max.watch>=2,'Watchlist '+max.watch)
 })

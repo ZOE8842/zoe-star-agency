@@ -74,7 +74,7 @@ export const EVENT_READ_PARALLEL = 4;
  * maxTotal: Summe der exakten Zahlen der jeweils ERSTEN Seite aller Gruppen; darueber "history_too_large"
  *           (Nachlieferung zwischen Kopfzaehlung und erster Seite wird erkannt).
  * maxReads: hoechstens so viele Leseseiten insgesamt (kurze PostgREST-Seiten); darueber "history_read_limit". */
-export type EventBounds = { maxTotal?: number; maxReads?: number };
+export type EventBounds = { maxTotal?: number; maxReads?: number; watchParallel?: number };
 
 export async function readMarkedEvents(sb: SupabaseClient, since: string, until: string, market?: Market,
   onWatchFail: "error" | "empty" = "error", end: "inclusive" | "exclusive" = "inclusive", onlyRooms?: string[],
@@ -125,7 +125,7 @@ export async function readMarkedEvents(sb: SupabaseClient, since: string, until:
   // Hotfix 7.1.11 (Pruefer B): eine Markierung gilt nur, solange der Watchlist-Eintrag AKTIV ist,
   // und nur fuer Ereignisse ab activated_at (Migration 0069). Deaktivierte oder unbekannte
   // Eintraege zaehlen nicht mehr, auch nicht rueckwirkend im 6-Std.- oder 30-Tage-Fenster.
-  const active = await activeWatch(sb, (read.data as EventRow[]).map((e) => e.supporter_ref));
+  const active = await activeWatch(sb, (read.data as EventRow[]).map((e) => e.supporter_ref), bounds?.watchParallel ?? 1);
   if (active === null) {
     // Ohne lesbare Watchlist keine Markierung: Anzeige meldet "nicht lesbar", der Sync arbeitet
     // ohne Markierungen weiter (keine Alarme), statt ganz zu stoppen.
@@ -139,25 +139,33 @@ export async function readMarkedEvents(sb: SupabaseClient, since: string, until:
 }
 
 /** Aktive Watchlist-Eintraege (Schluessel "wl:<id>") mit activated_at in ms; null bei Lesefehler. */
-export async function activeWatch(sb: SupabaseClient, refs: readonly (string | null)[]): Promise<Map<string, number> | null> {
+export async function activeWatch(sb: SupabaseClient, refs: readonly (string | null)[], parallel = 1): Promise<Map<string, number> | null> {
   const ids = [...new Set(refs.flatMap((r) => (r && /^wl:[1-9]\d{0,14}$/.test(r) ? [r.slice(3)] : [])))];
   const out = new Map<string, number>();
-  for (let i = 0; i < ids.length; i += 100) {
-    // Codex-P2 (7.1.11): auch eine abgelehnte Abfrage (Exception) gilt als "nicht lesbar"
-    let res: { data: unknown; error: unknown };
-    try {
-      res = await sb.from("recruit_watchlist").select("id,active,activated_at").in("id", ids.slice(i, i + 100));
-    } catch {
-      return null;
+  const chunks: string[][] = [];
+  for (let i = 0; i < ids.length; i += 100) chunks.push(ids.slice(i, i + 100));
+  // KARTENHISTORIE (Pruefer B P3-2): Stuecke optional begrenzt parallel (Standard 1 = wie bisher nacheinander)
+  let next = 0, failed = false;
+  await Promise.all(Array.from({ length: Math.max(1, Math.min(parallel, chunks.length)) }, async () => {
+    while (!failed && next < chunks.length) {
+      const part = chunks[next++];
+      // Codex-P2 (7.1.11): auch eine abgelehnte Abfrage (Exception) gilt als "nicht lesbar"
+      let res: { data: unknown; error: unknown };
+      try {
+        res = await sb.from("recruit_watchlist").select("id,active,activated_at").in("id", part);
+      } catch {
+        failed = true;
+        return;
+      }
+      const { data, error } = res;
+      if (error || !Array.isArray(data)) { failed = true; return; }
+      for (const w of data as { id: number | string; active: boolean; activated_at: string | null }[]) {
+        const at = w.activated_at ? Date.parse(w.activated_at) : NaN;
+        if (w.active === true && Number.isFinite(at)) out.set("wl:" + String(w.id), at);
+      }
     }
-    const { data, error } = res;
-    if (error || !Array.isArray(data)) return null;
-    for (const w of data as { id: number | string; active: boolean; activated_at: string | null }[]) {
-      const at = w.activated_at ? Date.parse(w.activated_at) : NaN;
-      if (w.active === true && Number.isFinite(at)) out.set("wl:" + String(w.id), at);
-    }
-  }
-  return out;
+  }));
+  return failed ? null : out;
 }
 
 export interface EventRow {
