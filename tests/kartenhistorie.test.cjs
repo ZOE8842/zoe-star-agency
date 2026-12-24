@@ -19,6 +19,25 @@ function readModule(name,base=process.cwd()){
   return exports
 }
 const H=readModule('./lib/zoe-ui/history')
+
+// KARTENFRIST-1235 (Buero): kein automatischer SDK-Folgeversuch nach der Frist (echtes SDK, Ersatztransport, kein Netz)
+const {createClient}=require('@supabase/supabase-js')
+test('Kartenhistorie: kein SDK-Folgeversuch nach Frist (KARTENFRIST-1235)',async()=>{
+ let time=0
+ const calls=[]
+ const sb=createClient('https://offline.invalid','offline-test-only',{auth:{persistSession:false,autoRefreshToken:false,detectSessionInUrl:false},global:{fetch:async(url,init)=>{
+   calls.push([init.method,time])
+   time=3001
+   return new Response(null,{status:520,headers:{'Retry-After':'0'}})
+ }}})
+ for(const head of [false,true]){
+   time=0;calls.length=0
+   const guarded=H.deadlineClient(sb,3000,()=>time)
+   const result=await guarded.from('live_room_events').select('event_id',{count:'exact',head}).eq('market','FR')
+   assert.ok(result.error)
+   assert.equal(calls.length,1)
+ }
+})
 const now=Date.parse('2026-12-22T21:40:00Z')
 const stamp=h=>new Date(now-h*3600000).toISOString()
 

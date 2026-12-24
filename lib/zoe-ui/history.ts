@@ -64,7 +64,11 @@ export const CARD_HISTORY_TIMEOUT_MS = 3000;
 export function deadlineClient(sb: SupabaseClient, deadline: number, clock: () => number = Date.now): SupabaseClient {
   return { from: (table: string) => {
     if (clock() > deadline) throw new Error("card_history_timeout");
-    return sb.from(table);
+    const q = sb.from(table);
+    return { select: (columns: string, options?: { count?: "exact"; head?: boolean }) => {
+      if (clock() > deadline) throw new Error("card_history_timeout");
+      return q.select(columns, options).retry(false);
+    } };
   } } as unknown as SupabaseClient;
 }
 
