@@ -477,6 +477,45 @@ def versand_befund(erg) -> str | None:
     return None
 
 
+# EULERBELEG-1006 (Buero 24.12., ueber Oberchat): Auswertung der Teilabgleiche, nur Zaehler, ohne Rohdaten.
+#   * Health room_euler "ok" bleibt Quellenstatus (Quelle verbunden, Watchlist vollstaendig, Zuschauerwert des
+#     zugeteilten Raums importiert). Es ist KEIN Nachweis fuer Besuche oder Geschenke: ein ok entsteht auch ganz
+#     ohne Ereignis (Buero-Test: written.metrics 1, written.events 0).
+#   * versand.abgleiche wird je Teil-Art (events, metrics) und Status gezaehlt. Nur "vollstaendig" bestaetigt alle
+#     Zeilen des jeweiligen Teils. "fehlbetrag": welche Zeilen fehlen, ist unbekannt, also keine Einzelzuordnung aus
+#     Summen. "wiederholt": 0 neue Zeilen, kein neuer Schreibzeitpunkt und kein neuer Raumbeleg.
+#   * Abgleiche tragen keine Laufkennung: Teile aelterer Buendel (Wiederholung offener Buendel) zaehlen hier mit, sind
+#     aber kein neuer Raumbeleg. Den Raumbeleg im Health bildet weiter nur bestaetigt_meta mit eigener Laufkennung.
+#   * Nachweis je Ereignisart (Besuch, Geschenk) nur ueber Zuordnung und Historie der App, nie aus diesen Zaehlern.
+# Rueckgabewerte, Alarme und Health bleiben unveraendert; die Auswertung steht nur zusaetzlich in der Ausgabe.
+ABGLEICH_ARTEN = ("events", "metrics")
+ABGLEICH_STATI = ("vollstaendig", "wiederholt", "fehlbetrag", "verworfen", "unbelegt")
+
+
+def versand_auswertung(erg) -> dict | None:
+    """Zaehler je Art und Status aus erg['versand']['abgleiche']; None = kein Versand in diesem Lauf.
+    Unbekannte Art oder unbekannter Status -> 'unbekannt'. Fehlt die Liste: {'abgleiche': None} (unbekannt).
+    Nur Zaehler > 0 erscheinen. Wirft nie."""
+    try:
+        v = erg.get("versand") if isinstance(erg, dict) else None
+        if not isinstance(v, dict):
+            return None
+        liste = v.get("abgleiche")
+        if not isinstance(liste, list):
+            return {"abgleiche": None}
+        z: dict = {}
+        for a in liste:
+            art = a.get("art") if isinstance(a, dict) else None
+            st = a.get("status") if isinstance(a, dict) else None
+            art = art if art in ABGLEICH_ARTEN else "unbekannt"
+            st = st if st in ABGLEICH_STATI else "unbekannt"
+            z.setdefault(art, {})
+            z[art][st] = z[art].get(st, 0) + 1
+        return {"abgleiche": {art: dict(sorted(s.items())) for art, s in sorted(z.items())}}
+    except Exception:                                 # noqa: BLE001 - Auswertung darf den Abschluss nie stoeren
+        return {"abgleiche": None}
+
+
 def bestand_befund(p: Pfade) -> str | None:
     """Nur lesen: offene oder quarantaenierte Buendel im Spool (Dateinamen zaehlen, nichts oeffnen, nichts aendern)."""
     try:
@@ -522,7 +561,7 @@ def abschluss(p: Pfade, erg) -> int:
     if befund:
         alarm_fn(p)(befund)
     print(json.dumps({"euler_dienst": zustand, "halt": bool(erg.get("halt")) if isinstance(erg, dict) else None,
-                      "versand": befund}))
+                      "versand": befund, "abgleich": versand_auswertung(erg)}))   # EULERBELEG: nur Zaehler
     if befund:
         return 3
     return 0 if erfolg(erg) or zustand in ("pause", "keine_zuteilung") else 3

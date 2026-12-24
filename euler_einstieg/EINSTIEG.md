@@ -63,14 +63,14 @@ Basis `prep/euler-anschluss @ 12f7f07`, exportiert nach `tools\` (unverändert).
 
 ## Tests
 
-`neu\test_euler_dienst.py`, 63 Tests (Runde 4b; die neuen Tests je Runde rot gegen die Vorrunde nachgewiesen), Netz gesperrt (socket.connect wirft), die Euler-Verbindung nachgebildet:
+`neu\test_euler_dienst.py`, 68 Tests (Stand 9b72bd7; die neuen Tests je Runde rot gegen die Vorrunde nachgewiesen), Netz gesperrt (socket.connect wirft), die Euler-Verbindung nachgebildet:
 - **Schalter AUS:** ohne `--aktiv` kein Dateizugriff; ohne bzw. mit falscher Schalterdatei kein Modul, kein Ordner.
 - **Konfiguration und Kontingent:** Fehlt Konfiguration oder Kontingent, gibt es keinen Lauf.
 - **Verdrahtung:** URL-Regel, Fehlerabbildung, keine Weiterleitung, Watchlist roh, Kontingentbuchung, Freigaben exakt, Alarm wirft nie, PAUSE streng.
 - **Zuteilung:** Sie ist lesbar für `zuteilung_lesen` und `Room`. Geprüft sind die Filter, das Versuchsbuch, fail-closed und höchstens 1 Raum.
 - **Raster-Haken:** Er ist bei AUS stumm. Der Diff ist nur der Haken, CRLF bleibt, und es gibt keine in `_main` lokalen Namen.
 - **Integration mit echtem Adapter und echtem `lauf()`:**
-  - Besuch und Geschenk laufen getrennt bis zur Historie. Dafür bilde ich den App-Import nach: Raum muss bekannt sein, je `(market, event_id)` einmal, Historie wie `readMarkedEvents`. Das Geschenk ist `unknown`, `diamonds` ist None, ohne Likes, Health `room_euler` ok.
+  - Besuch und Geschenk laufen getrennt bis zur Historie. Dafür bilde ich den App-Import nach: Raum muss bekannt sein, je `(market, event_id)` einmal, Historie wie `readMarkedEvents`. Das Geschenk ist `unknown`, `diamonds` ist None, ohne Likes, Health `room_euler` ok (nur Quellenstatus, siehe „Nachweis“).
   - Euler-Ablehnung führt zu Halt, ohne zweiten Versuch und ohne TikTokLive.
   - Ohne Raumfreigabe gibt es keinen Kontakt und keinen Dauerhalt.
   - Ohne Versandfreigabe geht nichts raus.
@@ -79,7 +79,22 @@ Basis `prep/euler-anschluss @ 12f7f07`, exportiert nach `tools\` (unverändert).
   - Ist der Raum noch nicht in `live_rooms`, ist Health nie ok.
 - **Aufgaben-Entwurf:** deaktiviert, sonst wie die Prüfdienst-Aufgabe.
 
-Aufruf: `cd neu && python -B test_euler_dienst.py`. Die vorhandene Suite in `tools\` ist unverändert.
+`neu\test_euler_dienst_beleg.py` (EULERBELEG-1006, 7 Tests, rot gegen 9b72bd7): Zähler je Art und Status, Health ok ohne Ereignis, Besuch und Geschenk vollständig mit Historie, Teilimport `fehlbetrag`, Wiederholung, keine Rohdaten in der Ausgabe.
+
+Dazu `neu\test_euler_dienst_versand.py` mit 12 Tests (VERTRAG-0100). Zusammen **87 eindeutige Tests** (68 + 12 + 7).
+
+Aufruf: `cd neu && python -B -m unittest test_euler_dienst test_euler_dienst_versand test_euler_dienst_beleg`. unittest meldet dabei 92, weil 5 Versand-Tests über den Klassenimport in `test_euler_dienst_beleg.py` ein zweites Mal laufen; eindeutig sind es 87. Die vorhandene Suite in `tools\` ist unverändert.
+
+## Nachweis (EULERBELEG-1006, Büro 24.12.)
+
+Abnahme durch das Büro am Stand 9b72bd7 (health_bauen, import_ok, abgleich isoliert für DE und FR; Import-Route mit PGlite für vier Räume DE/FR eigen und fremd, jeweils HTTP 200, written.metrics 1, written.events 0, Ereignistabelle leer). Kein Fehler im Livebetrieb nachgewiesen. Daraus für die Auswertung:
+
+- **`room_euler` ok bleibt Quellenstatus, ist aber kein Nachweis für Besuche oder Geschenke.** ok heißt: Quelle verbunden, Watchlist vollständig, ein Zuschauerwert je zugeteiltem Raum importiert. Das entsteht auch ganz ohne Ereignis (Test `test_health_ok_ohne_ereignis_ist_nur_quellenstatus`). Health-Regeln und Rückgabewerte bleiben unverändert.
+- **`versand.abgleiche` getrennt nach Art und Status:** `euler_dienst.abschluss()` gibt zusätzlich `"abgleich": {"abgleiche": {art: {status: anzahl}}}` aus, nur Zähler größer 0, Arten `events` und `metrics`, Stati `vollstaendig`, `wiederholt`, `fehlbetrag`, `verworfen`, `unbelegt`; Unbekanntes als `unbekannt`. `null` ohne Versand in diesem Lauf, `{"abgleiche": null}`, wenn die Liste fehlt (unbekannt). Die Auswertung kann den Abschluss nie stören.
+- **Nur `vollstaendig` bestätigt alle Zeilen des jeweiligen Teils.** Bei `fehlbetrag` (z. B. ein von zwei Ereignissen angenommen) ist unbekannt, welche Zeile fehlt; aus Summen wird keine Zeile zugeordnet. Das ganze Bündel geht wie bisher in die Quarantäne (`versand_quarantaene`, Rückgabe 3) und wird nicht erneut gesendet.
+- **`wiederholt` ist kein neuer Beleg und kein Nachweis der Vollständigkeit:** 0 neue Zeilen, kein neuer Schreibzeitpunkt; die Zeilen können früher gespeichert sein. `wiederholt` entsteht nur, wenn ein Teil erneut gesendet wird, dessen Antwort verloren ging (Teil war „unterwegs“, `euler_spool.abgleich(..., wiederholung=True)`); sonst werden 0 neue Zeilen zu `fehlbetrag`. **Grenze (unverändertes Verhalten):** Ging die Antwort auf einen Teilimport verloren (z. B. 1 von 2 Ereignissen angenommen, dann 5xx), erscheint das erneute Senden als `wiederholt`. Der Teilimport ist dann nicht erkennbar, es gibt keinen Alarm, Rückgabe 0; das Bündel gilt als erledigt („wiederholt“).
+- **Alte Sendungen sind kein neuer Raumbeleg:** Abgleiche tragen keine Laufkennung; Teile älterer, wiederholt gesendeter Bündel zählen in den Abgleichzählern mit. Den Raumbeleg im Health bildet weiter nur `bestaetigt_meta` mit der Laufkennung dieses Laufs (`euler_aufrufer.health_bauen`, unverändert).
+- **Nachweis je Ereignisart** (Besuch, Geschenk) nur über Zuordnung und Historie der App (wie `readMarkedEvents`: Raum bekannt, je `(market, event_id)` einmal, `supporter_marked`, ab `activated_at`), ohne Rohdaten im Bericht; nie aus Health oder Summen.
 
 ## Aktivierung (nicht ausführen, nur mit Nesips direktem Ja)
 
