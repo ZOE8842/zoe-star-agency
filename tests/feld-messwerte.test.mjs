@@ -248,3 +248,24 @@ test('Zeitlimit: Abfrage mit abortSignal; Zeitueberschreitung wird abgelehnt (Te
   assert.match(read('lib/zoe-ui/field-metrics.ts'), /abortSignal\(AbortSignal\.timeout\(FIELD_METRICS_TIMEOUT_MS\)\)/)
   assert.match(read('lib/zoe-ui/server.ts'), /applyFieldMetrics\(page\.items, fieldsResult\.value, now, fieldWindowStart\(page\.items, now\) \?\? now\)/)
 })
+
+test('Gleiche Messzeit aus zwei Quellen: stabile Reihenfolge und echte Null', async () => {
+  const values = [ {...m(1,{viewers_now:15,viewers_total:50}),id:1},
+                   {...m(1,{source:'room_ws',viewers_now:0}),id:2} ]
+  const results=[]
+  for(const rows of [values, [...values].reverse()]){
+    const {sb}=stubSb(c=>{
+      const order=c.ops.filter(o=>o[0]==='order')
+      const data=[...rows].sort((a,b)=>{
+        for(const [,key,opt] of order){
+          if(a[key]!==b[key])return (a[key]<b[key]?-1:1)*(opt.ascending?1:-1)
+        }
+        return 0
+      })
+      return {data,error:null}
+    })
+    const picked=F.pickFields(await F.loadFieldMetrics(sb,'FR',[scout()],now),{market:'FR',room:'77001',start,now})
+    results.push([picked.eyes.value,picked.views.value])
+  }
+  assert.deepEqual(results,[[0,50],[0,50]])
+})

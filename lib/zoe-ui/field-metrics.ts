@@ -95,6 +95,8 @@ export async function loadFieldMetrics(sb: SupabaseClient, market: ZoeMarket, it
     .gte("measured_at", new Date(since).toISOString())
     .lte("measured_at", new Date(now).toISOString())
     .order("measured_at", { ascending: false })
+    // Verschiedene Quellen koennen dieselbe Messzeit haben. Gleichstand stabil per Primaerschluessel.
+    .order("id", { ascending: false })
     .limit(FIELD_METRICS_LIMIT + 1)
     .abortSignal(AbortSignal.timeout(FIELD_METRICS_TIMEOUT_MS));
   if (res.error || !Array.isArray(res.data)) throw new Error("field_metrics_failed");
