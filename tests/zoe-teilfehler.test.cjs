@@ -599,3 +599,48 @@ test('BESUCHE-1201: 30 Tage und aktuelles Fenster, vor der Begrenzung nach Zeit 
   assert.deepEqual(Object.keys(marks[0].visitHistory[0]).sort(),['at','handle'])   // Pruefer-P3: Server-Pfad, nur Handle und Zeit
  }
 })
+
+test('30 Tage je Karte bei zu grossem Markt, ohne fremde Raeume oder falsche Gesamtzahlen',async()=>{
+ const {supporterHistory}=readModule('./lib/zoe-ui/history')
+ for(const market of ['DE','FR'])for(const is_team of [true,false]){
+  const stamp=h=>new Date(now-h*3600000).toISOString()
+  const e={market,kind:'visit',final:true,room_id:'1001',event_id:'entry',occurred_at:stamp(12),supporter_ref:'wl:999',supporter_marked:true}
+  const rooms=[{market,room:'1001',start:now-26*3600000,row:{creator_id:mark,handle:'fixture_1',started_at:stamp(26),is_team}}]
+  const data={events:[{...e,room_id:'2002',event_id:'other',occurred_at:stamp(1)}],rooms:[],roster:new Map()}
+  let scoped=0
+  const sb={from(table){
+   if(table!=='live_room_events')return fake(market,null,'ok').from(table)
+   let filter=null
+   const q=new Proxy({},{get(_,key){
+    if(key==='then')return resolve=>resolve({error:null,count:filter?1:3001,data:filter?[e]:null})
+    return (...args)=>{if(key==='in'){assert.deepEqual(args,['room_id',['1001']]);filter=args[1];scoped++}return q}
+   }})
+   return q
+  }}
+  await assert.rejects(supporterHistory(sb,market,data,now),/too_large/)
+  const result=await supporterHistory(sb,market,data,now,rooms)
+  assert.equal(scoped,2)
+  assert.deepEqual(result.att.visits.map(v=>v.room),['1001'])
+  assert.deepEqual(result.marks,[])
+  await assert.rejects(supporterHistory(sb,market,data,now,[]),/incomplete/)
+  await assert.rejects(supporterHistory(sb,market,data,now,Array.from({length:33},(_,i)=>({...rooms[0],room:String(i)}))),/too_large/)
+ }
+})
+test('Markt zu gross: Karte behaelt 30 Tage, globale Liste bleibt aktuell',async()=>{
+ for(const market of ['DE','FR']){
+ const raw=fake(market,null,'ok')
+ const sb={from(table){
+   if(table!=='live_room_events')return raw.from(table)
+   let head=false,rooms=null
+   const q=new Proxy({},{get(_,key){
+     if(key==='then')return resolve=>resolve({error:null,data:head?null:[],count:head&&!rooms?3001:0})
+     return (...args)=>{if(key==='select')head=args[1]?.head;if(key==='in')rooms=args[1];return q}
+   }})
+   return q
+ }}
+ const r=await zoeQueryData(sb,{market,view:'live',search:'',only:false,order:'diamonds',offset:0,limit:30},now,'test_viewer')
+ assert.equal(r.data.supportDays,null)
+ assert.deepEqual(r.data.markings,[])
+ assert.equal(r.data.items[0].detail.support?.giftTotal,0)
+ }
+})

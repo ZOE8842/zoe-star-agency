@@ -998,8 +998,13 @@ export async function zoeQueryData(
     resortAfterFields(page.items, req);
   } else { dropTeamAlt(page.items); extrasMissing.push("Messwerte je Feld"); }
   const history = supportResult.status === "fulfilled" ? supportResult.value : null;
+  let cardHistory = history;
+  if (supportResult.status === "rejected" && supportResult.reason?.message === "support_history_too_large"
+      && roomsResult.status === "fulfilled" && roomsResult.value.length) {
+    cardHistory = await supporterHistory(sb, req.market, data, now, roomsResult.value).catch(() => null);
+  }
   if (supportResult.status === "rejected") extrasMissing.push(String((supportResult.reason as Error)?.message) === "support_history_too_large"
-    ? "Supporter-Historie (über 3.000 Ereignisse, nur aktuelles 6-Std.-Fenster)" : "Supporter-Historie");
+    ? cardHistory ? "Supporter-Übersicht (nur 6 Std., Karten 30 Tage)" : "Supporter-Historie (über 3.000 Ereignisse, nur aktuelles 6-Std.-Fenster)" : "Supporter-Historie");
   // HISTORIE-AGENTUR-1100: Agenturangabe fehlt -> Teilfehler wie die anderen Zusatzquellen, ohne Personendaten
   if (history?.agencyMissing) extrasMissing.push("Supporter-Agentur");
   if (roomsResult.status === "rejected") extrasMissing.push("Raumhistorie");
@@ -1014,8 +1019,8 @@ export async function zoeQueryData(
     p.detail = getCreatorDetail(p, p.own ? official.get(p.handle.toLowerCase()) : undefined);
     if (!p.detail) continue;
     p.detail.days = roomsResult.status === "fulfilled" ? 30 : null;
-    if (!history || p.detail.ambiguous) continue;
-    const matches = history.rooms.filter(r => p.own
+    if (!cardHistory || p.detail.ambiguous) continue;
+    const matches = cardHistory.rooms.filter(r => p.own
       ? r.row.is_team && r.row.handle.toLowerCase() === p.handle.toLowerCase()
       : !r.row.is_team && r.row.creator_id === p.id);
     const ids = new Set(matches.map(r => r.row.creator_id).filter(Boolean));
@@ -1023,7 +1028,7 @@ export async function zoeQueryData(
     if (id && ids.size === 1) {
       const roomIds = new Set(matches.filter(r => r.row.creator_id === id).map(r => r.room));
       p.detail.support = supportFor(id, req.market, {
-        ...history.att, gifts: history.att.gifts.filter(g => roomIds.has(g.room)),
+        ...cardHistory.att, gifts: cardHistory.att.gifts.filter(g => roomIds.has(g.room)),
       }, [...roomIds], now, data.roster.has(id) ? "ZOE Star Agency" : null);
     }
   }

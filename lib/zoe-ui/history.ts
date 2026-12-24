@@ -41,22 +41,29 @@ export async function pageRooms(sb: SupabaseClient, market: ZoeMarket, profiles:
 /** Hotfix 7.1.9 (Codex-P2): Obergrenze der 30-Tage-Historie je Abfrage; darueber nur das aktuelle Fenster. */
 export const HISTORY_MAX_EVENTS = 3000;
 
-export async function supporterHistory(sb: SupabaseClient, market: ZoeMarket, data: LiveData, now: number) {
+export async function supporterHistory(sb: SupabaseClient, market: ZoeMarket, data: LiveData, now: number, page?: LiveRoom[]) {
   const boundary = now - 6 * 3600000;
   // Erst zaehlen (nur Kopf), dann lesen: kein unbegrenzter Vollabruf bei wachsendem Bestand
-  const head = await sb.from("live_room_events").select("event_id", { count: "exact", head: true })
+  // Bei grossem Markt nur die geladenen Karten auswerten. Keine Teilliste als Marktstatistik.
+  const scope = page && new Set(page.filter(r => r.market === market).map(r => r.room));
+  if (scope && !scope.size) throw new Error("support_history_incomplete");
+  if (scope && scope.size > 32) throw new Error("support_history_too_large");
+  const onlyRooms = scope && [...scope];
+  const countQuery = sb.from("live_room_events").select("event_id", { count: "exact", head: true })
     .eq("supporter_marked", true).eq("market", market)
     .gte("occurred_at", iso(now - month)).lt("occurred_at", iso(boundary));
+  if (onlyRooms) countQuery.in("room_id", onlyRooms);
+  const head = await countQuery;
   if (head.error || typeof head.count !== "number") throw new Error("support_history_incomplete");
   if (head.count > HISTORY_MAX_EVENTS) throw new Error("support_history_too_large");
   // Die Grenze selbst gehoert bereits zum aktuellen Fenster (gte).
-  const events = await readMarkedEvents(sb, iso(now - month), iso(boundary), market, "error", "exclusive");
+  const events = await readMarkedEvents(sb, iso(now - month), iso(boundary), market, "error", "exclusive", onlyRooms);
   if (!events.data) throw new Error("support_history_incomplete");
   const rows = [
-    ...data.events.filter(e => e.market === market),
+    ...data.events.filter(e => e.market === market && (!scope || scope.has(e.room_id))),
     ...(events.data as LiveData["events"]).filter(e => Date.parse(e.occurred_at) < boundary),
   ];
-  const rooms = new Map(data.rooms.filter(r => r.market === market).map(r => [r.room, r]));
+  const rooms = new Map((page ?? data.rooms).filter(r => r.market === market).map(r => [r.room, r]));
   const missing = [...new Set(rows.map(e => e.room_id).filter(id => !rooms.has(id)))];
   for (const r of await roomsFor(sb, market, "room_id", missing, now)) rooms.set(r.room, r);
   const att = attributeEvents(rows, [...rooms.values()].map(r => ({
@@ -65,6 +72,7 @@ export async function supporterHistory(sb: SupabaseClient, market: ZoeMarket, da
     known: r.row.is_team ? "team" : r.row.in_master ? "master" : null,
   })), now);
   const agencies = new Map<string, string>();
+  if (scope) return { att, agencies, agencyMissing: false, marks: [], rooms: [...rooms.values()] };
   const ids = [...new Set(rows.flatMap(e => /^wl:[1-9]\d{0,14}$/.test(e.supporter_ref ?? "")
     ? [e.supporter_ref!.slice(3)] : []))];
   // Only a stable watchlist ID matching the current team roster is evidence.
