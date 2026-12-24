@@ -226,3 +226,33 @@ test('Parallelitaet: Kopfzaehlungen und Watchlist hoechstens 4 gleichzeitig (Pru
   assert.ok(max.head<=4&&max.head>=2,'Kopfzaehlungen '+max.head)
   assert.ok(max.watch<=4&&max.watch>=2,'Watchlist '+max.watch)
 })
+
+test('Watchlist parallel: ein Stueck scheitert, die anderen gelingen -> ganzes Ergebnis unvollstaendig',async()=>{
+  const page=vollSeite('DE',48,32)
+  const refs=Array.from({length:950},(_,i)=>String(i+1))
+  const events=refs.map((r,i)=>({...ev('DE',page[i%page.length].room,i),supporter_ref:'wl:'+r}))
+  const inner=db({live_room_events:events,recruit_watchlist:refs.map(id=>({id,supporter_id:'s',active:true,activated_at:'2026-01-01T00:00:00Z'}))})
+  let watchCalls=0
+  const sb={from(table){
+    if(table!=='recruit_watchlist')return inner.from(table)
+    const k=++watchCalls,q=inner.from(table)
+    const px=new Proxy({},{get(_,key){
+      if(key==='then')return (res)=>k===3?res({error:{code:'TEST'},data:null}):q.then(res)
+      return (...a)=>{q[key](...a);return px}}})
+    return px
+  }}
+  await assert.rejects(H.supporterHistory(sb,'DE',{events:[],rooms:[],roster:new Map()},now,page),/incomplete/)
+  assert.ok(watchCalls>=3)
+})
+
+test('Frist laeuft mitten im Kartenweg ab: Abbruch, danach keine weitere Abfrage',async()=>{
+  for(const stop of [1,3,7]){
+    const page=vollSeite('FR',48,32)
+    const inner=db({live_room_events:[ev('FR',page[0].room,0)],recruit_watchlist:watch})
+    let calls=0
+    const counting={from(t){calls++;return inner.from(t)}}
+    const g=H.deadlineClient(counting,stop,()=>calls)               // Uhr = Zahl der begonnenen Abfragen
+    await assert.rejects(H.supporterHistory(g,'FR',{events:[],rooms:[],roster:new Map()},now,page))
+    assert.equal(calls,stop+1,'nach der Frist keine neue Abfrage (stop '+stop+')')
+  }
+})
