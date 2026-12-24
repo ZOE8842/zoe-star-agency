@@ -163,10 +163,16 @@ def as_int(value):
 def series_id(value):
     """SERIENID-1420 (Buero 24.12.): Serienkennung (groupId bzw. msgId) nur aus str oder int, sonst ValueError
     (zaehlt in convert() als "invalid"). Vertrag: supporter_gifts nimmt group_id/message_id als Ganzzahl aus den
-    TikTokLive-Protobuf-Objekten, Euler v3 liefert sie in JSON als Zeichenkette. bool (True -> 1) und float (1.0, 1.9
-    -> 1) sind nie gueltige Kennungen und duerfen die gueltige Serie 1 nicht belegen. Gueltige Werte, fuehrende
-    Nullen, 0 und fehlende Werte unveraendert wie as_int (int(x or 0))."""
+    TikTokLive-Protobuf-Objekten. Dass Euler sie als Zeichenkette liefert, ist bisher nur aus den Testdaten bekannt
+    (ein Euler-Schema dazu fehlt, EULER.md). bool (True -> 1) und float (1.0, 1.9 -> 1) sind nie gueltige Kennungen
+    und duerfen die gueltige Serie 1 nicht belegen.
+    SERIENTEST-1615: eine nicht leere Zeichenkette muss nach strip() eine ASCII-Dezimalzahl sein (optional "-"); "+1",
+    "1_0" oder Vollbreiten-/andere Unicode-Ziffern, die int() annimmt, kollidierten sonst mit Serie 1 bzw. 10.
+    Gueltige Werte, Leerraum aussen, fuehrende Nullen, negative Werte (-> kein Ereignis), "0", leer und fehlend
+    unveraendert wie as_int (int(x or 0))."""
     if value is not None and type(value) not in (str, int):
+        raise ValueError("invalid_series_id")
+    if type(value) is str and value and not re.fullmatch(r"-?[0-9]+", value.strip()):
         raise ValueError("invalid_series_id")
     return as_int(value)
 
@@ -405,7 +411,7 @@ class Room:
                 self.stats["recipient_conflict"] += 1
                 role = "unknown"
             # Punkt 2: Serie wie supporter_gifts: int(group_id) or int(message_id), <= 0 -> kein Ereignis
-            # SERIENID-1420: nur str/int als Kennung (bool/float -> invalid), sonst wie bisher
+            # SERIENID-1420/SERIENTEST-1615: nur int oder ASCII-Dezimal-str als Kennung, sonst invalid
             series = series_id(data.get("groupId")) or series_id(common.get("msgId"))
             if series <= 0:
                 self.stats["no_event_id"] += 1

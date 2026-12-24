@@ -4,6 +4,8 @@ Vertrag: supporter_gifts nimmt group_id/message_id aus den TikTokLive-Protobuf-O
 sie in JSON als Zeichenkette (Tests: groupId "555", msgId str). bool und float sind nie gueltige Kennungen. Bisher
 wurden True, 1.0 und 1.9 per int() zur Serie 1; eine fehlerhafte Meldung konnte so die gueltige Serie 1 belegen,
 die richtige Menge ging verloren. Jetzt: solche Meldungen zaehlen als "invalid", die richtige bleibt erhalten.
+SERIENTEST-1615: Zeichenketten nur als ASCII-Dezimalzahl (optional "-", Leerraum aussen); "+1", "1_0" und
+Vollbreiten-Ziffern ("１０") nimmt int() an, sie kollidierten mit Serie 1 bzw. 10 und zaehlen jetzt als "invalid".
 Unveraendert: gueltige IDs, fuehrende Nullen, Gruppenwert 0 (Rueckfall auf msgId), Wiederholungslogik.
 Nur kuenstliche Testdaten, kein Netz."""
 import unittest
@@ -49,6 +51,33 @@ class Serienkennung(unittest.TestCase):
                         self.assertEqual([(x["event_id"].split(":")[2], x["gift_count"]) for x in rows], [("1", 3)])
                         self.assertEqual(r.stats["invalid"], 1)
                         self.assertEqual(rows[0]["market"], market)
+
+    def test_zeichenketten_kollidieren_nicht(self):
+        """SERIENTEST-1615: "+1", "1_0", "１０" (Vollbreite) belegen weder Serie 1 noch 10; die gueltige Meldung zaehlt."""
+        for market in MAERKTE:
+            for wert, ziel in (("+1", "1"), ("1_0", "10"), ("\uff11\uff10", "10")):
+                for feld in ("groupId", "msgId"):
+                    with self.subTest(market=market, wert=wert, feld=feld):
+                        r = context(market)
+                        if feld == "groupId":
+                            falsch, richtig = geschenk(1, group=wert, menge=1), geschenk(2, group=ziel, menge=3)
+                        else:
+                            falsch = geschenk(1, ohne_group=True, msg_id=wert, menge=1)
+                            richtig = geschenk(2, ohne_group=True, msg_id=ziel, menge=3)
+                        rows = lesen(r, falsch, richtig)
+                        self.assertEqual([(x["event_id"].split(":")[2], x["gift_count"]) for x in rows], [(ziel, 3)])
+                        self.assertEqual(r.stats["invalid"], 1)
+
+    def test_gruppe_false_oder_null_komma_null_blockiert_nicht(self):
+        """groupId False/0.0 -> invalid; die spaetere gueltige Meldung mit Gruppe 0 und GLEICHER msgId zaehlt."""
+        for market in MAERKTE:
+            for wert in (False, 0.0):
+                with self.subTest(market=market, wert=wert):
+                    r = context(market)
+                    rows = lesen(r, geschenk(1, group=wert, msg_id="5", menge=1),
+                                 geschenk(2, group=0, msg_id="5", menge=3))
+                    self.assertEqual([(x["event_id"].split(":")[2], x["gift_count"]) for x in rows], [("5", 3)])
+                    self.assertEqual(r.stats["invalid"], 1)
 
     def test_falscher_typ_allein_kein_ereignis(self):
         for market in MAERKTE:
@@ -99,6 +128,13 @@ class Serienkennung(unittest.TestCase):
                 self.assertEqual(e.series_id(wert), n)
         with self.assertRaises(ValueError):
             e.series_id("abc")                       # wie bisher int("abc")
+        # SERIENTEST-1615: nur ASCII-Ziffern; Rest wie bisher
+        for wert in ("+1", "1_0", "\uff11\uff10", "\u0661", "1.0", "  ", "1 2", "--1"):
+            with self.subTest(wert=wert), self.assertRaises(ValueError):
+                e.series_id(wert)
+        for wert, n in (("-5", -5), (" 007 ", 7), ("-0", 0), ("\t9\n", 9), ("9007199254740993", 9007199254740993)):
+            with self.subTest(wert=wert):
+                self.assertEqual(e.series_id(wert), n)
 
 
 if __name__ == "__main__":

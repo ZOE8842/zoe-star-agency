@@ -35,9 +35,12 @@ Angeglichen an supporter_gifts.py: Empfaenger ueber toUser.id gegen host_id (ohn
 
 Maßstab: laufendes `supporter_gifts.py` (SHA 5883100b…). Angeglichen sind die Punkte 1 bis 7 aus dem Abgleich:
 Host nur mit `host_is_clear` (Host-ID, `host_sec_uid == creator_id`), Serie `int(groupId) or int(msgId)`
-(<= 0: kein Ereignis), Duplikatschutz je Lauf über `(market, event_id)`, keine msgId-Pflicht,
+(<= 0: kein Ereignis; bewusst strenger als supporter_gifts, SERIENID-1420/SERIENTEST-1615: Kennung nur als `int` oder
+als Zeichenkette mit ASCII-Dezimalzahl, optional `-`, Leerraum außen erlaubt; `bool`, `float`, `"+1"`, `"1_0"` und
+Vollbreiten-/Unicode-Ziffern zählen als invalid und belegen keine Serie; Zeichenketten bei Euler sind bisher nur aus
+Testdaten bekannt), Duplikatschutz je Lauf über `(market, event_id)`, keine msgId-Pflicht,
 offen nur bei `gift.type == 1` und `repeatEnd != 1`, unbelegte Anzahl → kein Datensatz, ID nicht gemerkt (EULER-0608, bewusst anders als supporter_gifts), `Anzahl × diamondCount` 0 bis 100.000.000.
-Zahlen werden genau wie dort mit `int(x or 0)` gewandelt.
+Zahlen werden genau wie dort mit `int(x or 0)` gewandelt (für die Serienkennung nach der obigen Typprüfung).
 
 Pflicht bei einer späteren Integration: Der Laufrahmen übergibt allen `Room`-Instanzen eines Laufs
 dieselbe Menge `seen`. Die Abbildung von `streakable`/`streaking` auf Euler v3 ist noch nicht an echten
