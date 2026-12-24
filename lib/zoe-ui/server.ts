@@ -465,7 +465,11 @@ function feedText(full: BoardView | null, market: ZoeMarket, now: number): { tex
 function candRooms(data: LiveData): CandRoom[] {
   const master = new Set(data.rooms.filter(r => r.row.in_master && r.row.creator_id)
     .map(r => r.market + ":" + r.row.creator_id));
-  return data.rooms.map((r) => ({
+  return data.rooms.map((r) => {
+    // Folge-Update 2324: Beobachtung begann nach Sitzungsbeginn (oder unbekannt). Unabhaengig vom
+    // Diamantenwert, damit spaeter aus live_room_metrics ergaenzte Diamanten als Teilwert gelten.
+    const late = r.row.observed_since === null || r.row.started_at === null || Date.parse(r.row.observed_since) - r.start > 60_000;
+    return {
     id: r.row.creator_id,
     market: r.market,
     room: r.room,
@@ -486,10 +490,10 @@ function candRooms(data: LiveData): CandRoom[] {
     viewersTotal: r.row.viewers_total,
     likes: r.row.likes_total === null ? null : Number(r.row.likes_total),
     // Meine Creator 1.4: Raumverbindung erst nach Sitzungsbeginn -> Diamanten nur ab Beobachtung
-    diamondsPartial:
-      r.row.diamonds_session !== null &&
-      (r.row.observed_since === null || r.row.started_at === null || Date.parse(r.row.observed_since) - r.start > 60_000),
-  }));
+    diamondsPartial: r.row.diamonds_session !== null && late,
+    ...(late ? { lateObserve: true } : {}),
+  };
+  });
 }
 
 // Eigene Lives aus EINEM Markt und EINEM Abruf. Die vollständige Liste

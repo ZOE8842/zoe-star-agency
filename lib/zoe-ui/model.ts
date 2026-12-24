@@ -100,6 +100,8 @@ export interface ZoeProfile {
   /** P1-1 (nur Server, wird vor der Auslieferung entfernt): Team-Wert mit Team-Zeit, wenn ownMetrics
    *  den Raumwert gewaehlt hat. applyFieldMetrics vergleicht ihn mit dem echten Feldwert. */
   teamAlt?: Partial<Record<"eyes" | "views", { value: number; at: number }>>;
+  // Folge-Update 2324, nur intern (wie teamAlt, nie ausgeliefert): Raumbeobachtung begann nach Sitzungsbeginn
+  observedLate?: boolean;
   /** Hotfix 7.1.9: Schaetzwerte laut Backstage (nie Messwert, nie zum Sortieren) */
   viewsEst?: number | null;
   averageEst?: number | null;
@@ -699,6 +701,8 @@ export interface CandRoom {
   likes: number | null;
   // Meine Creator 1.4: Diamanten nur ab Beobachtungsbeginn (Raumverbindung kam spaeter)
   diamondsPartial?: boolean;
+  // Folge-Update 2324: dasselbe ohne Bezug zum Diamantenwert (fuer spaeter ergaenzte Feldwerte)
+  lateObserve?: boolean;
 }
 
 export interface CandCheck {
@@ -755,7 +759,7 @@ export function ownMetrics(
   live: boolean | null,
   room: CandRoom | undefined,
   now: number,
-): Pick<ZoeProfile, "diamonds" | "eyes" | "minutes" | "views" | "likes" | "notes" | "backstageRoomId" | "plays" | "average" | "measuredDuration" | "seitCa" | "viewsEst" | "averageEst" | "diamondsCalc" | "diamondsRounded" | "diamondsPartial" | "stand" | "teamAlt"> {
+): Pick<ZoeProfile, "diamonds" | "eyes" | "minutes" | "views" | "likes" | "notes" | "backstageRoomId" | "plays" | "average" | "measuredDuration" | "seitCa" | "viewsEst" | "averageEst" | "diamondsCalc" | "diamondsRounded" | "diamondsPartial" | "stand" | "teamAlt" | "observedLate"> {
   const notes: ZoeNotes = {};
   // Codex P2: liefert Backstage eine Raum-ID, gilt nur ein Feed-Raum mit GENAU dieser ID.
   // Sonst keine Kennzahlen aus einem anderen LIVE mischen.
@@ -845,6 +849,7 @@ export function ownMetrics(
     ...(!diamondsCalc && diamonds !== null && o.diamondsRounded ? { diamondsRounded: true } : {}),
     stand,
     ...(teamAlt.eyes || teamAlt.views ? { teamAlt } : {}),
+    ...(live === true && room?.lateObserve ? { observedLate: true } : {}),
     ...(team?.totalEst != null ? { viewsEst: team.totalEst } : {}),
     ...(team?.avgEst != null ? { averageEst: team.avgEst } : {}),
     ...(team?.duration != null && durAt != null && durAt <= now ? { seitCa: durAt - team.duration * 1000 } : {}),
@@ -1072,6 +1077,7 @@ export function buildCandidates(input: CandInput): ZoeProfile[] {
         diamonds: live === true ? r.diamonds : null,
         // Karten-Korrektur P2-2: Scout-Diamanten sind immer berechnet (diamonds_session); Teilwert mitgeben
         ...(live === true && r.diamonds !== null ? { diamondsCalc: true, ...(r.diamondsPartial ? { diamondsPartial: true } : {}) } : {}),
+        ...(live === true && r.lateObserve ? { observedLate: true } : {}),
         // Karten-Korrektur P1-2: Messzeit der Raumzeile je vorhandenem Wert
         ...(live === true ? { stand: scoutStand(r) } : {}),
         eyes: live === true ? r.viewersNow : null,

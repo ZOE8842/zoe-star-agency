@@ -103,11 +103,13 @@ export async function loadFieldMetrics(sb: SupabaseClient, market: ZoeMarket, it
 }
 
 const CALC_NOTE = "berechnet (Geschenke × Katalogpreis), kein Backstage-Wert";
+// wie model.ts (Meine Creator 1.4): Raumverbindung erst nach Sitzungsbeginn
+const CALC_NOTE_PARTIAL = "berechnet (Geschenke × Katalogpreis), erst ab Beobachtungsbeginn, kein Backstage-Wert";
 const NO_VALUE = "kein Messwert in dieser Sitzung";
 
 // Interne Hilfe (teamAlt) nie ausliefern; auch im Fehlerfall aufrufen.
 export function dropTeamAlt(items: ZoeProfile[]): void {
-  for (const p of items) delete p.teamAlt;
+  for (const p of items) { delete p.teamAlt; delete p.observedLate; }
 }
 
 // Ersetzt je Feld nur Raumwerte (Scouts immer, eigene Creator nur mit Herkunft "Raum" oder ohne Wert).
@@ -117,7 +119,9 @@ export function dropTeamAlt(items: ZoeProfile[]): void {
 export function applyFieldMetrics(items: ZoeProfile[], rows: MetricRow[], now: number, since = -Infinity): void {
   for (const p of items) {
     const alt = p.teamAlt;
+    const late = p.observedLate === true;
     delete p.teamAlt;
+    delete p.observedLate;
     const ref = roomOf(p);
     if (!ref) continue;
     const covered = ref.start >= since;
@@ -137,10 +141,14 @@ export function applyFieldMetrics(items: ZoeProfile[], rows: MetricRow[], now: n
       } else if (pick) {
         p[k] = pick.value;
         stand[k] = { at: pick.at, src: "room", older: pick.older } satisfies ZoeStand;
-        if (k === "diamonds") p.diamondsCalc = true;
+        if (k === "diamonds") {
+          p.diamondsCalc = true;
+          // Folge-Update 2324: ergaenzter Wert ist Teilwert, wenn die Beobachtung spaeter begann
+          if (late) p.diamondsPartial = true;
+        }
         if (p.own) {
           p.notes = { ...(p.notes ?? {}) };
-          if (k === "diamonds") p.notes.diamonds = p.notes.diamonds && /berechnet/.test(p.notes.diamonds) ? p.notes.diamonds : CALC_NOTE;
+          if (k === "diamonds") p.notes.diamonds = p.notes.diamonds && /berechnet/.test(p.notes.diamonds) ? p.notes.diamonds : late ? CALC_NOTE_PARTIAL : CALC_NOTE;
           else delete p.notes[k];
         }
       } else if (st && covered) {
