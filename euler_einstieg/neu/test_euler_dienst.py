@@ -727,6 +727,9 @@ class Zuteilung(Basis):
                 self.assertIsNotNone(Z._zeile(r, [neu, alt], set(), jetzt))
                 konflikt = dict(neu, username="test_creator")
                 self.assertIsNone(Z._zeile(r, [neu, konflikt], set(), jetzt))
+                self.assertIsNone(Z._zeile(r, [konflikt, neu], set(), jetzt))      # R3: auch umgekehrt
+                # zwei gleichzeitige Paare, normalisiert gleicher Name: kein Konflikt
+                self.assertIsNotNone(Z._zeile(r, [neu, dict(neu, username="@Anderer")], set(), jetzt))
                 # Normalisierung wie der Raster (norm_handle): Leerraum entfernen, klein, fuehrende @
                 for roh in ("@Anderer", " anderer ", "@@ANDERER", "and erer"):
                     self.assertIsNotNone(Z._zeile(r, [dict(neu, username=roh)], set(), jetzt), roh)

@@ -489,8 +489,22 @@ def bestand_befund(p: Pfade) -> str | None:
     return None
 
 
-def warte_ende(p: Pfade) -> int:
-    """Frueher Ausstieg ohne Versand (Kontingent voll, Zuteilung alt/verbraucht): wartet etwas im Spool -> melden."""
+def warte_ende(p: Pfade, sched=None) -> int:
+    """Frueher Ausstieg ohne Versand (Kontingent voll, Zuteilung alt/verbraucht): wartet etwas im Spool -> melden.
+    R3 (Oberchat 24.12.): waehrend einer Pause (PAUSE.txt, ausserhalb des Scout-Fensters, Zeitplan unlesbar oder
+    Pruefung fehlgeschlagen -> fail-closed Pause, wie pause_fn) keine Bestandsmeldung, Rueckgabe 0 wie abschluss mit
+    Zustand 'pause'. Ein Fehler der Pausepruefung meldet einmalig 'pause_fehler' bzw. 'zeitplan_unlesbar'.
+    Nach dem Ende der Pause meldet der naechste fruehe Ausstieg ein wartendes Buendel wieder."""
+    if sched is None:
+        sched = sched_laden()
+        if sched is None:
+            alarm_fn(p, einmalig=True)("zeitplan_unlesbar")
+    fehler: list = []
+    pausiert = pause_fn(sched, fehler)()
+    if fehler:
+        alarm_fn(p, einmalig=True)("pause_fehler")
+    if pausiert:
+        return 0
     befund = bestand_befund(p)
     if befund:
         alarm_fn(p)(befund)

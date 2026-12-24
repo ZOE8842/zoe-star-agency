@@ -82,14 +82,14 @@ class Befund(Basis):
         ohne = {"zustand": "keine_zuteilung"}
         with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
             self.assertEqual(D.abschluss(self.p, ohne), 0)                    # leer: wie bisher
-            self.assertEqual(D.warte_ende(self.p), 0)
+            self.assertEqual(D.warte_ende(self.p, self.sched), 0)
             (self.p.spool / "offen" / name).write_text("{}", encoding="ascii")
             (self.p.spool / "offen" / "fremd.txt").write_text("x", encoding="ascii")   # kein Buendelname
             self.assertEqual(D.abschluss(self.p, ohne), 3)
-            self.assertEqual(D.warte_ende(self.p), 3)
+            self.assertEqual(D.warte_ende(self.p, self.sched), 3)
             self.assertEqual(D.abschluss(self.p, {"zustand": "pause"}), 0)    # bewusste PAUSE meldet nicht
             (self.p.spool / "quarantaene" / name).write_text("{}", encoding="ascii")
-            self.assertEqual(D.warte_ende(self.p), 3)
+            self.assertEqual(D.warte_ende(self.p, self.sched), 3)
         self.assertEqual(self.alarme(), ["versand_offen_wartet", "versand_offen_wartet",
                                          "versand_quarantaene_bestand"])
 
@@ -109,6 +109,57 @@ class Befund(Basis):
                 contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
             self.assertEqual(self.main(["--aktiv"]), 3)
         self.assertEqual(self.alarme(), ["versand_offen_wartet"])
+
+    def _main_frueh(self, pfad):
+        """main() mit offenem Buendel ueber einen fruehen Ausstieg: 'kontingent', 'alt' oder 'verbraucht'."""
+        fake_a = types.SimpleNamespace(lauf=MagicMock(side_effect=AssertionError("kein Lauf")),
+                                       zuteilung_lesen=A.zuteilung_lesen)
+        with patch.dict(os.environ, self.voll(), clear=True), \
+                patch.object(D, "module_laden", return_value=(E, fake_a, S)), \
+                patch.object(D, "sched_laden", return_value=self.sched), \
+                patch.object(D, "kontingent_frei", return_value=pfad != "kontingent"), \
+                patch.object(D, "kontingent_uhr_fehler", return_value=False), \
+                patch.object(D, "_kontingent_grenzen", return_value=(1, 4)), \
+                patch.object(D, "_buch", return_value=[]), \
+                patch.object(D, "zuteilung_alt", return_value=pfad == "alt"), \
+                patch.object(D, "zuteilung_verbraucht", return_value=pfad == "verbraucht"), \
+                contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            return self.main(["--aktiv"])
+
+    def test_pause_vor_fruehem_ausstieg(self):
+        """R3 (Oberchat 24.12.): waehrend PAUSE (oder ausserhalb des Scout-Fensters) melden die fruehen Ausstiege kein
+        wartendes Buendel, Rueckgabe 0; nach dem Ende der Pause wird wieder gemeldet. Alle drei fruehen Pfade."""
+        self.an(self.p.schalter)
+        self.kontingent()
+        (self.p.spool / "offen").mkdir(parents=True)
+        (self.p.spool / "offen" / ("0" * 20 + "_" + "c" * 32 + ".json")).write_text("{}", encoding="ascii")
+        pause_datei = self.sched.PAUSE_FILE
+        for pfad in ("kontingent", "alt", "verbraucht"):
+            with self.subTest(pfad=pfad):
+                if self.p.alarme.exists():
+                    self.p.alarme.unlink()
+                pause_datei.write_text("indefinite", encoding="utf-8")         # bewusste Pause
+                self.assertEqual(self._main_frueh(pfad), 0)
+                self.assertEqual(self.alarme(), [])
+                self.sched.is_in_scout_window = lambda *_: False             # ausserhalb des Scout-Fensters
+                pause_datei.unlink()
+                self.assertEqual(self._main_frueh(pfad), 0)
+                self.assertEqual(self.alarme(), [])
+                self.sched.is_in_scout_window = lambda *_: True              # Pause vorbei: wieder melden
+                self.assertEqual(self._main_frueh(pfad), 3)
+                self.assertEqual(self.alarme(), ["versand_offen_wartet"])
+
+    def test_pausepruefung_fehler_ist_pause_mit_meldung(self):
+        """Fehler beim Pruefen der Pause: fail-closed Pause (keine Bestandsmeldung, 0), aber nicht still."""
+        self.p.kontroll.mkdir(parents=True)
+        (self.p.spool / "offen").mkdir(parents=True)
+        (self.p.spool / "offen" / ("0" * 20 + "_" + "d" * 32 + ".json")).write_text("{}", encoding="ascii")
+        self.sched.PAUSE_FILE.write_text("kein Bereich", encoding="utf-8")   # unparsbar
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(D.warte_ende(self.p, self.sched), 0)
+            with patch.object(D, "sched_laden", return_value=None):          # Zeitplan unlesbar
+                self.assertEqual(D.warte_ende(self.p), 0)
+        self.assertEqual(self.alarme(), ["pause_fehler", "zeitplan_unlesbar"])
 
     def test_risiko_bleibt_halt(self):
         """401/403/429 unveraendert: Risiko/Halt -> 3 (Befund zusaetzlich gemeldet)."""
