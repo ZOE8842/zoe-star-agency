@@ -468,7 +468,9 @@ function candRooms(data: LiveData): CandRoom[] {
   return data.rooms.map((r) => {
     // Folge-Update 2324: Beobachtung begann nach Sitzungsbeginn (oder unbekannt). Unabhaengig vom
     // Diamantenwert, damit spaeter aus live_room_metrics ergaenzte Diamanten als Teilwert gelten.
-    const late = r.row.observed_since === null || r.row.started_at === null || Date.parse(r.row.observed_since) - r.start > 60_000;
+    const obs = r.row.observed_since === null ? NaN : Date.parse(r.row.observed_since);
+    // Pruefer A P3-3: nicht lesbares observed_since gilt als spaet (fail-safe Teilwert)
+    const late = r.row.started_at === null || !Number.isFinite(obs) || obs - r.start > 60_000;
     return {
     id: r.row.creator_id,
     market: r.market,
