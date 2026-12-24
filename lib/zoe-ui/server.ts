@@ -12,7 +12,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { buildBoard, isMissingRelation, loadLiveData, selectInput, type BoardView, type LiveData } from "@/lib/live/data";
 import { BOARD_CHECK_TTL_MS, BOARD_FEED_TTL_MS, BOARD_SEEN_TTL_MS, MARKETS, select } from "@/lib/live/selection";
 import { normalizeLiveHandle, sourceLabel, sourceState, tiktokLiveUrl, TEAM_LIVE_STALE_MS } from "@/lib/live/view";
-import { pageRooms, supporterHistory } from "./history";
+import { historyHint, pageRooms, supporterHistory } from "./history";
 import { applyFieldMetrics, dropTeamAlt, fieldWindowStart, loadFieldMetrics } from "./field-metrics";
 import { prepareCreatorDetails, type OfficialCreator } from "./creator-detail";
 import { readMonthlyMetrics } from "@/lib/planung/snapshot";
@@ -1003,8 +1003,10 @@ export async function zoeQueryData(
       && roomsResult.status === "fulfilled" && roomsResult.value.length) {
     cardHistory = await supporterHistory(sb, req.market, data, now, roomsResult.value).catch(() => null);
   }
-  if (supportResult.status === "rejected") extrasMissing.push(String((supportResult.reason as Error)?.message) === "support_history_too_large"
-    ? cardHistory ? "Supporter-Übersicht (nur 6 Std., Karten 30 Tage)" : "Supporter-Historie (über 3.000 Ereignisse, nur aktuelles 6-Std.-Fenster)" : "Supporter-Historie");
+  // 00: Text erst nach der Kartenschleife endgueltig (mehrdeutige Karten der Seite werden genannt)
+  const hintReason = supportResult.status === "rejected" ? String((supportResult.reason as Error)?.message) : "";
+  const hintAt = supportResult.status === "rejected" ? extrasMissing.length : -1;
+  if (supportResult.status === "rejected") extrasMissing.push(historyHint(hintReason, !!cardHistory, 0));
   // HISTORIE-AGENTUR-1100: Agenturangabe fehlt -> Teilfehler wie die anderen Zusatzquellen, ohne Personendaten
   if (history?.agencyMissing) extrasMissing.push("Supporter-Agentur");
   if (roomsResult.status === "rejected") extrasMissing.push("Raumhistorie");
@@ -1036,6 +1038,10 @@ export async function zoeQueryData(
   // gemeldete Profile der ausgelieferten Seite. Handle = juengste Raumzeile der stabilen
   // ID (Namenswechsel folgt automatisch). Einbetten ist blockiert (X-Frame-Options,
   // Test 20.12.), deshalb nur Link in neuem Tab: Scroll und Filter bleiben erhalten.
+  if (hintAt >= 0 && cardHistory) {
+    const ambiguous = page.items.filter(p => p.detail?.ambiguous).length;
+    extrasMissing[hintAt] = historyHint(hintReason, true, ambiguous);
+  }
   for (const p of page.items) p.liveUrl = p.live === true ? tiktokLiveUrl(p.handle) : null;
   const feed = feedText(board, req.market, now);
   // ZOE 1.4 (ABNAHME_SCOUT_0003): Zaehlerfolge je Markt und Grund fuer ein leeres Scouting

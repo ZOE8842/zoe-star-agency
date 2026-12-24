@@ -1,6 +1,6 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { readPages } from "../live/paged";
-import { ROOM_COLUMNS, readMarkedEvents, toRoom, type LiveData, type LiveRoom, type RoomRow } from "../live/data";
+import { ROOM_COLUMNS, ROOM_GROUP, readMarkedEvents, toRoom, type LiveData, type LiveRoom, type RoomRow } from "../live/data";
 import { attributeEvents, markingsFor } from "../supporter/events";
 import type { ZoeMarket, ZoeProfile } from "./model";
 
@@ -10,8 +10,8 @@ const month = 30 * 86400000;
 async function roomsFor(sb: SupabaseClient, market: ZoeMarket, field: "room_id" | "creator_id" | "handle",
   keys: string[], now: number): Promise<LiveRoom[]> {
   const rooms: LiveRoom[] = [];
-  for (let i = 0; i < keys.length; i += 32) {
-    const part = keys.slice(i, i + 32);
+  for (let i = 0; i < keys.length; i += ROOM_GROUP) {
+    const part = keys.slice(i, i + ROOM_GROUP);
     const result = await readPages((lo, hi) => {
       const q = sb.from("live_rooms").select(ROOM_COLUMNS, {count:"exact"})
         .eq("market", market).in("source", ["room_ws", "scout_feed"]).in(field, part);
@@ -40,6 +40,22 @@ export async function pageRooms(sb: SupabaseClient, market: ZoeMarket, profiles:
 // time interval so an older event cannot become a new notification.
 /** Hotfix 7.1.9 (Codex-P2): Obergrenze der 30-Tage-Historie je Abfrage; darueber nur das aktuelle Fenster. */
 export const HISTORY_MAX_EVENTS = 3000;
+/** KARTENHISTORIE (00): hoechstens 8 Gruppen zu 32 Raum-IDs fuer die Karten einer Seite. Darueber bleibt der
+ * bisherige Hinweis (keine Teilmenge als vollstaendig). Die 3.000 Ereignisse gelten fuer die Summe aller Gruppen. */
+export const CARD_HISTORY_MAX_ROOMS = 8 * ROOM_GROUP;
+/** Obergrenze der Ereignis-Abfragen im Kartenweg: je Gruppe eine Zaehlung und eine Leseseite, dazu hoechstens
+ * 3 Folgeseiten (3.000 Ereignisse, readPages 1.000 je Seite). Ohne Watchlist-Pruefung und Raumnachladen. */
+export const CARD_HISTORY_MAX_QUERIES = 8 + 8 + Math.ceil(HISTORY_MAX_EVENTS / 1000);
+
+/** Teilfehler-Text: "Karten 30 Tage" nur, wenn der Kartenweg fuer die ganze Seite gelang; mehrdeutige Karten
+ * (ohne Supporter-Zuordnung) werden genannt. */
+export function historyHint(reason: string, cardOk: boolean, ambiguous: number): string {
+  if (reason !== "support_history_too_large") return "Supporter-Historie";
+  if (!cardOk) return "Supporter-Historie (über 3.000 Ereignisse, nur aktuelles 6-Std.-Fenster)";
+  return ambiguous > 0
+    ? "Supporter-Übersicht (nur 6 Std., Karten 30 Tage außer " + ambiguous + " mehrdeutigen Karten)"
+    : "Supporter-Übersicht (nur 6 Std., Karten 30 Tage)";
+}
 
 export async function supporterHistory(sb: SupabaseClient, market: ZoeMarket, data: LiveData, now: number, page?: LiveRoom[]) {
   const boundary = now - 6 * 3600000;
@@ -47,15 +63,26 @@ export async function supporterHistory(sb: SupabaseClient, market: ZoeMarket, da
   // Bei grossem Markt nur die geladenen Karten auswerten. Keine Teilliste als Marktstatistik.
   const scope = page && new Set(page.filter(r => r.market === market).map(r => r.room));
   if (scope && !scope.size) throw new Error("support_history_incomplete");
-  if (scope && scope.size > 32) throw new Error("support_history_too_large");
-  const onlyRooms = scope && [...scope];
-  const countQuery = sb.from("live_room_events").select("event_id", { count: "exact", head: true })
-    .eq("supporter_marked", true).eq("market", market)
-    .gte("occurred_at", iso(now - month)).lt("occurred_at", iso(boundary));
-  if (onlyRooms) countQuery.in("room_id", onlyRooms);
-  const head = await countQuery;
-  if (head.error || typeof head.count !== "number") throw new Error("support_history_incomplete");
-  if (head.count > HISTORY_MAX_EVENTS) throw new Error("support_history_too_large");
+  // 00: feste Obergrenze VOR jeder Abfrage; Gruppen zu ROOM_GROUP statt einer einzigen Gruppe zu 32
+  if (scope && scope.size > CARD_HISTORY_MAX_ROOMS) throw new Error("support_history_too_large");
+  const onlyRooms = scope && [...scope].sort();
+  const groups: (string[] | undefined)[] = [];
+  if (onlyRooms) for (let i = 0; i < onlyRooms.length; i += ROOM_GROUP) groups.push(onlyRooms.slice(i, i + ROOM_GROUP));
+  else groups.push(undefined);
+  const heads = await Promise.all(groups.map((g) => {
+    const countQuery = sb.from("live_room_events").select("event_id", { count: "exact", head: true })
+      .eq("supporter_marked", true).eq("market", market)
+      .gte("occurred_at", iso(now - month)).lt("occurred_at", iso(boundary));
+    if (g) countQuery.in("room_id", g);
+    return countQuery;
+  }));
+  let total = 0;
+  for (const head of heads) {
+    if (head.error || typeof head.count !== "number") throw new Error("support_history_incomplete");
+    total += head.count;
+  }
+  // Summe aller Gruppen (00): sonst koennte jede Gruppe knapp unter der Grenze liegen
+  if (total > HISTORY_MAX_EVENTS) throw new Error("support_history_too_large");
   // Die Grenze selbst gehoert bereits zum aktuellen Fenster (gte).
   const events = await readMarkedEvents(sb, iso(now - month), iso(boundary), market, "error", "exclusive", onlyRooms);
   if (!events.data) throw new Error("support_history_incomplete");
@@ -63,8 +90,13 @@ export async function supporterHistory(sb: SupabaseClient, market: ZoeMarket, da
     ...data.events.filter(e => e.market === market && (!scope || scope.has(e.room_id))),
     ...(events.data as LiveData["events"]).filter(e => Date.parse(e.occurred_at) < boundary),
   ];
-  const rooms = new Map((page ?? data.rooms).filter(r => r.market === market).map(r => [r.room, r]));
-  const missing = [...new Set(rows.map(e => e.room_id).filter(id => !rooms.has(id)))];
+  // 00: Zuordnung wie im bisherigen Weg (aktuelle Raeume + Raeume MIT Ereignis). Raeume der Seite ohne Ereignis
+  // kommen nicht hinzu, sonst koennte ein fremder Raum mit gleichem Handle eine Karte mehrdeutig machen.
+  const rooms = new Map(data.rooms.filter(r => r.market === market).map(r => [r.room, r]));
+  const pageMap = new Map((page ?? []).filter(r => r.market === market).map(r => [r.room, r]));
+  let missing = [...new Set(rows.map(e => e.room_id).filter(id => !rooms.has(id)))];
+  for (const id of missing) { const r = pageMap.get(id); if (r) rooms.set(id, r); }
+  missing = missing.filter(id => !rooms.has(id));
   for (const r of await roomsFor(sb, market, "room_id", missing, now)) rooms.set(r.room, r);
   const att = attributeEvents(rows, [...rooms.values()].map(r => ({
     market, room: r.room, creatorId: r.row.creator_id, handle: r.row.handle,

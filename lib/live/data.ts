@@ -62,18 +62,33 @@ export const ROOM_COLUMNS =
   "followers_new,comments_count,follower_count,guest_count,observed_since,measured_at,source," +
   "labels,check_requested_at";
 
+/** Hoechstens so viele Raum-IDs je in()-Filter (URL-Laenge), wie roomsFor in lib/zoe-ui/history.ts. */
+export const ROOM_GROUP = 32;
+
 export async function readMarkedEvents(sb: SupabaseClient, since: string, until: string, market?: Market,
   onWatchFail: "error" | "empty" = "error", end: "inclusive" | "exclusive" = "inclusive", onlyRooms?: string[]) {
-  const read = await readPages((lo, hi) => {
+  const readGroup = (rooms?: string[]) => readPages((lo, hi) => {
     const query = sb.from("live_room_events")
       .select("market,room_id,event_id,kind,occurred_at,recipient_role,gift_name,gift_count,diamonds,final,realtime,supporter_ref", {count:"exact"})
       .eq("supporter_marked", true).gte("occurred_at", since);
     if (end === "exclusive") query.lt("occurred_at", until);
     else query.lte("occurred_at", until);
     if (market) query.eq("market", market);
-    if (onlyRooms) query.in("room_id", onlyRooms);
+    if (rooms) query.in("room_id", rooms);
     return query.order("occurred_at", { ascending: false }).order("market").order("event_id").range(lo,hi);
   }, ["market", "event_id"]);
+  // KARTENHISTORIE (00): Raumfilter in Gruppen zu ROOM_GROUP (wie roomsFor), nacheinander;
+  // eine fehlgeschlagene Gruppe macht das ganze Ergebnis ungueltig (keine Teilmenge)
+  let read: Awaited<ReturnType<typeof readGroup>>;
+  if (onlyRooms) {
+    const all: unknown[] = [];
+    read = { data: all, error: null };
+    for (let i = 0; i < onlyRooms.length; i += ROOM_GROUP) {
+      const part = await readGroup(onlyRooms.slice(i, i + ROOM_GROUP));
+      if (part.error || !Array.isArray(part.data)) { read = part; break; }
+      all.push(...part.data);
+    }
+  } else read = await readGroup();
   if (read.error || !Array.isArray(read.data)) return read;
   // Hotfix 7.1.11 (Pruefer B): eine Markierung gilt nur, solange der Watchlist-Eintrag AKTIV ist,
   // und nur fuer Ereignisse ab activated_at (Migration 0069). Deaktivierte oder unbekannte

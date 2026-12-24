@@ -623,7 +623,7 @@ test('30 Tage je Karte bei zu grossem Markt, ohne fremde Raeume oder falsche Ges
   assert.deepEqual(result.att.visits.map(v=>v.room),['1001'])
   assert.deepEqual(result.marks,[])
   await assert.rejects(supporterHistory(sb,market,data,now,[]),/incomplete/)
-  await assert.rejects(supporterHistory(sb,market,data,now,Array.from({length:33},(_,i)=>({...rooms[0],room:String(i)}))),/too_large/)
+  await assert.rejects(supporterHistory(sb,market,data,now,Array.from({length:readModule('./lib/zoe-ui/history').CARD_HISTORY_MAX_ROOMS+1},(_,i)=>({...rooms[0],room:String(i)}))),/too_large/) // 00: Gruppen statt 32er-Grenze
  }
 })
 test('Markt zu gross: Karte behaelt 30 Tage, globale Liste bleibt aktuell',async()=>{
