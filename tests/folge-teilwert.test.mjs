@@ -67,3 +67,24 @@ test('Server: Beobachtungsbeginn unabhaengig vom Diamantenwert, Teilwert wie bis
   assert.match(s, /\.\.\.\(late \? \{ lateObserve: true \} : \{\}\)/)
   assert.match(s, /diamondsPartial:\s*r\.row\.diamonds_session !== null && late/)
 })
+
+test('Codex P2 zu dd117f9: Backstage-Schaetzung (nur Herkunft "team", kein Wert) blockiert keinen echten Feldwert', () => {
+  const tAt = now - 20 * 60_000
+  const base = () => ({id: 'bs:FR:o', market: 'FR', own: true, live: true, handle: 'o', backstageRoomId: ROOM, session: start,
+    views: null, viewsEst: 900, notes: {views: 'Gesamtzuschauer nicht gemeldet'}, stand: {views: {at: tAt, src: 'team'}}})
+  const p = base()
+  F.applyFieldMetrics([p], [m(3, {viewers_total: 640})], now)
+  assert.equal(p.views, 640)                                // echter Messwert statt Schaetzung
+  assert.deepEqual(p.stand.views, {at: now - 3 * 60_000, src: 'room', older: false})
+  assert.equal(p.notes.views, undefined)
+  // ohne Feldwert: Schaetzung und ihr Stand bleiben, auch bei ganz gelesener Sitzung
+  const q = base()
+  F.applyFieldMetrics([q], [m(3, {viewers_now: 5})], now, -Infinity)
+  assert.equal(q.views, null)
+  assert.deepEqual(q.stand.views, {at: tAt, src: 'team'})
+  assert.equal(q.viewsEst, 900)
+  // echter Team-Wert bleibt unveraendert
+  const r = {...base(), views: 1000, stand: {views: {at: tAt, src: 'team'}}}
+  F.applyFieldMetrics([r], [m(3, {viewers_total: 640})], now)
+  assert.equal(r.views, 1000)
+})

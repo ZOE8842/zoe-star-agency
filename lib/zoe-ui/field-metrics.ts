@@ -131,7 +131,10 @@ export function applyFieldMetrics(items: ZoeProfile[], rows: MetricRow[], now: n
     const stand = { ...(p.stand ?? {}) };
     for (const k of Object.keys(COLUMN) as FieldKey[]) {
       const st = stand[k];
-      if (st && st.src !== "room") continue;          // Team-Wert: unveraendert
+      // Team-Wert: unveraendert. Codex P2 (Folge-Update): Herkunft "team" ohne Wert ist nur der Stand der
+      // Backstage-Schaetzung (views null, viewsEst) und blockiert keinen echten Feldwert.
+      const teamEst = !!st && st.src !== "room" && p[k] == null;
+      if (st && st.src !== "room" && !teamEst) continue;
       if (!st && p[k] != null) continue;              // Wert ohne belegte Raumherkunft: nicht anfassen
       const pick = picks[k];
       const t = k === "diamonds" ? undefined : alt?.[k];
@@ -153,7 +156,7 @@ export function applyFieldMetrics(items: ZoeProfile[], rows: MetricRow[], now: n
           if (k === "diamonds") p.notes.diamonds = p.notes.diamonds && /berechnet/.test(p.notes.diamonds) ? p.notes.diamonds : late ? CALC_NOTE_PARTIAL : CALC_NOTE;
           else delete p.notes[k];
         }
-      } else if (st && covered) {
+      } else if (st && !teamEst && covered) {
         // Raumwert ohne Beleg in der ganz gelesenen Sitzung: nicht zeigen
         p[k] = null;
         delete stand[k];
