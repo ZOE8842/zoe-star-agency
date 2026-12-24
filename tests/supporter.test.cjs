@@ -246,7 +246,7 @@ test("1.7: Supporter auch ausserhalb der Masterliste, unbekannter Host nur als H
   const m = S.markingsFor(att, "DE")[0];
   assert.deepEqual(m.recipients.map((r) => [r.handle, r.known, r.gifts]), [["@fremd_host", null, 1], ["@test_host_a", "master", 1]]);
   const html = UI.supportSheet({ markings: S.markingsFor(att, "DE"), supportState: "ok" }, "all");
-  assert.match(html, /@fremd_host · 1× · .* · unbekannter Host · nur Hinweis, nicht im Bestand/);
+  assert.match(html, /@fremd_host · 1× · .* · in unseren Listen nicht gefunden · nur Hinweis/);   // Oberchat 24.12.
   assert.match(html, /@test_host_a · 1× · .* · Masterliste/);
   // ins freie Raster erst mit Bestand + frischer positiver Pruefung: unbekannter Host -> kein Kandidat
   const support = new Map([[UNKNOWN, S.supportFor(UNKNOWN, "DE", att, ["7009"], now)]]);

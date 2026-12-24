@@ -132,10 +132,12 @@ test('Oberchat 24.12.: Texte ohne Mitgliedschaftsbehauptung, Quelle benannt; Bun
   for (const t of [src, js]) {
     assert.match(t, /k==='team'\?'im Teambestand'/)
     assert.doesNotMatch(t, /'eigener Creator'/)
-    assert.match(t, /Agentur des Creators: \$\{esc\(s\.agency\|\|'aktuell kein Live-Nachweis'\)\}/)
+    assert.match(t, /s\.agency\?'Agentur des Creators: '\+esc\(s\.agency\)\+'\.':'Agentur des Creators: ZOE Star Agency derzeit nicht nachgewiesen\.'/)
+    assert.match(t, /k==='master'\?'Masterliste':'in unseren Listen nicht gefunden · nur Hinweis'/)
+    assert.doesNotMatch(t, /aktuell kein Live-Nachweis|nicht im Bestand/)
     assert.doesNotMatch(t, /s\.agency\|\|'nicht belegt'/)
   }
-  assert.match(fs.readFileSync('components/zoe-ui/ZoeOverlay.tsx', 'utf8'), /src="\/zoe-ui\/zoe\.js\?v=75-agentur"/)
+  assert.match(fs.readFileSync('components/zoe-ui/ZoeOverlay.tsx', 'utf8'), /src="\/zoe-ui\/zoe\.js\?v=76-agentur"/)
   const k = fs.readFileSync('lib/sync/live-rooms.ts', 'utf8')
   assert.doesNotMatch(k, /Der 10-Min\.-Leser ist aus, live_team_backstage veraltet daher/)
 })

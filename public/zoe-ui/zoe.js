@@ -977,7 +977,7 @@ const supWhy=rw=>rw==='blocked'?{k:'gesperrt',t:'Die Raumverbindung wurde nach e
  :{k:'aus',t:'Die Raumverbindung ist aus.'};
 const supInactiveNote=rw=>'<small class="supnote">Erfassung '+esc(supWhy(rw).k)+' · '+esc(supWhy(rw).t)+' Keine bestätigte Null.</small>';
 /* AGENTURBELEG (Oberchat 24.12.): Quelle benennen, keine aktuelle Mitgliedschaft behaupten */
-const supKnown=k=>k==='team'?'im Teambestand':k==='master'?'Masterliste':'unbekannter Host · nur Hinweis, nicht im Bestand';
+const supKnown=k=>k==='team'?'im Teambestand':k==='master'?'Masterliste':'in unseren Listen nicht gefunden · nur Hinweis';
 const supFilters={all:'Alle Profile',gift:'Mit Geschenk eines markierten Supporters',visit:'Mit Besuch eines markierten Supporters'};
 
 // Supporter-Block im Creator-Profil
@@ -994,7 +994,7 @@ function supportBlock(p,sourceState,roomWs){
  const inRoom=(s.inRoom||[]).length?`<h4>Im Raum geschenkt · Empfänger nicht belegt</h4>${s.inRoom.map(g=>`<div class="supline" data-event="${esc(g.eventId)}"><strong>${esc(g.supporter)} hat im Raum von ${esc(g.roomHandle)} geschenkt</strong><small>${esc(g.gift??'Geschenk (Name fehlt)')} · ${fmt(g.count)}× · ${supWhen(g.at)} · Raum ${esc(g.room)} · Empfänger nicht belegt</small><small>Quelle: ${esc(g.source)}</small></div>`).join('')}${s.inRoomTotal>s.inRoom.length?`<small>+${fmt(s.inRoomTotal-s.inRoom.length)} ältere</small>`:''}`:'';
  const unassigned=open?`<small class="supnote">${fmt(open)} Geschenk${open===1?'':'e'} markierter Supporter im Raum nicht zugeordnet (an Gäste). Nicht ${p.handle?'@'+esc(p.handle):'diesem Creator'} zugerechnet.</small>`:'';
  const visits=s.visitTotal?`<h4>Besuche (Eintritt, kein Geschenk)</h4>${(s.visits||[]).map(v=>`<div class="supline"><strong>${esc(v.supporter)}</strong><small>Eintritt am ${supWhen(v.at)}</small></div>`).join('')}${s.visitTotal>(s.visits||[]).length?`<small>+${fmt(s.visitTotal-s.visits.length)} weitere</small>`:''}`:'';
- return head+`<div class="support">${gifts?`<h4>Geschenke an diesen Creator · ${fmt(s.supporters)} Supporter</h4>${gifts}${more}`:'<small>Kein zugeordnetes Geschenk eines markierten Supporters.</small>'}${inRoom}${unassigned}${visits}<h4>Agentur</h4><small>Agentur des Creators: ${esc(s.agency||'aktuell kein Live-Nachweis')}. Wird nie aus Geschenken abgeleitet.</small><small class="supnote">Ausgewertet ${supWhen(s.checkedAt)}</small></div>`;
+ return head+`<div class="support">${gifts?`<h4>Geschenke an diesen Creator · ${fmt(s.supporters)} Supporter</h4>${gifts}${more}`:'<small>Kein zugeordnetes Geschenk eines markierten Supporters.</small>'}${inRoom}${unassigned}${visits}<h4>Agentur</h4><small>${s.agency?'Agentur des Creators: '+esc(s.agency)+'.':'Agentur des Creators: ZOE Star Agency derzeit nicht nachgewiesen.'} Wird nie aus Geschenken abgeleitet.</small><small class="supnote">Ausgewertet ${supWhen(s.checkedAt)}</small></div>`;
 }
 
 // Dialog hinter der Schaltflaeche neben der Suche: Filter + Markierungen
