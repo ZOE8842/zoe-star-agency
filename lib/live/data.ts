@@ -24,7 +24,7 @@ import {
   type RoomRecord,
   type SelectInput,
 } from "./selection";
-import { captureState, sourceLabel, sourceState, teamFreshness, TEAM_LIVE_STALE_MS, TEAM_STALE_MS, tiktokLiveUrl, type HealthRow, type SourceState } from "./view";
+import { captureState, normalizeLiveHandle, sourceLabel, sourceState, teamFreshness, TEAM_LIVE_STALE_MS, TEAM_STALE_MS, tiktokLiveUrl, type HealthRow, type SourceState } from "./view";
 import { scoutEmptyText, todayOnly } from "@/lib/zoe-ui/model";
 
 // ── Rohzeilen ──────────────────────────────────────────────────────────────
@@ -230,6 +230,34 @@ export interface TeamSnapshot {
     average?: number | null; plays?: number | null; likes?: number | null; duration?: number | null;
     totalEst?: number | null; avgEst?: number | null };
   }[];
+}
+
+/**
+ * AGENTURBELEG-1305: stabile IDs (sec_uid) mit AKTUELLEM Nachweis der Mitgliedschaft, nur fuer die positive
+ * Agenturangabe ("ZOE Star Agency"). Nachweis = frischer Backstage-Teamstand ("Jetzt LIVE", live_team_backstage,
+ * hoechstens TEAM_LIVE_STALE_MS alt, nicht in der Zukunft) mit einer in dieser Liste eindeutigen Raum-ID, deren
+ * Raumzeile in live_rooms genau einmal vorkommt, eine creator_id und denselben Handle traegt (fail-closed bei
+ * Mischidentitaet). Kein Rueckfall ueber den Handle (Monatsquelle, Profile, creator_backstage_meta): die belegen
+ * keine stabile Zuordnung. Belegt nur gerade LIVE gemeldete Creator; sonst bleibt die Agentur unbekannt.
+ * data.roster (Scouting-Ausschluss) bleibt davon unberuehrt.
+ */
+export function agencyEvidence(data: Pick<LiveData, "teamBackstage" | "rooms">, now: number): Set<string> {
+  const ids = new Set<string>();
+  for (const t of data.teamBackstage ?? []) {
+    if (t.scrapedAt === null || t.scrapedAt > now || now - t.scrapedAt > TEAM_LIVE_STALE_MS) continue;
+    const perRoom = new Map<string, number>();
+    for (const e of t.liveNow) if (e.roomId) perRoom.set(e.roomId, (perRoom.get(e.roomId) ?? 0) + 1);
+    for (const e of t.liveNow) {
+      if (!e.roomId || perRoom.get(e.roomId) !== 1) continue;
+      const rooms = (data.rooms ?? []).filter((r) => r.market === t.market && r.room === e.roomId);
+      if (rooms.length !== 1) continue;
+      const row = rooms[0].row;
+      if (!row.creator_id || !row.handle) continue;
+      if (normalizeLiveHandle(row.handle) !== normalizeLiveHandle(e.handle)) continue;
+      ids.add(row.creator_id);
+    }
+  }
+  return ids;
 }
 
 const ms = (v: string | null | undefined): number | null => {

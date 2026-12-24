@@ -428,18 +428,27 @@ test('Markierte Ereignisse auch bei kleinem Seitenlimit vollständig lesen',asyn
  const result=await readMarkedEvents(sb,at,at,'FR')
  assert.deepEqual(result.data,rows)
 })
+// AGENTURBELEG-1305: Agentur nur mit AKTUELLEM Nachweis (frischer Teamstand mit Raum-ID + passende Raumzeile).
+// data.roster allein (auch Handle aus der Monatsquelle) belegt keine Agentur mehr.
+function belegen(data,id,market,room='990099',handle='team_beleg'){
+ data.rooms.push({id,market,room,start:now-3600000,at:now-60000,live:true,row:{creator_id:id,handle,started_at:at,is_team:true,in_master:false}})
+ data.teamBackstage.push({market,scrapedAt:now-60000,liveCount:1,liveTotal:null,liveNow:[{handle,diamonds:null,roomId:room}]})
+}
+function entbelegen(data){ data.teamBackstage=[]; data.rooms=data.rooms.filter(r=>r.room!=='990099') }
 test('Historie ohne Scouting-Freigabe, Agentur nur mit stabiler Watchlist-Zuordnung',async()=>{
  const {supporterHistory}=readModule('./lib/zoe-ui/history')
  const sb=fake('DE',null,'bound',undefined,at,at,{recruit_watchlist:[{id:999,supporter_id:'stableTeam',active:true,activated_at:'2026-01-01T00:00:00Z'}]})
  const data=await loadLiveData(sb,now)
  data.roster.set('stableTeam','DE')
+ assert.equal((await supporterHistory(sb,'DE',data,now)).marks[0].agency,undefined)   // nur roster: keine Agentur
+ belegen(data,'stableTeam','DE')
  const {marks}=await supporterHistory(sb,'DE',data,now)
  assert.equal(marks[0].agency,'ZOE Star Agency')
  assert.equal(marks[0].recipients[0].diamonds,1)
  assert.equal(marks[0].recipients[0].units,1)
  assert.equal(marks[0].gifts,1)
  assert.equal(JSON.stringify(marks).includes('stableTeam'),false)
- data.roster.clear()
+ entbelegen(data)
  assert.equal((await supporterHistory(sb,'DE',data,now)).marks[0].agency,undefined)
 })
 
@@ -547,6 +556,7 @@ test('HISTORIE-AGENTUR-1100: Ausfall der optionalen Agenturabfrage bewahrt aktiv
   const data=await loadLiveData(sb,now)
   data.events=[]
   data.roster.set('stableTeam',market)
+  belegen(data,'stableTeam',market)
   const ctl=agenturAusfall(sb,art)
   const h=await supporterHistory(sb,market,data,now)
   assert.equal(h.marks[0].gifts,1,art)
@@ -562,17 +572,19 @@ test('HISTORIE-AGENTUR-1100: ohne Ausfall kein Teilfehler; ohne Team-Bestand kei
  const sb=fake('DE',null,'bound',undefined,at,at)
  const data=await loadLiveData(sb,now)
  data.roster.set('stableTeam','DE')
+ belegen(data,'stableTeam','DE')
  const h=await supporterHistory(sb,'DE',data,now)
  assert.equal(h.marks[0].agency,'ZOE Star Agency')
  assert.equal(h.agencyMissing,false)
- data.roster.clear()
+ entbelegen(data)
  assert.equal((await supporterHistory(sb,'DE',data,now)).agencyMissing,false)
 })
 test('HISTORIE-AGENTUR-1100: Server meldet den Agenturausfall als Teilfehler, ohne Personendaten, Historie bleibt',async()=>{
  for(const art of ['wirft','fehlerobjekt']){
   const sb=fake('DE',null,'bound',undefined,at,at,{live_rooms:[
    {market:'DE',room_id:'100100',creator_id:mark,handle:'fixture_1',in_master:true,is_team:false,status:'live',status_at:at,started_at:at,first_seen_at:at,source:'scout_feed',diamonds_session:null,likes_total:null,viewers_now:25,viewers_total:50,observed_since:null},
-   {market:'DE',room_id:'300300',creator_id:'stableTeam',handle:'team_fixture',in_master:false,is_team:true,status:'live',status_at:at,started_at:at,first_seen_at:at,source:'scout_feed',diamonds_session:null,likes_total:null,viewers_now:1,viewers_total:1,observed_since:null}]})
+   {market:'DE',room_id:'300300',creator_id:'stableTeam',handle:'team_fixture',in_master:false,is_team:true,status:'live',status_at:at,started_at:at,first_seen_at:at,source:'scout_feed',diamonds_session:null,likes_total:null,viewers_now:1,viewers_total:1,observed_since:null}],
+   live_team_backstage:[{market:'DE',scraped_at:at,live_count:1,live_total:2,live_now:[{handle:'team_fixture',room_id:'300300'}]}]})   // AGENTURBELEG: aktueller Nachweis
   agenturAusfall(sb,art)
   const r=await zoeQueryData(sb,{market:'DE',view:'alle',search:'',only:false,order:'diamonds',offset:0,limit:30},now,'test_viewer')
   assert.match(r.data.notice,/Nicht lesbar: [^.]*Supporter-Agentur/,art)

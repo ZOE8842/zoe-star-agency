@@ -9,7 +9,7 @@
 
 import { readPages } from "../live/paged";
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { buildBoard, isMissingRelation, loadLiveData, selectInput, type BoardView, type LiveData } from "@/lib/live/data";
+import { agencyEvidence, buildBoard, isMissingRelation, loadLiveData, selectInput, type BoardView, type LiveData } from "@/lib/live/data";
 import { BOARD_CHECK_TTL_MS, BOARD_FEED_TTL_MS, BOARD_SEEN_TTL_MS, MARKETS, select } from "@/lib/live/selection";
 import { normalizeLiveHandle, sourceLabel, sourceState, tiktokLiveUrl, TEAM_LIVE_STALE_MS } from "@/lib/live/view";
 import { CARD_HISTORY_TIMEOUT_MS, CARD_SCOPE_WINDOW_MS, deadlineClient, historyHint, pageRooms, supporterHistory } from "./history";
@@ -924,6 +924,9 @@ export async function zoeQueryData(
         now,
       )
     : null;
+  // AGENTURBELEG-1305: positive Agenturangabe nur mit aktuellem Nachweis und stabiler ID (sonst unbekannt);
+  // data.roster bleibt fuer den Scouting-Ausschluss und "known" unveraendert.
+  const members = agencyEvidence(data, now);
   if (att) {
     const getRoom = roomAttribution(att, req.market);
     for (const r of data.rooms) {
@@ -931,7 +934,7 @@ export async function zoeQueryData(
       if (r.market !== req.market || !id) continue;
       const events = getRoom(r.room);
       if (!events) continue;
-      const s = supportFor(id, req.market, events, [r.room], now, data.roster.has(id) ? "ZOE Star Agency" : null);
+      const s = supportFor(id, req.market, events, [r.room], now, members.has(id) ? "ZOE Star Agency" : null);
       if (s.giftTotal === 0 && s.visitTotal === 0 && !s.unassigned.guest && !s.unassigned.unknown && !s.unassigned.hostWithoutId) continue;
       const key = JSON.stringify([req.market, id, r.room]);
       support.set(key, s);
@@ -1050,7 +1053,7 @@ export async function zoeQueryData(
       const roomIds = new Set(matches.filter(r => r.row.creator_id === id).map(r => r.room));
       p.detail.support = supportFor(id, req.market, {
         ...cardHistory.att, gifts: cardHistory.att.gifts.filter(g => roomIds.has(g.room)),
-      }, [...roomIds], now, data.roster.has(id) ? "ZOE Star Agency" : null);
+      }, [...roomIds], now, members.has(id) ? "ZOE Star Agency" : null);
     }
   }
   // ZOE 1.6 (Raumtest 20.12.): Link auf die oeffentliche LIVE-Seite nur fuer frisch LIVE

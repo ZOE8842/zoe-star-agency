@@ -1,6 +1,6 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { readPages } from "../live/paged";
-import { EVENT_READ_PARALLEL, EVENT_ROOM_GROUP, ROOM_COLUMNS, ROOM_GROUP, readMarkedEvents, toRoom, type LiveData, type LiveRoom, type RoomRow } from "../live/data";
+import { agencyEvidence, EVENT_READ_PARALLEL, EVENT_ROOM_GROUP, ROOM_COLUMNS, ROOM_GROUP, readMarkedEvents, toRoom, type LiveData, type LiveRoom, type RoomRow } from "../live/data";
 import { attributeEvents, markingsFor } from "../supporter/events";
 import type { ZoeMarket, ZoeProfile } from "./model";
 
@@ -150,12 +150,14 @@ export async function supporterHistory(sb: SupabaseClient, market: ZoeMarket, da
   if (scope) return { att, agencies, agencyMissing: false, marks: [], rooms: [...rooms.values()] };
   const ids = [...new Set(rows.flatMap(e => /^wl:[1-9]\d{0,14}$/.test(e.supporter_ref ?? "")
     ? [e.supporter_ref!.slice(3)] : []))];
-  // Only a stable watchlist ID matching the current team roster is evidence.
+  // AGENTURBELEG-1305: nur eine stabile Watchlist-ID, deren supporter_id (sec_uid) AKTUELL als eigener Creator
+  // belegt ist (agencyEvidence), ist Beleg. data.roster (auch Handle aus der Monatsquelle) reicht nicht.
   // HISTORIE-AGENTUR-1100: Die Agenturangabe ist optional. Faellt die Abfrage aus (Ausnahme oder Fehlerobjekt),
   // bleibt die Historie erhalten, es wird keine Agentur behauptet, und agencyMissing meldet den Teilfehler.
   // Die Aktivpruefung der Markierung (readMarkedEvents) bleibt zwingend und stoppt die Historie weiterhin.
   let agencyMissing = false;
-  if (data.roster.size) {
+  const members = agencyEvidence(data, now);
+  if (members.size) {
     for (let i = 0; i < ids.length; i += 100) {
       let result;
       try {
@@ -166,7 +168,7 @@ export async function supporterHistory(sb: SupabaseClient, market: ZoeMarket, da
       }
       if (result.error) { agencyMissing = true; continue; }
       for (const w of result.data ?? []) {
-        if (data.roster.has(w.supporter_id)) agencies.set("wl:" + w.id, "ZOE Star Agency");
+        if (members.has(w.supporter_id)) agencies.set("wl:" + w.id, "ZOE Star Agency");
       }
     }
   }
