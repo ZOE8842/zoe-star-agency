@@ -150,7 +150,8 @@ test('zoeQueryData: Feldwerte gebuendelt nach der Seitenteilung, Fehler = Teilfe
   const s = read('lib/zoe-ui/server.ts')
   const body = s.slice(s.indexOf('export async function zoeQueryData('))
   assert.match(body, /Promise\.allSettled\(\[\s*pageRooms\(sb, req\.market, page\.items, now\),[\s\S]*?loadFieldMetrics\(sb, req\.market, page\.items, now\)/)
-  assert.match(body, /if \(fieldsResult\.status === "fulfilled"\) applyFieldMetrics\(page\.items, fieldsResult\.value, now, fieldWindowStart\(page\.items, now\) \?\? now\);\s*else \{ dropTeamAlt\(page\.items\); extrasMissing\.push\("Messwerte je Feld"\); \}/)
+  // Folge-Update (Pruefer B P2): Block mit Neusortierung fuer today/push, Fehlerzweig unveraendert
+  assert.match(body, /if \(fieldsResult\.status === "fulfilled"\) \{\s*applyFieldMetrics\(page\.items, fieldsResult\.value, now, fieldWindowStart\(page\.items, now\) \?\? now\);\s*resortAfterFields\(page\.items, req\);\s*\} else \{ dropTeamAlt\(page\.items\); extrasMissing\.push\("Messwerte je Feld"\); \}/)
   assert.ok(body.indexOf('const page = queryProfiles(all, req);') < body.indexOf('loadFieldMetrics('))
 })
 

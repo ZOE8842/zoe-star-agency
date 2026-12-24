@@ -663,6 +663,12 @@ export interface PageResult {
   offset: number;
 }
 
+// Pruefer B P2 (Folge-Update): today/push liefern alle Treffer; nach den Messwerten je Feld dort neu
+// sortieren (keine weitere Abfrage). Seitenweise Ansichten nicht: die Reihenfolge ueber Seiten bleibt.
+export function resortAfterFields(items: ZoeProfile[], req: Pick<ZoeRequest, "view" | "order">): void {
+  if (req.view === "today" || req.view === "push") items.sort(compareProfiles(req.order));
+}
+
 export function queryProfiles(all: ZoeProfile[], req: ZoeRequest): PageResult {
   const q = normalizeSearch(req.search);
   const hits = all

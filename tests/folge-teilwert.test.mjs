@@ -103,3 +103,17 @@ test('Pruefer A P3-3: nicht lesbares observed_since gilt als spaet beobachtet (f
   assert.equal(late(r('2026-12-23T19:00:30Z')), false)
   assert.equal(late(r('2026-12-23T19:05:00Z')), true)
 })
+
+test('Pruefer B P2: today/push nach den Feldwerten neu sortiert (Top 3 im Dashboard), seitenweise Ansichten nicht', () => {
+  const p = (id, diamonds) => ({id, market: 'FR', own: true, live: true, handle: id, diamonds})
+  for (const view of ['today', 'push']) {
+    const items = [p('b', 300), p('a', 5000), p('c', null)]          // a erst durch Feldwert 5000, c auf "–" gefallen
+    M.resortAfterFields(items, {view, order: 'diamonds'})
+    assert.deepEqual(items.map((x) => x.id), ['a', 'b', 'c'], view)
+  }
+  const master = [p('b', 300), p('a', 5000)]
+  M.resortAfterFields(master, {view: 'master', order: 'diamonds'})
+  assert.deepEqual(master.map((x) => x.id), ['b', 'a'])               // Seite: Reihenfolge ueber Seiten bleibt
+  const s = read('lib/zoe-ui/server.ts')
+  assert.match(s, /applyFieldMetrics\(page\.items[^\n]*\n[^\n]*resortAfterFields\(page\.items, req\)/)
+})

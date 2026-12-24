@@ -42,6 +42,7 @@ import {
   scoutGap,
   planWeek,
   queryProfiles,
+  resortAfterFields,
   type CandOwn,
   type CandRoom,
   type ZoeMarket,
@@ -992,8 +993,10 @@ export async function zoeQueryData(
     loadFieldMetrics(sb, req.market, page.items, now),
   ]);
   // Fehler: Werte bleiben wie bisher (Raumzeile mit ihrer Messzeit), dazu ein Teilfehler-Hinweis
-  if (fieldsResult.status === "fulfilled") applyFieldMetrics(page.items, fieldsResult.value, now, fieldWindowStart(page.items, now) ?? now);
-  else { dropTeamAlt(page.items); extrasMissing.push("Messwerte je Feld"); }
+  if (fieldsResult.status === "fulfilled") {
+    applyFieldMetrics(page.items, fieldsResult.value, now, fieldWindowStart(page.items, now) ?? now);
+    resortAfterFields(page.items, req);
+  } else { dropTeamAlt(page.items); extrasMissing.push("Messwerte je Feld"); }
   const history = supportResult.status === "fulfilled" ? supportResult.value : null;
   if (supportResult.status === "rejected") extrasMissing.push(String((supportResult.reason as Error)?.message) === "support_history_too_large"
     ? "Supporter-Historie (über 3.000 Ereignisse, nur aktuelles 6-Std.-Fenster)" : "Supporter-Historie");
