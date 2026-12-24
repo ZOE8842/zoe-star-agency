@@ -128,7 +128,8 @@ async function teamHandles(sb: SupabaseClient, handles: string[], now: number): 
   // nur: weniger Scouting-Kandidaten (sicherer Fehler), nie ein eigener Creator im Scouting.
   const since = new Date(now - 24 * 60 * 60_000).toISOString();
   // Update 3: Creator-Bestand aus Backstage (creator_backstage_meta, DE+FR, taeglicher Abgleich)
-  // als weitere Teamquelle. Der 10-Min.-Leser ist aus, live_team_backstage veraltet daher.
+  // als weitere Teamquelle. live_team_backstage schreibt der Jetzt-LIVE-Leser (geplante Aufgabe "JetztLive-Team",
+  // alle 10 Min.; Stand 24.12.2026 laut Aufgabe und Laufprotokoll), nicht mehr der Raster.
   const [profiles, pool, teamLive, roster] = await Promise.all([
     sb.from("profiles").select("tiktok_handle_normalized").eq("role", "creator").in("tiktok_handle_normalized", handles),
     sb.from("creator_monthly_metrics").select("tiktok_handle_normalized").gte("month", from).in("tiktok_handle_normalized", handles),

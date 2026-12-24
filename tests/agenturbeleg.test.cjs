@@ -125,3 +125,17 @@ test('Codex P2: Raum-ID in der ROHEN Liste doppelt (zweiter Eintrag ohne Handle)
     assert.equal(D.agencyEvidence(ohneFeld,now).size,0,'ohne roomUnique fail-closed')
   }
 })
+
+test('Oberchat 24.12.: Texte ohne Mitgliedschaftsbehauptung, Quelle benannt; Bundle und Cache-Kennung', () => {
+  const src = fs.readFileSync('vendor/zoe-ui/src/supporter.js', 'utf8')
+  const js = fs.readFileSync('public/zoe-ui/zoe.js', 'utf8')
+  for (const t of [src, js]) {
+    assert.match(t, /k==='team'\?'im Teambestand'/)
+    assert.doesNotMatch(t, /'eigener Creator'/)
+    assert.match(t, /Agentur des Creators: \$\{esc\(s\.agency\|\|'aktuell kein Live-Nachweis'\)\}/)
+    assert.doesNotMatch(t, /s\.agency\|\|'nicht belegt'/)
+  }
+  assert.match(fs.readFileSync('components/zoe-ui/ZoeOverlay.tsx', 'utf8'), /src="\/zoe-ui\/zoe\.js\?v=75-agentur"/)
+  const k = fs.readFileSync('lib/sync/live-rooms.ts', 'utf8')
+  assert.doesNotMatch(k, /Der 10-Min\.-Leser ist aus, live_team_backstage veraltet daher/)
+})
