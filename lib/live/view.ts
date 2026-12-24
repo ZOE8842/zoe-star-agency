@@ -218,6 +218,8 @@ function hasOpenRealError(own: HealthRow[]): boolean {
  */
 export const EULER_ABANDON_MS = 60 * 60_000; // Euler meldet so lange nichts mehr -> gilt als abgeschaltet (Rueckweg)
 export const WS_BLOCK_FRESH_MS = 30 * 60_000; // frische Sperre des alten Lesers bleibt immer sichtbar
+// Pruefer A P3 (Folge-Update): Euler-Zeit mehr als so weit in der Zukunft = Uhr des Adapters geht vor -> nie "ok"
+export const EULER_FUTURE_TOLERANCE_MS = 60_000;
 
 export function captureState(rows: HealthRow[], market: string, now: number): SourceState {
   const ws = sourceState(rows, "room_ws", market, now);
@@ -237,6 +239,12 @@ export function captureState(rows: HealthRow[], market: string, now: number): So
   // 60-Minuten-Rueckweg. Aufheben: Mensch setzt den Halt zurueck, Euler meldet dann lokale_startsperre/lokal.
   // Folgecommit 5bb924f (Pruefer A/B P3): eine Sperre ohne Zeitstempel bleibt Sperre (kein Rueckweg).
   if (!own.length) return ws;
+  // Pruefer A P3 (Folge-Update): geht die Adapter-Uhr vor, waere "ok" bis zur Zukunftszeit sichtbar und
+  // live_ingest (0068) ueberschreibt spaetere echte Fehler erst danach. Fail-closed: nicht erreichbar;
+  // eine Sperre (Euler oder frische/alte room_ws-Sperre) bleibt Sperre.
+  const future = own.some((r) => [r.reportedAt, r.lastSuccessAt, r.lastErrorAt]
+    .some((x) => x != null && x > now + EULER_FUTURE_TOLERANCE_MS));
+  if (future && !eulerBlocked) return ws === "blocked" ? "blocked" : "unreachable";
   if (!eulerBlocked && (!Number.isFinite(lastReport) || now - lastReport > EULER_ABANDON_MS)) return ws;
   // Pruefer-B P2 (Rueckweg): meldet Euler zuletzt die eigene lokale Sperre, ist Euler bewusst aus -> room_ws
   // Pruefer-B P2/P3: nur eine echte lokale Sperre (degraded + fester Grund) ist der Rueckweg, und nur wenn keine
