@@ -14,3 +14,12 @@ dialog.bsdialog{width:min(1200px,96vw);max-width:96vw}.bspanel{display:grid;gap:
 .ownrow .person strong{overflow-wrap:anywhere}
 .ownrow .person,.ownrow .person>div{min-width:0}
 .ownrow .room-actions a{border-radius:10px}
+/* Karten-Korrektur: Kennzeichnung gerundet/berechnet/Teilwert und Messzeit je Wert im Profil */
+/* Folgeauftrag P1: Kennzeichnung als eigene Zeile unter dem Wert, kein <em> (".facts em" = Trennstrich), kein nowrap */
+.dnote{display:block;font-size:11px;font-weight:600;line-height:1.2;opacity:.8;white-space:normal;overflow-wrap:normal}
+/* Zeile/Dashboard: Raster statt Flex. Breite = Wertzeile; die Kennzeichnung bricht an Leerzeichen um
+   (width:min-content) und verbreitert .stat hoechstens auf ihr laengstes Wort. */
+.stat.marked{display:grid;grid-template-columns:auto auto;column-gap:5px;row-gap:0;justify-content:end;align-items:center}
+.stat.marked .dnote{grid-column:1/-1;justify-self:end;width:min-content;min-width:100%;text-align:right}
+.cardtext .dnote{margin-top:2px;color:#fff;opacity:.9;text-shadow:0 1px 3px #0009}
+.stats .stand{display:block;font-size:11px;opacity:.7;margin-top:2px;overflow-wrap:anywhere}

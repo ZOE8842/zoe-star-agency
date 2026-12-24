@@ -13,6 +13,7 @@ import { buildBoard, isMissingRelation, loadLiveData, selectInput, type BoardVie
 import { BOARD_CHECK_TTL_MS, BOARD_FEED_TTL_MS, BOARD_SEEN_TTL_MS, MARKETS, select } from "@/lib/live/selection";
 import { normalizeLiveHandle, sourceLabel, sourceState, tiktokLiveUrl, TEAM_LIVE_STALE_MS } from "@/lib/live/view";
 import { pageRooms, supporterHistory } from "./history";
+import { applyFieldMetrics, dropTeamAlt, fieldWindowStart, loadFieldMetrics } from "./field-metrics";
 import { prepareCreatorDetails, type OfficialCreator } from "./creator-detail";
 import { readMonthlyMetrics } from "@/lib/planung/snapshot";
 import { alertState, roomAttribution, attributeEvents, markingsFor, supportFor, tileHint, type ZoeSupport } from "@/lib/supporter/events";
@@ -147,17 +148,23 @@ async function loadSnapshots(sb: SupabaseClient, market: ZoeMarket, now: number)
   }
 }
 
-type OverviewLive = Pick<CandOwn, "handle" | "diamonds" | "roomId" | "teamMetrics" | "teamMeasuredAt">;
+type OverviewLive = Pick<CandOwn, "handle" | "diamonds" | "diamondsRounded" | "diamondsAt" | "roomId" | "teamMetrics" | "teamMeasuredAt">;
+// Karten-Korrektur P2-1: Backstage kuerzt grosse Werte auf K/M ("1.2K", "3m"). Die Zahl ist dann
+// nur gerundet, auch wenn diamonds_status "ok" meldet.
+const ROUNDED_RAW_RE = /[0-9]\s*[km]\s*$/i;
 function liveList(v: unknown, measured = NaN): OverviewLive[] {
   if (!Array.isArray(v)) return [];
   const out: OverviewLive[] = [];
   const byRoom = new Map<string, number>();
   const byHandle = new Map<string, number>();
-  for (const e of v as { username?: unknown; diamonds?: unknown }[]) {
+  for (const e of v as { username?: unknown; diamonds?: unknown; diamonds_raw?: unknown }[]) {
     if (!e || typeof e.username !== "string") continue;
     const handle = normalizeLiveHandle(e.username);
     if (!handle) continue;
     const row: OverviewLive = { handle, diamonds: typeof e.diamonds === "number" && Number.isFinite(e.diamonds) ? e.diamonds : null };
+    if (row.diamonds !== null && typeof e.diamonds_raw === "string" && ROUNDED_RAW_RE.test(e.diamonds_raw.trim())) row.diamondsRounded = true;
+    // Karten-Korrektur P1-2: Messzeit des Diamantenwerts = Stand der Uebersicht
+    if (row.diamonds !== null && Number.isFinite(measured)) row.diamondsAt = measured;
     byHandle.set(handle,(byHandle.get(handle) ?? 0)+1);
     const session = overviewSession(e, measured);
     if (session.room_id) {
@@ -170,7 +177,8 @@ function liveList(v: unknown, measured = NaN): OverviewLive[] {
     out.push(row);
   }
   return out.map(e => e.roomId && (byRoom.get(e.roomId)!==1 || byHandle.get(e.handle)!==1)
-    ? { handle:e.handle, diamonds:e.diamonds } : e);
+    ? { handle:e.handle, diamonds:e.diamonds,
+        ...(e.diamondsRounded ? { diamondsRounded: true } : {}), ...(e.diamondsAt != null ? { diamondsAt: e.diamondsAt } : {}) } : e);
 }
 
 function lite(r: SnapRow): SnapshotLite {
@@ -655,8 +663,10 @@ function mergeTeamFields(info: OwnInfo, latest: LiveData["teamBackstage"][number
     // aelteren Team-Stand, bekommt sie eine eigene Messzeit ("seit ca." = Messzeit - Dauer).
     const older = at < stamp && !!a;
     const durFromTeam = older && b?.duration != null && a!.duration == null;
+    // Folgecommit f7fce46 (Pruefer A/B P2): ebenso die Backstage-Schaetzung der Gesamtzuschauer
+    const estFromTeam = older && b?.totalEst != null && a!.totalEst == null;
     return { ...p, roomId: e.roomId, teamMeasuredAt: older ? p.teamMeasuredAt ?? at : at,
-      ...(durFromTeam ? { teamDurationAt: at } : {}), teamMetrics: a && b ? {
+      ...(durFromTeam ? { teamDurationAt: at } : {}), ...(estFromTeam ? { teamEstAt: at } : {}), teamMetrics: a && b ? {
       start: a.start ?? b.start, eyes: a.eyes ?? b.eyes, views: a.views ?? b.views,
       // 7.1.9 (Codex-Patch): Backstage-Zuschauer/Aufrufe/Likes/Dauer ebenso je Feld ergaenzen
       average: a.average ?? b.average ?? null, plays: a.plays ?? b.plays ?? null,
@@ -967,12 +977,17 @@ export async function zoeQueryData(
   // ZOE 1.5 (03/09): Profilindex eigener Creator, ein Index je Anfrage, nur die
   // ausgelieferte Seite. Mehrdeutige Handles werden nie zusammengefuehrt.
   const ownHandles = page.items.filter(p => p.own).map(p => p.handle.toLowerCase());
-  const [roomsResult, supportResult, portraits] = await Promise.allSettled([
+  // P1-1: Messwerte je Feld (live_room_metrics), EINE Abfrage fuer alle Raeume dieser Seite
+  const [roomsResult, supportResult, portraits, fieldsResult] = await Promise.allSettled([
     pageRooms(sb, req.market, page.items, now),
     supportOk ? supporterHistory(sb, req.market, data, now) : Promise.resolve(null),
     ownHandles.length ? sb.from("profiles").select("tiktok_username,avatar_url")
       .eq("role", "creator").eq("status", "active").in("tiktok_username", ownHandles) : null,
+    loadFieldMetrics(sb, req.market, page.items, now),
   ]);
+  // Fehler: Werte bleiben wie bisher (Raumzeile mit ihrer Messzeit), dazu ein Teilfehler-Hinweis
+  if (fieldsResult.status === "fulfilled") applyFieldMetrics(page.items, fieldsResult.value, now, fieldWindowStart(page.items, now) ?? now);
+  else { dropTeamAlt(page.items); extrasMissing.push("Messwerte je Feld"); }
   const history = supportResult.status === "fulfilled" ? supportResult.value : null;
   if (supportResult.status === "rejected") extrasMissing.push(String((supportResult.reason as Error)?.message) === "support_history_too_large"
     ? "Supporter-Historie (über 3.000 Ereignisse, nur aktuelles 6-Std.-Fenster)" : "Supporter-Historie");
