@@ -12,7 +12,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { buildBoard, isMissingRelation, loadLiveData, selectInput, type BoardView, type LiveData } from "@/lib/live/data";
 import { BOARD_CHECK_TTL_MS, BOARD_FEED_TTL_MS, BOARD_SEEN_TTL_MS, MARKETS, select } from "@/lib/live/selection";
 import { normalizeLiveHandle, sourceLabel, sourceState, tiktokLiveUrl, TEAM_LIVE_STALE_MS } from "@/lib/live/view";
-import { historyHint, pageRooms, supporterHistory } from "./history";
+import { CARD_HISTORY_TIMEOUT_MS, CARD_SCOPE_WINDOW_MS, historyHint, pageRooms, supporterHistory } from "./history";
 import { applyFieldMetrics, dropTeamAlt, fieldWindowStart, loadFieldMetrics } from "./field-metrics";
 import { prepareCreatorDetails, type OfficialCreator } from "./creator-detail";
 import { readMonthlyMetrics } from "@/lib/planung/snapshot";
@@ -1001,7 +1001,20 @@ export async function zoeQueryData(
   let cardHistory = history;
   if (supportResult.status === "rejected" && supportResult.reason?.message === "support_history_too_large"
       && roomsResult.status === "fulfilled" && roomsResult.value.length) {
-    cardHistory = await supporterHistory(sb, req.market, data, now, roomsResult.value).catch(() => null);
+    // 00: eigenes Raumfenster (31 Tage) fuer den Umfang, Gesamtfrist; jeder Fehler -> bisheriger Hinweis.
+    // Grund ohne Personendaten im Serverlog (Pruefer B P3-2).
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const timeout = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => reject(new Error("card_history_timeout")), CARD_HISTORY_TIMEOUT_MS);
+    });
+    cardHistory = await Promise.race([
+      pageRooms(sb, req.market, page.items, now, CARD_SCOPE_WINDOW_MS)
+        .then(scope => supporterHistory(sb, req.market, data, now, scope)),
+      timeout,
+    ]).catch((e: unknown) => {
+      console.warn("card_history_failed", String((e as Error)?.message ?? "unknown").slice(0, 40));
+      return null;
+    }).finally(() => clearTimeout(timer));
   }
   // 00: Text erst nach der Kartenschleife endgueltig (mehrdeutige Karten der Seite werden genannt)
   const hintReason = supportResult.status === "rejected" ? String((supportResult.reason as Error)?.message) : "";
@@ -1013,6 +1026,7 @@ export async function zoeQueryData(
   const historyRooms = roomsResult.status === "fulfilled" ? roomsResult.value : data.rooms;
   const getCreatorDetail = prepareCreatorDetails({ ...data, rooms: historyRooms }, now);
   const official = await monthlyFor(sb, page.items, now);
+  let cardSkipped = 0;                               // Karten ohne Zuordnung im Kartenweg (Mehrdeutigkeit)
   for (const p of page.items) {
     if (p.own && portraits.status === "fulfilled" && !portraits.value?.error) {
       const url = portraits.value?.data?.find(r => r.tiktok_username === p.handle.toLowerCase())?.avatar_url;
@@ -1021,12 +1035,14 @@ export async function zoeQueryData(
     p.detail = getCreatorDetail(p, p.own ? official.get(p.handle.toLowerCase()) : undefined);
     if (!p.detail) continue;
     p.detail.days = roomsResult.status === "fulfilled" ? 30 : null;
-    if (!cardHistory || p.detail.ambiguous) continue;
+    if (!cardHistory) continue;
+    if (p.detail.ambiguous) { cardSkipped++; continue; }
     const matches = cardHistory.rooms.filter(r => p.own
       ? r.row.is_team && r.row.handle.toLowerCase() === p.handle.toLowerCase()
       : !r.row.is_team && r.row.creator_id === p.id);
     const ids = new Set(matches.map(r => r.row.creator_id).filter(Boolean));
     const [id] = ids;
+    if (ids.size > 1) cardSkipped++;                 // Codex P2: auch nicht als mehrdeutig markierte Mehrfach-IDs
     if (id && ids.size === 1) {
       const roomIds = new Set(matches.filter(r => r.row.creator_id === id).map(r => r.room));
       p.detail.support = supportFor(id, req.market, {
@@ -1038,10 +1054,7 @@ export async function zoeQueryData(
   // gemeldete Profile der ausgelieferten Seite. Handle = juengste Raumzeile der stabilen
   // ID (Namenswechsel folgt automatisch). Einbetten ist blockiert (X-Frame-Options,
   // Test 20.12.), deshalb nur Link in neuem Tab: Scroll und Filter bleiben erhalten.
-  if (hintAt >= 0 && cardHistory) {
-    const ambiguous = page.items.filter(p => p.detail?.ambiguous).length;
-    extrasMissing[hintAt] = historyHint(hintReason, true, ambiguous);
-  }
+  if (hintAt >= 0 && cardHistory) extrasMissing[hintAt] = historyHint(hintReason, true, cardSkipped);
   for (const p of page.items) p.liveUrl = p.live === true ? tiktokLiveUrl(p.handle) : null;
   const feed = feedText(board, req.market, now);
   // ZOE 1.4 (ABNAHME_SCOUT_0003): Zaehlerfolge je Markt und Grund fuer ein leeres Scouting

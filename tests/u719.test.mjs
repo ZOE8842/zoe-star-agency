@@ -93,5 +93,7 @@ test('Codex-P2 R1: berechnete Diamanten auch bei eigenen Creatorn gekennzeichnet
   assert.match(read('lib/zoe-ui/server.ts'), /r\.row\.source === "room_ws" \? null : Number\(r\.row\.diamonds_session\)/)
   const h = read('lib/zoe-ui/history.ts')
   assert.match(h, /export const HISTORY_MAX_EVENTS = 3000;/)
-  assert.ok(h.indexOf('if (head.count > HISTORY_MAX_EVENTS)') < h.indexOf('await readMarkedEvents('), 'erst zaehlen, dann lesen')
+  // KARTENHISTORIE: Summe der Kopfzaehlungen; fehlt einer der Ausdruecke, faellt die Pruefung durch (nicht -1 < x)
+  const zaehlen = h.indexOf('if (total > HISTORY_MAX_EVENTS)'), lesen = h.indexOf('await readMarkedEvents(')
+  assert.ok(zaehlen >= 0 && lesen >= 0 && zaehlen < lesen, 'erst zaehlen, dann lesen')
 })

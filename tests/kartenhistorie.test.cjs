@@ -23,7 +23,7 @@ const now=Date.parse('2026-12-22T21:40:00Z')
 const stamp=h=>new Date(now-h*3600000).toISOString()
 
 // In-Memory-Abfrage: wertet die Filter wirklich aus und protokolliert jede Abfrage
-function db(tables){
+function db(tables,opt={}){
   const log=[]
   return {log,from(table){
     const f=[];let head=false,lo=0,hi=Infinity
@@ -33,8 +33,8 @@ function db(tables){
         log.push(entry)
         let rows=(tables[table]??[]).filter(r=>f.every(fn=>fn(r)))
         const count=rows.length
-        if(head)return resolve({error:null,count,data:null})
-        rows=rows.slice(lo,hi+1)
+        if(head)return resolve({error:null,count:opt.headCount??count,data:null})
+        rows=rows.slice(lo,opt.pageSize?Math.min(hi+1,lo+opt.pageSize):hi+1)
         resolve({error:null,count,data:rows})
       }
       return (...a)=>{
@@ -58,17 +58,17 @@ const room=(market,id,creator,handle,is_team)=>({market,room:id,start:now-26*360
   row:{creator_id:creator,handle,started_at:stamp(26),is_team,in_master:!is_team}})
 const watch=[{id:'999',supporter_id:'stableTeam',active:true,activated_at:'2026-01-01T00:00:00Z'}]
 
-// volle Seite: 24 Karten (12 eigene, 12 Scouts), je 3 Raeume = 72 Raum-IDs
-function vollSeite(market){
+// volle Seite: 24 Karten (12 eigene, 12 Scouts), je 30 Raeume (taeglich LIVE) = 720 Raum-IDs (Pruefer B P2-1)
+function vollSeite(market,karten=24,jeKarte=30){
   const page=[]
-  for(let k=0;k<24;k++)for(let j=0;j<3;j++){
-    const own=k<12
-    page.push(room(market,String(700000+k*10+j),own?'own'+k:'sc'+k,own?'own_'+k:'sc_'+k,own))
+  for(let k=0;k<karten;k++)for(let j=0;j<jeKarte;j++){
+    const own=k<karten/2
+    page.push(room(market,String(7000000+k*100+j),own?'own'+k:'sc'+k,own?'own_'+k:'sc_'+k,own))
   }
   return page
 }
 
-test('volle Seite (24 Karten, 72 Raeume): 30 Tage je Karte in Gruppen zu 32, nur Kartenraeume, DE und FR',async()=>{
+test('volle Seite (24 Karten x 30 Raeume = 720): 30 Tage je Karte in Gruppen zu 128, nur Kartenraeume, DE und FR',async()=>{
   for(const market of ['DE','FR']){
     const page=vollSeite(market)
     const events=[...Array.from({length:3001},(_,i)=>ev(market,'999'+i,i)),  // fremde Raeume: Markt zu gross
@@ -78,12 +78,12 @@ test('volle Seite (24 Karten, 72 Raeume): 30 Tage je Karte in Gruppen zu 32, nur
     await assert.rejects(H.supporterHistory(sb,market,data,now),/too_large/)
     sb.log.length=0
     const res=await H.supporterHistory(sb,market,data,now,page)
-    assert.equal(res.att.visits.length,36,market)
+    assert.equal(res.att.visits.length,360,market)
     assert.ok(res.att.visits.every(v=>page.some(r=>r.room===v.room)),market)
     assert.deepEqual(res.marks,[])
     const evQ=sb.log.filter(l=>l.table==='live_room_events')
-    assert.ok(evQ.every(l=>l.in.every(n=>n<=32)),'Gruppen hoechstens 32 Raum-IDs')
-    assert.equal(evQ.filter(l=>l.head).length,3,'eine Zaehlung je Gruppe (72 -> 3 Gruppen)')
+    assert.ok(evQ.every(l=>l.in.every(n=>n<=128)),'Gruppen hoechstens 128 Raum-IDs')
+    assert.equal(evQ.filter(l=>l.head).length,6,'eine Zaehlung je Gruppe (720 -> 6 Gruppen)')
     assert.ok(evQ.length<=H.CARD_HISTORY_MAX_QUERIES,'feste Obergrenze der Abfragen')
   }
 })
@@ -93,7 +93,7 @@ test('Summengrenze ueber alle Gruppen: jede Gruppe unter 3.000, zusammen daruebe
     const page=vollSeite(market)
     // 3 Gruppen je 1.001 Ereignisse = 3.003 > 3.000
     const groups=[...new Set(page.map(r=>r.room))].sort()
-    const events=[0,32,64].flatMap(g=>Array.from({length:1001},(_,i)=>ev(market,groups[g],i)))
+    const events=[0,200,400].flatMap(g=>Array.from({length:1001},(_,i)=>ev(market,groups[g],i)))  // 3 Gruppen
     const sb=db({live_room_events:events,recruit_watchlist:watch})
     await assert.rejects(H.supporterHistory(sb,market,{events:[],rooms:[],roster:new Map()},now,page),/too_large/)
     // genau 3.000 gehen durch
@@ -131,4 +131,60 @@ test('Hinweistext: "Karten 30 Tage" nur, wenn es fuer alle Karten der Seite stim
   assert.equal(H.historyHint('support_history_incomplete',false,0),'Supporter-Historie')
   const s=fs.readFileSync('lib/zoe-ui/server.ts','utf8')
   assert.match(s,/historyHint\(/)
+})
+
+test('48 Karten x 32 Raeume = 1.536 gehen durch, ein Raum mehr -> zu gross',async()=>{
+  const page=vollSeite('FR',48,32)
+  assert.equal(page.length,H.CARD_HISTORY_MAX_ROOMS)
+  const sb=db({live_room_events:[ev('FR',page[0].room,0)],recruit_watchlist:watch})
+  const res=await H.supporterHistory(sb,'FR',{events:[],rooms:[],roster:new Map()},now,page)
+  assert.equal(res.att.visits.length,1)
+  await assert.rejects(H.supporterHistory(sb,'FR',{events:[],rooms:[],roster:new Map()},now,
+    [...page,room('FR','1','x','x',false)]),/too_large/)
+})
+
+test('Buero KARTENGRENZE: Nachlieferung zwischen Kopf und erster Seite -> zu gross, nie mehr als 3.000 geladen',async()=>{
+  for(const market of ['DE','FR']){
+    const page=vollSeite(market)
+    const rows=Array.from({length:3001},(_,i)=>ev(market,page[0].room,i))
+    const sb=db({live_room_events:rows,recruit_watchlist:watch},{headCount:0})   // Kopf meldet 0
+    await assert.rejects(H.supporterHistory(sb,market,{events:[],rooms:[],roster:new Map()},now,page),/too_large/)
+    // Marktweg (Oberchat): nur abbrechen, wenn die erste Seite ueber 3.000 liegt; 3.000 nach Kopf 2.999 laedt
+    await assert.rejects(H.supporterHistory(sb,market,{events:[],rooms:[],roster:new Map()},now),/too_large/)
+    const ok=db({live_room_events:rows.slice(1),recruit_watchlist:watch},{headCount:2999})
+    const res=await H.supporterHistory(ok,market,{events:[],rooms:[page[0]],roster:new Map()},now)
+    assert.equal(res.att.visits.length,3000)
+  }
+})
+
+test('Buero KARTENGRENZE: kurze PostgREST-Seiten -> Lesebudget greift, nie Teildaten',async()=>{
+  const page=vollSeite('DE',1,30)                                   // eine Gruppe: Budget 1 + 3 = 4 Seiten
+  const rows=Array.from({length:25},(_,i)=>ev('DE',page[0].room,i))
+  const sb=db({live_room_events:rows,recruit_watchlist:watch},{pageSize:1})
+  await assert.rejects(H.supporterHistory(sb,'DE',{events:[],rooms:[],roster:new Map()},now,page),/incomplete/)
+  const evQ=sb.log.filter(l=>l.table==='live_room_events')
+  assert.equal(evQ.filter(l=>!l.head).length,H.cardReadBudget(1))
+  assert.ok(evQ.length<=H.CARD_HISTORY_MAX_QUERIES)
+  // Marktweg ohne Budget: kurze Seiten bleiben erlaubt
+  const res=await H.supporterHistory(db({live_room_events:rows,recruit_watchlist:watch},{pageSize:1}),'DE',
+    {events:[],rooms:[page[0]],roster:new Map()},now)
+  assert.equal(res.att.visits.length,25)
+})
+
+test('Raumfenster des Kartenwegs 31 Tage: Raum mit Status vor 30,5 Tagen kommt mit (Pruefer A P3-1)',async()=>{
+  const row=(id,h)=>({market:'DE',room_id:id,handle:'own_x',creator_id:'ownX',started_at:stamp(h+2),first_seen_at:stamp(h+2),
+    status:'ended',status_at:stamp(h),in_master:false,is_team:true,source:'room_ws',labels:[]})
+  const sb=db({live_rooms:[row('5001',24),row('5002',30.5*24)]})
+  const prof=[{own:true,handle:'own_x',id:'bs:DE:own_x'}]
+  assert.deepEqual((await H.pageRooms(sb,'DE',prof,now)).map(r=>r.room),['5001'])
+  assert.deepEqual((await H.pageRooms(sb,'DE',prof,now,H.CARD_SCOPE_WINDOW_MS)).map(r=>r.room).sort(),['5001','5002'])
+})
+
+test('Server: Kartenweg mit eigenem Raumfenster, Gesamtfrist, Grund im Log, Hinweis zaehlt uebersprungene Karten',()=>{
+  const s=fs.readFileSync('lib/zoe-ui/server.ts','utf8')
+  assert.match(s,/pageRooms\(sb, req\.market, page\.items, now, CARD_SCOPE_WINDOW_MS\)/)
+  assert.match(s,/CARD_HISTORY_TIMEOUT_MS/)
+  assert.match(s,/console\.warn\("card_history_failed"/)
+  assert.match(s,/if \(ids\.size > 1\) cardSkipped\+\+/)
+  assert.match(s,/historyHint\(hintReason, true, cardSkipped\)/)
 })

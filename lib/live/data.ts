@@ -62,12 +62,27 @@ export const ROOM_COLUMNS =
   "followers_new,comments_count,follower_count,guest_count,observed_since,measured_at,source," +
   "labels,check_requested_at";
 
-/** Hoechstens so viele Raum-IDs je in()-Filter (URL-Laenge), wie roomsFor in lib/zoe-ui/history.ts. */
+/** Hoechstens so viele Raum-IDs je in()-Filter fuer live_rooms (roomsFor in lib/zoe-ui/history.ts). */
 export const ROOM_GROUP = 32;
+/** KARTENHISTORIE (Pruefer B P2-1): Raum-IDs je in()-Filter fuer live_room_events. 128 IDs zu 19 Stellen
+ * ergeben etwa 2,8 KB Filtertext, sicher unter ueblichen URL-Grenzen (8 KB). */
+export const EVENT_ROOM_GROUP = 128;
+/** Gleichzeitige Lesegruppen (begrenzt, Pruefer B P2-2). */
+export const EVENT_READ_PARALLEL = 4;
+
+/** Grenzen fuer readMarkedEvents (Codex P2, Buero KARTENGRENZE-0451):
+ * maxTotal: Summe der exakten Zahlen der jeweils ERSTEN Seite aller Gruppen; darueber "history_too_large"
+ *           (Nachlieferung zwischen Kopfzaehlung und erster Seite wird erkannt).
+ * maxReads: hoechstens so viele Leseseiten insgesamt (kurze PostgREST-Seiten); darueber "history_read_limit". */
+export type EventBounds = { maxTotal?: number; maxReads?: number };
 
 export async function readMarkedEvents(sb: SupabaseClient, since: string, until: string, market?: Market,
-  onWatchFail: "error" | "empty" = "error", end: "inclusive" | "exclusive" = "inclusive", onlyRooms?: string[]) {
-  const readGroup = (rooms?: string[]) => readPages((lo, hi) => {
+  onWatchFail: "error" | "empty" = "error", end: "inclusive" | "exclusive" = "inclusive", onlyRooms?: string[],
+  bounds?: EventBounds) {
+  let reads = 0, total = 0;
+  let limit: "history_too_large" | "history_read_limit" | null = null;
+  const readGroup = (rooms?: string[]) => readPages(async (lo, hi) => {
+    if (bounds?.maxReads != null && ++reads > bounds.maxReads) { limit = "history_read_limit"; throw new Error(limit); }
     const query = sb.from("live_room_events")
       .select("market,room_id,event_id,kind,occurred_at,recipient_role,gift_name,gift_count,diamonds,final,realtime,supporter_ref", {count:"exact"})
       .eq("supporter_marked", true).gte("occurred_at", since);
@@ -75,20 +90,37 @@ export async function readMarkedEvents(sb: SupabaseClient, since: string, until:
     else query.lte("occurred_at", until);
     if (market) query.eq("market", market);
     if (rooms) query.in("room_id", rooms);
-    return query.order("occurred_at", { ascending: false }).order("market").order("event_id").range(lo,hi);
+    const page = await query.order("occurred_at", { ascending: false }).order("market").order("event_id").range(lo,hi);
+    // Erste Seite je Gruppe: exakte Zahl zur Summe; readPages prueft danach, dass sie sich nicht aendert
+    if (bounds?.maxTotal != null && lo === 0 && !page.error && typeof page.count === "number") {
+      total += page.count;
+      if (total > bounds.maxTotal) { limit = "history_too_large"; throw new Error(limit); }
+    }
+    return page;
   }, ["market", "event_id"]);
   // KARTENHISTORIE (00): Raumfilter in Gruppen zu ROOM_GROUP (wie roomsFor), nacheinander;
   // eine fehlgeschlagene Gruppe macht das ganze Ergebnis ungueltig (keine Teilmenge)
   let read: Awaited<ReturnType<typeof readGroup>>;
   if (onlyRooms) {
-    const all: unknown[] = [];
-    read = { data: all, error: null };
-    for (let i = 0; i < onlyRooms.length; i += ROOM_GROUP) {
-      const part = await readGroup(onlyRooms.slice(i, i + ROOM_GROUP));
-      if (part.error || !Array.isArray(part.data)) { read = part; break; }
-      all.push(...part.data);
-    }
+    const parts: string[][] = [];
+    for (let i = 0; i < onlyRooms.length; i += EVENT_ROOM_GROUP) parts.push(onlyRooms.slice(i, i + EVENT_ROOM_GROUP));
+    const results: Awaited<ReturnType<typeof readGroup>>[] = new Array(parts.length);
+    let next = 0;
+    // begrenzt parallel (EVENT_READ_PARALLEL); jede Gruppe vollstaendig oder das ganze Ergebnis ungueltig
+    await Promise.all(Array.from({ length: Math.min(EVENT_READ_PARALLEL, parts.length) }, async () => {
+      while (next < parts.length && !limit) {
+        const k = next++;
+        results[k] = await readGroup(parts[k]);
+        if (results[k].error || !Array.isArray(results[k].data)) break;
+      }
+    }));
+    const bad = results.find((r) => !r || r.error || !Array.isArray(r.data));
+    read = bad ?? { data: results.flatMap((r) => r.data as unknown[]), error: null };
   } else read = await readGroup();
+  if (limit) return { data: null, error: { code: limit } };
+  if (bounds?.maxTotal != null && Array.isArray(read.data) && read.data.length > bounds.maxTotal) {
+    return { data: null, error: { code: "history_too_large" } };       // Pruefer B P3-1: auch nach dem Lesen
+  }
   if (read.error || !Array.isArray(read.data)) return read;
   // Hotfix 7.1.11 (Pruefer B): eine Markierung gilt nur, solange der Watchlist-Eintrag AKTIV ist,
   // und nur fuer Ereignisse ab activated_at (Migration 0069). Deaktivierte oder unbekannte
