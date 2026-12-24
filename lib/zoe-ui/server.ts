@@ -934,7 +934,9 @@ export async function zoeQueryData(
       if (r.market !== req.market || !id) continue;
       const events = getRoom(r.room);
       if (!events) continue;
-      const s = supportFor(id, req.market, events, [r.room], now, members.has(id) ? "ZOE Star Agency" : null);
+      // Pruefer A P1: Agentur nur zu genau dem belegten Raum
+      const s = supportFor(id, req.market, events, [r.room], now,
+        members.get(id)?.has(r.market + ":" + r.room) ? "ZOE Star Agency" : null);
       if (s.giftTotal === 0 && s.visitTotal === 0 && !s.unassigned.guest && !s.unassigned.unknown && !s.unassigned.hostWithoutId) continue;
       const key = JSON.stringify([req.market, id, r.room]);
       support.set(key, s);
@@ -1053,7 +1055,7 @@ export async function zoeQueryData(
       const roomIds = new Set(matches.filter(r => r.row.creator_id === id).map(r => r.room));
       p.detail.support = supportFor(id, req.market, {
         ...cardHistory.att, gifts: cardHistory.att.gifts.filter(g => roomIds.has(g.room)),
-      }, [...roomIds], now, members.has(id) ? "ZOE Star Agency" : null);
+      }, [...roomIds], now, [...roomIds].some(x => members.get(id)?.has(req.market + ":" + x)) ? "ZOE Star Agency" : null);
     }
   }
   // ZOE 1.6 (Raumtest 20.12.): Link auf die oeffentliche LIVE-Seite nur fuer frisch LIVE

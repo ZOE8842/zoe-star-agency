@@ -275,3 +275,14 @@ test('Frist laeuft mitten im Kartenweg ab: Ergebnis verworfen, danach keine neue
     assert.equal(calls,stop+1,'nach der Frist keine neue Abfrage (stop '+stop+')')
   }
 })
+
+test('Codex P3 (KARTENFRIST): Frist laeuft zwischen from() und select() ab -> select wirft, kein Transport',async()=>{
+ let time=0
+ const calls=[]
+ const sb=createClient('https://offline.invalid','offline-test-only',{auth:{persistSession:false,autoRefreshToken:false,detectSessionInUrl:false},global:{fetch:async()=>{calls.push(1);return new Response('[]',{status:200})}}})
+ const guarded=H.deadlineClient(sb,3000,()=>time)
+ const b=guarded.from('live_room_events')
+ time=3001
+ assert.throws(()=>b.select('event_id'),/card_history_timeout/)
+ assert.equal(calls.length,0)
+})

@@ -53,7 +53,7 @@ function db(tables){
 const room=(market,id,creator,handle)=>({id:creator,market,room:id,start:now-3600000,at:now-60000,live:true,
   row:{creator_id:creator,handle,started_at:stamp(60),is_team:true,in_master:false}})
 const snap=(market,minAlt,liveNow)=>({market,scrapedAt:now-minAlt*60000,liveCount:liveNow.length,liveTotal:null,
-  liveNow:liveNow.map(([handle,roomId])=>({handle,diamonds:null,roomId}))})
+  liveNow:liveNow.map(([handle,roomId],_,all)=>({handle,diamonds:null,roomId,roomUnique:all.filter(x=>x[1]===roomId).length===1}))})
 const live=(market,{alt=2,handle='team_x',roomHandle='team_x',dup=false,mitRaum=true}={})=>({
   rooms:mitRaum?[room(market,'7001',SEC,roomHandle)]:[],
   teamBackstage:[snap(market,alt,[[handle,'7001'],...(dup?[['andere','7001']]:[])])],
@@ -62,7 +62,8 @@ const live=(market,{alt=2,handle='team_x',roomHandle='team_x',dup=false,mitRaum=
 
 test('Nachweis: frischer Teamstand mit eindeutiger Raum-ID, Raumzeile mit creator_id und gleichem Handle, DE und FR',()=>{
   for(const m of ['DE','FR']){
-    assert.deepEqual([...D.agencyEvidence(live(m),now)],[SEC],m)
+    assert.deepEqual([...D.agencyEvidence(live(m),now).keys()],[SEC],m)
+    assert.deepEqual([...D.agencyEvidence(live(m),now).get(SEC)],[m+':7001'],'nur der belegte Raum')
     assert.equal(D.agencyEvidence(live(m,{alt:16}),now).size,0,'veraltet (> 15 min)')
     assert.equal(D.agencyEvidence(live(m,{alt:-2}),now).size,0,'Zukunft')
     assert.equal(D.agencyEvidence(live(m,{roomHandle:'jemand'}),now).size,0,'Handle passt nicht zur Raumzeile')
@@ -94,11 +95,33 @@ test('Supporter-Historie: nur Monatsquelle -> keine Agentur; aktueller Nachweis 
 test('Server: beide supportFor-Aufrufe nutzen den Nachweis, nicht data.roster; Scouting-Ausschluss unveraendert',()=>{
   const s=fs.readFileSync('lib/zoe-ui/server.ts','utf8')
   assert.doesNotMatch(s,/data\.roster\.has\(id\) \? "ZOE Star Agency"/)
-  assert.equal((s.match(/members\.has\(id\) \? "ZOE Star Agency" : null/g)||[]).length,2)
+  assert.match(s,/members\.get\(id\)\?\.has\(r\.market \+ ":" \+ r\.room\) \? "ZOE Star Agency" : null/)
+  assert.match(s,/\[\.\.\.roomIds\]\.some\(x => members\.get\(id\)\?\.has\(req\.market \+ ":" \+ x\)\) \? "ZOE Star Agency" : null/)
   assert.match(s,/const members = agencyEvidence\(data, now\)/)
   assert.match(s,/known: \(r\.row\.creator_id && data\.roster\.has\(r\.row\.creator_id\)\) \|\| r\.row\.is_team/)
   const h=fs.readFileSync('lib/zoe-ui/history.ts','utf8')
   assert.doesNotMatch(h,/data\.roster\.has\(w\.supporter_id\)/)
   // teamHandles (is_team) unveraendert inklusive Monatsquelle
   assert.match(fs.readFileSync('lib/sync/live-rooms.ts','utf8'),/sb\.from\("creator_monthly_metrics"\)/)
+})
+
+test('Pruefer A P1: Mischidentitaet (gleiche ID mit anderem Handle, gleicher Handle mit anderer ID) -> kein Beleg, DE und FR',()=>{
+  for(const m of ['DE','FR']){
+    const base=live(m)
+    // Raster hat Raum 7001 (gehoert b) mit creator_id A und Handle b; eigener Raum von A traegt Handle a
+    const misch={...base,rooms:[...base.rooms,room(m,'7002',SEC,'anna_eigen')]}
+    assert.equal(D.agencyEvidence(misch,now).size,0,'ID mit zwei Handles ('+m+')')
+    const zweiIds={...base,rooms:[...base.rooms,room(m,'7003','MS4wLjABAAAA_andere_id_xyz','team_x')]}
+    assert.equal(D.agencyEvidence(zweiIds,now).size,0,'Handle mit zwei IDs ('+m+')')
+  }
+})
+
+test('Codex P2: Raum-ID in der ROHEN Liste doppelt (zweiter Eintrag ohne Handle) -> kein Beleg',()=>{
+  for(const m of ['DE','FR']){
+    const base=live(m)
+    const roh={...base,teamBackstage:[{...base.teamBackstage[0],liveNow:[{handle:'team_x',diamonds:null,roomId:'7001',roomUnique:false}]}]}
+    assert.equal(D.agencyEvidence(roh,now).size,0,m)
+    const ohneFeld={...base,teamBackstage:[{...base.teamBackstage[0],liveNow:[{handle:'team_x',diamonds:null,roomId:'7001'}]}]}
+    assert.equal(D.agencyEvidence(ohneFeld,now).size,0,'ohne roomUnique fail-closed')
+  }
 })

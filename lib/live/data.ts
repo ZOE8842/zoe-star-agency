@@ -225,7 +225,9 @@ export interface TeamSnapshot {
   liveCount: number | null;
   liveTotal: number | null;
   // roomId: aktuelle Raum-ID als Text, nur wenn die Backstage-Liste sie liefert (Meine Creator 1.4)
-  liveNow: { handle: string; diamonds: number | null; roomId: string | null;
+  // roomUnique (AGENTURBELEG, Codex P2): Raum-ID kommt in der ROHEN Backstage-Liste genau einmal vor
+  // (vor dem Filtern von Eintraegen ohne Handle)
+  liveNow: { handle: string; diamonds: number | null; roomId: string | null; roomUnique?: boolean;
     teamMetrics?: { start: number | null; eyes: number | null; views: number | null;
     average?: number | null; plays?: number | null; likes?: number | null; duration?: number | null;
     totalEst?: number | null; avgEst?: number | null };
@@ -236,28 +238,41 @@ export interface TeamSnapshot {
  * AGENTURBELEG-1305: stabile IDs (sec_uid) mit AKTUELLEM Nachweis der Mitgliedschaft, nur fuer die positive
  * Agenturangabe ("ZOE Star Agency"). Nachweis = frischer Backstage-Teamstand ("Jetzt LIVE", live_team_backstage,
  * hoechstens TEAM_LIVE_STALE_MS alt, nicht in der Zukunft) mit einer in dieser Liste eindeutigen Raum-ID, deren
- * Raumzeile in live_rooms genau einmal vorkommt, eine creator_id und denselben Handle traegt (fail-closed bei
- * Mischidentitaet). Kein Rueckfall ueber den Handle (Monatsquelle, Profile, creator_backstage_meta): die belegen
- * keine stabile Zuordnung. Belegt nur gerade LIVE gemeldete Creator; sonst bleibt die Agentur unbekannt.
- * data.roster (Scouting-Ausschluss) bleibt davon unberuehrt.
+ * Raumzeile in live_rooms genau einmal vorkommt, eine creator_id und denselben Handle traegt. Kein Rueckfall ueber
+ * den Handle (Monatsquelle, Profile, creator_backstage_meta): die belegen keine stabile Zuordnung. Belegt nur gerade
+ * LIVE gemeldete Creator; sonst bleibt die Agentur unbekannt. data.roster (Scouting-Ausschluss) bleibt unberuehrt.
+ * Pruefer A P1 (Mischidentitaet): verworfen, wenn dieselbe creator_id in data.rooms mit einem anderen Handle oder
+ * derselbe Handle mit einer anderen creator_id vorkommt. Eine von Anfang an falsche ID ohne zweite Zeile ist so
+ * nicht erkennbar (Restgrenze; Schutz an der Quelle: Raster-Merkliste). Ergebnis: creator_id -> belegte Raeume
+ * ("MARKT:room_id"); Kachel und Karte zeigen die Agentur nur zu diesen Raeumen.
  */
-export function agencyEvidence(data: Pick<LiveData, "teamBackstage" | "rooms">, now: number): Set<string> {
-  const ids = new Set<string>();
+export function agencyEvidence(data: Pick<LiveData, "teamBackstage" | "rooms">, now: number): Map<string, Set<string>> {
+  const out = new Map<string, Set<string>>();
+  const idHandles = new Map<string, Set<string>>(), handleIds = new Map<string, Set<string>>();
+  for (const r of data.rooms ?? []) {
+    const id = r.row.creator_id, h = r.row.handle ? normalizeLiveHandle(r.row.handle) : "";
+    if (!id || !h) continue;
+    (idHandles.get(id) ?? idHandles.set(id, new Set()).get(id)!).add(h);
+    (handleIds.get(h) ?? handleIds.set(h, new Set()).get(h)!).add(id);
+  }
   for (const t of data.teamBackstage ?? []) {
     if (t.scrapedAt === null || t.scrapedAt > now || now - t.scrapedAt > TEAM_LIVE_STALE_MS) continue;
     const perRoom = new Map<string, number>();
     for (const e of t.liveNow) if (e.roomId) perRoom.set(e.roomId, (perRoom.get(e.roomId) ?? 0) + 1);
     for (const e of t.liveNow) {
-      if (!e.roomId || perRoom.get(e.roomId) !== 1) continue;
+      // Codex P2: Eindeutigkeit an der ROHEN Liste (roomUnique) und an der aufbereiteten
+      if (!e.roomId || e.roomUnique !== true || perRoom.get(e.roomId) !== 1) continue;
       const rooms = (data.rooms ?? []).filter((r) => r.market === t.market && r.room === e.roomId);
       if (rooms.length !== 1) continue;
       const row = rooms[0].row;
       if (!row.creator_id || !row.handle) continue;
-      if (normalizeLiveHandle(row.handle) !== normalizeLiveHandle(e.handle)) continue;
-      ids.add(row.creator_id);
+      const h = normalizeLiveHandle(row.handle);
+      if (h !== normalizeLiveHandle(e.handle)) continue;
+      if ((idHandles.get(row.creator_id)?.size ?? 0) !== 1 || (handleIds.get(h)?.size ?? 0) !== 1) continue;
+      (out.get(row.creator_id) ?? out.set(row.creator_id, new Set()).get(row.creator_id)!).add(t.market + ":" + e.roomId);
     }
   }
-  return ids;
+  return out;
 }
 
 const ms = (v: string | null | undefined): number | null => {
@@ -484,6 +499,7 @@ export async function loadLiveData(sb: SupabaseClient, now: number, zoe?: { team
             handle: e.handle as string,
             diamonds: typeof e.diamonds === "number" ? e.diamonds : null,
             roomId,
+            roomUnique: roomId !== null && byRoom.get(roomId) === 1,
             ...(hasMetrics ? { teamMetrics: { start, eyes, views, average, plays, likes, duration, totalEst, avgEst } } : {}),
           };
         }),

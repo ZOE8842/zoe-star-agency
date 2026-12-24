@@ -432,7 +432,7 @@ test('Markierte Ereignisse auch bei kleinem Seitenlimit vollständig lesen',asyn
 // data.roster allein (auch Handle aus der Monatsquelle) belegt keine Agentur mehr.
 function belegen(data,id,market,room='990099',handle='team_beleg'){
  data.rooms.push({id,market,room,start:now-3600000,at:now-60000,live:true,row:{creator_id:id,handle,started_at:at,is_team:true,in_master:false}})
- data.teamBackstage.push({market,scrapedAt:now-60000,liveCount:1,liveTotal:null,liveNow:[{handle,diamonds:null,roomId:room}]})
+ data.teamBackstage.push({market,scrapedAt:now-60000,liveCount:1,liveTotal:null,liveNow:[{handle,diamonds:null,roomId:room,roomUnique:true}]})
 }
 function entbelegen(data){ data.teamBackstage=[]; data.rooms=data.rooms.filter(r=>r.room!=='990099') }
 test('Historie ohne Scouting-Freigabe, Agentur nur mit stabiler Watchlist-Zuordnung',async()=>{
@@ -654,5 +654,18 @@ test('Markt zu gross: Karte behaelt 30 Tage, globale Liste bleibt aktuell',async
  assert.equal(r.data.supportDays,null)
  assert.deepEqual(r.data.markings,[])
  assert.equal(r.data.items[0].detail.support?.giftTotal,0)
+ }
+})
+
+test('AGENTURBELEG Codex P2: Ladeweg zaehlt die Raum-ID in der rohen Liste (Eintrag ohne Handle), DE und FR',async()=>{
+ const {agencyEvidence}=readModule('./lib/live/data')
+ for(const market of ['DE','FR']){
+  const teamRoom={market,room_id:'300300',creator_id:'stableTeam',handle:'team_fixture',in_master:false,is_team:true,status:'live',status_at:at,started_at:at,first_seen_at:at,source:'scout_feed',diamonds_session:null,likes_total:null,viewers_now:1,viewers_total:1,observed_since:null}
+  const mit=(liveNow)=>fake(market,null,'ok',undefined,at,at,{live_rooms:[teamRoom],
+   live_team_backstage:[{market,scraped_at:at,live_count:1,live_total:2,live_now:liveNow}]})
+  const ok=await loadLiveData(mit([{handle:'team_fixture',room_id:'300300'}]),now)
+  assert.deepEqual([...agencyEvidence(ok,now).keys()],['stableTeam'],market)
+  const dup=await loadLiveData(mit([{handle:'team_fixture',room_id:'300300'},{handle:null,room_id:'300300'}]),now)
+  assert.equal(agencyEvidence(dup,now).size,0,'roh doppelt ('+market+')')
  }
 })
