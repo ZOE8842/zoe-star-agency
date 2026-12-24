@@ -160,6 +160,17 @@ def as_int(value):
     return int(value or 0)
 
 
+def series_id(value):
+    """SERIENID-1420 (Buero 24.12.): Serienkennung (groupId bzw. msgId) nur aus str oder int, sonst ValueError
+    (zaehlt in convert() als "invalid"). Vertrag: supporter_gifts nimmt group_id/message_id als Ganzzahl aus den
+    TikTokLive-Protobuf-Objekten, Euler v3 liefert sie in JSON als Zeichenkette. bool (True -> 1) und float (1.0, 1.9
+    -> 1) sind nie gueltige Kennungen und duerfen die gueltige Serie 1 nicht belegen. Gueltige Werte, fuehrende
+    Nullen, 0 und fehlende Werte unveraendert wie as_int (int(x or 0))."""
+    if value is not None and type(value) not in (str, int):
+        raise ValueError("invalid_series_id")
+    return as_int(value)
+
+
 def gift_name(value):
     if (isinstance(value, str) and 0 < len(value) <= 64
             and all(c in " '._-" or unicodedata.category(c)[0] in "LN" for c in value)):
@@ -394,7 +405,8 @@ class Room:
                 self.stats["recipient_conflict"] += 1
                 role = "unknown"
             # Punkt 2: Serie wie supporter_gifts: int(group_id) or int(message_id), <= 0 -> kein Ereignis
-            series = as_int(data.get("groupId")) or as_int(common.get("msgId"))
+            # SERIENID-1420: nur str/int als Kennung (bool/float -> invalid), sonst wie bisher
+            series = series_id(data.get("groupId")) or series_id(common.get("msgId"))
             if series <= 0:
                 self.stats["no_event_id"] += 1
                 return
