@@ -143,7 +143,7 @@ test('48 Karten x 32 Raeume = 1.536 gehen durch, ein Raum mehr -> zu gross',asyn
     [...page,room('FR','1','x','x',false)]),/too_large/)
 })
 
-test('Buero KARTENGRENZE: Nachlieferung zwischen Kopf und erster Seite -> zu gross, nie mehr als 3.000 geladen',async()=>{
+test('Buero KARTENGRENZE: Nachlieferung zwischen Kopf und erster Seite -> zu gross, nie mehr als 3.000 ausgewertet (geladene Zeilen werden ganz verworfen)',async()=>{
   for(const market of ['DE','FR']){
     const page=vollSeite(market)
     const rows=Array.from({length:3001},(_,i)=>ev(market,page[0].room,i))
@@ -193,7 +193,7 @@ test('Server: Kartenweg mit eigenem Raumfenster, Gesamtfrist, Grund im Log, Hinw
   assert.match(s,/historyHint\(hintReason, true, cardSkipped\)/)
 })
 
-test('Frist: nach Ablauf startet keine neue Abfrage (Codex P3, Pruefer B P3-1), alles oder nichts',async()=>{
+test('Frist: nach Ablauf startet keine neue Abfrage (Codex P3, Pruefer B P3-1), laufende enden von selbst, alles oder nichts',async()=>{
   let t=0
   const inner=db({live_room_events:[ev('DE','7000000',0)],recruit_watchlist:watch})
   const g=H.deadlineClient(inner,100,()=>t)
@@ -245,7 +245,7 @@ test('Watchlist parallel: ein Stueck scheitert, die anderen gelingen -> ganzes E
   assert.ok(watchCalls>=3)
 })
 
-test('Frist laeuft mitten im Kartenweg ab: Abbruch, danach keine weitere Abfrage',async()=>{
+test('Frist laeuft mitten im Kartenweg ab: Ergebnis verworfen, danach keine neue Abfrage gestartet (laufende werden nicht abgebrochen)',async()=>{
   for(const stop of [1,3,7]){
     const page=vollSeite('FR',48,32)
     const inner=db({live_room_events:[ev('FR',page[0].room,0)],recruit_watchlist:watch})

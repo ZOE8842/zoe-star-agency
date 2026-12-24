@@ -1002,7 +1002,8 @@ export async function zoeQueryData(
   // Codex P2 (Runde 2): auch bei leerem 30-Tage-Ergebnis, das 31-Tage-Fenster entscheidet selbst
   if (supportResult.status === "rejected" && supportResult.reason?.message === "support_history_too_large"
       && roomsResult.status === "fulfilled") {
-    // 00: eigenes Raumfenster (31 Tage) fuer den Umfang, Gesamtfrist; jeder Fehler -> bisheriger Hinweis.
+    // 00: eigenes Raumfenster (31 Tage) fuer den Umfang; Frist begrenzt die Wartezeit (laufende Abfragen
+    // werden nicht abgebrochen, nach der Frist startet keine neue); jeder Fehler -> bisheriger Hinweis.
     // Grund ohne Personendaten im Serverlog (Pruefer B P3-2).
     let timer: ReturnType<typeof setTimeout> | undefined;
     const timeout = new Promise<never>((_, reject) => {

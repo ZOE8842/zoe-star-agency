@@ -55,7 +55,8 @@ export const CARD_HISTORY_MAX_QUERIES = CARD_HISTORY_MAX_GROUPS + cardReadBudget
 /** Raumfenster des Kartenwegs (Pruefer A P3-1/P3-2, Codex P1): 30 Tage + 1 Tag, damit ein Raum, dessen letzte
  * Statusmeldung knapp vor dem 30-Tage-Fenster liegt, mit seinen Ereignissen im Fenster mitkommt. */
 export const CARD_SCOPE_WINDOW_MS = month + 86400000;
-/** Gesamtfrist des Kartenwegs im Server (Pruefer B P2-2); danach bisheriger Hinweis. */
+/** Frist des Kartenwegs im Server (Pruefer B P2-2): Promise.race begrenzt nur die Wartezeit, danach bisheriger
+ * Hinweis. Laufende Abfragen werden nicht abgebrochen; deadlineClient verhindert nur neue. */
 export const CARD_HISTORY_TIMEOUT_MS = 3000;
 
 /** Codex P3 / Pruefer B P3-1: nach Ablauf der Frist startet der Kartenweg keine neue Abfrage mehr

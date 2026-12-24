@@ -71,8 +71,10 @@ export const EVENT_ROOM_GROUP = 128;
 export const EVENT_READ_PARALLEL = 4;
 
 /** Grenzen fuer readMarkedEvents (Codex P2, Buero KARTENGRENZE-0451):
- * maxTotal: Summe der exakten Zahlen der jeweils ERSTEN Seite aller Gruppen; darueber "history_too_large"
- *           (Nachlieferung zwischen Kopfzaehlung und erster Seite wird erkannt).
+ * maxTotal: Grenze fuer die AUSWERTUNG, nicht fuer das Laden. Summe der exakten Zahlen der jeweils ERSTEN Seite
+ *           aller Gruppen; darueber "history_too_large" (Nachlieferung zwischen Kopfzaehlung und erster Seite wird
+ *           erkannt). Bei paralleler Lesung koennen vor dem Abbruch mehr Zeilen geladen sein (z. B. 4 Gruppen
+ *           zu je 1.000); das Ergebnis wird dann ganz verworfen.
  * maxReads: hoechstens so viele Leseseiten insgesamt (kurze PostgREST-Seiten); darueber "history_read_limit". */
 export type EventBounds = { maxTotal?: number; maxReads?: number; watchParallel?: number };
 
