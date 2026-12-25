@@ -3,7 +3,8 @@
 // Creator-Form: bis zu 3 Wunschzeiten fuer naechste Woche eintragen.
 // Editorial Brand-Look — keine harte Validation, weiche Hints.
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { validateSlots } from "@/lib/services/week";
 import { useRouter } from "next/navigation";
 import { submitPushRequest, cancelPushRequest } from "./actions";
 
@@ -84,31 +85,48 @@ export function PushForm({ weekRange, weekKey, weekDays, existing, history }: Pr
   const editable = !existing || ["submitted", "reviewed"].includes(existing.status);
   const canAdd = rows.length < 3 && editable;
 
-  const allValid = useMemo(() => {
-    if (rows.length === 0) return false;
-    return rows.every(
-      (r) =>
-        /^\d{4}-\d{2}-\d{2}$/.test(r.date) &&
-        /^\d{2}:\d{2}$/.test(r.time) &&
-        r.duration_min >= 30 &&
-        r.duration_min <= 240,
-    );
+  const focusDay = useRef<number | null>(null);
+  useEffect(() => {
+    if (focusDay.current !== null) {
+      document.getElementById(`push-day-${focusDay.current}`)?.focus();
+      focusDay.current = null;
+    }
   }, [rows]);
+
+  const hint = useMemo(() => {
+    if (!editable) return "Dieser Wunsch kann nicht mehr geändert werden.";
+    const monday = new Date(weekKey + "T00:00:00Z");
+    for (const [i, row] of rows.entries()) {
+      if (!row.date) return `Bitte für Tag ${i + 1} ein Datum wählen.`;
+      if (!row.time) return `Bitte für Tag ${i + 1} eine Uhrzeit eingeben.`;
+      const check = validateSlots([row], monday);
+      if (!check.ok) return `Tag ${i + 1} · ${check.error}`;
+      if (row.duration_min % 15) return `Tag ${i + 1} · Bitte die Dauer in 15-Minuten-Schritten angeben.`;
+    }
+    return "";
+  }, [editable, rows, weekKey]);
 
   const update = (id: string, patch: Partial<SlotRow>) => {
     setRows((rs) => rs.map((r) => (r.id === id ? { ...r, ...patch } : r)));
   };
 
-  const addRow = () => setRows((rs) => [...rs, emptyRow()]);
-  const removeRow = (id: string) =>
+  const addRow = () => {
+    focusDay.current = rows.length + 1;
+    setInfo(null);
+    setRows((rs) => [...rs, emptyRow()]);
+  };
+  const removeRow = (id: string, index: number) => {
+    focusDay.current = Math.min(index + 1, rows.length - 1);
+    setInfo(null);
     setRows((rs) => (rs.length === 1 ? rs : rs.filter((r) => r.id !== id)));
+  };
 
   const previous = existing && {
     id: existing.id, status: existing.status, requested_slots: existing.requested_slots,
   };
 
   const save = async (cancel: boolean) => {
-    if (submitting || !editable) return;
+    if (submitting || !editable || (!cancel && hint)) return;
     if (cancel && (!previous || !confirm("Wunsch für nächste Woche stornieren?"))) return;
     setError(null);
     setInfo(null);
@@ -153,17 +171,19 @@ export function PushForm({ weekRange, weekKey, weekDays, existing, history }: Pr
           </div>
         )}
 
-        <form onSubmit={e => { e.preventDefault(); void save(false); }}>
+        <form className="[&_:focus-visible]:outline-2 [&_:focus-visible]:outline-offset-4 [&_:focus-visible]:outline-champagne" onChange={() => setInfo(null)} onSubmit={e => { e.preventDefault(); void save(false); }}>
           <fieldset disabled={submitting} className="space-y-5 min-w-0">
           {rows.map((row, i) => (
             <div key={row.id} className="grid grid-cols-1 md:grid-cols-[1fr_120px_120px_auto] gap-3 md:gap-4 items-end">
               <div>
-                <label className="eyebrow text-cream/65 mb-1.5 block">Tag {i + 1}</label>
+                <label htmlFor={`push-day-${i + 1}`} className="eyebrow text-cream/65 mb-1.5 block">Tag {i + 1}</label>
                 <select
+                  id={`push-day-${i + 1}`}
+                  required
                   value={row.date}
                   onChange={(e) => update(row.id, { date: e.target.value })}
                   disabled={!editable}
-                  className="w-full bg-transparent border-b border-champagne/20 focus:border-champagne text-cream py-2.5 focus:outline-none disabled:opacity-50"
+                  className="w-full bg-transparent border-b border-champagne/20 focus:border-champagne text-cream py-2.5 disabled:opacity-50"
                 >
                   <option value="" className="bg-ink">— Tag wählen —</option>
                   {weekDays.map((d) => (
@@ -172,33 +192,38 @@ export function PushForm({ weekRange, weekKey, weekDays, existing, history }: Pr
                 </select>
               </div>
               <div>
-                <label className="eyebrow text-cream/65 mb-1.5 block">Uhrzeit</label>
+                <label htmlFor={`push-time-${i + 1}`} className="eyebrow text-cream/65 mb-1.5 block">Uhrzeit<span className="sr-only"> für Tag {i + 1}</span></label>
                 <input
                   type="time"
+                  id={`push-time-${i + 1}`}
+                  required
                   value={row.time}
                   onChange={(e) => update(row.id, { time: e.target.value })}
                   disabled={!editable}
-                  className="w-full bg-transparent border-b border-champagne/20 focus:border-champagne text-cream py-2.5 focus:outline-none disabled:opacity-50"
+                  className="w-full bg-transparent border-b border-champagne/20 focus:border-champagne text-cream py-2.5 disabled:opacity-50"
                 />
               </div>
               <div>
-                <label className="eyebrow text-cream/65 mb-1.5 block">Dauer min</label>
+                <label htmlFor={`push-duration-${i + 1}`} className="eyebrow text-cream/65 mb-1.5 block">Dauer min<span className="sr-only"> für Tag {i + 1}</span></label>
                 <input
                   type="number"
+                  id={`push-duration-${i + 1}`}
+                  required
                   min={30}
                   max={240}
                   step={15}
                   value={row.duration_min}
                   onChange={(e) => update(row.id, { duration_min: parseInt(e.target.value) || 0 })}
                   disabled={!editable}
-                  className="w-full bg-transparent border-b border-champagne/20 focus:border-champagne text-cream py-2.5 focus:outline-none disabled:opacity-50"
+                  className="w-full bg-transparent border-b border-champagne/20 focus:border-champagne text-cream py-2.5 disabled:opacity-50"
                 />
               </div>
               <div className="flex items-center justify-end pb-1">
                 {rows.length > 1 && editable && (
                   <button
                     type="button"
-                    onClick={() => removeRow(row.id)}
+                    aria-label={`Tag ${i + 1} entfernen`}
+                    onClick={() => removeRow(row.id, i)}
                     className="text-cream/40 hover:text-champagne text-[10px] uppercase tracking-[0.25em]"
                   >
                     entfernen
@@ -219,15 +244,16 @@ export function PushForm({ weekRange, weekKey, weekDays, existing, history }: Pr
           )}
 
           <div className="pt-2">
-            <label className="eyebrow text-cream/65 mb-1.5 block">Hinweis (optional)</label>
+            <label htmlFor="push-note" className="eyebrow text-cream/65 mb-1.5 block">Hinweis (optional)</label>
             <input
+              id="push-note"
               type="text"
               value={note}
               onChange={(e) => setNote(e.target.value.slice(0, 240))}
               maxLength={240}
               disabled={!editable}
               placeholder="z.B. Match-Partner schon angefragt"
-              className="w-full bg-transparent border-b border-champagne/20 focus:border-champagne text-cream py-2.5 placeholder-cream/25 focus:outline-none disabled:opacity-50"
+              className="w-full bg-transparent border-b border-champagne/20 focus:border-champagne text-cream py-2.5 placeholder-cream/25 disabled:opacity-50"
             />
           </div>
 
@@ -237,18 +263,17 @@ export function PushForm({ weekRange, weekKey, weekDays, existing, history }: Pr
             15 Minuten vorher LIVE sein.
           </p>
 
-          {error && (
-            <p className="text-champagne/70 text-xs italic">{error}</p>
-          )}
-          {info && (
-            <p className="text-champagne/85 text-xs italic">{info}</p>
-          )}
+          {error && <p role="alert" className="text-champagne text-sm">{error}</p>}
+          <p role="status" id="push-status" className="text-cream/80 text-sm">
+            {submitting ? "Wunsch wird gespeichert…" : info || hint}
+          </p>
 
           <div className="flex items-center gap-3 pt-2">
             {editable && (
               <button
                 type="submit"
-                disabled={!allValid || submitting}
+                aria-describedby="push-status"
+                disabled={!!hint || submitting}
                 className="btn-cta btn-shimmer disabled:opacity-40 disabled:cursor-not-allowed"
               >
                 {submitting ? "Sende…" : existing ? "Aktualisieren" : "Einreichen"}

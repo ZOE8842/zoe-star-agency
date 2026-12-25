@@ -1,11 +1,12 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { berlinDate } from "@/lib/push/time";
 import { submitAbsence } from "./actions";
 import {
   absenceDate,
+  validateAbsence,
   ABSENCE_REASONS,
   ABSENCE_REASON_LABEL,
   ABSENCE_STATUS_LABEL,
@@ -37,14 +38,13 @@ export function AbsenceForm({ history }: Props) {
   const [error, setError] = useState<string | null>(null);
   const [info, setInfo] = useState<string | null>(null);
 
-  const ready = useMemo(
-    () => !!reason && !!start && !!end && start <= end,
-    [reason, start, end],
-  );
+  const hint = reason
+    ? validateAbsence({ reason, period_start: start, period_end: end, note }).error
+    : "Bitte wähle einen Grund für die Abmeldung.";
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (submitting || !reason) return;
+    if (submitting || !reason || hint) return;
     setError(null);
     setInfo(null);
     setSubmitting(true);
@@ -75,70 +75,80 @@ export function AbsenceForm({ history }: Props) {
       <section className="border border-champagne/15 p-5 md:p-7 mb-10">
         <p className="eyebrow mb-5">Sag uns kurz Bescheid</p>
 
-        <form onSubmit={submit}>
+        <form className="[&_:focus-visible]:outline-2 [&_:focus-visible]:outline-offset-4 [&_:focus-visible]:outline-champagne" onSubmit={submit} onChange={() => setInfo(null)}>
           <fieldset disabled={submitting} className="space-y-7 min-w-0">
-          <div>
-            <label className="eyebrow text-cream/65 mb-2.5 block">Grund</label>
+          <fieldset>
+            <legend className="eyebrow text-cream/65 mb-2.5 block">Grund (Pflicht)</legend>
             <div className="flex flex-wrap gap-2">
               {ABSENCE_REASONS.map((r) => (
                 <button
                   key={r}
                   type="button"
-                  onClick={() => setReason(r)}
+                  aria-pressed={reason === r}
+                  onClick={() => { setReason(r); setInfo(null); setError(null); }}
                   className={`px-4 py-2.5 text-sm border transition-all ${
                     reason === r
                       ? "border-champagne bg-champagne/10 text-champagne"
                       : "border-champagne/20 text-cream/70 hover:border-champagne/50 hover:text-cream"
                   }`}
                 >
-                  {reason === r && <span className="mr-1.5">✓</span>}
+                  {reason === r && <span aria-hidden="true" className="mr-1.5">✓</span>}
                   {ABSENCE_REASON_LABEL[r]}
                 </button>
               ))}
             </div>
-          </div>
+          </fieldset>
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
             <div>
-              <label className="eyebrow text-cream/65 mb-2.5 block">Von</label>
+              <label htmlFor="absence-start" className="eyebrow text-cream/65 mb-2.5 block">Von</label>
               <input
                 type="date"
+                id="absence-start"
+                required
                 value={start}
                 onChange={(e) => setStart(e.target.value)}
-                className="w-full bg-transparent border-b border-champagne/20 focus:border-champagne text-cream py-2.5 focus:outline-none"
+                className="w-full bg-transparent border-b border-champagne/20 focus:border-champagne text-cream py-2.5"
               />
             </div>
             <div>
-              <label className="eyebrow text-cream/65 mb-2.5 block">Bis</label>
+              <label htmlFor="absence-end" className="eyebrow text-cream/65 mb-2.5 block">Bis</label>
               <input
                 type="date"
+                id="absence-end"
+                required
                 value={end}
                 onChange={(e) => setEnd(e.target.value)}
-                className="w-full bg-transparent border-b border-champagne/20 focus:border-champagne text-cream py-2.5 focus:outline-none"
+                className="w-full bg-transparent border-b border-champagne/20 focus:border-champagne text-cream py-2.5"
               />
             </div>
           </div>
 
           <div>
-            <label className="eyebrow text-cream/65 mb-2.5 block">
+            <label htmlFor="absence-note" className="eyebrow text-cream/65 mb-2.5 block">
               Nachricht {reason === "sonstiges" ? "(Pflicht)" : "(optional)"}
             </label>
             <textarea
+              id="absence-note"
+              required={reason === "sonstiges"}
               value={note}
               onChange={(e) => setNote(e.target.value.slice(0, 240))}
               rows={3}
               maxLength={240}
               placeholder="Was wir wissen sollten."
-              className="w-full bg-transparent border-b border-champagne/20 focus:border-champagne text-cream py-2.5 placeholder-cream/25 focus:outline-none resize-none"
+              className="w-full bg-transparent border-b border-champagne/20 focus:border-champagne text-cream py-2.5 placeholder-cream/25 resize-none"
             />
           </div>
 
-          {error && <p className="text-champagne/70 text-xs italic">{error}</p>}
-          {info && <p className="text-champagne/85 text-xs italic">{info}</p>}
+          {error && <p role="alert" className="text-champagne text-sm">{error}</p>}
+          <p role="status" id="absence-status" className="text-cream/80 text-sm">
+            {submitting ? "Abmeldung wird gespeichert…" : info || hint}
+          </p>
 
           <button
             type="submit"
-            disabled={!ready || submitting}
+            aria-describedby="absence-status"
+            disabled={!!hint || submitting}
             className="btn-cta btn-shimmer disabled:opacity-40 disabled:cursor-not-allowed"
           >
             {submitting ? "Sende…" : "Abmelden"}
