@@ -234,3 +234,27 @@ test('0090: Zugangszustand melden und in den Admin-Antworten anzeigen', async ()
   assert.equal((await ansicht(pg, r.auftrag.id)).zugang.zugang, 'halt')
   await assert.rejects(als(pg, 'authenticated', ADMIN, `select public.euler_agentursuche_zugang_melden('bereit', null, now())`))
 })
+
+test('0090: Zugangsstand ohne Auftrag lesbar (00 zu c367057, Variante b), nur fuer Admins', async () => {
+  const pg = await db()
+  const za = (rolle, uid) => als(pg, rolle, uid, `select public.euler_agentursuche_zugang_ansicht() r`).then(r0)
+  assert.equal(await za('authenticated', ADMIN), null)                                     // nie gemeldet -> null
+  await als(pg, 'service_role', null, `select public.euler_agentursuche_zugang_melden('halt', 'zugang_abgelehnt', now())`)
+  const r = await za('authenticated', ADMIN_FR)                                             // global, kein Bereich noetig
+  assert.deepEqual(Object.keys(r).sort(), ['eingang_at', 'grund', 'zeit', 'zugang'])
+  assert.equal(r.zugang, 'halt'); assert.equal(r.grund, 'zugang_abgelehnt')
+  await assert.rejects(za('authenticated', FREMD), {code: '42501'})                         // kein Admin
+  await assert.rejects(za('authenticated', null), {code: '42501'})
+  await pg.query(`update public.portal_settings set admin_ids = '{}'`)                     // Portalpause/kein Admin mehr
+  await assert.rejects(za('authenticated', ADMIN), {code: '42501'})
+  await assert.rejects(als(pg, 'anon', null, `select public.euler_agentursuche_zugang_ansicht()`))      // revoke anon
+  await assert.rejects(als(pg, 'service_role', null, `select public.euler_agentursuche_zugang_ansicht()`))
+  await assert.rejects(als(pg, 'authenticated', ADMIN, `select * from public.euler_agentursuche_zugang`))
+})
+
+test('0090: Hinweistext wie im Vertrag (Pflichttext mit ß)', async () => {
+  const pg = await db()
+  const h = (await anfragen(pg, 'ZOE STAR')).auftrag.hinweis
+  assert.equal(h, 'Katalogtreffer (Euler), kein Beleg für eine Mitgliedschaft. Maßgeblich bleibt Backstage. '
+                + 'Daraus folgt keine Freigabe und keine Aktivierung.')
+})

@@ -237,7 +237,7 @@ class Direktpruefung0545(unittest.TestCase):
         self.assertIsInstance(antwort["treffer"], list)
         for t_ in antwort["treffer"]:
             self.assertEqual(set(t_), {"agency_id", "name"})
-        self.assertIn("kein Nachweis einer Mitgliedschaft", antwort["hinweis"])
+        self.assertIn("kein Beleg für eine Mitgliedschaft", antwort["hinweis"])
 
     def test_gruende_je_status(self):
         for status, grund, erwartet in (("gesperrt", "halt", 200), ("gesperrt", "erfunden", 409),

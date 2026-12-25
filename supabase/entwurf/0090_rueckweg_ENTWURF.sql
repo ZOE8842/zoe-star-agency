@@ -9,6 +9,7 @@ drop function if exists public.euler_agentursuche_ergebnis(uuid, uuid, text, tex
 drop function if exists public.euler_agentursuche_uebernahme(uuid);
 drop function if exists public.euler_agentursuche_offen(int);
 drop function if exists public.euler_agentursuche_loeschlauf_ueberfaellig();
+drop function if exists public.euler_agentursuche_zugang_ansicht();
 drop function if exists public.euler_agentursuche_ansicht(uuid);
 drop function if exists public.euler_agentursuche_anfragen(text, text);
 drop function if exists public.euler__ansicht(public.euler_agentursuche);

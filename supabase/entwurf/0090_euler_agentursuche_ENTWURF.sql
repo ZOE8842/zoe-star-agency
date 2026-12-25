@@ -157,7 +157,7 @@ create or replace function public.euler__ansicht(a public.euler_agentursuche)
 returns jsonb language sql stable as $$
   select jsonb_build_object('id', a.id, 'status', a.status, 'grund', a.grund, 'treffer', a.treffer,
     'has_more', a.has_more, 'messzeit', a.messzeit, 'angefragt_at', a.angefragt_at, 'bereich', a.bereich,
-    'hinweis', 'Katalogtreffer (Euler), kein Nachweis einer Mitgliedschaft. Massgeblich bleibt Backstage. '
+    'hinweis', 'Katalogtreffer (Euler), kein Beleg für eine Mitgliedschaft. Maßgeblich bleibt Backstage. '
                || 'Daraus folgt keine Freigabe und keine Aktivierung.')
 $$;
 
@@ -213,6 +213,19 @@ begin
   select letzter_lauf into l from public.euler_agentursuche_loeschlauf where id = 1;
   return jsonb_build_object('ok', true, 'letzter_lauf', l,
                             'ueberfaellig', l is not null and now() - l > interval '12 hours');
+end $$;
+
+-- Zugangsstand ohne Auftrag (00 zu c367057, Variante b): sonst waere ein Halt vor der ersten Anfrage unsichtbar.
+-- Nur Admins (gleiche Pruefung wie loeschlauf_ueberfaellig, Portalpause ueber portal_is_allowed_admin), kein Bereich
+-- noetig, weil der Zugang global ist. Antwort direkt {zugang, grund, zeit, eingang_at} bzw. null (nie gemeldet).
+-- Kein Admin: Fehler 42501, damit "verboten" nie wie "nie gemeldet" (null) aussieht.
+create or replace function public.euler_agentursuche_zugang_ansicht()
+returns jsonb language plpgsql stable security definer set search_path = public as $$
+begin
+  if auth.uid() is null or public.portal_is_allowed_admin() is not true then
+    raise exception 'forbidden' using errcode = '42501';
+  end if;
+  return public.euler__zugang();
 end $$;
 
 -- ---------------------------------------------------------------------------------------------------------
@@ -314,13 +327,13 @@ revoke all on function public.euler__grund_ok(text, text), public.euler__treffer
   public.euler__warnung(), public.euler__zugang(),
   public.euler_agentursuche_zugang_melden(text, text, timestamptz),
   public.euler_agentursuche_anfragen(text, text), public.euler_agentursuche_ansicht(uuid),
-  public.euler_agentursuche_loeschlauf_ueberfaellig(), public.euler_agentursuche_offen(int),
-  public.euler_agentursuche_uebernahme(uuid),
+  public.euler_agentursuche_loeschlauf_ueberfaellig(), public.euler_agentursuche_zugang_ansicht(),
+  public.euler_agentursuche_offen(int), public.euler_agentursuche_uebernahme(uuid),
   public.euler_agentursuche_ergebnis(uuid, uuid, text, text, jsonb, boolean, timestamptz),
   public.euler_agentursuche_loeschlauf()
   from public, anon, authenticated, service_role;
 grant execute on function public.euler_agentursuche_anfragen(text, text), public.euler_agentursuche_ansicht(uuid),
-  public.euler_agentursuche_loeschlauf_ueberfaellig() to authenticated;
+  public.euler_agentursuche_loeschlauf_ueberfaellig(), public.euler_agentursuche_zugang_ansicht() to authenticated;
 grant execute on function public.euler_agentursuche_offen(int), public.euler_agentursuche_uebernahme(uuid),
   public.euler_agentursuche_ergebnis(uuid, uuid, text, text, jsonb, boolean, timestamptz),
   public.euler_agentursuche_loeschlauf(), public.euler_agentursuche_zugang_melden(text, text, timestamptz)

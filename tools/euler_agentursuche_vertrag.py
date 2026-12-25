@@ -19,7 +19,7 @@ Entscheidung Bauleitung UI-0514 (25.12.2026):
   berechtigten Bereich; die Messzeit ist sichtbar.
 * Treffer nur oeffentliche Agenturbezeichnung und Agentur-ID (als Text ausgeben), keine Personen- oder
   Creator-Namen, keine Suchtexte in Protokollen (verlauf enthaelt nur Status und Zeit).
-* Treffer sind kein Nachweis einer Mitgliedschaft. Daraus folgt keine externe Aktivierung.
+* Treffer sind kein Beleg fuer eine Mitgliedschaft. Daraus folgt keine externe Aktivierung.
 
 Bauleitung DIREKTPRUEFUNG-0545 Punkt 3 (25.12.2026):
 * Ergebnis ohne Treffer ist einheitlich eine leere Liste (bei jedem Status ausser "ok").
@@ -78,7 +78,7 @@ GRUENDE = {
 SERVER_GRUENDE = {"unklar": "uebernahme_frist", "abgelaufen": None}
 
 ADMIN_FELDER = ("id", "status", "grund", "treffer", "has_more", "messzeit", "angefragt_at", "bereich", "hinweis")
-HINWEIS = ("Katalogtreffer (Euler), kein Nachweis einer Mitgliedschaft. Massgeblich bleibt Backstage. "
+HINWEIS = ("Katalogtreffer (Euler), kein Beleg f\u00fcr eine Mitgliedschaft. Ma\u00dfgeblich bleibt Backstage. "
            "Daraus folgt keine Freigabe und keine Aktivierung.")
 
 
