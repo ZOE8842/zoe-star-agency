@@ -84,6 +84,11 @@ export default async function AdminPage({
   const greeting = () => t(greetingKey(new Date().getHours()));
 
   const now = new Date();
+  const recentFrom = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000).toISOString();
+  const recentProfiles = supabase.from("profiles")
+    .select("id, display_name, tiktok_username, role, joined_at, avatar_url")
+    .eq("role", "creator")
+    .gte("joined_at", recentFrom).lte("joined_at", now.toISOString());
 
   // Bei Manager: alle Creator-Queries auf manager_id = self scopen
   const scopedProfiles = supabase
@@ -109,25 +114,20 @@ export default async function AdminPage({
     isAdmin
       ? supabase.from("support_tickets").select("id", { count: "exact", head: true })
           .in("status", ["open", "in_progress"])
-      : Promise.resolve({ count: 0 }),
+      : Promise.resolve({ count: 0, error: null }),
     isAdmin
       ? supabase.from("invites").select("id", { count: "exact", head: true }).is("used_at", null).or(inviteWindow(now))
-      : Promise.resolve({ count: 0 }),
+      : Promise.resolve({ count: 0, error: null }),
     supabase.from("events").select("id", { count: "exact", head: true })
       .eq("status", "open").gte("start_at", now.toISOString()),
-    isAdmin
-      ? supabase.from("profiles")
-          .select("id, display_name, tiktok_username, role, joined_at, avatar_url")
-          .order("joined_at", { ascending: false }).limit(5)
-      : supabase.from("profiles")
-          .select("id, display_name, tiktok_username, role, joined_at, avatar_url")
-          .eq("manager_id", profile.id)
-          .order("joined_at", { ascending: false }).limit(5),
+    (isAdmin ? recentProfiles : recentProfiles.eq("manager_id", profile.id))
+      .order("joined_at", { ascending: false }).order("id").limit(5),
     isAdmin
       ? supabase.from("invites")
           .select("id, code, intended_role, used_at, expires_at, created_at")
-          .order("created_at", { ascending: false }).limit(5)
-      : Promise.resolve({ data: [] }),
+          .gte("created_at", recentFrom).lte("created_at", now.toISOString())
+          .order("created_at", { ascending: false }).order("id").limit(5)
+      : Promise.resolve({ data: [], error: null }),
     isAdmin
       ? supabase.from("support_tickets")
           .select("id, subject, status, created_at, creator_id")
@@ -135,15 +135,18 @@ export default async function AdminPage({
       : Promise.resolve({ data: [], error: null }),
   ]);
 
-  const totalUsers = totalUsersRes.count ?? 0;
-  const activeCreators = activeCreatorsRes.count ?? 0;
-  const openTickets = openTicketsRes.count;
+  const totalUsers = knownCount(totalUsersRes);
+  const activeCreators = knownCount(activeCreatorsRes);
+  const openTickets = knownCount(openTicketsRes);
   const hasOpenTickets = (openTickets ?? 0) > 0;
-  const openInvites = openInvitesRes.count;
+  const openInvites = knownCount(openInvitesRes);
   const openItems = openTickets == null || openInvites == null ? null : openInvites + openTickets;
-  const upcomingEvents = upcomingEventsRes.count ?? 0;
+  const upcomingEvents = knownCount(upcomingEventsRes);
   const recentSignups = recentSignupsRes.data ?? [];
   const recentInvites = recentInvitesRes.data ?? [];
+  const signupsFailed = !!recentSignupsRes.error || !recentSignupsRes.data;
+  const invitesFailed = isAdmin && (!!recentInvitesRes.error || !recentInvitesRes.data);
+  const recentBadge = signupsFailed || invitesFailed ? null : (recentSignups.length + recentInvites.length || null);
   const recentTickets = recentTicketsRes.data ?? [];
 
   // OPERATIONS-OVERVIEW · alle offenen Anfragen / Reviews zentral
@@ -658,7 +661,7 @@ export default async function AdminPage({
         {/* STATS · collapsed by default */}
         <AdminSection
           title="Netzwerk-Zahlen"
-          hint={`${totalUsers} Users · ${activeCreators} aktive Creator · ${upcomingEvents} Events`}
+          hint={`${totalUsers ?? "–"} Users · ${activeCreators ?? "–"} aktive Creator · ${upcomingEvents ?? "–"} Events`}
           badge={isAdmin && openItems ? openItems : null}
           warn={isAdmin && hasOpenTickets}
         >
@@ -829,8 +832,8 @@ export default async function AdminPage({
         {/* ACTIVITY FEEDS · collapsed by default */}
         <AdminSection
           title="Neue Creator & Einladungen"
-          hint={isAdmin ? "Signups · Invites · letzte 7 Tage" : "Signups · letzte 7 Tage"}
-          badge={recentSignups.length + (isAdmin ? recentInvites.length : 0) || null}
+          hint={isAdmin ? "Letzte 7 Tage · bis zu 5 pro Liste" : "Letzte 7 Tage · bis zu 5 Creator"}
+          badge={recentBadge}
         >
         <div className={`grid ${isAdmin ? "md:grid-cols-2" : "md:grid-cols-1"} gap-6`}>
           {/* Recent Signups */}
@@ -839,8 +842,10 @@ export default async function AdminPage({
               <p className="eyebrow">{t("admin.recent_creators")}</p>
               <Link href="/portal/admin/users" className="text-champagne text-[10px] uppercase tracking-[0.2em] hover:text-champagne-300">{t("common.all_link")}</Link>
             </div>
-            {recentSignups.length === 0 ? (
-              <p className="editorial-empty">{t("admin.empty_roster")}</p>
+            {signupsFailed ? (
+              <p role="status">Neue Creator konnten nicht geladen werden.</p>
+            ) : recentSignups.length === 0 ? (
+              <p className="editorial-empty">Keine neuen Creator in den letzten 7 Tagen.</p>
             ) : (
               <ul className="space-y-3">
                 {recentSignups.map((p) => (
@@ -873,8 +878,10 @@ export default async function AdminPage({
               <p className="eyebrow">{t("admin.recent_invites")}</p>
               <Link href="/portal/admin/invites" className="text-champagne text-[10px] uppercase tracking-[0.2em] hover:text-champagne-300">{t("common.all_link")}</Link>
             </div>
-            {recentInvites.length === 0 ? (
-              <p className="editorial-empty">{t("admin.empty_invites")}</p>
+            {invitesFailed ? (
+              <p role="status">Einladungen konnten nicht geladen werden.</p>
+            ) : recentInvites.length === 0 ? (
+              <p className="editorial-empty">Keine neuen Einladungen in den letzten 7 Tagen.</p>
             ) : (
               <ul className="space-y-3">
                 {recentInvites.map((i) => {
