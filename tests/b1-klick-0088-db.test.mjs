@@ -15,8 +15,8 @@ const M = process.env.ZOE_0088_SQL ? readFileSync(process.env.ZOE_0088_SQL, 'utf
 const BACK = read('supabase/entwurf/0088_rueckweg_ENTWURF.sql')
 const FIX = read('tests/fixtures/0088_eingespielt_2026-12-23.sql')
 // REGEL-0646: 0089 (Scout-Zugang, gemeinsame Kandidatenregel live_ist_kandidat) wird NICHT ins Repo kopiert,
-// sondern per git show aus dem 0089-Stand geladen (ZOE_0089_REF, Standard 834a472).
-const REF89 = process.env.ZOE_0089_REF || '834a472'
+// sondern per git show aus dem 0089-Stand geladen (ZOE_0089_REF, Standard 2e70ce3).
+const REF89 = process.env.ZOE_0089_REF || '2e70ce3'
 const ausGit = (p) => execFileSync('git', ['show', REF89 + ':' + p], {cwd: new URL('..', import.meta.url), encoding: 'utf8'}).replace(/\r\n/g, '\n')
 let M89, BACK89
 const lade89 = () => {
@@ -1336,17 +1336,16 @@ test('REGEL-0646 Rechte: live_ist_kandidat fuer anon/authenticated gesperrt', as
     assert.equal(await fehler(h.as(role, A, `select public.live_ist_kandidat('sec_anna', true, '{}')`)), 'permission_denied', role)
 })
 
-test('Rueckweg 0088 dann 0089: Ausgangsstand normiert, live_ist_kandidat bleibt gesperrt', async () => {
+test('Rueckweg 0088 dann 0089: Ausgangsstand normiert, live_ist_kandidat entfernt (gehoert allein 0089, ab 2e70ce3)', async () => {
   const basis = (await (await db({kette: []})).pg.query(NORM)).rows
   assert.equal(basis.find((r) => r.proname === 'live_decide').h, 'f00809b75e5f2d41d1495134bf394c41')
   const h = await db({kette: ['89', '88', 'r88', 'r89']})
   assert.deepEqual((await h.pg.query(NORM)).rows, basis)
   assert.deepEqual((await h.pg.query(`select proname from pg_proc where proname like 'live_take%'`)).rows, [])
+  // Pruefer A P3-a: Der 0089-Rueckweg loescht live_ist_kandidat jetzt mit, der Ausgangsstand ist damit exakt erreicht
   const r = (await h.pg.query(`select to_regclass('public.live_take_orders') o, to_regclass('public.portal_scout_access') s,
     to_regprocedure('public.live_ist_kandidat(text,boolean,text[])')::text k`)).rows[0]
-  assert.deepEqual(r, {o: null, s: null, k: 'live_ist_kandidat(text,boolean,text[])'})
-  for (const role of ['anon', 'authenticated'])
-    assert.equal(await fehler(h.as(role, A, `select public.live_ist_kandidat('x', true, '{}')`)), 'permission_denied', role)
+  assert.deepEqual(r, {o: null, s: null, k: null})
 })
 
 test('0089-Rueckweg bei bestehendem 0088 bricht ab (Sperre im 0089-Rueckweg, 03+21)',

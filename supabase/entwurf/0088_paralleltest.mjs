@@ -30,7 +30,7 @@ const BASE = part('BASE'), FIX_GRANTS = part('FIX_GRANTS'), KETTE_VOR = part('KE
 assert.match(BASE, /create table public\.live_check_attempts/)
 const MODUS = process.argv[3] || 'basis'
 assert.ok(['basis', '89vor88'].includes(MODUS), 'Modus basis|89vor88')
-const REF89 = process.env.ZOE_0089_REF || '834a472'
+const REF89 = process.env.ZOE_0089_REF || '2e70ce3'
 assert.match(REF89, /^[0-9a-f]{7,40}$/, 'ZOE_0089_REF muss ein Commit sein')
 const ausGit = (p) => execFileSync('git', ['-C', WT, 'show', REF89 + ':' + p], {encoding: 'utf8'}).replace(/\r\n/g, '\n')
 const SPAETER = JSON.parse(T.match(/const SPAETER = (\[[^\]]*\])/)[1].replace(/'/g, '"').replace(/\s+/g, ' '))
@@ -482,13 +482,12 @@ try {
         const ist = (await c.query(NORM)).rows
         const rest = (await c.query(`select (select count(*)::int from pg_proc where proname like 'live_take%') take,
           to_regclass('public.live_take_orders')::text o, to_regclass('public.portal_scout_access')::text s,
-          to_regprocedure('public.live_ist_kandidat(text,boolean,text[])')::text k,
-          has_function_privilege('authenticated', 'public.live_ist_kandidat(text,boolean,text[])', 'execute') auth_darf,
-          has_function_privilege('anon', 'public.live_ist_kandidat(text,boolean,text[])', 'execute') anon_darf`)).rows[0]
+          to_regprocedure('public.live_ist_kandidat(text,boolean,text[])')::text k`)).rows[0]
         const ld = ist.find((r) => r.proname === 'live_decide')?.h
-        ok(`13 ${MODUS} ${name}: Ausgangsstand normiert (live_decide ${ld}), live_ist_kandidat bleibt gesperrt`,
+        // Pruefer A P3-a: der 0089-Rueckweg (ab 2e70ce3) loescht live_ist_kandidat, Ausgangsstand exakt
+        ok(`13 ${MODUS} ${name}: Ausgangsstand normiert (live_decide ${ld}), live_ist_kandidat entfernt`,
           JSON.stringify(ist) === JSON.stringify(basis) && ld === 'f00809b75e5f2d41d1495134bf394c41' && rest.take === 0 && rest.o === null
-            && rest.s === null && rest.k === 'live_ist_kandidat(text,boolean,text[])' && rest.auth_darf === false && rest.anon_darf === false,
+            && rest.s === null && rest.k === null,
           JSON.stringify(rest))
         await c.end()
       }
