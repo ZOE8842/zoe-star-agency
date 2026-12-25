@@ -89,6 +89,12 @@ export function RefreshButton() {
     }
     const measure = () => setHeaderBottom(Math.ceil(header.getBoundingClientRect().bottom));
     measure();
+    // Pruefer B P3 (25.12.): aeltere Browser ohne ResizeObserver (Safari vor 13.1) nicht abstuerzen lassen,
+    // dann nur bei Fenstergroesse neu messen.
+    if (typeof ResizeObserver === "undefined") {
+      window.addEventListener("resize", measure);
+      return () => window.removeEventListener("resize", measure);
+    }
     const observer = new ResizeObserver(measure);
     observer.observe(header, { box: "border-box" });
     return () => observer.disconnect();
