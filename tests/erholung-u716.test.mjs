@@ -16,7 +16,8 @@ async function mount(queryImpl, start='live', market='DE') {
   nodes.dialog = {open: false, innerHTML: '', dataset: {}, addEventListener() {}, showModal() { this.open = true }, close() { this.open = false }, querySelector() { return null }}
   const root = {querySelector: lookup, addEventListener: (k, fn) => handlers[k] = fn}
   const store = {getItem: (k) => storage.get(k), setItem: (k, v) => storage.set(k, v)}
-  const window = {sessionStorage: store, localStorage: store, location: {assign() {}}, scrollTo() {}, addEventListener() {}, removeEventListener() {}, dispatchEvent() {}}
+  const events = {}
+  const window = {sessionStorage: store, localStorage: store, location: {assign() {}}, scrollTo() {}, addEventListener(k, fn) { events[k] = fn }, removeEventListener() {}, dispatchEvent() {}}
   const ctx = vm.createContext({window, AbortController, Event, setInterval() {}, clearInterval() {}, setTimeout() { return 0 }, clearTimeout() {}})
   vm.runInContext(read('public/zoe-ui/zoe.js'), ctx)
   let invalidate = () => {}
@@ -25,7 +26,7 @@ async function mount(queryImpl, start='live', market='DE') {
   window.ZoeUI.mount({shadowRoot: root}, {query, decide() {}, subscribe(fn) { invalidate = fn; return () => {} }}, {start, market})
   for (let i = 0; i < 4; i++) await settle()
   const tick = async () => { invalidate(); for (let i = 0; i < 6; i++) await settle() }
-  return {tick, stale: () => lookup('#stale').innerHTML, body: () => Object.values(nodes).map((x) => x?.innerHTML ?? '').join(' '), calls: () => n}
+  return {tick, storageEvent: key => events.storage({key}), stale: () => lookup('#stale').innerHTML, body: () => Object.values(nodes).map((x) => x?.innerHTML ?? '').join(' '), calls: () => n}
 }
 
 const item = (handle) => ({id: 'sec-' + handle, market: 'DE', handle, live: true, eligible: 'free', status: 'active', version: 1, own: false})
@@ -71,4 +72,25 @@ for(const market of ['DE','FR']) test(market+' Scout ohne leeren Wechsel, eigene
  const own=await mount(()=>ok([]),'own',market)
  assert.match(own.body(),/data-a="grid"/)
  assert.match(own.body(),/data-a="list"/)
+})
+
+test('Langsamer Erstabruf bleibt sichtbar, gebündelte Folgeabfrage bringt den neuen Stand', async () => {
+  let first, second
+  const ui = await mount(n => new Promise(resolve => {
+    if (n === 1) first = resolve
+    else second = resolve
+  }))
+  ui.storageEvent('zoe.refresh.auto.v1.FR.jetzt_live')
+  assert.equal(ui.calls(), 1, 'fremder Startzeitpunkt ist keine Datenänderung')
+  await ui.tick()
+  await ui.tick()
+  assert.equal(ui.calls(), 1, 'noch keine Parallelabfrage')
+  first(ok(['anna']))
+  await settle()
+  assert.match(ui.body(), /@anna/)
+  assert.equal(ui.calls(), 2)
+  second(ok(['bert']))
+  await settle()
+  assert.match(ui.body(), /@bert/)
+  assert.equal(ui.calls(), 2)
 })

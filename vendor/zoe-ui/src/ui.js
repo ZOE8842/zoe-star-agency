@@ -561,7 +561,7 @@ function mount(el,api,opts={}){
  }
  function textSheet(title,str){show(bar(title)+'<textarea readonly>'+esc(str)+'</textarea>'+btn('copy',ic('Copy',17)+'Text kopieren','primary'))}
  /* 2212: true, solange ein Abruf laeuft (Knopf zeigt das, kein zweiter manueller Abruf) */
- let busy=false;
+ let busy=false,refreshQueued=false;
  /* FEHLERABSCHLUSS-0559: Beobachter des Aktualisieren-Platzhalters (einmal je Montage) */
  let slotObs=null;
  const markBusy=on=>{const el=$('header .reload');if(el&&el.classList&&el.classList.toggle)el.classList.toggle('busy',on)};
@@ -569,6 +569,7 @@ function mount(el,api,opts={}){
  if(disposed)return;
  // Sortieren oder Aktualisieren vor Ablauf der Suchpause benutzt bereits den neuen Text.
  clearTimeout(throttle);
+ refreshQueued=false;
  const now=++token;
  busy=true;markBusy(true);
  // Erstantwort bleibt aus. Nur Hilfe anzeigen, keinen zweiten Aufruf starten.
@@ -612,7 +613,11 @@ function mount(el,api,opts={}){
    const op=oid&&result.items.find(i=>i.id===oid);if(op){const y=dialog.scrollTop;profile(op);dialog.scrollTop=y}
    checkStale(true);return}
  resetView();$('#body').innerHTML='<p>'+(typeof e?.zoe==='string'?esc(e.zoe):'Daten konnten nicht geladen werden.')+'</p>'+btn('retry','Erneut versuchen','primary')}/* ZOE-Patch P4 */
- finally{if(slow!==null)clearTimeout(slow)}
+ finally{
+   if(slow!==null)clearTimeout(slow);
+   // Nur die noch aktuelle Ansicht darf eine vorgemerkte Aktualisierung nachholen.
+   if(!disposed&&token===now&&refreshQueued&&!pending)void refresh(true);
+ }
  }
  function paint(quiet){
  if(disposed||!result)return;
@@ -809,12 +814,19 @@ function mount(el,api,opts={}){
  const inputs=[...e.target.querySelectorAll('input')];try{await api.saveSlots(e.target.dataset.id,inputs.flatMap((f,i)=>f.value?[weekdays[i]+' '+f.value]:[]));close();await refresh();toast('Zeiten gespeichert')}catch{close();toast('Nicht gespeichert')}});
  dialog.addEventListener('cancel',e=>{e.preventDefault();close()});
  dialog.addEventListener('click',e=>{if(e.target===dialog&&e.clientX<dialog.getBoundingClientRect().left)close()});
- const reload=()=>{if(!pending)refresh(true)};/* ZOE-Patch P6: auch bei offenem Dialog/Suchfeld; Dialog bleibt offen */
- window.addEventListener('storage',reload);
+ // Eine spaete Antwort nicht durch jeden Timer oder Tabwechsel entwerten.
+ const reload=()=>{
+   if(disposed||pending)return;
+   if(busy){refreshQueued=true;return}
+   refresh(true)
+ };/* ZOE-Patch P6: auch bei offenem Dialog/Suchfeld; Dialog bleibt offen */
+ // Zeitstempel des Aktualisieren-Knopfs aus anderen Tabs sind keine neuen Fachdaten.
+ const onStorage=e=>{if(!e.key?.startsWith('zoe.refresh.auto.v1.'))reload()};
+ window.addEventListener('storage',onStorage);
  const unsubscribe=api.subscribe?.(reload);
  /* ZOE-1.5 M1: Menü und Kopf sofort, Daten folgen */
  header();$('#body').innerHTML='<p class="loading" role="status">Daten werden geladen …</p>';
  refresh();
- return {refresh:reload,destroy(){disposed=true;stopAuto();slotObs?.disconnect();bindings.abort();removeTiles();++token;close();clearTimeout(notice);clearTimeout(throttle);clearTimeout(leadTimer);++leadToken;clearInterval(staleTimer);unsubscribe?.();window.removeEventListener('storage',reload);brandCtl.dispose();root.innerHTML='';window.dispatchEvent(new Event('zoe:refresh-slot'));}};
+ return {refresh:reload,destroy(){disposed=true;stopAuto();slotObs?.disconnect();bindings.abort();removeTiles();++token;close();clearTimeout(notice);clearTimeout(throttle);clearTimeout(leadTimer);++leadToken;clearInterval(staleTimer);unsubscribe?.();window.removeEventListener('storage',onStorage);brandCtl.dispose();root.innerHTML='';window.dispatchEvent(new Event('zoe:refresh-slot'));}};
 }
 window.ZoeUI={mount};
