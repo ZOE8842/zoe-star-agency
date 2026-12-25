@@ -13,7 +13,7 @@
 // Beim Oeffnen der App und bei Rueckkehr in den Tab passiert dasselbe, hoechstens alle 2 Minuten.
 // Gerendert nur fuer den freigegebenen Admin (app/portal/admin/layout.tsx).
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { usePathname, useRouter } from "next/navigation";
 
@@ -79,6 +79,21 @@ export function RefreshButton() {
       window.removeEventListener("resize", sync);
     };
   }, [path]);
+  // Mit Supporter-Hinweisen kann der Kopf auf zwei Zeilen umbrechen.
+  const [headerBottom, setHeaderBottom] = useState(0);
+  useLayoutEffect(() => {
+    const header = dock?.closest("header");
+    if (!header) {
+      setHeaderBottom(0);
+      return;
+    }
+    const measure = () => setHeaderBottom(Math.ceil(header.getBoundingClientRect().bottom));
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(header, { box: "border-box" });
+    return () => observer.disconnect();
+  }, [dock, path]);
+
   const run = useRef(0); // laufende Runde; eine neue Runde beendet die alte
   const bereich = path.startsWith("/portal/admin/events") ? "events" : "jetzt_live";
 
@@ -260,7 +275,7 @@ export function RefreshButton() {
     <>
       {dock ? createPortal(button, dock) : <div style={{display:"flex",justifyContent:"flex-end",paddingInline:8}}>{button}</div>}
       <span role="status" aria-live="polite" style={{
-        position:"fixed", top:"calc(env(safe-area-inset-top, 0px) + 78px)", right:12, zIndex:90,
+        position:"fixed", top:`max(calc(env(safe-area-inset-top, 0px) + 78px), ${headerBottom + 6}px)`, right:12, zIndex:90,
         maxWidth:"calc(100vw - 24px)", padding:"8px 12px", borderRadius:12, pointerEvents:"none",
         font:"500 14px/1.35 system-ui", background: failed ? "#852d17" : "#28282e", color:"#fff",
         opacity:showInfo ? 1 : 0,
