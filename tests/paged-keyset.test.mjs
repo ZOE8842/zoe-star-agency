@@ -116,7 +116,7 @@ test('readKeysetStabil: Ein- und Austritt waehrend des ersten Lesens -> erneut g
 test('readKeysetStabil: dauerhaftes Schreiben zwischen den Lesungen -> nach den Versuchen kein Stand (fail-closed)', async () => {
   const m = tabelle(1500)
   let n = 0
-  const unruhig = (after, size) => { m.set('z' + (n++), {id: 'z' + n, market: 'DE', room_id: 'x', status_at: 0}); return keysetSeite(m)(after, size) }
+  const unruhig = (after, size) => { { const k = 'z' + (n++); m.set(k, {id: k, market: 'DE', room_id: 'x', status_at: 0}) }; return keysetSeite(m)(after, size) }
   const r = await P.readKeysetStabil(unruhig, unruhig, 'id', {max: 8000, versuche: 2})
   assert.equal(r.data, null)
   assert.equal(r.error.code, 'incomplete_read')

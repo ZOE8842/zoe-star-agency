@@ -88,19 +88,20 @@ export async function readKeyset(
 
 // A1-Nacharbeit (Abnahme 2240): gleich viele Ein- und Austritte waehrend des Lesens. readKeyset allein
 // garantiert nur die durchgehend vorhandenen Zeilen. readKeysetStabil liest danach die SCHLUESSEL erneut
-// (gleiche Bedingung, nur die Schluesselspalte) und vergleicht die Mengen. Gleich = die Zeilenmenge
-// hat sich zwischen Beginn des ersten und Ende des zweiten Lesens nicht veraendert (ein Ein-/Austritt
-// dazwischen faellt auf). Abweichend: erneut lesen, hoechstens `versuche` Mal, sonst kein Stand
-// ("incomplete_read"). Keine atomare Momentaufnahme: Werte veraenderlicher Spalten koennen aus
-// verschiedenen Momenten stammen; ein Austritt und Wiedereintritt DERSELBEN Zeile zwischen den beiden
-// Lesungen faellt nicht auf (die Zeile ist dann aber vorhanden).
+// (gleiche Bedingung, nur die Schluesselspalte) und vergleicht die Mengen. Bei Gleichheit gilt
+// (Pruefer-Herleitung): jede Zeile, die waehrend der GANZEN zweiten Lesung vorhanden war, ist im
+// Ergebnis, und jede Zeile im Ergebnis war irgendwann vorhanden. Ein- und Austritte waehrend der
+// ersten Lesung (auch gleich viele) fallen als Abweichung auf -> erneut lesen, hoechstens `versuche`
+// Mal, sonst kein Stand ("incomplete_read"). Was erst waehrend der zweiten Lesung dazukommt, kann
+// fehlen (ohne gemeinsamen Datenstand unvermeidbar). Keine atomare Momentaufnahme: Werte
+// veraenderlicher Spalten koennen aus verschiedenen Momenten stammen.
 export async function readKeysetStabil(
   page: (after: string | null, size: number) => PromiseLike<{ data: unknown; error: ReadError | null }>,
   keys: (after: string | null, size: number) => PromiseLike<{ data: unknown; error: ReadError | null }>,
   key: string,
   opts: { max: number; versuche?: number },
 ): Promise<Rows> {
-  const versuche = Math.max(1, Math.min(opts.versuche ?? 2, 5));
+  const versuche = Math.max(1, Math.min(opts.versuche ?? 3, 5));
   for (let v = 0; v < versuche; v++) {
     const voll = await readKeyset(page, key, opts);
     if (voll.error || !voll.data) return voll;

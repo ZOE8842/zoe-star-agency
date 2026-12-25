@@ -145,7 +145,11 @@ export async function loadScoutSnapshot({ actor, market }: { actor: string; mark
     teamIds: pagedRows<DbTeamIdRow>("live_rooms (Team)", teamIds, LIMIT.rooms),
     // ZOE 1.6: gleiche Tagesregel wie ZOE-Ansicht und LIVE-Raster (Vortag ohne neue Meldung raus).
     // Vollstaendigkeit wird vorher an der ungefilterten Menge geprueft.
-    rooms: todayOnly(pagedRows<DbRoomRow>("live_rooms", rooms, LIMIT.rooms), now, (r) => Date.parse(r.status_at)),
+    // Pruefer P2.3: Keyset liefert nach id; fuer Gleichstands-Regeln in buildDbSnapshot ("erste gewinnt")
+    // die bisherige Reihenfolge wiederherstellen (status_at absteigend, dann market, room_id)
+    rooms: todayOnly(pagedRows<DbRoomRow>("live_rooms", rooms, LIMIT.rooms), now, (r) => Date.parse(r.status_at))
+      .sort((a, b) => (a.status_at < b.status_at ? 1 : a.status_at > b.status_at ? -1 : 0) ||
+        (a.market < b.market ? -1 : a.market > b.market ? 1 : 0) || (a.room_id < b.room_id ? -1 : a.room_id > b.room_id ? 1 : 0)),
     metrics: pagedRows<DbMetricRow>("live_room_metrics", metrics, LIMIT.metrics),
     checks: pagedRows<DbCheckRow>("live_eligibility_checks", checks, LIMIT.checks),
     decisions: pagedRows<DbDecisionRow>("live_decisions", decisions, LIMIT.decisions),
