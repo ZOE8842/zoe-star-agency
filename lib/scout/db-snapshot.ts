@@ -295,7 +295,9 @@ export function buildDbSnapshot(market: DbMarket, rows: DbRows, opts: DbOptions)
       room_id: r.room_id,
       ...(start !== null ? { start } : {}),
       eyes: pick("viewers_now"),
-      diamonds: pick("diamonds_session"),
+      // 7.1.9: room_ws-Diamanten sind hochgerechnet (Geschenke × Katalogpreis) -> kein Wert (unbekannt).
+      // Massgeblich ist die Quelle des verwendeten Satzes (Messzeile oder Raumzeile).
+      diamonds: (useMetric && m ? m.source : r.source) === "room_ws" ? undefined : pick("diamonds_session"),
       likes: pick("likes_total"),
       views: pick("viewers_total"),
     });

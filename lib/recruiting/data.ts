@@ -281,6 +281,7 @@ interface RoomRowDb {
   follower_count: number | null;
   observed_since: string | null;
   measured_at: string | null;
+  source: string;
 }
 
 export interface ProfileLogEntry {
@@ -318,7 +319,7 @@ export interface CreatorProfileView {
 
 const ROOM_COLS =
   "market,room_id,handle,handle_seen_at,started_at,first_seen_at,status,status_at,is_team,in_master," +
-  "likes_total,diamonds_session,viewers_total,follower_count,observed_since,measured_at";
+  "likes_total,diamonds_session,viewers_total,follower_count,observed_since,measured_at,source";
 
 export async function loadCreatorProfile(sb: SupabaseClient, creatorId: string, now: number): Promise<CreatorProfileView> {
   const [rooms, first, checks, alerts, decision, akte, log, watch, health] = await Promise.all([
@@ -359,7 +360,8 @@ export async function loadCreatorProfile(sb: SupabaseClient, creatorId: string, 
     measuredAt: ms(r.measured_at),
     observedSince: ms(r.observed_since),
     likes: num(r.likes_total),
-    diamonds: num(r.diamonds_session),
+    // 7.1.9: bei room_ws hochgerechnet (Geschenke × Katalogpreis) -> unbekannt, nie 0
+    diamonds: r.source === "room_ws" ? null : num(r.diamonds_session),
     viewersTotal: num(r.viewers_total),
     followerCount: num(r.follower_count),
     handle: r.handle,

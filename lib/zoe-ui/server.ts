@@ -496,7 +496,8 @@ function candRooms(data: LiveData): CandRoom[] {
     viewersTotal: r.row.viewers_total,
     likes: r.row.likes_total === null ? null : Number(r.row.likes_total),
     // Meine Creator 1.4: Raumverbindung erst nach Sitzungsbeginn -> Diamanten nur ab Beobachtung
-    diamondsPartial: r.row.diamonds_session !== null && late,
+    // room_ws-Diamanten sind unbekannt (siehe diamonds), dann auch kein Teilwert-Kennzeichen
+    diamondsPartial: r.row.diamonds_session !== null && late && r.row.source !== "room_ws",
     ...(late ? { lateObserve: true } : {}),
   };
   });

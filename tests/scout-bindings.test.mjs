@@ -220,7 +220,8 @@ test("Abbildung: Entscheidungen, Pruefung, Quellen, eigene Creator mit Vorrang",
   assert.equal(de.profiles.some((p) => p.sec_uid === "sid_old_team"), false);
   const anna = de.rooms.find((r) => r.sec_uid === "sid_anna");
   // juengere Messung ersetzt den ganzen Satz; dort fehlende Kennzahlen bleiben leer (kein Mischen von Zeitpunkten)
-  assert.deepEqual([anna.eyes, anna.diamonds, anna.views], [77, 99, undefined]);
+  // 7.1.9 (25.12.): room_ws-Diamanten sind hochgerechnet, daher unbekannt statt 99
+  assert.deepEqual([anna.eyes, anna.diamonds, anna.views], [77, undefined, undefined]);
   assert.equal(de.rooms.find((r) => r.sec_uid === "sid_end").live, false);
   assert.equal(de.rooms.some((r) => r.source === "feed" && r.sec_uid === "sid_team"), false);
   assert.deepEqual(de.feed.ok, false); // degraded ist kein ok
