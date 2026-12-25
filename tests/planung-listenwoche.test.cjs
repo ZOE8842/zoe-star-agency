@@ -115,3 +115,37 @@ test("Bei genau 48 Stunden bleibt die Vorschau erreichbar und nach Ablauf die Na
   assert.equal((await old.mod.deviceKlaerenAction(true)).ok,true);
   assert.deepEqual(old.calls.map(c=>c.name),["push_device_plan"]);
 });
+
+test("Archiv liest genau eine ältere Mittwochsrunde ohne Schreib- oder Sendeaktion", async () => {
+  const entry = {creator_id:"11111",handle:"eins",device_status:"unklar",order_offen:false,origin:"gruppe"};
+  const rows = [entry,{...entry,creator_id:"22222",origin:"test"},{...entry,creator_id:"33333",order_offen:true},
+    {...entry,creator_id:"44444",device_status:"zugestellt"}];
+  const f = fixture({},true,{roster_complete:false,roster_synced_at:null,rows});
+  const result = await f.mod.deviceArchiveAction("2026-12-16");
+  assert.equal(result.ok,true);
+  assert.equal(result.week,"2026-12-16");
+  assert.deepEqual(result.entries,[{handle:"eins",status:"unklar"}]);
+  assert.deepEqual(f.calls,[{name:"push_device_plan",args:{p_market:"DE",p_week_start:"2026-12-16"}}]);
+  assert.equal((await f.mod.deviceResolveAction("11111","zugestellt","2026-12-16",true)).ok,false);
+  assert.equal(f.calls.length,1);
+});
+test("Archiv weist aktuelle, vorige, künftige und ungültige Wochen vor dem Lesen ab", async () => {
+  const f = fixture();
+  for (const date of ["2026-12-23",week,"2027-01-06","2026-12-15","2026-02-31",null,{}, "2026-12-16T00:00Z"]) {
+    assert.equal((await f.mod.deviceArchiveAction(date)).ok,false);
+  }
+  assert.deepEqual(f.calls,[]);
+  const denied=fixture({},false);
+  assert.equal((await denied.mod.deviceArchiveAction("2026-12-16")).ok,false);
+  assert.deepEqual(denied.calls,[]);
+});
+test("Archiv trennt fehlende Runde und unvollständige Quelle von belegter leerer Liste", async () => {
+  for (const payload of [{ok:false},{rows:[{device_status:"unklar"}]},{rows:null}]) {
+    const f=fixture({},true,payload);
+    assert.equal((await f.mod.deviceArchiveAction("2025-12-31")).ok,false);
+  }
+  const f=fixture();
+  const result=await f.mod.deviceArchiveAction("2025-12-31");
+  assert.equal(result.ok,true);
+  assert.deepEqual(result.entries,[]);
+});
