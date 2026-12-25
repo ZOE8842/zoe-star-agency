@@ -153,8 +153,18 @@ test("Event-Anmeldung ausdrücklich bestätigen", {timeout: 110000}, async t => 
       for (const who of [c2, c3, c4]) assert.equal(await mitglied(chatId, who), 0);
     });
   } finally {
-    for (const conn of clients) await conn.end().catch(() => {});
-    await pg.stop().catch(() => {});
-    rmSync(dir, {recursive: true, force: true});
+    // Codex/Prüfer R2: embedded-postgres wartet in stop() unter Windows ohne Zeitgrenze auf das Prozessende.
+    // Jeder Schritt hat deshalb eine Zeitgrenze; ein Hänger wird gemeldet statt den Lauf festzuhalten.
+    const begrenzt = (p, ms, was) => Promise.race([p.then(() => true, () => true),
+      new Promise(r => setTimeout(() => r(false), ms).unref())]).then(ok => {
+      if (!ok) console.error(`Aufräumen: ${was} nach ${ms} ms nicht beendet`);
+      return ok;
+    });
+    await Promise.all(clients.map(conn => begrenzt(conn.end(), 5000, "Verbindung")));
+    if (await begrenzt(pg.stop(), 15000, "Postgres-Stopp")) {
+      rmSync(dir, {recursive: true, force: true, maxRetries: 5, retryDelay: 200});
+    } else {
+      console.error("Aufräumen: Datenordner bleibt stehen, Postgres läuft evtl. noch: " + dir);
+    }
   }
 });
