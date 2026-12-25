@@ -8,7 +8,7 @@ export const dynamic = "force-dynamic";
 export default async function LiveAbsencePage() {
   const { supabase, profile } = await getAuthedProfile();
 
-  const { data: history } = await supabase
+  const { data: history, error: historyError } = await supabase
     .from("live_absences")
     .select("id, reason, period_start, period_end, status, note, created_at")
     .eq("profile_id", profile.id)
@@ -48,6 +48,7 @@ export default async function LiveAbsencePage() {
           Technik, TikTok-Sperre, privat — Hauptsache wir wissen es.
         </p>
 
+        {historyError && <p role="alert">Der bisherige Verlauf konnte nicht geladen werden.</p>}
         <AbsenceForm history={history ?? []} />
       </main>
     </>

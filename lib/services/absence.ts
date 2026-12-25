@@ -38,18 +38,32 @@ export interface AbsenceInput {
   note?: string;
 }
 
+function validDate(value: string) {
+  if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const d = new Date(value + "T00:00:00Z");
+  return Number.isFinite(d.getTime()) && d.toISOString().slice(0, 10) === value;
+}
+
+export function absenceDate(value: string) {
+  if (!validDate(value)) return "–";
+  return new Date(value + "T00:00:00Z").toLocaleDateString("de-DE", { timeZone: "UTC" });
+}
+
 export function validateAbsence(input: AbsenceInput): { ok: boolean; error?: string } {
-  if (!ABSENCE_REASONS.includes(input.reason)) {
+  if (!input || !ABSENCE_REASONS.includes(input.reason)) {
     return { ok: false, error: "Bitte einen Grund waehlen." };
   }
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(input.period_start)) {
+  if (!validDate(input.period_start)) {
     return { ok: false, error: "Startdatum ungueltig." };
   }
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(input.period_end)) {
+  if (!validDate(input.period_end)) {
     return { ok: false, error: "Enddatum ungueltig." };
   }
   if (input.period_end < input.period_start) {
     return { ok: false, error: "Ende darf nicht vor Start liegen." };
+  }
+  if (input.note != null && typeof input.note !== "string") {
+    return { ok: false, error: "Hinweis ungültig." };
   }
   if (input.reason === "sonstiges" && !(input.note || "").trim()) {
     return { ok: false, error: "Bei 'Sonstiges' bitte kurze Nachricht angeben." };

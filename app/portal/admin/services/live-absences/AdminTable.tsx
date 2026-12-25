@@ -1,5 +1,7 @@
 "use client";
 
+import { absenceDate } from "@/lib/services/absence";
+
 import { useState, useTransition } from "react";
 import { adminUpdateAbsenceStatus } from "./actions";
 import {
@@ -68,9 +70,9 @@ export function AdminAbsenceTable({ rows }: { rows: Row[] }) {
                 {ABSENCE_REASON_LABEL[r.reason as AbsenceReason] ?? r.reason}
               </p>
               <p className="text-cream/45 text-xs mt-1">
-                {new Date(r.period_start).toLocaleDateString("de-DE")}
+                {absenceDate(r.period_start)}
                 {" – "}
-                {new Date(r.period_end).toLocaleDateString("de-DE")}
+                {absenceDate(r.period_end)}
               </p>
               {r.note && <p className="text-cream/50 text-xs italic mt-2">„{r.note}"</p>}
             </div>

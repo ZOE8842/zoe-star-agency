@@ -16,15 +16,17 @@ export async function submitAbsence(
 
   const note = (input.note || "").trim().slice(0, 240) || null;
 
-  const { error } = await supabase.from("live_absences").insert({
+  const { data: saved, error } = await supabase.from("live_absences").insert({
     profile_id: user.id,
     reason: input.reason,
     period_start: input.period_start,
     period_end: input.period_end,
     note,
-  });
+  }).select("id").maybeSingle();
 
-  if (error) return { ok: false, error: error.message };
+  if (error || !saved?.id) return { ok: false, error: "Speichern nicht bestätigt. Bitte zuerst den Verlauf prüfen." };
+  revalidatePath("/portal/admin/services/live-absences");
+  revalidatePath("/portal");
   revalidatePath("/portal/services/live-absence");
   revalidatePath("/portal/services");
   return { ok: true };

@@ -2,8 +2,10 @@
 
 import { useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
+import { berlinDate } from "@/lib/push/time";
 import { submitAbsence } from "./actions";
 import {
+  absenceDate,
   ABSENCE_REASONS,
   ABSENCE_REASON_LABEL,
   ABSENCE_STATUS_LABEL,
@@ -25,18 +27,11 @@ interface Props {
   history: HistoryRow[];
 }
 
-function todayISO(offset: number = 0): string {
-  const d = new Date();
-  d.setDate(d.getDate() + offset);
-  const pad = (n: number) => String(n).padStart(2, "0");
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
-}
-
 export function AbsenceForm({ history }: Props) {
   const router = useRouter();
   const [reason, setReason] = useState<AbsenceReason | "">("");
-  const [start, setStart] = useState(() => todayISO(0));
-  const [end, setEnd] = useState(() => todayISO(0));
+  const [start, setStart] = useState(() => berlinDate(new Date()));
+  const [end, setEnd] = useState(() => berlinDate(new Date()));
   const [note, setNote] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -53,21 +48,26 @@ export function AbsenceForm({ history }: Props) {
     setError(null);
     setInfo(null);
     setSubmitting(true);
-    const r = await submitAbsence({
-      reason,
-      period_start: start,
-      period_end: end,
-      note: note || undefined,
-    });
-    setSubmitting(false);
-    if (!r.ok) {
-      setError(r.error || "Konnte nicht speichern.");
-      return;
+    try {
+      const r = await submitAbsence({
+        reason,
+        period_start: start,
+        period_end: end,
+        note: note || undefined,
+      });
+      if (!r.ok) {
+        setError(r.error || "Konnte nicht speichern.");
+        return;
+      }
+      setInfo("Bescheid gegeben. Wir haben dich vermerkt.");
+      setNote("");
+      setReason("");
+      router.refresh();
+    } catch {
+      setError("Speicherstand unklar. Bitte vor einem neuen Versuch den Verlauf prüfen.");
+    } finally {
+      setSubmitting(false);
     }
-    setInfo("Bescheid gegeben. Wir haben dich vermerkt.");
-    setNote("");
-    setReason("");
-    router.refresh();
   };
 
   return (
@@ -75,7 +75,8 @@ export function AbsenceForm({ history }: Props) {
       <section className="border border-champagne/15 p-5 md:p-7 mb-10">
         <p className="eyebrow mb-5">Sag uns kurz Bescheid</p>
 
-        <form onSubmit={submit} className="space-y-7">
+        <form onSubmit={submit}>
+          <fieldset disabled={submitting} className="space-y-7 min-w-0">
           <div>
             <label className="eyebrow text-cream/65 mb-2.5 block">Grund</label>
             <div className="flex flex-wrap gap-2">
@@ -143,6 +144,7 @@ export function AbsenceForm({ history }: Props) {
             {submitting ? "Sende…" : "Abmelden"}
             {!submitting && <span className="btn-cta-arrow" aria-hidden>→</span>}
           </button>
+          </fieldset>
         </form>
       </section>
 
@@ -157,9 +159,9 @@ export function AbsenceForm({ history }: Props) {
                     {ABSENCE_REASON_LABEL[h.reason as AbsenceReason] ?? h.reason}
                   </p>
                   <p className="text-cream/45 text-xs">
-                    {new Date(h.period_start).toLocaleDateString("de-DE")}
+                    {absenceDate(h.period_start)}
                     {" – "}
-                    {new Date(h.period_end).toLocaleDateString("de-DE")}
+                    {absenceDate(h.period_end)}
                   </p>
                   {h.note && <p className="text-cream/55 text-xs italic mt-1">„{h.note}"</p>}
                 </div>
