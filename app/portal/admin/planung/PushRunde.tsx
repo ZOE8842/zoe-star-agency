@@ -16,7 +16,9 @@ export function PushRunde({ week, connected, canSync, storageReady, listStatus }
   const [yang, setYang] = useState<{ campaignId: string; text: string; items: Item[]; skipped: Record<string, number> } | null>(null);
   // neue Links an die Liste anhängen (gleiche Person: neuer Link ersetzt den alten in der Anzeige)
   const addLinks = (n: Link[]) => setLinks((old) => [...old.filter((o) => !n.some((x) => x.creatorId === o.creatorId)), ...n]);
-  const [copied, setCopied] = useState<string | null>(null);
+  // Der Kopierhinweis gilt nur für genau die angezeigte Fassung.
+  type CopySource = Link | NonNullable<typeof yang>;
+  const [copied, setCopied] = useState<CopySource | null>(null);
   const [fold, setFold] = useState<{ week: string; offen: { creatorId: string; handle: string }[]; stand: Record<string, number> } | null>(null);
   // 7.1.13: unklare Geraeteversaende eigenstaendig (auch ohne aktiven Fold-Plan, z. B. Runde abgeschlossen)
   const [klaer, setKlaer] = useState<{ week: string; previous: boolean; range: string; klaeren: { creatorId: string; handle: string; status: string }[] } | null>(null);
@@ -34,8 +36,8 @@ export function PushRunde({ week, connected, canSync, storageReady, listStatus }
       setKlaer(r);
     });
   }
-  const copy = async (key: string, text: string) => {
-    try { await navigator.clipboard.writeText(text); setCopied(key); } catch { setCopied(null); }
+  const copy = async (source: CopySource, text: string) => {
+    try { await navigator.clipboard.writeText(text); setCopied(source); } catch { setCopied(null); }
   };
 
   return (
@@ -127,9 +129,9 @@ Zum Bestätigen genau eingeben: ${soll}`);
         <div style={{ marginTop: 12 }}>
           <p style={{ fontSize: 13, color: "#9a3412", margin: "0 0 6px" }}>Diese Links nur einzeln im privaten Chat weitergeben. Neu erstellen macht den alten Link ungültig.</p>
           {links.map((l) => (
-            <div key={l.handle} style={{ display: "flex", gap: 8, alignItems: "center", padding: "6px 0", borderTop: "1px solid var(--zoe-line, #e4e6ed)" }}>
+            <div key={l.creatorId} style={{ display: "flex", gap: 8, alignItems: "center", padding: "6px 0", borderTop: "1px solid var(--zoe-line, #e4e6ed)" }}>
               <span style={{ flex: 1, fontWeight: 700 }}>@{l.handle} · {l.language}</span>
-              <button type="button" style={btn} onClick={() => copy("l:" + l.handle, l.message)}>{copied === "l:" + l.handle ? "Kopiert" : "Nachricht kopieren"}</button>
+              <button type="button" style={btn} onClick={() => copy(l, l.message)}>{copied === l ? "Kopiert" : "Nachricht kopieren"}</button>
               <button type="button" style={btn} disabled={busy}
                 onClick={() => { if (confirm(`Link für @${l.handle} neu ausstellen? Der bisherige Link wird ungültig.`)) run(() => createLinksAction([l.creatorId], week), (r) => { if (r.ok) addLinks(r.links); else setMsg(r.message); }); }}>Neu ausstellen</button>
               <button type="button" style={btn} disabled={busy}
@@ -146,7 +148,7 @@ Zum Bestätigen genau eingeben: ${soll}`);
           </p>
           <textarea readOnly value={yang.text || "Noch keine bestätigten Zeiten."} rows={8} style={area} />
           <div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginTop: 6 }}>
-            <button type="button" style={btn} disabled={!yang.text} onClick={() => copy("yang", yang.text)}>{copied === "yang" ? "Kopiert (noch nicht als gesendet markiert)" : "Text kopieren"}</button>
+            <button type="button" style={btn} disabled={!yang.text} onClick={() => copy(yang, yang.text)}>{copied === yang ? "Kopiert (noch nicht als gesendet markiert)" : "Text kopieren"}</button>
             <button type="button" style={btn} disabled={busy || !yang.items.length}
               onClick={() => { if (confirm("Hast du genau diese Liste an Yang gesendet?")) run(() => markSentAction(yang.campaignId, yang.items.map((i) => ({ creatorId: i.creatorId, version: i.version }))), (r) => setMsg(r.ok ? `${r.marked} als an Yang gesendet bestätigt${r.conflicts ? `, ${r.conflicts} inzwischen geändert (nicht markiert)` : ""}` : r.message)); }}>
               Ich habe diese Liste an Yang gesendet
