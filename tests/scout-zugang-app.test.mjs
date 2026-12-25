@@ -11,6 +11,7 @@ const url = (js) => 'data:text/javascript;base64,' + Buffer.from(js).toString('b
 const sel = url(stripTypeScriptTypes(src('lib/live/selection.ts')))
 const view = url(stripTypeScriptTypes(src('lib/live/view.ts')))
 const model = url(stripTypeScriptTypes(src('lib/zoe-ui/model.ts')))
+const M = await import(model)
 const Z = await import(url(stripTypeScriptTypes(src('lib/scout/zugang.ts'))
   .replace('"@/lib/live/selection"', JSON.stringify(sel)).replace('"@/lib/live/view"', JSON.stringify(view))
   .replace('"@/lib/zoe-ui/model"', JSON.stringify(model))))
@@ -154,7 +155,12 @@ test('ANZEIGE-0632: Backstage-only nicht frei, neu (+backstage) frei, neu nicht 
   assert.equal(Z.bestaetigbar(by.secN), false)
   assert.equal(Z.bestaetigbar(by.secNK), false)
   assert.equal(by.secNK.quelle, 'neu')
-  assert.equal(by.secK, undefined)   // Backstage-only erscheint im Scout-Modus gar nicht (nur Admin sieht die Pruefplanung)
+  // STUDIO-0652: Backstage-only sichtbar als Vorschlag "in Pruefung", nicht frei, nicht bestaetigbar
+  assert.equal(by.secK.quelle, 'backstage')
+  assert.equal(by.secK.eligible, 'unknown')
+  assert.equal(Z.bestaetigbar(by.secK), false)
+  const counts = M.countsFor(r.profiles, 'DE')
+  assert.ok(counts.pruefung >= 1)
   assert.equal(Z.BESTAETIGUNG_GESPERRT, 'Bestätigung noch nicht freigeschaltet')
   // Feld fuer die gemeinsame Oberflaeche (00): nur bei frei + nicht bestaetigbar
   assert.equal(by.secN.bestaetigung, 'nicht_freigeschaltet')

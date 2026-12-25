@@ -67,7 +67,9 @@ export async function loadScout(sb: ScoutRpc, market: ZoeMarket, now: number, vi
     cand.push({
       id, market, room: r.room_id, handle: typeof r.handle === "string" ? r.handle : "", status, at, start,
       startKnown: typeof r.started_at === "string", inMaster: r.in_master === true,
-      neu: r.in_master !== true && labels.includes("neu"),
+      // STUDIO-0652: Backstage-Vorschlaege bleiben als Kandidat "in Pruefung" sichtbar (quelle backstage),
+      // aber nie "geprueft frei" (freeIds unten) und nie bestaetigbar
+      neu: r.in_master !== true && (labels.includes("neu") || labels.includes("backstage")),
       // ANZEIGE-0632: "neu" plus "backstage" gilt als "neu"
       backstage: r.in_master !== true && labels.includes("backstage") && !labels.includes("neu"),
       frSuche: market === "FR" && labels.includes("fr_suche"),
