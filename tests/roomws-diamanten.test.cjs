@@ -69,7 +69,12 @@ function candRooms() {
   const src = readFileSync(path.join(root, "lib/zoe-ui/server.ts"), "utf8").replace(/\r\n/g, "\n");
   const m = src.match(/\nfunction candRooms\([\s\S]*?\n}\n/);
   assert.ok(m, "candRooms gefunden");
-  return new Function(stripTypeScriptTypes(m[0]) + "\nreturn candRooms;")();
+  // raumKennung (lib/zoe-ui/model.ts, seit ANZEIGE-0632) ist eine Abhaengigkeit von candRooms: echte Funktion mitgeben
+  const ms = readFileSync(path.join(root, "lib/zoe-ui/model.ts"), "utf8").replace(/\r\n/g, "\n");
+  const rk = ms.match(/\nexport function raumKennung\([\s\S]*?\n}\n/);
+  assert.ok(rk, "raumKennung gefunden");
+  const hilfe = stripTypeScriptTypes(rk[0].replace("export function", "function"));
+  return new Function(hilfe + stripTypeScriptTypes(m[0]) + "\nreturn candRooms;")();
 }
 
 test("ZOE-Ansicht: room_ws ohne Diamanten und ohne Teilwert-Kennzeichen", () => {
