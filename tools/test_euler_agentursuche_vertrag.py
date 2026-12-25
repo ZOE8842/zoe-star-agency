@@ -104,5 +104,65 @@ class Neuanfrage(unittest.TestCase):
             w.anfragen("admin1", "noch eine", T0)
 
 
+class Ui0514(unittest.TestCase):
+    """Entscheidung Bauleitung UI-0514."""
+
+    def _fertig(self, w, admin, query, status, t, bereich="DE", **erg):
+        a = w.anfragen(admin, query, t, bereich=bereich)
+        tok = w.uebernehmen(a.id, t)
+        self.assertEqual(w.ergebnis(a.id, tok, status, t, **erg), 200)
+        return a
+
+    def test_aufbewahrung_30_tage_automatisch_geloescht(self):
+        w = V.Warteschlange()
+        a = self._fertig(w, "admin1", "ZOE STAR", "ok", T0, **ERG)
+        w.bereinigen(T0 + timedelta(days=29, hours=23))
+        self.assertIn(a.id, w.auftraege)
+        w.bereinigen(T0 + timedelta(days=30, seconds=1))
+        self.assertNotIn(a.id, w.auftraege)
+
+    def test_wiederverwendung_unter_24h_nur_ok_und_leer(self):
+        for status, erg in (("ok", ERG), ("leer", dict(treffer=[], has_more=False))):
+            with self.subTest(status=status):
+                w = V.Warteschlange()
+                a = self._fertig(w, "admin1", "ZOE STAR", status, T0, **erg)
+                b = w.anfragen("admin2", " zoe star", T0 + timedelta(hours=23), bereich="DE")
+                self.assertIs(b, a)  # wiederverwendet, kein neuer Abruf
+                self.assertEqual(b.erledigt_at, T0)  # Messzeit sichtbar
+                c = w.anfragen("admin2", "ZOE STAR", T0 + timedelta(hours=24, seconds=1), bereich="DE")
+                self.assertIsNot(c, a)  # nach 24 h neuer Auftrag
+
+    def test_keine_wiederverwendung_bei_anderen_endzustaenden(self):
+        for status in ("unklar", "fehler", "abgelehnt", "limitiert", "gesperrt"):
+            with self.subTest(status=status):
+                w = V.Warteschlange()
+                a = self._fertig(w, "admin1", "ZOE STAR", status, T0)
+                self.assertIsNot(w.anfragen("admin1", "ZOE STAR", T0 + timedelta(minutes=1), bereich="DE"), a)
+
+    def test_keine_wiederverwendung_in_anderem_bereich(self):
+        w = V.Warteschlange()
+        a = self._fertig(w, "admin1", "ZOE STAR", "ok", T0, **ERG)
+        self.assertIsNot(w.anfragen("admin1", "ZOE STAR", T0 + timedelta(hours=1), bereich="FR"), a)
+
+    def test_nur_agentur_id_und_name(self):
+        w = V.Warteschlange()
+        a = w.anfragen("admin1", "ZOE STAR", T0)
+        tok = w.uebernehmen(a.id, T0)
+        for schlecht in ([{"agency_id": "5", "name": "A", "contact": "x"}],  # Zusatzfeld
+                         [{"agency_id": "5a", "name": "A"}],  # ID nicht nur Ziffern
+                         [{"agency_id": "5", "name": ""}],  # leerer Name
+                         [{"agency_id": "5", "name": "A\nB"}],  # nicht druckbar
+                         [{"agency_id": str(i), "name": "A"} for i in range(1, 27)]):  # mehr als 25
+            self.assertEqual(w.ergebnis(a.id, tok, "ok", T0, treffer=schlecht, has_more=False), 409)
+        self.assertEqual(a.status, "in_arbeit")
+        self.assertEqual(w.ergebnis(a.id, tok, "ok", T0, **ERG), 200)
+
+    def test_kein_suchtext_im_verlauf(self):
+        w = V.Warteschlange()
+        a = self._fertig(w, "admin1", "ZOE STAR", "ok", T0, **ERG)
+        self.assertNotIn("ZOE", repr(a.verlauf))
+        self.assertNotIn("zoe", repr(a.verlauf))
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=1)

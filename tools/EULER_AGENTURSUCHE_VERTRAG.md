@@ -21,6 +21,7 @@ Es gibt **keine automatischen Mehrfachabrufe**. Der Server setzt `in_arbeit` nie
 | `query` | text | 3 bis 128 Zeichen, druckbar, ohne Rand-Leerzeichen (gleiche Regel wie `euler_rest._schranken`) |
 | `query_norm` | text | `lower(query)`, für Deduplizierung |
 | `angefragt_von` | uuid | Admin-Nutzer, serverseitig gesetzt |
+| `bereich` | text | berechtigter Bereich der Anfrage (z. B. Markt), Grundlage für Dedup und Wiederverwendung |
 | `angefragt_at` | timestamptz | Server |
 | `gueltig_bis` | timestamptz | `angefragt_at + 15 min` |
 | `status` | text (Enum, siehe 3) | Server bzw. Ergebnis des Haupt-PC |
@@ -29,9 +30,9 @@ Es gibt **keine automatischen Mehrfachabrufe**. Der Server setzt `in_arbeit` nie
 | `grund` | text | kurzer Code (`^[a-z0-9_]{1,40}$`), z. B. `halt`, `kontingent_erschoepft`, `schalter_aus` |
 | `treffer` | jsonb | nur bei `ok`: Liste `[{"agency_id": "<Ziffern>", "name": "<Text>"}]`, höchstens 25 |
 | `has_more` | boolean | nur bei `ok`/`leer`, Pflicht |
-| `erledigt_at` | timestamptz | Zeit der Abfrage am Haupt-PC (UTC) |
+| `erledigt_at` | timestamptz | Messzeit (Abfrage am Haupt-PC, UTC), in der Ansicht sichtbar |
 
-**Nie gespeichert:** Kontakte, URLs, Anker-IDs (`tiktok_user_id`), Bilder, Rohantworten, Schlüssel, HTTP-Kopfzeilen.
+**Nie gespeichert:** Kontakte, URLs, Anker-IDs (`tiktok_user_id`), Bilder, Rohantworten, Schlüssel, HTTP-Kopfzeilen, private Personen- oder Creator-Namen. **Treffer nur mit genau zwei Feldern:** Agentur-ID (Ziffern) und öffentliche Agenturbezeichnung. Der Server lehnt alles andere ab (409). **Keine Suchtexte in Protokollen.** Der Suchtext steht nur in der Auftragszeile, nie in Logs oder Ereignisprotokollen.
 
 ## 3 · Zustände
 
@@ -58,7 +59,7 @@ Erlaubte Übergänge: `offen → in_arbeit | abgelaufen | ungueltig`, `in_arbeit
 - `gueltig_bis = angefragt_at + 15 min`. Danach übernimmt der Haupt-PC nicht mehr, der Server setzt `abgelaufen`.
 - Eine Übernahme gilt 3 min. Kommt in dieser Zeit kein Ergebnis, setzt der Server **`unklar` mit `grund = uebernahme_frist`** (nicht `offen`), weil die Anfrage schon abgeschickt sein kann. Am Grund ist erkennbar, dass der Server die Frist gesetzt hat und nicht der Haupt-PC.
 - Abgeholt wird im regulären Lauf des Haupt-PC (heute alle 5 min), höchstens **3 Anfragen je Lauf**, älteste zuerst.
-- Aufbewahrung der Treffer: Vorschlag 30 Tage, Entscheidung bei 00.
+- **Aufbewahrung (UI-0514, Bauleitung 25.12.):** höchstens 30 Tage ab `angefragt_at`, danach **automatische Löschung** der ganzen Zeile samt Treffern.
 
 ## 5 · Sync-Endpunkte (Form für 00, Bearer wie bestehender Sync)
 
@@ -74,7 +75,8 @@ Der Server prüft die Ergebnisfelder gegen Abschnitt 2 und verwirft alles andere
 ## 6 · Admin-Anfrage und Deduplizierung
 
 - Anfragen darf nur, wer serverseitig als Admin geprüft ist. Die Ergebnisse sieht ebenfalls nur ein Admin.
-- **Deduplizierung:** Gleicher `query_norm` mit Status `offen` oder `in_arbeit` gibt die bestehende Zeile zurück, es entsteht keine neue. Ein Ergebnis `ok`/`leer` jünger als 24 h wird ebenfalls angezeigt statt neu abgefragt. Vorschlag, Entscheidung bei 00.
+- **Deduplizierung:** Gleicher `query_norm` im selben berechtigten Bereich mit Status `offen` oder `in_arbeit` gibt die bestehende Zeile zurück, es entsteht keine neue.
+- **Wiederverwendung (UI-0514):** Unter 24 h **nur** für `ok` und `leer`, bei gleicher normalisierter Suche **im selben berechtigten Bereich** (Feld `bereich`, z. B. Markt). Die Messzeit `erledigt_at` wird sichtbar angezeigt. Andere Endzustände (`unklar`, `fehler`, `abgelehnt`, `limitiert`, `gesperrt` …) werden nie wiederverwendet.
 - Höchstens 5 offene Anfragen je Admin.
 - Nach `unklar`, `abgelehnt` oder `limitiert` bietet die Ansicht **keinen** „Erneut versuchen“-Knopf an, solange der Haupt-PC `zugang = halt` meldet.
 - **Neuanfrage (abgestimmt Oberchat/00, 23.12.):** Eine Neuanfrage entsteht nur durch einen **neuen Admin-Klick**. Sie ist ein neuer Auftrag mit neuer `id`, bekommt bei der Übernahme einen neuen Token und läuft durch die normale Budgetbuchung am Haupt-PC. Der alte Auftrag zur selben Suche muss vorher in einem Endzustand sein. Solange er `offen` oder `in_arbeit` ist, liefert ein neuer Klick den alten Auftrag zurück. Es gibt **keinen automatischen zweiten Versuch**. Der Server setzt nie zurück auf `offen` und legt nie selbst einen Auftrag an.
@@ -82,14 +84,15 @@ Der Server prüft die Ergebnisfelder gegen Abschnitt 2 und verwirft alles andere
 
 ## 7 · Anzeige (Pflichttexte)
 
-- Treffer: „Katalogtreffer (Euler), kein Beleg für eine Mitgliedschaft. Maßgeblich bleibt Backstage.“
+- Treffer: „Katalogtreffer (Euler), kein Beleg für eine Mitgliedschaft. Maßgeblich bleibt Backstage.“ Namen **als Text** ausgeben (kein HTML, keine Verlinkung), dazu Messzeit `erledigt_at`.
+- Aus Treffern folgt **keine** Freigabe, Agenturprüfung oder externe Aktivierung.
 - Ist `has_more` wahr: „Weitere Treffer vorhanden, Suche verfeinern.“
 - Bei `leer`: „Kein Katalogtreffer. Das belegt nicht, dass keine Agentur besteht.“
 - Bei Zugang `halt`: „Euler-Zugang gestoppt (Halt). Keine Abfragen, bis ein Mensch den Halt am Haupt-PC prüft.“
 
 ## 7a · Referenzmodell und Vertragstests
 
-`tools/euler_agentursuche_vertrag.py` (Klasse `Warteschlange`) bildet die Zustände, Übergänge, Fristen, Deduplizierung und Token-Regeln dieses Vertrags als reine Zustandslogik ab, ohne Netz und ohne Datenbank. `tools/test_euler_agentursuche_vertrag.py` enthält die Vertragstests, darunter: Übernahmefrist ergibt `unklar`/`uebernahme_frist`, nie zurück auf `offen`, ein verspätetes Ergebnis wird einmalig mit gültigem Token übernommen, eine Neuanfrage nur nach Endzustand und mit neuem Token, das alte Token ändert den neuen Auftrag nicht, kein automatischer zweiter Versuch. Server und Migration (00) müssen sich so verhalten.
+`tools/euler_agentursuche_vertrag.py` (Klasse `Warteschlange`, inkl. UI-0514: `bereinigen`, Wiederverwendung, Trefferprüfung) bildet die Zustände, Übergänge, Fristen, Deduplizierung und Token-Regeln dieses Vertrags als reine Zustandslogik ab, ohne Netz und ohne Datenbank. `tools/test_euler_agentursuche_vertrag.py` enthält die Vertragstests, darunter: Übernahmefrist ergibt `unklar`/`uebernahme_frist`, nie zurück auf `offen`, ein verspätetes Ergebnis wird einmalig mit gültigem Token übernommen, eine Neuanfrage nur nach Endzustand und mit neuem Token, das alte Token ändert den neuen Auftrag nicht, kein automatischer zweiter Versuch. Server und Migration (00) müssen sich so verhalten.
 
 ## 8 · Teil am Haupt-PC (04, erst nach Zustimmung von 00)
 
