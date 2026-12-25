@@ -362,12 +362,13 @@ def sched_laden(pfad: Path = SCHEDULE_PFAD):
         return None
 
 
-def zuteilung_verbraucht(p: Pfade, A, jetzt: int) -> bool:
+def zuteilung_verbraucht(p: Pfade, A, jetzt: int, raeume=None) -> bool:
     """Pruefer R0 P2-2: steht ein Raum der aktuellen Zuteilung schon im Versuchsbuch (eine Zuteilung ein zweites Mal
     gelesen, z. B. Raster-Takt ausgefallen), endet der Dienst VOR lauf() - ohne Kontingentbuchung, ohne Halt. Ist
     Zuteilung oder Buch nicht lesbar, entscheidet lauf() selbst (dort mit Alarm/Halt)."""
     try:
-        raeume = A.zuteilung_lesen(p.zuteilung, jetzt, max_raeume=None)
+        if raeume is None:
+            raeume = A.zuteilung_lesen(p.zuteilung, jetzt, max_raeume=None)
         d = json.loads((p.kontroll / "versuche.json").read_text(encoding="utf-8"))
         gebucht = set(d["rooms"]) if isinstance(d, dict) and isinstance(d.get("rooms"), list) else None
     except Exception:                                 # noqa: BLE001
@@ -390,16 +391,6 @@ def zuteilung_alt(p: Pfade, jetzt: int) -> bool:
     return not (type(e) is int and jetzt - e <= ZUTEILUNG_MAX_ALTER_S * 1000)
 
 
-def zuteilung_ohne_raeume(p: Pfade, A, jetzt: int) -> bool:
-    """STUFE0-P2b (00, 25.12.): vorhandene, gueltige Zuteilung OHNE Raeume. Sonst liefe lauf() mit 0 Raeumen und
-    sende_offene verschickte offene Buendel frueherer Laeufe ohne aktuellen Lauf und ohne Health. Lese- oder
-    Formfehler -> False: dann entscheidet lauf() wie bisher (keine_zuteilung mit Alarm, vor jedem Versand)."""
-    try:
-        return A.zuteilung_lesen(p.zuteilung, jetzt, max_raeume=None) == []
-    except Exception:                                 # noqa: BLE001
-        return False
-
-
 def risiko_festhalten(p: Pfade, A, sender) -> None:
     """Codex R1 P3 / Pruefer R1 P3-4: hat der Sender ein 401/403/429 gesehen (z. B. Watchlist), aber lauf() danach
     keinen Versand mehr versucht (etwa ohne Versandfreigabe), wird die Sendesperre trotzdem dauerhaft gelegt."""
@@ -413,27 +404,29 @@ def risiko_festhalten(p: Pfade, A, sender) -> None:
 
 
 def lauf_einmal(p: Pfade, *, ze, A, S, senden, health_senden, watchlist, api_key: str, sched,
-                jetzt_ms_fn=jetzt_ms, spool_min_frei=None, sender=None) -> dict:
+                jetzt_ms_fn=jetzt_ms, spool_min_frei=None, sender=None, erwartete_raeume=None) -> dict:
     """Ein Lauf von euler_aufrufer.lauf() mit der Verdrahtung oben. Ergebnis ohne Schluessel."""
     spool = S.Spool(p.spool) if spool_min_frei is None else S.Spool(p.spool, min_frei=spool_min_frei)
     pause_fehler = []
     try:
         return _lauf(p, ze=ze, A=A, spool=spool, senden=senden, health_senden=health_senden, watchlist=watchlist,
-                     api_key=api_key, sched=sched, jetzt_ms_fn=jetzt_ms_fn, pause_fehler=pause_fehler)
+                     api_key=api_key, sched=sched, jetzt_ms_fn=jetzt_ms_fn, pause_fehler=pause_fehler,
+                     erwartete_raeume=erwartete_raeume)
     finally:
         risiko_festhalten(p, A, sender)
         if pause_fehler:
             alarm_fn(p, einmalig=True)("pause_fehler")   # Runde 4: keine stille Pause
 
 
-def _lauf(p, *, ze, A, spool, senden, health_senden, watchlist, api_key, sched, jetzt_ms_fn, pause_fehler=None):
+def _lauf(p, *, ze, A, spool, senden, health_senden, watchlist, api_key, sched, jetzt_ms_fn, pause_fehler=None, erwartete_raeume=None):
     return A.lauf(aktiv=True, ze=ze, spool=spool, kontroll_ordner=p.kontroll, halt_ordner=p.halt,
                   zuteilung_pfad=p.zuteilung, senden=senden, health_senden=health_senden,
                   api_key_fn=lambda: api_key, approved=raum_freigabe(p), watchlist=watchlist,
                   kontingent=lambda *_: kontingent_buchen(p, jetzt_ms_fn()),
                   pause_fn=pause_fn(sched, pause_fehler),
                   alarm_fn=alarm_fn(p), versand_freigabe=versand_freigabe(p), jetzt_ms_fn=jetzt_ms_fn,
-                  max_raeume=MAX_RAEUME, frist_s=FRIST_S)
+                  max_raeume=MAX_RAEUME, frist_s=FRIST_S,
+                  erwartete_raeume=erwartete_raeume, max_alter_ms=ZUTEILUNG_MAX_ALTER_S * 1000)
 
 
 def erfolg(erg) -> bool:
@@ -660,16 +653,22 @@ def main(argv=None) -> int:
     if zuteilung_alt(p, jetzt_ms()):
         print("euler_dienst: zuteilung_alt (aelter als 3 Min., kein Lauf)")
         return warte_ende(p)
-    if zuteilung_ohne_raeume(p, A, jetzt_ms()):
+    # Dieselbe vollstaendige Auswahl fuer Versuchsbuch und Abgleich unter Laufsperre.
+    try:
+        vorab = A.zuteilung_lesen(p.zuteilung, jetzt_ms(), max_raeume=None)
+    except Exception:  # Defekte Datei wie bisher im Aufrufer mit Alarm behandeln, nie Ersatzraeume zulassen.
+        vorab = None
+    if vorab == []:
         # STUFE0-P2b: kein Versand ohne aktuellen Lauf; ein Wiederholungsweg kaeme nur als eigener Schalter
         print(json.dumps({"euler_dienst": "keine_raeume", "grund": "zuteilung_leer"}))
         return warte_ende(p, sched)
-    if zuteilung_verbraucht(p, A, jetzt_ms()):
+    if vorab and zuteilung_verbraucht(p, A, jetzt_ms(), vorab):
         print("euler_dienst: zuteilung_verbraucht (Raum schon versucht, kein Lauf)")
         return warte_ende(p)
     sender = Sender(url, bearer)
     erg = lauf_einmal(p, ze=E, A=A, S=S, senden=sender.senden, health_senden=sender.health_senden,
-                      watchlist=sender.watchlist, api_key=schluessel, sched=sched, sender=sender)
+                      watchlist=sender.watchlist, api_key=schluessel, sched=sched, sender=sender,
+                      erwartete_raeume=vorab or [])
     return abschluss(p, erg)
 
 

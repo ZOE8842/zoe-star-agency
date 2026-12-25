@@ -309,7 +309,8 @@ def _ohne_doppelte_schluessel(paare):
     return d
 
 
-def zuteilung_lesen(pfad: Path, jetzt_ms: int, *, max_raeume=MAX_RAEUME_STANDARD) -> list[dict]:
+def zuteilung_lesen(pfad: Path, jetzt_ms: int, *, max_raeume=MAX_RAEUME_STANDARD,
+                    max_alter_ms=ZUTEILUNG_MAX_ALTER_MS) -> list[dict]:
     """Streng pruefen; jeder Formfehler -> ZuteilungFehler (kein Raum). Eigene zuerst, je room_id einmal.
     max_raeume=None: vollstaendige Liste (Sollmenge), sonst Leserauswahl (hoechstens MAX_RAEUME_HART)."""
     if max_raeume is not None:
@@ -327,7 +328,7 @@ def zuteilung_lesen(pfad: Path, jetzt_ms: int, *, max_raeume=MAX_RAEUME_STANDARD
             and isinstance(x.get("raeume"), list) and len(x["raeume"]) <= MAX_ZUTEILUNG):
         raise ZuteilungFehler("zuteilung_form")
     alter = jetzt_ms - x["erzeugt_ms"]
-    if alter < -60_000 or alter > ZUTEILUNG_MAX_ALTER_MS:
+    if alter < -60_000 or alter > min(max_alter_ms, ZUTEILUNG_MAX_ALTER_MS):
         raise ZuteilungFehler("zuteilung_alt")
     out, gesehen = [], set()
     for r in x["raeume"]:
@@ -686,7 +687,7 @@ def _sicher(fn, standard):
 def lauf(*, aktiv, ze, spool: S.Spool, kontroll_ordner, halt_ordner, zuteilung_pfad, senden, health_senden,
          api_key_fn, approved, watchlist, kontingent, pause_fn, alarm_fn, versand_freigabe,
          jetzt_ms_fn=lambda: int(time.time() * 1000), max_raeume: int = MAX_RAEUME_STANDARD,
-         frist_s: int = 60) -> dict:
+         frist_s: int = 60, erwartete_raeume=None, max_alter_ms=ZUTEILUNG_MAX_ALTER_MS) -> dict:
     """Ein Lauf. Alle externen Wirkungen sind eingespeist (ze, senden, health_senden, api_key_fn, alarm_fn)."""
     global _PROZESS_HALT
     if aktiv is not True:
@@ -868,11 +869,15 @@ def lauf(*, aktiv, ze, spool: S.Spool, kontroll_ordner, halt_ordner, zuteilung_p
         jetzt = jetzt_ms_fn()
         lauf_id = os.urandom(8).hex()
         try:
-            soll = zuteilung_lesen(Path(zuteilung_pfad), jetzt, max_raeume=None)      # Sollmenge ungekuerzt
+            soll = zuteilung_lesen(Path(zuteilung_pfad), jetzt, max_raeume=None, max_alter_ms=max_alter_ms)
         except ZuteilungFehler as e:
             if str(e) != "zuteilung_alt":
                 alarm_fn(str(e))
             return {"zustand": "keine_zuteilung", "grund": str(e)}
+        # Der Dienst hat genau diese Zuteilung vorgeprueft. Ausschliesslich den unter
+        # Laufsperre gelesenen Stand verwenden, auch wenn zwischenzeitlich das Raster schrieb.
+        if erwartete_raeume is not None and (not soll or soll != erwartete_raeume):
+            return {"zustand": "keine_zuteilung", "grund": "zuteilung_geaendert"}
         raeume = soll[:max(0, min(int(max_raeume), MAX_RAEUME_HART))]
         markt = {m: {"soll": sum(1 for r in soll if r["market"] == m), "zustand": None, "sperre": None}
                  for m in ("DE", "FR")}

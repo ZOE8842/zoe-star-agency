@@ -170,6 +170,8 @@ class Schalter(Basis):
         self.assertEqual(Path(gesehen["halt_ordner"]), self.p.halt)
         self.assertEqual(Path(gesehen["zuteilung_pfad"]), self.p.zuteilung)
         self.assertEqual(gesehen["api_key_fn"](), "k")
+        self.assertEqual([r["room_id"] for r in gesehen["erwartete_raeume"]], [T.ROOM])
+        self.assertEqual(gesehen["max_alter_ms"], 180000)
 
     def test_kontingent_uhr_alarm(self):
         """Pruefer R1 P3-3: Zukunftsbuchung stoppt nicht still."""

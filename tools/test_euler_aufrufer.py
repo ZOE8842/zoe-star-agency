@@ -80,7 +80,7 @@ class Aufrufer(unittest.TestCase):
         self.kontroll.mkdir(parents=True, exist_ok=True)
         A.zuteilung_schreiben(self.zut, raeume, T.NOW - alter_ms)
 
-    def lauf(self, ze, *, aktiv=True, senden=None, pause=False, max_raeume=1):
+    def lauf(self, ze, *, aktiv=True, senden=None, pause=False, max_raeume=1, **optionen):
         if aktiv is True and A._PROZESS_HALT is None and self.kontroll.exists():
             A.einrichten(self.kontroll, self.halt_ordner, self.spool.ordner)   # bewusste Ersteinrichtung (Test)
         return A.lauf(aktiv=aktiv, ze=ze, spool=self.spool, kontroll_ordner=self.kontroll,
@@ -88,7 +88,31 @@ class Aufrufer(unittest.TestCase):
                       senden=senden or Server(), health_senden=self.health.append, api_key_fn=lambda: GEHEIM,
                       approved=lambda *_: True, watchlist=lambda: T.LIST, kontingent=lambda *_: True,
                       pause_fn=lambda: pause, versand_freigabe=lambda: True, alarm_fn=self.alarme.append, jetzt_ms_fn=lambda: T.NOW,
-                      max_raeume=max_raeume)
+                      max_raeume=max_raeume, **optionen)
+
+    def test_dienst_zuteilung_vor_start_geaendert(self):
+        self.zuteilen([raum()])
+        vorgabe = A.zuteilung_lesen(self.zut, T.NOW, max_raeume=None)
+        for fall in ("fehlt", "leer", "ersetzt", "zu_alt"):
+            with self.subTest(fall=fall):
+                if fall == "fehlt":
+                    self.zut.unlink()
+                elif fall == "leer":
+                    self.zuteilen([])
+                elif fall == "ersetzt":
+                    self.zuteilen([raum(handle="anderer_creator")])
+                else:
+                    self.zuteilen([raum()], alter_ms=180001)
+                erg = self.lauf(None, erwartete_raeume=vorgabe, max_alter_ms=180000)
+                self.assertEqual(erg["zustand"], "keine_zuteilung")
+                self.assertEqual(erg["grund"], "zuteilung_alt" if fall == "zu_alt" else "zuteilung_geaendert")
+                self.assertEqual(self.health, [])
+
+        # Derselbe Inhalt am Altersgrenzwert darf weiterhin verarbeitet werden.
+        self.zuteilen([raum()], alter_ms=180000)
+        ze = FakeZE()
+        erg = self.lauf(ze, erwartete_raeume=vorgabe, max_alter_ms=180000)
+        self.assertEqual((erg["zustand"], ze.aufrufe), ("gelaufen", 1))
 
     def test_standard_aus_ohne_dateizugriff(self):
         for aktiv in (False, None, "true", 1):
