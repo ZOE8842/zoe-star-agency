@@ -5,6 +5,7 @@
 
 import { redirect } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
+import { createClient as createWriter } from "@supabase/supabase-js";
 
 // Codex-Fix 0052: 'other' ist KEIN gueltiger DB-Wert (CHECK-Constraint
 // profiles_language_supported). Legacy-Onboarding-Submits mit 'other'
@@ -113,11 +114,14 @@ export async function upsertOnboarding(input: OnboardingInput): Promise<ActionRe
   }
 
   // metadata jsonb merge — bestehende keys nicht zerstoeren
-  const { data: existingProfile } = await supabase
+  const { data: existingProfile, error: profileError } = await supabase
     .from("profiles")
-    .select("metadata")
+    .select("metadata, onboarding_completed")
     .eq("id", user.id)
     .single();
+  const unavailable = { ok: false, error: "Profilstand unklar. Bitte die Seite neu laden." };
+  if (profileError || !existingProfile) return unavailable;
+  if (existingProfile.onboarding_completed) return { ok: true };
 
   const prevMeta = (existingProfile?.metadata as Record<string, unknown>) || {};
   const newMeta: Record<string, unknown> = {
@@ -130,7 +134,13 @@ export async function upsertOnboarding(input: OnboardingInput): Promise<ActionRe
   if (instagram_username) newMeta.instagram_username = instagram_username;
   else delete newMeta.instagram_username;
 
-  const { error } = await supabase
+  // Nur der serverseitig validierte Erstabschluss darf die geschützten Felder setzen.
+  // Ziel ist ausschließlich das angemeldete Profil. Keine Rolle, Zuordnung oder Freigabe.
+  const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
+  const key = process.env.SUPABASE_SERVICE_ROLE_KEY;
+  if (!url || !key) return unavailable;
+  const writer = createWriter(url, key, { auth: { autoRefreshToken: false, persistSession: false } });
+  const { data: saved, error } = await writer
     .from("profiles")
     .update({
       display_name,
@@ -148,7 +158,10 @@ export async function upsertOnboarding(input: OnboardingInput): Promise<ActionRe
       onboarding_completed: true,
       onboarding_completed_at: new Date().toISOString(),
     })
-    .eq("id", user.id);
+    .eq("id", user.id)
+    .eq("onboarding_completed", false)
+    .select("id, onboarding_completed")
+    .maybeSingle();
 
   if (error) {
     // Defense-in-depth: falls die Race-Condition den Pre-Check umgangen hat,
@@ -164,8 +177,9 @@ export async function upsertOnboarding(input: OnboardingInput): Promise<ActionRe
           "Dieser TikTok-Username ist bereits bei ZOE registriert. Bitte pruefe die Schreibweise oder melde dich beim Team.",
       };
     }
-    return { ok: false, error: error.message };
+    return unavailable;
   }
+  if (saved?.id !== user.id || saved.onboarding_completed !== true) return unavailable;
   return { ok: true };
 }
 
