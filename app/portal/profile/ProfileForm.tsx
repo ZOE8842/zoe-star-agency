@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
 
@@ -25,6 +25,10 @@ const MONTHS = [
   { v: 10, l: "Oktober" }, { v: 11, l: "November" }, { v: 12, l: "Dezember" },
 ];
 
+// Ohne Geburtsjahr ist der Schalttag immer eine gültige Auswahl.
+const DAYS = [31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+const UNCONFIRMED = "Speichern nicht bestätigt. Bitte prüfe dein Profil vor einem neuen Versuch.";
+
 export function ProfileForm({ profile }: { profile: ProfileShape }) {
   const router = useRouter();
   const [displayName, setDisplayName] = useState(profile.display_name || "");
@@ -40,44 +44,69 @@ export function ProfileForm({ profile }: { profile: ProfileShape }) {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState(false);
+  const saving = useRef(false);
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
-    setLoading(true); setError(null); setSuccess(false);
+    if (saving.current) return;
+    setError(null);
+    setSuccess(false);
+    const name = displayName.trim();
+    const handle = tiktok.trim().replace(/^@/, "").trim();
+    if (!name || !handle) return setError("Bitte gib deinen Anzeigenamen und deinen TikTok-Namen an.");
 
-    // Birthday muss vollstaendig oder leer sein (DSGVO · KEIN Jahr)
-    if ((bday && !bmonth) || (bmonth && !bday)) {
-      setError("Geburtstag bitte Tag + Monat zusammen, oder beides leer lassen.");
-      setLoading(false); return;
+    const day = bday ? Number(bday) : null;
+    const month = bmonth ? Number(bmonth) : null;
+    if ((day === null) !== (month === null)) {
+      return setError("Bitte wähle Tag und Monat zusammen oder lass beide leer.");
     }
-    if (whatsapp && !/^\+?[0-9 ()-]{4,32}$/.test(whatsapp)) {
-      setError("WhatsApp-Nummer-Format ungueltig.");
-      setLoading(false); return;
+    if (day !== null && month !== null && (!Number.isInteger(month) || month < 1 || month > 12 ||
+        !Number.isInteger(day) || day < 1 || day > DAYS[month - 1])) {
+      return setError("Diesen Geburtstag gibt es nicht. Bitte prüfe Tag und Monat.");
+    }
+    if (whatsapp.trim() && !/^\+?[0-9 ()-]{4,32}$/.test(whatsapp.trim())) {
+      return setError("Bitte prüfe das Format deiner WhatsApp-Nummer.");
     }
 
-    const supabase = createClient();
-    const { error: err } = await supabase
-      .from("profiles")
-      .update({
-        display_name: displayName,
-        tiktok_username: tiktok.replace(/^@/, ""),
+    saving.current = true;
+    setLoading(true);
+    try {
+      const supabase = createClient();
+      const { data: session, error: authError } = await supabase.auth.getUser();
+      if (authError || !session.user || session.user.id !== profile.id) {
+        return setError("Deine Sitzung konnte nicht bestätigt werden. Bitte lade die Seite neu.");
+      }
+      const { data, error: err } = await supabase.from("profiles").update({
+        display_name: name,
+        tiktok_username: handle,
         country,
         language,
         bio: bio || null,
         telegram_username: telegram.replace(/^@/, "").trim() || null,
         whatsapp_number: whatsapp.trim() || null,
         instagram_username: instagram.replace(/^@/, "").trim() || null,
-        birthday_day: bday ? parseInt(bday) : null,
-        birthday_month: bmonth ? parseInt(bmonth) : null,
-      })
-      .eq("id", profile.id);
-
-    if (err) { setError(err.message); setLoading(false); return; }
-    setSuccess(true); setLoading(false); router.refresh();
+        birthday_day: day,
+        birthday_month: month,
+      }).eq("id", session.user.id).select("id").single();
+      if (err || data?.id !== profile.id) {
+        return setError(err?.code === "23505" ? "Bitte prüfe deinen TikTok-Namen. Er ist bereits vergeben." : UNCONFIRMED);
+      }
+      setDisplayName(name);
+      setTiktok(handle);
+    } catch {
+      return setError(UNCONFIRMED);
+    } finally {
+      saving.current = false;
+      setLoading(false);
+    }
+    setSuccess(true);
+    router.refresh();
   }
 
   return (
-    <form onSubmit={submit} className="border border-champagne/15 p-6 md:p-8 space-y-7">
+    <form onSubmit={submit} onChange={() => { setSuccess(false); setError(null); }}
+      aria-busy={loading} className="border border-champagne/15 p-6 md:p-8 space-y-7">
+      <fieldset disabled={loading} className="min-w-0 space-y-7">
       <p className="eyebrow mb-2">Profil bearbeiten</p>
 
       {/* CORE */}
@@ -180,21 +209,22 @@ export function ProfileForm({ profile }: { profile: ProfileShape }) {
         <p className="eyebrow mb-3">Geburtstag <span className="text-cream/35 normal-case tracking-normal">— Damit wir dir gratulieren können</span></p>
         <p className="text-cream/45 text-xs mb-4">Tag + Monat reichen, kein Jahr. Bleibt intern.</p>
         <div className="grid grid-cols-2 gap-3">
-          <select value={bday} onChange={(e) => setBday(e.target.value)} className={selectCls}>
+          <select aria-label="Geburtstag – Tag" value={bday} onChange={(e) => setBday(e.target.value)} className={selectCls}>
             <option value="">— Tag —</option>
             {Array.from({ length: 31 }, (_, i) => i + 1).map((d) => (
               <option key={d} value={d}>{d}</option>
             ))}
           </select>
-          <select value={bmonth} onChange={(e) => setBmonth(e.target.value)} className={selectCls}>
+          <select aria-label="Geburtstag – Monat" value={bmonth} onChange={(e) => setBmonth(e.target.value)} className={selectCls}>
             <option value="">— Monat —</option>
             {MONTHS.map((m) => <option key={m.v} value={m.v}>{m.l}</option>)}
           </select>
         </div>
       </div>
 
-      {error && <div className="border border-red-500/40 bg-red-500/10 px-4 py-3 text-red-300 text-sm">{error}</div>}
-      {success && <div className="border border-champagne/40 bg-champagne/5 px-4 py-3 text-champagne text-sm">Gespeichert.</div>}
+      </fieldset>
+      {error && <div role="alert" className="border border-red-500/40 bg-red-500/10 px-4 py-3 text-red-300 text-sm">{error}</div>}
+      {success && <div role="status" className="border border-champagne/40 bg-champagne/5 px-4 py-3 text-champagne text-sm">Gespeichert.</div>}
 
       <button type="submit" disabled={loading} className="btn-primary text-[10px] py-3 px-7 disabled:opacity-50">
         {loading ? "Speichere…" : "Profil speichern"}
