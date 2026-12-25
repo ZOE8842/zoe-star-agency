@@ -86,8 +86,25 @@ export default async function AdminHeutePage({
 
   const sp = await searchParams;
   const qRegion = typeof sp.region === "string" ? sp.region.toUpperCase() : null;
-  const cookieRegion = (await cookies()).get("zoe_admin_region")?.value;
-  const region: Region = isRegion(qRegion) ? qRegion : isRegion(cookieRegion) ? cookieRegion : "DE";
+  const saved = (await cookies()).getAll("zoe_admin_region");
+  const region = sp.region === undefined && saved.length === 1 ? saved[0].value : qRegion;
+  // Ein Anzeige-Standard ist keine Marktwahl. Erst nach der Wahl Aufgaben laden und Region merken.
+  if (!isRegion(region)) {
+    return (
+      <main className="mx-auto max-w-md px-4 py-10 text-cream">
+        <h1 className="text-xl font-semibold">Heute · Markt wählen</h1>
+        <p className="my-4 text-sm">Für welchen Markt möchtest du die Übersicht und die Aufgaben sehen?</p>
+        <nav aria-label="Region" className="flex flex-wrap gap-3">
+          {REGIONS.map(r => (
+            <a key={r} href={`/portal/admin/heute?region=${r}`}
+              className="rounded-full border border-champagne/40 px-4 py-3 text-champagne">
+              {r === "DE" ? "Deutschland" : "Frankreich"}
+            </a>
+          ))}
+        </nav>
+      </main>
+    );
+  }
 
   const states = Object.fromEntries(
     await Promise.all(REGIONS.map(async (r) => [r, await loadRegion(r)] as const)),
