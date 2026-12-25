@@ -181,7 +181,10 @@ test('Zugang bereit/halt/kontingent: Beobachtungszeit zeit (Berlin), eingang_at 
 })
 
 test('ohne zugang: "Kein Zugangsstand gemeldet", keine Ersatzwerte', async () => {
-  const t = text(await seite(mitAnsicht(antwort({zugang: null})), {id: ID}))
+  // Zugangs-RPC liefert null (nie gemeldet); ein Fehler der Zugangs-RPC ergibt dagegen "nicht abrufbar" (Test unten)
+  const nie = rpcs({euler_agentursuche_ansicht: {data: antwort({zugang: null}), error: null},
+    euler_agentursuche_loeschlauf_ueberfaellig: LL(false), euler_agentursuche_zugang_ansicht: {data: null, error: null}})
+  const t = text(await seite(nie, {id: ID}))
   assert.ok(t.includes('Kein Zugangsstand gemeldet'))
   assert.ok(!t.includes('Euler-Zugang bereit'))
   // unbekannter Zustand gilt nicht als bereit
@@ -342,4 +345,24 @@ test('ee98b02: Seite ruft genau die RPC-Namen aus dem 0090-Entwurf, Hinweistext 
   assert.equal(m[1] + m[2], PFLICHT)
   // in der Trefferansicht steht der Pflichttext genau so
   assert.ok(text(await seite(mitAnsicht(antwort()), {id: ID})).includes(PFLICHT))
+})
+
+// Codex P2 zu 6cd5f87: Ansicht ok mit zugang null darf einen Fehler der Zugangs-RPC nicht ueberdecken
+test('Codex P2 6cd5f87: Ansicht ok + zugang null + zugang_ansicht-Fehler -> "Zugangsstand nicht abrufbar"', async () => {
+  for (const code of ['42501', 'XX000', 'PGRST202']) {
+    const env = rpcs({euler_agentursuche_ansicht: {data: antwort({zugang: null}), error: null},
+      euler_agentursuche_loeschlauf_ueberfaellig: LL(false),
+      euler_agentursuche_zugang_ansicht: {data: null, error: {code, message: 'roh'}}})
+    const html = await seite(env, {id: ID})
+    const t = text(html)
+    assert.ok(t.includes('Zugangsstand nicht abrufbar'), code)
+    assert.ok(!t.includes('Kein Zugangsstand gemeldet'), code)
+    assert.ok(t.includes('Agentur Nord'), code)                       // Auftrag bleibt sichtbar
+    assert.ok(!html.includes(code) && !html.includes('roh'), code)
+  }
+  // gueltiger Zugang aus der Ansicht darf als Rueckfall dienen
+  const env = rpcs({euler_agentursuche_ansicht: {data: antwort({zugang: {...Z, zugang: 'halt', grund: 'halt'}}), error: null},
+    euler_agentursuche_loeschlauf_ueberfaellig: LL(false), euler_agentursuche_zugang_ansicht: {data: null, error: {code: 'XX000'}}})
+  const html = await seite(env, {id: ID})
+  assert.ok(text(html).includes('Störung') && /<button[^>]*disabled/.test(html))
 })

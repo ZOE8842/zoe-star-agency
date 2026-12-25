@@ -80,8 +80,9 @@ export default async function AgentursuchePage({ searchParams }: { searchParams:
         Object.assign(p, { auftrag: e.auftrag, trefferVerworfen: e.trefferVerworfen, wiederverwendet: eins(params.wv) === "1" });
         p.warnung = p.warnung || e.warnung;
         // Zugang aus der Ansicht nur, wenn die eigene Zugangsabfrage nichts liefern konnte (gleiche Quelle, Tabelle
-        // euler_agentursuche_zugang); der aktuelle Stand aus zugang_ansicht hat Vorrang
-        if (!zugangAbrufbar) { zugang = e.zugang; zugangAbrufbar = true; }
+        // euler_agentursuche_zugang) UND die Ansicht einen gueltigen, gedeuteten Zugang liefert. null ueberdeckt
+        // den Fehlerzustand nie (Codex P2 zu 6cd5f87): dann bleibt "Zugangsstand nicht abrufbar".
+        if (!zugangAbrufbar && e.zugang) { zugang = e.zugang; zugangAbrufbar = true; }
       } else meldung = e.art === "abgelehnt" ? e.meldung : "fehler";
     }
   }
