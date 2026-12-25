@@ -4,7 +4,7 @@
 // nicht im Repo): node par.mjs <Worktree> [basis|89vor88|88vor89]
 //   basis    eingespielte Funktionen aus der Fixture (Produktion 23.12.), danach 0088 (wie bisher)
 //   89vor88  REGEL-0646: Produktionskette (0068, 0071 v1.2, 0076-0087), dann 0089 (git show ZOE_0089_REF, Standard
-//            ff02c7e), dann 0088; zusaetzlich Fall 12 ("neu" gegen live_decide) und Rueckwege in beiden Reihenfolgen
+//            3222120), dann 0088; zusaetzlich Fall 12 ("neu" gegen live_decide) und Rueckwege in beiden Reihenfolgen
 //   88vor89  wie 89vor88, aber 0088 vor 0089
 // v6.8: Datenordner frisch unter dem Temp-Ordner (mkdtemp), nach bestaetigtem Stopp entfernt.
 import EmbeddedPostgres from 'embedded-postgres'
@@ -29,7 +29,7 @@ const BASE = part('BASE'), FIX_GRANTS = part('FIX_GRANTS'), KETTE_VOR = part('KE
 assert.match(BASE, /create table public\.live_check_attempts/)
 const MODUS = process.argv[3] || 'basis'
 assert.ok(['basis', '89vor88', '88vor89'].includes(MODUS), 'Modus basis|89vor88|88vor89')
-const REF89 = process.env.ZOE_0089_REF || 'ff02c7e'
+const REF89 = process.env.ZOE_0089_REF || '3222120'
 assert.match(REF89, /^[0-9a-f]{7,40}$/, 'ZOE_0089_REF muss ein Commit sein')
 const ausGit = (p) => execFileSync('git', ['-C', WT, 'show', REF89 + ':' + p], {encoding: 'utf8'}).replace(/\r\n/g, '\n')
 const SPAETER = JSON.parse(T.match(/const SPAETER = (\[[^\]]*\])/)[1].replace(/'/g, '"').replace(/\s+/g, ' '))
@@ -49,11 +49,13 @@ assert.equal(realpathSync(HERE).toLowerCase(), 'c:\\projects\\_pgtest', 'Skript 
 const TMP = realpathSync(tmpdir())
 const DIR = mkdtempSync(join(TMP, 'zoe0088pg-'))
 assert.ok(dirname(DIR).toLowerCase() === TMP.toLowerCase() && basename(DIR).startsWith('zoe0088pg-'), 'Datenordner nicht unter Temp')
-const aufraeumen = () => {
-  if (dirname(DIR).toLowerCase() === TMP.toLowerCase() && basename(DIR).startsWith('zoe0088pg-') && existsSync(DIR)) {
-    rmSync(DIR, {recursive: true, force: true, maxRetries: 5, retryDelay: 500})
-    console.log('Datenordner entfernt: ' + DIR + ' (vorhanden: ' + existsSync(DIR) + ')')
+// Windows: Dateisperren (EPERM/EBUSY) kurz nach dem Stopp -> bis 60 s mit Pausen wiederholen
+const aufraeumen = async () => {
+  if (!(dirname(DIR).toLowerCase() === TMP.toLowerCase() && basename(DIR).startsWith('zoe0088pg-'))) return
+  for (let i = 0; i < 60 && existsSync(DIR); i++) {
+    try { rmSync(DIR, {recursive: true, force: true}) } catch (e) { if (i === 59) throw e; await sleep(1000) }
   }
+  console.log('Datenordner entfernt: ' + DIR + ' (vorhanden: ' + existsSync(DIR) + ')')
 }
 // Codex-P2 (Nachpruefung): persistent true -> die Bibliothek loescht den Datenordner nicht
 const server = new EmbeddedPostgres({databaseDir: DIR, user: 'postgres', password: 'nur_test', port: PORT, persistent: true,
@@ -65,7 +67,7 @@ const guard = setTimeout(async () => {
   let gestoppt = false
   try { await Promise.race([server.stop().then(() => { gestoppt = true }), sleep(10000)]) } catch (e) { console.log('stop: ' + e) }
   // Codex-P2: nur loeschen, wenn der Server bestaetigt gestoppt ist
-  if (gestartet && gestoppt) aufraeumen()
+  if (gestartet && gestoppt) await aufraeumen()
   else console.log('Datenordner bleibt: ' + DIR + ' (gestartet ' + gestartet + ', gestoppt ' + gestoppt + '), von Hand pruefen')
   process.exit(2)
 }, 300000)
@@ -390,6 +392,12 @@ try {
     await ck.end(); await cr.end(); await cf.end()
   }
   if (MODUS !== 'basis') {
+    // 14) Codex P1: normierte md5 der eingespielten 0089-live_decide steht in der Liste von live_take_regel_aktiv
+    {
+      const r = (await admin.query(`select public.live_take_norm_md5(pg_get_functiondef('public.live_decide(text,text,text,text,integer)'::regprocedure)) n,
+        md5(pg_get_functiondef('public.live_decide(text,text,text,text,integer)'::regprocedure)) roh, public.live_take_regel_aktiv() a`)).rows[0]
+      ok('14 Codex P1: live_take_regel_aktiv erkennt die 0089-live_decide (Postgres 17)', r.a === true && M.includes(`'${r.n}'`), JSON.stringify(r))
+    }
     // 12) REGEL-0646: "neu" ohne Master. Klick/Abschluss und live_decide nach derselben Regel; gleichzeitig auf
     // denselben Creator genau eine Reservierung; "backstage" allein und eigener Creator lehnen beide Wege ab.
     await reset()
@@ -472,9 +480,10 @@ try {
     results.push(['Stopp', false, 'nicht bestaetigt'])
     console.log('Datenordner bleibt: ' + DIR + ' (von Hand loeschen, wenn kein postgres-Prozess mehr laeuft)')
   } else {
-    try { aufraeumen() } catch (e) { results.push(['Aufraeumen', false, String(e)]) }
+    try { await aufraeumen() } catch (e) { results.push(['Aufraeumen', false, String(e)]) }
   }
 }
 const fail = results.filter((r) => !r[1]).length
+for (const r of results) if (!r[1]) console.log('NICHT BESTANDEN ' + r[0] + ' · ' + r[2])
 console.log(`ERGEBNIS ${results.length - fail}/${results.length} bestanden`)
 process.exit(fail ? 1 : 0)
