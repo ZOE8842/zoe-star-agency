@@ -531,7 +531,12 @@ function mount(el,api,opts={}){
  </div>`
  }/* ZOE-1.1 U3 + ZOE-1.4 D1 + Update 7: sechs Bereiche; "Stand fehlt" ≠ "Niemand live" */
  // Update 7: Lead-Liste "Zur Überprüfung" (vollständig, durchsuchbar, seitenweise à 50, neueste zuerst)
+ function leadSearchInvalid(q){
+ const value=(q.search||'').trim();
+ return !!value&&!/[a-z0-9._]/.test(value.toLowerCase());
+ }
  function leadList(){
+ if(leadSearchInvalid(leadQ))return '<p role="status">Bitte gib einen Teil des Handles ein.</p>';
  const q=leadQ,d=q.data;
  const list=q.err?`<p role="alert" class="u7-off">${esc(q.err)}</p>`+(api.leads?btn('leads-retry','Erneut versuchen','filter'):''):!d?'<p role="status">Lead-Liste wird geladen …</p>':!d.items.length?`<p class="u7-off">${q.search?'Keine Treffer.':'Keine Leads gespeichert.'}</p>`:
   '<div class="rows">'+d.items.map((l,i)=>`<button type="button" class="line" data-a="lead" data-k="${i}"><div><strong>@${esc(l.handle)}</strong><small>${l.appliedAt?'beworben '+esc(berlin(new Date(l.appliedAt).toISOString())):'Bewerbungszeit unbekannt'}${l.gone?' · <b class="u7-gone">nicht mehr in Backstage</b>':''}</small></div>${ic('ChevronRight',18)}</button>`).join('')+'</div>';
@@ -551,6 +556,7 @@ function mount(el,api,opts={}){
  async function loadLeads(){
  stopLeadRead();
  if(disposed||!dialog.open||dialog.className!=='u7-leads'||!leadQ||leadQ.market!==market)return;
+ if(leadSearchInvalid(leadQ))return paintLeads();
  if(!api.leads){leadQ={...leadQ,err:'Lead-Liste ist noch nicht angebunden.',data:null};return paintLeads()}
  const my=leadToken,{search,page}=leadQ,m=market;
  leadCtl=typeof AbortController==='function'?new AbortController():null;

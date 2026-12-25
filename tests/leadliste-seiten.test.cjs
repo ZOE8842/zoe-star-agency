@@ -11,7 +11,7 @@ const { outputText } = ts.transpileModule(read("app/api/zoe/leads/route.ts"), {
   compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 }
 });
 const model = require("jiti")(__filename)(path.join(root, "lib/zoe-ui/heute.ts"));
-async function page({ n = 51, count = null, index = 0, run = "ok", allowed = true, missing = false } = {}) {
+async function page({ n = 51, count = null, index = 0, run = "ok", allowed = true, missing = false, q = "", patterns = [] } = {}) {
   const stamp = "2026-12-20T08:00:00Z";
   const rows = Array.from({ length: n }, (_, i) => ({ handle: "test_" + i, last_seen_at: stamp, first_seen_at: stamp }));
   const db = {
@@ -22,6 +22,7 @@ async function page({ n = 51, count = null, index = 0, run = "ok", allowed = tru
       return {
         select() { return this; },
         eq(key, market) { assert.deepEqual([key, market], ["market", "FR"]); return this; },
+        ilike(key, pattern) { patterns.push([key, pattern]); return this; },
         order() { return this; },
         range(a, b) { return { data: missing ? null : rows.slice(a, b + 1), count, error: null }; },
         async maybeSingle() {
@@ -40,13 +41,13 @@ async function page({ n = 51, count = null, index = 0, run = "ok", allowed = tru
     "@/lib/zoe-ui/heute": model,
   };
   new Function("exports", "require", outputText)(mod, k => deps[k]);
-  return mod.GET({ nextUrl: new URL("https://example.invalid/?market=FR&page=" + index) });
+  return mod.GET({ nextUrl: new URL("https://example.invalid/?market=FR&page=" + index + "&q=" + encodeURIComponent(q)) });
 }
-function render(data) {
+function render(data, search = "") {
   const src = read("vendor/zoe-ui/src/ui.js");
-  const fragment = src.slice(src.indexOf("function leadList("), src.indexOf("function leadsSheet("));
+  const fragment = src.slice(src.indexOf("function leadSearchInvalid("), src.indexOf("function leadsSheet("));
   return vm.runInNewContext(fragment + "\nleadList()", {
-    leadQ: { data }, fmt: String, esc: String, ic: () => "", berlin: String, icon: a => "[" + a + "]",
+    leadQ: { data, search }, fmt: String, esc: String, ic: () => "", berlin: String, icon: a => "[" + a + "]",
   });
 }
 test("Fehlende Gesamtzahl: 51 Leads bleiben auf zwei Seiten erreichbar", async () => {
@@ -87,4 +88,24 @@ test("Fehlende Listendaten sind keine leere Liste", async () => {
 });
 test("Ohne Adminfreigabe keine Listenabfrage", async () => {
   assert.equal((await page({ allowed: false })).status, 403);
+});
+
+test("Unbrauchbare Handle-Suche öffnet nicht die ungefilterte Liste", async () => {
+  for (const q of ["@@", "@", "%%", "🔥"]) {
+    const reply = await page({ q });
+    assert.equal(reply.status, 400);
+    assert.equal(reply.items, undefined);
+  }
+  assert.equal((await page({ q: "   " })).status, 200);
+});
+test("Handle mit @, Punkt und Unterstrich bleibt gezielt gefiltert", async () => {
+  const patterns = [];
+  assert.equal((await page({ q: " @Anna.B_1 ", patterns })).status, 200);
+  assert.deepEqual(patterns, [["handle", "%anna.b" + String.fromCharCode(92) + "_1%"]]);
+});
+
+test("Bei ungültiger Suche kein alter Treffer und keine Aufforderung zum Neuladen", async () => {
+  const html = render(await page({ count: 51 }), "@");
+  assert.match(html, /Teil des Handles/);
+  assert.doesNotMatch(html, /test_0|leads-retry|leads-next/);
 });

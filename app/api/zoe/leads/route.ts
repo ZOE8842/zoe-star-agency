@@ -23,7 +23,9 @@ export async function GET(request: NextRequest) {
   if (market !== "DE" && market !== "FR") return fail("ungueltig", "Ungültige Anfrage.", 400);
   const page = Number(q.get("page") ?? "0");
   if (!Number.isSafeInteger(page) || page < 0 || page > 10_000) return fail("ungueltig", "Ungültige Anfrage.", 400);
-  const search = cleanSearch(q.get("q"));
+  const input = q.get("q")?.trim() ?? "";
+  const search = cleanSearch(input);
+  if (input && !search) return fail("ungueltig", "Bitte gib einen Teil des Handles ein.", 400);
 
   const sb = await createClient();
   const {
