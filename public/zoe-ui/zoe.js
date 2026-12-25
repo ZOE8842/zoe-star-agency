@@ -188,7 +188,7 @@ function creatorDetailPanel(detail,sourceState,roomWs) {
 const fmt=n=>n==null?'–':Number(n).toLocaleString('de-DE');
 const esc=x=>String(x??'').replace(/[<>"'&]/g,k=>({'<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;','&':'&amp;'}[k]));
 const ic=(k,s=19)=>`<svg width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${svgIcons[k]||''}</svg>`;
-const icon=(a,k,title,cls='',size=19)=>`<button data-a="${a}" class="${cls}" title="${esc(title)}" aria-label="${esc(title)}">${ic(k,size)}</button>`;
+const icon=(a,k,title,cls='',size=19,pressed)=>`<button data-a="${a}" class="${cls}" title="${esc(title)}" aria-label="${esc(title)}"${pressed===undefined?'':' aria-pressed="'+pressed+'"'}>${ic(k,size)}</button>`;
 const btn=(a,html,cls='')=>`<button data-a="${a}" class="${cls}">${html}</button>`;
 const tag=(name,n)=>`<span>${name}</span><b class="num">${fmt(n)}</b>`;
 const time=n=>n==null?'–':n<60?n+' min':Math.floor(n/60)+'h '+String(n%60).padStart(2,'0')+'m';
@@ -342,7 +342,7 @@ function mount(el,api,opts={}){
  }
  function tools(){
  const c=result.counts;
- return `<div class="tools"><label class="search">${ic('Search')}<input id="find" type="search" autocomplete="off" placeholder="Creator suchen" aria-label="Creator suchen" value="${esc(search)}"></label>${['live','master','own'].includes(view)?btn('watch',watchInner(),'filter '+(only||support!=='all'?'chosen':'')):''}<div class="grow"></div><label class="sort">${ic('ArrowDownWideNarrow',18)}<select aria-label="Sortieren">${Object.entries({diamonds:'Diamanten',eyes:'Zuschauer',minutes:'Dauer',name:'Name A–Z'}).map(([v,k])=>`<option value="${v}" ${order===v?'selected':''}>${k}</option>`).join('')}</select>${ic('ChevronDown',15)}</label>${view==='own'?'<div class="switch">'+icon('grid','LayoutGrid','Kacheln',on(layout,'grid'))+icon('list','List','Listenansicht',on(layout,'list'))+'</div>':''}</div>`;
+ return `<div class="tools"><label class="search">${ic('Search')}<input id="find" type="search" autocomplete="off" placeholder="Creator suchen" aria-label="Creator suchen" value="${esc(search)}"></label>${['live','master','own'].includes(view)?btn('watch',watchInner(),'filter '+(only||support!=='all'?'chosen':'')):''}<div class="grow"></div><label class="sort">${ic('ArrowDownWideNarrow',18)}<select aria-label="Sortieren">${Object.entries({diamonds:'Diamanten',eyes:'Zuschauer',minutes:'Dauer',name:'Name A–Z'}).map(([v,k])=>`<option value="${v}" ${order===v?'selected':''}>${k}</option>`).join('')}</select>${ic('ChevronDown',15)}</label>${view==='own'?'<div class="switch">'+icon('grid','LayoutGrid','Kacheln',on(layout,'grid'),19,layout==='grid')+icon('list','List','Listenansicht',on(layout,'list'),19,layout==='list')+'</div>':''}</div>`;
  }
  const watchInner=()=>ic('Star',17)+(support==='gift'?'Geschenke':support==='visit'?'Besuche':'Supporter')+(view==='live'&&support==='all'&&!liveUnavailable()&&result.counts.watch?'<b>'+fmt(result.counts.watch)+'</b>':'');
  /* ZOE-Patch P5: Kopfbereich getrennt von Suchfeld/Werkzeugen, damit der stille Refresh ihn erneuern kann */
@@ -967,13 +967,17 @@ function mount(el,api,opts={}){
  function go(v,watch=false,write=true){
  v=NO_MASTER(v);
  /* 00 (Codex-P2 B1): Ansichtswechsel beendet das automatische Bestaetigen */
- if(autoTake&&v!==view){stopAuto();toast('Ansicht gewechselt. Automatische Bestätigung beendet.')}
+ // Auch vor der ersten Antwort kann der Browser bereits die Ansicht wechseln.
+ const waiting=!!autoTake&&v!==view;
+ if(v!==view)stopAuto();
  if(v==='push'&&!api.demo){
    if(market!=='DE')return toast('Push-Zeiten sind nur für Deutschland verfügbar.');
    return window.location.assign('/portal/admin/planung');
  }
  if(v==='own'&&view!=='own')liveOnly=!api.demo;
- clearTimeout(throttle);view=v;address(write);offset=0;only=false;support='all';search='';month=false;order='diamonds';resetView();if(watch){if(api.demo)only=true;else support='gift'}window.scrollTo(0,0);return refresh()}
+ clearTimeout(throttle);view=v;address(write);offset=0;only=false;support='all';search='';month=false;order='diamonds';resetView();
+ if(waiting)toast('Ansicht gewechselt. Automatische Bestätigung beendet.');
+ if(watch){if(api.demo)only=true;else support='gift'}window.scrollTo(0,0);return refresh()}
  async function decide(p,state,reverse=false,confirm){
  if(pending||!p)return;
  /* ANZEIGE-0632: kein Bestaetigungsweg (auch keine automatische Wiederholung) ohne Freischaltung */
@@ -992,7 +996,7 @@ function mount(el,api,opts={}){
  const global=state==='active'&&p.status==='off'&&!p.hidden;
  close();await refresh();toast(reverse?'Änderung rückgängig gemacht':global?'Global wieder aktiv':({off:'Für dich ausgeblendet',mine:'Dir zugeordnet',active:p.hidden?'Wieder eingeblendet':'Wieder aktiv'})[state],!reverse&&!global);
  }catch(e){
- if(state==='mine'&&e?.retry==='pruefung'&&!confirm){close();await refresh();pending=false;if(gen!==autoGen)return;return startAuto(p.id,p.version,p)}
+ if(state==='mine'&&e?.retry==='pruefung'&&!confirm){if(gen!==autoGen)return;close();await refresh();pending=false;if(gen!==autoGen)return;return startAuto(p.id,p.version,p)}
  close();await refresh();toast(typeof e?.zoe==='string'?e.zoe:'Änderung nicht bestätigt. Bitte Status prüfen.')}/* ZOE-Patch P4 (toast escaped selbst) */
  finally{pending=false}
  }
@@ -1100,7 +1104,15 @@ function mount(el,api,opts={}){
  if(['off','mine','active'].includes(a))return decide(p,a);
  if(a==='undo'&&undo)return decide(undo,undo.previous,true);
  if(a==='close')return close();
- if((a==='grid'||a==='list')&&result){layout=a;removeTiles();$('#results').innerHTML=listing();bindTiles();return}
+ if((a==='grid'||a==='list')&&result){
+   layout=a;
+   for(const control of root.querySelectorAll('.tools .switch [data-a]')){
+     const selected=control.dataset.a===layout;
+     control.classList.toggle('on',selected);
+     control.setAttribute('aria-pressed',String(selected));
+   }
+   removeTiles();$('#results').innerHTML=listing();bindTiles();return
+ }
  if(a==='own-now'||a==='own-all'){liveOnly=a==='own-now';offset=0}
  if(a==='watch'){if(api.demo){only=!only;offset=0}else return show(bar('Supporter · Markierungen und Filter')+supportSheet(result,only?'gift':support))}
  if(a.startsWith('sup-')){support=a.slice(4);only=false;offset=0;close()}
