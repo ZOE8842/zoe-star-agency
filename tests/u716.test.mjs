@@ -195,7 +195,7 @@ test('B3/B4 (AUFTEILUNG-2212): Kennzahlen-Raster gleichmäßig und Trefferfläch
   const css = read('vendor/zoe-ui/src/dashboard-u7.css')
   assert.match(css, /\.u7-kpis\{grid-template-columns:repeat\(auto-fit,minmax\(112px,1fr\)\)\}/)
   assert.match(css, /\.u7-kpis>\.tile:last-child:nth-child\(odd\)[^{]*\{grid-column:1\/-1\}/)
-  assert.match(css, /\.switch \[data-a="day"\],\.switch \[data-a="month"\],\[data-a="grid"\],\[data-a="list"\]\{min-height:44px;min-width:44px\}/)
+  assert.match(css, /\.switch \[data-a="day"\],\.switch \[data-a="month"\],\.switch \[data-a="grid"\],\.switch \[data-a="list"\]\{min-height:44px;min-width:44px\}/)
 })
 
 test('POSTFACHDESIGN-2224: Sammelzeile nur bei Warnung oder Quellenunterschied, Jetzt LIVE als Zeile mit eigener Messzeit', () => {
