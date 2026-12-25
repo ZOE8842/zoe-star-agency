@@ -2,13 +2,17 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const { randomUUID } = require("node:crypto");
 const ts = require("typescript");
-const source = require("node:fs").readFileSync(require.resolve("../app/portal/inbox/compose/actions.ts"), "utf8");
-const { outputText } = ts.transpileModule(source, {
-  compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
-});
-const load = new Function("exports", "require", "process", outputText);
-const me = randomUUID(), creator = randomUUID(), manager = randomUUID(), admin = randomUUID();
-const secondAdmin = randomUUID();
+function compile(file) {
+  const source = require("node:fs").readFileSync(require.resolve("../app/portal/inbox/compose/" + file), "utf8");
+  const { outputText } = ts.transpileModule(source, {
+    fileName: file,
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX },
+  });
+  return new Function("exports", "require", "process", outputText);
+}
+const load = compile("actions.ts"), page = compile("page.tsx"), recipient = compile("default-recipient.ts");
+const me = randomUUID(), creator = randomUUID(), manager = randomUUID();
+const [admin, secondAdmin] = [randomUUID(), randomUUID()].sort();
 const direct = { recipientId: manager };
 const broadcast = { recipientGroup: "all_creators" };
 
@@ -16,15 +20,29 @@ function fixture(changes = {}, fault = "", inbox = []) {
   const profile = { id: me, role: "creator", status: "active", onboarding_completed: true, manager_id: manager, ...changes };
   const writes = [], notices = [], cache = [];
   const profiles = [
-    { id: creator, role: "creator" }, { id: manager, role: "manager" }, { id: admin, role: "admin" },
-    { id: secondAdmin, role: "admin" },
-  ].map(p => ({ ...p, status: fault === "inactive" ? "inactive" : "active" }));
+    { id: creator, role: "creator" }, { id: manager, role: "manager", display_name: "Betreuung" },
+    { id: "00000000-0000-0000-0000-000000000001", role: "admin", joined_at: 2 },
+    { id: secondAdmin, role: "admin", display_name: "Zweiter", joined_at: 1 },
+    { id: admin, role: "admin", display_name: "Erster", joined_at: 1 },
+    { id: randomUUID(), role: "admin", joined_at: 0, status: "inactive" },
+  ].map(p => ({ status: fault === "inactive" && p.id === manager ? "inactive" : "active", ...p }));
+  if (fault === "inactive") profiles.find(p => p.id === creator).status = "inactive";
   function query(rows) {
+    const orderKeys = [];
     return {
       select() { return this; },
       eq(key, value) { rows = rows.filter(row => row[key] === value); return this; },
       is(key, value) { return this.eq(key, value); },
-      order(key) { assert.equal(key, "joined_at"); return this; },
+      in(key, values) { rows = rows.filter(row => values.includes(row[key])); return this; },
+      order(key, { ascending }) {
+        assert.equal(ascending, true);
+        orderKeys.push(key);
+        rows.sort((a, b) => {
+          for (const k of orderKeys) if (a[k] !== b[k]) return a[k] < b[k] ? -1 : 1;
+          return 0;
+        });
+        return this;
+      },
       limit(size) { rows = rows.slice(0, size); return this; },
       or(expr) {
         assert.equal(expr, "recipient_id.eq." + me + ",recipient_group.eq.all_creators");
@@ -50,7 +68,14 @@ function fixture(changes = {}, fault = "", inbox = []) {
       };
     },
   };
+  const forms = [], helper = {}, view = {};
   const modules = {
+    "server-only": {},
+    "react/jsx-runtime": require("react/jsx-runtime"),
+    "next/link": { __esModule: true, default: "a" },
+    "@/components/PortalNav": { PortalNav: () => null },
+    "./ComposeForm": { ComposeForm: props => { forms.push(props.recipientId); return null; } },
+    "./default-recipient": helper,
     "@/lib/supabase/auth-helpers": { getAuthedProfile: async () => {
       if (fault === "pause") throw Error("redirect");
       return { user: { id: me }, profile, supabase: session };
@@ -61,8 +86,13 @@ function fixture(changes = {}, fault = "", inbox = []) {
     "next/cache": { revalidatePath: path => cache.push(path) },
   };
   const api = {};
-  load(api, name => { assert.ok(name in modules, name); return modules[name]; }, { env: {} });
-  return { writes, notices, cache, send: options => api.sendMessage({ subject: "", body: "Test", ...options }) };
+  for (const [fn, out] of [[recipient, helper], [page, view], [load, api]]) {
+    fn(out, name => { assert.ok(name in modules, name); return modules[name]; }, { env: {} });
+  }
+  async function render() {
+    return require("react-dom/server").renderToStaticMarkup(await view.default());
+  }
+  return { writes, notices, cache, forms, render, send: options => api.sendMessage({ subject: "", body: "Test", ...options }) };
 }
 async function denied(f, options = direct) {
   const result = await f.send(options);
@@ -126,5 +156,25 @@ test("Nur tatsächlich empfangene Direkt- oder Rundnachrichten erlauben weitere 
   for (const entry of [{ recipient_id: creator }, { recipient_id: me, conversation_id: "group" },
     { recipient_id: me, sender_id: manager }]) {
     await denied(fixture({}, "", [{ ...message, ...entry }]), target);
+  }
+});
+
+test("Das Formular zeigt nur die zugewiesene aktive Betreuung oder ohne Zuordnung den stabil ersten aktiven Admin", async () => {
+  for (const [id, label, expected] of [[manager, "Betreuung", manager], [secondAdmin, "Zweiter", secondAdmin], [null, "Erster", admin]]) {
+    const f = fixture({ manager_id: id });
+    assert.match(await f.render(), new RegExp(label));
+    assert.deepEqual(f.forms, [expected]);
+    assert.ok((await f.send({ recipientId: expected })).success);
+  }
+});
+test("Ungeeignete Zuordnung oder Lesefehler führen weder zu einem Ersatzempfänger noch zum Formular", async () => {
+  for (const [id, fault] of [[creator], [randomUUID()], [manager, "inactive"], [manager, "read"], [manager, "offline"], [null, "read"]]) {
+    const f = fixture({ manager_id: id }, fault);
+    const html = await f.render();
+    assert.match(html, /role="alert"/);
+    assert.match(html, /Zuordnung prüfen|erneut/);
+    assert.doesNotMatch(html, /private|Erster|Zweiter|ZOE Star Agency/);
+    assert.deepEqual(f.forms, []);
+    assert.deepEqual(f.writes, []);
   }
 });

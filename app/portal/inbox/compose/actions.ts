@@ -1,5 +1,6 @@
 "use server";
 
+import { defaultRecipient } from "./default-recipient";
 import { getAuthedProfile } from "@/lib/supabase/auth-helpers";
 import { createClient as createSrvClient, type SupabaseClient } from "@supabase/supabase-js";
 import { revalidatePath } from "next/cache";
@@ -70,11 +71,8 @@ export async function sendMessage({ recipientId, recipientGroup, subject, body, 
       } else {
         if (target.data.role !== "manager" && target.data.role !== "admin") return denied;
         let allowed = !staff && profile.manager_id === recipientId;
-        if (!staff && !profile.manager_id && target.data.role === "admin") {
-          const fallback = await admin.from("profiles").select("id").eq("role", "admin")
-            .eq("status", "active").order("joined_at", { ascending: true }).limit(1).maybeSingle();
-          if (fallback.error) return denied;
-          allowed = fallback.data?.id === recipientId;
+        if (!staff && profile.manager_id === null && target.data.role === "admin") {
+          allowed = (await defaultRecipient(null, admin))?.id === recipientId;
         }
         // Antworten auf Direkt- und Rundnachrichten anderer Teammitglieder
         // nur mit belegtem Eingang im eigenen Postfach, nie aus Gruppenchats.
