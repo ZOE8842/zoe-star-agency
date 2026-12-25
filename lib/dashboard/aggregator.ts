@@ -1,3 +1,4 @@
+import { currentChallenge } from "@/lib/academy/current-challenge";
 // Dashboard-Aggregator · sammelt parallel alle Daten fuer Today-Queue,
 // Warnings und Recommendations. Keine neue Migration noetig — alles
 // aus bestehenden Tabellen.
@@ -134,21 +135,13 @@ export async function loadDashboardData(
       .eq("profile_id", profile.id)
       .maybeSingle(),
     dashboardEvents(supabase, profile, now),
-    // 9) Aktive Academy-Challenge
-    supabase
-      .from("academy_challenges")
-      .select("id, slug, title, ends_at")
-      .eq("is_active", true)
-      .or(`ends_at.gt.${nowIso},ends_at.is.null`)
-      .order("starts_at", { ascending: false })
-      .limit(1)
-      .maybeSingle(),
+    currentChallenge(supabase, nowIso),
     // 10) Letzter Lesson-Read fuer Recommendation
     supabase
       .from("academy_lesson_reads")
-      .select("created_at")
+      .select("completed_at")
       .eq("profile_id", profile.id)
-      .order("created_at", { ascending: false })
+      .order("completed_at", { ascending: false })
       .limit(1)
       .maybeSingle(),
   ]);
@@ -333,16 +326,16 @@ export async function loadDashboardData(
   }
 
   // RECO 1 — Keine Academy-Lesson in letzten 14 Tagen
-  const lastLessonAt = lastLessonReadRes.data?.created_at as string | undefined;
+  const lastLessonAt = lastLessonReadRes.data?.completed_at as string | undefined;
   const noRecentLesson =
     !lastLessonAt
     || (now.getTime() - new Date(lastLessonAt).getTime()) > 14 * 24 * 3600 * 1000;
-  if (noRecentLesson) {
+  if (!lastLessonReadRes.error && noRecentLesson) {
     recommendations.push({
       id: "academy-lesson",
       eyebrow: "Academy",
       headline: "Eine Lesson lesen",
-      body: "Seit ueber 14 Tagen keine Lesson. Kurz reinschauen reicht.",
+      body: lastLessonAt ? "Deine letzte Lektion liegt über 14 Tage zurück." : "Entdecke deine erste Lektion.",
       href: "/portal/academy",
     });
   }
@@ -350,19 +343,19 @@ export async function loadDashboardData(
   // RECO 2 — Aktive Challenge ohne Submission
   if (activeChallengeRes.data) {
     const ch = activeChallengeRes.data;
-    const { data: ownSubmission } = await supabase
+    const { data: ownSubmission, error: submissionError } = await supabase
       .from("academy_challenge_submissions")
       .select("id")
       .eq("challenge_id", ch.id)
       .eq("profile_id", profile.id)
       .maybeSingle();
-    if (!ownSubmission) {
+    if (!submissionError && !ownSubmission) {
       recommendations.push({
         id: "academy-challenge",
         eyebrow: "Challenge",
         headline: ch.title,
         body: "Aktive Challenge laeuft — du bist noch nicht dabei.",
-        href: `/portal/academy/quiz/${ch.slug ?? ""}`,
+        href: "/portal/academy#challenge",
       });
     }
   }

@@ -1,3 +1,4 @@
+import { currentChallenge } from "@/lib/academy/current-challenge";
 import Link from "next/link";
 import { getAuthedProfile } from "@/lib/supabase/auth-helpers";
 import { PortalNav } from "@/components/PortalNav";
@@ -11,13 +12,13 @@ import {
 export const dynamic = "force-dynamic";
 
 interface SearchProps {
-  searchParams: Promise<{ q?: string }>;
+  searchParams: Promise<{ q?: string | string[] }>;
 }
 
 export default async function AcademyHubPage({ searchParams }: SearchProps) {
   const { supabase, profile } = await getAuthedProfile();
   const sp = await searchParams;
-  const query = (sp.q || "").trim().toLowerCase();
+  const query = typeof sp.q === "string" ? sp.q.trim().toLowerCase() : "";
 
   // Progress laden
   const { data: progressRows } = await supabase
@@ -54,14 +55,8 @@ export default async function AcademyHubPage({ searchParams }: SearchProps) {
 
   // V2: Aktive Weekly Challenge + Leaderboard Top 5
   const nowIso = new Date().toISOString();
-  const [{ data: activeChallenges }, { data: leaderboard }] = await Promise.all([
-    supabase
-      .from("academy_challenges")
-      .select("id, slug, title, description, reward_label, starts_at, ends_at")
-      .eq("is_active", true)
-      .or(`ends_at.gt.${nowIso},ends_at.is.null`)
-      .order("starts_at", { ascending: false })
-      .limit(1),
+  const [{ data: challenge }, { data: leaderboard }] = await Promise.all([
+    currentChallenge(supabase, nowIso),
     supabase
       .from("academy_creator_xp")
       .select("profile_id, display_name, tiktok_username, avatar_url, xp_total, lessons_read, quizzes_passed")
@@ -69,7 +64,6 @@ export default async function AcademyHubPage({ searchParams }: SearchProps) {
       .order("xp_total", { ascending: false })
       .limit(5),
   ]);
-  const challenge = activeChallenges?.[0] ?? null;
   const lbRows = leaderboard ?? [];
   const myXp = lbRows.find((r) => r.profile_id === profile.id) ?? null;
 
@@ -129,7 +123,7 @@ export default async function AcademyHubPage({ searchParams }: SearchProps) {
 
         {/* Weekly Challenge */}
         {challenge && (
-          <section className="mb-8 border border-champagne bg-champagne/5 p-5 md:p-6">
+          <section id="challenge" className="scroll-mt-24 mb-8 border border-champagne bg-champagne/5 p-5 md:p-6">
             <div className="flex items-baseline justify-between gap-3 mb-2 flex-wrap">
               <p className="eyebrow text-champagne">Aktuelle Challenge</p>
               {challenge.reward_label && (
