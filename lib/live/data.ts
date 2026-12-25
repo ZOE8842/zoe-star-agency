@@ -806,7 +806,8 @@ function mergeByRoom(cards: CardView[]): CardView[] {
 // Rasterkarten, Geschenklisten und sortierten Entscheidungen beider Märkte bauen.
 export function feedStatus(
   data: LiveData, m: Market, now: number,
-  result: { pending: readonly unknown[]; unclear: readonly unknown[] } = select(selectInput(data, m, now, "board")),
+  // ANZEIGE-0632: Anzeige-Sicht (nur Masterliste oder "neu"), wie die Liste
+  result: { pending: readonly unknown[]; unclear: readonly unknown[] } = select({ ...selectInput(data, m, now, "board"), nurFreiKandidaten: true }),
 ) {
   const notes = data.healthNotes.filter((h) => h.service === "scout_feed" && (h.market === m || h.market === "ALL"));
   const feedRows = data.health.filter((h) => h.service === "scout_feed" && (h.market === m || h.market === "ALL"));
@@ -836,12 +837,13 @@ export function buildBoard(data: LiveData, now: number): BoardView {
 
   for (const m of MARKETS) {
     const res = data.connected
-      ? select(selectInput(data, m, now))
+      // ANZEIGE-0632: Karten "geprueft frei" nur fuer Masterliste oder "neu" (reine Backstage-Vorschlaege nicht)
+      ? select({ ...selectInput(data, m, now), nurFreiKandidaten: true })
       : { scout: [], team: [], pending: [], unclear: [] };
     for (const s of res.scout) scout.push(card(s, now, s.checked, data, eventsByRoom, watch));
     // Hotfix 7.1.4 (Codex-P2 R2): Zaehler/Diagnose der Scouting-Anzeige aus derselben
     // Anzeige-Auswahl wie die Liste (sonst "1 frei" und zugleich "1 mit offener Pruefung")
-    const shown = data.connected ? select(selectInput(data, m, now, "board")) : res;
+    const shown = data.connected ? select({ ...selectInput(data, m, now, "board"), nurFreiKandidaten: true }) : res;
     // ZOE 1.6: Master-Kandidaten heute (eindeutige sec_uid, ohne Team) fuer den Leertext
     const masterToday = new Set(
       todayOnly(data.rooms, now, (r) => r.at)

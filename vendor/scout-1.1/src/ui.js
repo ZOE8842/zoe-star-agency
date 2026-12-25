@@ -65,7 +65,7 @@ function mount(el,api,opts={}){
  if(result.readOnly)return wide?'<small>Nur Ansicht · Änderungen sind gesperrt</small>':'';
  const off=p.status==='off',mine=p.status==='mine',id=esc(p.id);
  if(off)return btn('active',ic('RotateCcw',16)+'Aktivieren','restore');
- return `<div class="decisions ${wide?'wide':''}" data-id="${id}"><button data-a="off" class="no" aria-label="@${esc(p.handle)} deaktivieren" title="Aus Masterliste deaktivieren">${ic('X',21)}<span>Raus</span></button>${wide?'':icon('profile','Info','Profil von @'+p.handle,'info',19)}${mine||(p.live&&p.eligible==='free')?`<button data-a="${mine?'active':'mine'}" class="yes" title="${mine?'Freigeben':'Mir zuordnen'}" aria-label="@${esc(p.handle)} ${mine?'freigeben':'mir zuordnen'}">${ic(mine?'RotateCcw':'Check',21)}<span>${mine?'Zurück':'Zu mir'}</span></button>`:'<div class="blocked">'+(p.eligible==='free_old'?'Prüfung alt':'Prüfung offen')/* ZOE-Patch S6 */+'</div>'}</div>`;
+ return `<div class="decisions ${wide?'wide':''}" data-id="${id}"><button data-a="off" class="no" aria-label="@${esc(p.handle)} deaktivieren" title="Aus Masterliste deaktivieren">${ic('X',21)}<span>Raus</span></button>${wide?'':icon('profile','Info','Profil von @'+p.handle,'info',19)}${/* ANZEIGE-0632: ohne Freischaltung (aktueller Raum nicht in der Masterliste) kein "Zu mir" */!mine&&p.bestaetigung==='nicht_freigeschaltet'?'<div class="blocked">Bestätigung noch nicht freigeschaltet</div>':mine||(p.live&&p.eligible==='free')?`<button data-a="${mine?'active':'mine'}" class="yes" title="${mine?'Freigeben':'Mir zuordnen'}" aria-label="@${esc(p.handle)} ${mine?'freigeben':'mir zuordnen'}">${ic(mine?'RotateCcw':'Check',21)}<span>${mine?'Zurück':'Zu mir'}</span></button>`:'<div class="blocked">'+(p.eligible==='free_old'?'Prüfung alt':'Prüfung offen')/* ZOE-Patch S6 */+'</div>'}</div>`;
  }
  const watch=p=>p.watch?`<span class="watch">${ic('Star',14)} ${esc(p.watch)}</span>`:'';
  function liveURL(p){
@@ -232,6 +232,7 @@ function mount(el,api,opts={}){
    return show(bar('LIVE-Ansicht')+roomTestMarkup(p,testURL(p),liveURL(p)),'room-test-dialog');
  }
  if(a==='profile'&&p)return profile(p);
+ if(a==='mine'&&p?.bestaetigung==='nicht_freigeschaltet')return;/* ANZEIGE-0632 */
  if(['off','mine','active'].includes(a))return decide(p,a);
  if(a==='undo'&&undo)return decide(undo,undo.previous,true);
  if(a==='close')return close();

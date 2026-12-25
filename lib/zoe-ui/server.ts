@@ -53,6 +53,7 @@ import {
   type ZoeHeute,
   type ZoeHeuteState,
   rosterFromRows,
+  raumKennung,
   type RosterRow,
 } from "./model";
 import { buildDashboard, type DashBoard } from "./dashboard";
@@ -483,8 +484,10 @@ function candRooms(data: LiveData): CandRoom[] {
     startKnown: r.row.started_at !== null,
     inMaster: r.row.in_master || master.has(r.market + ":" + r.row.creator_id),
     isTeam: r.row.is_team,
-    neu: !r.row.in_master && Array.isArray(r.row.labels) && (r.row.labels.includes("neu") || r.row.labels.includes("backstage")),
-    backstage: !r.row.in_master && Array.isArray(r.row.labels) && r.row.labels.includes("backstage"),
+    // ANZEIGE-0632: "neu" nur mit Label "neu" (auch neu+backstage); reiner Backstage-Vorschlag ist kein Anzeige-Kandidat
+    ...raumKennung(r.row),
+    // ANZEIGE-0632: Bestaetigung (live_decide) verlangt in_master genau an DIESER Raumzeile
+    roomInMaster: r.row.in_master === true,
     frSuche: r.row.market === "FR" && Array.isArray(r.row.labels) && r.row.labels.includes("fr_suche"),
     // 7.1.9: berechneter Raumwert (Geschenke × Katalogpreis); bei room_ws ignoriert
     diamonds: r.row.diamonds_session === null || r.row.source === "room_ws" ? null : Number(r.row.diamonds_session),
@@ -872,7 +875,8 @@ async function zoeQueryDataInner(
   const freeIds = Object.fromEntries(
     MARKETS.map((m) => {
       const shown = data.connected && !data.problem && sourceState(data.health, "scout_feed", m, now, BOARD_FEED_TTL_MS) === "ok"
-        ? select(selectInput(data, m, now, "board")) : null;
+        // ANZEIGE-0632: "geprueft frei" nur Masterliste oder "neu"; Summen, Filter und Detail folgen freeIds
+        ? select({ ...selectInput(data, m, now, "board"), nurFreiKandidaten: true }) : null;
       if (shown && recruiting && m === req.market && shown.pending.length)
         checkNote = checkWindow(data, m, shown.pending, now);
       return [m, new Set(shown?.scout.map((s) => s.id) ?? [])];
@@ -1138,7 +1142,7 @@ async function zoeQueryDataInner(
   // Dashboard und Glocke nutzen dieselben qualifizierten Hinweise, nie den
   // Sechs-Stunden-Verlauf als Alarm. Die Historie bleibt auch bei Ausfall lesbar.
   const currentAlerts = alertOk && board?.markets[req.market].roomWs === "ok"
-    ? supporterAlerts(data, select(selectInput(data, req.market, now)).scout, req.market, now)
+    ? supporterAlerts(data, select({ ...selectInput(data, req.market, now), nurFreiKandidaten: true }).scout, req.market, now)
     : null;
   const heute = req.view === "today" && req.dash && dv
     ? await loadHeute(sb, req.market, now, viewer, {

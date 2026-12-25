@@ -81,6 +81,9 @@ export interface SelectInput<R extends RoomRecord = RoomRecord> {
   now: number;
   roomTTL?: number;
   checkTTL?: number;
+  // ANZEIGE-0632: true = Anzeige-Sicht "geprueft frei" (nur Masterliste oder Label "neu", siehe
+  // istFreiKandidat). Fehlt/false = bisherige Auswahl der Pruefplanung (istNeu: "neu" oder "backstage").
+  nurFreiKandidaten?: boolean;
 }
 
 export type ScoutRow<R extends RoomRecord = RoomRecord> = R & { checked: number };
@@ -140,7 +143,9 @@ export function select<R extends RoomRecord>(input: SelectInput<R>): SelectResul
       continue; // eigene Creator nie im Scouting, auch nicht im anderen Markt
     }
     // (b) 22.12.: neue Feed-Kandidaten ohne Masterliste (Label "neu" vom Raster-Sync)
-    if ((!master.has(s.id) && !istNeu(s)) || decided.has(s.id) || blocked.has(s.id)) continue;
+    // ANZEIGE-0632: die Anzeige laesst reine Backstage-Vorschlaege weg, die Pruefplanung nicht
+    const kandidat = input.nurFreiKandidaten === true ? istFreiKandidat(s, master) : master.has(s.id) || istNeu(s);
+    if (!kandidat || decided.has(s.id) || blocked.has(s.id)) continue;
     const c = free.get(s.id);
     if (
       !c ||
@@ -336,6 +341,20 @@ export function istNeu(r: unknown): boolean {
   const l = Array.isArray(o.labels) ? o.labels : Array.isArray(o.row?.labels) ? o.row?.labels : null;
   // Update 7: auch Backstage-Vorschlaege (Label "backstage") ohne Masterliste werden geprueft
   return Array.isArray(l) && (l.includes("neu") || l.includes("backstage"));
+}
+
+/** ANZEIGE-0632: Raum traegt ausdruecklich das Label "neu" (auch zusammen mit "backstage"). */
+export function istNeuLabel(r: unknown): boolean {
+  const o = (r ?? {}) as { labels?: unknown; row?: { labels?: unknown } };
+  const l = Array.isArray(o.labels) ? o.labels : Array.isArray(o.row?.labels) ? o.row?.labels : null;
+  return Array.isArray(l) && l.includes("neu");
+}
+
+/** ANZEIGE-0632: Kandidat fuer die Anzeige "geprueft frei": Masterliste oder Label "neu".
+ *  Reine Backstage-Vorschlaege (nur "backstage") zaehlen hier nicht; die Pruefplanung nutzt istNeu. */
+export function istFreiKandidat(r: unknown, master: ReadonlySet<string>): boolean {
+  const id = (r as { id?: unknown } | null)?.id;
+  return (typeof id === "string" && master.has(id)) || istNeuLabel(r);
 }
 
 /** FR-Suche 22.12.: Sichtung aus fr_live_search (Label "fr_suche"), Such-Takt 15 min. */

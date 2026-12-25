@@ -60,6 +60,10 @@ export interface ZoeProfile {
   seenAt?: number; // Scout 22.12.: letzte Sichtung (status_at des Raums), ms UTC
   neu?: boolean; // (b) neuer Feed-Kandidat (noch nicht in der Masterliste)
   quelle?: "master" | "neu" | "backstage"; // Update 7: Herkunft des Kandidaten
+  /** ANZEIGE-0632: "nicht_freigeschaltet" = geprueft frei moeglich, aber (noch) nicht bestaetigbar, weil der
+   *  aktuelle Raum nicht in der Masterliste steht (live_decide lehnt mit not_candidate ab). Die Oberflaeche
+   *  zeigt dann "Bestätigung noch nicht freigeschaltet" und keinen Bestaetigungsknopf. Fehlt = bisheriges Verhalten. */
+  bestaetigung?: "nicht_freigeschaltet";
   frSuche?: boolean; // FR-Suche: Zeile zeigt "gesichtet vor n min"
   checkedAt?: number; // Update 7: Zeit der positiven Pruefung dieses Raums (nur bei frei)
   invitation?: "regular" | "premium"; // nur aus der Pruefzeile (zoe:invite:*), sonst fehlt das Feld
@@ -698,7 +702,9 @@ export interface CandRoom {
   startKnown: boolean;
   inMaster: boolean;
   neu?: boolean; // (b) neuer Feed-Kandidat ohne Masterliste
-  backstage?: boolean; // (c) Backstage-Vorschlag (Label "backstage")
+  backstage?: boolean; // (c) reiner Backstage-Vorschlag (Label "backstage" ohne "neu")
+  // ANZEIGE-0632: in_master genau dieser Raumzeile (Bedingung von live_decide). Fehlt = wie inMaster.
+  roomInMaster?: boolean;
   frSuche?: boolean; // FR-Suche (Label "fr_suche"), Sichtung bis 15 min frisch
   isTeam: boolean;
   diamonds: number | null;
@@ -709,6 +715,15 @@ export interface CandRoom {
   diamondsPartial?: boolean;
   // Folge-Update 2324: dasselbe ohne Bezug zum Diamantenwert (fuer spaeter ergaenzte Feldwerte)
   lateObserve?: boolean;
+}
+
+/** ANZEIGE-0632: Kennung einer Raumzeile fuer die Anzeige. "neu" nur mit Label "neu" (bei "neu" + "backstage"
+ *  gilt "neu"); backstage nur fuer reine Backstage-Vorschlaege. Masterlisten-Zeilen tragen keine der beiden. */
+export function raumKennung(row: { in_master?: boolean | null; labels?: unknown }): { neu: boolean; backstage: boolean } {
+  const l = Array.isArray(row.labels) ? row.labels : [];
+  const ausserhalb = row.in_master !== true;
+  const neu = ausserhalb && l.includes("neu");
+  return { neu, backstage: ausserhalb && !neu && l.includes("backstage") };
 }
 
 export interface CandCheck {
@@ -1066,6 +1081,8 @@ export function buildCandidates(input: CandInput): ZoeProfile[] {
         seenAt: r.at,
         ...(r.frSuche ? { frSuche: true } : {}),
         ...(r.neu && !r.inMaster ? { neu: true } : {}),
+        // ANZEIGE-0632: ohne in_master am aktuellen Raum kein Bestaetigungsweg (Anzeige, live_decide prueft selbst)
+        ...((r.roomInMaster ?? r.inMaster) !== true ? { bestaetigung: "nicht_freigeschaltet" as const } : {}),
         ...(eligible === "free" && proof?.eligible === true && proof.room === r.room ? { checkedAt: proof.at } : {}),
         // Einladungsart nur aus DER Prüfung, die frei belegt (gleicher Raum, nach Raumbeginn)
         ...(eligible === "free" && proof?.eligible === true && proof.room === r.room && proof.at >= r.start && proof.invite
