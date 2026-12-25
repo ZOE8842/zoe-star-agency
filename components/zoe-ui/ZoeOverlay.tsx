@@ -43,6 +43,8 @@ type MountOptions = {
   market: ZoeMarket;
   links?: ZoeLink[];
   onMarket?: (market: ZoeMarket) => void;
+  // SCOUTRECHTE-0538 Vorgabe 9: Scout-Modus (nur Anzeige; Rechte prueft der Server)
+  scout?: boolean;
 };
 type UI = { mount: (node: HTMLElement, adapter: ZoeAdapter, opts: MountOptions) => { destroy: () => void } };
 
@@ -58,12 +60,14 @@ export function ZoeOverlay({
   market = "DE",
   links,
   onMarket,
+  scout = false,
 }: {
   adapter: ZoeAdapter;
   start?: ZoeView;
   market?: ZoeMarket;
   links?: ZoeLink[];
   onMarket?: (market: ZoeMarket) => void;
+  scout?: boolean;
 }) {
   const element = useRef<HTMLDivElement>(null);
   const [status, setStatus] = useState<"loading" | "ready" | "error">("loading");
@@ -74,14 +78,14 @@ export function ZoeOverlay({
     // ohne eigenes Bundle lieber Fehlertext als die falsche Oberflaeche
     if (!ui) return setStatus("error");
     // Only the existing ZOE admin route has the Backstage frame policy.
-    const instance = ui.mount(element.current, adapter, { start, market, links, onMarket, roomTest: false /* Update 3 (Nesip 20.12.): kein LIVE-Bild eigener Creator */ });
+    const instance = ui.mount(element.current, adapter, { start, market, links, onMarket, roomTest: false /* Update 3 (Nesip 20.12.): kein LIVE-Bild eigener Creator */, ...(scout ? { scout: true } : {}) });
     // ZOE 1.5: eigenes Menue steht -> natives Ersatzmenue (ZoeSwitch) ausblenden
     document.documentElement.dataset.zoeUi = "ready";
     return () => {
       delete document.documentElement.dataset.zoeUi;
       instance.destroy();
     };
-  }, [status, adapter, start, market, links, onMarket]);
+  }, [status, adapter, start, market, links, onMarket, scout]);
 
   return (
     <>

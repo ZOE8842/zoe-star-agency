@@ -7,7 +7,7 @@
 import { redirect } from "next/navigation";
 import { getAuthedProfile } from "@/lib/supabase/auth-helpers";
 
-export const SCOUT_MFA_PATH = "/portal/profile/security?zweiter_faktor=scout";
+export const SCOUT_MFA_PATH = "/portal/profile/security/zweiter-faktor?zweiter_faktor=scout";
 
 export async function requireScout() {
   const auth = await getAuthedProfile();
