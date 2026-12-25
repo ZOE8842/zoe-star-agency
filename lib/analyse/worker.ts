@@ -36,9 +36,27 @@ import { createNotification } from "@/lib/notifications/center";
 interface ProcessResult {
   ok: boolean;
   id: string;
-  status: "done" | "failed";
+  status: "done" | "failed" | "in_review" | "unconfirmed";
+  warning?: string;
   cost_usd: number;
   error?: string;
+}
+
+// Ausschließlich der Lauf, der den Datensatz übernommen hat, darf ihn abschließen.
+// Verspätete Ergebnisse und Fehler dürfen neuere Entscheidungen nicht ersetzen.
+async function finishRun(
+  db: SupabaseClient, table: string, id: string, startedAt: string,
+  fields: Record<string, unknown> & { status: "done" | "in_review" | "failed" },
+) {
+  const { data, error } = await db.from(table).update(fields)
+    .eq("id", id).eq("status", "processing").eq("processing_started_at", startedAt)
+    .select("id, status").maybeSingle();
+  if (error) throw new Error("Statusänderung nicht bestätigt.");
+  return data?.id === id && data.status === fields.status;
+}
+
+function uncertain(id: string, cost_usd: number): ProcessResult {
+  return { ok: false, id, status: "unconfirmed", cost_usd, error: "Speicherstand nicht bestätigt" };
 }
 
 async function notifyCreator(
@@ -58,15 +76,15 @@ async function notifyCreator(
   });
 
   // PWA Phase 2 — zusaetzlich Web-Push + Badge ueber Notification-Center.
-  // Fail-silent, blockiert nie den Worker.
-  void createNotification({
+  // Ein Ausfall des Push-Kanals darf die übrigen Meldungen nicht verhindern.
+  await createNotification({
     user_id: profile_id,
     type: "content_review_ready",
     title: `${module} ist bereit`,
     body: "Tipps + Score sind im Portal verfuegbar.",
     target_url: link,
     metadata: { module },
-  });
+  }).catch(() => undefined);
 }
 
 // ─────────────────────────────────────────────────────────────────────────
@@ -88,16 +106,18 @@ export async function processAccountAnalysis(
     .select("*")
     .maybeSingle();
 
-  if (lockErr || !locked) {
+  if (lockErr || !locked || locked.id !== id || locked.status !== "processing") {
     return {
       ok: false,
       id,
-      status: "failed",
+      status: "unconfirmed",
       cost_usd: 0,
       error: lockErr?.message || "Lock fehlgeschlagen — bereits in Bearbeitung?",
     };
   }
 
+  let committed: ProcessResult | undefined;
+  let spent = 0;
   try {
     // 2) Daten sammeln
     const snap = await getCreatorSnapshot(supabase, locked.profile_id);
@@ -108,6 +128,7 @@ export async function processAccountAnalysis(
       profile_id: locked.profile_id,
     });
 
+    spent += tt.cost_usd || 0;
     const sources: Array<{ name: string; ok: boolean; detail?: string }> = [
       { name: "profile_snapshot", ok: true },
     ];
@@ -139,38 +160,36 @@ export async function processAccountAnalysis(
       maxTokens: 4500,
     });
 
+    spent += c.cost_usd || 0;
     if (!c.ok) throw new Error(c.error || "Claude-Call fehlgeschlagen");
 
     const parsed = parseAccountResult(c.text);
     if (!parsed) throw new Error("JSON-Block im Report nicht gefunden / nicht valide");
 
-    const totalCost = c.cost_usd + (tt.cost_usd || 0);
+    const totalCost = spent;
 
     // 4) Result schreiben
-    const { error: upErr } = await supabase
-      .from("account_analyses")
-      .update({
-        status: "done",
-        scores: parsed.scores ?? {},
-        summary: parsed.summary ?? {},
-        recommendations: parsed.recommendations ?? [],
-        image_suggestions: parsed.image_suggestions ?? [],
-        raw_response: {
-          text: c.text,
-          in_tokens: c.in_tokens,
-          out_tokens: c.out_tokens,
-          sources,
-          tiktok_fetched_at: tt.fetched_at,
-          tiktok_source: tt.source,
-        },
-        ai_provider: "anthropic",
-        ai_model: c.model,
-        cost_usd: totalCost,
-        completed_at: new Date().toISOString(),
-      })
-      .eq("id", id);
-
-    if (upErr) throw new Error(upErr.message);
+    const saved = await finishRun(supabase, "account_analyses", id, startedAt, {
+      status: "done",
+      scores: parsed.scores ?? {},
+      summary: parsed.summary ?? {},
+      recommendations: parsed.recommendations ?? [],
+      image_suggestions: parsed.image_suggestions ?? [],
+      raw_response: {
+        text: c.text,
+        in_tokens: c.in_tokens,
+        out_tokens: c.out_tokens,
+        sources,
+        tiktok_fetched_at: tt.fetched_at,
+        tiktok_source: tt.source,
+      },
+      ai_provider: "anthropic",
+      ai_model: c.model,
+      cost_usd: totalCost,
+      completed_at: new Date().toISOString(),
+    });
+    if (!saved) return uncertain(id, spent);
+    committed = { ok: true, id, status: "done", cost_usd: totalCost };
 
     // 5) Notification
     await notifyCreator(supabase, locked.profile_id, `/portal/analyse/account/${id}`, "Account-Analyse");
@@ -196,21 +215,24 @@ export async function processAccountAnalysis(
       payload: { analysis_id: id, sources },
     });
 
-    return { ok: true, id, status: "done", cost_usd: totalCost };
+    return committed;
   } catch (e) {
+    if (committed) {
+      return { ...committed, warning: "Ergebnis gespeichert, Folgeaktion nicht bestätigt." };
+    }
     const msg = e instanceof Error ? e.message : String(e);
-    await supabase
-      .from("account_analyses")
-      .update({ status: "failed", error_message: msg.slice(0, 1000), completed_at: new Date().toISOString() })
-      .eq("id", id);
+    const failed = await finishRun(supabase, "account_analyses", id, startedAt, {
+      status: "failed", error_message: msg.slice(0, 1000), completed_at: new Date().toISOString(),
+    }).catch(() => false);
+    if (!failed) return uncertain(id, spent);
     await supabase.from("data_source_health").insert({
       source: "claude_worker",
       kind: "account_analysis",
       ok: false,
       error_message: msg.slice(0, 500),
       payload: { analysis_id: id },
-    });
-    return { ok: false, id, status: "failed", cost_usd: 0, error: msg };
+    }).then(() => undefined, () => undefined);
+    return { ok: false, id, status: "failed", cost_usd: spent, error: msg };
   }
 }
 
@@ -232,16 +254,18 @@ export async function processLiveReport(
     .select("*")
     .maybeSingle();
 
-  if (lockErr || !locked) {
+  if (lockErr || !locked || locked.id !== id || locked.status !== "processing") {
     return {
       ok: false,
       id,
-      status: "failed",
+      status: "unconfirmed",
       cost_usd: 0,
       error: lockErr?.message || "Lock fehlgeschlagen",
     };
   }
 
+  let committed: ProcessResult | undefined;
+  let spent = 0;
   try {
     const snap = await getCreatorSnapshot(supabase, locked.profile_id);
     if (!snap) throw new Error("Creator-Snapshot leer");
@@ -254,15 +278,14 @@ export async function processLiveReport(
 
     // Optional: TikTok-Public dazu damit der LIVE-Report Bio + Followers kennt
     let tiktokSection = "";
-    let tiktokCost = 0;
     let tiktokFetchedAt: string | null = null;
     if (snap.tiktok_username) {
       const tt = await getTikTokPublic(supabase, snap.tiktok_username, {
         profile_id: locked.profile_id,
       });
+      spent += tt.cost_usd || 0;
       if (tt.ok && tt.profile) {
         tiktokSection = formatTikTokBlock(tt.profile);
-        tiktokCost = tt.cost_usd || 0;
         tiktokFetchedAt = tt.fetched_at;
         sources.push({ name: "tiktok_public", ok: true, detail: tt.source });
       } else {
@@ -297,36 +320,34 @@ export async function processLiveReport(
       maxTokens: 4500,
     });
 
+    spent += c.cost_usd || 0;
     if (!c.ok) throw new Error(c.error || "Claude-Call fehlgeschlagen");
 
     const parsed = parseLiveResult(c.text);
     if (!parsed) throw new Error("JSON-Block im Report nicht gefunden / nicht valide");
 
-    const totalCost = c.cost_usd + tiktokCost;
+    const totalCost = spent;
 
-    const { error: upErr } = await supabase
-      .from("live_performance_reports")
-      .update({
-        status: "done",
-        kpi: parsed.kpi ?? {},
-        summary: parsed.summary ?? {},
-        recommendations: parsed.recommendations ?? [],
-        weekly_plan: parsed.weekly_plan ?? [],
-        raw_response: {
-          text: c.text,
-          in_tokens: c.in_tokens,
-          out_tokens: c.out_tokens,
-          sources,
-          tiktok_fetched_at: tiktokFetchedAt,
-        },
-        ai_provider: "anthropic",
-        ai_model: c.model,
-        cost_usd: totalCost,
-        completed_at: new Date().toISOString(),
-      })
-      .eq("id", id);
-
-    if (upErr) throw new Error(upErr.message);
+    const saved = await finishRun(supabase, "live_performance_reports", id, startedAt, {
+      status: "done",
+      kpi: parsed.kpi ?? {},
+      summary: parsed.summary ?? {},
+      recommendations: parsed.recommendations ?? [],
+      weekly_plan: parsed.weekly_plan ?? [],
+      raw_response: {
+        text: c.text,
+        in_tokens: c.in_tokens,
+        out_tokens: c.out_tokens,
+        sources,
+        tiktok_fetched_at: tiktokFetchedAt,
+      },
+      ai_provider: "anthropic",
+      ai_model: c.model,
+      cost_usd: totalCost,
+      completed_at: new Date().toISOString(),
+    });
+    if (!saved) return uncertain(id, spent);
+    committed = { ok: true, id, status: "done", cost_usd: totalCost };
 
     await notifyCreator(supabase, locked.profile_id, `/portal/analyse/live/${id}`, "LIVE-Performance");
 
@@ -349,21 +370,24 @@ export async function processLiveReport(
       payload: { report_id: id, sources },
     });
 
-    return { ok: true, id, status: "done", cost_usd: totalCost };
+    return committed;
   } catch (e) {
+    if (committed) {
+      return { ...committed, warning: "Ergebnis gespeichert, Folgeaktion nicht bestätigt." };
+    }
     const msg = e instanceof Error ? e.message : String(e);
-    await supabase
-      .from("live_performance_reports")
-      .update({ status: "failed", error_message: msg.slice(0, 1000), completed_at: new Date().toISOString() })
-      .eq("id", id);
+    const failed = await finishRun(supabase, "live_performance_reports", id, startedAt, {
+      status: "failed", error_message: msg.slice(0, 1000), completed_at: new Date().toISOString(),
+    }).catch(() => false);
+    if (!failed) return uncertain(id, spent);
     await supabase.from("data_source_health").insert({
       source: "claude_worker",
       kind: "live_performance",
       ok: false,
       error_message: msg.slice(0, 500),
       payload: { report_id: id },
-    });
-    return { ok: false, id, status: "failed", cost_usd: 0, error: msg };
+    }).then(() => undefined, () => undefined);
+    return { ok: false, id, status: "failed", cost_usd: spent, error: msg };
   }
 }
 
@@ -398,16 +422,18 @@ export async function processContentReview(
     .select("*")
     .maybeSingle();
 
-  if (lockErr || !locked) {
+  if (lockErr || !locked || locked.id !== id || locked.status !== "processing") {
     return {
       ok: false,
       id,
-      status: "failed",
+      status: "unconfirmed",
       cost_usd: 0,
       error: lockErr?.message || "Lock fehlgeschlagen — bereits in Bearbeitung?",
     };
   }
 
+  let committed: ProcessResult | undefined;
+  let spent = 0;
   try {
     const kind = locked.kind as "image" | "video_file" | "video_link" | "profile";
     const note = locked.manual_note as string | null;
@@ -473,6 +499,7 @@ export async function processContentReview(
         maxTokens: 1500,
       });
 
+      spent += c.cost_usd || 0;
       if (!c.ok) throw new Error(c.error || "Claude-Vision fehlgeschlagen");
 
       // JSON-Block extrahieren
@@ -482,19 +509,17 @@ export async function processContentReview(
         try { ai_score = JSON.parse(jsonMatch[1]); } catch {}
       }
 
-      const { error: upErr } = await supabase
-        .from("content_reviews")
-        .update({
-          status: "done",
-          summary: { text: c.text },
-          ai_score,
-          ai_provider: "anthropic",
-          ai_model: c.model,
-          cost_usd: c.cost_usd,
-          reviewed_at: new Date().toISOString(),
-        })
-        .eq("id", id);
-      if (upErr) throw new Error(upErr.message);
+      const saved = await finishRun(supabase, "content_reviews", id, startedAt, {
+        status: "done",
+        summary: { text: c.text },
+        ai_score,
+        ai_provider: "anthropic",
+        ai_model: c.model,
+        cost_usd: c.cost_usd,
+        reviewed_at: new Date().toISOString(),
+      });
+      if (!saved) return uncertain(id, spent);
+      committed = { ok: true, id, status: "done", cost_usd: c.cost_usd };
 
       await notifyContentReady(supabase, locked.profile_id, id);
 
@@ -508,24 +533,22 @@ export async function processContentReview(
         payload: { content_review_id: id },
       });
 
-      return { ok: true, id, status: "done", cost_usd: c.cost_usd };
+      return committed;
     }
 
     // VIDEO + PROFILE · manueller Admin-Workflow
     const manualNote =
       kind === "profile" ? CONTENT_PROFILE_NOTE : CONTENT_VIDEO_NOTE;
 
-    const { error: upErr } = await supabase
-      .from("content_reviews")
-      .update({
-        status: "in_review",
-        summary: { text: manualNote, note },
-        ai_provider: "manual",
-        cost_usd: 0,
-        processing_started_at: startedAt,
-      })
-      .eq("id", id);
-    if (upErr) throw new Error(upErr.message);
+    const saved = await finishRun(supabase, "content_reviews", id, startedAt, {
+      status: "in_review",
+      summary: { text: manualNote, note },
+      ai_provider: "manual",
+      cost_usd: 0,
+      processing_started_at: startedAt,
+    });
+    if (!saved) return uncertain(id, spent);
+    committed = { ok: true, id, status: "in_review", cost_usd: 0 };
 
     // Admin-Notification (alle Admins)
     const { data: admins } = await supabase
@@ -554,21 +577,24 @@ export async function processContentReview(
       payload: { content_review_id: id, kind },
     });
 
-    return { ok: true, id, status: "done", cost_usd: 0 };
+    return committed;
   } catch (e) {
+    if (committed) {
+      return { ...committed, warning: "Ergebnis gespeichert, Folgeaktion nicht bestätigt." };
+    }
     const msg = e instanceof Error ? e.message : String(e);
-    await supabase
-      .from("content_reviews")
-      .update({ status: "failed", error_message: msg.slice(0, 1000), reviewed_at: new Date().toISOString() })
-      .eq("id", id);
+    const failed = await finishRun(supabase, "content_reviews", id, startedAt, {
+      status: "failed", error_message: msg.slice(0, 1000), reviewed_at: new Date().toISOString(),
+    }).catch(() => false);
+    if (!failed) return uncertain(id, spent);
     await supabase.from("data_source_health").insert({
       source: "claude_worker",
       kind: "content_review",
       ok: false,
       error_message: msg.slice(0, 500),
       payload: { content_review_id: id },
-    });
-    return { ok: false, id, status: "failed", cost_usd: 0, error: msg };
+    }).then(() => undefined, () => undefined);
+    return { ok: false, id, status: "failed", cost_usd: spent, error: msg };
   }
 }
 
