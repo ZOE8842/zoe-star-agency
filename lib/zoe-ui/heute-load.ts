@@ -78,21 +78,25 @@ async function pushSources(sb: SupabaseClient, now: Date): Promise<{ today: numb
   return { today, open };
 }
 
-async function eventsSoon(sb: SupabaseClient, now: number): Promise<{ title: string; startAt: number }[] | null> {
+async function eventsSoon(sb: SupabaseClient, now: number) {
   try {
-    const { data, error } = await sb
+    // Der Fokus benötigt nur den ersten Termin, aber die Zahl aller Treffer im Fenster.
+    const { data, error, count } = await sb
       .from("events")
-      .select("title, start_at")
+      .select("title, start_at", { count: "exact" })
       .eq("status", "open")
-      .gte("start_at", new Date(now).toISOString())
+      .gt("start_at", new Date(now).toISOString())
       .lte("start_at", new Date(now + 48 * 3600_000).toISOString())
       .order("start_at", { ascending: true })
-      .limit(10);
-    if (error) return null;
-    return ((data ?? []) as { title?: unknown; start_at?: unknown }[])
-      .filter((r) => typeof r.title === "string" && typeof r.start_at === "string")
-      .map((r) => ({ title: r.title as string, startAt: Date.parse(r.start_at as string) }))
-      .filter((r) => Number.isFinite(r.startAt));
+      .limit(1);
+    const first = data?.[0];
+    if (error || typeof first?.title !== "string" || typeof first.start_at !== "string") return null;
+    const startAt = Date.parse(first.start_at);
+    if (!Number.isFinite(startAt)) return null;
+    return {
+      first: { title: first.title, startAt },
+      total: count != null && Number.isSafeInteger(count) && count > 0 ? count : null,
+    };
   } catch {
     return null;
   }
@@ -124,7 +128,8 @@ export async function loadHeute(
     pushesToday: push.today,
     pushOpen: push.open,
     academy: training && training.value !== null ? training.value : null,
-    events,
+    events: events ? [events.first] : null,
+    eventCount: events?.total ?? null,
     // Anreiz-Rest nur mit frischem Stand
     incentive: x?.incentive?.fresh
       ? x.incentive.rows.filter((r) => r.rest !== null).map((r) => ({ rest: r.rest as number, label: r.label, unit: r.unit }))
