@@ -390,6 +390,16 @@ def zuteilung_alt(p: Pfade, jetzt: int) -> bool:
     return not (type(e) is int and jetzt - e <= ZUTEILUNG_MAX_ALTER_S * 1000)
 
 
+def zuteilung_ohne_raeume(p: Pfade, A, jetzt: int) -> bool:
+    """STUFE0-P2b (00, 25.12.): vorhandene, gueltige Zuteilung OHNE Raeume. Sonst liefe lauf() mit 0 Raeumen und
+    sende_offene verschickte offene Buendel frueherer Laeufe ohne aktuellen Lauf und ohne Health. Lese- oder
+    Formfehler -> False: dann entscheidet lauf() wie bisher (keine_zuteilung mit Alarm, vor jedem Versand)."""
+    try:
+        return A.zuteilung_lesen(p.zuteilung, jetzt, max_raeume=None) == []
+    except Exception:                                 # noqa: BLE001
+        return False
+
+
 def risiko_festhalten(p: Pfade, A, sender) -> None:
     """Codex R1 P3 / Pruefer R1 P3-4: hat der Sender ein 401/403/429 gesehen (z. B. Watchlist), aber lauf() danach
     keinen Versand mehr versucht (etwa ohne Versandfreigabe), wird die Sendesperre trotzdem dauerhaft gelegt."""
@@ -650,6 +660,10 @@ def main(argv=None) -> int:
     if zuteilung_alt(p, jetzt_ms()):
         print("euler_dienst: zuteilung_alt (aelter als 3 Min., kein Lauf)")
         return warte_ende(p)
+    if zuteilung_ohne_raeume(p, A, jetzt_ms()):
+        # STUFE0-P2b: kein Versand ohne aktuellen Lauf; ein Wiederholungsweg kaeme nur als eigener Schalter
+        print(json.dumps({"euler_dienst": "keine_raeume", "grund": "zuteilung_leer"}))
+        return warte_ende(p, sched)
     if zuteilung_verbraucht(p, A, jetzt_ms()):
         print("euler_dienst: zuteilung_verbraucht (Raum schon versucht, kein Lauf)")
         return warte_ende(p)

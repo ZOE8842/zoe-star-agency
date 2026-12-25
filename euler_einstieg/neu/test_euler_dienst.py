@@ -99,6 +99,14 @@ class Basis(unittest.TestCase):
         self.p.kontroll.mkdir(parents=True, exist_ok=True)
         A.zuteilung_schreiben(self.p.zuteilung, [], D.jetzt_ms())
 
+    def zuteilung_ein_raum(self):
+        """STUFE0-P2b: seit auch eine leere Zuteilung vor lauf() endet, brauchen Tests, die lauf() bzw. die spaeteren
+        fruehen Ausstiege ueber main() pruefen, eine frische Zuteilung mit genau einem gueltigen Raum."""
+        self.p.kontroll.mkdir(parents=True, exist_ok=True)
+        A.zuteilung_schreiben(self.p.zuteilung, [{"market": "DE", "room_id": T.ROOM, "creator_id": CREATOR,
+                                                  "handle": "test_creator", "started_at": E.iso(T.NOW - 10_000),
+                                                  "eigen": True}], D.jetzt_ms())
+
 
 class Schalter(Basis):
     def test_ohne_aktiv_aus_ohne_dateizugriff(self):
@@ -140,7 +148,7 @@ class Schalter(Basis):
         """Mutationen M18/M26: Rueckgabecode je Ergebnis; lauf() bekommt max_raeume=1, frist_s=60."""
         self.an(self.p.schalter)
         self.kontingent()
-        self.zuteilung_leer()
+        self.zuteilung_ein_raum()
         gesehen = {}
 
         def lauf_spion(**kw):
@@ -255,7 +263,7 @@ class Schalter(Basis):
         """Pruefer-1 und -2 R2: ohne sender=... waere risiko_festhalten im Betrieb wirkungslos."""
         self.an(self.p.schalter)
         self.kontingent()
-        self.zuteilung_leer()
+        self.zuteilung_ein_raum()
         gesehen = {}
 
         def spion(p, **kw):

@@ -49,7 +49,7 @@ class Befund(Basis):
         )
         self.an(self.p.schalter)
         self.kontingent()
-        self.zuteilung_leer()
+        self.zuteilung_ein_raum()
         for versand, rc, grund in faelle:
             with self.subTest(versand=versand):
                 if self.p.alarme.exists():
@@ -100,6 +100,7 @@ class Befund(Basis):
         self.kontingent()
         (self.p.spool / "offen").mkdir(parents=True)
         (self.p.spool / "offen" / ("0" * 20 + "_" + "b" * 32 + ".json")).write_text("{}", encoding="ascii")
+        self.zuteilung_ein_raum()                    # STUFE0-P2/P2b: sonst endete main() schon frueher
         fake_a = types.SimpleNamespace(lauf=MagicMock(side_effect=AssertionError("kein Lauf")),
                                        zuteilung_lesen=A.zuteilung_lesen)
         with patch.dict(os.environ, self.voll(), clear=True), \
@@ -107,8 +108,9 @@ class Befund(Basis):
                 patch.object(D, "sched_laden", return_value=self.sched), \
                 patch.object(D, "zuteilung_alt", return_value=False), \
                 patch.object(D, "zuteilung_verbraucht", return_value=True), \
-                contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+                contextlib.redirect_stdout(io.StringIO()) as out, contextlib.redirect_stderr(io.StringIO()):
             self.assertEqual(self.main(["--aktiv"]), 3)
+        self.assertIn("zuteilung_verbraucht", out.getvalue())   # P3: der verbraucht-Pfad wird wirklich erreicht
         self.assertEqual(self.alarme(), ["versand_offen_wartet"])
 
     def _main_ohne_zuteilung(self, buendel: bool):
@@ -122,12 +124,47 @@ class Befund(Basis):
         fake_a = types.SimpleNamespace(lauf=MagicMock(side_effect=AssertionError("kein Lauf, kein Versand")),
                                        zuteilung_lesen=A.zuteilung_lesen)
         puffer = io.StringIO()
-        with patch.dict(os.environ, self.voll(), clear=True),                 patch.object(D, "module_laden", return_value=(E, fake_a, S)),                 patch.object(D, "sched_laden", return_value=self.sched),                 contextlib.redirect_stdout(puffer), contextlib.redirect_stderr(io.StringIO()):
+        with patch.dict(os.environ, self.voll(), clear=True), \
+                patch.object(D, "module_laden", return_value=(E, fake_a, S)), \
+                patch.object(D, "sched_laden", return_value=self.sched), \
+                contextlib.redirect_stdout(puffer), contextlib.redirect_stderr(io.StringIO()):
             rc = self.main(["--aktiv"])
         fake_a.lauf.assert_not_called()
         zeilen = [json.loads(z) for z in puffer.getvalue().splitlines() if z.startswith("{")]
         self.assertIn({"euler_dienst": "keine_zuteilung", "grund": "datei_fehlt"}, zeilen)
         return rc
+
+    def _main_leere_zuteilung(self, buendel: bool):
+        """STUFE0-P2b (00, 25.12.): vorhandene Zuteilung ohne Raeume endet VOR lauf(), offene Buendel bleiben liegen."""
+        self.an(self.p.schalter)
+        self.kontingent()
+        self.zuteilung_leer()
+        if buendel:
+            (self.p.spool / "offen").mkdir(parents=True)
+            (self.p.spool / "offen" / ("0" * 20 + "_" + "e" * 32 + ".json")).write_text("{}", encoding="ascii")
+        vorher = sorted(x.name for x in (self.p.spool / "offen").iterdir()) if buendel else []
+        fake_a = types.SimpleNamespace(lauf=MagicMock(side_effect=AssertionError("kein Lauf, kein Versand")),
+                                       zuteilung_lesen=A.zuteilung_lesen)
+        puffer = io.StringIO()
+        with patch.dict(os.environ, self.voll(), clear=True), \
+                patch.object(D, "module_laden", return_value=(E, fake_a, S)), \
+                patch.object(D, "sched_laden", return_value=self.sched), \
+                contextlib.redirect_stdout(puffer), contextlib.redirect_stderr(io.StringIO()):
+            rc = self.main(["--aktiv"])
+        fake_a.lauf.assert_not_called()
+        zeilen = [json.loads(z) for z in puffer.getvalue().splitlines() if z.startswith("{")]
+        self.assertIn({"euler_dienst": "keine_raeume", "grund": "zuteilung_leer"}, zeilen)
+        if buendel:
+            self.assertEqual(sorted(x.name for x in (self.p.spool / "offen").iterdir()), vorher)   # unveraendert
+        return rc
+
+    def test_main_leere_zuteilung_kein_lauf_kein_versand(self):
+        self.assertEqual(self._main_leere_zuteilung(buendel=False), 0)
+        self.assertEqual(self.alarme(), [])
+
+    def test_main_leere_zuteilung_offenes_buendel_nur_meldung(self):
+        self.assertEqual(self._main_leere_zuteilung(buendel=True), 3)
+        self.assertEqual(self.alarme(), ["versand_offen_wartet"])
 
     def test_main_ohne_zuteilung_kein_lauf_kein_versand(self):
         self.assertEqual(self._main_ohne_zuteilung(buendel=False), 0)
@@ -138,10 +175,22 @@ class Befund(Basis):
         self.assertEqual(self._main_ohne_zuteilung(buendel=True), 3)
         self.assertEqual(self.alarme(), ["versand_offen_wartet"])
 
+    FRUEHE_PFADE = ("kontingent", "alt", "verbraucht", "fehlt", "leer")
+    PFAD_MARKE = {"kontingent": "kein_kontingent", "alt": "zuteilung_alt", "verbraucht": "zuteilung_verbraucht",
+                  "fehlt": '"grund": "datei_fehlt"', "leer": '"grund": "zuteilung_leer"'}
+
     def _main_frueh(self, pfad):
-        """main() mit offenem Buendel ueber einen fruehen Ausstieg: 'kontingent', 'alt' oder 'verbraucht'."""
+        """main() mit offenem Buendel ueber einen fruehen Ausstieg: 'kontingent', 'alt', 'verbraucht', 'fehlt'
+        (keine zuteilung.json) oder 'leer' (Zuteilung ohne Raeume). Prueft, dass genau dieser Pfad erreicht wird."""
+        if self.p.zuteilung.exists():
+            self.p.zuteilung.unlink()
+        if pfad == "leer":
+            self.zuteilung_leer()
+        elif pfad != "fehlt":
+            self.zuteilung_ein_raum()
         fake_a = types.SimpleNamespace(lauf=MagicMock(side_effect=AssertionError("kein Lauf")),
                                        zuteilung_lesen=A.zuteilung_lesen)
+        out = io.StringIO()
         with patch.dict(os.environ, self.voll(), clear=True), \
                 patch.object(D, "module_laden", return_value=(E, fake_a, S)), \
                 patch.object(D, "sched_laden", return_value=self.sched), \
@@ -151,8 +200,11 @@ class Befund(Basis):
                 patch.object(D, "_buch", return_value=[]), \
                 patch.object(D, "zuteilung_alt", return_value=pfad == "alt"), \
                 patch.object(D, "zuteilung_verbraucht", return_value=pfad == "verbraucht"), \
-                contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
-            return self.main(["--aktiv"])
+                contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
+            rc = self.main(["--aktiv"])
+        self.assertIn(self.PFAD_MARKE[pfad], out.getvalue(), pfad)       # P3: Pfad nachweislich getroffen
+        fake_a.lauf.assert_not_called()
+        return rc
 
     def test_pause_vor_fruehem_ausstieg(self):
         """R3 (Oberchat 24.12.): waehrend PAUSE (oder ausserhalb des Scout-Fensters) melden die fruehen Ausstiege kein
@@ -162,7 +214,7 @@ class Befund(Basis):
         (self.p.spool / "offen").mkdir(parents=True)
         (self.p.spool / "offen" / ("0" * 20 + "_" + "c" * 32 + ".json")).write_text("{}", encoding="ascii")
         pause_datei = self.sched.PAUSE_FILE
-        for pfad in ("kontingent", "alt", "verbraucht"):
+        for pfad in self.FRUEHE_PFADE:                       # STUFE0-P2/P2b: auch ohne Datei und leer (P3 3)
             with self.subTest(pfad=pfad):
                 if self.p.alarme.exists():
                     self.p.alarme.unlink()
