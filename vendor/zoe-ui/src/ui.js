@@ -499,10 +499,13 @@ function mount(el,api,opts={}){
  }
  function fokus(h){
  if(!h)return '<p class="u7-off">Aufgaben nicht verbunden.</p>';
- const open=(h.focus||[]).filter(t=>!isDone(h,t.key));
- if(!open.length)return '<p class="u7-off">Heute ist nichts fällig.</p>';
+ // Wie im LIVE-Raster dürfen alte Hinweise nicht als aktuelle Aufgaben stehen bleiben.
+ const tasks=(h.focus||[]).filter(t=>!isDone(h,t.key));
+ const open=stale||bgFailed||result.feedOK===false?tasks.filter(t=>t.key!=='supporter'&&t.key!=='scouting'):tasks;
+ const hint=open.length<tasks.length?'<p class="u7-off">LIVE-Stand unklar. LIVE-Aufgaben erscheinen nach der Aktualisierung wieder.</p>':'';
+ if(!open.length)return hint||'<p class="u7-off">Heute ist nichts fällig.</p>';
  const [first,...more]=open;
- return focusItem(first,true)+(more.length?`<details class="u7-more" id="u7-more"${moreOpen?' open':''}><summary>Weitere (${fmt(more.length)})</summary>${more.map(t=>focusItem(t,false)).join('')}</details>`:'');
+ return hint+focusItem(first,true)+(more.length?`<details class="u7-more" id="u7-more"${moreOpen?' open':''}><summary>Weitere (${fmt(more.length)})</summary>${more.map(t=>focusItem(t,false)).join('')}</details>`:'');
  }
  function backstage(h){
  const X=h&&h.extras;
