@@ -29,20 +29,28 @@ const AUFTRAG_TEXT: Record<Auftrag["status"], string> = {
 const kannUnklarSchliessen = (a: Auftrag) => !!a.lease_until && Date.now() - Date.parse(a.lease_until) > 5 * 60_000;
 const zeit = (iso: string) => new Date(iso).toLocaleString("de-DE", { timeZone: "Europe/Berlin", dateStyle: "short", timeStyle: "short" });
 
-export function AkademieTabelle({ rows, stand, starStand, versand, sendenMoeglich }: {
+export function AkademieTabelle({ rows, stand, starStand, versand, sendenMoeglich, initialMarket }: {
+  initialMarket?: TabRow["market"];
   rows: TabRow[]; stand: string; starStand?: string | null; versand: Versand; sendenMoeglich: boolean;
 }) {
   const [q, setQ] = useState("");
+  const [markt, setMarkt] = useState<TabRow["market"] | "alle">(initialMarket ?? "alle");
   const [sort, setSort] = useState<Sort>("zustand");
-  const sichtbar = useMemo(() => sortRows(filterRows(rows, q), sort), [rows, q, sort]);
+  const marktZeilen = useMemo(() => markt === "alle" ? rows : rows.filter(r => r.market === markt), [rows, markt]);
+  const sichtbar = useMemo(() => sortRows(filterRows(marktZeilen, q), sort), [marktZeilen, q, sort]);
   const [auswahl, setAuswahl] = useState<Set<string>>(new Set());
   const [kopiert, setKopiert] = useState<"" | "ok" | "fehler">("");
-  const vorbereitung = useMemo(() => vorbereiten(rows, auswahl), [rows, auswahl]);
+  const vorbereitung = useMemo(() => vorbereiten(sichtbar, auswahl), [sichtbar, auswahl]);
+  const suche = (text: string) => {
+    setQ(text);
+    setKopiert("");
+    setAuswahl(alt => new Set(filterRows(marktZeilen, text).filter(r => alt.has(r.key)).map(r => r.key)));
+  };
   const umschalten = (key: string) => {
     setKopiert("");
     setAuswahl((alt) => { const n = new Set(alt); if (n.has(key)) n.delete(key); else n.add(key); return n; });
   };
-  const heuteFaellig = rows.filter((r) => r.auswaehlbar && r.zustand === "faellig").map((r) => r.key);
+  const heuteFaellig = sichtbar.filter((r) => r.auswaehlbar && r.zustand === "faellig").map((r) => r.key);
   const kopieren = async () => {
     try { await navigator.clipboard.writeText(vorbereitung.text); setKopiert("ok"); } catch { setKopiert("fehler"); }
   };
@@ -89,7 +97,20 @@ export function AkademieTabelle({ rows, stand, starStand, versand, sendenMoeglic
       <div className={styles.werkzeug}>
         <label className={styles.suche}>
           <span className={styles.sr}>Suchen</span>
-          <input type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Streamer, Gruppe oder Lektion suchen" />
+          <input type="search" value={q} onChange={(e) => suche(e.target.value)} placeholder="Streamer, Gruppe oder Lektion suchen" />
+        </label>
+        <label className={styles.sort}>
+          <span>Markt</span>
+          <select value={markt} onChange={(e) => {
+            const value = e.target.value;
+            setMarkt(value === "DE" || value === "FR" ? value : "alle");
+            setAuswahl(new Set());
+            setKopiert("");
+          }}>
+            <option value="alle">Alle Märkte</option>
+            <option value="DE">Deutschland</option>
+            <option value="FR">Frankreich</option>
+          </select>
         </label>
         <label className={styles.sort}>
           <span>Sortieren</span>
@@ -104,7 +125,7 @@ export function AkademieTabelle({ rows, stand, starStand, versand, sendenMoeglic
       <div className={styles.auswahlLeiste}>
         <p className={styles.anzahl} aria-live="polite">{sichtbar.length} von {rows.length} Streamern · {auswahl.size} ausgewählt</p>
         <button type="button" className={styles.knopf} onClick={() => { setAuswahl(new Set(heuteFaellig)); setKopiert(""); }} disabled={heuteFaellig.length === 0}>
-          Alle heute fälligen auswählen ({heuteFaellig.length})
+          Alle heute fälligen Schulungen in der Ansicht auswählen ({heuteFaellig.length})
         </button>
         <button type="button" className={styles.knopfLeise} onClick={() => { setAuswahl(new Set()); setKopiert(""); }} disabled={auswahl.size === 0}>
           Auswahl leeren

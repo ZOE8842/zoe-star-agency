@@ -49,6 +49,7 @@ for (const market of ["DE", "FR"]) test("Heute zählt nur Schulungen und Rückst
   const { previews, cards } = await cardsFor(market);
   assert.deepEqual(previews, [market]);
   const training = cards.find(c => c.key === "schulung");
+  assert.equal(training.href, "/portal/admin/akademie?markt=" + market);
   assert.equal(training.value, market === "DE" ? 4 : 7);
   assert.match(training.detail, market === "DE" ? /2 zurückgestellt/ : /3 zurückgestellt/);
 });

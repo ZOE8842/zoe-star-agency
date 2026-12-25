@@ -7,7 +7,7 @@
 .titel { margin: 0; font-size: 22px; font-weight: 750; letter-spacing: -0.01em; }
 .stand { margin: 0; font-size: 13px; opacity: .72; }
 .werkzeug { display: grid; grid-template-columns: 1fr; gap: 8px; margin: 12px 0 6px; }
-@media (min-width: 640px) { .werkzeug { grid-template-columns: 1fr auto; } }
+@media (min-width: 768px) { .werkzeug { grid-template-columns: minmax(0, 1fr) auto auto; } }
 .suche input, .sort select {
   width: 100%; min-height: 44px; padding: 8px 12px; font: inherit; color: inherit; background: transparent;
   border: 1px solid color-mix(in srgb, currentColor 30%, transparent); border-radius: 12px;

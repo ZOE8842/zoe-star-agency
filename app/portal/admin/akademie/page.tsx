@@ -54,11 +54,13 @@ function FoldBlock({ order, label }: { order: FoldOrder; label: string }) {
   );
 }
 
-export default async function AkademiePage() {
+export default async function AkademiePage({ searchParams }: { searchParams: Promise<{ markt?: string | string[] }> }) {
   const { supabase } = await requireAdmin();
   if (!(await hasLiveAccess(supabase))) {
     return <main style={{ padding: 24, fontFamily: "system-ui, sans-serif" }}>Kein Zugriff. Dieses Konto ist nicht als Admin freigegeben.</main>;
   }
+  const { markt } = await searchParams;
+  const initialMarket = markt === "FR" || markt === "DE" ? markt : undefined;
   const { state, tabRows, orders } = await ladeAkademieZeilen(supabase);
   if (state.kind !== "ok") {
     if (state.kind === "failed") console.info("[akademie]", state.message);
@@ -91,7 +93,7 @@ export default async function AkademiePage() {
 
   return (
     <main data-zoe-surface="">
-      <AkademieTabelle rows={tabRows} stand={stand} starStand={starStand} versand={versand} sendenMoeglich={!meta.stale} />
+      <AkademieTabelle key={initialMarket ?? "alle"} initialMarket={initialMarket} rows={tabRows} stand={stand} starStand={starStand} versand={versand} sendenMoeglich={!meta.stale} />
       <details className={styles.panel}>
         <summary>Abgleich, Lektionen und Auftragsvorschau (Simulation)</summary>
         <Akademie snapshot={data} />

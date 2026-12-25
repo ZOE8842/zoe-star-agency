@@ -85,7 +85,7 @@ export async function loadAufgaben(sb: SupabaseClient, market: "DE" | "FR", now 
   // Die Push-Planung liest ausschließlich DE. Auf FR darf schon der Abruf nicht stattfinden.
   return Promise.all([
     ...(market === "DE" ? [pushCard(sb, now)] : []),
-    trainingCard(sb, now, market),
+    trainingCard(sb, now, market).then(card => ({ ...card, href: `${card.href}?markt=${market}` })),
     supporterCard(sb, now.getTime(), market),
     eventCard(sb, now),
   ]);
