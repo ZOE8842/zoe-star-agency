@@ -18,9 +18,10 @@ export default async function AdminUsersPage({ searchParams }: { searchParams: P
   if (active || !isAdmin) query = query.eq("role", "creator");
   if (active) query = query.eq("status", "active");
 
-  const { data: users, count, error } = await query
+  const { data: users, count, error, status: httpStatus } = await query
     .order("joined_at", { ascending: false }).order("id", { ascending: true })
     .range(start, start + size - 1);
+  const pastEnd = page > 1 && httpStatus === 416 && error?.code === "PGRST103";
   const failed = !!error || !users || count == null ||
     users.length !== Math.max(0, Math.min(size, count - start));
 
@@ -46,8 +47,11 @@ export default async function AdminUsersPage({ searchParams }: { searchParams: P
           <a href="/portal/admin/users?status=aktiv" aria-current={active ? "page" : undefined} className="aria-[current=page]:underline">Aktive Creator</a>
           {!failed && <span>{count} insgesamt</span>}
         </nav>
-        {failed ? <p role="status">Die Profile konnten nicht vollständig geladen werden.</p>
-          : !users.length ? <p>Keine Profile auf dieser Seite.</p>
+        {pastEnd || (!failed && !users.length) ? (
+          <p role="status">Keine Profile auf dieser Seite.{" "}
+            {page > 1 && <a className="text-champagne" href={href(1)}>Zur ersten Seite</a>}
+          </p>
+        ) : failed ? <p role="status">Die Profile konnten nicht vollständig geladen werden.</p>
           : <div className="border border-champagne/15 overflow-x-auto">
           <table className="w-full">
             <thead className="bg-champagne/5">

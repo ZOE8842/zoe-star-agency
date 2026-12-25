@@ -28,6 +28,7 @@ function screen({deny=false,manager=false,fault="",count=102}={}){
       order(k,opts){calls.push([k,opts.ascending]);return this},
       async range(a,b){
         calls.push([a,b]);
+        if(fault==="range")return {status:416,data:null,count:null,error:{code:"PGRST103"}};
         const n=Math.max(0,Math.min(count-a,b-a+1)-(fault==="short"?1:0));
         return {count,error:fault==="read"?{message:"internal"}:null,data:Array.from({length:n},(_,i)=>({id:String(a+i),role:"creator",status:"active",display_name:"Test",joined_at:"2026-01-01"}))};
       }
@@ -79,4 +80,14 @@ test("Unvollständige Antworten fehlen nicht still, leere Liste bleibt untersche
   const f=screen({manager:true,count:0});
   assert.match(await f.render({}),/Keine Profile/);
   assert.deepEqual(f.calls.slice(0,2),[["manager_id","team"],["role","creator"]]);
+});
+
+test("Entfallene letzte Roster-Seite hält den Aktivfilter und die Managerzuordnung",async()=>{
+  const f=screen({fault:"range",manager:true});
+  const html=await f.render({status:"aktiv",seite:"4"});
+  assert.match(html,/Keine Profile auf dieser Seite/);
+  assert.ok(html.includes('href="/portal/admin/users?status=aktiv">Zur ersten Seite'));
+  assert.doesNotMatch(html,/nicht vollständig|Weiter|<select/);
+  assert.deepEqual(f.calls[0],["manager_id","team"]);
+  assert.match(await screen({fault:"range"}).render({}),/nicht vollständig/);
 });
