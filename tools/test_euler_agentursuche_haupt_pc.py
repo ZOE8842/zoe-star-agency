@@ -370,6 +370,28 @@ class Groesse(Basis):
         self.assertEqual(s.gemeldet[0][2]["treffer"], [{"agency_id": "123", "name": "Agentur Ä"}])
         self.assertFalse(s.gemeldet[0][2]["has_more"])
 
+    def test_413_des_adapters_laesst_ergebnis_im_spool(self):
+        # echter Adapter mit Attrappen-Opener: Route lehnt mit 413 ab -> ausstehend, nie verworfen
+        import io
+        import urllib.error
+        import euler_agentursuche_sync as SY
+
+        class Opener:
+            def open(self, req, timeout=None):
+                if req.full_url.endswith("/ergebnis"):
+                    raise urllib.error.HTTPError(req.full_url, 413, "x", {}, io.BytesIO(b"{}"))
+                body = ({"items": [{"id": "a", "query": "q", "gueltig_bis": "x"}], "count": 1}
+                        if "/offen" in req.full_url else {"code": 200, "id": "a", "token": "tok-a"})
+                r = io.BytesIO(json.dumps(body).encode())
+                r.status = 200
+                return r
+        srv = SY.SyncServer(basis="https://zoe.example", bearer_fn=lambda: "test-bearer", opener=Opener())
+        srv.zustand = lambda p: {"code": 200}
+        with mock.patch.object(SY, "SYNC_AKTIV", True):
+            st = self.lauf(srv, suche_mit([("empty", ((), False))]))
+        self.assertEqual((st["ausstehend"], st["konflikte"]), (1, 0))
+        self.assertEqual([e["id"] for e in self.spool.offen()], ["a"])
+
 
 class Uebersprungen(Basis):
     def test_offen_mit_uebersprungen_wird_normal_bearbeitet(self):

@@ -58,7 +58,8 @@ def _passend(auftrag_id, token, payload) -> dict:
     (weitere Treffer vorhanden). Kein Treffer wird veraendert, nur weggelassen."""
     treffer = list(payload["treffer"])
     gekuerzt = False
-    while treffer and _koerper_bytes(auftrag_id, token, {**payload, "treffer": treffer}) > MAX_ERGEBNIS_BYTES:
+    # strikt unter der Grenze (unabhaengig davon, ob die Route > oder >= prueft)
+    while treffer and _koerper_bytes(auftrag_id, token, {**payload, "treffer": treffer}) >= MAX_ERGEBNIS_BYTES:
         treffer.pop()
         gekuerzt = True
     if not gekuerzt:
