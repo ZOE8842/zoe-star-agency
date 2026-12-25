@@ -202,7 +202,7 @@ export default async function AdminNotificationsQueuePage({ searchParams }: {
                     {r.sent_at && <> · sent {new Date(r.sent_at).toLocaleTimeString("de-DE")}</>}
                     {r.cooldown_until && <> · cooldown bis {new Date(r.cooldown_until).toLocaleTimeString("de-DE")}</>}
                   </span>
-                  <RowActions id={r.id} status={r.status} />
+                  {!r.sent_at && <RowActions key={r.status} id={r.id} status={r.status} />}
                 </div>
               </li>
             );

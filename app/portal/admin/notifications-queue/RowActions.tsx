@@ -1,23 +1,32 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { retryPlatformNotification, cancelPlatformNotification } from "./actions";
 
 export function RowActions({ id, status }: { id: string; status: string }) {
   const router = useRouter();
+  const running = useRef(false);
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
 
   async function run(action: "retry" | "cancel") {
+    if (running.current) return;
+    running.current = true;
     setBusy(true);
     setMsg(null);
-    const r = action === "retry"
-      ? await retryPlatformNotification(id)
-      : await cancelPlatformNotification(id);
-    setBusy(false);
-    if (!r.ok) return setMsg(r.error || "Fehler.");
-    router.refresh();
+    try {
+      const r = action === "retry"
+        ? await retryPlatformNotification(id, status)
+        : await cancelPlatformNotification(id, status);
+      if (!r.ok) return setMsg(r.error || "Änderung nicht bestätigt.");
+      router.refresh();
+    } catch {
+      setMsg("Änderung nicht bestätigt. Bitte die Liste neu laden.");
+    } finally {
+      running.current = false;
+      setBusy(false);
+    }
   }
 
   return (
@@ -40,7 +49,7 @@ export function RowActions({ id, status }: { id: string; status: string }) {
           {busy ? "…" : "✕ Skip"}
         </button>
       )}
-      {msg && <span className="text-red-300/85 normal-case tracking-normal">{msg}</span>}
+      {msg && <span role="status" className="text-red-300/85 normal-case tracking-normal">{msg}</span>}
     </div>
   );
 }
