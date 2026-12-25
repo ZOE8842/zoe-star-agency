@@ -4,6 +4,7 @@
 
 import type { SupabaseClient } from "@supabase/supabase-js";
 
+import { nextMonday, weekKey } from "@/lib/services/week";
 import { dashboardEvents } from "./events";
 import { unreadMessages } from "@/lib/inbox/counts";
 
@@ -33,6 +34,7 @@ export type Recommendation = {
 };
 
 export type DashboardData = {
+  pushStatus: string | null | undefined;
   events: Awaited<ReturnType<typeof dashboardEvents>>;
   unreadCount: number | null;
   queue: QueueItem[];
@@ -56,15 +58,6 @@ type ProfileLike = {
   last_active_at?: string | null;
 };
 
-function nextMondayIso(now = new Date()): string {
-  const d = new Date(now);
-  d.setHours(0, 0, 0, 0);
-  const day = d.getDay(); // 0=So, 1=Mo
-  const diff = day === 1 ? 7 : (8 - day) % 7 || 7;
-  d.setDate(d.getDate() + diff);
-  return d.toISOString().slice(0, 10);
-}
-
 function plural(n: number, one: string, more: string): string {
   return n === 1 ? one : more;
 }
@@ -77,7 +70,7 @@ export async function loadDashboardData(
   const nowIso = now.toISOString();
   const sinceCutoff = profile.last_active_at
     ?? new Date(now.getTime() - 14 * 24 * 3600 * 1000).toISOString();
-  const nextMon = nextMondayIso(now);
+  const nextMon = weekKey(nextMonday(now));
 
   const [
     unreadCount,
@@ -107,12 +100,12 @@ export async function loadDashboardData(
     // 3) Content-Reviews fertig seit last_active
     supabase
       .from("content_reviews")
-      .select("id, kind, reviewed_at, status")
+      .select("id, kind, reviewed_at, status", { count: "exact" })
       .eq("profile_id", profile.id)
       .in("status", ["done", "reviewed"])
       .gte("reviewed_at", sinceCutoff)
       .order("reviewed_at", { ascending: false })
-      .limit(3),
+      .limit(1),
     // 4) Push-Anfrage fuer naechste Woche
     supabase
       .from("tiktok_push_requests")
@@ -123,19 +116,17 @@ export async function loadDashboardData(
     // 5) Match-Requests offen
     supabase
       .from("match_requests")
-      .select("id, status")
+      .select("id, status", { count: "exact" })
       .eq("profile_id", profile.id)
-      .in("status", ["requested", "reviewing", "partner_found", "planned"])
+      .in("status", ["requested", "in_review", "partner_found", "scheduled"])
       .order("created_at", { ascending: false })
-      .limit(3),
+      .limit(1),
     // 6) Phone-Call-Requests offen
     supabase
       .from("phone_call_requests")
-      .select("id, status")
+      .select("id", { count: "exact", head: true })
       .eq("profile_id", profile.id)
-      .in("status", ["open", "planned"])
-      .order("created_at", { ascending: false })
-      .limit(3),
+      .in("status", ["open", "planned"]),
     // 7) Showcase + Bilder-Anzahl
     supabase
       .from("showcase_creators")
@@ -216,14 +207,15 @@ export async function loadDashboardData(
 
   // QUEUE 3 — Content-Reviews fertig
   const contentDone = contentDoneRes.data ?? [];
-  if (contentDone.length > 0) {
+  const contentCount = contentDoneRes.count;
+  if (contentDone[0] && contentCount !== null && contentCount > 0) {
     const first = contentDone[0];
     queue.push({
       id: "content-done",
       eyebrow: "Content",
-      headline: contentDone.length === 1
+      headline: contentCount === 1
         ? "Dein Content-Review ist fertig"
-        : `${contentDone.length} Reviews fertig`,
+        : `${contentCount} Reviews fertig`,
       hint: first.kind === "image" ? "Bild" : first.kind === "video_link" ? "Video" : first.kind,
       href: `/portal/services/content-helper/${first.id}`,
       urgency: "soon",
@@ -231,7 +223,8 @@ export async function loadDashboardData(
   }
 
   // QUEUE 4 — Push-Anfrage fehlt fuer naechste Woche
-  if (!pushNextRes.data) {
+  const pushStatus = pushNextRes.error ? undefined : pushNextRes.data?.status ?? null;
+  if (pushStatus === null || pushStatus === "cancelled") {
     queue.push({
       id: "push-missing",
       eyebrow: "Push",
@@ -243,32 +236,33 @@ export async function loadDashboardData(
 
   // QUEUE 5 — Match-Requests in Bearbeitung
   const matchOpen = matchOpenRes.data ?? [];
-  if (matchOpen.length > 0) {
+  const matchCount = matchOpenRes.count;
+  if (matchOpen[0] && matchCount !== null && matchCount > 0) {
     const m = matchOpen[0];
     const statusLabel = m.status === "partner_found" ? "Partner gefunden"
-      : m.status === "planned" ? "Geplant"
-      : m.status === "reviewing" ? "In Pruefung"
+      : m.status === "scheduled" ? "Geplant"
+      : m.status === "in_review" ? "In Pruefung"
       : "Angefragt";
     queue.push({
       id: "match-open",
       eyebrow: "Match",
-      headline: matchOpen.length === 1
+      headline: matchCount === 1
         ? `Match · ${statusLabel}`
-        : `${matchOpen.length} Match-Anfragen offen`,
+        : `${matchCount} Match-Anfragen offen`,
       href: "/portal/services/big-match",
       urgency: "info",
     });
   }
 
   // QUEUE 6 — Phone-Call offen
-  const phoneOpen = phoneOpenRes.data ?? [];
-  if (phoneOpen.length > 0) {
+  const phoneCount = phoneOpenRes.count;
+  if (phoneCount !== null && phoneCount > 0) {
     queue.push({
       id: "phone-open",
       eyebrow: "Telefon",
-      headline: phoneOpen.length === 1
+      headline: phoneCount === 1
         ? "Rueckruf-Anfrage offen"
-        : `${phoneOpen.length} Rueckruf-Anfragen offen`,
+        : `${phoneCount} Rueckruf-Anfragen offen`,
       href: "/portal/services/phone-request",
       urgency: "info",
     });
@@ -374,6 +368,7 @@ export async function loadDashboardData(
   }
 
   return {
+    pushStatus,
     events,
     unreadCount,
     queue: queue.slice(0, 6),

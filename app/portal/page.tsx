@@ -36,7 +36,6 @@ export default async function DashboardPage() {
     dashboard,
     openTicketsRes,
     recentMessagesRes,
-    activePushRes,
   ] = await Promise.all([
     loadDashboardData(supabase, profile),
     supabase
@@ -50,21 +49,14 @@ export default async function DashboardPage() {
       .or(`recipient_id.eq.${profile.id},recipient_group.eq.all_creators`)
       .order("sent_at", { ascending: false })
       .limit(3),
-    supabase
-      .from("tiktok_push_requests")
-      .select("status")
-      .eq("profile_id", profile.id)
-      .order("week_start_monday", { ascending: false })
-      .limit(1)
-      .maybeSingle(),
   ]);
 
   const { unreadCount } = dashboard;
   const upcomingEvents = dashboard.events?.count ?? null;
-  const openTickets = openTicketsRes.count ?? 0;
+  const openTickets = openTicketsRes.error ? null : openTicketsRes.count;
   const recentMessages = recentMessagesRes.data ?? [];
   const nextEvent = dashboard.events?.next;
-  const latestPushStatus = activePushRes.data?.status as string | undefined;
+  const { pushStatus } = dashboard;
 
   // Interest-Status fuer Showcase + Kooperationen (Banner-Anzeige).
   // Fallback: wenn Spalte noch nicht migriert ist, gilt 'pending' nur
@@ -259,24 +251,26 @@ export default async function DashboardPage() {
                 href="/portal/services/tiktok-push"
                 eyebrow="TikTok Push"
                 label={
-                  latestPushStatus === "selected"
-                    ? "Bestaetigt"
-                    : latestPushStatus === "submitted" || latestPushStatus === "reviewed"
+                  pushStatus === undefined ? "Status nicht verfügbar"
+                    : pushStatus === "not_selected" ? "Nicht ausgewählt"
+                    : pushStatus === "selected"
+                    ? "Bestätigt"
+                    : pushStatus === "submitted" || pushStatus === "reviewed"
                     ? "Eingereicht"
                     : "Wunschzeit setzen"
                 }
                 hint={
-                  latestPushStatus === "selected"
+                  pushStatus === "selected"
                     ? "Naechste Woche"
-                    : latestPushStatus === "submitted" || latestPushStatus === "reviewed"
+                    : pushStatus === "submitted" || pushStatus === "reviewed"
                     ? "Pruefung laeuft"
                     : "Naechste Woche"
                 }
               />
               <SideCard href="/portal/events" eyebrow="Events" value={upcomingEvents ?? "–"}
                 hint={upcomingEvents === null ? "nicht verfügbar" : upcomingEvents === 0 ? "—" : "offen"} />
-              <SideCard href="/portal/support" eyebrow="Support" value={openTickets}
-                hint={openTickets === 0 ? "Keine offen" : "in Bearbeitung"}
+              <SideCard href="/portal/support" eyebrow="Support" value={openTickets ?? "–"}
+                hint={openTickets === null ? "nicht verfügbar" : openTickets === 0 ? "Keine offen" : "in Bearbeitung"}
                 muted={openTickets === 0} />
             </div>
           </div>
