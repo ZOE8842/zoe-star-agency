@@ -34,15 +34,15 @@
 -- live_decide, Abgleich fuer live_take_* (0088, gemeinsamer Test durch 00):
 --   vorher  Produktion 25.12.: md5(pg_get_functiondef) = 63aee93e470b1e7d8045a1059584ecd0,
 --           normiert (CR, Zeilenkommentare, Leerraum entfernt) = f00809b75e5f2d41d1495134bf394c41
---   nachher normiert = 9ef67f495d8791295500b8023346a2b4 (isolierte PGlite; md5(pg_get_functiondef)
---           steht erst beim Einspielen fest, PGlite: 68641318a9ff288b50f56e769fd61ed8)
+--   nachher normiert = a297eb5098cc9576c3b3aef15415bd70 (isolierte PGlite; md5(pg_get_functiondef)
+--           steht erst beim Einspielen fest, PGlite: 6269c5bbe1cf257f866b8073d82ef129)
 --   Faelle, in denen sich live_decide('green') aendert (alles andere gleich):
 --     a) bisher not_candidate, jetzt moeglich: Raum ohne in_master mit Label "neu", Creator ohne
 --        is_team-Zeile (Regel live_ist_kandidat). "backstage" allein bleibt not_candidate.
 --     b) neu limit_reached: Scout mit >= max_reservierungen gleichzeitigen Gruen (Admin nie).
 --     c) Zugriff: zusaetzlich freigegebene Scouts im zugewiesenen Markt ausserhalb der Portalpause
 --        (sonst not_allowed wie bisher). Admins unveraendert.
---   Fuer undo (Rueckgabe) gilt nur c). 'red' unveraendert admin_action_required.
+--   Fuer undo (Rueckgabe) gilt nur c), geprueft fuer den Markt der Entscheidung. 'red' unveraendert.
 --   Die Kandidatenregel steht abgegrenzt in live_ist_kandidat (0088 sollte sie mitnutzen).
 --
 -- Tests: tests/scout-zugang-0089-db.test.mjs (PGlite), supabase/drafts/0089_paralleltest.mjs (Postgres 17).
@@ -193,7 +193,9 @@ begin
     raise exception 'not_allowed' using errcode = '42501';
   end if;
   return query select d.creator_id from public.live_decisions d
-                where d.state in ('green', 'red') and d.market = p_market;
+                where d.state in ('green', 'red')
+                  and (d.market = p_market or exists (select 1 from public.live_rooms r where r.creator_id = d.creator_id
+                         and r.market = p_market and r.status_at >= now() - interval '6 hours'));
 end;
 $$;
 
@@ -207,7 +209,28 @@ begin
   if not public.portal_scout_markt_ok(p_market) then
     raise exception 'not_allowed' using errcode = '42501';
   end if;
-  return query select d.creator_id, d.state, d.version from public.live_decisions d where d.market = p_market;
+  -- Pruefer P2-c: creator_id ist global eindeutig; Stand unabhaengig vom Entscheidungsmarkt, aber nur
+  -- fuer Creator, die in diesem Markt in den letzten 6 h gesichtet wurden
+  return query select d.creator_id, d.state, d.version from public.live_decisions d
+                where exists (select 1 from public.live_rooms r where r.creator_id = d.creator_id and r.market = p_market
+                                and r.status_at >= now() - interval '6 hours');
+end;
+$$;
+
+-- Zustand des Scout-Feeds im Markt (nur service scout_feed, nur Zustand und Zeiten): ohne aktuellen
+-- Feed zeigt die Scout-Ansicht keine Kandidaten (wie die Admin-Ansicht, sourceState)
+create or replace function public.scout_feed_state(p_market text)
+returns table (state text, last_success_at timestamptz, reported_at timestamptz, last_error_kind text)
+language plpgsql stable security definer
+set search_path = pg_catalog, public
+as $$
+begin
+  if not public.portal_scout_markt_ok(p_market) then
+    raise exception 'not_allowed' using errcode = '42501';
+  end if;
+  return query select h.state, h.last_success_at, h.reported_at, h.last_error_kind
+                 from public.live_source_health h
+                where h.service = 'scout_feed' and h.market in (p_market, 'ALL');
 end;
 $$;
 
@@ -246,7 +269,8 @@ do $$
 declare f text;
 begin
   foreach f in array array['scout_rooms(text)', 'scout_checks(text)', 'scout_profile_values(text)',
-                           'live_reserved_ids(text)', 'scout_decision_states(text)', 'scout_my_decisions(text)',
+                           'live_reserved_ids(text)', 'scout_decision_states(text)', 'scout_feed_state(text)',
+                           'scout_my_decisions(text)',
                            'scout_my_hides(text)'] loop
     execute format('revoke execute on function public.%s from public, anon', f);
     execute format('grant execute on function public.%s to authenticated', f);
@@ -356,6 +380,10 @@ begin
   if p_action = 'undo' then
     if not v_has or d.state = 'withdrawn' then
       return jsonb_build_object('ok', false, 'reason', 'nothing_to_undo');
+    end if;
+    -- Pruefer P2-a: Rueckgabe nur im Markt der Entscheidung (Admin immer)
+    if not public.portal_scout_markt_ok(d.market) then
+      raise exception 'not_allowed' using errcode = '42501';
     end if;
     if d.version <> p_expected_version then
       return jsonb_build_object('ok', false, 'reason', 'version_conflict');
@@ -482,7 +510,8 @@ begin
   if p_confirm is distinct from ('RELEASE:' || p_creator_id) then
     return jsonb_build_object('ok', false, 'reason', 'confirm_required');
   end if;
-  if p_reason is null or char_length(btrim(p_reason)) < 3 or char_length(p_reason) > 200 then
+  -- Pruefer P2-e: Praefix (22 Zeichen) + Begruendung <= 200 (live_decision_log.reason)
+  if p_reason is null or char_length(btrim(p_reason)) < 3 or char_length(btrim(p_reason)) > 178 then
     return jsonb_build_object('ok', false, 'reason', 'reason_required');
   end if;
   perform public.live_lock_creator(p_creator_id);

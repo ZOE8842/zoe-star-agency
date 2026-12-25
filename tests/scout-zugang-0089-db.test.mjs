@@ -68,7 +68,7 @@ const AKTIONEN = [
   [`select public.scout_rooms('DE')`], [`select public.scout_checks('DE')`], [`select public.scout_profile_values('DE')`],
   [`select public.live_reserved_ids('DE')`], [`select public.scout_my_decisions('DE')`], [`select public.scout_my_hides('DE')`],
   [`select public.live_hide_for_me('secA', 'DE', 'h')`], [`select public.live_decide('secA', 'DE', '1001', 'green', 0)`],
-  [`select public.scout_decision_states('DE')`],
+  [`select public.scout_decision_states('DE')`], [`select public.scout_feed_state('DE')`],
 ]
 
 test('Normalbetrieb: Scout DE liest ueber die Funktionen und handelt im Markt DE', async () => {
@@ -263,7 +263,8 @@ test('Admin-Verhalten von live_decide unveraendert gegen 0071 (Masterliste)', as
 })
 
 test('Rueckweg stellt live_decide und live_request_check wieder her (md5 normiert)', async () => {
-  const q = `select p.proname, md5(regexp_replace(regexp_replace(replace(p.prosrc, chr(13), ''), '[ ]*--[^'||chr(10)||']*'||chr(10), '', 'g'), '[[:space:]]+', ' ', 'g')) h
+  const q = `select p.proname, md5(regexp_replace(regexp_replace(replace(p.prosrc, chr(13), ''), '[ ]*--[^'||chr(10)||']*'||chr(10), '', 'g'), '[[:space:]]+', ' ', 'g')) h,
+      pg_get_function_arguments(p.oid) args, p.prosecdef, p.proconfig, p.proacl::text acl
     from pg_proc p join pg_namespace n on n.oid = p.pronamespace
     where n.nspname = 'public' and p.proname in ('live_decide', 'live_hide_for_me', 'live_unhide_for_me', 'live_request_check') order by 1`
   const vorher = await db({mit0089: false})
@@ -274,6 +275,7 @@ test('Rueckweg stellt live_decide und live_request_check wieder her (md5 normier
   assert.equal((await d.pg.query(`select to_regclass('public.portal_scout_access') t`)).rows[0].t, null)
   // Produktion 25.12. (nur gelesen): normierte md5 von live_decide
   assert.equal(basis.find((r) => r.proname === 'live_decide').h, 'f00809b75e5f2d41d1495134bf394c41')
+  assert.match(basis.find((r) => r.proname === 'live_hide_for_me').args, /p_handle text DEFAULT NULL/)
 })
 
 test('Gruen nach fremder Rueckgabe mit der Version aus scout_decision_states (ohne Besitzer)', async () => {
@@ -312,4 +314,21 @@ test('Widerruf mit offener Reservierung: Admin gibt nachvollziehbar frei', async
   await d.nein(S1, `select public.live_decide('secA', 'DE', '', 'undo', 1)`)
   assert.equal((await d.one(A, `select public.live_admin_release('secA', 1, 'RELEASE:secA', 'Zugang widerrufen')`)).ok, true)
   assert.equal((await green(d, S2, 'secA', '1001', 2)).ok, true)
+})
+
+test('Pruefer-Runde 2: Rueckgabe nach Marktentzug, lange Begruendung, Creator in beiden Maerkten', async () => {
+  const d = await db()
+  await seed(d.pg, 'secF', '2001', {market: 'FR'})
+  assert.equal((await green(d, S2, 'secF', '2001', 0, 'FR')).ok, true)
+  await d.pg.query(`update public.portal_scout_access set markets = '{DE}' where user_id = $1`, [S2])
+  // P2-a: Rueckgabe ueber den Markt DE gibt die FR-Reservierung nicht frei
+  await d.nein(S2, `select public.live_decide('secF', 'DE', '', 'undo', 1)`)
+  // P2-e: 178 Zeichen gehen, 179 nicht (kein Abbruch mit Check-Verletzung)
+  assert.equal((await d.one(A, `select public.live_admin_release('secF', 1, 'RELEASE:secF', $1)`, ['x'.repeat(179)])).reason, 'reason_required')
+  assert.equal((await d.one(A, `select public.live_admin_release('secF', 1, 'RELEASE:secF', $1)`, ['x'.repeat(178)])).ok, true)
+  // P2-c: in FR entschieden, jetzt in DE live -> DE-Scout sieht Stand und Vergabe
+  await seed(d.pg, 'secF', '1001')
+  await d.pg.query(`update public.live_decisions set state = 'green', version = 3, market = 'FR', checked_at = now() where creator_id = 'secF'`)
+  assert.deepEqual((await d.rows(S2, `select * from public.live_reserved_ids('DE')`)).map((r) => Object.values(r)[0]), ['secF'])
+  assert.deepEqual(await d.rows(S2, `select * from public.scout_decision_states('DE')`), [{creator_id: 'secF', state: 'green', version: 3}])
 })

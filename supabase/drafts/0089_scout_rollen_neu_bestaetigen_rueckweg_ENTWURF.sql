@@ -4,6 +4,7 @@
 -- NICHT EINSPIELEN ohne Freigabe. Funktionsruempfe 1:1 aus 0071 v1.2 (live_decide,
 -- live_hide_for_me, live_unhide_for_me), danach die neuen
 -- Funktionen und die Freigabeliste entfernen. Entscheidungen und Protokoll bleiben erhalten.
+-- VORHER die Freigabeliste sichern (Namen der Scouts): danach stehen im Protokoll nur noch UUIDs.
 -- =============================================================================
 
 begin;
@@ -204,6 +205,7 @@ drop function if exists public.live_scout_protokoll(timestamptz, integer);
 drop function if exists public.live_admin_release(text, integer, text, text);
 drop function if exists public.scout_my_hides(text);
 drop function if exists public.scout_my_decisions(text);
+drop function if exists public.scout_feed_state(text);
 drop function if exists public.scout_decision_states(text);
 drop function if exists public.live_reserved_ids(text);
 drop function if exists public.scout_profile_values(text);
