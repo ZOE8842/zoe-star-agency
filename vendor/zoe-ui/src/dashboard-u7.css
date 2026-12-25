@@ -88,3 +88,10 @@ dialog.u7-leads .search input{flex:1;min-width:0;width:100%}
  .shell .main header div.right,.shell .main header .right .market.flags{gap:0}
  .shell .main header:has(.market.flags){gap:0}
 }
+
+/* Mehr auch bei Supporter-Hinweisen erreichbar halten. Ist für beide Glocken
+   nicht genug Platz, wechselt die Bediengruppe als Ganzes in die zweite Zeile. */
+@media(max-width:550px){
+ .shell .main header:has([data-a="alerts"]){flex-wrap:wrap;height:auto}
+ .shell .main header .right:has([data-a="alerts"]){flex-shrink:0}
+}

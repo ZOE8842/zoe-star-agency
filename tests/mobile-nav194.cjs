@@ -33,10 +33,10 @@ async function check(browser,width,height,pwa){
  await page.evaluate(mount)
  await page.locator('.tools').waitFor()
  const expectTargets=async sel=>{
-   const problems=await page.evaluate(({sel,inset})=>{
+   const problems=await page.evaluate(({sel,inset,width})=>{
      const root=document.querySelector('#mount').shadowRoot
      const issues=[]
-     if(document.documentElement.scrollWidth>innerWidth)issues.push('horizontal overflow')
+     if(document.documentElement.scrollWidth>width||innerWidth>width)issues.push('horizontal overflow')
      for(const el of root.querySelectorAll(sel)){
        const b=el.getBoundingClientRect()
        if(!b.width||!b.height)continue
@@ -46,7 +46,7 @@ async function check(browser,width,height,pwa){
        if(el.closest('header,nav')&&(b.top<inset.top-.1||b.bottom>innerHeight-inset.bottom+.1))issues.push([id,'vertical clipping'])
      }
      return issues
-   },{sel,inset})
+   },{sel,inset,width})
    assert.deepEqual(problems,[],width+'px '+(pwa?'standalone':'browser')+' '+JSON.stringify(problems))
  }
  const tap=sel=>page.locator(sel).first().tap()
@@ -60,12 +60,16 @@ async function check(browser,width,height,pwa){
  assert(close.y>=inset.top-.1&&close.y+close.height<height-inset.bottom)
  await tap('dialog [data-a=close]')
  await tap(width<=995?'nav [data-a=more]':'aside [data-a=more]')
- await tap('dialog [data-a=go-master]')
- await page.locator('.tabs [data-a=go-master]').waitFor()
+ await page.locator('dialog[open]').waitFor()
+ // Die Masterliste ist nicht mehr als eigener Menüpunkt verfügbar.
+ assert.equal(await page.locator('dialog [data-a=go-master]').count(),0)
+ await tap('dialog [data-a=go-mine]')
+ await page.locator('dialog[open]').waitFor({state:'hidden'})
  await expectTargets('.tools button,.tools select,.tabs button')
  await tap('[data-a=go-live]:visible')
- await tap('.tools button[data-a=list]')
- await expectTargets('.row:first-child button')
+ // Scouting hat jetzt feste Profilzeilen statt des alten Listenumschalters.
+ await page.locator('.scout-row').first().waitFor()
+ await expectTargets('.scout-row:first-child')
  await tap('button.brand:visible')
  await page.locator('.heading button[data-a=day]').waitFor()
  await expectTargets('.heading button,.section button,.row:first-child button')
