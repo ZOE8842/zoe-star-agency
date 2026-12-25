@@ -267,6 +267,14 @@ class Synthetisch(unittest.TestCase):
                 self.assertEqual(W.temp_festlegen(), "temp_unklar")
             with patch.dict(os.environ, {}, clear=True), patch.object(tf, "tempdir", None):
                 self.assertEqual(W.temp_festlegen(), "temp_unklar")
+        # 00 / Pruefer R3 P3-1: Laufwerkswurzel und relative Angaben (oder ohne Laufwerksbuchstaben) als TEMP werden
+        # abgewiesen und nie als tempfile.tempdir gesetzt; isdir wird dafuer gar nicht erst gefragt.
+        for wert in ("C:\\", "C:/", "c:", ".", "tmp", r"tmp\x", r"\tmp", "/tmp", r"..\Temp"):
+            with self.subTest(temp=wert), patch.dict(os.environ, {"TEMP": wert}), patch.object(tf, "tempdir", None), \
+                    patch.object(W.os.path, "isdir", side_effect=AssertionError("isdir nicht noetig")):
+                os.environ.pop("TMPDIR", None)
+                self.assertEqual(W.temp_festlegen(), "temp_unklar")
+                self.assertIsNone(tf.tempdir)
 
     def test_temp_vor_gettempdir_geprueft(self):
         """Codex Delta-P2: Zeigen TMPDIR/TEMP/TMP oder tempfile.tempdir in die Sperrliste, endet die Startpruefung,

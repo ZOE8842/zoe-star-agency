@@ -38,9 +38,11 @@ Aufruf: python -I -B waechter_lauf.py [--erlaube <ordner>] [--lesend <ordner>] .
 --erlaube gibt Schreibrecht, --lesend nur Leserecht (frischer Checkout: --lesend <repo> genuegt).
 Rueckgabe: 0 alles gruen und keine Sperre, 1 sonst, 2 vor jedem Zugriff, wenn Testordner, --erlaube-, --lesend-Ordner
 oder %TEMP% in der festen Sperrliste liegen (G:\\ in allen Tiefen, C:\\ZOE_RUNTIME, %LOCALAPPDATA%\\zoe_*) oder an bzw.
-direkt unter einer Laufwerkswurzel (TEMP wird dabei zuerst ohne Dateizugriff aus TMPDIR/TEMP/TMP und tempfile.tempdir
-geprueft, erst danach per gettempdir(), das eine Probedatei anlegt); ebenso, wenn ein Start-Ordner als 8.3-Kurzname (~)
-oder mit NTFS-Alias (weiteres ':') angegeben ist (ordner_unklar).
+direkt unter einer Laufwerkswurzel (nur Start-Ordner); ebenso, wenn ein Start-Ordner oder TEMP als 8.3-Kurzname
+(~Ziffer) oder mit NTFS-Alias (weiteres ':') angegeben ist (ordner_unklar). TEMP wird ohne Dateizugriff aus
+tempfile.tempdir bzw. TMPDIR/TEMP/TMP geprueft und danach fest gesetzt; gettempdir() wird nie zum Suchen aufgerufen.
+Rueckgabe 2 auch, wenn die erste Temp-Angabe fehlt, relativ ist, keinen Laufwerksbuchstaben hat, eine Laufwerkswurzel
+ist oder kein vorhandener Ordner ist (temp_unklar; geprueft nur per isdir).
 FESTE SPERRLISTE (00, 25.12.): wird VOR der Positivliste und vor jeder anderen Regel geprueft; was dort liegt, ist nie
 erlaubt, auch wenn es ueber --erlaube, --lesend, den Testordner oder %TEMP% freigegeben waere."""
 import os
@@ -182,12 +184,13 @@ def _unklar(o) -> bool:
 
 def temp_festlegen() -> str | None:
     """Nur im Laeufer, nach startpruefung: die erste (gepruefte) Temp-Angabe fest als tempfile.tempdir setzen, damit
-    gettempdir() nie probiert. Fehlt sie oder ist sie kein Ordner (nur isdir, kein Schreiben): fester Grund."""
+    gettempdir() nie probiert. Fehlt sie, ist sie relativ oder ohne Laufwerksbuchstaben, ist sie eine Laufwerkswurzel
+    (sonst waere z. B. ganz C: schreibbar, Pruefer R3 P3-1) oder kein Ordner (nur isdir, kein Schreiben): fester Grund."""
     kandidaten = temp_kandidaten()
-    if not kandidaten:
-        return "temp_unklar"
+    if not kandidaten or not _LAUFWERK.match(kandidaten[0]):
+        return "temp_unklar"                              # relativ ('.', 'tmp\\x') oder ohne Laufwerk ('\\tmp')
     ziel = os.path.abspath(kandidaten[0])
-    if not os.path.isdir(ziel):
+    if os.path.dirname(ziel) == ziel or not os.path.isdir(ziel):
         return "temp_unklar"
     tempfile.tempdir = ziel
     return None
