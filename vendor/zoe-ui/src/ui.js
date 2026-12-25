@@ -514,8 +514,6 @@ function mount(el,api,opts={}){
    leadCtl?.abort();leadCtl=null
  }
  const TT=/^https:\/\/www\.tiktok\.com\/@[a-z0-9._]{1,64}$/;
- const doneKey=(h,k)=>'zoe.fokus.done.v1:'+h.viewer+':'+market+':'+h.day+':'+k;
- function isDone(h,k){try{return window.localStorage.getItem(doneKey(h,k))==='1'}catch{return false}}
  function sec(id,ord,title,extra,body){return `<section class="u7-sec" id="u7-${id}" style="order:${ord}"><div class="section"><h2>${title}</h2>${extra||''}</div>${body}</section>`}
  const xstate=X=>X.state==='not_connected'?'Nicht verbunden':X.state==='none'?'Noch kein Stand':'Nicht lesbar';
  function anreize(h){
@@ -537,22 +535,38 @@ function mount(el,api,opts={}){
  if(/^(go-(live|own|mine|today)|leads|notices|abnormal|alerts|month|anreize)$/.test(t.action))return `<button type="button" data-a="${esc(t.action)}" class="u7-act">${esc(t.actionLabel)}</button>`;
  return '';
  }
- function focusItem(t,big){
+ // Nur feste Kalendererinnerungen sind durch Typ und Tag eindeutig. Bei Summen
+ // und Events fehlen Vorgangs-IDs: dieselbe Zahl kann neue Vorgänge enthalten.
+ let hiddenSnapshot=new WeakSet();
+ function focusDayKey(h,t){
+   if(!h?.viewer||!h.day||!['geschenkegalerie','yang','push-anfragen','monatsabschluss'].includes(t.key))return null;
+   return 'zoe.fokus.hidden.v2:'+h.viewer+':'+market+':'+h.day+':'+t.key;
+ }
+ function focusHidden(h,t){
+   const key=focusDayKey(h,t);
+   if(!key)return hiddenSnapshot.has(t);
+   try{return window.localStorage.getItem(key)==='1'}catch{return false}
+ }
+ function focusItem(t,big,h){
+ const label=focusDayKey(h,t)?'Heute ausblenden':'Diesen Stand ausblenden';
  const event=t.key==='events';
  const prefix=event||t.key==='anreiz'?'':'Frist: ';
  const due=t.key==='push-ruecklauf'?String(t.due||'').replace(/^Frist +/,''):t.due;
  const value=t.value!=null?`<b class="num">${fmt(t.value)}</b> ${esc(t.unit)}`:event?'Anzahl unbekannt':'Erinnerung';
- return `<div class="u7-task${big?' big':''}"><div class="u7-taskmain"><strong>${esc(t.title)}</strong><span class="u7-val">${value}</span><small class="why">${prefix}${esc(due)}</small></div><div class="u7-taskbtns">${focusAction(t)}<button type="button" data-a="fokus-done" data-k="${esc(t.key)}" class="u7-done" aria-label="${esc(t.title)} als erledigt markieren">Erledigt</button></div></div>`;
+ return `<div class="u7-task${big?' big':''}"><div class="u7-taskmain"><strong>${esc(t.title)}</strong><span class="u7-val">${value}</span><small class="why">${prefix}${esc(due)}</small></div><div class="u7-taskbtns">${focusAction(t)}<button type="button" data-a="fokus-hide" data-k="${esc(t.key)}" data-i="${h?.focus.indexOf(t)}" class="u7-done" aria-label="${label} – ${esc(t.title)}">${label}</button></div></div>`;
  }
  function fokus(h){
  if(!h)return '<p class="u7-off">Aufgaben nicht verbunden.</p>';
  // Wie im LIVE-Raster dürfen alte Hinweise nicht als aktuelle Aufgaben stehen bleiben.
- const tasks=(h.focus||[]).filter(t=>!isDone(h,t.key));
- const open=stale||bgFailed||result.feedOK===false?tasks.filter(t=>t.key!=='supporter'&&t.key!=='scouting'):tasks;
- const hint=open.length<tasks.length?'<p class="u7-off">LIVE-Stand unklar. LIVE-Aufgaben erscheinen nach der Aktualisierung wieder.</p>':'';
- if(!open.length)return hint||'<p class="u7-off">Heute ist nichts fällig.</p>';
+ const tasks=h.focus||[];
+ const available=stale||bgFailed||result.feedOK===false?tasks.filter(t=>t.key!=='supporter'&&t.key!=='scouting'):tasks;
+ const open=[],hidden=[];
+ for(const t of available)(focusHidden(h,t)?hidden:open).push(t);
+ const restore=hidden.map(t=>`<button type="button" class="u7-done" data-a="fokus-restore" data-i="${tasks.indexOf(t)}" data-k="${esc(t.key)}">${esc(t.title)} wieder einblenden</button>`).join('');
+ const hint=available.length<tasks.length?'<p class="u7-off">LIVE-Stand unklar. LIVE-Aufgaben erscheinen nach der Aktualisierung wieder.</p>':'';
+ if(!open.length)return (hint+restore)||'<p class="u7-off">Heute ist nichts fällig.</p>';
  const [first,...more]=open;
- return hint+focusItem(first,true)+(more.length?`<details class="u7-more" id="u7-more"${moreOpen?' open':''}><summary>Weitere (${fmt(more.length)})</summary>${more.map(t=>focusItem(t,false)).join('')}</details>`:'');
+ return hint+focusItem(first,true,h)+(more.length?`<details class="u7-more" id="u7-more"${moreOpen?' open':''}><summary>Weitere (${fmt(more.length)})</summary>${more.map(t=>focusItem(t,false,h)).join('')}</details>`:'')+restore;
  }
  function backstage(h){
  const X=h&&h.extras;
@@ -762,6 +776,7 @@ function mount(el,api,opts={}){
  const dialogId=dialog.open&&dialog.querySelector('[data-id]')?.dataset.id;
  const prior=dialogId&&result?.items.find(i=>i.id===dialogId);
  result=res;
+ hiddenSnapshot=new WeakSet(); // Auch bei wiederverwendeten Objekten zählt die neue Lieferung.
  lastOk=Date.now();stale=false;bgFailed=false;/* Codex P2 (Abgleich 1.7): vor dem Profil-Neuaufbau */
  if(prior){
    const next=res.items.find(i=>i.id===dialogId);
@@ -992,7 +1007,21 @@ function mount(el,api,opts={}){
  if(a.startsWith('sup-')){support=a.slice(4);only=false;offset=0;close()}
  if((a==='day'||a==='month')&&result){month=a==='month';$('#body').innerHTML=today();$('#body .switch [data-a="'+a+'"]')?.focus?.();return}
  /* Update 7: Dashboard-Aktionen (nur lesen, kein Versand) */
- if(a==='fokus-done'&&result?.heute&&b.dataset.k){try{window.localStorage.setItem(doneKey(result.heute,b.dataset.k),'1')}catch{return toast('Nicht gespeichert (Browser-Speicher gesperrt).')}const m=$('#u7-more');if(m)moreOpen=m.open;$('#body').innerHTML=today();return toast('Für heute erledigt')}
+ if((a==='fokus-hide'||a==='fokus-restore')&&result?.heute){
+   const h=result.heute,i=Number(b.dataset.i),t=h.focus?.[i],hide=a==='fokus-hide';
+   if(!t||t.key!==b.dataset.k)return;
+   const key=focusDayKey(h,t);
+   if(key){
+     try{if(hide)window.localStorage.setItem(key,'1');else window.localStorage.removeItem(key)}
+     catch{return toast('Nicht geändert (Browser-Speicher gesperrt).')}
+   }else if(hide)hiddenSnapshot.add(t);else hiddenSnapshot.delete(t);
+   const m=$('#u7-more');if(m)moreOpen=m.open;
+   $('#body').innerHTML=today();
+   const target=$('#u7-fokus [data-i="'+i+'"]');
+   const group=target?.closest?.('details');if(group)group.open=moreOpen=true;
+   target?.focus?.();
+   return toast(!hide?'Wieder eingeblendet.':key?'Für heute in diesem Browser ausgeblendet.':'Bis zur nächsten Aktualisierung ausgeblendet.')
+ }
  if(a==='anreize'){root.querySelector('#u7-anreize')?.scrollIntoView?.({behavior:'smooth',block:'start'});return}
  if(a==='leads'&&result)return openLeads();
  if(a==='leads-retry'&&leadQ?.err&&api.leads){
