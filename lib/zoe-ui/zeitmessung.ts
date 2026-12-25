@@ -33,6 +33,10 @@ export function zeitmesser(jetzt: () => number = () => performance.now()): Zeitm
   };
 }
 
+// KALTSTART (Pruefer B P2, 25.12.): Merker je Server-Instanz. Die erste Abfrage nach dem Start einer Instanz
+// traegt kalt=1, alle weiteren kalt=0. So laesst sich ein langsamer Erstaufruf vom Normalfall trennen, ohne Inhalte.
+let ersterAufruf = true;
+
 // Laeuft "lauf" mit Zeitmessung: Rueckgabe und Fehler unveraendert; genau eine Logzeile, auch bei Fehler oder
 // frueher Rueckgabe. Ein Fehler der Logausgabe selbst wird geschluckt (Diagnose darf nie stoeren, Codex P2).
 export async function mitZeitmessung<T>(
@@ -41,11 +45,13 @@ export async function mitZeitmessung<T>(
   jetzt?: () => number,
 ): Promise<T> {
   const zeit = zeitmesser(jetzt);
+  const kalt = ersterAufruf ? 1 : 0;   // vor dem Lauf lesen: gilt auch, wenn der erste Lauf scheitert
+  ersterAufruf = false;
   try {
     return await lauf(zeit);
   } finally {
     try {
-      log(zeit.zeile());
+      log(`${zeit.zeile()} kalt=${kalt}`);
     } catch {
       // bewusst leer: die Antwort der Abfrage bleibt unberuehrt
     }

@@ -40,7 +40,7 @@ test('mitZeitmessung: Rueckgabe unveraendert, genau eine Zeile', async () => {
   const wert = {ok: true, data: {items: []}}
   const r = await Z.mitZeitmessung(async (zeit) => { zeit.mark('basis'); return wert }, (z) => zeilen.push(z), () => 0)
   assert.equal(r, wert)
-  assert.deepEqual(zeilen, ['zoe-zeit basis=0ms rest=0ms gesamt=0ms'])
+  assert.deepEqual(zeilen, ['zoe-zeit basis=0ms rest=0ms gesamt=0ms kalt=1'])
 })
 
 test('mitZeitmessung: Fehler wird unveraendert weitergeworfen, Zeile trotzdem genau einmal (mit abgebrochenem rest)', async () => {
@@ -49,7 +49,7 @@ test('mitZeitmessung: Fehler wird unveraendert weitergeworfen, Zeile trotzdem ge
   let t = 0
   await assert.rejects(Z.mitZeitmessung(async (zeit) => { t += 7; zeit.mark('basis'); t += 3; throw fehler }, (z) => zeilen.push(z), () => t),
     (e) => e === fehler)
-  assert.deepEqual(zeilen, ['zoe-zeit basis=7ms rest=3ms gesamt=10ms'])
+  assert.deepEqual(zeilen, ['zoe-zeit basis=7ms rest=3ms gesamt=10ms kalt=0'])
   assert.ok(!zeilen[0].includes('kaputt'), 'kein Fehlertext im Log')
 })
 
@@ -77,4 +77,15 @@ test('KARTENHISTORIE (00, 25.12.): Abschnitt "karten" zwischen "seite" und "mona
   const z = Z.zeitmesser(() => t)
   t += 5; z.mark('seite'); t += 2000; z.mark('karten'); t += 7; z.mark('monat')
   assert.equal(z.zeile(), 'zoe-zeit seite=5ms karten=2000ms monat=7ms rest=0ms gesamt=2012ms')
+})
+
+test('KALTSTART (Pruefer B P2, 25.12.): erste Zeile je Server-Instanz kalt=1, danach kalt=0, sonst nichts Neues', async () => {
+  // frische Modulinstanz (eigene data-URL), damit kein frueherer Test den Merker schon verbraucht hat
+  const F = await import('data:text/javascript;base64,' + Buffer.from(stripTypeScriptTypes(read('lib/zoe-ui/zeitmessung.ts')) + '\n// frisch').toString('base64'))
+  const zeilen = []
+  const t = () => 0
+  await F.mitZeitmessung(async () => 1, (z) => zeilen.push(z), t)
+  await F.mitZeitmessung(async () => 2, (z) => zeilen.push(z), t)
+  await F.mitZeitmessung(async () => { throw new Error('x') }, (z) => zeilen.push(z), t).catch(() => {})
+  assert.deepEqual(zeilen, ['zoe-zeit rest=0ms gesamt=0ms kalt=1', 'zoe-zeit rest=0ms gesamt=0ms kalt=0', 'zoe-zeit rest=0ms gesamt=0ms kalt=0'])
 })
