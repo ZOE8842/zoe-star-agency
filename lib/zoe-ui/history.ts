@@ -64,11 +64,10 @@ export async function loadBeobachtet(sb: SupabaseClient, market: ZoeMarket, prof
       const t = stats.get(r.creator_id) ?? { seit: at, lives: 0, sum: 0, samples: 0 };
       t.seit = Math.min(t.seit, at);
       t.lives++;
-      // Die Erstsichtung bleibt bestehen, auch wenn die Messuhr vorgeht.
-      // Bei alten Raumzeilen ohne eigene Messzeit bleibt die Erstsichtung der Bezug.
-      const measured = r.measured_at == null ? at : Date.parse(r.measured_at);
+      // Die Erstsichtung belegt den Raum, aber nicht die Zeit der Zuschauermessung.
+      const measured = r.measured_at ? Date.parse(r.measured_at) : NaN;
       const v = r.viewers_now;
-      if (measured <= now && typeof v === "number" && Number.isFinite(v) && v >= 0) {
+      if (Number.isFinite(measured) && measured <= now && typeof v === "number" && Number.isFinite(v) && v >= 0) {
         t.sum += v;
         t.samples++;
       }

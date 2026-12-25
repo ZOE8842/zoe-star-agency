@@ -291,7 +291,7 @@ test('Codex P3 (KARTENFRIST): Frist laeuft zwischen from() und select() ab -> se
 for(const market of ['DE','FR'])test(market+' Beobachtung nur je sichtbarem freien Profil mit eigener Zeit und echten Messungen',async()=>{
   const free=new Set([...Array.from({length:220},(_,i)=>'off'+i),'a','b','team'])
   const visible=['a','b','team','blocked'].map(id=>({id,market,own:id==='team'}))
-  const row=(id,creator_id,h,viewers_now)=>({market,creator_id,room_id:id,first_seen_at:stamp(h),viewers_now,source:'room_ws'})
+  const row=(id,creator_id,h,viewers_now)=>({market,creator_id,room_id:id,first_seen_at:stamp(h),measured_at:stamp(h),viewers_now,source:'room_ws'})
   const other=market==='DE'?'FR':'DE'
   const sb=db({live_rooms:[
     row('1','a',2,0),row('2','a',25,20),row('3','b',3,null),row('4','off1',500,99),
@@ -386,4 +386,15 @@ for(const market of ['DE','FR'])test(market+' Zuschauerstichprobe lässt künfti
   const later=await get(now+60000)
   assert.equal(later.get('a').avgZuschauer,50)
   assert.equal(later.get('b').avgZuschauer,42)
+})
+
+for(const market of ['DE','FR'])test(market+' Nr. 63: Erstsichtung ersetzt keinen Messzeitpunkt',async()=>{
+  const visible=[{market,id:'a',own:false},{market,id:'b',own:false}]
+  const row=(room_id,creator_id,viewers_now,measured_at)=>({market,room_id,creator_id,viewers_now,source:'scout_feed',
+    first_seen_at:stamp(24),measured_at})
+  const rooms=[row('100','a',42,null),row('101','b',42,undefined),row('102','b',90,'ungueltig'),
+    row('103','b',0,stamp(2)),row('104','b',10,stamp(1))]
+  const history=await H.loadBeobachtet(db({live_rooms:rooms},{pageSize:2}),market,visible,new Set(['a','b']),now)
+  assert.deepEqual(history.get('a'),{lives:1,seit:Date.parse(stamp(24)),avgZuschauer:null})
+  assert.deepEqual(history.get('b'),{lives:4,seit:Date.parse(stamp(24)),avgZuschauer:5})
 })
