@@ -1,15 +1,29 @@
+import { inviteExpired, inviteWindow } from "@/lib/invite-status";
 import { requireAdmin } from "@/lib/supabase/auth-helpers";
 import { PortalNav } from "@/components/PortalNav";
 import { InviteGenerator } from "./InviteGenerator";
 
-export default async function AdminInvitesPage() {
+export default async function AdminInvitesPage({ searchParams }: {
+  searchParams: Promise<{ status?: string | string[]; seite?: string | string[] }>;
+}) {
   const { supabase, profile } = await requireAdmin();
 
-  const { data: invites } = await supabase
-    .from("invites")
-    .select("id, code, intended_role, created_at, expires_at, used_at, used_by")
+  const { status, seite } = await searchParams;
+  const open = status === "offen";
+  const size = 100;
+  const page = typeof seite === "string" && /^[1-9]\d{0,6}$/.test(seite) ? Number(seite) : 1;
+  const start = (page - 1) * size;
+  const href = (n: number) => `/portal/admin/invites?${open ? "status=offen&" : ""}seite=${n}`;
+  const now = new Date();
+  const query = supabase.from("invites")
+    .select("id, code, intended_role, created_at, expires_at, used_at", { count: "exact" });
+  const filtered = open ? query.is("used_at", null).or(inviteWindow(now)) : query;
+  const { data: invites, error, count } = await filtered
     .order("created_at", { ascending: false })
-    .limit(100);
+    .order("id", { ascending: true })
+    .range(start, start + size - 1);
+  const failed = !!error || !invites || count == null ||
+    invites.length !== Math.max(0, Math.min(size, count - start));
 
   return (
     <>
@@ -30,39 +44,50 @@ export default async function AdminInvitesPage() {
 
         <InviteGenerator adminId={profile.id} />
 
-        <div className="mt-20 mb-6">
-          <p className="eyebrow">History</p>
-        </div>
-        <div className="border border-champagne/15 overflow-hidden">
+        <nav aria-label="Einladungen" className="mt-20 mb-6 flex flex-wrap gap-5 text-champagne">
+          <a href="/portal/admin/invites" aria-current={!open ? "page" : undefined} className="aria-[current=page]:underline">Alle</a>
+          <a href="/portal/admin/invites?status=offen" aria-current={open ? "page" : undefined} className="aria-[current=page]:underline">Offen</a>
+          {!failed && <span>{count} insgesamt</span>}
+        </nav>
+        {failed ? <p role="status">Die Einladungen konnten nicht vollständig geladen werden.</p>
+          : !invites.length ? <p>Keine Einladungen auf dieser Seite.</p>
+          : <div className="border border-champagne/15 overflow-x-auto">
           <table className="w-full">
             <thead className="bg-champagne/5">
               <tr className="text-left">
                 <Th>Code</Th>
-                <Th>Role</Th>
-                <Th>Created</Th>
-                <Th>Expires</Th>
+                <Th>Rolle</Th>
+                <Th>Erstellt</Th>
+                <Th>Ablauf</Th>
                 <Th>Status</Th>
               </tr>
             </thead>
             <tbody>
-              {invites?.map((inv) => (
+              {invites.map((inv) => (
                 <tr key={inv.id} className="border-t border-champagne/10">
                   <td className="px-4 py-3 font-mono text-sm text-champagne">{inv.code}</td>
                   <td className="px-4 py-3 text-cream/70 text-xs uppercase tracking-[0.2em]">{inv.intended_role}</td>
-                  <td className="px-4 py-3 text-cream/40 text-xs">{new Date(inv.created_at).toLocaleDateString("de-DE")}</td>
+                  <td className="px-4 py-3 text-cream/40 text-xs">{new Date(inv.created_at).toLocaleDateString("de-DE", { timeZone: "Europe/Berlin" })}</td>
                   <td className="px-4 py-3 text-cream/40 text-xs">
-                    {inv.expires_at ? new Date(inv.expires_at).toLocaleDateString("de-DE") : "—"}
+                    {inv.expires_at ? new Date(inv.expires_at).toLocaleDateString("de-DE", { timeZone: "Europe/Berlin" }) : "—"}
                   </td>
                   <td className="px-4 py-3 text-xs">
                     {inv.used_at
-                      ? <span className="text-cream/40">used {new Date(inv.used_at).toLocaleDateString("de-DE")}</span>
-                      : <span className="text-champagne">available</span>}
+                      ? <span className="text-cream/40">Verwendet am {new Date(inv.used_at).toLocaleDateString("de-DE", { timeZone: "Europe/Berlin" })}</span>
+                      : inviteExpired(inv.expires_at, now)
+                        ? <span className="text-red-300">Abgelaufen</span>
+                        : <span className="text-champagne">Offen</span>}
                   </td>
                 </tr>
               ))}
             </tbody>
           </table>
-        </div>
+        </div>}
+        <nav aria-label="Einladungsseiten" className="mt-6 flex flex-wrap justify-between gap-5 text-champagne">
+          {page > 1 && <a href={href(page - 1)}>Zurück</a>}
+          <span>Seite {page}</span>
+          {!failed && start + size < count && <a href={href(page + 1)}>Weiter</a>}
+        </nav>
       </main>
     </>
   );

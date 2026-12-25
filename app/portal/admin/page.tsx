@@ -1,3 +1,4 @@
+import { inviteExpired, inviteWindow } from "@/lib/invite-status";
 import { INBOX_WINDOW, waitingIds, knownCount, operationTotal } from "./messages/overview";
 import { hasLiveAccess } from "@/lib/live/access-once";
 import { adminLanding } from "@/lib/zoe-ui/entry";
@@ -110,7 +111,7 @@ export default async function AdminPage({
           .in("status", ["open", "in_progress"])
       : Promise.resolve({ count: 0 }),
     isAdmin
-      ? supabase.from("invites").select("id", { count: "exact", head: true }).is("used_at", null)
+      ? supabase.from("invites").select("id", { count: "exact", head: true }).is("used_at", null).or(inviteWindow(now))
       : Promise.resolve({ count: 0 }),
     supabase.from("events").select("id", { count: "exact", head: true })
       .eq("status", "open").gte("start_at", now.toISOString()),
@@ -669,7 +670,7 @@ export default async function AdminPage({
             />
             <Stat label={t("admin.stat_active_creators")} value={activeCreators} href="/portal/admin/users" />
             {isAdmin && (
-              <Stat label={t("admin.stat_open_invites")} value={openInvites} href="/portal/admin/invites" highlight={(openInvites ?? 0) > 0} />
+              <Stat label={t("admin.stat_open_invites")} value={openInvites} href="/portal/admin/invites?status=offen" highlight={(openInvites ?? 0) > 0} />
             )}
             <Stat label={t("admin.stat_events_open")} value={upcomingEvents} href="/portal/admin/events" />
             {isAdmin && (
@@ -878,7 +879,7 @@ export default async function AdminPage({
               <ul className="space-y-3">
                 {recentInvites.map((i) => {
                   const used = !!i.used_at;
-                  const expired = i.expires_at && new Date(i.expires_at) < now;
+                  const expired = inviteExpired(i.expires_at, now);
                   const status = used ? "used" : expired ? "expired" : "open";
                   const statusColor = used ? "text-cream/40" : expired ? "text-red-400/70" : "text-champagne";
                   return (

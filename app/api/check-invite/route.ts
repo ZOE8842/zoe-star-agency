@@ -1,6 +1,7 @@
 // Pre-Check fuer Invite-Codes · VOR auth.signUp() aufgerufen.
 // Verhindert Ghost-User wenn Invite ungueltig/verbraucht/abgelaufen.
 
+import { inviteExpired } from "@/lib/invite-status";
 import { createClient } from "@supabase/supabase-js";
 import { NextRequest, NextResponse } from "next/server";
 
@@ -51,7 +52,7 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  if (invite.expires_at && new Date(invite.expires_at) < new Date()) {
+  if (inviteExpired(invite.expires_at, new Date())) {
     return NextResponse.json(
       { ok: false, error: "Dieser Einladungscode ist abgelaufen. Bitte fordere einen neuen Code an." },
       { status: 400 },
