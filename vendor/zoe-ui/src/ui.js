@@ -535,8 +535,14 @@ function mount(el,api,opts={}){
  const q=leadQ,d=q.data;
  const list=q.err?`<p role="alert" class="u7-off">${esc(q.err)}</p>`+(api.leads?btn('leads-retry','Erneut versuchen','filter'):''):!d?'<p role="status">Lead-Liste wird geladen …</p>':!d.items.length?`<p class="u7-off">${q.search?'Keine Treffer.':'Keine Leads gespeichert.'}</p>`:
   '<div class="rows">'+d.items.map((l,i)=>`<button type="button" class="line" data-a="lead" data-k="${i}"><div><strong>@${esc(l.handle)}</strong><small>${l.appliedAt?'beworben '+esc(berlin(new Date(l.appliedAt).toISOString())):'Bewerbungszeit unbekannt'}${l.gone?' · <b class="u7-gone">nicht mehr in Backstage</b>':''}</small></div>${ic('ChevronRight',18)}</button>`).join('')+'</div>';
- const pager=d&&d.total>d.pageSize?`<div class="pages">${d.page>0?icon('leads-prev','ChevronLeft','Zurück','square'):''}${fmt(d.page*d.pageSize+1)}–${fmt(d.page*d.pageSize+d.items.length)} von ${fmt(d.total)}${(d.page+1)*d.pageSize<d.total?icon('leads-next','ChevronRight','Weiter','square'):''}</div>`:d?`<small class="why">${fmt(d.total)} Leads</small>`:'';
- return list+pager+(d&&d.fullAt?`<small class="why">Letzter vollständiger Abgleich ${esc(berlin(new Date(d.fullAt).toISOString()))}</small>`:d?'<small class="why">Noch kein vollständiger Abgleich: „nicht mehr in Backstage“ ist noch nicht bestimmbar.</small>':'');
+ if(!d)return list;
+ const prev=d.page>0?icon('leads-prev','ChevronLeft','Zurück','square'):'';
+ const more=d.hasMore??((d.page+1)*d.pageSize<d.total);
+ const next=more?icon('leads-next','ChevronRight','Weiter','square'):'';
+ const pager=d.total==null?`<div class="pages">${prev}Seite ${fmt(d.page+1)} · Gesamtzahl unbekannt${next}</div>`:
+  d.total>d.pageSize?`<div class="pages">${prev}${fmt(d.page*d.pageSize+1)}–${fmt(d.page*d.pageSize+d.items.length)} von ${fmt(d.total)}${next}</div>`:`<small class="why">${fmt(d.total)} Leads</small>`;
+ const run=d.runKnown===false?'Letzter vollständiger Abgleich nicht lesbar.':d.fullAt?`Letzter vollständiger Abgleich ${esc(berlin(new Date(d.fullAt).toISOString()))}`:'Noch kein vollständiger Abgleich: „nicht mehr in Backstage“ ist noch nicht bestimmbar.';
+ return list+pager+`<small class="why">${run}</small>`;
  }
  function leadsSheet(){
  return bar('Zur Überprüfung')+`<label class="search">${ic('Search')}<input id="leadfind" type="search" autocomplete="off" placeholder="Handle suchen" aria-label="Lead suchen" value="${esc(leadQ.search)}"></label><div id="u7-leadlist">${leadList()}</div>`;
@@ -557,7 +563,7 @@ function mount(el,api,opts={}){
  try{
    const r=await api.leads({market:m,search,page,signal:leadCtl?.signal});
    if(my!==leadToken||m!==market)return;
-   if(page>0&&!r.items.length&&page*r.pageSize>=r.total){
+   if(page>0&&!r.items.length&&(r.total==null||page*r.pageSize>=r.total)){
      leadQ={...leadQ,page:0,data:null,err:null};return loadLeads()
    }
    leadQ={...leadQ,data:r,err:null}

@@ -1,6 +1,6 @@
 // Update 7 · Vollstaendige Lead-Liste "Zur Überprüfung" fuer das Dashboard (nur LESEN).
 // GET /api/zoe/leads?market=DE&q=<handle-teil>&page=0
-//   -> { ok, total, page, pageSize, fullAt, items: LeadView[] } (neueste Bewerbung zuerst, 50 je Seite)
+//   -> { ok, total (null wenn unbekannt), hasMore, page, pageSize, fullAt, runKnown, items: LeadView[] } (neueste Bewerbung zuerst, 50 je Seite)
 // Zugriff wie app/api/live/refresh/route.ts: Sitzung + hasLiveAccess (portal_is_allowed_admin),
 // fail-closed. Gelesen wird mit der Sitzung des Admins (RLS), nie mit Service-Role.
 // Fehlt die Tabelle (Migration 0081 Teil 2 nicht eingespielt): 503 "nicht verbunden", nie leere Liste.
@@ -38,12 +38,15 @@ export async function GET(request: NextRequest) {
     .eq("market", market);
   // nur Handle-Zeichen (cleanSearch), daher kein Escape fuer ilike noetig ausser "_" und "."
   if (search) query = query.ilike("handle", "%" + search.replace(/_/g, "\\_") + "%");
+  const start = page * LEAD_PAGE;
+  // Eine zusätzliche Zeile belegt die Folgeseite auch ohne Gesamtzahl. Nur 50 ausgeben.
   const [list, run] = await Promise.all([
     query
       .order("applied_at", { ascending: false, nullsFirst: false })
       .order("handle", { ascending: true })
-      .range(page * LEAD_PAGE, page * LEAD_PAGE + LEAD_PAGE - 1),
-    sb.from("backstage_lead_runs").select("full_at").eq("market", market).maybeSingle(),
+      .range(start, start + LEAD_PAGE),
+    Promise.resolve().then(() => sb.from("backstage_lead_runs").select("full_at").eq("market", market).maybeSingle())
+      .catch(() => ({ data: null, error: true })),
   ]);
   if (list.error) {
     if (isMissingRelation(list.error)) return fail("nicht_verbunden", "Lead-Liste nicht verbunden (Migration 0081 Teil 2 fehlt).", 503);
@@ -52,10 +55,15 @@ export async function GET(request: NextRequest) {
   // Codex-P2: ist die Komplettlauf-Quelle nicht lesbar, bleibt "noch in Backstage" unbekannt (runKnown false)
   const runKnown = !run.error;
   const fullAt = runKnown && run.data && typeof run.data.full_at === "string" ? run.data.full_at : null;
-  const items = ((list.data ?? []) as LeadRow[]).map((r) => leadView(r, fullAt)).filter((x): x is LeadView => x !== null);
+  if (!Array.isArray(list.data)) return fail("fehler", "Lead-Liste nicht lesbar.", 500);
+  const rows = list.data as LeadRow[];
+  const total = list.count !== null && Number.isSafeInteger(list.count) && list.count >= 0
+    && (!rows.length || list.count >= start + rows.length) ? list.count : null;
+  const hasMore = total === null ? rows.length > LEAD_PAGE : start + LEAD_PAGE < total;
+  const items = rows.slice(0, LEAD_PAGE).map((r) => leadView(r, fullAt)).filter((x): x is LeadView => x !== null);
   const f = fullAt ? Date.parse(fullAt) : NaN;
   return NextResponse.json(
-    { ok: true, total: list.count ?? items.length, page, pageSize: LEAD_PAGE, fullAt: Number.isFinite(f) ? f : null, runKnown, items },
+    { ok: true, total, hasMore, page, pageSize: LEAD_PAGE, fullAt: Number.isFinite(f) ? f : null, runKnown, items },
     { headers: NO_STORE },
   );
 }

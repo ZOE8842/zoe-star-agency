@@ -32,7 +32,7 @@ export type ZoeAdapter = {
   // Update 7: vollstaendige Lead-Liste "Zur Überprüfung" (seitenweise, nur lesen)
   leads?(input: { market: ZoeMarket; search: string; page: number; signal?: AbortSignal }): Promise<ZoeLeadsPage>;
 };
-export type ZoeLeadsPage = { ok: true; total: number; page: number; pageSize: number; fullAt: number | null; items: LeadView[] };
+export type ZoeLeadsPage = { ok: true; total: number | null; hasMore: boolean; runKnown: boolean; page: number; pageSize: number; fullAt: number | null; items: LeadView[] };
 
 // ZOE 1.1: Marke kommt im Bundle aus brand.js (logo(market)), kein logo-Pfad mehr.
 // links = Rueckwege (klassischer Admin, Scout), onMarket = Land speichern.
