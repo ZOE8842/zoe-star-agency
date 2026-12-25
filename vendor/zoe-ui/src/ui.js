@@ -474,7 +474,7 @@ function mount(el,api,opts={}){
    if(!d)return hero+indHtml;
    return hero+indHtml+srcLine({...d,stale:overviewStale},'Backstage Tageskarte '+b.market)+`<div class="tiles">${tilesFor(OV_KEYS)}</div>`;
  }
- const kpis=ind.map(i=>`<div class="tile" role="listitem"><small>${esc(i.label)}</small><strong>${esc(uval(i.value,i.unit))}</strong><small class="why" title="${esc(vsYesterday(i))}">${/* Hotfix 7.1.4: nur der Wert von gestern, keine Prozent-Veraenderung */i.same!=null?'gestern '+esc(uval(i.same,i.unit)):i.value==null?'kein Wert in der Messung':'gestern: –'}</small></div>`).join('');
+ const kpis=ind.map(i=>`<div class="tile" role="listitem"><small>${esc(i.label)}</small><strong>${esc(uval(i.value,i.unit))}</strong><small class="why" title="${esc(vsYesterday(i))}">${/* Hotfix 7.1.4: nur der Wert von gestern, keine Prozent-Veraenderung */i.same!=null?'gestern '+esc(uval(i.same,i.unit)):i.value==null?'kein Wert in der Messung':'gestern: –'}</small>${/* B4 (AUFTEILUNG-2212): Quelle und Messzeit am Wert; Warnungen (REGEL-0646) bleiben in der Zeile darunter */''}<small class="why src">Backstage · Stand ${esc(bhm(iT))}</small></div>`).join('');
  /* Codex-P2: eine Overview-Kachel entfaellt nur, wenn die Kennzahl sie mit Wert ersetzt; uebrige Kacheln
     behalten ihre eigene (aeltere) Messzeit samt Veraltet-Hinweis */
  const byKey=Object.fromEntries(items.map(i=>[i.key,i]));

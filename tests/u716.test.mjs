@@ -185,3 +185,8 @@ test('REGEL-0646: Markierungen der Diamanten-Kachel brechen um und werden nicht 
   assert.match(css, /\.hero\.u7-hero>span:first-child\{display:flex;flex-wrap:wrap;/)
   assert.match(css, /\.kind\.k-age,\.hero \.kind\.k-age\{background:#b45309;color:#fff\}/)
 })
+
+test('B4 (AUFTEILUNG-2212): jede Tageskennzahl nennt Quelle und Messzeit am Wert', () => {
+  const ui = read('vendor/zoe-ui/src/ui.js')
+  assert.match(ui, /<small class="why src">Backstage · Stand \$\{esc\(bhm\(iT\)\)\}<\/small><\/div>`\)\.join\(''\);/)
+})
