@@ -23,13 +23,13 @@ export type AnsichtProps = {
 };
 
 const S: Record<string, CSSProperties> = {
-  main: { maxWidth: 760, margin: "0 auto", padding: "24px 16px", fontFamily: "DM, system-ui, sans-serif", lineHeight: 1.45 },
+  main: { maxWidth: 760, overflowWrap: "anywhere", margin: "0 auto", padding: "24px 16px", fontFamily: "DM, system-ui, sans-serif", lineHeight: 1.45 },
   box: { border: "1px solid rgba(127,127,127,.35)", borderRadius: 12, padding: "12px 14px", margin: "0 0 16px" },
   stoerung: { border: "2px solid #c0392b", background: "rgba(192,57,43,.10)", borderRadius: 12, padding: "12px 14px", margin: "0 0 16px" },
   hinweis: { border: "1px solid #b7950b", background: "rgba(183,149,11,.10)", borderRadius: 12, padding: "10px 14px", margin: "0 0 12px" },
   feld: { display: "block", width: "100%", minHeight: 44, padding: "0 12px", borderRadius: 10, border: "1px solid rgba(127,127,127,.5)", font: "inherit", boxSizing: "border-box" },
   knopf: { minHeight: 44, padding: "0 18px", borderRadius: 12, border: "1px solid currentColor", fontWeight: 600, font: "inherit" },
-  dl: { display: "grid", gridTemplateColumns: "max-content 1fr", gap: "4px 12px", margin: 0 },
+  dl: { display: "grid", gridTemplateColumns: "max-content minmax(0, 1fr)", gap: "4px 12px", margin: 0 },
 };
 
 function Rahmen({ children }: { children: ReactNode }) {
