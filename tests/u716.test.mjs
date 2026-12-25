@@ -252,3 +252,24 @@ test('Codex-P2 (B3/B4): Raster nach Anzahl, Jetzt LIVE als Zeile auch ohne Tages
     assert.match(html,/<i>total<\/i>/,'übrige Kacheln bleiben')
   }
 })
+
+test('TEAMCHECK B5/R3: verschiedene Messzeiten je Quelle bleiben getrennt sichtbar', () => {
+  const ui=read('vendor/zoe-ui/src/ui.js')
+  const board=new Function('result','Date',`
+    const pick=(m,k)=>m.find(x=>x.key===k), bhm=t=>Number.isFinite(t)?'T'+Math.round((Date.now()-t)/60000):'–', dayLabel=()=>'', stone=()=>'', esc=String,
+      mval=m=>String(m.value), mtile=()=>'', uval=String, vsYesterday=()=>'', srcLine=()=>'', mtag=()=>'', ic=()=>'';
+    ${ui.slice(ui.indexOf('const OV_KEYS='),ui.indexOf('function monthBoard('))}
+    return dayBoard;
+  `)({}, {parse:Date.parse,now:()=>now})
+  const M=60000, iso=m=>new Date(now-m*M).toISOString()
+  // Diamanten vor 1 Min., Kennzahlen vor 6 Min., Übersicht (Jetzt LIVE) vor 9 Min.
+  const html=board({market:'DE',day:{measuredAt:iso(9),diamondsAt:iso(1),stale:false,metrics:[{key:'diamonds',value:5,state:'exact'},{key:'liveNow',label:'Jetzt LIVE',value:3,state:'exact',source:'S',period:'P'}]}},
+    {indicators:{state:'ok',items:[{key:'x',label:'Aktiv',value:1,same:1}],at:now-6*M}})
+  assert.match(html,/Stand T1<\/em>/,'Diamanten: eigene Zeit')
+  assert.match(html,/<small class="why src">Backstage · Stand&nbsp;T6<\/small>/,'Kennzahlen: eigene Zeit')
+  assert.match(html,/u7-liverow[^]*Stand T9/,'Jetzt LIVE: eigene Zeit')
+  assert.match(html,/Kennzahlen Stand T6/,'Quellenunterschied in der Warnzeile genannt')
+  // fehlende Zeit der Kennzahlen: "unbekannt"
+  assert.match(board({market:'DE',day:{measuredAt:iso(9),diamondsAt:iso(1),stale:false,metrics:[{key:'diamonds',value:5,state:'exact'}]}},
+    {indicators:{state:'ok',items:[{key:'x',label:'Aktiv',value:1,same:1}],at:NaN}}),/Backstage · Stand&nbsp;unbekannt/)
+})
