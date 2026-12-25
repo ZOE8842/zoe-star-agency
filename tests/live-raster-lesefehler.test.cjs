@@ -21,10 +21,20 @@ const nav = {useRouter:()=>({})};
 const board = component("LiveBoard.tsx",{
   "next/navigation":nav, "./actions":{}, "@/lib/live/view":load(path.join(root,"lib/live/view.ts")),
 });
-async function page(failure) {
-  const supabase = {from(name) {
+function db(failure) {
+  return {from(name) {
     const query=new Proxy({}, {get(_,key){
       if(key==="then") return (resolve,reject)=>{
+        if(name==="live_room_events" && failure?.startsWith("watch-")) {
+          return resolve({data:[{market:"FR",room_id:"27",event_id:"event_27",kind:"visit",
+            occurred_at:new Date().toISOString(),supporter_ref:"wl:27"}],error:null,count:1});
+        }
+        if(name==="recruit_watchlist"){
+          if(failure==="watch-reject") return reject(Error("synthetic_detail"));
+          if(failure==="watch-empty") return resolve({data:[],error:null,count:0});
+          return resolve({data:null,error:{code:failure==="watch-missing"?"42P01":"TEST",message:"synthetic_detail"},count:null});
+        }
+        if(name===failure) return resolve({data:null,error:{code:"TEST"},count:null});
         if(name==="live_team_backstage" && failure==="reject") return reject(Error("synthetic_detail"));
         if(name==="live_rooms" && ["missing","error"].includes(failure)){
           return resolve({data:null,error:{code:failure==="missing"?"42P01":"TEST",message:"synthetic_detail"},count:null});
@@ -36,6 +46,9 @@ async function page(failure) {
     }});
     return query;
   }};
+}
+async function page(failure) {
+  const supabase=db(failure);
   const route=component("page.tsx",{
     "@/lib/supabase/auth-helpers":{requireAdmin:async()=>({supabase,profile:{}})},
     "@/components/PortalNav":{PortalNav:()=>null},
@@ -57,4 +70,27 @@ test("Erfolgreich gelesenes leeres LIVE-Raster zeigt weiterhin alle Tabs",async(
   assert.match(html,/Scouting 0/);
   assert.match(html,/Meine 0/);
   assert.doesNotMatch(html,/Erneut laden/);
+});
+
+for (const mode of ["watch-error","watch-reject","watch-missing"]) test("Markiertes Ereignis ohne lesbare Watchlist: "+mode,async()=>{
+  const html=await page(mode);
+  assert.match(html,/Daten konnten nicht gelesen werden/);
+  assert.match(html,/Erneut laden/);
+  assert.doesNotMatch(html,/synthetic_detail|Scouting 0|Meine 0|nicht aktiviert/);
+  const standard=await live.loadLiveData(db(mode),Date.now());
+  assert.deepEqual([standard.connected,standard.problem,standard.events],[true,null,[]]);
+  const zoe=await live.loadLiveData(db(mode),Date.now(),undefined,"zoe-display");
+  assert.equal(zoe.problem,null);
+  assert.equal(zoe.readGaps?.events,true);
+});
+test("Lesbare Watchlist ohne passenden Eintrag ist kein Lesefehler",async()=>{
+  const html=await page("watch-empty");
+  assert.match(html,/Scouting 0/);
+  assert.doesNotMatch(html,/Erneut laden/);
+});
+test("Raster bleibt bei fehlgeschlagenen Alarm- und Ereignisabfragen streng",async()=>{
+  for (const table of ["live_alert_settings","live_alerts","live_room_events"]) {
+    const view=await live.loadLiveBoard(db(table),Date.now());
+    assert.equal(view.problem,"read_failed",table);
+  }
 });

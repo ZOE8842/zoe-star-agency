@@ -343,10 +343,12 @@ function emptyData(problem: string | null, connected = false): LiveData {
 // Quelle der raumgenauen Prüfzeilen (Prüfdienst DE/FR am Haupt-PC); nur sie darf die Einladungsart setzen
 export const PRUEFDIENST_QUELLE = "backstage_pruefdienst";
 
-export async function loadLiveData(sb: SupabaseClient, now: number, zoe?: { teamMarket: Market | null }, mode: "strict" | "zoe-display" = "strict"): Promise<LiveData> {
-  // Nur die Anzeige darf trotz Ausfall optionaler Abfragen weiterarbeiten.
-  // Entscheidungen, Sync und klassisches Raster behalten den strengen Standard.
+export async function loadLiveData(sb: SupabaseClient, now: number, zoe?: { teamMarket: Market | null }, mode: "strict" | "zoe-display" | "board-display" = "strict"): Promise<LiveData> {
+  // Nur die ZOE-Anzeige isoliert Fehler optionaler Quellen. Das klassische
+  // Raster zeigt Lesefehler auch bei der Watchlist. Sync und Entscheidungen
+  // arbeiten wie bisher ohne Markierungen weiter, wenn die Watchlist ausfaellt.
   const isolated = mode === "zoe-display";
+  const onWatchFail = mode === "strict" ? "empty" : "error";
   async function optionalRead<T>(request: PromiseLike<T>) {
     try {
       return await request;
@@ -376,7 +378,7 @@ export async function loadLiveData(sb: SupabaseClient, now: number, zoe?: { team
       .select("id", { count: "exact", head: true })
       .is("seen_at", null)
       .gte("created_at", iso(now - 24 * 3600_000))),
-    optionalRead(readMarkedEvents(sb, since, iso(now), undefined, isolated ? "error" : "empty")),
+    optionalRead(readMarkedEvents(sb, since, iso(now), undefined, onWatchFail)),
     !zoe ? teamQuery : zoe.teamMarket ? teamQuery.eq("market", zoe.teamMarket) : teamQuery.limit(0),
     // GELB 1 (Codex P2): Team-Identitaeten getrennt und ohne Quellenfilter laden, damit
     // eigene Creator (z. B. Backstage-Zeile im anderen Markt) nie als Scout-Treffer erscheinen.
@@ -836,7 +838,7 @@ export function feedStatus(
 // Nur das klassische Raster wandelt auch einen abgebrochenen Lesevorgang
 // in einen sichtbaren Fehlerzustand um. Kein Einfluss auf Entscheidungswege.
 export async function loadLiveBoard(sb: SupabaseClient, now: number): Promise<BoardView> {
-  const data = await loadLiveData(sb, now).catch(() => emptyData("read_failed", true));
+  const data = await loadLiveData(sb, now, undefined, "board-display").catch(() => emptyData("read_failed", true));
   return buildBoard(data, now);
 }
 
