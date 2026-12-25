@@ -197,3 +197,32 @@ test('B3/B4 (AUFTEILUNG-2212): Kennzahlen-Raster gleichmäßig und Trefferfläch
   assert.match(css, /\.u7-kpis>\.tile:last-child:nth-child\(odd\)[^{]*\{grid-column:1\/-1\}/)
   assert.match(css, /\.switch \[data-a="day"\],\.switch \[data-a="month"\],\[data-a="grid"\],\[data-a="list"\]\{min-height:44px;min-width:44px\}/)
 })
+
+test('POSTFACHDESIGN-2224: Sammelzeile nur bei Warnung oder Quellenunterschied, Jetzt LIVE als Zeile mit eigener Messzeit', () => {
+  const ui=read('public/zoe-ui/zoe.js')
+  const board=new Function('result','Date',`
+    const pick=(m,k)=>m.find(x=>x.key===k), bhm=t=>Number.isFinite(t)?'T'+Math.round((Date.now()-t)/60000):'–', dayLabel=()=>'', stone=()=>'', esc=String,
+      mval=m=>String(m.value), mtile=()=>'<span/>', uval=String, vsYesterday=()=>'', srcLine=d=>d.stale?'OLD_OV':'FRESH_OV',
+      mtag=()=>'<em class="kind k-ist">Ist</em>', ic=()=>'';
+    ${ui.slice(ui.indexOf('const OV_KEYS='),ui.indexOf('function monthBoard('))}
+    return dayBoard;
+  `)({}, {parse:Date.parse,now:()=>now})
+  const M=60000, iso=min=>new Date(now-min*M).toISOString()
+  const ind=age=>({indicators:{state:'ok',items:[{key:'x',label:'Aktiv',value:1,same:1}],at:now-age*M}})
+  const day=(extra={},ovMin=5,diaMin=1)=>({market:'DE',day:{measuredAt:iso(ovMin),diamondsAt:iso(diaMin),stale:false,
+    metrics:[{key:'diamonds',value:5,state:'exact'},{key:'liveNow',label:'Jetzt LIVE',value:3,state:'exact',kind:'ist',source:'S',period:'P',...extra}]}})
+  // Normalfall: keine Sammelzeile, Messzeit am Wert
+  const n=board(day({},5,1),ind(1))
+  assert.doesNotMatch(n,/Vergleich = Wert von gestern/)
+  assert.match(n,/<small class="why src">Backstage · Stand T1<\/small>/)
+  // Warnung (über 12 Min.): Sammelzeile mit Alter
+  assert.match(board(day({},5,13),ind(13)),/class="srcline[^"]*">Stand [^<]*<b>vor 13 Min\.<\/b>[^]*Vergleich = Wert von gestern laut Backstage/)
+  // Quellenunterschied: Kennzahlen älter als der Tageswert
+  assert.match(board(day({},5,1),ind(6)),/Kennzahlen Stand T6[^]*Vergleich = Wert von gestern/)
+  // Jetzt LIVE: eine Zeile mit eigener Messzeit (Übersicht bzw. Team-Liste), keine Einzelkachel
+  assert.match(n,/<button type="button" data-a="go-own" class="u7-liverow open-team"[^>]*><small>Jetzt LIVE<\/small><strong>3<\/strong>[^]*<small class="why">Stand T5<\/small>/)
+  assert.match(board(day({teamMeasuredAt:now-2*M,note:'vollständige Team-Liste, Stand 12:04'}),ind(1)),/u7-liverow[^]*<small class="why">vollständige Team-Liste, Stand 12:04<\/small>/)
+  // veraltet ab 15 Min. bleibt sichtbar
+  const alt=board(day({},20,1),ind(1))
+  assert.match(alt,/u7-liverow[^]*k-old">veraltet[^]*Stand T20 · älter als 15 Min\./)
+})

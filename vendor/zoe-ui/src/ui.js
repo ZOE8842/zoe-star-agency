@@ -479,13 +479,22 @@ function mount(el,api,opts={}){
     behalten ihre eigene (aeltere) Messzeit samt Veraltet-Hinweis */
  const byKey=Object.fromEntries(items.map(i=>[i.key,i]));
  const replaced=k=>{const r=OV_REPLACE[k];if(!r)return false;const i=byKey[r[0]];return !!i&&(r[1]?i.same!=null:i.value!=null)};
- const restKeys=OV_KEYS.filter(k=>!replaced(k)),rest=d?tilesFor(restKeys):'';
+ /* POSTFACHDESIGN-2224: "Jetzt LIVE" als kompakte Zeile mit eigener Messzeit statt einer einzelnen
+    kleinen Kachel; Kennzeichnungen (Art, veraltet ab 15 Min., Grund bei fehlendem Wert) bleiben. */
+ const liveRow=m=>{if(!m)return '';const team=Number.isFinite(m.teamMeasuredAt),at=team?m.teamMeasuredAt:overviewAt;
+   const note=m.old||m.state==='missing'||team&&m.note?(m.note||m.period):'Stand '+bhm(at);
+   return `<button type="button" data-a="go-own" class="u7-liverow open-team${m.state==='missing'?' miss':''}" title="${esc(m.source+' · '+m.period)}"><small>${esc(m.label)}</small><strong>${mval(m)}</strong><span class="tags">${mtag(m)}${m.old?'<em class="kind k-old">veraltet</em>':''}</span><small class="why">${esc(note)}</small>${ic('ChevronRight',18)}</button>`};
+ const restKeys=OV_KEYS.filter(k=>!replaced(k)&&k!=='liveNow'),rest=d?tilesFor(restKeys):'';
+ const liveNowRow=d?liveRow([pick(M,'liveNow')].filter(keep).map(mark)[0]):'';
  const kT=Math.max(...[tAt(d&&d.diamondsAt),iT].filter(Number.isFinite),-Infinity);
  const older=Number.isFinite(iT)&&Number.isFinite(kT)&&kT-iT>2*60000?' · Kennzahlen Stand '+esc(bhm(iT)):'';
  /* REGEL-0646: gleiche Stufen für die Kennzahlen (Messzeit iT) */
  const iS=dayState(iT),iOld=iS==='old'||iS==='future';
  const iTxt=iS==='old'?' · <b>veraltet, letzter verlässlicher Stand</b>'+(REFRESHING?' · wird aktualisiert …':''):iS==='future'?' · <b>Messzeit unplausibel</b>':iS==='missing'?' · <b>Messzeit fehlt</b>':iS==='age'?' · <b>vor '+dayMin(iT)+' Min.</b>'+(REFRESHING?' · wird aktualisiert …':''):'';
- return hero+`<div class="u7-kpis${iOld?' old':''}" role="list">${kpis}</div><div class="srcline${iOld?' old':''}">Stand ${esc(bhm(kT))}${older}${iTxt} · Backstage · Vergleich = Wert von gestern laut Backstage</div>`+(rest?srcLine({...d,stale:overviewStale},'Backstage Tageskarte '+b.market+' (übrige Kacheln)')+`<div class="tiles">${rest}</div>`:'');
+ /* POSTFACHDESIGN-2224: Die Messzeit steht an jedem Wert. Die Sammelzeile bleibt nur bei Warnungen (Alter, veraltet,
+    unplausibel, fehlt; REGEL-0646) oder wenn Tageswert und Kennzahlen verschiedene Messzeiten haben. */
+ const showSrc=iS!=='ok'||!!older;
+ return hero+`<div class="u7-kpis${iOld?' old':''}" role="list">${kpis}</div>`+(showSrc?`<div class="srcline${iOld?' old':''}">Stand ${esc(bhm(kT))}${older}${iTxt} · Backstage · Vergleich = Wert von gestern laut Backstage</div>`:'')+(rest?srcLine({...d,stale:overviewStale},'Backstage Tageskarte '+b.market+' (übrige Kacheln)')+`<div class="tiles">${rest}</div>`:'')+liveNowRow;
  }
  function monthBoard(b){
  const m=b.month,M=m.metrics,cur=pick(M,'monthDiamonds'),vs=pick(M,'monthVsPrev');

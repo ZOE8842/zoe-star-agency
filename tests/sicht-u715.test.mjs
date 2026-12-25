@@ -21,7 +21,10 @@ test('A2: ein Kennzahlen-Block, eine Zeitangabe, keine doppelten Overview-Kachel
   assert.match(ui, /const keep=m=>m&&!\(m\.key==='hour'&&m\.value==null\);/)
   assert.match(ui, /Stand \$\{esc\(bhm\(kT\)\)\}\$\{older\}/)
   // Codex-P2: nur ersetzte Overview-Kacheln entfallen, uebrige behalten ihre eigene Zeit
-  assert.match(ui, /const restKeys=OV_KEYS\.filter\(k=>!replaced\(k\)\)/)
+  // POSTFACHDESIGN-2224: Jetzt LIVE steht als eigene kompakte Zeile, uebrige Kacheln wie bisher
+  assert.match(ui, /const restKeys=OV_KEYS\.filter\(k=>!replaced\(k\)&&k!=='liveNow'\)/)
+  assert.match(ui, /const liveNowRow=d\?liveRow\(\[pick\(M,'liveNow'\)\]\.filter\(keep\)\.map\(mark\)\[0\]\):'';/)
+  assert.match(ui, /const showSrc=iS!=='ok'\|\|!!older;/)
   assert.match(ui, /'Backstage Tageskarte '\+b\.market\+' \(übrige Kacheln\)'\)/)
 })
 
