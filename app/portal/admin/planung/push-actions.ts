@@ -39,7 +39,7 @@ async function campaignId(sb: NonNullable<Awaited<ReturnType<typeof guard>>>, we
 }
 
 // Wochenliste aus Gruppen + bestätigten Einzelpersonen an 0070 übergeben
-export async function syncWeekRosterAction(expectedWeek: unknown): Promise<Fail | { ok: true; rows: number; removed: number; problems: string[] }> {
+export async function syncWeekRosterAction(expectedWeek: unknown): Promise<Fail | { ok: true; rows: number; removed: number; problems: string[]; eligible: { creatorId: string; handle: string }[] }> {
   const sb = await guard();
   if (!sb) return { ok: false, message: "Kein Zugriff." };
   const snap = await readSnapshotFile();
@@ -58,7 +58,8 @@ export async function syncWeekRosterAction(expectedWeek: unknown): Promise<Fail 
   if (error) return isMissingRelation(error) ? NOT_CONNECTED : { ok: false, message: "Abgleich fehlgeschlagen." };
   const d = data as { ok?: boolean; rows?: number; removed?: number; reason?: string };
   if (!d?.ok) return { ok: false, message: "Abgleich abgelehnt: " + (d?.reason ?? "unbekannt") };
-  return { ok: true, rows: d.rows ?? 0, removed: d.removed ?? 0, problems };
+  const eligible = rows.filter(r => r.eligible).map(r => ({ creatorId: r.creator_id, handle: r.handle }));
+  return { ok: true, rows: d.rows ?? 0, removed: d.removed ?? 0, problems, eligible };
 }
 
 // Persönliche Links für alle berechtigten Empfänger ohne aktiven Link. Nur Anzeige, kein Versand.

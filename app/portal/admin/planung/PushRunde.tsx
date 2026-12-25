@@ -4,12 +4,14 @@
 // Yang-Liste kopieren, Versand an Yang von Hand bestätigen. Nichts wird automatisch gesendet.
 
 import { useState } from "react";
+import { useRouter } from "next/navigation";
 import { createLinksAction, deviceKlaerenAction, deviceResolveAction, foldVersandAction, foldVersandPlanAction, markSentAction, revokeLinkAction, syncWeekRosterAction, yangExportAction } from "./push-actions";
 
 type Item = { creatorId: string; handle: string; version: number; slots: number; alreadySent: boolean };
 type Link = { creatorId: string; handle: string; language: string; message: string };
 
 export function PushRunde({ week, connected, canSync, storageReady, listStatus }: { week: string; storageReady?: boolean; listStatus?: string; connected: boolean; canSync: boolean }) {
+  const router = useRouter();
   const [msg, setMsg] = useState("");
   const [busy, setBusy] = useState(false);
   const [links, setLinks] = useState<Link[]>([]);
@@ -49,7 +51,17 @@ export function PushRunde({ week, connected, canSync, storageReady, listStatus }
       </p>
       <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
         <button type="button" style={btn} disabled={busy || !canSync}
-          onClick={() => run(() => syncWeekRosterAction(week), (r) => setMsg(r.ok ? `Wochenliste übernommen: ${r.rows} Empfänger, ${r.removed} entfernt${r.problems.length ? " · Hinweise: " + r.problems.join(", ") : ""}` : r.message))}>
+          onClick={() => {
+            setYang(null);
+            setFold(null);
+            setKlaer(null);
+            return run(() => syncWeekRosterAction(week), (r) => {
+              if (!r.ok) return setMsg(r.message);
+              setLinks(old => old.filter(link => r.eligible.some(p => p.creatorId === link.creatorId && p.handle === link.handle)));
+              setMsg(`Wochenliste übernommen: ${r.rows} Empfänger, ${r.removed} entfernt${r.problems.length ? " · Hinweise: " + r.problems.join(", ") : ""}`);
+              router.refresh();
+            });
+          }}>
           Wochenliste übernehmen
         </button>
         <button type="button" style={btn} disabled={busy || !connected}
@@ -57,11 +69,24 @@ export function PushRunde({ week, connected, canSync, storageReady, listStatus }
           Persönliche Links erstellen
         </button>
         <button type="button" style={btn} disabled={busy || !connected}
-          onClick={() => run(() => yangExportAction(week), (r) => { if (r.ok) setYang({ campaignId: r.campaignId, text: r.text, items: r.items, skipped: r.skipped }); else setMsg(r.message); })}>
+          onClick={() => {
+            setYang(null);
+            return run(() => yangExportAction(week), (r) => {
+              if (!r.ok) return setMsg(r.message);
+              setYang({ campaignId: r.campaignId, text: r.text, items: r.items, skipped: r.skipped });
+            });
+          }}>
           Liste für Yang
         </button>
         <button type="button" style={btn} disabled={busy || !connected}
-          onClick={() => { setKlaer(null); return run(() => foldVersandPlanAction(week), (r) => { if (r.ok) setFold({ week: r.week, offen: r.offen, stand: r.stand }); else setMsg(r.message); }); }}>
+          onClick={() => {
+            setKlaer(null);
+            setFold(null);
+            return run(() => foldVersandPlanAction(week), (r) => {
+              if (!r.ok) return setMsg(r.message);
+              setFold({ week: r.week, offen: r.offen, stand: r.stand });
+            });
+          }}>
           Persönliche Links per Fold senden …
         </button>
         <button type="button" style={btn} disabled={busy || !storageReady}
@@ -131,7 +156,7 @@ Zum Bestätigen genau eingeben: ${soll}`);
           {links.map((l) => (
             <div key={l.creatorId} style={{ display: "flex", gap: 8, alignItems: "center", padding: "6px 0", borderTop: "1px solid var(--zoe-line, #e4e6ed)" }}>
               <span style={{ flex: 1, fontWeight: 700 }}>@{l.handle} · {l.language}</span>
-              <button type="button" style={btn} onClick={() => copy(l, l.message)}>{copied === l ? "Kopiert" : "Nachricht kopieren"}</button>
+              <button type="button" style={btn} disabled={busy || !connected} onClick={() => copy(l, l.message)}>{copied === l ? "Kopiert" : "Nachricht kopieren"}</button>
               <button type="button" style={btn} disabled={busy}
                 onClick={() => { if (confirm(`Link für @${l.handle} neu ausstellen? Der bisherige Link wird ungültig.`)) run(() => createLinksAction([l.creatorId], week), (r) => { if (r.ok) addLinks(r.links); else setMsg(r.message); }); }}>Neu ausstellen</button>
               <button type="button" style={btn} disabled={busy}

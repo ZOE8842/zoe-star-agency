@@ -16,14 +16,17 @@ function fixture() {
     if (i === state.length) state.push(initial);
     return [state[i], value => state[i] = typeof value === "function" ? value(state[i]) : value];
   }};
+  let refreshed = 0;
   const actions = {
+    syncWeekRosterAction: async () => ({ok:true, rows:1, removed:1, problems:[], eligible:[]}),
+    foldVersandPlanAction: async () => ({ok:true, week:"2026-12-23", offen:[{creatorId:"10001",handle:"beispiel"}], stand:{}}),
     createLinksAction: async () => ({ ok: true, links: [
       { creatorId:"10001", handle:"beispiel", language:"DE", message:"Version " + ++version }
     ] }),
     yangExportAction: async () => ({ ok:true, items:[], skipped:{}, campaignId:"runde", text:"Liste " + ++version }),
   };
   const jsx = (type, props) => ({ type, props });
-  const deps = { react, "react/jsx-runtime": { jsx, jsxs:jsx }, "./push-actions":actions };
+  const deps = { react, "next/navigation": {useRouter:() => ({refresh:() => refreshed++})}, "react/jsx-runtime": { jsx, jsxs:jsx }, "./push-actions":actions };
   new Function("exports", "require", "navigator", "confirm", outputText)(
     mod, key => deps[key], {clipboard:{writeText:async text => clipboard.push(text)}}, () => true
   );
@@ -34,10 +37,10 @@ function fixture() {
   }
   function button(label) {
     pos = 0;
-    const tree = mod.PushRunde({ week:"2026-12-23", connected:true });
-    return buttons(tree).find(b => String(b.children).trim() === label);
+    const tree = mod.PushRunde({ week:"2026-12-23", connected:true, canSync:true });
+    return buttons(tree).find(b => [b.children].flat().join("").trim() === label);
   }
-  return { button, clipboard };
+  return { button, clipboard, actions, refreshes:() => refreshed };
 }
 test("Ein neuer persönlicher Link verliert den alten Kopierhinweis", async () => {
   const { button, clipboard } = fixture();
@@ -57,4 +60,38 @@ test("Eine neue Yang-Liste erhält erst nach eigenem Kopieren den Hinweis", asyn
   await button("Liste für Yang").onClick();
   assert.ok(button("Text kopieren"));
   assert.deepEqual(clipboard, ["Liste 1"]);
+});
+
+test("Nach einem Fehler bleiben alte Vorschauen nicht mehr ausführbar", async () => {
+  for (const [label,action,decision] of [
+    ["Liste für Yang","yangExportAction","Text kopieren"],
+    ["Persönliche Links per Fold senden …","foldVersandPlanAction","1 Sendeaufträge anlegen"]
+  ]) {
+    for (const throws of [false,true]) {
+      const {button,actions} = fixture();
+      await button(label).onClick();
+      assert.ok(button(decision));
+      actions[action] = async () => {
+        if (throws) throw Error("offline");
+        return {ok:false,message:"Fehler"};
+      };
+      await button(label).onClick();
+      assert.equal(button(decision),undefined);
+    }
+  }
+});
+test("Neue Wochenliste verwirft veraltete Vorschauen und entfernte Links", async () => {
+  const {button,refreshes} = fixture();
+  for (const label of ["Persönliche Links erstellen","Liste für Yang","Persönliche Links per Fold senden …","Wochenliste übernehmen"]) {
+    await button(label).onClick();
+  }
+  for (const label of ["Nachricht kopieren","Text kopieren","1 Sendeaufträge anlegen"]) assert.equal(button(label),undefined);
+  assert.equal(refreshes(),1);
+});
+test("Unveränderter persönlicher Einmallink bleibt nach dem Abgleich erreichbar", async () => {
+  const {button,actions} = fixture();
+  actions.syncWeekRosterAction = async () => ({ok:true,rows:1,removed:0,problems:[],eligible:[{creatorId:"10001",handle:"beispiel"}]});
+  await button("Persönliche Links erstellen").onClick();
+  await button("Wochenliste übernehmen").onClick();
+  assert.ok(button("Nachricht kopieren"));
 });

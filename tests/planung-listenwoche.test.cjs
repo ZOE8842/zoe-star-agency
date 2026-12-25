@@ -48,7 +48,9 @@ for (const name of ["syncWeekRosterAction","yangExportAction","foldVersandPlanAc
   });
   test(name + " verwendet die angezeigte aktuelle Runde", async () => {
     const f = fixture();
-    assert.equal((await f.mod[name](week)).ok,true);
+    const result = await f.mod[name](week);
+    assert.equal(result.ok,true);
+    if (name === "syncWeekRosterAction") assert.deepEqual(result.eligible,[{creatorId:"11111",handle:"beispiel"}]);
     assert.equal(f.calls[0].args.p_week_start, week);
     const denied = fixture({},false);
     assert.equal((await denied.mod[name](week)).ok,false);
@@ -69,4 +71,5 @@ test("Ein fehlendes Profil darf keinen vollständigen Abgleich auslösen", async
   assert.equal(result.ok,true);
   assert.equal(f.calls.at(-1).args.p_complete,false);
   assert.ok(result.problems.length);
+  assert.deepEqual(result.eligible,[]);
 });
