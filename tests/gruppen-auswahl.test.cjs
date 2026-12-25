@@ -20,7 +20,8 @@ function compile(name){
   };
 }
 const edit=compile("[id]/page"),create=compile("new/page");
-const common={"react/jsx-runtime":require("react/jsx-runtime"),"next/link":{__esModule:true,default:"a"},
+const paging=require("jiti")(__filename)(path.join(root,"paging.ts"));
+const common={"../paging":paging,"./paging":paging,"react/jsx-runtime":require("react/jsx-runtime"),"next/link":{__esModule:true,default:"a"},
   "next/navigation":{notFound(){throw Error("404")},useRouter:()=>({})},
   "@/components/PortalNav":{PortalNav:()=>null},"@/lib/inbox/rows":rows};
 function fixture(fault=""){
@@ -62,8 +63,8 @@ function fixture(fault=""){
     "./MemberActions":{AddMemberButton:p=>{forms.push(p.candidates);return "ADD"},RemoveMemberButton:()=>"REMOVE"},
     "./CreateGroupForm":{CreateGroupForm:p=>{forms.push(p.members);return "CREATE"}},
   };
-  return {sizes,forms,render:async(mode=edit)=>renderToStaticMarkup(await mode(modules).default({
-    params:Promise.resolve({id:"g"}),searchParams:Promise.resolve({}),
+  return {sizes,forms,render:async(mode=edit,seite)=>renderToStaticMarkup(await mode(modules).default({
+    params:Promise.resolve({id:"g"}),searchParams:Promise.resolve({seite}),
   }))};
 }
 test("Neue Gruppe hat alle verfügbaren Profile außer dem eigenen, auch ohne Anzeigenamen",async()=>{
@@ -115,3 +116,52 @@ for(const [file,fn,field,limit] of [["new/CreateGroupForm","CreateGroupForm","me
     assert.ok(renderToStaticMarkup(render()).includes("Profil-"+limit+"!"));
   });
 }
+const overview=compile("page");
+async function groupList(seite,fault="",count=102){
+  const orders=[];
+  const query={
+    select(cols,opts){assert.equal(opts.count,"exact");return this},
+    in(key,values){assert.equal(key,"type");assert.deepEqual(values,["group","channel","event"]);return this},
+    order(key){orders.push(key);return this},
+    async range(a,b){
+      assert.deepEqual(orders,["last_message_at","created_at","id"]);
+      assert.equal(b-a,49);
+      if(fault==="416")return {status:416,error:{code:"PGRST103"}};
+      if(fault==="db")return {error:{message:"internal"}};
+      const data=Array.from({length:Math.min(count,b+1)-a},(_,i)=>({id:"g"+(i+a),title:"Test-"+(i+a)+"!",type:"group"}));
+      if(fault==="short")data.pop();
+      return {data,count};
+    }
+  };
+  const page=overview({...common,"@/lib/supabase/auth-helpers":{requireManagerOrAdmin:async()=>({
+    supabase:{from:t=>{assert.equal(t,"conversations");return query}},profile:{role:"manager"},
+  })}});
+  return renderToStaticMarkup(await page.default({searchParams:Promise.resolve({seite})}));
+}
+test("Gruppenliste zeigt erste, mittlere und letzte Seite mit stabilem Rückweg",async()=>{
+  const first=await groupList(["3"]);
+  assert.match(first,/Test-0!/);
+  assert.doesNotMatch(first,/Test-50!/);
+  const second=await groupList("2");
+  assert.match(second,/groups\/g50\?seite=2/);
+  assert.match(second,/Seite 2 von 3/);
+  assert.match(second,/groups\?seite=3/);
+  const third=await groupList("3");
+  assert.match(third,/Test-101!/);
+  assert.doesNotMatch(third,/Weiter/);
+  assert.match(await fixture("load").render(edit,"3"),/groups\?seite=3/);
+  assert.match(await fixture().render(edit,"2"),/groups\?seite=2/);
+});
+test("Gruppenliste trennt fehlgeschlagene oder unvollständige Abfrage und leere Seite",async()=>{
+  for(const fault of ["short","db"]){
+    const html=await groupList("2",fault);
+    assert.match(html,/nicht vollständig/);
+    assert.doesNotMatch(html,/Noch keine Gruppen|Test-50|internal/);
+  }
+  for(const fault of ["416",""]){
+    const html=await groupList("4",fault);
+    assert.match(html,/Zur ersten Seite/);
+    assert.doesNotMatch(html,/Noch keine Gruppen|nicht vollständig/);
+  }
+  assert.match(await groupList("1","",0),/Noch keine Gruppen/);
+});

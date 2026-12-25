@@ -1,3 +1,4 @@
+import { groupPage, type GroupQuery } from "./paging";
 import Link from "next/link";
 import { requireManagerOrAdmin } from "@/lib/supabase/auth-helpers";
 import { PortalNav } from "@/components/PortalNav";
@@ -11,14 +12,24 @@ const TYPE_LABEL: Record<string, string> = {
   dm: "DM",
 };
 
-export default async function AdminGroupsPage() {
+export default async function AdminGroupsPage({ searchParams }: { searchParams: Promise<GroupQuery> }) {
   const { supabase, profile } = await requireManagerOrAdmin();
 
-  const { data: rows } = await supabase
+  const { page, query, href } = groupPage(await searchParams);
+  const size = 50;
+  const start = (page - 1) * size;
+  const result = await supabase
     .from("conversations")
-    .select("id, type, title, created_by, created_at, last_message_at")
+    .select("id, type, title, created_at, last_message_at", { count: "exact" })
     .in("type", ["group", "channel", "event"])
-    .order("last_message_at", { ascending: false, nullsFirst: false });
+    .order("last_message_at", { ascending: false, nullsFirst: false })
+    .order("created_at", { ascending: false }).order("id").range(start, start + size - 1);
+  const { data, error, count } = result;
+  const pastEnd = page > 1 && ((result.status === 416 && error?.code === "PGRST103") ||
+    (!error && count != null && count <= start && data?.length === 0));
+  const failed = !!error || count == null || !data ||
+    data.length !== Math.max(0, Math.min(size, count - start));
+  const rows = failed || pastEnd ? [] : data;
 
   return (
     <>
@@ -52,7 +63,12 @@ export default async function AdminGroupsPage() {
           Direct-Messages bleiben unveraendert im Postfach.
         </p>
 
-        {(rows?.length ?? 0) === 0 && (
+        {pastEnd ? (
+          <p role="status">Auf dieser Seite gibt es keine Gruppen mehr.</p>
+        ) : failed ? (
+          <p role="alert">Die Gruppen konnten nicht vollständig geladen werden. Bitte neu laden.</p>
+        ) : null}
+        {!failed && !pastEnd && !rows.length && (
           <div className="border border-champagne/15 p-8 text-center">
             <p className="font-display italic text-cream/45 text-xl mb-2">
               Noch keine Gruppen.
@@ -64,10 +80,10 @@ export default async function AdminGroupsPage() {
         )}
 
         <ul className="space-y-3">
-          {(rows ?? []).map((c) => (
+          {rows.map((c) => (
             <li key={c.id}>
               <Link
-                href={`/portal/admin/inbox/groups/${c.id}`}
+                href={`/portal/admin/inbox/groups/${c.id}${query}`}
                 className="block border border-champagne/15 hover:border-champagne/50 hover:bg-champagne/5 p-4 md:p-5 transition-colors"
               >
                 <div className="flex items-baseline justify-between gap-3 mb-1 flex-wrap">
@@ -85,6 +101,14 @@ export default async function AdminGroupsPage() {
             </li>
           ))}
         </ul>
+        {(page > 1 || (!failed && count > size)) && (
+          <nav aria-label="Gruppenseiten" className="flex items-center flex-wrap gap-4 mt-6 text-champagne">
+            {page > 1 && (pastEnd || failed) ? <Link href={href(1)}>Zur ersten Seite</Link>
+              : page > 1 && <Link href={href(page - 1)}>Zurück</Link>}
+            {!failed && !pastEnd && <span>Seite {page} von {Math.ceil(count / size)}</span>}
+            {!failed && start + size < count && <Link href={href(page + 1)}>Weiter</Link>}
+          </nav>
+        )}
       </main>
     </>
   );

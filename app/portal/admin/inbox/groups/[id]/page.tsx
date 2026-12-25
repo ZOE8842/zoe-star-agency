@@ -1,3 +1,4 @@
+import { groupPage, type GroupQuery } from "../paging";
 import { allRows } from "@/lib/inbox/rows";
 import Link from "next/link";
 import { notFound } from "next/navigation";
@@ -10,6 +11,7 @@ export const dynamic = "force-dynamic";
 
 interface Props {
   params: Promise<{ id: string }>;
+  searchParams: Promise<GroupQuery>;
 }
 
 // Service-Role-Client fuer RLS-Bypass nach erfolgreichem requireAdmin().
@@ -26,10 +28,11 @@ function srClient() {
   );
 }
 
-export default async function AdminGroupDetailPage({ params }: Props) {
+export default async function AdminGroupDetailPage({ params, searchParams }: Props) {
   const { id } = await params;
   const { profile } = await requireManagerOrAdmin();
   const sr = srClient();
+  const { page, href } = groupPage(await searchParams);
 
   const { data: conv, error: loadError } = await sr
     .from("conversations")
@@ -39,7 +42,7 @@ export default async function AdminGroupDetailPage({ params }: Props) {
   if (loadError) return (
     <main className="container-luxe py-12">
       <p role="alert">Gruppe konnte nicht geladen werden. Bitte neu laden.</p>
-      <Link href="/portal/admin/inbox/groups">Zur Gruppenliste</Link>
+      <Link href={href(page)}>Zur Gruppenliste</Link>
     </main>
   );
   if (!conv || !["group", "channel", "event"].includes(conv.type)) notFound();
@@ -85,7 +88,7 @@ export default async function AdminGroupDetailPage({ params }: Props) {
       <main className="container-luxe py-12 md:py-16 max-w-3xl">
         <div className="flex items-baseline justify-between gap-3 mb-8 flex-wrap">
           <Link
-            href="/portal/admin/inbox/groups"
+            href={href(page)}
             className="text-cream/45 hover:text-champagne text-[11px] uppercase tracking-[0.25em]"
           >
             ← Gruppen
