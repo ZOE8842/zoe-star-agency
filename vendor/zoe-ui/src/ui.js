@@ -584,9 +584,15 @@ function mount(el,api,opts={}){
  if(box)box.innerHTML=leadList();
  }
  function leadDetail(l){
+ // Auch ein Teillauf aktualisiert lastSeen, aber nur ein Komplettlauf setzt fullAt.
+ const run=leadQ?.data;
+ const presence=run?.runKnown===false||!Number.isFinite(run?.fullAt)?'unbekannt (kein vollständiger Abgleich belegt)':
+  !Number.isFinite(l.lastSeen)?'unbekannt (Zeitpunkt der letzten Sichtung fehlt)':
+  l.lastSeen<run.fullAt?'nicht mehr in Backstage':
+  l.lastSeen>run.fullAt?'nach dem letzten vollständigen Abgleich gesehen':'ja (letzter vollständiger Abgleich)';
  const d=t=>t?esc(berlin(new Date(t).toISOString())):'–';
  const yn=v=>v==null?'–':v?'ja':'nein';
- const rows=[['Beworben',d(l.appliedAt)],['Zuerst gesehen',d(l.firstSeen)],['Zuletzt gesehen',d(l.lastSeen)],['In Backstage',l.gone?'nicht mehr in Backstage':(leadQ&&leadQ.data&&leadQ.data.fullAt&&leadQ.data.runKnown!==false)?'ja (letzter vollständiger Abgleich)':'unbekannt (kein vollständiger Abgleich belegt)'],['Der Agentur beigetreten',yn(l.joined)],['Beworben laut Backstage',yn(l.applied)],['Einladungsprüfung (Code)',l.inviteStatus==null?'–':esc(String(l.inviteStatus))]];
+ const rows=[['Beworben',d(l.appliedAt)],['Zuerst gesehen',d(l.firstSeen)],['Zuletzt gesehen',d(l.lastSeen)],['In Backstage',presence],['Der Agentur beigetreten',yn(l.joined)],['Beworben laut Backstage',yn(l.applied)],['Einladungsprüfung (Code)',l.inviteStatus==null?'–':esc(String(l.inviteStatus))]];
  return bar('@'+esc(l.handle))+`<div class="stats">${rows.map(([k,v])=>`<div><small>${k}</small><strong>${v}</strong></div>`).join('')}</div>`+
   (TT.test(l.profileUrl||'')?`<a class="u7-act" href="${esc(l.profileUrl)}" target="_blank" rel="noopener noreferrer" title="Externe Seite (TikTok)">Profil öffnen · extern ${ic('ExternalLink',14)}</a>`:'<small>Kein gültiger Profil-Link.</small>')+
   btn('leads-back',ic('ChevronLeft',16)+'Zur Liste','restore');
