@@ -24,6 +24,23 @@ export const metadata: Metadata = { title: "ZOE · Agentursuche", robots: { inde
 type Params = Record<string, string | string[] | undefined>;
 const eins = (v: string | string[] | undefined) => (typeof v === "string" ? v : undefined);
 
+// Beide RPCs lesen denselben globalen Zustand nacheinander. Zwischen den
+// Aufrufen kann der Haupt-PC eine neue Meldung abgegeben haben.
+function aktuellerZugang(erster: Zugang | null, zweiter: Zugang): Zugang {
+  if (!erster) return zweiter;
+  if (erster.zeit && zweiter.zeit) {
+    const delta = Date.parse(zweiter.zeit) - Date.parse(erster.zeit);
+    if (delta !== 0) return delta > 0 ? zweiter : erster;
+    // 0090 akzeptiert auch neue Meldungen mit derselben Beobachtungszeit.
+    if (erster.eingang_at && zweiter.eingang_at) {
+      const eingang = Date.parse(zweiter.eingang_at) - Date.parse(erster.eingang_at);
+      if (eingang !== 0) return eingang > 0 ? zweiter : erster;
+    }
+  }
+  // Ohne klare Reihenfolge darf "bereit" keine bekannte Stoerung verdecken.
+  return erster.zugang === "bereit" ? zweiter : erster;
+}
+
 export default async function AgentursuchePage({ searchParams }: { searchParams: Promise<Params> }) {
   const { supabase } = await requireAdmin();
   const params = await searchParams;
@@ -79,10 +96,11 @@ export default async function AgentursuchePage({ searchParams }: { searchParams:
       if (e.art === "ok") {
         Object.assign(p, { auftrag: e.auftrag, trefferVerworfen: e.trefferVerworfen, wiederverwendet: eins(params.wv) === "1" });
         p.warnung = p.warnung || e.warnung;
-        // Zugang aus der Ansicht nur, wenn die eigene Zugangsabfrage nichts liefern konnte (gleiche Quelle, Tabelle
-        // euler_agentursuche_zugang) UND die Ansicht einen gueltigen, gedeuteten Zugang liefert. null ueberdeckt
-        // den Fehlerzustand nie (Codex P2 zu 6cd5f87): dann bleibt "Zugangsstand nicht abrufbar".
-        if (!zugangAbrufbar && e.zugang) { zugang = e.zugang; zugangAbrufbar = true; }
+        // Eine fehlende Meldung verdeckt weder eine Stoerung noch einen Abruffehler.
+        if (e.zugang) {
+          zugang = aktuellerZugang(zugang, e.zugang);
+          zugangAbrufbar = true;
+        }
       } else meldung = e.art === "abgelehnt" ? e.meldung : "fehler";
     }
   }

@@ -403,3 +403,22 @@ test('0090: ungueltige Katalogkennungen und leere Bezeichnungen unterdruecken', 
   assert.deepEqual(ergebnis.auftrag.treffer,[{agency_id:'3',name:'Nord'}])
   assert.equal(ergebnis.trefferVerworfen,true)
 })
+
+test('Zugang zwischen beiden Abfragen gewechselt: juengste Meldung zaehlt, bei Zweifel bleibt die Stoerung', async () => {
+  const alt = {...Z, zugang:'halt', grund:'halt'}
+  const neu = {...Z, zeit:'2026-12-25T08:03:00Z', eingang_at:'2026-12-25T08:05:00Z'}
+  const stopp = {...neu, zugang:'kontingent_erschoepft', grund:'kontingent_erschoepft'}
+  for (const [erste, zweite, gesperrt] of [
+    [Z, stopp, true], [null, stopp, true], [alt, neu, false],
+    [neu, alt, false], [stopp, Z, true], [Z, alt, true], [alt, Z, true],
+    [alt, {...neu, zeit:null}, true], [Z, {...stopp, zeit:null}, true],
+    [alt, {...Z, eingang_at:neu.eingang_at}, false], [alt, null, true],
+  ]) {
+    const env = rpcs({euler_agentursuche_ansicht: {data:antwort({zugang:zweite}),error:null},
+      euler_agentursuche_loeschlauf_ueberfaellig:LL(false), euler_agentursuche_zugang_ansicht:{data:erste,error:null}})
+    const html = await seite(env,{id:ID})
+    assert.equal(knopfGesperrt(html), gesperrt)
+    assert.equal(text(html).includes('Euler-Zugang bereit'), !gesperrt)
+    assert.equal(env.aufrufe.length,3)
+  }
+})
