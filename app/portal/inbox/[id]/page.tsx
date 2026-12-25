@@ -1,3 +1,4 @@
+import { messagePage, type MessageQuery } from "@/lib/inbox/message-pages";
 import { inboxReturn } from "@/lib/inbox/admin-return";
 import Link from "next/link";
 import { notFound } from "next/navigation";
@@ -35,14 +36,16 @@ export default async function MessageDetailPage({
   searchParams,
 }: {
   params: Promise<{ id: string }>;
-  searchParams?: Promise<{ sent?: string; adminFilter?: string | string[] }>;
+  searchParams?: Promise<MessageQuery & { sent?: string; adminFilter?: string | string[] }>;
 }) {
   const { id } = await params;
   const sp = searchParams ? await searchParams : {};
   const justSent = sp.sent === "1";
   const { supabase, profile } = await getAuthedProfile();
 
-  const returnHref = inboxReturn(profile.role, sp.adminFilter);
+  const base = inboxReturn(profile.role, sp.adminFilter);
+  const { page, search } = messagePage(sp);
+  const returnHref = base === "/portal/inbox" ? base + search(page) : base;
 
   // Versuch mit attachments-Spalte; Fallback ohne (falls Migration noch fehlt)
   let { data: msg } = await supabase

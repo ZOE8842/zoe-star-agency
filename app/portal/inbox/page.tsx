@@ -1,3 +1,4 @@
+import { messagePage } from "@/lib/inbox/message-pages";
 import Link from "next/link";
 import { getAuthedProfile } from "@/lib/supabase/auth-helpers";
 import { PortalNav } from "@/components/PortalNav";
@@ -33,8 +34,7 @@ export default async function InboxPage({ searchParams }: Props) {
   const { loadLocale } = await import("@/lib/i18n");
   const { t } = await loadLocale();
   const params = await searchParams;
-  const query = typeof params.q === "string" ? params.q.trim() : "";
-  const page = typeof params.seite === "string" && /^[1-9]\d{0,6}$/.test(params.seite) ? Number(params.seite) : 1;
+  const { page, query, search } = messagePage(params);
   const tabRaw = params.tab as TabKey | undefined;
   const tab: TabKey =
     tabRaw === "system" || tabRaw === "activity" || tabRaw === "groups"
@@ -53,27 +53,42 @@ export default async function InboxPage({ searchParams }: Props) {
     recipient_group: string | null;
     body: string;
   }> = [];
-  let readMap = new Map<string, { read_at: string | null; acknowledged_at: string | null }>();
-  let senderMap = new Map<string, string>();
+  const readMap = new Map<string, { acknowledged_at: string | null }>();
+  const senderMap = new Map<string, string>();
+  const size = 80;
+  const start = (page - 1) * size;
+  const recipients = `recipient_id.eq.${profile.id},recipient_group.eq.all_creators`;
   let unreadCount = 0;
+  let total = 0;
+  let pastEnd = false;
+  let failed = false;
 
   if (tab === "messages") {
-    let req = supabase
-      .from("messages")
-      .select("id, subject, category, sent_at, requires_ack, sender_id, recipient_id, recipient_group, body")
-      .or(`recipient_id.eq.${profile.id},recipient_group.eq.all_creators`)
-      .order("sent_at", { ascending: false })
-      .limit(80);
-    if (query) req = req.or(`subject.ilike.%${query}%,body.ilike.%${query}%`);
-
-    const { data: msgData } = await req;
-    messages = (msgData as typeof messages) ?? [];
-
-    const { data: reads } = await supabase
-      .from("message_reads")
-      .select("message_id, read_at, acknowledged_at")
-      .eq("reader_id", profile.id);
-    readMap = new Map((reads ?? []).map((r) => [r.message_id, r]));
+    let req = supabase.from("messages")
+      .select("id, subject, category, sent_at, requires_ack, sender_id, recipient_id, recipient_group, body, message_reads(acknowledged_at)", { count: "exact" })
+      .or(recipients)
+      .eq("message_reads.reader_id", profile.id)
+      .order("sent_at", { ascending: false }).order("id", { ascending: false })
+      .range(start, start + size - 1);
+    if (query) {
+      // Kommas, Klammern und Anführungszeichen sind Teil der Suche.
+      const pattern = JSON.stringify("%" + query + "%");
+      req = req.or(`subject.ilike.${pattern},body.ilike.${pattern}`);
+    }
+    const result = await req;
+    const { data, error, count } = result;
+    pastEnd = page > 1 && ((result.status === 416 && error?.code === "PGRST103") ||
+      (!error && count != null && count <= start && data?.length === 0));
+    failed = !!error || count == null || !data || data.length !== Math.max(0, Math.min(size, count - start)) ||
+      data.some(m => !Array.isArray(m.message_reads) || m.message_reads.length > 1);
+    if (!failed && !pastEnd && data && count != null) {
+      total = count;
+      messages = data;
+      for (const msg of data) {
+        const read = msg.message_reads[0];
+        if (read) readMap.set(msg.id, read);
+      }
+    }
 
     // Profiles-RLS blockt Creator von fremden Profilen → Service-Role-Lookup.
     // Liefert nur display_name + tiktok_username + role (keine PII).
@@ -83,42 +98,21 @@ export default async function InboxPage({ searchParams }: Props) {
     unreadCount = messages.filter((m) => !readMap.has(m.id)).length;
   }
 
-  // Unread-Counts fuer Tab-Badges. Fuer den Nachrichten-Tab brauchen wir
-  // echtes "unread" (Messages MINUS message_reads), nicht die Gesamt-Zahl
-  // aller Messages. HEAD-Count ohne JOIN haette ALLE Messages gezaehlt
-  // (auch bereits gelesene Broadcasts) → Badge blieb stale.
-  const [msgIdsRes, systemCount, groupCountRes] = await Promise.all([
-    supabase
-      .from("messages")
-      .select("id")
-      .or(`recipient_id.eq.${profile.id},recipient_group.eq.all_creators`)
-      .order("sent_at", { ascending: false })
-      .limit(200),
-    supabase
-      .from("notifications")
-      .select("id", { count: "exact", head: true })
-      .eq("user_id", profile.id)
-      .eq("status", "unread"),
+  // Exakte Zahl über alle Seiten, auch bei aktiver Suche. Nur eigene
+  // Lesebestätigungen zählen, unabhängig von fremden Broadcast-Lesern.
+  const [unread, systemCount, groupCountRes] = await Promise.all([
+    supabase.from("messages").select("id, message_reads()", { count: "exact", head: true })
+      .or(recipients).eq("message_reads.reader_id", profile.id).is("message_reads", null),
+    supabase.from("notifications").select("id", { count: "exact", head: true })
+      .eq("user_id", profile.id).eq("status", "unread"),
     inboxGroups(profile.id),
   ]);
-  const allMsgIds = (msgIdsRes.data ?? []).map((m) => m.id);
-  // message_reads MUSS via .in(allMsgIds) gefiltert werden — sonst kann
-  // PostgREST bei unsortierten Result-Sets cappen und der frisch eingefuegte
-  // Broadcast-Read fehlt → Badge bleibt stale.
-  const { data: readRows } = allMsgIds.length
-    ? await supabase
-        .from("message_reads")
-        .select("message_id")
-        .eq("reader_id", profile.id)
-        .in("message_id", allMsgIds)
-    : { data: [] };
-  const readMsgIds = new Set((readRows ?? []).map((r) => r.message_id));
-  const msgUnreadCount = allMsgIds.filter((id) => !readMsgIds.has(id)).length;
+  const msgUnreadCount = unread.error ? null : unread.count;
 
   const groupUnread = groupCountRes?.filter(r => r.unread).length ?? null;
 
   const TABS: Array<{ key: TabKey; label: string; count: number | null }> = [
-    { key: "messages", label: t("inbox.tab_messages"), count: msgUnreadCount ?? 0 },
+    { key: "messages", label: t("inbox.tab_messages"), count: msgUnreadCount },
     { key: "groups", label: t("inbox.tab_groups"), count: groupUnread },
     { key: "system", label: t("inbox.tab_system"), count: systemCount.error ? null : systemCount.count },
     { key: "activity", label: t("inbox.tab_activity"), count: 0 },
@@ -187,13 +181,18 @@ export default async function InboxPage({ searchParams }: Props) {
 
         {tab === "messages" && (
           <>
+            {pastEnd ? (
+              <p role="status">Keine Nachrichten mehr auf dieser Seite.{" "}
+                <Link prefetch={false} href={"/portal/inbox" + search(1)}>Zur ersten Seite</Link>
+              </p>
+            ) : failed ? <p role="alert">Nachrichten konnten nicht vollständig geladen werden. Bitte neu laden.</p> : (
             <p className="text-cream/45 text-sm mb-8">
-              {messages.length} {messages.length === 1 ? "Nachricht" : "Nachrichten"}
+              {total} {total === 1 ? "Nachricht" : "Nachrichten"}
               {unreadCount > 0 && (
-                <span className="text-champagne"> · {unreadCount} ungelesen</span>
+                <span className="text-champagne"> · {unreadCount} ungelesen{total > size ? " auf dieser Seite" : ""}</span>
               )}
               {query && <span className="text-cream/35"> · Suche „{query}"</span>}
-            </p>
+            </p>)}
 
             <form method="get" action="/portal/inbox" className="mb-10">
               <div className="relative">
@@ -215,7 +214,8 @@ export default async function InboxPage({ searchParams }: Props) {
               </div>
             </form>
 
-            {messages.length === 0 && (
+            {!failed && !pastEnd && !messages.length && query && <p>Keine Nachrichten zur Suche gefunden.</p>}
+            {!failed && !pastEnd && !query && messages.length === 0 && (
               <div className="border border-champagne/15 p-8 text-center">
                 <p className="font-display italic text-cream/45 text-xl mb-2">
                   Noch kein Chat.
@@ -248,7 +248,8 @@ export default async function InboxPage({ searchParams }: Props) {
                 return (
                   <li key={msg.id}>
                     <Link
-                      href={`/portal/inbox/${msg.id}`}
+                      prefetch={false}
+                      href={`/portal/inbox/${msg.id}${search(page)}`}
                       className="group block py-4 md:py-5 transition-colors hover:bg-cream/[0.015]"
                     >
                       <div className="flex items-center gap-4">
@@ -288,6 +289,11 @@ export default async function InboxPage({ searchParams }: Props) {
                 );
               })}
             </ul>
+            {total > size && <nav aria-label="Nachrichtenseiten" className="flex flex-wrap gap-4 mt-6 text-champagne">
+              {page > 1 && <Link prefetch={false} href={"/portal/inbox" + search(page - 1)}>Zurück</Link>}
+              <span>Seite {page} von {Math.ceil(total / size)}</span>
+              {start + size < total && <Link prefetch={false} href={"/portal/inbox" + search(page + 1)}>Weiter</Link>}
+            </nav>}
           </>
         )}
 
