@@ -156,4 +156,8 @@ test('ANZEIGE-0632: Backstage-only nicht frei, neu (+backstage) frei, neu nicht 
   assert.equal(by.secNK.quelle, 'neu')
   assert.equal(by.secK, undefined)   // Backstage-only erscheint im Scout-Modus gar nicht (nur Admin sieht die Pruefplanung)
   assert.equal(Z.BESTAETIGUNG_GESPERRT, 'Bestätigung noch nicht freigeschaltet')
+  // Feld fuer die gemeinsame Oberflaeche (00): nur bei frei + nicht bestaetigbar
+  assert.equal(by.secN.bestaetigung, 'nicht_freigeschaltet')
+  assert.equal(by.secNK.bestaetigung, 'nicht_freigeschaltet')
+  assert.equal(by.secM.bestaetigung, undefined)
 })

@@ -25,8 +25,10 @@ export interface ScoutRpc {
 }
 
 export type ScoutGrund = "kein_zugang" | "lesefehler";
+// Feld ZoeProfile.bestaetigung legt 00 im gemeinsamen Typ an (prep/anzeige-0632); bis dahin hier erweitert
+export type ScoutProfil = ZoeProfile & { bestaetigung?: "nicht_freigeschaltet" };
 export type ScoutLage =
-  | { ok: true; market: ZoeMarket; profiles: ZoeProfile[]; feed: ReturnType<typeof sourceState> }
+  | { ok: true; market: ZoeMarket; profiles: ScoutProfil[]; feed: ReturnType<typeof sourceState> }
   | { ok: false; market: ZoeMarket; reason: ScoutGrund };
 
 const LESEN = ["scout_rooms", "scout_checks", "scout_profile_values", "scout_decision_states",
@@ -125,7 +127,9 @@ export async function loadScout(sb: ScoutRpc, market: ZoeMarket, now: number, vi
     now, rooms: cand, checks: candChecks, freeIds, decisions, watch: new Map(), own: [],
     ownStale: { DE: false, FR: false }, roomTTL: BOARD_SEEN_TTL_MS, checkTTL: BOARD_CHECK_TTL_MS,
     viewer, hidden, hiddenInfo, profiles: profileMap,
-  }).filter((p) => p.market === market && !p.own);
+  }).filter((p) => p.market === market && !p.own)
+    // ANZEIGE-0632 Punkt 2 (Feld mit 00 abgestimmt): frei, aber noch nicht bestaetigbar
+    .map((p): ScoutProfil => p.eligible === "free" && !bestaetigbar(p) ? { ...p, bestaetigung: "nicht_freigeschaltet" } : p);
   return { ok: true, market, profiles: list, feed: feedState };
 }
 
