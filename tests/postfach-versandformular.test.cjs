@@ -24,7 +24,7 @@ function nodes(tree){
   if(!tree?.props)return [];
   return [tree,...nodes(tree.props.children)];
 }
-function setup(name,sendOutcome,uploadOutcome){
+function setup(name,sendOutcome,uploadOutcome,props={}){
   const calls=[],routes=[],store=[],fields=[];
   let active,index;
   function reset(target){active=target;index=0}
@@ -50,7 +50,7 @@ function setup(name,sendOutcome,uploadOutcome){
     })}})[name];
   function view(){
     reset(store);
-    const tree=component({recipientId:"other",recipientName:"Beispiel",defaultSubject:"Antwort"});
+    const tree=component({recipientId:"other",recipientName:"Beispiel",defaultSubject:"Antwort",...props});
     const all=nodes(tree),fieldNode=all.find(x=>x.type===field.AttachmentField);
     reset(fields);
     const controls=fieldNode?nodes(field.AttachmentField(fieldNode.props)):[];
@@ -116,3 +116,36 @@ for(const name of Object.keys(forms)){
     }
   });
 }
+
+test("Ohne nutzbare Liste kein Versand bis zur ausdrücklichen Rundnachricht",async()=>{
+  for(const recipientOptions of [[],undefined]){
+    const f=setup("ComposeForm",null,null,{allowBroadcast:true,recipientOptions});
+    const choice=label=>f.view().all.find(n=>n.type==="button"&&String(n.props.children).includes(label));
+    assert.ok(choice("Einzelner").props.disabled);
+    assert.equal(choice("Broadcast").props["aria-pressed"],false);
+    assert.ok(f.view().button.props.disabled);
+    await f.view().submit();
+    assert.deepEqual(f.calls,[]);
+    choice("Broadcast").props.onClick();
+    assert.equal(choice("Broadcast").props["aria-pressed"],true);
+    assert.ok(!f.view().button.props.disabled);
+    await f.view().submit();
+    assert.deepEqual(f.calls.map(x=>[x.recipientGroup,x.recipientId]),[["all_creators",undefined]]);
+  }
+});
+test("Gleicher Anzeigename bleibt über das Handle erkennbar, entfallene Auswahl wird gesperrt",async()=>{
+  const props={allowBroadcast:true,recipientOptions:Array.from({length:13},(_,i)=>({id:"p"+i,label:"Alex",hint:"@name"+i}))};
+  const f=setup("ComposeForm",null,null,props);
+  assert.ok(f.view().button.props.disabled);
+  f.view().all.find(n=>n.type==="button"&&String(n.props.children).includes("Weitere anzeigen")).props.onClick();
+  f.view().all.find(n=>n.type==="li"&&n.key==="p12").props.children.props.onClick();
+  assert.ok(f.view().all.some(n=>n.type==="span"&&String(n.props.children).includes("@name12")));
+  assert.ok(!f.view().button.props.disabled);
+  props.recipientOptions=props.recipientOptions.slice(0,12);
+  assert.ok(f.view().button.props.disabled);
+  await f.view().submit();
+  assert.deepEqual(f.calls,[]);
+  f.view().all.find(n=>n.type==="li"&&n.key==="p1").props.children.props.onClick();
+  await f.view().submit();
+  assert.deepEqual(f.calls.map(x=>[x.recipientId,x.recipientGroup]),[["p1",undefined]]);
+});

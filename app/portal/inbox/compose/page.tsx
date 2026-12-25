@@ -1,3 +1,4 @@
+import { allRows } from "@/lib/inbox/rows";
 import Link from "next/link";
 import { defaultRecipient } from "./default-recipient";
 import { getAuthedProfile } from "@/lib/supabase/auth-helpers";
@@ -19,14 +20,17 @@ export default async function ComposePage() {
       (!isAdmin && (profile.role !== "creator" || profile.onboarding_completed !== true))) {
     problem = "Dein Konto ist für den Versand noch nicht freigeschaltet.";
   } else if (isAdmin) {
-    // Admin/Manager: alle aktiven Creator als Picker-Optionen
-    const { data: creators } = await supabase
-      .from("profiles")
-      .select("id, display_name, tiktok_username")
-      .eq("role", "creator")
-      .eq("status", "active")
-      .order("display_name", { ascending: true });
-    creatorOptions = (creators ?? []).map((c) => ({
+    const creators = await allRows<{ id: string; display_name: string; tiktok_username: string | null }>(
+      (first, last) => supabase.from("profiles")
+        .select("id, display_name, tiktok_username", { count: "exact" })
+        .eq("role", "creator")
+        .eq("status", "active")
+        .order("display_name", { ascending: true })
+        .order("id", { ascending: true })
+        .range(first, last),
+      (creator) => creator.id,
+    ).catch(() => null);
+    creatorOptions = creators?.map((c) => ({
       id: c.id,
       label: c.display_name,
       hint: c.tiktok_username ? `@${c.tiktok_username}` : undefined,
@@ -83,6 +87,14 @@ export default async function ComposePage() {
               Neue Gruppe →
             </Link>
           </div>
+        )}
+
+        {isAdmin && !problem && !creatorOptions?.length && (
+          <p role={creatorOptions ? "status" : "alert"} className="text-cream/80 text-sm mb-6">
+            {creatorOptions
+              ? "Es gibt keine aktiven Creator für eine Einzelnachricht."
+              : "Die Empfängerliste konnte nicht vollständig geladen werden. Bitte lade die Seite für eine Einzelnachricht erneut."}
+          </p>
         )}
 
         {!isAdmin && defaultRecipientId && (

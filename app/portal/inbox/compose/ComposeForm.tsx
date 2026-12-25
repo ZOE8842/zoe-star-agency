@@ -11,7 +11,8 @@ export interface RecipientOption {
   hint?: string;
 }
 
-type Target = "single" | "broadcast";
+type Target = "single" | "broadcast" | null;
+const resultStep = 12;
 
 export function ComposeForm({
   recipientId,
@@ -26,10 +27,9 @@ export function ComposeForm({
 }) {
   const router = useRouter();
   const hasPicker = (recipientOptions?.length ?? 0) > 0;
-  const [target, setTarget] = useState<Target>("single");
-  const [selectedRecipient, setSelectedRecipient] = useState<string>(
-    hasPicker ? "" : recipientId,
-  );
+  const [target, setTarget] = useState<Target>(allowBroadcast && !hasPicker ? null : "single");
+  const [selectedRecipient, setSelectedRecipient] = useState("");
+  const [visible, setVisible] = useState(resultStep);
   const [recipientQuery, setRecipientQuery] = useState("");
   const [subject, setSubject] = useState("");
   const [body, setBody] = useState("");
@@ -39,26 +39,25 @@ export function ComposeForm({
   const filteredRecipients = useMemo(() => {
     if (!recipientOptions) return [];
     const q = recipientQuery.trim().toLowerCase();
-    if (!q) return recipientOptions.slice(0, 12);
+    if (!q) return recipientOptions;
     return recipientOptions
       .filter((r) =>
         r.label.toLowerCase().includes(q) ||
         (r.hint?.toLowerCase().includes(q) ?? false),
-      )
-      .slice(0, 12);
+      );
   }, [recipientOptions, recipientQuery]);
 
-  const selectedRecipientLabel = useMemo(() => {
-    if (!hasPicker || !selectedRecipient) return null;
-    return recipientOptions?.find((r) => r.id === selectedRecipient)?.label ?? null;
-  }, [hasPicker, selectedRecipient, recipientOptions]);
+  const selected = recipientOptions?.find((r) => r.id === selectedRecipient);
+  const isBroadcast = target === "broadcast" && allowBroadcast === true;
+  // Nach einer Aktualisierung kann die bisherige Auswahl entfallen sein.
+  // Nur aktuelle Optionen zulassen und nie auf ein anderes Ziel wechseln.
+  const targetId = target !== "single" ? "" :
+    allowBroadcast || recipientOptions !== undefined ? selected?.id ?? "" : recipientId;
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
     setError(null);
 
-    const isBroadcast = target === "broadcast" && allowBroadcast;
-    const targetId = hasPicker ? selectedRecipient : recipientId;
     if (!isBroadcast && !targetId) {
       setError("Bitte einen Empfaenger auswaehlen.");
       return;
@@ -92,9 +91,11 @@ export function ComposeForm({
           <div className="flex gap-2 flex-wrap">
             <button
               type="button"
+              disabled={!hasPicker}
+              aria-pressed={hasPicker && target === "single"}
               onClick={() => setTarget("single")}
-              className={`px-3 py-1.5 text-[10px] uppercase tracking-[0.25em] border transition-colors ${
-                target === "single"
+              className={`disabled:opacity-40 disabled:cursor-not-allowed px-3 py-1.5 text-[10px] uppercase tracking-[0.25em] border transition-colors ${
+                hasPicker && target === "single"
                   ? "bg-champagne text-ink border-champagne"
                   : "border-champagne/30 text-cream/55 hover:border-champagne/60 hover:text-cream"
               }`}
@@ -103,7 +104,8 @@ export function ComposeForm({
             </button>
             <button
               type="button"
-              onClick={() => setTarget("broadcast")}
+              aria-pressed={isBroadcast}
+              onClick={() => setTarget(isBroadcast ? (hasPicker ? "single" : null) : "broadcast")}
               className={`px-3 py-1.5 text-[10px] uppercase tracking-[0.25em] border transition-colors ${
                 target === "broadcast"
                   ? "bg-champagne text-ink border-champagne"
@@ -128,15 +130,16 @@ export function ComposeForm({
           <label htmlFor="recipient-search" className="block text-[10px] uppercase tracking-[0.3em] text-cream/35 mb-4">
             Empfaenger
           </label>
-          {selectedRecipient ? (
-            <div className="flex items-center gap-3 mb-3">
-              <span className="border border-champagne/40 text-champagne px-3 py-1.5 text-sm">
-                {selectedRecipientLabel}
+          {selected ? (
+            <div className="flex flex-wrap items-center gap-3 mb-3">
+              <span className="break-all border border-champagne/40 text-champagne px-3 py-1.5 text-sm">
+                {selected.label} {selected.hint}
               </span>
               <button
                 type="button"
                 onClick={() => {
                   setSelectedRecipient("");
+                  setVisible(resultStep);
                   setRecipientQuery("");
                 }}
                 className="text-cream/45 hover:text-champagne text-[10px] uppercase tracking-[0.25em]"
@@ -150,12 +153,12 @@ export function ComposeForm({
                 id="recipient-search"
                 type="search"
                 value={recipientQuery}
-                onChange={(e) => setRecipientQuery(e.target.value)}
+                onChange={(e) => { setRecipientQuery(e.target.value); setVisible(resultStep); }}
                 placeholder="Creator suchen…"
                 className="w-full bg-transparent border-b border-cream/[0.08] focus:border-champagne/60 px-0 py-3 text-cream/85 text-base focus:outline-none placeholder-cream/30 transition-colors mb-3"
               />
               <ul className="space-y-1 max-h-64 overflow-y-auto">
-                {filteredRecipients.map((r) => (
+                {filteredRecipients.slice(0, visible).map((r) => (
                   <li key={r.id}>
                     <button
                       type="button"
@@ -178,6 +181,12 @@ export function ComposeForm({
                   <li className="text-cream/35 text-sm px-3 py-2">Keine Treffer.</li>
                 )}
               </ul>
+              {filteredRecipients.length > visible && (
+                <button type="button" className="text-champagne text-sm py-2"
+                  onClick={() => setVisible(visible + resultStep)}>
+                  Weitere anzeigen ({visible} von {filteredRecipients.length})
+                </button>
+              )}
             </>
           )}
         </div>
@@ -243,10 +252,10 @@ export function ComposeForm({
         </button>
         <button
           type="submit"
-          disabled={loading || blocked}
+          disabled={loading || blocked || (!isBroadcast && !targetId)}
           className="btn-primary disabled:opacity-50"
         >
-          {loading ? "Sende…" : "Nachricht senden"}
+          {loading ? "Sende…" : isBroadcast ? "An alle Creator senden" : "Nachricht senden"}
         </button>
       </div>
       </fieldset>

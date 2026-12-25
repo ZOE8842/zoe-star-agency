@@ -56,7 +56,27 @@ function fixture(changes = {}, fault = "", inbox = []) {
       then(resolve) { resolve({ data: rows }); },
     };
   }
-  const session = { from(table) { assert.equal(table, "messages"); return query(inbox); } };
+  const requests = [], options = [];
+  const session = { from(table) {
+    if (table !== "profiles") { assert.equal(table, "messages"); return query(inbox); }
+    const filters = {}, sort = [];
+    let countMode;
+    return {
+      select(_, config) { countMode = config?.count; return this; },
+      eq(key, value) { filters[key] = value; return this; },
+      order(key, { ascending }) { sort.push([key, ascending]); return this; },
+      async range(first, last) {
+        requests.push({ first, last, filters, sort, countMode });
+        const count = fault === "empty" ? 0 : 1001;
+        if (fault === "offline") throw Error("offline");
+        const data = Array.from({ length: Math.min(count - first, last - first + 1) }, (_, i) =>
+          ({ id: "p" + (first + i), display_name: "Alex", tiktok_username: "name" + (first + i) }));
+        if (first === 500 && fault === "short") data.pop();
+        if (first === 500 && fault === "duplicate") data[0].id = "p0";
+        return { count, data, error: fault === "read" && first === 500 ? { message: "private" } : null };
+      },
+    };
+  } };
   const privileged = {
     from(table) {
       if (table === "profiles") return query(profiles);
@@ -71,10 +91,11 @@ function fixture(changes = {}, fault = "", inbox = []) {
   const forms = [], helper = {}, view = {};
   const modules = {
     "server-only": {},
+    "@/lib/inbox/rows": require("jiti")(__filename)("../lib/inbox/rows.ts"),
     "react/jsx-runtime": require("react/jsx-runtime"),
     "next/link": { __esModule: true, default: "a" },
     "@/components/PortalNav": { PortalNav: () => null },
-    "./ComposeForm": { ComposeForm: props => { forms.push(props.recipientId); return null; } },
+    "./ComposeForm": { ComposeForm: props => { forms.push(props.recipientId); options.push(props); return null; } },
     "./default-recipient": helper,
     "@/lib/supabase/auth-helpers": { getAuthedProfile: async () => {
       if (fault === "pause") throw Error("redirect");
@@ -92,7 +113,7 @@ function fixture(changes = {}, fault = "", inbox = []) {
   async function render() {
     return require("react-dom/server").renderToStaticMarkup(await view.default());
   }
-  return { writes, notices, cache, forms, render, send: options => api.sendMessage({ subject: "", body: "Test", ...options }) };
+  return { requests, options, writes, notices, cache, forms, render, send: options => api.sendMessage({ subject: "", body: "Test", ...options }) };
 }
 async function denied(f, options = direct) {
   const result = await f.send(options);
@@ -176,5 +197,29 @@ test("Ungeeignete Zuordnung oder Lesefehler führen weder zu einem Ersatzempfän
     assert.doesNotMatch(html, /private|Erster|Zweiter|ZOE Star Agency/);
     assert.deepEqual(f.forms, []);
     assert.deepEqual(f.writes, []);
+  }
+});
+
+test("Einzelnachricht lädt aktive Creator seitenweise mit stabilem Zweitschlüssel", async () => {
+  for (const role of ["admin", "manager"]) {
+    const f = fixture({ role });
+    await f.render();
+    assert.deepEqual(f.requests, [0, 500, 1000].map(first => ({
+      first, last: first + 499, countMode: "exact", filters: { role: "creator", status: "active" },
+      sort: [["display_name", true], ["id", true]],
+    })));
+    assert.equal(f.options[0].recipientOptions.length, 1001);
+    assert.deepEqual(f.options[0].recipientOptions.at(-1), { id: "p1000", label: "Alex", hint: "@name1000" });
+  }
+});
+test("Keine Teilliste bei Abruffehler, echte leere Liste bleibt unterscheidbar", async () => {
+  for (const fault of ["empty", "read", "offline", "short", "duplicate"]) {
+    const f = fixture({ role: "manager" }, fault);
+    const html = await f.render();
+    assert.match(html, fault === "empty" ? /keine aktiven Creator/ : /nicht vollständig geladen/);
+    assert.doesNotMatch(html, /private|offline/);
+    assert.deepEqual(f.options[0].recipientOptions, fault === "empty" ? [] : undefined);
+    assert.equal(f.options[0].allowBroadcast, true);
+    assert.equal(f.options[0].recipientId, "");
   }
 });
