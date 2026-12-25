@@ -72,11 +72,9 @@ export default async function MessageDetailPage({
   );
   if (!msg) notFound();
 
-  const isRecipient =
-    msg.recipient_id === profile.id ||
-    msg.recipient_group === "all_creators" ||
-    profile.role === "admin";
-  if (!isRecipient) notFound();
+  // Auch der Absender landet nach erfolgreichem Versand auf dieser Seite.
+  const ownDirect = msg.sender_id === profile.id && msg.recipient_id != null;
+  if (!ownDirect && msg.recipient_id !== profile.id && msg.recipient_group !== "all_creators") notFound();
 
   const addressed = msg.sender_id !== profile.id &&
     (msg.recipient_id === profile.id || msg.recipient_group === "all_creators");
@@ -240,7 +238,7 @@ export default async function MessageDetailPage({
         </Link>
 
         {(!readSaved || readError) && <p role="status">Lesestand nicht vollständig bestätigt. Bitte neu laden.</p>}
-        {justSent && (
+        {justSent && msg.sender_id === profile.id && (
           <div className="border border-champagne/40 bg-champagne/5 px-4 py-3 mb-10 flex items-center justify-between gap-3">
             <p className="text-champagne text-sm">Nachricht gesendet.</p>
             <span className="text-champagne text-[10px] uppercase tracking-[0.25em]">OK</span>

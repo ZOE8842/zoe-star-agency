@@ -16,6 +16,8 @@ async function detail(params={},fault="",role="creator"){
   const rows=Array.from({length:1103},(_,i)=>({id:"m"+i,category:"direct",requires_ack:true,
     subject:i===1?"Anderes Thema":i===2?"Re: Termin":"Termin",body:"Text-"+i+"!",sent_at:"2025-01-01",
     recipient_id:i%2?"other":"me",sender_id:i%2?"me":"other"}));
+  if(fault==="sent")Object.assign(rows.at(-1),{sender_id:"me",recipient_id:"other"});
+  if(fault==="foreign")rows.at(-1).recipient_id="third";
   const supabase={from(table){
     let ids;
     const q={eq(){return q},select(){return q},or(){return q},order(){return q},in(_,v){ids=v;return q},
@@ -60,6 +62,16 @@ async function detail(params={},fault="",role="creator"){
   const html=renderToStaticMarkup(await out.default({params:Promise.resolve({id:"m1102"}),searchParams:Promise.resolve(params)}));
   return {html,marked,pages,bodies};
 }
+test("Versandbestätigung nur beim Absender, kein eigener Lesestatus oder Ack",async()=>{
+  for(const role of ["creator","manager","admin"]){
+    const sent=await detail({sent:"1"},"sent",role);
+    assert.match(sent.html,/Nachricht gesendet\./);
+    assert.doesNotMatch(sent.html,/ACK/);
+    assert.deepEqual(sent.marked,[]);
+    await assert.rejects(detail({sent:"1"},"foreign",role),/404/);
+  }
+  assert.doesNotMatch((await detail({sent:"1"})).html,/Nachricht gesendet\./);
+});
 test("Die angewählte Nachricht ist auch hinter 1000 Einträgen sichtbar",async()=>{
   const f=await detail({q:"Termin",seite:"3"});
   assert.match(f.html,/Text-1102!/);

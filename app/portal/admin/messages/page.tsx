@@ -28,11 +28,12 @@ export default async function AdminMessagesPage({ searchParams }: Props) {
   // Gleiches Fenster wie im Cockpit — egal ob recipient, sender oder broadcast
   const { data: recentRaw, error: messageError } = await supabase
     .from("messages")
-    .select("id, subject, category, sender_id, recipient_id, recipient_group, requires_ack, sent_at")
+    .select("id, subject, category, sender_id, recipient_id, recipient_group, conversation_id, requires_ack, sent_at")
     .order("sent_at", { ascending: false })
     .order("id", { ascending: false })
     .limit(INBOX_WINDOW);
-  const recent = recentRaw ?? [];
+  const recent = (recentRaw ?? []).filter(m =>
+    m.sender_id === profile.id || m.recipient_id === profile.id || m.recipient_group === "all_creators");
 
   // Alle Admin-IDs holen — Threads gelten als "wartet auf Antwort", wenn
   // die letzte Message von einem Nicht-Admin an einen Admin ging.
@@ -118,7 +119,9 @@ export default async function AdminMessagesPage({ searchParams }: Props) {
           </p>
         </div>
 
-        {/* Filter-Pills */}
+        <p className="mb-4 text-sm text-cream/70">
+          Bei Direktnachrichten siehst du nur Nachrichten, die du selbst gesendet oder erhalten hast.
+        </p>
         <div className="flex flex-wrap gap-2 mb-6">
           {FILTERS.map((f) => {
             const active = f.key === filter;
@@ -159,7 +162,7 @@ export default async function AdminMessagesPage({ searchParams }: Props) {
             const waiting = waitingSet.has(m.id);
             const sender = m.sender_id ? nameMap.get(m.sender_id) : null;
             const recipient = m.recipient_id ? nameMap.get(m.recipient_id) : null;
-            const targetLabel = isBroadcast
+            const targetLabel = m.conversation_id ? "Gruppenchat" : isBroadcast
               ? "@all_creators"
               : recipient
               ? `@ ${recipient}`
@@ -169,7 +172,9 @@ export default async function AdminMessagesPage({ searchParams }: Props) {
               <Link
                 key={m.id}
                 prefetch={false}
-                href={`/portal/inbox/${m.id}?adminFilter=${filter}`}
+                href={m.conversation_id
+                  ? `/portal/inbox/group/${m.conversation_id}`
+                  : `/portal/inbox/${m.id}?adminFilter=${filter}`}
                 className="border border-champagne/15 hover:border-champagne/50 hover:bg-champagne/5 p-5 flex items-center justify-between gap-4 transition-colors group"
               >
                 <div className="min-w-0 flex-1">
