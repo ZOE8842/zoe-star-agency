@@ -25,6 +25,7 @@ function formatLongDate(iso: string) {
     day: "2-digit",
     month: "long",
     year: "numeric",
+    timeZone: "Europe/Berlin",
   });
 }
 
@@ -239,7 +240,7 @@ export default async function MessageDetailPage({
           href={returnHref}
           className="inline-flex items-center gap-2 text-cream/40 hover:text-champagne text-[10px] uppercase tracking-[0.3em] mb-12 transition-colors"
         >
-          <span aria-hidden="true">←</span> {returnHref === "/portal/inbox" ? "Inbox" : "Admin-Nachrichten"}
+          <span aria-hidden="true">←</span> {base === "/portal/inbox" ? "Inbox" : "Admin-Nachrichten"}
         </Link>
 
         {(!readSaved || readError) && <p role="status">Lesestand nicht vollständig bestätigt. Bitte neu laden.</p>}
@@ -326,7 +327,7 @@ export default async function MessageDetailPage({
                     {item.body}
                   </div>
                   <p className={`text-cream/35 text-[10px] uppercase tracking-[0.25em] mt-1.5 px-1 ${isFromMe ? "text-right" : ""}`}>
-                    {new Date(item.sent_at).toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" })}
+                    {new Date(item.sent_at).toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit", timeZone: "Europe/Berlin" })}
                     {" · "}
                     {formatLongDate(item.sent_at)}
                   </p>

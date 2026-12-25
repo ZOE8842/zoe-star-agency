@@ -45,6 +45,8 @@ interface Props {
 export default async function ContentHelperDetailPage({ params }: Props) {
   const { id } = await params;
   const { supabase, profile } = await getAuthedProfile();
+  // Keine UUID: gar nicht abfragen (sonst Formatfehler der Datenbank als "nicht geladen"), sondern 404.
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)) notFound();
 
   // Admin darf alle Reviews sehen · Creator nur eigene
   const isAdmin = profile.role === "admin";

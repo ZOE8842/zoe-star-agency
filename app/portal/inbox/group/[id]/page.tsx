@@ -235,9 +235,9 @@ export default async function GroupChatPage({ params, searchParams }: Props) {
                       isFromMe ? "text-right" : ""
                     }`}
                   >
-                    {new Date(m.sent_at).toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" })}
+                    {new Date(m.sent_at).toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit", timeZone: "Europe/Berlin" })}
                     {" · "}
-                    {new Date(m.sent_at).toLocaleDateString("de-DE", { day: "2-digit", month: "short" })}
+                    {new Date(m.sent_at).toLocaleDateString("de-DE", { day: "2-digit", month: "short", timeZone: "Europe/Berlin" })}
                     {m.requires_ack && <span className="text-champagne ml-2">· Pflicht</span>}
                   </p>
                   {needsAck && !ackFailed && (
