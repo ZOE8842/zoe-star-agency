@@ -102,6 +102,43 @@ test("Kapazität bei paralleler Anmeldung", {timeout: 110000}, async t => {
       await assert.rejects(root.query("insert into event_signups(event_id,creator_id) values ($1,$2),($1,$3)",[one,a,b]),full);
       assert.equal(await occupied(),0);
     });
+    await t.test("Auch beim nachträglichen Begrenzen bleiben zugesagte Plätze erhalten",async()=>{
+      const limit=n=>root.query("update events set max_participants=$2 where id=$1",[two,n]);
+      await add(x,a,two);
+      await add(y,b,two);
+      await root.query("update event_signups set status='confirmed' where creator_id=$1",[a]);
+      await assert.rejects(limit(1),{code:"ZEC03"});
+      await limit(2);
+      await limit(null);
+      await root.query("truncate event_signups");
+    });
+    await t.test("Senkung wartet auf die Anmeldung und berücksichtigt deren Commit oder Abbruch",async()=>{
+      const admin=await connect();
+      const limit=n=>admin.query("update events set max_participants=$2 where id=$1",[one,n]);
+      await limit(2);
+      await add(x,a);
+      for (const commit of [true,false]) {
+        await y.query("begin");
+        await add(y,b);
+        const change=limit(1).then(()=>null,e=>e.code);
+        let waiting=false;
+        try {
+          for(let i=0;i<80;i++){
+            const r=await root.query("select $1::integer=any(pg_blocking_pids($2::integer)) as blocked",
+              [y.processID,admin.processID]);
+            if(r.rows[0].blocked){waiting=true;break;}
+            await wait(20);
+          }
+        } finally { await y.query(commit?"commit":"rollback"); }
+        assert.equal(await change,commit?"ZEC03":null);
+        assert.equal(waiting,true);
+        const row=(await root.query("select max_participants from events where id=$1",[one])).rows[0];
+        assert.equal(row.max_participants,commit?2:1);
+        assert.equal(await occupied(),row.max_participants);
+        if(commit) await y.query("delete from event_signups where creator_id=$1",[b]);
+      }
+      await root.query("truncate event_signups");
+    });
     await t.test("Kein blindes Zulassen unter festem Snapshot, Rückweg erhält Anmeldungen",async()=>{
       await x.query("begin isolation level repeatable read");
       await assert.rejects(add(x,a),{code:"ZEC02"});
