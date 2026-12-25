@@ -87,7 +87,7 @@ export function ZoeOverlay({
   return (
     <>
       <Script
-        src="/zoe-ui/zoe.js?v=83-nacharbeit"
+        src="/zoe-ui/zoe.js?v=84-nachtfix"
         strategy="afterInteractive"
         onLoad={() => {
           ownUI = (window as Window & { ZoeUI?: UI }).ZoeUI;

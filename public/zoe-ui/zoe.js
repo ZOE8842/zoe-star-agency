@@ -199,7 +199,7 @@ const modes={live:'LIVE-Scouting',master:'Masterliste',mine:'Meine Auswahl',off:
 function mount(el,api,opts={}){
  if(!api?.query||!api.decide)throw Error('ZOE adapter required');
  const root=el.shadowRoot||el.attachShadow({mode:'open'});
- root.innerHTML=`<style>${styles}</style><div class="shell"><aside></aside><div class="main"><header></header><div id="notice" role="note"></div><div id="stale" role="status"></div><div id="take-status" role="status" hidden></div><section id="body"></section></div><nav></nav><dialog></dialog><div class="toast" role="status" hidden></div></div>`;
+ root.innerHTML=`<style>${styles}</style><div class="shell"><aside></aside><div class="main"><header></header><div id="notice" role="note"></div><div id="stale" role="status"></div><div id="take-status" role="status" hidden></div><section id="body"></section></div><nav></nav><dialog aria-labelledby="zoe-dialog-title"></dialog><div class="toast" role="status" hidden></div></div>`;
  const $=s=>root.querySelector(s), on=(x,v)=>x===v?'on':'';
  const shell=$('.shell'),dialog=$('dialog');
  if(api.demo&&opts.portraits)shell.style.setProperty('--sheet','url("'+new URL(opts.portraits,document.baseURI).href+'")');
@@ -284,7 +284,7 @@ function mount(el,api,opts={}){
  function show(html,cl=''){
  close();returnFocus=rememberFocus();dialog.className=cl;dialog.innerHTML=html;dialog.showModal();dialog.scrollTop=0;
  }
- const bar=t=>`<div class="modalbar"><h2>${t}</h2>${icon('close','X','Schließen','square')}</div>`;
+ const bar=t=>`<div class="modalbar"><h2 id="zoe-dialog-title">${t}</h2>${icon('close','X','Schließen','square')}</div>`;
  /* Hotfix 7.1.5 (A8): Kopf-Glocke = Backstage-Benachrichtigungen, rot mit Anzahl ungelesen (letzter
     bekannter Stand je Markt aus dem Dashboard). Supporter-Hinweise nur noch als eigenes Symbol, wenn es welche gibt. */
  const unreadSeen={};
@@ -679,8 +679,6 @@ function mount(el,api,opts={}){
    leadCtl?.abort();leadCtl=null
  }
  const TT=/^https:\/\/www\.tiktok\.com\/@[a-z0-9._]{1,64}$/;
- const doneKey=(h,k)=>'zoe.fokus.done.v1:'+h.viewer+':'+market+':'+h.day+':'+k;
- function isDone(h,k){try{return window.localStorage.getItem(doneKey(h,k))==='1'}catch{return false}}
  function sec(id,ord,title,extra,body){return `<section class="u7-sec" id="u7-${id}" style="order:${ord}"><div class="section"><h2>${title}</h2>${extra||''}</div>${body}</section>`}
  const xstate=X=>X.state==='not_connected'?'Nicht verbunden':X.state==='none'?'Noch kein Stand':'Nicht lesbar';
  function anreize(h){
@@ -702,22 +700,38 @@ function mount(el,api,opts={}){
  if(/^(go-(live|own|mine|today)|leads|notices|abnormal|alerts|month|anreize)$/.test(t.action))return `<button type="button" data-a="${esc(t.action)}" class="u7-act">${esc(t.actionLabel)}</button>`;
  return '';
  }
- function focusItem(t,big){
+ // Nur feste Kalendererinnerungen sind durch Typ und Tag eindeutig. Bei Summen
+ // und Events fehlen Vorgangs-IDs: dieselbe Zahl kann neue Vorgänge enthalten.
+ let hiddenSnapshot=new WeakSet();
+ function focusDayKey(h,t){
+   if(!h?.viewer||!h.day||!['geschenkegalerie','yang','push-anfragen','monatsabschluss'].includes(t.key))return null;
+   return 'zoe.fokus.hidden.v2:'+h.viewer+':'+market+':'+h.day+':'+t.key;
+ }
+ function focusHidden(h,t){
+   const key=focusDayKey(h,t);
+   if(!key)return hiddenSnapshot.has(t);
+   try{return window.localStorage.getItem(key)==='1'}catch{return false}
+ }
+ function focusItem(t,big,h){
+ const label=focusDayKey(h,t)?'Heute ausblenden':'Diesen Stand ausblenden';
  const event=t.key==='events';
  const prefix=event||t.key==='anreiz'?'':'Frist: ';
  const due=t.key==='push-ruecklauf'?String(t.due||'').replace(/^Frist +/,''):t.due;
  const value=t.value!=null?`<b class="num">${fmt(t.value)}</b> ${esc(t.unit)}`:event?'Anzahl unbekannt':'Erinnerung';
- return `<div class="u7-task${big?' big':''}"><div class="u7-taskmain"><strong>${esc(t.title)}</strong><span class="u7-val">${value}</span><small class="why">${prefix}${esc(due)}</small></div><div class="u7-taskbtns">${focusAction(t)}<button type="button" data-a="fokus-done" data-k="${esc(t.key)}" class="u7-done" aria-label="${esc(t.title)} als erledigt markieren">Erledigt</button></div></div>`;
+ return `<div class="u7-task${big?' big':''}"><div class="u7-taskmain"><strong>${esc(t.title)}</strong><span class="u7-val">${value}</span><small class="why">${prefix}${esc(due)}</small></div><div class="u7-taskbtns">${focusAction(t)}<button type="button" data-a="fokus-hide" data-k="${esc(t.key)}" data-i="${h?.focus.indexOf(t)}" class="u7-done" aria-label="${label} – ${esc(t.title)}">${label}</button></div></div>`;
  }
  function fokus(h){
  if(!h)return '<p class="u7-off">Aufgaben nicht verbunden.</p>';
  // Wie im LIVE-Raster dürfen alte Hinweise nicht als aktuelle Aufgaben stehen bleiben.
- const tasks=(h.focus||[]).filter(t=>!isDone(h,t.key));
- const open=stale||bgFailed||result.feedOK===false?tasks.filter(t=>t.key!=='supporter'&&t.key!=='scouting'):tasks;
- const hint=open.length<tasks.length?'<p class="u7-off">LIVE-Stand unklar. LIVE-Aufgaben erscheinen nach der Aktualisierung wieder.</p>':'';
- if(!open.length)return hint||'<p class="u7-off">Heute ist nichts fällig.</p>';
+ const tasks=h.focus||[];
+ const available=stale||bgFailed||result.feedOK===false?tasks.filter(t=>t.key!=='supporter'&&t.key!=='scouting'):tasks;
+ const open=[],hidden=[];
+ for(const t of available)(focusHidden(h,t)?hidden:open).push(t);
+ const restore=hidden.map(t=>`<button type="button" class="u7-done" data-a="fokus-restore" data-i="${tasks.indexOf(t)}" data-k="${esc(t.key)}">${esc(t.title)} wieder einblenden</button>`).join('');
+ const hint=available.length<tasks.length?'<p class="u7-off">LIVE-Stand unklar. LIVE-Aufgaben erscheinen nach der Aktualisierung wieder.</p>':'';
+ if(!open.length)return (hint+restore)||'<p class="u7-off">Heute ist nichts fällig.</p>';
  const [first,...more]=open;
- return hint+focusItem(first,true)+(more.length?`<details class="u7-more" id="u7-more"${moreOpen?' open':''}><summary>Weitere (${fmt(more.length)})</summary>${more.map(t=>focusItem(t,false)).join('')}</details>`:'');
+ return hint+focusItem(first,true,h)+(more.length?`<details class="u7-more" id="u7-more"${moreOpen?' open':''}><summary>Weitere (${fmt(more.length)})</summary>${more.map(t=>focusItem(t,false,h)).join('')}</details>`:'')+restore;
  }
  function backstage(h){
  const X=h&&h.extras;
@@ -747,7 +761,8 @@ function mount(el,api,opts={}){
  const left=b||h?(month&&b?monthBoard(b):dayBoard(b,h)):`<div class="hero"><span>${stone()} Diamanten ${month?'im Monat':'heute'}</span><strong>${fmt(month?s.month:s.today)}</strong><span>${month?'Bonus bisher · '+(s.bonus==null?'–':fmt(s.bonus)+' $'):'Letzte Stunde · '+(s.growth==null?'–':'+'+fmt(s.growth))}</span></div>
  <div class="kpis"><div><small>${month?'Prognose':'Gestern'}</small><strong>${month?(s.forecast==null?'–':fmt(s.forecast)+' $'):fmt(s.yesterday)}</strong></div><div><small>Aktiv</small><strong>${fmt(s.active)}</strong></div><div><small>Gültig live</small><strong>${s.rate==null?'–':fmt(s.rate)+' %'}</strong></div><div><small>Jetzt live</small><strong>${fmt(stale||bgFailed||result.teamOK===false?null:result.counts.own)}</strong></div></div>`;
  const live=`<section class="u7-sec" id="u7-live" style="order:3"><div class="section"><h2><button type="button" data-a="go-own">Jetzt LIVE</button></h2>${btn('go-own','Alle ansehen','link')}</div>${liveHint(b)}<div class="rows">${result.items.slice(0,3).map(p=>row(p,true)).join('')||'<p>'+ownStatus()+'</p>'}</div></section>`;
- return head('<div class="switch">'+btn('day','Tag',month?'':'on')+btn('month','Monat',month?'on':'')+'</div>')+`<div class="sub">${esc(market)} · ${esc(month&&b?.month?.measuredAt?berlin(b.month.measuredAt):s.asOf)}</div>
+ const period=(a,label,selected)=>`<button type="button" data-a="${a}" class="${selected?'on':''}" aria-pressed="${selected}">${label}</button>`;
+ return head('<div class="switch">'+period('day','Tag',!month)+period('month','Monat',month)+'</div>')+`<div class="sub">${esc(market)} · ${esc(month&&b?.month?.measuredAt?berlin(b.month.measuredAt):s.asOf)}</div>
  <div class="day u7">
  <div class="daycol">${sec('metrics',1,'Metriken','',left)}${sec('anreize',2,'Anreize','',anreize(h))}${sec('fokus',4,'Heute im Fokus','',fokus(h))}</div>
  <div class="daycol">${live}${sec('backstage',5,'Backstage','',backstage(h))}${sec('scout',6,'Scouting','',scoutShort())}</div>
@@ -926,6 +941,7 @@ function mount(el,api,opts={}){
  const dialogId=dialog.open&&dialog.querySelector('[data-id]')?.dataset.id;
  const prior=dialogId&&result?.items.find(i=>i.id===dialogId);
  result=res;
+ hiddenSnapshot=new WeakSet(); // Auch bei wiederverwendeten Objekten zählt die neue Lieferung.
  lastOk=Date.now();stale=false;bgFailed=false;/* Codex P2 (Abgleich 1.7): vor dem Profil-Neuaufbau */
  if(prior){
    const next=res.items.find(i=>i.id===dialogId);
@@ -1154,17 +1170,31 @@ function mount(el,api,opts={}){
  if(a==='own-now'||a==='own-all'){liveOnly=a==='own-now';offset=0}
  if(a==='watch'){if(api.demo){only=!only;offset=0}else return show(bar('Supporter · Markierungen und Filter')+supportSheet(result,only?'gift':support))}
  if(a.startsWith('sup-')){support=a.slice(4);only=false;offset=0;close()}
- if((a==='day'||a==='month')&&result){month=a==='month';$('#body').innerHTML=today();return}
+ if((a==='day'||a==='month')&&result){month=a==='month';$('#body').innerHTML=today();$('#body .switch [data-a="'+a+'"]')?.focus?.();return}
  /* Update 7: Dashboard-Aktionen (nur lesen, kein Versand) */
- if(a==='fokus-done'&&result?.heute&&b.dataset.k){try{window.localStorage.setItem(doneKey(result.heute,b.dataset.k),'1')}catch{return toast('Nicht gespeichert (Browser-Speicher gesperrt).')}const m=$('#u7-more');if(m)moreOpen=m.open;$('#body').innerHTML=today();return toast('Für heute erledigt')}
+ if((a==='fokus-hide'||a==='fokus-restore')&&result?.heute){
+   const h=result.heute,i=Number(b.dataset.i),t=h.focus?.[i],hide=a==='fokus-hide';
+   if(!t||t.key!==b.dataset.k)return;
+   const key=focusDayKey(h,t);
+   if(key){
+     try{if(hide)window.localStorage.setItem(key,'1');else window.localStorage.removeItem(key)}
+     catch{return toast('Nicht geändert (Browser-Speicher gesperrt).')}
+   }else if(hide)hiddenSnapshot.add(t);else hiddenSnapshot.delete(t);
+   const m=$('#u7-more');if(m)moreOpen=m.open;
+   $('#body').innerHTML=today();
+   const target=$('#u7-fokus [data-i="'+i+'"]');
+   const group=target?.closest?.('details');if(group)group.open=moreOpen=true;
+   target?.focus?.();
+   return toast(!hide?'Wieder eingeblendet.':key?'Für heute in diesem Browser ausgeblendet.':'Bis zur nächsten Aktualisierung ausgeblendet.')
+ }
  if(a==='anreize'){root.querySelector('#u7-anreize')?.scrollIntoView?.({behavior:'smooth',block:'start'});return}
  if(a==='leads'&&result)return openLeads();
  if(a==='leads-retry'&&leadQ?.err&&api.leads){
    leadQ={...leadQ,data:null,err:null};paintLeads();return loadLeads()
  }
  if((a==='leads-prev'||a==='leads-next')&&leadQ){leadQ={...leadQ,page:Math.max(0,leadQ.page+(a==='leads-next'?1:-1)),data:null,err:null};paintLeads();return loadLeads()}
- if(a==='lead'&&leadQ?.data){const l=leadQ.data.items[Number(b.dataset.k)];if(l){dialog.innerHTML=leadDetail(l);dialog.scrollTop=0}return}
- if(a==='leads-back'&&leadQ){dialog.innerHTML=leadsSheet();return}
+ if(a==='lead'&&leadQ?.data){const l=leadQ.data.items[Number(b.dataset.k)];if(l){dialog.innerHTML=leadDetail(l);dialog.scrollTop=0;dialog.querySelector('[data-a=leads-back]')?.focus?.()}return}
+ if(a==='leads-back'&&leadQ){dialog.innerHTML=leadsSheet();dialog.querySelector('#leadfind')?.focus?.();return}
  if(a==='notices'&&result)return openBackstage('u7-notices');
  /* Hotfix 7.1.5: Kopf-Glocke oeffnet die Nachrichten (Daten aus dem Dashboard, sonst erst dorthin) */
  if(a==='bell')return openBell();
