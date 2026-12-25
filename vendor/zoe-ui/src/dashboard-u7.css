@@ -121,7 +121,7 @@ dialog.u7-leads .search input{flex:1;min-width:0;width:100%}
    Spezifischer als .shell .open-team (ui.css), das sonst display:block setzt. */
 .shell .u7-liverow.open-team{display:flex;flex-wrap:wrap;justify-content:flex-start;align-items:center;row-gap:2px;gap:10px;width:100%;min-height:44px;margin-top:8px;padding:8px 12px;border:1px solid var(--line);border-radius:12px;background:var(--surface);color:var(--ink);text-align:left;font:inherit}
 .shell .u7-liverow.open-team small,.shell .u7-liverow.open-team strong{display:inline}.shell .u7-liverow.open-team strong{font-size:19px}.shell .u7-liverow.open-team .tags{display:inline-flex;gap:4px;flex-wrap:wrap}
-.shell .u7-liverow.open-team .why{margin-left:auto;opacity:.75}
+.shell .u7-liverow.open-team .why{margin-left:auto}
 .shell .u7-liverow.open-team svg{flex:none}
 /* Codex-P2 (B3/B4): Spaltenzahl nach Anzahl der Kennzahlen, damit auch bei mittleren Breiten kein 4+1 entsteht */
 @media(min-width:741px){.u7-kpis:has(>.tile:nth-child(4):last-child){grid-template-columns:repeat(4,minmax(0,1fr))}.u7-kpis:has(>.tile:nth-child(5):last-child){grid-template-columns:repeat(5,minmax(0,1fr))}.u7-kpis:has(>.tile:nth-child(6):last-child){grid-template-columns:repeat(3,minmax(0,1fr))}}
