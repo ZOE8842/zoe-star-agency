@@ -226,7 +226,27 @@ test("Filterdialog: drei Filter, Markierungen, Hinweis auf fehlende Vollstaendig
   assert.match(html, /Mit Besuch eines markierten Supporters/);
   assert.doesNotMatch(html, /anwesend|Anwesenheit/);
   assert.match(html, /keine Vollständigkeit für fremde Räume/);
-  assert.match(UI.supportSheet({ markings: [], supportState: "ok" }, "all"), /Watchlist leer/);
+  assert.doesNotMatch(UI.supportSheet({ markings: [], supportState: "ok" }, "all"), /Watchlist leer/);
+});
+
+test("Watchlist bleibt unabhängig von Ereignissen erreichbar, Sperre ist keine Null", () => {
+  const link = 'href="/portal/admin/scouting#supporter-watchlist"';
+  assert.match(readFileSync("app/portal/admin/scouting/page.tsx","utf8"), /id="supporter-watchlist"/);
+  for (const supportState of ["ok","inactive","missing"]) {
+    const html = UI.supportSheet({markings:[], supportState, supportRoomWs:"blocked",supportDays:30},"all");
+    assert.ok(html.includes(link));
+    assert.match(html,/Besuche und Geschenke · 30 Tage/);
+    assert.doesNotMatch(html,/Watchlist leer/);
+    if (supportState === "inactive") assert.match(html,/Erfassung gesperrt/);
+    if (supportState === "missing") assert.doesNotMatch(html,/Keine Besuche/);
+  }
+  for(const [state,alerts] of [["nicht_scharf",null],["aktiv",[]]]){
+    const html = UI.supporterPanel(alerts,"DE",false,{state, roomWs:"blocked",gifts:0,visits:0});
+    assert.match(html,/Erfassung gesperrt/);
+    assert.ok(html.includes(link));
+    assert.doesNotMatch(html,/0 abgeschlossene|0 Besuche|blocked/);
+    if (state === "nicht_scharf") assert.match(html,/nicht scharfgeschaltet/);
+  }
 });
 
 // ── Abgleich 1.7 (AN_CLAUDE_ZOE_ABGLEICH_00_BIS_21, 03/04/12) ─────────────

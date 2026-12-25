@@ -46,14 +46,16 @@ function visitDetails(m){
    rows.map(v=>'<small>'+esc(v.handle||'Host nicht belegt')+' · '+supWhen(v.at)+'</small>').join('')+
    '<small class="supnote">Der Eintritt belegt weder ein Geschenk noch die Aufenthaltsdauer.</small></details>';
 }
+// Die Auswertung enthält nur Ereignisse. Den Bestand zeigt die getrennte Watchlist.
+const watchlistLink='<a class="supwatch" href="/portal/admin/scouting#supporter-watchlist">Gespeicherte Supporter öffnen</a>';
 function supportSheet(res,current){
  const marks=res.markings||[];
  const opts=Object.entries(supFilters).map(([k,t])=>`<button data-a="sup-${k}" class="supopt ${current===k?'on':''}" aria-pressed="${current===k}">${esc(t)}</button>`).join('');
  // Ältere Antworten können für Raumgeschenke nur die Ereigniszahl enthalten.
  const giftSummary=r=>fmt(r.gifts)+(r.gifts===1?' Ereignis':' Ereignisse')+' · '+
    (Number.isSafeInteger(r.units)&&r.units>0?fmt(r.units)+(r.units===1?' Geschenk':' Geschenke'):'Stückzahl unbekannt');
- const list=res.supportState==='missing'?'<p>Daten fehlen · Ereignisquelle nicht lesbar.</p>':marks.length?marks.map(m=>`<div class="supline"><strong>${esc(m.supporter)}</strong>${m.agency?'<small>'+esc(m.agency)+'</small>':''}<small>Geschenke an ${fmt(m.creatorsWithGift)} Creator · ${fmt(m.gifts)} Ereignisse · ${fmt(m.visits)}× eingetreten${m.lastAt?' · zuletzt '+supWhen(m.lastAt):''}</small>${visitDetails(m)}${(m.inRooms||[]).length?`<details class="suprec"><summary>Im Raum geschenkt, Empfänger nicht belegt (${fmt(m.inRooms.length)})</summary>${m.inRooms.map(r=>`<small>im Raum von ${esc(r.handle)} · ${giftSummary(r)} · ${supWhen(r.lastAt)} · ${esc(supKnown(r.known))}</small>`).join('')}</details>`:''}${(m.recipients||[]).length?`<details class="suprec"><summary>Empfänger (${fmt(m.recipients.length)})</summary>${m.recipients.map(r=>`<small>${esc(r.handle)} · ${giftSummary(r)} · ${r.diamonds==null?'Wert unvollständig':fmt(r.diamonds)+' Katalogdiamanten'} · ${supWhen(r.lastAt)} · ${esc(supKnown(r.known))}</small>`).join('')}</details>`:''}</div>`).join(''):'<p>Keine markierten Ereignisse im Datenfenster. Watchlist leer oder keine Raumverbindung.</p>';
- return `<h3>Filter</h3><div class="supopts">${opts}</div><h3>Markierte Supporter · ${res.supportDays===30?'30 Tage':'aktueller Ausschnitt'}</h3>${res.supportState==='inactive'?supInactiveNote(res.supportRoomWs):''}<small>Nur verbundene Räume, keine Vollständigkeit für fremde Räume. Gäste ohne ID werden nie dem Host zugerechnet.</small><div class="support">${list}</div>`;
+ const list=res.supportState==='missing'?'<p>Daten fehlen · Ereignisquelle nicht lesbar.</p>':marks.length?marks.map(m=>`<div class="supline"><strong>${esc(m.supporter)}</strong>${m.agency?'<small>'+esc(m.agency)+'</small>':''}<small>Geschenke an ${fmt(m.creatorsWithGift)} Creator · ${fmt(m.gifts)} Ereignisse · ${fmt(m.visits)}× eingetreten${m.lastAt?' · zuletzt '+supWhen(m.lastAt):''}</small>${visitDetails(m)}${(m.inRooms||[]).length?`<details class="suprec"><summary>Im Raum geschenkt, Empfänger nicht belegt (${fmt(m.inRooms.length)})</summary>${m.inRooms.map(r=>`<small>im Raum von ${esc(r.handle)} · ${giftSummary(r)} · ${supWhen(r.lastAt)} · ${esc(supKnown(r.known))}</small>`).join('')}</details>`:''}${(m.recipients||[]).length?`<details class="suprec"><summary>Empfänger (${fmt(m.recipients.length)})</summary>${m.recipients.map(r=>`<small>${esc(r.handle)} · ${giftSummary(r)} · ${r.diamonds==null?'Wert unvollständig':fmt(r.diamonds)+' Katalogdiamanten'} · ${supWhen(r.lastAt)} · ${esc(supKnown(r.known))}</small>`).join('')}</details>`:''}</div>`).join(''):'<p>Keine Besuche oder Geschenke markierter Supporter in diesem Zeitraum erfasst.</p>';
+ return `<h3>Filter</h3><div class="supopts">${opts}</div>${watchlistLink}<h3>Besuche und Geschenke · ${res.supportDays===30?'30 Tage':'aktueller Ausschnitt'}</h3>${res.supportState==='inactive'?supInactiveNote(res.supportRoomWs):''}<small>Nur verbundene Räume, keine Vollständigkeit für fremde Räume. Gäste ohne ID werden nie dem Host zugerechnet.</small><div class="support">${list}</div>`;
 }
 
 // ── Glocke "Supporter-Hinweise" aus CODE_04 (Codex 1.4, 20.12.2026), unverändert übernommen ──
@@ -61,11 +63,14 @@ function supportSheet(res,current){
 function supporterPanel(alerts, market, stale, st) {
   if (stale) return '<p>Stand veraltet. Die Hinweise erscheinen wieder, sobald aktuelle Daten vorliegen.</p>';
   // R2 §3 (Agent 04): belegter Grund statt "deaktiviert oder Verbindung fehlt"
-  const lage = st ? '<small class="supnote">Erfasst im Datenfenster '+esc(market)+': '+fmt(st.gifts)+' abgeschlossene Geschenke, '+fmt(st.visits)+' Besuche markierter Supporter · Raumverbindung: '+esc(st.roomWs||'unbekannt')+'</small>' : '';
+  const lage = st?.roomWs === 'blocked'
+    ? supInactiveNote(st.roomWs)+watchlistLink
+    : st ? '<small class="supnote">Erfasst im Datenfenster '+esc(market)+': '+fmt(st.gifts)+' abgeschlossene Geschenke, '+fmt(st.visits)+' Besuche markierter Supporter · Raumverbindung: '+esc(st.roomWs||'unbekannt')+'</small>' : '';
   if (st && st.state === 'nicht_verbunden') return '<p>LIVE-Daten nicht lesbar. Das heißt nicht, dass niemand geschenkt hat.</p>';
   if (st && st.state === 'nicht_scharf') return '<p>Supporter-Hinweise sind noch nicht freigegeben (nicht scharfgeschaltet). Erfasste Ereignisse stehen im Profil und unter „Supporter“ neben der Suche.</p>'+lage;
   if (!Array.isArray(alerts)) return '<p>Supporter-Hinweise sind deaktiviert oder die Verbindung fehlt.</p>'+lage;
   // Codex P2: bei gestoerter Raumverbindung keine "keine Geschenke"-Aussage
+  if (!alerts.length && st?.roomWs === 'blocked') return lage;
   if (!alerts.length && st && st.roomWs !== 'ok') return '<p>Keine bestätigten Hinweise. Erfassung gestört: Die Raumverbindung meldet „'+esc(st.roomWs||'unbekannt')+'“. Das ist keine bestätigte Null.</p>'+lage;
   if (!alerts.length) return '<p>Aktuell keine bestätigten Geschenke an geprüfte, freie LIVE-Profile in '+esc(market)+'.</p>'+lage;
   const when = new Intl.DateTimeFormat('de-DE',{timeZone:'Europe/Berlin',day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'});

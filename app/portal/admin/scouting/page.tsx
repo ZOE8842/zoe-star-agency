@@ -243,7 +243,7 @@ function Central({ view, status }: { view: CentralView; status: RecruitStatus | 
       </section>
 
       {/* Watchlist */}
-      <section className={`${card} mt-4`}>
+      <section id="supporter-watchlist" className={`${card} mt-4 scroll-mt-24`}>
         <h2 className={h2}>Supporter-Watchlist</h2>
         <p className="text-xs text-cream/55 mb-3">
           Nur stabile ID (sec_uid), kein Handle. Deaktivieren statt löschen. Ein Geschenk eines aktiven Eintrags löst nur eine neue
