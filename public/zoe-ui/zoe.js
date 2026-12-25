@@ -761,7 +761,7 @@ function mount(el,api,opts={}){
  const now=++token;
  busy=true;markBusy(true);
  // Erstantwort bleibt aus. Nur Hilfe anzeigen, keinen zweiten Aufruf starten.
- let limitTimer=null;
+ let limitTimer=null,timeoutErr=null;/* Nr. 29: Zeitablauf dieser Runde, vor dem Abbruch festgehalten */
  const slow=result?null:setTimeout(()=>{
    if(!disposed&&token===now&&!result){
      /* FEHLERABSCHLUSS-0559: kein Neustart-Knopf, solange der erste Abruf läuft (sonst zwei Abrufe gleichzeitig).
@@ -776,8 +776,11 @@ function mount(el,api,opts={}){
  // Nr. 29: ältere Abfrage (z. B. nach Ansichtswechsel) abbrechen, eigene Frist setzen
  queryCtl?.abort();const ctl=typeof AbortController==='function'?new AbortController():null;queryCtl=ctl;
  // Eine Frist für den ganzen Datenabruf dieser Runde (Abfrage und ggf. Push-Zeiten)
- const limitP=new Promise((_,reject)=>{limitTimer=setTimeout(()=>{ctl?.abort();
-   reject(Object.assign(new Error('query_timeout'),{timeout:true,zoe:'Keine Antwort nach '+QUERY_LIMIT_MS/1000+' Sekunden. Die Abfrage wurde abgebrochen, die Quelle gilt als gestört.'}))},QUERY_LIMIT_MS)});
+ // Codex-P2 (00): erst den Zeitablauf festhalten und limitP verwerfen, dann abbrechen. Reagiert api.query sofort
+ // mit AbortError, bleibt trotzdem der Störungshinweis und keine Folgeabfrage (siehe catch).
+ const limitP=new Promise((_,reject)=>{limitTimer=setTimeout(()=>{
+   timeoutErr=Object.assign(new Error('query_timeout'),{timeout:true,zoe:'Keine Antwort nach '+QUERY_LIMIT_MS/1000+' Sekunden. Die Abfrage wurde abgebrochen, die Quelle gilt als gestört.'});
+   reject(timeoutErr);ctl?.abort()},QUERY_LIMIT_MS)});
  limitP.catch(()=>{});
  const res=await Promise.race([api.query(q,ctl?{signal:ctl.signal}:undefined),limitP]);
  if(token!==now)return;
@@ -802,8 +805,9 @@ function mount(el,api,opts={}){
  }
  busy=false;paint(quiet);
  }catch(e){if(token!==now)return;busy=false;markBusy(false);
- // Nr. 29: nach einem Abbruch keine vorgemerkte automatische Folgeabfrage gegen die gestörte Quelle
- if(e&&e.timeout)refreshQueued=false;
+ // Nr. 29: nach einem Zeitablauf gilt immer der Störungshinweis, gleich welcher Fehler das Rennen gewonnen hat,
+ // und keine vorgemerkte automatische Folgeabfrage gegen die gestörte Quelle
+ if(timeoutErr){e=timeoutErr;refreshQueued=false}
  /* ZOE-Patch P6: misslungener Hintergrund-Refresh laesst den letzten Stand stehen und meldet es */
  if(quiet&&result){if(dialog.className==='room-test-dialog')close();bgFailed=true;
    /* Codex P2 (Abgleich 1.7): offenes Profil ohne veralteten LIVE-Link neu zeichnen */
