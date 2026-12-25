@@ -6,6 +6,7 @@
 - Echte Netzvorgaenge: nur das lokale socketpair (127.0.0.1) und ein Proactor-connect, das der Waechter vor ConnectEx
   sperrt (bei Versagen ginge ein Verbindungsversuch an 127.0.0.1:9, also nur an den eigenen Rechner).
 Aufruf: python -I -B test_waechter.py"""
+import ntpath
 import os
 import socket
 import subprocess
@@ -13,6 +14,7 @@ import sys
 import tempfile
 import threading
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 
 HIER = Path(__file__).resolve().parent
@@ -162,6 +164,126 @@ class Synthetisch(unittest.TestCase):
         W.erlauben(*schreibend)
         self.frei("open", eltern + r"\basis\x.py", "w")
 
+    def test_feste_sperrliste_vor_allem(self):
+        """00, 25.12.: G:\\ (alle Tiefen), C:\\ZOE_RUNTIME und %LOCALAPPDATA%\\zoe_* sind nie erlaubt, auch wenn sie
+        ausdruecklich freigegeben wurden (Schreiben und Lesen)."""
+        lokal = W._LOKAL_APPDATA[0]                                   # %LOCALAPPDATA% wie beim Start
+        # Pruefer R2 P2-1: realpath ist im ganzen Test eine Attrappe OHNE Dateizugriff. Faellt eine Sperre weg
+        # (Mutation), wird so nie ein echter Pfad unter G:, C:\ZOE_RUNTIME oder %LOCALAPPDATA%\zoe_* gelesen.
+        aufrufe = []
+
+        def attrappe(p, *a, **k):
+            aufrufe.append(p)
+            return ntpath.abspath(p)
+        attrappe_an = patch.object(W.os.path, "realpath", attrappe)
+        attrappe_an.start()
+        self.addCleanup(attrappe_an.stop)
+        gesperrt = ("G:\\", r"G:\Meine Ablage", r"G:\Meine Ablage\x\y\z.txt", "g:/meine ablage/x", r"\\?\G:\x",
+                    r"\\.\G:\x", r"C:\ZOE_RUNTIME", r"c:\zoe_runtime\jetztlive\x.lock", lokal + r"\zoe_live_raster",
+                    lokal + r"\ZOE_backstage\BACKSTAGE_GESPERRT.txt", lokal + r"\zoe_euler\versuche.json",
+                    "/\\?\\G:\\x", r"\??\G:\x", r"\\?\C:\ZOE_RUNTIME\x",       # Pruefer Delta P3-1
+                    r"C:\ZOE_RUNTIME::$INDEX_ALLOCATION\x", r"C:\ZOE_RUNTIME:strom", r"G::$DATA",  # P3-2
+                    lokal + r"\zoe_x::$INDEX_ALLOCATION\y",
+                    r"\\localhost\C$\ZOE_RUNTIME\x", r"\\?\UNC\localhost\C$\x", r"\\server\freigabe\x",  # R2 P3-2
+                    r"\\?\Volume{00000000-0000-0000-0000-000000000000}\ZOE_RUNTIME", r"\\.\GLOBALROOT\Device\x")
+        frei = (r"C:\ZOE_RUNTIME_tests\a", lokal + r"\Temp\a", lokal + r"\Programs\x", r"C:\Projects\a", TEMP,
+                "nul", r"\\.\nul", r"C:\Projects\a~b\c")
+        for p in gesperrt:
+            with self.subTest(gesperrt=p):
+                self.assertTrue(W.hart_gesperrt(p))
+        for p in frei:
+            with self.subTest(frei=p):
+                self.assertFalse(W.hart_gesperrt(p))
+        W.erlauben(r"G:\Meine Ablage\waechtertest", lokal + r"\zoe_waechtertest", r"C:\ZOE_RUNTIME\waechtertest")
+        W.lesend_erlauben(r"G:\Meine Ablage\waechtertest_lesen")
+        for p in (r"G:\Meine Ablage\waechtertest\x.txt", lokal + r"\zoe_waechtertest\x.txt",
+                  r"C:\ZOE_RUNTIME\waechtertest\x.txt", r"G:\Meine Ablage\waechtertest_lesen\x.txt"):
+            for modus in ("w", "rb"):
+                with self.subTest(pfad=p, modus=modus):
+                    self.gesperrt("open", p, modus)
+            with self.subTest(pfad=p, ereignis="os.listdir"):
+                self.gesperrt("os.listdir", p)
+        # %LOCALAPPDATA% gilt so, wie er beim Laden des Waechters war: Setzt ein Test LOCALAPPDATA auf seinen
+        # Temp-Ordner (Dienst-Tests legen dort zoe_euler an), bleibt dieser frei, der echte Ordner gesperrt.
+        test_lokal = TEMP + r"\waechtertest_lokal"
+        with patch.dict(os.environ, {"LOCALAPPDATA": test_lokal}, clear=True):
+            self.assertFalse(W.hart_gesperrt(test_lokal + r"\zoe_euler\versuche.json"))
+            self.assertTrue(W.hart_gesperrt(lokal + r"\zoe_euler\versuche.json"))
+        # Die Sperrliste greift VOR der Positivliste: realpath (das den Pfad im Dateisystem aufloest) wird fuer
+        # gesperrte Pfade nie aufgerufen, auch wenn sie freigegeben wurden.
+        aufrufe.clear()
+        for p in (r"G:\Meine Ablage\waechtertest\x.txt", r"C:\ZOE_RUNTIME\waechtertest\x.txt",
+                  lokal + r"\zoe_waechtertest\x.txt"):
+            self.assertFalse(W._zugriff(p, schreibend=False))
+        self.assertEqual(aufrufe, [])
+        # Zweite Pruefung nach realpath (Pruefer Delta P3-3): loest ein erlaubter Pfad in die Sperrliste auf
+        # (Verknuepfung, Kurzname), bleibt er gesperrt.
+        # Das Ziel ist zusaetzlich freigegeben, damit nur die Sperrliste (nicht die Positivliste) es abfangen kann.
+        W.erlauben(r"G:\Meine Ablage")
+        with patch.object(W.os.path, "realpath", lambda p, *a, **k: r"\\?\G:\Meine Ablage\x.txt"):
+            self.assertFalse(W._zugriff(TEMP + r"\verknuepfung.txt", schreibend=False))
+            self.assertFalse(W._zugriff(TEMP + r"\verknuepfung.txt", schreibend=True))
+
+    def test_startpruefung_sperrliste_zuerst(self):
+        """00, 25.12.: Testordner, --erlaube, --lesend oder TEMP in der Sperrliste ergeben 'ordner_gesperrt',
+        vor jeder anderen Regel (auch vor der Laufwerkswurzel-Pruefung)."""
+        lokal = W._LOKAL_APPDATA[0]
+        gut = r"C:\Projects\_waechtertest\arb\neu"
+        self.assertIsNone(W.startpruefung(gut, temp=TEMP))
+        for kw in ({"extra": [r"G:\Meine Ablage\x"]}, {"nur_lesen": [r"G:\Meine Ablage\x\y"]},
+                   {"temp": r"G:\Meine Ablage\Temp"}, {"temp": lokal + r"\zoe_tmp"},
+                   {"extra": [r"C:\ZOE_RUNTIME\x\y"]}):
+            with self.subTest(**{k: str(v) for k, v in kw.items()}):
+                self.assertEqual(W.startpruefung(gut, **{"temp": TEMP, **kw}), "ordner_gesperrt")
+        self.assertEqual(W.startpruefung(lokal + r"\zoe_live_raster\a\neu", temp=TEMP), "ordner_gesperrt")
+        self.assertEqual(W.startpruefung(r"C:\neu", temp=r"G:\x\y"), "ordner_gesperrt")   # Sperrliste zuerst
+        self.assertEqual(W.startpruefung(r"C:\neu", temp=TEMP), "ordner_unter_laufwerkswurzel")
+        # Pruefer Delta P3-2: Kurznamen und NTFS-Aliasse als Start-Ordner werden nicht aufgeloest, sondern abgewiesen
+        for kw in ({"ordner": r"C:\ZOE_RU~1\x\neu"}, {"extra": [r"C:\Projects\a:strom\b"]},
+                   {"nur_lesen": [r"C:\PROGRA~1\x"]}, {"temp": r"C:\Users\NESIPV~1\AppData\Local\Temp"}):
+            with self.subTest(**{k: str(v) for k, v in kw.items()}):
+                self.assertEqual(W.startpruefung(**{"ordner": gut, "temp": TEMP, **kw}), "ordner_unklar")
+        # Pruefer R2 P3-5: eine Tilde ohne folgende Ziffer ist ein gewoehnlicher Name
+        self.assertIsNone(W.startpruefung(r"C:\Projects\projekt~archiv\neu", temp=TEMP))
+        # Pruefer R2 P3-2: UNC- und Volume-Formen als Start-Ordner oder TEMP
+        for kw in ({"ordner": r"\\localhost\C$\Projects\x\neu"}, {"temp": r"\\?\Volume{0}\Temp"},
+                   {"extra": [r"\\?\UNC\localhost\C$\x\y"]}):
+            with self.subTest(**{k: str(v) for k, v in kw.items()}):
+                self.assertEqual(W.startpruefung(**{"ordner": gut, "temp": TEMP, **kw}), "ordner_gesperrt")
+
+    def test_temp_festlegen_ohne_probedatei(self):
+        """Codex R2 P2 / Pruefer R2 P3-1: Der Laeufer setzt die erste gepruefte Temp-Angabe fest; gettempdir()
+        probiert dann nichts (keine Ausweichordner, kein aktueller Ordner). Nur isdir, nie Schreiben."""
+        import tempfile as tf
+        with tempfile.TemporaryDirectory() as ordner:
+            with patch.dict(os.environ, {"TMPDIR": "", "TEMP": ordner, "TMP": r"C:\nicht_genutzt"}), \
+                    patch.object(tf, "tempdir", None), \
+                    patch.object(tf, "gettempdir", side_effect=AssertionError("gettempdir darf nie probieren")):
+                os.environ.pop("TMPDIR")
+                self.assertIsNone(W.temp_festlegen())
+                self.assertEqual(tf.tempdir, os.path.abspath(ordner))
+            with patch.dict(os.environ, {"TEMP": ordner + r"\gibt_es_nicht"}), patch.object(tf, "tempdir", None):
+                os.environ.pop("TMPDIR", None)
+                self.assertEqual(W.temp_festlegen(), "temp_unklar")
+            with patch.dict(os.environ, {}, clear=True), patch.object(tf, "tempdir", None):
+                self.assertEqual(W.temp_festlegen(), "temp_unklar")
+
+    def test_temp_vor_gettempdir_geprueft(self):
+        """Codex Delta-P2: Zeigen TMPDIR/TEMP/TMP oder tempfile.tempdir in die Sperrliste, endet die Startpruefung,
+        BEVOR tempfile.gettempdir() eine Probedatei anlegt (gettempdir ist hier ein Spion, der nie laufen darf)."""
+        import tempfile as tf
+        gut = r"C:\Projects\_waechtertest\arb\neu"
+        lokal = W._LOKAL_APPDATA[0]
+        for name, wert in (("TEMP", r"G:\Meine Ablage\waechtertest\t"), ("TMP", r"C:\ZOE_RUNTIME\waechtertest"),
+                           ("TMPDIR", lokal + r"\zoe_waechtertest")):
+            with self.subTest(variable=name), patch.dict(os.environ, {name: wert}), \
+                    patch.object(tf, "tempdir", None), \
+                    patch.object(tf, "gettempdir", side_effect=AssertionError("gettempdir vor der Sperrliste")):
+                self.assertEqual(W.startpruefung(gut), "ordner_gesperrt")
+        with patch.object(tf, "tempdir", r"G:\Meine Ablage\waechtertest\t"), \
+                patch.object(tf, "gettempdir", side_effect=AssertionError("gettempdir vor der Sperrliste")):
+            self.assertEqual(W.startpruefung(gut), "ordner_gesperrt")
+
     def test_python_installation_nur_lesend(self):
         os_py = str(Path(sys.base_prefix) / "Lib" / "os.py")
         self.frei("open", os_py, "rb", 0)
@@ -233,8 +355,8 @@ class Echt(unittest.TestCase):
                      r"G:\waechtertest_gibt_es_nicht"):
             with self.subTest(pfad=pfad):
                 self.assertEqual(kind(f"open({pfad!r}, 'rb')"), "GESPERRT")
-        if Path(r"C:\ZOE_RUNTIME").exists():              # Kurzname nur pruefbar, wenn der Ordner existiert
-            self.assertEqual(kind(r"open(r'C:\ZOE_RU~1\waechtertest_gibt_es_nicht', 'rb')"), "GESPERRT")
+        # Kurzname: gesperrt, ob es den Ordner gibt oder nicht (Positivliste; ohne exists() auf C:\ZOE_RUNTIME)
+        self.assertEqual(kind(r"open(r'C:\ZOE_RU~1\waechtertest_gibt_es_nicht', 'rb')"), "GESPERRT")
 
     def test_temp_und_socketpaar_erlaubt(self):
         with tempfile.TemporaryDirectory() as t:
@@ -248,6 +370,40 @@ class Echt(unittest.TestCase):
                            capture_output=True, text=True, timeout=60, cwd=TEMP)
         self.assertEqual((r.returncode, r.stdout.strip()), (2, "WAECHTER: ordner_unter_laufwerkswurzel"))
         self.assertFalse(Path(ziel).exists())
+
+    def test_gesperrtes_temp_beendet_vor_zugriff(self):
+        """Codex Delta-P2, als Kindprozess: TEMP/TMP in %LOCALAPPDATA%\\zoe_* ergeben Rueckgabe 2 ohne Probedatei.
+        Pruefer R2 P3-4: LOCALAPPDATA und USERPROFILE des Kindes zeigen auf Ordner unter Temp, das echte
+        %LOCALAPPDATA% wird nie beruehrt; das gesperrte TEMP-Ziel existiert vorher nachweislich nicht."""
+        with tempfile.TemporaryDirectory() as t:
+            lokal = Path(t) / "Local"
+            neu = Path(t) / "arb" / "neu"
+            neu.mkdir(parents=True)
+            lokal.mkdir()
+            ziel = lokal / "zoe_waechtertest"
+            self.assertFalse(ziel.exists())
+            umgebung = {**os.environ, "LOCALAPPDATA": str(lokal), "USERPROFILE": str(Path(t) / "Profil"),
+                        "TEMP": str(ziel), "TMP": str(ziel)}
+            umgebung.pop("TMPDIR", None)
+            r = subprocess.run([sys.executable, "-I", "-B", str(HIER / "waechter_lauf.py"), str(neu), "x"],
+                               capture_output=True, text=True, timeout=60, cwd=t, env=umgebung)
+            self.assertEqual((r.returncode, r.stdout.strip()), (2, "WAECHTER: ordner_gesperrt"))
+            self.assertFalse(ziel.exists())
+            self.assertEqual(sorted(x.name for x in lokal.iterdir()), [])
+
+    def test_sperrliste_beendet_vor_zugriff(self):
+        """00, 25.12.: --erlaube/--lesend auf G: in Tiefe 2 und mehr enden mit Rueckgabe 2, bevor etwas geschieht.
+        Der Testordner selbst ist ein erlaubter Temp-Ordner; G: wird dabei nicht beruehrt."""
+        with tempfile.TemporaryDirectory() as t:
+            neu = Path(t) / "arb" / "neu"
+            neu.mkdir(parents=True)
+            for opt, ziel in (("--erlaube", r"G:\Meine Ablage\waechtertest\x"),
+                              ("--lesend", r"G:\Meine Ablage\waechtertest\y\z"),
+                              ("--erlaube", r"C:\ZOE_RUNTIME\waechtertest\x")):
+                with self.subTest(opt=opt, ziel=ziel):
+                    r = subprocess.run([sys.executable, "-I", "-B", str(HIER / "waechter_lauf.py"), opt, ziel,
+                                        str(neu), "x"], capture_output=True, text=True, timeout=60, cwd=TEMP)
+                    self.assertEqual((r.returncode, r.stdout.strip()), (2, "WAECHTER: ordner_gesperrt"))
 
     def test_einschalten_nachweis_fuer_blossen_namen(self):
         """Pruefer R2 P3-1: Der bloße Name wird nur frei, wenn einschalten() den Nachweis erbracht hat."""

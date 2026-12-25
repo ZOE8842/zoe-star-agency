@@ -27,14 +27,24 @@ Bricht verbotene Zugriffe ab, bevor sie geschehen. POSITIVLISTE: Erlaubt ist nur
   _winapi.CreateProcess, os.kill, os.killpg, _winapi.OpenProcess, _winapi.TerminateProcess, Registry-Schreiben.
 Rekursionsschutz je Thread. Der Waechter ist ein sys.addaudithook, wird vor dem Laden der Testmodule gesetzt und bleibt
 bis Prozessende aktiv.
-Grenzen (00, 25.12.): Er sieht nur Audit-Ereignisse. Metadatenabfragen wie os.stat, os.lstat, os.access,
+Grenzen (00, 25.12.): Junctions, Symlinks und SUBST-Laufwerke als Start-Ordner oder TEMP, die in die Sperrliste
+zeigen, erkennt die Startpruefung nicht (sie loest nichts auf); spaetere Zugriffe faengt realpath ab, os.chdir in den
+Testordner laeuft aber davor. Namen mit ~Ziffer gelten als 8.3-Kurzname und werden abgewiesen. Er sieht nur
+Audit-Ereignisse. Metadatenabfragen wie os.stat, os.lstat, os.access,
 os.path.exists/isfile/isdir und Path.exists() loesen keines aus und werden NICHT erfasst; "0 Sperren" belegt nur, dass
 kein erfasster Zugriff verboten war. kernel32 ist, einmal geladen, fuer JEDEN Code offen (z. B. CreateFileW,
 DeleteFileW, MoveFileExW, CreateProcessW, LoadLibraryW); solche Aufrufe prueft er nicht.
 Aufruf: python -I -B waechter_lauf.py [--erlaube <ordner>] [--lesend <ordner>] ... <testordner> <unittest-argumente>
 --erlaube gibt Schreibrecht, --lesend nur Leserecht (frischer Checkout: --lesend <repo> genuegt).
-Rueckgabe: 0 alles gruen und keine Sperre, 1 sonst, 2 Testordner bzw. --erlaube-Ordner an/unter einer Laufwerkswurzel."""
+Rueckgabe: 0 alles gruen und keine Sperre, 1 sonst, 2 vor jedem Zugriff, wenn Testordner, --erlaube-, --lesend-Ordner
+oder %TEMP% in der festen Sperrliste liegen (G:\\ in allen Tiefen, C:\\ZOE_RUNTIME, %LOCALAPPDATA%\\zoe_*) oder an bzw.
+direkt unter einer Laufwerkswurzel (TEMP wird dabei zuerst ohne Dateizugriff aus TMPDIR/TEMP/TMP und tempfile.tempdir
+geprueft, erst danach per gettempdir(), das eine Probedatei anlegt); ebenso, wenn ein Start-Ordner als 8.3-Kurzname (~)
+oder mit NTFS-Alias (weiteres ':') angegeben ist (ordner_unklar).
+FESTE SPERRLISTE (00, 25.12.): wird VOR der Positivliste und vor jeder anderen Regel geprueft; was dort liegt, ist nie
+erlaubt, auch wenn es ueber --erlaube, --lesend, den Testordner oder %TEMP% freigegeben waere."""
 import os
+import re
 import socket
 import sys
 import tempfile
@@ -93,10 +103,118 @@ def _unter(k: str, liste) -> bool:
     return any(k == o or k.startswith(o + "\\") for o in liste)
 
 
-def _zugriff(pfad, schreibend: bool) -> bool:
-    """True = erlaubt. Unklare Pfade: nicht erlaubt."""
+def _lokal_appdata_bestimmen() -> list[str]:
+    kandidaten = [os.environ.get("LOCALAPPDATA") or "", os.path.join(os.path.expanduser("~"), "AppData", "Local")]
+    return sorted({os.path.abspath(k).rstrip("\\/").lower() for k in kandidaten if k})
+
+
+# Einmal beim Laden des Waechters festhalten, bevor ein Test die Umgebung aendert: Die Dienst-Tests setzen
+# LOCALAPPDATA auf ihren Temp-Ordner und legen dort zoe_euler an; das ist erlaubt und darf nicht gesperrt werden.
+_LOKAL_APPDATA = _lokal_appdata_bestimmen()
+
+
+def _lokal_appdata() -> list[str]:
+    return _LOKAL_APPDATA
+
+
+_LAUFWERK = re.compile(r"^[A-Za-z]:[\\/]")
+_KURZNAME = re.compile(r"~\d")                               # 8.3-Kurzname, z. B. PROGRA~1 (Pruefer R2 P3-5)
+_PRAEFIXE = ("\\\\?\\unc\\", "\\\\?\\", "\\\\.\\", "\\??\\", "//?/", "//./")
+
+
+def _praefix_weg(s: str) -> str:
+    """\\\\?\\, \\\\.\\, \\??\\ (auch mehrfach) entfernen; \\\\?\\UNC\\ wird zu \\\\."""
+    weiter = True
+    while weiter:
+        weiter = False
+        for pre in _PRAEFIXE:
+            if s.lower().startswith(pre):
+                s = ("\\\\" if "unc" in pre else "") + s[len(pre):]
+                weiter = True
+    return s
+
+
+def hart_gesperrt(pfad) -> bool:
+    """Feste Sperrliste (00, 25.12.): G:\\ in allen Tiefen, C:\\ZOE_RUNTIME, %LOCALAPPDATA%\\zoe_*. Unklar: gesperrt."""
     try:
         roh = os.fsdecode(pfad)
+        if roh.lower() in GERAETE:
+            return False                                  # NUL ist kein Ordner
+        ohne = _praefix_weg(roh)
+        # Pruefer R2 P3-2: UNC (\\server\freigabe, auch \\localhost\C$), Volume- und GLOBALROOT-Formen sind nicht
+        # sicher einem Laufwerkspfad zuzuordnen -> wie gesperrt behandeln (unklar = gesperrt)
+        if ohne.startswith(("\\\\", "//")) or (ohne != roh and not _LAUFWERK.match(ohne)):
+            return True
+        # Praefixe vor UND nach abspath abschneiden (Pruefer Delta P3-1: /\?\G:\x wird erst durch abspath zu \\?\G:\x)
+        k = _praefix_weg(os.path.abspath(ohne)).lower()
+        if k.startswith(("\\\\", "//")) or not _LAUFWERK.match(k + "\\"):
+            return True
+        # NTFS-Datenstroeme und -Aliasse (C:\ZOE_RUNTIME::$INDEX_ALLOCATION, ...:strom): jedes Pfadglied ab dem ersten
+        # ':' abschneiden, das Laufwerk ausgenommen (Pruefer Delta P3-2)
+        kopf, rest = (k[:2], k[2:]) if len(k) >= 2 and k[1] == ":" else ("", k)
+        k = (kopf + "\\".join(t.split(":", 1)[0] for t in rest.split("\\"))).rstrip("\\/")
+        if k == "g:" or k.startswith("g:\\"):
+            return True
+        if k == "c:\\zoe_runtime" or k.startswith("c:\\zoe_runtime\\"):
+            return True
+        for basis in _lokal_appdata():
+            if k.startswith(basis + "\\") and k[len(basis) + 1:].split("\\", 1)[0].startswith("zoe_"):
+                return True
+        return False
+    except Exception:                                     # noqa: BLE001
+        return True
+
+
+def temp_kandidaten() -> list[str]:
+    """Rohe Temp-Angaben OHNE Dateisystemzugriff, in der Reihenfolge von tempfile: ein schon gesetztes
+    tempfile.tempdir, sonst TMPDIR, TEMP, TMP. (tempfile.gettempdir() legt sonst beim ersten Aufruf Probedateien an,
+    notfalls in Ausweichordnern bis hin zum aktuellen Ordner, Codex Delta-P2/R2.)"""
+    if tempfile.tempdir:
+        return [os.fsdecode(tempfile.tempdir)]
+    return [os.fsdecode(w) for w in (os.environ.get(n) for n in ("TMPDIR", "TEMP", "TMP")) if w]
+
+
+def _unklar(o) -> bool:
+    """8.3-Kurzname (~Ziffer) oder NTFS-Alias (weiteres ':'): ohne Zugriff nicht sicher aufzuloesen."""
+    a = os.path.abspath(os.fsdecode(o))
+    return bool(_KURZNAME.search(a)) or ":" in a[2:]
+
+
+def temp_festlegen() -> str | None:
+    """Nur im Laeufer, nach startpruefung: die erste (gepruefte) Temp-Angabe fest als tempfile.tempdir setzen, damit
+    gettempdir() nie probiert. Fehlt sie oder ist sie kein Ordner (nur isdir, kein Schreiben): fester Grund."""
+    kandidaten = temp_kandidaten()
+    if not kandidaten:
+        return "temp_unklar"
+    ziel = os.path.abspath(kandidaten[0])
+    if not os.path.isdir(ziel):
+        return "temp_unklar"
+    tempfile.tempdir = ziel
+    return None
+
+
+def startpruefung(ordner, extra=(), nur_lesen=(), temp=None) -> str | None:
+    """Vor jedem Zugriff, ohne Dateisystemzugriff: Sperrliste zuerst (Start-Ordner und rohe Temp-Angaben), dann
+    unklare Formen (8.3-Kurzname, NTFS-Alias), dann Laufwerkswurzel. Fester Grund oder None."""
+    start = [ordner, *extra, *nur_lesen]
+    temps = [temp] if temp is not None else temp_kandidaten()
+    if any(hart_gesperrt(o) for o in start + temps):
+        return "ordner_gesperrt"
+    if any(_unklar(o) for o in start + temps):
+        return "ordner_unklar"
+    for o in start:
+        grund = ordner_pruefen(o)
+        if grund:
+            return grund
+    return None
+
+
+def _zugriff(pfad, schreibend: bool) -> bool:
+    """True = erlaubt. Unklare Pfade: nicht erlaubt. Die feste Sperrliste gilt vor allem anderen."""
+    try:
+        roh = os.fsdecode(pfad)
+        if hart_gesperrt(roh):
+            return False                                  # 00, 25.12.: vor Geraeten, Positivliste und realpath
         if roh.lower() in GERAETE:
             return True
         if roh.lower().startswith("file:") or roh.startswith(("\\\\", "//")):
@@ -107,6 +225,8 @@ def _zugriff(pfad, schreibend: bool) -> bool:
         r = os.path.realpath(roh).lower()
         if r.startswith("\\\\?\\") and not r.startswith("\\\\?\\unc\\"):
             r = r[4:]
+        if hart_gesperrt(r):
+            return False                                  # auch nach Aufloesung (Kurzname, Verknuepfung)
         return _unter(r, liste)
     except Exception:                                     # noqa: BLE001 - lieber sperren als raten
         return False
@@ -252,7 +372,7 @@ def _proactor_umhuellen():
 
 
 def einschalten(*ordner, lesend=()):
-    erlauben(tempfile.gettempdir(), *ordner)
+    erlauben(tempfile.tempdir or tempfile.gettempdir(), *ordner)   # im Laeufer fest gesetzt, keine Probe
     lesend_erlauben(sys.base_prefix, sys.prefix, os.path.dirname(os.path.abspath(__file__)), *lesend)  # + eigene Quelle
     global SYSTEM_KERNEL32
     pfad = _systempfad_bestimmen()                        # vor dem Haken: ctypes laedt hier noch ungeprueft
@@ -269,11 +389,10 @@ if __name__ == "__main__":
         (extra if argv[0] == "--erlaube" else nur_lesen).append(os.path.abspath(argv[1]))
         argv = argv[2:]
     ordner = os.path.abspath(argv[0])
-    for o in [ordner, *extra, *nur_lesen]:
-        grund = ordner_pruefen(o)
-        if grund:                                         # vor jedem Zugriff abbrechen (00, 25.12.)
-            print(f"WAECHTER: {grund}")
-            sys.exit(2)
+    grund = startpruefung(ordner, extra, nur_lesen) or temp_festlegen()
+    if grund:                                             # vor jedem Zugriff abbrechen (00, 25.12.)
+        print(f"WAECHTER: {grund}")
+        sys.exit(2)
     os.chdir(ordner)
     sys.path.insert(0, ordner)
     sys.dont_write_bytecode = True
