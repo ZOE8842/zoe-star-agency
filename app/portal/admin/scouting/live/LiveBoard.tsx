@@ -44,12 +44,20 @@ export default function LiveBoard({ board }: { board: BoardView }) {
 
   // letzte Region merken
   useEffect(() => {
-    const saved = window.localStorage.getItem(MARKET_KEY);
-    if (saved === "DE" || saved === "FR" || saved === "ALL") setMarket(saved);
+    try {
+      const saved = window.localStorage.getItem(MARKET_KEY);
+      if (saved === "DE" || saved === "FR" || saved === "ALL") setMarket(saved);
+    } catch {
+      // Bei gesperrtem Speicher bleibt der Filter auf "Alle".
+    }
   }, []);
   const chooseMarket = (m: MarketFilter) => {
     setMarket(m);
-    window.localStorage.setItem(MARKET_KEY, m);
+    try {
+      window.localStorage.setItem(MARKET_KEY, m);
+    } catch {
+      // Die Auswahl gilt weiterhin in der geoeffneten Ansicht.
+    }
   };
 
   // Neu laden nur bei sichtbarem Tab
