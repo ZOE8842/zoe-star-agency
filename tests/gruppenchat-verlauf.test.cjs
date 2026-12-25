@@ -171,3 +171,66 @@ test("Antwort aus dem Verlauf kehrt nur nach Erfolg zur neuesten Seite zurück",
     if(!success){assert.ok(!changes.includes(""));assert.match(changes.at(-1),/nicht bestätigt/);}
   }
 });
+
+function delivery(fault=""){
+  const writes=[],updates=[],invalidations=[];
+  const from=table=>{
+    const f={};
+    const q={
+      select(){return q},eq(k,v){f[k]=v;return q},
+      single:async()=>({data:table==="profiles"?{role:"creator"}:fault==="insert"?null:{id:"sent"}}),
+      maybeSingle:async()=>({data:table==="conversations"?{type:["channel","dm"].includes(fault)?fault:"group"}:{role:"member"}}),
+      insert(data){writes.push(data);return q},
+      update(data){f.data=data;return q},
+      or(condition){
+        updates.push({table,f,condition});
+        if(fault==="transport")throw Error("offline");
+        return {error:table===fault?{}:null};
+      },
+    };
+    return q;
+  };
+  const mod=actions({
+    "next/cache":{revalidatePath:path=>{invalidations.push(path);if(fault==="cache")throw Error("reload")}},
+    "@/lib/supabase/server":{createClient:async()=>({auth:{getUser:async()=>({data:{user:{id:"me"}}})},from})},
+    "@supabase/supabase-js":{createClient:()=>({from})},
+    "@/lib/audit/log":{},
+  });
+  return {writes,updates,invalidations,submit:()=>mod.sendToConversation({conversationId:"g",body:"Lokales Beispiel",requires_ack:true})};
+}
+test("Zeitstempel für Gruppe und Absender dürfen nur vorwärts laufen",async()=>{
+  const f=delivery();
+  const r=await f.submit();
+  assert.equal(r.ok,true);
+  assert.equal(r.warning,undefined);
+  assert.equal(f.writes[0].requires_ack,false);
+  assert.equal(f.updates.length,2);
+  for(const {table,f:filters,condition} of f.updates){
+    const key=table==="conversations"?"last_message_at":"last_read_at";
+    assert.equal(filters.data[key],f.writes[0].sent_at);
+    assert.equal(condition,key+".is.null,"+key+".lt."+f.writes[0].sent_at);
+    if(table==="conversation_members"){
+      assert.equal(filters.profile_id,"me");
+      assert.equal(filters.conversation_id,"g");
+    }else assert.equal(filters.id,"g");
+  }
+  assert.ok(f.invalidations.includes("/portal/admin/inbox/groups"));
+});
+test("Nacharbeit nach bestätigtem Versand löst keine zweite Einfügung aus",async()=>{
+  for(const fault of ["conversations","conversation_members","transport","cache"]){
+    const f=delivery(fault);
+    const r=await f.submit();
+    assert.equal(r.ok,true);
+    assert.equal(r.id,"sent");
+    assert.match(r.warning,/gespeichert/);
+    assert.equal(f.writes.length,1);
+  }
+});
+test("Ohne Bestätigung kein Zeitstempel und kein Gruppeneintrag für Direktnachrichten oder fremden Channel",async()=>{
+  for(const fault of ["channel","dm","insert"]){
+    const f=delivery(fault);
+    assert.equal((await f.submit()).ok,false);
+    assert.equal(f.updates.length,0);
+    assert.equal(f.writes.length,fault==="insert"?1:0);
+  }
+});

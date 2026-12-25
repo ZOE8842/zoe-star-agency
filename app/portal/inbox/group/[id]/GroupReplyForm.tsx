@@ -21,7 +21,7 @@ export function GroupReplyForm({ conversationId, showAckToggle = false, viewingH
   function submit(e: React.FormEvent) {
     e.preventDefault();
     setError(null);
-    if (body.trim().length < 1) return;
+    if (isPending || body.trim().length < 1) return;
     startTransition(async () => {
       try {
         const r = await sendToConversation({
@@ -35,8 +35,13 @@ export function GroupReplyForm({ conversationId, showAckToggle = false, viewingH
         }
         setBody("");
         setRequiresAck(false);
-        if (viewingHistory) router.replace(`/portal/inbox/group/${conversationId}`);
-        else router.refresh();
+        if (r.warning) setError(r.warning);
+        try {
+          if (viewingHistory) router.replace(`/portal/inbox/group/${conversationId}`);
+          else router.refresh();
+        } catch {
+          setError("Nachricht gespeichert. Bitte den Verlauf neu laden.");
+        }
       } catch {
         setError("Versand nicht bestätigt. Bitte vor einem neuen Versuch den Verlauf prüfen.");
       }
@@ -46,6 +51,7 @@ export function GroupReplyForm({ conversationId, showAckToggle = false, viewingH
   return (
     <form onSubmit={submit} className="border-t border-cream/[0.06] pt-4 mt-6">
       <textarea
+        disabled={isPending}
         value={body}
         onChange={(e) => setBody(e.target.value)}
         rows={3}
@@ -57,6 +63,7 @@ export function GroupReplyForm({ conversationId, showAckToggle = false, viewingH
         <label className="mt-3 flex items-center gap-2 text-cream/55 text-[10px] uppercase tracking-[0.25em] cursor-pointer select-none">
           <input
             type="checkbox"
+            disabled={isPending}
             checked={requiresAck}
             onChange={(e) => setRequiresAck(e.target.checked)}
             className="accent-champagne"

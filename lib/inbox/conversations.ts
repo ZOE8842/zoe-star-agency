@@ -236,7 +236,7 @@ export async function sendToConversation(input: {
   body: string;
   /** Channel-Posts mit requires_ack: Empfaenger sehen einen "Bestaetigen"-Button. */
   requires_ack?: boolean;
-}): Promise<{ ok: boolean; id?: string; error?: string }> {
+}): Promise<{ ok: boolean; id?: string; warning?: string; error?: string }> {
   try {
     const { user, profileRole } = await requireConversationMember(input.conversationId);
     const body = input.body.trim();
@@ -252,7 +252,7 @@ export async function sendToConversation(input: {
       .select("type")
       .eq("id", input.conversationId)
       .maybeSingle();
-    if (!convMeta) return { ok: false, error: "Conversation nicht gefunden." };
+    if (!convMeta || !["group", "channel", "event"].includes(convMeta.type)) return { ok: false, error: "Conversation nicht gefunden." };
     if (convMeta.type === "channel" && profileRole !== "admin" && profileRole !== "manager") {
       return { ok: false, error: "In Channels schreiben nur Admin/Manager." };
     }
@@ -277,25 +277,36 @@ export async function sendToConversation(input: {
       })
       .select("id")
       .single();
-    if (mErr || !msg) return { ok: false, error: mErr?.message ?? "Insert fehlgeschlagen." };
+    if (mErr || !msg?.id) {
+      return { ok: false, error: "Versand nicht bestätigt. Bitte vor einem neuen Versuch den Verlauf prüfen." };
+    }
 
-    // last_message_at auf Conversation pflegen
-    await sb
-      .from("conversations")
-      .update({ last_message_at: nowIso })
-      .eq("id", input.conversationId);
-
-    // last_read_at fuer Sender selbst (er hat ja gerade gesendet)
-    await sb
-      .from("conversation_members")
-      .update({ last_read_at: nowIso })
-      .eq("conversation_id", input.conversationId)
-      .eq("profile_id", user.id);
-
-    revalidatePath(`/portal/inbox/group/${input.conversationId}`);
-    revalidatePath("/portal/inbox");
-    revalidatePath(`/portal/admin/inbox/groups/${input.conversationId}`);
-    return { ok: true, id: msg.id };
+    // Die Nachricht ist gespeichert. Nacharbeiten dürfen weder einen zweiten
+    // Versand nahelegen noch bei überholten Antworten die Zeit zurücksetzen.
+    const warning = "Nachricht gespeichert. Die Übersicht ist möglicherweise noch nicht aktuell.";
+    let incomplete = false;
+    try {
+      const [group, member] = await Promise.all([
+        sb.from("conversations").update({ last_message_at: nowIso })
+          .eq("id", input.conversationId)
+          .or(`last_message_at.is.null,last_message_at.lt.${nowIso}`),
+        sb.from("conversation_members").update({ last_read_at: nowIso })
+          .eq("conversation_id", input.conversationId).eq("profile_id", user.id)
+          .or(`last_read_at.is.null,last_read_at.lt.${nowIso}`),
+      ]);
+      incomplete = !!(group.error || member.error);
+    } catch {
+      incomplete = true;
+    }
+    try {
+      revalidatePath(`/portal/inbox/group/${input.conversationId}`);
+      revalidatePath("/portal/inbox");
+      revalidatePath("/portal/admin/inbox/groups");
+      revalidatePath(`/portal/admin/inbox/groups/${input.conversationId}`);
+    } catch {
+      incomplete = true;
+    }
+    return incomplete ? { ok: true, id: msg.id, warning } : { ok: true, id: msg.id };
   } catch (e) {
     return { ok: false, error: e instanceof Error ? e.message : "Fehler" };
   }
