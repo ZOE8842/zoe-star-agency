@@ -186,26 +186,26 @@ class WorkerTests(unittest.TestCase):
     def test_ohne_auftrag_kein_geraet(self):
         api = FakeAuftragApi([])
         erzeugt = []
-        pv.worker(api, {"skripte": "x"}, "zoelandoo", geraet_fabrik=lambda a: erzeugt.append(a), schlafen=lambda s: None)
+        pv.worker(api, {"skripte": "x"}, "zoelandoo", vorbereitung=lambda k: object(), kopier_pruefung=lambda: True, geraet_fabrik=lambda a, sp: erzeugt.append(a), schlafen=lambda s: None)
         self.assertEqual(erzeugt, []); self.assertEqual(api.calls, [])
 
     def test_ein_auftrag_genau_eine_nachricht(self):
         api, g = FakeAuftragApi([dict(AUFTRAG)]), WorkerGeraet()
-        pv.worker(api, {"skripte": "x"}, "zoelandoo", geraet_fabrik=lambda a: g, schlafen=lambda s: None)
+        pv.worker(api, {"skripte": "x"}, "zoelandoo", vorbereitung=lambda k: object(), kopier_pruefung=lambda: True, geraet_fabrik=lambda a, sp: g, schlafen=lambda s: None)
         self.assertEqual(len(g.gesendet), 1); self.assertEqual(api.fertig, [(7, "gesendet")])
         self.assertGreaterEqual(api.beats, 4)          # vor Profil, vor claim, vor issue, vor dem Tipp
 
     def test_lease_weg_vor_tipp_nichts_gesendet(self):
         api, g = FakeAuftragApi([dict(AUFTRAG)], beat_ok=lambda n: n < 4), WorkerGeraet()
-        pv.worker(api, {"skripte": "x"}, "zoelandoo", geraet_fabrik=lambda a: g, schlafen=lambda s: None)
+        pv.worker(api, {"skripte": "x"}, "zoelandoo", vorbereitung=lambda k: object(), kopier_pruefung=lambda: True, geraet_fabrik=lambda a, sp: g, schlafen=lambda s: None)
         self.assertEqual(g.gesendet, []); self.assertEqual(api.fertig, [(7, "fehler")])
 
     def test_testeintrag_nur_mit_praefix(self):
         api, g = FakeAuftragApi([dict(AUFTRAG)], plan_origin="test"), WorkerGeraet()
-        pv.worker(api, {"skripte": "x"}, "zoelandoo", geraet_fabrik=lambda a: g, schlafen=lambda s: None)
+        pv.worker(api, {"skripte": "x"}, "zoelandoo", vorbereitung=lambda k: object(), kopier_pruefung=lambda: True, geraet_fabrik=lambda a, sp: g, schlafen=lambda s: None)
         self.assertEqual(g.gesendet, []); self.assertEqual(api.fertig, [(7, "fehler")])
         api2, g2 = FakeAuftragApi([dict(AUFTRAG)], plan_origin="test"), WorkerGeraet()
-        pv.worker(api2, {"skripte": "x"}, "zoelandoo", test_praefix=True, geraet_fabrik=lambda a: g2, schlafen=lambda s: None)
+        pv.worker(api2, {"skripte": "x"}, "zoelandoo", test_praefix=True, vorbereitung=lambda k: object(), kopier_pruefung=lambda: True, geraet_fabrik=lambda a, sp: g2, schlafen=lambda s: None)
         self.assertTrue(g2.gesendet[0].startswith("TEST – bitte ignorieren"))
 
     def test_ohne_worker_kein_versand_moeglich(self):
@@ -249,3 +249,65 @@ class P1Tests(unittest.TestCase):
         for p in (None, "", True, 7, lambda: False):
             with self.assertRaises(pv.Stopp):
                 pv.FoldGeraet("kein_ordner", p)
+
+
+
+# ---------------------------------------------------------------- Fehlerabschluss 25.12.: erst bereit, dann abholen
+class VorbereitungTests(unittest.TestCase):
+    def test_fold_belegt_kein_auftrag_abgeholt(self):
+        api = FakeAuftragApi([dict(AUFTRAG)])
+        def belegt(k):
+            raise pv.Stopp("Fold belegt")
+        with self.assertRaises(pv.Stopp):
+            pv.worker(api, {"skripte": "x"}, "zoelandoo", vorbereitung=belegt, geraet_fabrik=lambda a, sp: None, schlafen=lambda s: None)
+        self.assertEqual(len(api.auftraege), 1)                 # Auftrag liegt weiter in der Warteschlange
+        self.assertEqual(api.fertig, [])
+
+    def test_sperre_wird_an_das_geraet_gegeben(self):
+        api, gesehen = FakeAuftragApi([dict(AUFTRAG)]), []
+        marke = object()
+        def fabrik(beat, sperre):
+            gesehen.append(sperre); return WorkerGeraet()
+        pv.worker(api, {"skripte": "x"}, "zoelandoo", vorbereitung=lambda k: marke, kopier_pruefung=lambda: True,
+                  geraet_fabrik=fabrik, schlafen=lambda s: None)
+        self.assertEqual(gesehen, [marke])                       # dieselbe Sperre, keine zweite
+        self.assertEqual(api.fertig, [(7, "gesendet")])
+
+    def test_kopierdienst_weg_kein_weiterer_auftrag(self):
+        api = FakeAuftragApi([dict(AUFTRAG), dict(AUFTRAG, id=8)])
+        zustand = iter([True, False])                            # beim 2. Abholen ist der Dienst weg
+        pv.worker(api, {"skripte": "x"}, "zoelandoo", vorbereitung=lambda k: object(), kopier_pruefung=lambda: next(zustand),
+                  geraet_fabrik=lambda a, sp: WorkerGeraet(), schlafen=lambda s: None)
+        self.assertEqual(api.fertig, [(7, "gesendet")]); self.assertEqual(len(api.auftraege), 1)
+
+    def test_vorbereiten_wandelt_belegt_in_stopp(self):
+        import types
+        mod = types.ModuleType("fold_sperre")
+        def holen(wer):
+            raise SystemExit("Fold ist gerade von einem anderen Sende-Programm belegt")
+        mod.holen = holen
+        alt_mod, alt_k = sys.modules.get("fold_sperre"), pv.kopierdienst_bereit
+        sys.modules["fold_sperre"] = mod
+        try:
+            with self.assertRaises(pv.Stopp):
+                pv.vorbereiten({"skripte": "x"})
+            mod.holen = lambda wer: "handle"
+            pv.kopierdienst_bereit = lambda: False
+            with self.assertRaises(pv.Stopp):
+                pv.vorbereiten({"skripte": "x"})
+            pv.kopierdienst_bereit = lambda: True
+            self.assertEqual(pv.vorbereiten({"skripte": "x"}), "handle")
+        finally:
+            pv.kopierdienst_bereit = alt_k
+            if alt_mod is None:
+                sys.modules.pop("fold_sperre", None)
+            else:
+                sys.modules["fold_sperre"] = alt_mod
+
+    def test_kopierdienst_ohne_start_nicht_bereit(self):
+        alt = pv.KOPIERDIENST
+        try:
+            pv.KOPIERDIENST = ("127.0.0.1", 1)                   # Port 1: nie offen
+            self.assertFalse(pv.kopierdienst_bereit(starten=False))
+        finally:
+            pv.KOPIERDIENST = alt

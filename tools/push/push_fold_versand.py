@@ -306,7 +306,7 @@ VOR_DEM_SENDEN = ("Eingabefeld nicht gefunden", "eingefügter Text stimmt nicht"
 class FoldGeraet:
     """Nutzt die erprobten Schulungsfunktionen (schulung_senden / tiktok_ui). AM GERÄT NOCH NICHT GETESTET."""
 
-    def __init__(self, skripte: str, pruefung):
+    def __init__(self, skripte: str, pruefung, sperre=None):
         # Codex-P1 7.2: nur mit gültigem, laufendem Auftrag (Herzschlag in der DB), kein Freitext, keine bloße Nummer
         if not callable(pruefung) or pruefung() is not True:
             raise Stopp("kein gültiger Versandauftrag")
@@ -322,7 +322,8 @@ class FoldGeraet:
         # bei unbekanntem Namen das Programm (sys.exit). Für den Push-Versand abschalten; die Identität sichert der
         # @Benutzername-Abgleich in chat_oeffnen und der Server-Abgleich in claim.
         ss.vl.username_setzen = lambda *a, **k: None
-        self._sperre = fold_sperre.holen("Push-Linkversand")   # gerätweite Sperre (kein zweites Sende-Programm)
+        # gerätweite Sperre (kein zweites Sende-Programm). Seit 25.12. nimmt der Worker sie schon VOR dem Abholen.
+        self._sperre = sperre if sperre is not None else fold_sperre.holen("Push-Linkversand")
         log("Gerät geprüft: DE-Fold")
 
     def absender_pruefen(self, absender: str) -> None:
@@ -475,7 +476,53 @@ def ergebnis_status(ergebnis: str) -> str:
     return "fehler"
 
 
-def worker(api, konf, absender, test_praefix=False, max_auftraege=0, schlafen=time.sleep, geraet_fabrik=None) -> int:
+KOPIERDIENST = ("127.0.0.1", 8765)
+KOPIERSEITE = Path(r"C:\ZOE_RUNTIME\kopierseite")
+
+
+def kopierdienst_bereit(starten: bool = True, warten: float = 3.0) -> bool:
+    """25.12.: Der Textkörper geht über die Kopier-Seite (localhost:8765 per adb reverse). Läuft der lokale Dienst
+    nicht, scheitert jeder Versand vor dem Senden. Prüfen und bei Bedarf wie R1_SENDEN.bat starten (nur 127.0.0.1)."""
+    import subprocess
+    def offen():
+        # Prüf-Agent P2: nicht nur „Port offen“, sondern wirklich die Kopier-Seite (fremder Dienst auf 8765 zählt nicht)
+        try:
+            ohne_proxy = urllib.request.build_opener(urllib.request.ProxyHandler({}))   # lokal, nie über einen Proxy
+            with ohne_proxy.open(f"http://{KOPIERDIENST[0]}:{KOPIERDIENST[1]}/k.html", timeout=2) as r:
+                return r.status == 200 and b"KOPIEREN" in r.read(4096)
+        except Exception:  # noqa: BLE001
+            return False
+    if offen():
+        return True
+    if not starten or not (KOPIERSEITE / "k.html").exists():
+        return False
+    subprocess.Popen([sys.executable, "-m", "http.server", str(KOPIERDIENST[1]), "--bind", KOPIERDIENST[0]],
+                     cwd=str(KOPIERSEITE), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                     creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0) | getattr(subprocess, "DETACHED_PROCESS", 0))
+    ende = time.time() + warten
+    while time.time() < ende:
+        if offen():
+            return True
+        time.sleep(0.3)
+    return False
+
+
+def vorbereiten(konf):
+    """25.12. (Fehlerabschluss): Fold-Sperre und Kopierdienst VOR dem ersten Abholen. Ist etwas nicht bereit,
+    wird KEIN Auftrag abgeholt (sonst entstünde nach Lease-Ablauf ein unnötiger Unklar-Fall)."""
+    sys.path.insert(0, konf["skripte"])
+    import fold_sperre  # noqa: E402
+    try:
+        sperre = fold_sperre.holen("Push-Linkversand")
+    except SystemExit as e:                                   # fold_sperre meldet "belegt" per SystemExit
+        raise Stopp("Fold belegt (anderes Sende-Programm): " + str(e)) from None
+    if not kopierdienst_bereit():
+        raise Stopp("Kopierdienst 127.0.0.1:8765 nicht erreichbar")
+    return sperre
+
+
+def worker(api, konf, absender, test_praefix=False, max_auftraege=0, schlafen=time.sleep, geraet_fabrik=None,
+           vorbereitung=None, kopier_pruefung=None) -> int:
     """Holt nacheinander Aufträge ab, die Nesip in der App angelegt hat (je Auftrag genau eine Person).
     Ohne Auftrag: kein Gerätezugriff, kein Versand. Stopp (übrige Aufträge bleiben "wartet") bei: falschem Absender,
     Warnhinweis, unklarem Versand, 3 Fehlern in Folge, 4 nicht eindeutig geöffneten Chats in Folge."""
@@ -483,7 +530,13 @@ def worker(api, konf, absender, test_praefix=False, max_auftraege=0, schlafen=ti
     geraet, n, folge, folge_chat = None, 0, 0, 0
     zahl = {"gesendet": 0, "fehler": 0, "uebersprungen": 0, "unklar": 0}
     roh_issue = api.issue
+    # erst Fold-Sperre + Kopierdienst, dann (und nur dann) Aufträge abholen; Sperre bleibt bis Prozessende
+    sperre = (vorbereitung or vorbereiten)(konf)
     while not max_auftraege or n < max_auftraege:
+        # Prüf-Agent P2: Kopierdienst vor JEDEM Abholen erneut prüfen (Ausfall mitten im Lauf -> kein neuer Auftrag)
+        if not (kopier_pruefung or kopierdienst_bereit)():
+            log("STOPP: Kopierdienst nicht erreichbar. Kein weiterer Auftrag abgeholt.")
+            break
         h = api.auftrag_holen()
         o = h.get("order") if h.get("ok") else None
         if not o:
@@ -509,7 +562,7 @@ def worker(api, konf, absender, test_praefix=False, max_auftraege=0, schlafen=ti
                 api.issue = lambda c, r: (lambda i: {**i, "message": "TEST – bitte ignorieren\n\n" + i["message"]}
                                           if i.get("ok") and i.get("message") else i)(roh_issue(c, r))
             if geraet is None:
-                geraet = (geraet_fabrik or (lambda x: FoldGeraet(konf["skripte"], x)))(beat)
+                geraet = (geraet_fabrik(beat, sperre) if geraet_fabrik else FoldGeraet(konf["skripte"], beat, sperre))
             geraet.zur_uebersicht()
             w = geraet.warnung(voll=True)
             if w:
