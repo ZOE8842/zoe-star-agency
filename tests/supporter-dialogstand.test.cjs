@@ -87,3 +87,19 @@ test("Kein aktives Supporter-Symbol bei veraltetem Stand oder ausgefallener Quel
   assert.doesNotMatch(ui.nodes.header.innerHTML, /data-a="alerts"/);
   assert.match(ui.nodes.header.innerHTML, /data-a="bell"/);
 });
+
+for (const why of ["Zeitablauf", "Lesefehler", "Quelle"]) test("LIVE-Zähler nach " + why + " ausblenden und wiederherstellen", async () => {
+  const ui = await mount();
+  assert.match(ui.nodes.aside.innerHTML, /LIVE-Scouting<b class="num">3/);
+  assert.match(ui.nodes["#body"].innerHTML, /4 für dich noch ungeprüft/);
+  if (why === "Zeitablauf") ui.expire();
+  else await ui.update(why === "Lesefehler" ? null : {feedOK:false});
+  assert.match(ui.nodes["#results"].innerHTML, /Aktuelle LIVE-Daten fehlen/);
+  assert.doesNotMatch(ui.nodes.aside.innerHTML, /LIVE-Scouting<b/);
+  assert.doesNotMatch(ui.nodes["#top"].innerHTML, /noch ungeprüft/);
+  assert.doesNotMatch(ui.nodes['[data-a="watch"]'].innerHTML, /<b>1/);
+  await ui.update({});
+  assert.match(ui.nodes.aside.innerHTML, /LIVE-Scouting<b class="num">3/);
+  assert.match(ui.nodes["#top"].innerHTML, /4 für dich noch ungeprüft/);
+  assert.match(ui.nodes['[data-a="watch"]'].innerHTML, /<b>1/);
+});
