@@ -30,7 +30,7 @@ export function BrandLogo({ market, size = 96, className = "" }: Props) {
       setChosen(market);
       return;
     }
-    setChosen(readRegion(typeof window === "undefined" ? null : window.localStorage));
+    setChosen(readRegion());
   }, [market]);
 
   const box = { width: size, height: size };

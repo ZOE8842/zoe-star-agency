@@ -21,7 +21,7 @@ const LINKS: ScoutLink[] = [
 function rememberMarket(m: "DE" | "FR") {
   document.cookie = regionCookie(m, window.location.protocol === "https:");
   // ZOE 1.4: auch fuer die Login-Seite merken (Land vor der Anmeldung)
-  rememberRegion(m, window.localStorage);
+  rememberRegion(m);
 }
 
 export function ScoutPanel({

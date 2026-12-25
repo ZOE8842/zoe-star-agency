@@ -27,6 +27,37 @@ test('Land vor der Anmeldung: zuletzt gewählt, sonst DE, Fehler im Speicher erg
   assert.equal(b.readRegion(null), 'DE')
 })
 
+test('Land vor der Anmeldung: auch ein blockierter localStorage-Getter darf das Login-Logo nicht abbrechen', async () => {
+  const {default: ts} = await import('typescript')
+  const {runInNewContext} = await import('node:vm')
+  const win = {get localStorage() { throw new Error('Zugriff gesperrt') }}
+  const load = (file, imports) => {
+    const {outputText} = ts.transpileModule(read(file), {fileName: file, compilerOptions: {
+      target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX,
+    }})
+    const exports = {}
+    runInNewContext(outputText, {exports, window: win, require: key => imports[key]})
+    return exports
+  }
+  const brand = load('lib/zoe-ui/brand.ts', {})
+  let chosen
+  const {BrandLogo} = load('components/zoe-ui/BrandLogo.tsx', {
+    '@/lib/zoe-ui/brand': brand,
+    react: {useEffect: fn => fn(), useState: initial => [initial, v => {chosen = v}]},
+    'react/jsx-runtime': {jsx: (_, attrs) => attrs},
+  })
+  BrandLogo({})
+  assert.equal(chosen, 'DE')
+  assert.equal(BrandLogo({market: 'FR'}).src, brand.brandFor('FR').src)
+  assert.doesNotThrow(() => brand.rememberRegion('FR'))
+  const mem = new Map()
+  Object.defineProperty(win, 'localStorage', {value: {getItem: k => mem.get(k), setItem: (k,v) => mem.set(k,v)}})
+  brand.rememberRegion('FR')
+  BrandLogo({})
+  assert.equal(chosen, 'FR')
+  assert.equal(brand.readRegion(null), 'DE')
+})
+
 test('Keine alten Markenbilder mehr in App und Komponenten', () => {
   const out = execSync('git grep -n -E "zoe_monogram_v3|zoe_lockup|zoe_avatar_|brand/avatar-" -- app components lib || true', {cwd: new URL('..', import.meta.url)}).toString()
   assert.equal(out.trim(), '')

@@ -36,7 +36,7 @@ const LINKS: ZoeLink[] = [
 function rememberMarket(m: ZoeMarket) {
   document.cookie = regionCookie(m, window.location.protocol === "https:");
   // ZOE 1.4: auch fuer die Login-Seite merken (Land vor der Anmeldung)
-  rememberRegion(m, window.localStorage);
+  rememberRegion(m);
 }
 const REFRESH_MS = 60_000;
 // Drei verpasste Aktualisierungen: Stand gilt als veraltet, LIVE-Kennzeichen "unklar"

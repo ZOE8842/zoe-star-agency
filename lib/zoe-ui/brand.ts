@@ -40,7 +40,16 @@ export function parseRegion(v: unknown): BrandMarket {
   return v === "FR" ? "FR" : "DE";
 }
 
-export function rememberRegion(market: BrandMarket, storage: Pick<Storage, "setItem"> | null): void {
+// Einige Browser sperren schon den Zugriff auf window.localStorage, noch vor getItem/setItem.
+function regionStorage(): Storage | null {
+  try {
+    return typeof window === "undefined" ? null : window.localStorage;
+  } catch {
+    return null;
+  }
+}
+
+export function rememberRegion(market: BrandMarket, storage: Pick<Storage, "setItem"> | null = regionStorage()): void {
   try {
     storage?.setItem(REGION_KEY, market);
   } catch {
@@ -48,7 +57,7 @@ export function rememberRegion(market: BrandMarket, storage: Pick<Storage, "setI
   }
 }
 
-export function readRegion(storage: Pick<Storage, "getItem"> | null): BrandMarket {
+export function readRegion(storage: Pick<Storage, "getItem"> | null = regionStorage()): BrandMarket {
   try {
     return parseRegion(storage?.getItem(REGION_KEY));
   } catch {

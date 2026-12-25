@@ -33,8 +33,11 @@ export function ZoeSwitch() {
   const [market, setMarket] = useState<BrandMarket | null>(null);
   const pathname = usePathname() ?? "";
   useEffect(() => {
-    const m = /(?:^|; )zoe_admin_region=(DE|FR)/.exec(document.cookie)?.[1] as BrandMarket | undefined;
-    try { setMarket(m ?? readRegion(window.localStorage)); } catch { setMarket(m ?? "DE"); }
+    let m: BrandMarket | undefined;
+    try {
+      m = /(?:^|;\s*)zoe_admin_region=(DE|FR)(?:;|$)/.exec(document.cookie)?.[1] as BrandMarket | undefined;
+    } catch { /* Auch das optionale Land-Cookie kann gesperrt sein. */ }
+    setMarket(m ?? readRegion());
   }, [pathname]);
   useEffect(() => {
     // Gleicher Schluessel wie ZOE 1.1 (brand.js) und PlanungStart
@@ -87,7 +90,7 @@ export function ZoeSwitch() {
   function switchMarket(next: BrandMarket) {
     if (market === next) return;
     document.cookie = regionCookie(next, window.location.protocol === "https:");
-    try { rememberRegion(next, window.localStorage); } catch {}
+    rememberRegion(next);
     try { window.sessionStorage.setItem("zoe:market", next); } catch {}
     // DE-only planning has no FR equivalent. Go to the FR dashboard.
     if (active === "planung" && next === "FR") window.location.assign(ZOE_START);
