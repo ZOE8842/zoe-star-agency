@@ -9,30 +9,44 @@ const {outputText} = ts.transpileModule(source, {fileName: "RefreshButton.tsx", 
   jsx: ts.JsxEmit.ReactJSX, target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS,
 }});
 
-function mount(reply) {
+function mount(reply, path="/portal/admin/events") {
   const calls = [], views = [], exports = {};
-  let time = 0, start, cookie = "zoe_admin_region=DE";
+  let time = 1_000_000, start, cookie = "zoe_admin_region=DE", selected = "DE", overlay = null;
+  const effects = [], timers = [], events = {};
+  const button = () => selected ? {dataset:{a:"market-"+selected,zoeRefreshMarket:selected}} : null;
+  const select = key => {
+    if (key.includes("data-zoe-overlay")) return overlay;
+    if (key.includes("data-zoe-refresh-market")) return button();
+    return null;
+  };
   const modules = {
     react: {
-      useRef: current => ({current}), useEffect() {}, useLayoutEffect() {},
+      useRef: current => ({current}), useEffect(fn) {effects.push(fn)}, useLayoutEffect() {},
       useState: initial => [initial, v => views.push(v)],
       useCallback(fn) { if (fn.constructor.name === "AsyncFunction") start = fn; return fn },
     },
     "react/jsx-runtime": {jsx() {}, jsxs() {}},
-    "next/navigation": {useRouter: () => ({refresh() {}}), usePathname: () => "/portal/admin/events"},
+    "next/navigation": {useRouter: () => ({refresh() {}}), usePathname: () => path},
   };
   const ctx = {
     setCookie(value){ cookie = value }, advance(ms){ time += ms }, calls, views,
+    setMarket(m){selected=m},
+    overlay(ready){overlay=ready ? {shadowRoot:{querySelector:button,querySelectorAll:()=>button()?[button()]:[]}} : {}},
+    async auto(){ for (const fn of effects) fn(); await new Promise(resolve=>setImmediate(resolve)) },
+    async tick(){ for(const fn of timers) fn(); await new Promise(resolve=>setImmediate(resolve)) },
+    async ready(){ events["zoe:refresh-market"]?.(); await new Promise(resolve=>setImmediate(resolve)) },
   };
   vm.runInNewContext(outputText, {
-    exports, require: key => modules[key], Event,
+    exports, require: key => modules[key], Event, queueMicrotask,
     AbortSignal: {timeout: () => ({})},
     Date: class extends Date { static now(){return time} },
-    document: {querySelector: () => null, get cookie(){
+    document: {querySelector: select, querySelectorAll: k=>select(k)?[select(k)]:[],
+      visibilityState:"visible", addEventListener(){}, get cookie(){
       if (cookie == null) throw Error("gesperrt");
       return cookie;
     }},
-    window: {dispatchEvent() {}, setTimeout(fn, ms){time += ms; fn()}},
+    window: {dispatchEvent() {}, setTimeout(fn, ms){time += ms; fn()},
+      addEventListener(k,fn){events[k]=fn}, setInterval(fn,ms){if(ms===15000)timers.push(fn)}},
     fetch: async (url, opts) => { calls.push({url, opts}); return reply(ctx) },
   });
   exports.RefreshButton();
@@ -51,6 +65,7 @@ for (const failed of [false,true]) test("Marktwechsel beim ersten Auftrag, Fehle
   assert.equal(ui.views.at(-1).kind,"idle");
   assert.equal(ui.calls.length,1);
   // Auch ohne den Ein-Sekunden-Timer ist der neue Markt sofort bedienbar.
+  ui.setMarket("FR");
   await ui.start();
   assert.equal(JSON.parse(ui.calls[1].opts.body).market,"FR");
 });
@@ -60,8 +75,9 @@ test("Gesperrtes Regionscookie startet keinen Auftrag im falschen Markt", async 
   ui.setCookie(null);
   await ui.start();
   assert.equal(ui.calls.length,0);
-  assert.equal(ui.views.at(-1).kind,"fail");
+  assert.equal(ui.views.at(-1).kind,"choose");
   ui.setCookie("zoe_admin_region=FR");
+  ui.setMarket("FR");
   await ui.start();
   assert.equal(JSON.parse(ui.calls[0].opts.body).market,"FR");
 });
@@ -82,4 +98,37 @@ test("Rechtzeitige Quittung im selben Markt bleibt sichtbar",async()=>{
   await ui.start();
   assert.equal(ui.views.at(-1).kind,"done");
   assert.equal(ui.views.at(-1).market,"DE");
+});
+
+for (const cookie of ["", "zoe_admin_region=FRA", "zoe_admin_region=IT",
+    "zoe_admin_region=DE; zoe_admin_region=FR", "zoe_admin_region=FR"]) {
+  test("Marktwahl: kein manueller oder automatischer Start bei fehlendem, falschem oder fremdem Cookie "+cookie, async()=>{
+    const ui=mount(()=>ok({ok:false}));
+    ui.setCookie(cookie);
+    await ui.auto(); await ui.tick(); await ui.start();
+    assert.equal(ui.calls.length,0);
+    assert.equal(ui.views.at(-1).kind,"choose");
+  });
+}
+test("Marktwahl: gemeinsam genutztes Cookie allein ist keine Wahl im Tab",async()=>{
+  const ui=mount(()=>ok({ok:false}));
+  ui.setMarket(null);
+  await ui.auto(); await ui.start();
+  assert.equal(ui.calls.length,0);
+  ui.setMarket("DE");
+  await ui.ready();
+  assert.equal(ui.calls.length,1);
+});
+test("Marktwahl: im ladenden Overlay nie das Cookie eines anderen Tabs verwenden",async()=>{
+  const ui=mount(()=>ok({ok:false}),"/portal/admin/zoe/heute");
+  ui.overlay(false);
+  await ui.auto(); await ui.tick(); await ui.start();
+  assert.equal(ui.calls.length,0);
+  ui.setMarket(null); ui.overlay(true);
+  await ui.tick(); await ui.start();
+  assert.equal(ui.calls.length,0);
+  ui.setMarket("FR");
+  await ui.ready();
+  assert.equal(ui.calls.length,1);
+  assert.equal(JSON.parse(ui.calls[0].opts.body).market,"FR");
 });

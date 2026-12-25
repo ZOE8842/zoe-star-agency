@@ -62,6 +62,7 @@ export function ZoeOverlay({
     const instance = ui.mount(element.current, adapter, { start, market, links, onMarket, roomTest: process.env.NEXT_PUBLIC_VERCEL_ENV === "preview" });
     // ZOE 1.5: eigenes Menue steht -> natives Ersatzmenue (ZoeSwitch) ausblenden
     document.documentElement.dataset.zoeUi = "ready";
+    window.dispatchEvent(new Event("zoe:refresh-market"));
     return () => {
       delete document.documentElement.dataset.zoeUi;
       instance.destroy();
@@ -84,7 +85,7 @@ export function ZoeOverlay({
           Die ZOE-Oberfläche konnte nicht geladen werden.
         </p>
       )}
-      <div ref={element} />
+      <div ref={element} data-zoe-scout-overlay="" />
     </>
   );
 }

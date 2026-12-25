@@ -77,6 +77,7 @@ export function ZoeOverlay({
     const instance = ui.mount(element.current, adapter, { start, market, links, onMarket, roomTest: false /* Update 3 (Nesip 20.12.): kein LIVE-Bild eigener Creator */ });
     // ZOE 1.5: eigenes Menue steht -> natives Ersatzmenue (ZoeSwitch) ausblenden
     document.documentElement.dataset.zoeUi = "ready";
+    window.dispatchEvent(new Event("zoe:refresh-market"));
     return () => {
       delete document.documentElement.dataset.zoeUi;
       instance.destroy();

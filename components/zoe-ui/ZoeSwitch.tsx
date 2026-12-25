@@ -31,6 +31,10 @@ export function ZoeSwitch() {
   // ZOE 1.6.3: Land fuer das Logo (Cookie zoe_admin_region, sonst zuletzt gewaehlt, sonst DE).
   // Bis es feststeht, bleibt der Platz leer (nie kurz die falsche Marke).
   const [market, setMarket] = useState<BrandMarket | null>(null);
+  // Nur eine Wahl im aktuellen Tab darf Aktualisierungsauftraege ausloesen.
+  // Logo und Landvorschlag aus localStorage reichen dafuer nicht aus.
+  const [tabMarket, setTabMarket] = useState<BrandMarket | null>(null);
+  const [cookieError, setCookieError] = useState(false);
   const pathname = usePathname() ?? "";
   useEffect(() => {
     let m: BrandMarket | undefined;
@@ -38,6 +42,9 @@ export function ZoeSwitch() {
       m = /(?:^|;\s*)zoe_admin_region=(DE|FR)(?:;|$)/.exec(document.cookie)?.[1] as BrandMarket | undefined;
     } catch { /* Auch das optionale Land-Cookie kann gesperrt sein. */ }
     setMarket(m ?? readRegion());
+    let saved: string | null = null;
+    try { saved = window.sessionStorage.getItem("zoe:market"); } catch {}
+    setTabMarket(m && saved === m ? m : null);
   }, [pathname]);
   useEffect(() => {
     // Gleicher Schluessel wie ZOE 1.1 (brand.js) und PlanungStart
@@ -69,6 +76,9 @@ export function ZoeSwitch() {
     if (!own) return;
     document.documentElement.dataset.zoeTheme = dark ? "black" : "white";
   }, [own, dark]);
+  useEffect(() => {
+    if (own && tabMarket && market === tabMarket) window.dispatchEvent(new Event("zoe:refresh-market"));
+  }, [own, market, tabMarket, pathname]);
   if (!own) return <ZoeNativeMenu active={active} market={market} />;
   const toggleMode = () => {
     const next = !dark;
@@ -88,17 +98,36 @@ export function ZoeSwitch() {
     </a>
   );
   function switchMarket(next: BrandMarket) {
-    if (market === next) return;
-    document.cookie = regionCookie(next, window.location.protocol === "https:");
+    // Auch ein schon angezeigter Vorschlag kann durch Antippen bestaetigt werden.
+    let sameCookie = false;
+    try {
+      const confirmed = () => {
+        const values = document.cookie.split(";").map(v => v.trim()).filter(v => v.startsWith("zoe_admin_region="));
+        return values.length === 1 && values[0] === "zoe_admin_region=" + next;
+      };
+      sameCookie = confirmed();
+      if (!sameCookie) document.cookie = regionCookie(next, window.location.protocol === "https:");
+      if (!confirmed()) throw new Error("region_not_saved");
+    } catch {
+      setTabMarket(null);
+      setCookieError(true);
+      return;
+    }
+    setCookieError(false);
     rememberRegion(next);
     try { window.sessionStorage.setItem("zoe:market", next); } catch {}
+    if (market === next && sameCookie) {
+      setTabMarket(next);
+      return;
+    }
     // DE-only planning has no FR equivalent. Go to the FR dashboard.
     if (active === "planung" && next === "FR") window.location.assign(ZOE_START);
     else window.location.reload();
   }
   const areas = ZOE_AREAS.filter(a => a.id !== "planung" || market !== "FR");
   const flags = <div role="group" aria-label="Land wählen" className={styles.markets}>
-    {(["DE","FR"] as const).map(m => <button key={m} type="button" aria-pressed={market === m}
+    {(["DE","FR"] as const).map(m => <button key={m} type="button" aria-pressed={tabMarket === m && market === m}
+      data-zoe-refresh-market={m}
       aria-label={m === "DE" ? "Deutschland" : active === "planung" ? "Frankreich · zum Dashboard" : "Frankreich"}
       onClick={() => switchMarket(m)}>
       <span aria-hidden className={m === "DE" ? styles.de : styles.fr} />
@@ -113,6 +142,7 @@ export function ZoeSwitch() {
   const idle = dark ? "hover:bg-neutral-800" : "hover:bg-[#f7f8fb]";
   return (
     <>
+    {cookieError && <p role="status">Die Marktwahl konnte nicht gespeichert werden.</p>}
     <div className={styles.mobile + " min-[1180px]:hidden flex items-start gap-2 " + (dark ? "bg-neutral-950 text-white" : "bg-white text-neutral-900")}
       style={{paddingTop:"env(safe-area-inset-top, 0px)"}}>
     {logo}

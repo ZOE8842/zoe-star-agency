@@ -35,6 +35,7 @@ const REASONS: Record<string, string> = {
 // Jede Anzeige (ausser idle) gilt fuer genau einen Markt (Codex-P2 Runde 2)
 type View =
   | { kind: "idle" }
+  | { kind: "choose"; market: null }
   | { kind: "busy"; market: string }
   | { kind: "cooldown"; market: string }
   | { kind: "done"; at: string | null; market: string }
@@ -49,17 +50,24 @@ function hhmm(iso: string | null | undefined): string | null {
 }
 
 function currentMarket(): "DE" | "FR" | null {
-  // Das Cookie teilen alle Tabs. Im eingeblendeten Dashboard bestimmt die
-  // Auswahl dieses Tabs den Markt fuer Auftrag, Wartezeit und Quittung.
-  const overlay = document.querySelector("[data-zoe-overlay]")?.shadowRoot;
-  const selected = overlay?.querySelector<HTMLElement>('header [data-a^="market-"][aria-pressed="true"]')?.dataset.a;
-  if (selected === "market-DE") return "DE";
-  if (selected === "market-FR") return "FR";
+  // Kein Cookie-Rueckfall, solange das Overlay dieses Tabs noch laedt.
+  const host = document.querySelector("[data-zoe-overlay], [data-zoe-scout-overlay]");
+  if (host) {
+    const pressed = host.shadowRoot?.querySelectorAll<HTMLElement>('header [data-a^="market-"][aria-pressed="true"]');
+    if (pressed?.length !== 1) return null;
+    const a = pressed[0].dataset.a;
+    return a === "market-DE" ? "DE" : a === "market-FR" ? "FR" : null;
+  }
+  // Ohne Overlay muss die bestaetigte Wahl der Leiste zum Regionscookie passen.
+  // Mobil- und Desktop-Leiste zeigen dieselbe Auswahl. Das Login-Logo ist kein Nachweis.
+  const choices = document.querySelectorAll<HTMLElement>('[data-zoe-refresh-market][aria-pressed="true"]');
+  const market = choices[0]?.dataset.zoeRefreshMarket;
+  if (market !== "DE" && market !== "FR") return null;
+  if (Array.from(choices).some(el => el.dataset.zoeRefreshMarket !== market)) return null;
   try {
-    const m = /(?:^|;\s*)zoe_admin_region=(DE|FR)(?:;|$)/.exec(document.cookie)?.[1];
-    return m === "FR" ? "FR" : "DE";
+    const values = document.cookie.split(";").map(v => v.trim()).filter(v => v.startsWith("zoe_admin_region="));
+    return values.length === 1 && values[0] === "zoe_admin_region=" + market ? market : null;
   } catch {
-    // Ohne lesbare Auswahl keinen Auftrag fuer einen geratenen Markt senden.
     return null;
   }
 }
@@ -126,7 +134,7 @@ export function RefreshButton() {
     if (busyRef.current) return;
     const market = currentMarket();
     if (market === null) {
-      setView({ kind: "fail", why: "Land nicht lesbar", market });
+      setView({ kind: "choose", market });
       return;
     }
     busyRef.current = true;
@@ -252,10 +260,12 @@ export function RefreshButton() {
     queueMicrotask(() => { if (active) onShow(); });
     const timer = window.setInterval(tick, 15_000);
     document.addEventListener("visibilitychange", onShow);
+    window.addEventListener("zoe:refresh-market", onShow);
     return () => {
       active = false;
       window.clearInterval(timer);
       document.removeEventListener("visibilitychange", onShow);
+      window.removeEventListener("zoe:refresh-market", onShow);
     };
   }, [start, bereich]);
 
@@ -287,7 +297,7 @@ export function RefreshButton() {
             ? `Aktualisierung fehlgeschlagen (${view.why})`
             : view.kind === "cooldown"
               ? "Der Haupt-PC misst höchstens alle zwei Minuten. Bitte kurz warten."
-              : "Aktualisieren";
+              : view.kind === "choose" ? "Markt wählen" : "Aktualisieren";
 
   const busy = view.kind === "busy";
   const [showInfo, setShowInfo] = useState(false);

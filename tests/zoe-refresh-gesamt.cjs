@@ -3,7 +3,7 @@ const ts=require('typescript'), fs=require('node:fs'),path=require('node:path')
 // FEHLERABSCHLUSS-0559: ZOE_ENGINE=webkit prüft denselben Ablauf im iPhone-nahen Motor
 const pw=require('playwright'),engine=process.env.ZOE_ENGINE==='webkit'?'webkit':'chromium',assert=require('node:assert/strict')
 const read=p=>fs.readFileSync(p,'utf8')
-function bundle(){
+function bundle(classic=false){
  let src='const reg={},cache={};function req(k){if(cache[k])return cache[k];const e=cache[k]={};reg[k](e,req);return e;}'
  for(const [key,file] of Object.entries({'react':'react/react','react/jsx-runtime':'react/react-jsx-runtime','react-dom':'react-dom/react-dom','client':'react-dom/react-dom-client',scheduler:'scheduler/scheduler'})){
   const [pkg,name]=file.split('/'),p=path.join(path.dirname(require.resolve(pkg+'/package.json')),'cjs',name+'.production.js')
@@ -12,6 +12,14 @@ function bundle(){
  const file='components/zoe-ui/RefreshButton.tsx'
  const code=ts.transpileModule(read(file),{fileName:file,compilerOptions:{target:ts.ScriptTarget.ES2022,jsx:ts.JsxEmit.ReactJSX,module:ts.ModuleKind.CommonJS}}).outputText
  src+='reg["next/navigation"]=e=>{e.useRouter=()=>window.router;e.usePathname=()=>location.pathname};reg.ctrl=function(exports,require){\n'+code+'\n};'
+ if(classic){
+   for(const [key,f] of [['@/lib/zoe-ui/entry','lib/zoe-ui/entry.ts'],['@/lib/zoe-ui/brand','lib/zoe-ui/brand.ts'],['bar','components/zoe-ui/ZoeSwitch.tsx']]){
+     const js=ts.transpileModule(read(f),{fileName:f,compilerOptions:{target:ts.ScriptTarget.ES2022,jsx:ts.JsxEmit.ReactJSX,module:ts.ModuleKind.CommonJS}}).outputText
+     src+='reg['+JSON.stringify(key)+']=function(exports,require){\n'+js+'\n};'
+   }
+   src+='reg["next/link"]=e=>{e.__esModule=true;e.default="a"};reg["./ZoeSwitch.module.css"]=e=>{e.__esModule=true;e.default={}};'
+   src+='req("client").createRoot(document.getElementById("bar")).render(req("react").createElement(req("bar").ZoeSwitch));'
+ }
  return src+'window.refreshRoot=req("client").createRoot(document.getElementById("root"));window.refreshRoot.render(req("react").createElement(req("ctrl").RefreshButton));'
 }
 async function run(b,width,watch=0){
@@ -108,10 +116,11 @@ async function run(b,width,watch=0){
 async function blockedStorage(b){
  const page=await b.newPage({serviceWorkers:'block'})
  try{
-  await page.route('**/*',r=>r.fulfill({contentType:'text/html',body:'<div id="root"></div>'}))
+  await page.route('**/*',r=>r.fulfill({contentType:'text/html',body:'<div id="root"></div><div id="mount" data-zoe-overlay></div>'}))
   await page.goto('http://localhost/portal/admin/zoe')
   await page.evaluate(()=>{
    window.router={refresh(){}}
+   document.cookie='zoe_admin_region=FR; Path=/'
    Object.defineProperty(window,'localStorage',{get(){throw new Error('gesperrt')}})
    let now=Date.now()
    Date.now=()=>now
@@ -119,17 +128,58 @@ async function blockedStorage(b){
    const original=window.setInterval.bind(window)
    window.setInterval=(fn,ms)=>ms===15000?(window.tick=fn,7331):original(fn,ms)
    window.posts=0
-   window.fetch=async()=>{
+   window.markets=[]
+   window.fetch=async(_,opts)=>{
+    window.markets.push(JSON.parse(opts.body).market)
     if(++window.posts===1)return Response.json({ok:false,reason:'nicht_verfuegbar'},{status:503})
     return new Promise(()=>{})
    }
   })
   await page.addScriptTag({content:bundle()})
+  await page.waitForFunction(()=>typeof window.tick==='function')
+  await page.locator('[data-zoe-refresh]').click()
+  await page.getByText('Markt wählen').waitFor({timeout:4000})
+  assert.equal(await page.evaluate(()=>{window.tick();return posts}),0,'kein FR-Auftrag im ladenden Overlay')
+  await page.evaluate(()=>{
+    document.querySelector('#mount').attachShadow({mode:'open'}).innerHTML='<header><button aria-pressed="true" data-a="market-DE">DE</button></header>'
+    window.dispatchEvent(new Event('zoe:refresh-market'))
+  })
   await page.getByText('Nur gespeicherte Daten · Haupt-PC nicht verbunden').waitFor({timeout:4000})
+  assert.deepEqual(await page.evaluate(()=>window.markets),['DE'])
   assert.equal(await page.evaluate(()=>{advance(15000);document.dispatchEvent(new Event('visibilitychange')); return posts}),1)
   assert.equal(await page.evaluate(()=>{advance(105000);return posts}),2)
   await page.locator('[aria-busy=true]').waitFor({timeout:4000})
   assert.equal(await page.evaluate(()=>{advance(120000);return posts}),2)
  }finally{await page.close()}
 }
-;(async()=>{const b=await pw[engine].launch(engine==='chromium'?{executablePath:process.env.CHROMIUM||undefined}:{});try{await blockedStorage(b);await Promise.all([320,359,360,375,389,390,430,768,1440].map(w=>run(b,w)));await Promise.all([320,375,390,430].map(w=>run(b,w,123)))}finally{await b.close()}})().catch(e=>{console.error(e);process.exitCode=1})
+async function classicMarket(b){
+ const page=await b.newPage({serviceWorkers:'block'})
+ try{
+  page.setDefaultTimeout(4500)
+  await page.route('**/*',r=>r.fulfill({contentType:'text/html',body:'<div id="bar"></div><div id="root"></div>'}))
+  await page.goto('https://app.example.test/portal/admin/events')
+  await page.evaluate(()=>{
+   document.cookie='zoe_admin_region=FR; Path=/portal/admin'
+   window.router={refresh(){}}
+   window.posts=[]
+   window.fetch=async(_,opts)=>{
+    posts.push(JSON.parse(opts.body))
+    return Response.json({ok:false,reason:'nicht_verfuegbar'},{status:503})
+   }
+  })
+  await page.addScriptTag({content:bundle(true)})
+  const btn=page.locator('[data-zoe-refresh]')
+  await btn.click()
+  await page.getByText('Markt wählen').waitFor()
+  assert.deepEqual(await page.evaluate(()=>posts),[])
+  // Das Cookie allein reicht nicht. Die Flagge in dieser Leiste bestaetigt die Wahl.
+  await page.locator('[data-zoe-refresh-market="FR"]').first().click()
+  await page.getByText('Nur gespeicherte Daten · Haupt-PC nicht verbunden').waitFor()
+  assert.deepEqual(await page.evaluate(()=>posts),[{market:'FR',bereich:'events'}])
+  await page.evaluate(()=>{document.cookie='zoe_admin_region=DE; Path=/portal/admin'})
+  await btn.click()
+  await page.getByText('Markt wählen').waitFor()
+  assert.equal(await page.evaluate(()=>posts.length),1)
+ }finally{await page.close()}
+}
+;(async()=>{const b=await pw[engine].launch(engine==='chromium'?{executablePath:process.env.CHROMIUM||undefined}:{});try{await classicMarket(b);await blockedStorage(b);await Promise.all([320,359,360,375,389,390,430,768,1440].map(w=>run(b,w)));await Promise.all([320,375,390,430].map(w=>run(b,w,123)))}finally{await b.close()}})().catch(e=>{console.error(e);process.exitCode=1})
