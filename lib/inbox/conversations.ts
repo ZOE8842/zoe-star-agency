@@ -277,17 +277,25 @@ export async function sendToConversation(input: {
 
 export async function markConversationRead(
   conversationId: string,
+  newestDisplayedAt: string,
 ): Promise<{ ok: boolean; error?: string }> {
   try {
     const supabase = await createSsr();
     const { data: { user } } = await supabase.auth.getUser();
     if (!user) return { ok: false, error: "Nicht eingeloggt." };
+    // Keine nach der Abfrage eingetroffene Nachricht mitlesen. Auch eine
+    // verspätete Antwort darf einen aktuelleren Lesestand nicht zurücksetzen.
+    const ms = Date.parse(newestDisplayedAt);
+    if (!Number.isFinite(ms) || ms > Date.now()) return { ok: false, error: "Ungültiger Lesestand." };
+    const through = new Date(ms).toISOString();
     const sb = admin();
-    await sb
+    const { error } = await sb
       .from("conversation_members")
-      .update({ last_read_at: new Date().toISOString() })
+      .update({ last_read_at: through })
       .eq("conversation_id", conversationId)
-      .eq("profile_id", user.id);
+      .eq("profile_id", user.id)
+      .or(`last_read_at.is.null,last_read_at.lt.${through}`);
+    if (error) return { ok: false, error: "Lesestand nicht bestätigt." };
     // Inbox-Liste + Bell-Indicator revalidieren — Unread-Badge geht weg.
     // revalidatePath kann aus Server-Component-Render werfen → try/catch.
     try {

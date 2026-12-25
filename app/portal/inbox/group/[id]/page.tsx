@@ -13,6 +13,7 @@ export const dynamic = "force-dynamic";
 
 interface Props {
   params: Promise<{ id: string }>;
+  searchParams: Promise<{ seite?: string | string[] }>;
 }
 
 // Service-Role-Bypass nach Auth-Check: User-Cookie-RLS auf conversations
@@ -28,7 +29,29 @@ function srClient() {
   );
 }
 
-export default async function GroupChatPage({ params }: Props) {
+// Gruppen können mehr Einträge enthalten als die Antwortgrenze des Dienstes.
+async function allRows<T>(
+  read: (first: number, last: number) => PromiseLike<{data: T[] | null; count: number | null; error: unknown}>,
+  key: (row: T) => string,
+) {
+  const rows = new Map<string,T>();
+  let total: number | undefined;
+  do {
+    const first = rows.size;
+    const { data, count, error } = await read(first, first + 499);
+    if (error || !data || count == null || !Number.isSafeInteger(count) || count < 0 ||
+        (total !== undefined && count !== total) || data.length !== Math.min(500, count - first)) return null;
+    total = count;
+    for (const row of data) {
+      const id = key(row);
+      if (!id || rows.has(id)) return null;
+      rows.set(id, row);
+    }
+  } while (rows.size < total);
+  return [...rows.values()];
+}
+
+export default async function GroupChatPage({ params, searchParams }: Props) {
   const { id } = await params;
   const { profile } = await getAuthedProfile();
   const isAdmin = profile.role === "admin";
@@ -54,23 +77,33 @@ export default async function GroupChatPage({ params }: Props) {
 
   // Messages laden — Service-Role, weil messages-RLS fuer Creator nur
   // eigene direct + broadcasts liefert; Gruppen-Messages wuerden gefiltert.
-  const { data: msgs } = await sr
-    .from("messages")
-    .select("id, sender_id, body, sent_at, requires_ack")
+  const { seite } = await searchParams;
+  const page = typeof seite === "string" && /^[1-9]\d{0,6}$/.test(seite) ? Number(seite) : 1;
+  const size = 50;
+  const offset = (page - 1) * size;
+  const latest = `/portal/inbox/group/${conv.id}`;
+  const href = (n: number) => n <= 1 ? latest : `${latest}?seite=${n}`;
+  const result = await sr.from("messages")
+    .select("id, sender_id, body, sent_at, requires_ack", { count: "exact" })
     .eq("conversation_id", id)
-    .order("sent_at", { ascending: true })
-    .limit(200);
-
-  // V2 · Acknowledge-Status: fuer alle requires_ack-Messages in der Liste
-  // pruefen ob aktueller User schon acked hat + Gesamt-Ack-Count fuer Staff.
-  const ackMsgIds = (msgs ?? []).filter((m) => m.requires_ack).map((m) => m.id);
-  const { data: ackReads } = ackMsgIds.length
-    ? await sr
-        .from("message_reads")
-        .select("message_id, reader_id, acknowledged_at")
-        .in("message_id", ackMsgIds)
-        .not("acknowledged_at", "is", null)
-    : { data: [] };
+    .order("sent_at", { ascending: false }).order("id", { ascending: false })
+    .range(offset, offset + size - 1);
+  const { count, data, error } = result;
+  const pastEnd = page > 1 && ((result.status === 416 && error?.code === "PGRST103") ||
+    (!error && count != null && offset >= count && data?.length === 0));
+  const failed = !!error || count == null || !data ||
+    data.length !== Math.max(0, Math.min(size, count - offset));
+  // Die neueste Seite zuerst laden, darin chronologisch darstellen.
+  const msgs = !failed && !pastEnd ? [...data].reverse() : [];
+  const ackMsgIds = msgs.filter(m => m.requires_ack).map(m => m.id);
+  const ackReads = ackMsgIds.length ? await allRows((a, b) => {
+    const q = sr.from("message_reads")
+      .select("message_id, reader_id", { count: "exact" })
+      .in("message_id", ackMsgIds).not("acknowledged_at", "is", null)
+      .order("message_id").order("reader_id");
+    return (isStaff ? q : q.eq("reader_id", profile.id)).range(a, b);
+  }, r => r.message_id + ":" + r.reader_id) : [];
+  const ackFailed = !ackReads;
   const myAckSet = new Set(
     (ackReads ?? []).filter((r) => r.reader_id === profile.id).map((r) => r.message_id),
   );
@@ -81,20 +114,18 @@ export default async function GroupChatPage({ params }: Props) {
 
   // V2 · Group-Members fuer Disclosure-Liste. Service-Role weil profiles-RLS
   // Cross-Reads blockt. Hart gefiltert ueber conversation_id.
-  const { data: cmRows } = await sr
-    .from("conversation_members")
-    .select("profile_id, role")
-    .eq("conversation_id", id);
-  const memberProfileIds = (cmRows ?? []).map((r) => r.profile_id);
-  const { data: memberProfiles } = memberProfileIds.length
-    ? await sr
-        .from("profiles")
-        .select("id, display_name, tiktok_username, role")
-        .in("id", memberProfileIds)
-    : { data: [] };
-  const profileLookup = new Map<string, { id: string; display_name: string | null; tiktok_username: string | null; role: string }>(
-    (memberProfiles ?? []).map((p) => [p.id, p]),
-  );
+  const cmRows = await allRows((a, b) => sr.from("conversation_members")
+    .select("profile_id, role", { count: "exact" })
+    .eq("conversation_id", id).order("profile_id").range(a, b), row => row.profile_id);
+  const memberProfileIds = (cmRows ?? []).map(r => r.profile_id);
+  const profileLookup = new Map<string, { id: string; display_name: string | null; tiktok_username: string | null; role: string }>();
+  for (let i = 0; i < memberProfileIds.length; i += 60) {
+    const ids = memberProfileIds.slice(i, i + 60);
+    const result = await sr.from("profiles").select("id, display_name, tiktok_username, role").in("id", ids);
+    if (result.error || !result.data) break;
+    for (const p of result.data) profileLookup.set(p.id, p);
+  }
+  const membersFailed = !cmRows || memberProfileIds.some(pid => !profileLookup.has(pid));
   const groupMembers: GroupMemberInfo[] = (cmRows ?? []).map((m) => {
     const p = profileLookup.get(m.profile_id);
     return {
@@ -115,16 +146,16 @@ export default async function GroupChatPage({ params }: Props) {
   });
 
   // Service-Role-Lookup, weil profiles-RLS Cross-User-Reads blockiert
-  const senderIds = (msgs ?? []).map((m) => m.sender_id).filter((id): id is string => !!id);
+  const senderIds = msgs.map((m) => m.sender_id).filter((id): id is string => !!id);
   const profileMap = await loadProfileLabels(senderIds);
   const senderMap = new Map<string, string>();
   profileMap.forEach((p, id) => senderMap.set(id, formatPartnerLabel(p)));
 
   // Mark-Read: synchron mit revalidatePath. Defensive — markConversationRead
   // soll nie die Detail-Page crashen.
-  if (member) {
+  if (member && page === 1 && msgs.length > 0) {
     try {
-      await markConversationRead(id);
+      await markConversationRead(id, msgs[msgs.length - 1].sent_at);
     } catch (e) {
       console.error("[group-detail] markConversationRead failed:", e);
     }
@@ -175,10 +206,26 @@ export default async function GroupChatPage({ params }: Props) {
           </h1>
         </div>
 
-        <GroupMembersDisclosure members={groupMembers} />
+        {membersFailed ? <p role="status">Mitgliederliste nicht vollständig verfügbar.</p>
+          : <GroupMembersDisclosure members={groupMembers} />}
 
+        {(page > 1 || (!failed && count > size)) && (
+          <nav aria-label="Nachrichtenverlauf" className="flex flex-wrap gap-4 my-4 text-sm text-champagne">
+            {!failed && offset + size < count && (
+              <Link prefetch={false} href={href(page + 1)}>Ältere Nachrichten</Link>
+            )}
+            {page > 2 && !pastEnd && !failed && (
+              <Link prefetch={false} href={href(page - 1)}>Neuere Nachrichten</Link>
+            )}
+            {page > 1 && <Link prefetch={false} href={latest}>Neueste Nachrichten</Link>}
+          </nav>
+        )}
         <article className="space-y-4 mb-6">
-          {(msgs ?? []).map((m) => {
+          {pastEnd ? <p role="status">Auf dieser Seite gibt es keine Nachrichten mehr.</p>
+            : failed ? <p role="alert">Nachrichten konnten nicht vollständig geladen werden. Bitte neu laden.</p>
+            : null}
+          {ackFailed && <p role="status">Bestätigungen konnten nicht vollständig geladen werden.</p>}
+          {msgs.map((m) => {
             const isFromMe = m.sender_id === profile.id;
             const senderName = m.sender_id ? senderMap.get(m.sender_id) : null;
             const needsAck = !!m.requires_ack && !isFromMe;
@@ -214,7 +261,7 @@ export default async function GroupChatPage({ params }: Props) {
                     {new Date(m.sent_at).toLocaleDateString("de-DE", { day: "2-digit", month: "short" })}
                     {m.requires_ack && <span className="text-champagne ml-2">· Pflicht</span>}
                   </p>
-                  {needsAck && (
+                  {needsAck && !ackFailed && (
                     <GroupAckButton
                       messageId={m.id}
                       conversationId={conv.id}
@@ -223,7 +270,7 @@ export default async function GroupChatPage({ params }: Props) {
                       showCount={isStaff}
                     />
                   )}
-                  {isFromMe && m.requires_ack && isStaff && (
+                  {isFromMe && m.requires_ack && isStaff && !ackFailed && (
                     <p className="text-cream/45 text-[10px] uppercase tracking-[0.25em] mt-2 px-1">
                       {ackCount > 0 ? `${ackCount} Bestaetigungen` : "Noch keine Bestaetigung"}
                     </p>
@@ -232,7 +279,7 @@ export default async function GroupChatPage({ params }: Props) {
               </div>
             );
           })}
-          {(msgs ?? []).length === 0 && (
+          {!failed && !pastEnd && msgs.length === 0 && (
             <div className="border border-champagne/15 p-8 text-center">
               <p className="font-display italic text-cream/45 text-lg">
                 Noch keine Nachrichten.
@@ -247,6 +294,7 @@ export default async function GroupChatPage({ params }: Props) {
         {canWrite ? (
           <GroupReplyForm
             conversationId={conv.id}
+            viewingHistory={page > 1}
             showAckToggle={conv.type === "channel" && isStaff}
           />
         ) : (

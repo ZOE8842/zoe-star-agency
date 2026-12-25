@@ -6,11 +6,12 @@ import { sendToConversation } from "@/lib/inbox/conversations";
 
 interface Props {
   conversationId: string;
+  viewingHistory?: boolean;
   /** Wenn true: Toggle "Bestaetigung erforderlich" wird angezeigt (Channel + Staff). */
   showAckToggle?: boolean;
 }
 
-export function GroupReplyForm({ conversationId, showAckToggle = false }: Props) {
+export function GroupReplyForm({ conversationId, showAckToggle = false, viewingHistory = false }: Props) {
   const router = useRouter();
   const [body, setBody] = useState("");
   const [requiresAck, setRequiresAck] = useState(false);
@@ -22,18 +23,23 @@ export function GroupReplyForm({ conversationId, showAckToggle = false }: Props)
     setError(null);
     if (body.trim().length < 1) return;
     startTransition(async () => {
-      const r = await sendToConversation({
-        conversationId,
-        body: body.trim(),
-        requires_ack: showAckToggle && requiresAck,
-      });
-      if (!r.ok) {
-        setError(r.error ?? "Fehler.");
-        return;
+      try {
+        const r = await sendToConversation({
+          conversationId,
+          body: body.trim(),
+          requires_ack: showAckToggle && requiresAck,
+        });
+        if (!r.ok) {
+          setError(r.error ?? "Fehler.");
+          return;
+        }
+        setBody("");
+        setRequiresAck(false);
+        if (viewingHistory) router.replace(`/portal/inbox/group/${conversationId}`);
+        else router.refresh();
+      } catch {
+        setError("Versand nicht bestätigt. Bitte vor einem neuen Versuch den Verlauf prüfen.");
       }
-      setBody("");
-      setRequiresAck(false);
-      router.refresh();
     });
   }
 
