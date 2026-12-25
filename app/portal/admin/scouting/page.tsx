@@ -95,6 +95,9 @@ function Central({ view, status }: { view: CentralView; status: RecruitStatus | 
   } else if (!view.live.alertsArmed) {
     hitValue = "–";
     hitNote = "Alarme noch nicht aktiviert";
+  } else if (view.alertsUnseen === null) {
+    hitValue = "–";
+    hitNote = "Anzahl unbekannt";
   } else {
     // exakter Zaehler (count), unabhaengig von der begrenzten Liste
     hitValue = String(view.alertsUnseen);
@@ -171,7 +174,7 @@ function Central({ view, status }: { view: CentralView; status: RecruitStatus | 
             ))}
           </ul>
         )}
-        {view.alerts.state === "ok" && view.alertsUnseen > unseenListed && (
+        {view.alerts.state === "ok" && view.alertsUnseen !== null && view.alertsUnseen > unseenListed && (
           <p className="mt-2 text-xs text-amber-300">
             {view.alertsUnseen - unseenListed} weitere ungesehene Treffer nicht angezeigt. Die neuesten zuerst als gesehen markieren.
           </p>
@@ -205,13 +208,13 @@ function Central({ view, status }: { view: CentralView; status: RecruitStatus | 
         ) : (
           <>
             <nav className="flex gap-1.5 overflow-x-auto pb-2 -mx-1 px-1" aria-label="Status-Filter">
-              <FilterChip href="/portal/admin/scouting" active={status === null} label={`Alle ${profiles.total}`} />
+              <FilterChip href="/portal/admin/scouting" active={status === null} label={`Alle ${profiles.total ?? "–"}`} />
               {RECRUIT_STATUSES.map((s) => (
                 <FilterChip
                   key={s}
                   href={`/portal/admin/scouting?status=${s}`}
                   active={status === s}
-                  label={`${STATUS_LABEL[s]} ${profiles.counts[s]}`}
+                  label={`${STATUS_LABEL[s]} ${profiles.counts[s] ?? "–"}`}
                 />
               ))}
             </nav>
@@ -251,7 +254,9 @@ function Central({ view, status }: { view: CentralView; status: RecruitStatus | 
         ) : (
           <>
             <WatchlistPanel items={view.watchlist.data.list.map(toWatchItem)} />
-            {view.watchlist.data.total > view.watchlist.data.list.length && (
+            {view.watchlist.data.total === null ? (
+              <Muted>Gesamtzahl unbekannt. Die Liste kann unvollständig sein.</Muted>
+            ) : view.watchlist.data.total > view.watchlist.data.list.length && (
               <p className="mt-2 text-xs text-amber-300">
                 {view.watchlist.data.total - view.watchlist.data.list.length} weitere Einträge nicht angezeigt (Anzeige-Grenze). Ein
                 bereits aktiver Eintrag lässt sich über „Hinzufügen“ mit derselben sec_uid nicht doppelt anlegen.

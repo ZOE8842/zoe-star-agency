@@ -123,10 +123,15 @@ export interface CentralView {
     alertsArmed: boolean;
   };
   alerts: Section<AlertEntry[]>; // ungesehene zuerst, dann zuletzt gesehene (24 Std.)
-  alertsUnseen: number; // exakter Zaehler ungesehener Alarme (24 Std.), unabhaengig von der Liste
+  alertsUnseen: number | null; // exakter Zaehler aus demselben Abruf wie die ungesehenen Alarme
   openChecks: Section<OpenCheck[]>;
-  profiles: Section<{ list: ProfileEntry[]; counts: Record<RecruitStatus, number>; total: number }>;
-  watchlist: Section<{ list: WatchEntry[]; total: number }>; // total = exakte Anzahl, list ggf. gekuerzt
+  profiles: Section<{ list: ProfileEntry[]; counts: Record<RecruitStatus, number | null>; total: number | null }>;
+  watchlist: Section<{ list: WatchEntry[]; total: number | null }>; // total = exakte Anzahl, list ggf. gekuerzt
+}
+
+// Eine begrenzte Liste liefert nur eine Untergrenze, keinen Ersatz fuer den exakten Zaehler.
+function exactCount(count: number | null, listed: number): number | null {
+  return count !== null && Number.isSafeInteger(count) && count >= listed ? count : null;
 }
 
 // Die Watchlist ist eine kleine, von Hand gepflegte Liste. Mehr Eintraege
@@ -144,7 +149,7 @@ export async function loadCentral(sb: SupabaseClient, now: number, status: Recru
   const [unseenAlerts, seenAlerts, rawChecks, profiles, counts, watch] = await Promise.all([
     sb
       .from("live_alerts")
-      .select(alertCols)
+      .select(alertCols, { count: "exact" })
       .is("seen_at", null)
       .gte("created_at", iso(now - 24 * 3600_000))
       .order("created_at", { ascending: false })
@@ -218,7 +223,7 @@ export async function loadCentral(sb: SupabaseClient, now: number, status: Recru
       lastFeedSuccessAt: Number.isFinite(lastFeed) ? lastFeed : null,
       alertsArmed: live.armedAt !== null,
     },
-    alertsUnseen: live.alertsOpen,
+    alertsUnseen: unseenAlerts.error ? null : exactCount(unseenAlerts.count, unseenAlerts.data?.length ?? 0),
     alerts: !live.connected
       ? { state: "not_connected" }
       : liveReadFailed
@@ -250,14 +255,19 @@ export async function loadCentral(sb: SupabaseClient, now: number, status: Recru
         ? { state: "error" }
         : section(rawChecks.error, () => openChecks),
     profiles: section(countErr, () => {
-      const c = Object.fromEntries(RECRUIT_STATUSES.map((s, i) => [s, counts[i].count ?? 0])) as Record<RecruitStatus, number>;
-      const total = RECRUIT_STATUSES.reduce((sum, s) => sum + c[s], 0);
       const list = ((profiles.data ?? []) as ProfileRowDb[]).map(toProfile).filter((p): p is ProfileEntry => p !== null);
-      return { list, counts: c, total };
+      const byStatus = {} as Record<RecruitStatus, number | null>;
+      let total: number | null = 0;
+      for (const [i, s] of RECRUIT_STATUSES.entries()) {
+        const n = exactCount(counts[i].count, list.filter((p) => p.status === s).length);
+        byStatus[s] = n;
+        total = total === null || n === null ? null : total + n;
+      }
+      return { list, counts: byStatus, total };
     }),
     watchlist: section(watch.error, () => {
       const list = ((watch.data ?? []) as WatchRowDb[]).map(toWatch);
-      return { list, total: watch.count ?? list.length };
+      return { list, total: exactCount(watch.count, list.length) };
     }),
   };
 }
