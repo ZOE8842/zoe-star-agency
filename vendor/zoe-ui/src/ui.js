@@ -97,12 +97,15 @@ function mount(el,api,opts={}){
  /* Hotfix 7.1.5 (A8): Kopf-Glocke = Backstage-Benachrichtigungen, rot mit Anzahl ungelesen (letzter
     bekannter Stand je Markt aus dem Dashboard). Supporter-Hinweise nur noch als eigenes Symbol, wenn es welche gibt. */
  const unreadSeen={};
+ const supporterUnavailable=()=>stale||bgFailed||result?.feedOK===false;
  function bellButton(c){
    const X=result?.heute?.extras,n=X&&X.state==='ok'?X.data.notices:null;
    if(n&&Number.isFinite(n.unread))unreadSeen[market]=n.unread;
    const u=unreadSeen[market];
    const bell=`<button data-a="bell" class="bell u7-bell" title="Benachrichtigungen von Backstage" aria-label="${u?esc(fmt(u)+' ungelesene Benachrichtigungen von Backstage'):'Benachrichtigungen von Backstage'}">${ic('Bell',21)}${u?`<b class="u7-bellnum">${fmt(u)}</b>`:''}</button>`;
-   return (c.watch?icon('alerts','HeartHandshake','Supporter-Hinweise','bell dot',21):'')+bell;
+   // watch zählt markierte Profile. Nur alerts enthält die bestätigten Hinweise der Glocke.
+   const hasHints=api.demo?c.watch:!supporterUnavailable()&&Array.isArray(result?.alerts)&&result.alerts.length>0;
+   return (hasHints?icon('alerts','HeartHandshake','Supporter-Hinweise','bell dot',21):'')+bell;
  }
  function header(){
  address(false);
@@ -717,7 +720,7 @@ function mount(el,api,opts={}){
    const box=dialog.querySelector('[data-supporter-body]');
    if(!box)return;
    const html=api.demo?'<p>'+fmt(result.counts.watch)+' freie LIVE-Profile mit markierten Supportern in '+market+'.</p>'+btn('showwatch','Treffer ansehen','primary'):
-    supporterPanel(result.alerts,market,stale||bgFailed||result.feedOK===false,result.alertState);
+    supporterPanel(result.alerts,market,supporterUnavailable(),result.alertState);
    if(box.innerHTML!==html)box.innerHTML=html;
  }
  function paint(quiet){

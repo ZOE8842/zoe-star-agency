@@ -65,3 +65,25 @@ test("Geöffneter Dialog übernimmt eine bestätigte leere Liste ohne zusätzlic
   assert.doesNotMatch(ui.html(), /@probe_a/);
   assert.match(ui.html(), /keine bestätigten Geschenke/);
 });
+
+test("Supporter-Symbol folgt bestätigten Hinweisen, nicht der Anzahl markierter Profile", async () => {
+  const ui = await mount({ alerts: [] });
+  assert.doesNotMatch(ui.nodes.header.innerHTML, /data-a="alerts"/);
+  await ui.update({ counts: { live: 3, watch: 0 }, alerts: [alert] });
+  assert.match(ui.nodes.header.innerHTML, /data-a="alerts"/);
+  await ui.update({ alerts: null });
+  assert.doesNotMatch(ui.nodes.header.innerHTML, /data-a="alerts"/);
+});
+test("Kein aktives Supporter-Symbol bei veraltetem Stand oder ausgefallener Quelle", async () => {
+  const ui = await mount();
+  assert.match(ui.nodes.header.innerHTML, /data-a="alerts"/);
+  ui.expire();
+  assert.doesNotMatch(ui.nodes.header.innerHTML, /data-a="alerts"/);
+  await ui.update({ feedOK: false });
+  assert.doesNotMatch(ui.nodes.header.innerHTML, /data-a="alerts"/);
+  await ui.update({});
+  assert.match(ui.nodes.header.innerHTML, /data-a="alerts"/);
+  await ui.update(null);
+  assert.doesNotMatch(ui.nodes.header.innerHTML, /data-a="alerts"/);
+  assert.match(ui.nodes.header.innerHTML, /data-a="bell"/);
+});
