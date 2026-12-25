@@ -20,7 +20,7 @@ function fixture(changes = {}, fault = "", inbox = []) {
   const profile = { id: me, role: "creator", status: "active", onboarding_completed: true, manager_id: manager, ...changes };
   const writes = [], notices = [], cache = [];
   const profiles = [
-    { id: creator, role: "creator" }, { id: manager, role: "manager", display_name: "Betreuung" },
+    { id: creator, role: "creator", email: "person@example.org" }, { id: manager, role: "manager", display_name: "Betreuung", email: "team@example.org" },
     { id: "00000000-0000-0000-0000-000000000001", role: "admin", joined_at: 2 },
     { id: secondAdmin, role: "admin", display_name: "Zweiter", joined_at: 1 },
     { id: admin, role: "admin", display_name: "Erster", joined_at: 1 },
@@ -64,6 +64,12 @@ function fixture(changes = {}, fault = "", inbox = []) {
     return {
       select(_, config) { countMode = config?.count; return this; },
       eq(key, value) { filters[key] = value; return this; },
+      async maybeSingle() {
+        assert.deepEqual(filters, { email: filters.email, role: "creator", status: "active" });
+        if (fault === "ambiguous") return { error: { message: "private" }, data: null };
+        if (fault === "stale") return { data: { id: manager } };
+        return query(profiles).eq("email", filters.email).eq("role", filters.role).eq("status", filters.status).maybeSingle();
+      },
       order(key, { ascending }) { sort.push([key, ascending]); return this; },
       gt(field, value) { assert.equal(field, "id"); after = value; return this; },
       async limit(size) {
@@ -127,8 +133,56 @@ function fixture(changes = {}, fault = "", inbox = []) {
   async function render() {
     return require("react-dom/server").renderToStaticMarkup(await view.default());
   }
-  return { requests, options, writes, notices, cache, forms, render, send: options => api.sendMessage({ subject: "", body: "Test", ...options }) };
+  return { requests, options, writes, notices, cache, forms, render, notice: api.sendAdminNotice,
+    send: options => api.sendMessage({ subject: "", body: "Test", ...options }) };
 }
+const notice = { target: "single", email: "person@example.org", subject: "Betreff", body: "Test",
+  requiresAck: true, category: "event", confirmed: false };
+const circular = { ...notice, target: "all_creators", email: "", confirmed: true };
+test("Adminformular respektiert Portalpause, Sitzung und aktive Adminrolle", async () => {
+  const paused = fixture({ role: "admin" }, "pause");
+  await assert.rejects(paused.notice(circular), /redirect/);
+  assert.equal(paused.writes.length, 0);
+  for (const profile of [{}, { role: "manager" }, { role: "admin", status: "inactive" }, { role: "admin", id: creator }]) {
+    const f = fixture(profile);
+    for (const input of [notice, circular]) assert.ok((await f.notice(input)).error);
+    assert.deepEqual([f.writes, f.notices, f.cache], [[], [], []]);
+  }
+});
+test("Adminformular lehnt widersprüchliche Ziele und ungültige Felder ab", async () => {
+  const f = fixture({ role: "admin" });
+  for (const input of [null, { ...circular, confirmed: false }, { ...circular, email: notice.email },
+    ...[{ target: "other" }, { email: "" }, { email: "team@example.org" }, { email: "unknown@example.org" },
+      { subject: " " }, { subject: "x".repeat(201) }, { body: " " }, { body: "y".repeat(5001) },
+      { category: "admin" }, { requiresAck: 1 }, { confirmed: true }].map(p => ({ ...notice, ...p }))]) {
+    assert.ok((await f.notice(input)).error);
+  }
+  assert.deepEqual([f.writes, f.notices, f.cache], [[], [], []]);
+});
+test("Fehlender, unklarer oder inzwischen geänderter Empfänger bleibt ohne Versand", async () => {
+  for (const fault of ["ambiguous", "offline", "inactive", "stale", "read"]) {
+    const f = fixture({ role: "admin" }, fault);
+    const result = await f.notice(notice);
+    assert.ok(result.error && !result.error.includes("private"));
+    assert.deepEqual([f.writes, f.notices, f.cache], [[], [], []]);
+  }
+});
+test("Absender und Ziel stammen vom Server, Lesebestätigung und Kategorie bleiben erhalten, kein zusätzlicher Push", async () => {
+  for (const input of [notice, circular]) {
+    const f = fixture({ role: "admin" });
+    const result = await f.notice({ ...input, sender_id: manager, recipientId: manager, recipientGroup: "all_creators" });
+    assert.ok(result.success);
+    assert.equal(f.writes.length, 1);
+    const row = f.writes[0];
+    assert.equal(row.sender_id, me);
+    assert.equal(row.category, "event");
+    assert.equal(row.requires_ack, true);
+    assert.equal(row.recipient_id, input === notice ? creator : undefined);
+    assert.equal(row.recipient_group, input === notice ? undefined : "all_creators");
+    assert.ok(f.cache.includes("/portal/admin/messages"));
+    assert.deepEqual(f.notices, []);
+  }
+});
 async function denied(f, options = direct) {
   const result = await f.send(options);
   assert.ok(result.error);

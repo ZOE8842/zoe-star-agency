@@ -15,13 +15,61 @@ interface SendArgs {
   attachments?: string[];
 }
 
-export async function sendMessage({ recipientId, recipientGroup, subject, body, attachments }: SendArgs) {
+interface AdminNotice {
+  target: "single" | "all_creators";
+  email: string;
+  category: string;
+  requiresAck: boolean;
+  confirmed: boolean;
+  subject: string;
+  body: string;
+}
+
+export async function sendAdminNotice(input: AdminNotice) {
+  const { supabase, profile, user } = await getAuthedProfile();
+  const denied = { error: "Versand nicht möglich. Bitte Ziel und Eingaben prüfen." };
+  if (profile.role !== "admin" || profile.status !== "active" || profile.id !== user.id ||
+      !input || typeof input.subject !== "string" || !input.subject.trim() ||
+      input.subject.length > 200 || typeof input.body !== "string" ||
+      typeof input.email !== "string" || typeof input.requiresAck !== "boolean" ||
+      !["event", "traffic", "contract", "payout", "rule", "support", "general"].includes(input.category)) {
+    return denied;
+  }
+  const { subject, body, category, requiresAck } = input;
+  const notice = { category, requiresAck };
+  if (input.target === "all_creators") {
+    if (input.confirmed !== true || input.email !== "") return denied;
+    return deliver({ subject, body, recipientGroup: "all_creators" }, notice);
+  }
+  if (input.target !== "single" || input.confirmed !== false) return denied;
+  const email = input.email.trim();
+  if (email.length > 254 || !/^[^\s@]+@[^\s@]+$/.test(email)) return denied;
+  // Exakte, eindeutige Adresse in der Sitzung auflösen. Das gemeinsame
+  // Versandverfahren prüft das gefundene Profil erneut unmittelbar vor dem Schreiben.
+  let recipientId: string;
+  try {
+    const result = await supabase.from("profiles").select("id")
+      .eq("email", email).eq("role", "creator").eq("status", "active").maybeSingle();
+    if (result.error || !result.data?.id) return denied;
+    recipientId = result.data.id;
+  } catch {
+    return denied;
+  }
+  return deliver({ subject, body, recipientId }, notice);
+}
+
+export async function sendMessage(args: SendArgs) {
+  return deliver(args);
+}
+
+async function deliver({ recipientId, recipientGroup, subject, body, attachments }: SendArgs,
+                       notice?: Pick<AdminNotice, "category" | "requiresAck">) {
   // Gleiche Portalpause und Anmeldung wie in der Inbox. Die Action kann auch
   // ausserhalb der Seite aufgerufen werden, daher keine Onboarding-Ausnahmen.
   const { supabase, user, profile } = await getAuthedProfile();
   const denied = { error: "Versand an diese Auswahl nicht möglich. Bitte Postfach neu laden." };
   const staff = profile.role === "admin" || profile.role === "manager";
-  if (profile.id !== user.id || profile.status !== "active" ||
+  if (profile.id !== user.id || profile.status !== "active" || (notice && profile.role !== "admin") ||
       (!staff && (profile.role !== "creator" || profile.onboarding_completed !== true))) {
     return denied;
   }
@@ -66,6 +114,7 @@ export async function sendMessage({ recipientId, recipientGroup, subject, body, 
       const target = await admin.from("profiles").select("id, role, status")
         .eq("id", recipientId).maybeSingle();
       if (target.error || target.data?.id !== recipientId || target.data.status !== "active") return denied;
+      if (notice && target.data.role !== "creator") return denied;
       if (target.data.role === "creator") {
         if (!staff) return denied;
       } else {
@@ -94,12 +143,12 @@ export async function sendMessage({ recipientId, recipientGroup, subject, body, 
     body: body.trim(),
     // Enum-Wert "general" — Direct-Messages werden ueber recipient_group=null
     // + recipient_id!=null identifiziert, nicht ueber category.
-    category: "general",
+    category: notice?.category ?? "general",
+    ...(notice && { requires_ack: notice.requiresAck }),
     sent_at: new Date().toISOString(),
   };
   if (recipientGroup === "all_creators") {
     insertPayload.recipient_group = "all_creators";
-    insertPayload.category = "general";
   } else {
     insertPayload.recipient_id = recipientId;
   }
@@ -119,6 +168,7 @@ export async function sendMessage({ recipientId, recipientGroup, subject, body, 
   }
 
   try {
+    if (notice) revalidatePath("/portal/admin/messages");
     revalidatePath("/portal/inbox");
     revalidatePath(`/portal/inbox/${inserted.id}`);
   } catch {
@@ -127,7 +177,8 @@ export async function sendMessage({ recipientId, recipientGroup, subject, body, 
 
   // Push + Notification-Center an Empfaenger (Best-Effort, fail-silent).
   // Bei Broadcast: alle aktiven Creator. Sonst: single recipient.
-  void fireInboxNotifications(admin, inserted.id, effectiveSubject, recipientGroup, recipientId);
+  // Wie bisher erzeugt das Adminformular nur den Postfacheintrag.
+  if (!notice) void fireInboxNotifications(admin, inserted.id, effectiveSubject, recipientGroup, recipientId);
 
   return { success: true, id: inserted.id };
 }

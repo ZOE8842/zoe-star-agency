@@ -111,7 +111,7 @@ export default async function AdminMessagesPage({ searchParams }: Props) {
           Broadcast <span className="text-champagne">·</span> Direct
         </h1>
 
-        <BroadcastForm senderId={profile.id} />
+        <BroadcastForm />
 
         <div className="mt-16 mb-4 flex items-baseline justify-between gap-4 flex-wrap">
           <p className="eyebrow">Letzte {INBOX_WINDOW} Nachrichten</p>
