@@ -757,13 +757,17 @@ function mount(el,api,opts={}){
  }
  }
  // Die offenen Hinweise müssen denselben Stand wie die Glocke zeigen. Keine eigene Abfrage.
+ // Browser serialisieren z. B. &#39; als Apostroph. Gleicher Inhalt behält den Tastaturfokus.
+ const supporterMarkup=new WeakMap();
  function paintSupporterHints(){
    if(!dialog.open||dialog.className!=='u7-supporter'||!result)return;
    const box=dialog.querySelector('[data-supporter-body]');
    if(!box)return;
    const html=api.demo?'<p>'+fmt(result.counts.watch)+' freie LIVE-Profile mit markierten Supportern in '+market+'.</p>'+btn('showwatch','Treffer ansehen','primary'):
     supporterPanel(result.alerts,market,liveUnavailable(),result.alertState);
-   if(box.innerHTML!==html)box.innerHTML=html;
+   if(supporterMarkup.get(box)===html)return;
+   box.innerHTML=html;
+   supporterMarkup.set(box,html);
  }
  function paint(quiet){
  if(disposed||!result)return;
