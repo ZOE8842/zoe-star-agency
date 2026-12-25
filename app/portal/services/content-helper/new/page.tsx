@@ -1,3 +1,4 @@
+import { openReviews } from "../open";
 import Link from "next/link";
 import { getAuthedProfile } from "@/lib/supabase/auth-helpers";
 import { PortalNav } from "@/components/PortalNav";
@@ -6,8 +7,9 @@ import { SubmitForm } from "./SubmitForm";
 export const dynamic = "force-dynamic";
 
 export default async function ContentHelperNewPage() {
-  const { profile } = await getAuthedProfile();
+  const { profile, supabase } = await getAuthedProfile();
 
+  const count = await openReviews(supabase, profile.id);
   return (
     <>
       <PortalNav
@@ -40,7 +42,8 @@ export default async function ContentHelperNewPage() {
           Video, Bild oder Link. Hook, Aufbau, Licht, Ton — konkrete Schritte zurueck.
         </p>
 
-        <SubmitForm />
+        {count === null ? <p role="alert">Offene Anfragen konnten nicht geprüft werden. Bitte aktualisieren.</p>
+          : count >= 5 ? <p>Du hast bereits fünf offene Anfragen.</p> : <SubmitForm />}
       </main>
     </>
   );

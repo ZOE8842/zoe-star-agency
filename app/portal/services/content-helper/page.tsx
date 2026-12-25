@@ -1,3 +1,4 @@
+import { openReviews } from "./open";
 import Link from "next/link";
 import { getAuthedProfile } from "@/lib/supabase/auth-helpers";
 import { PortalNav } from "@/components/PortalNav";
@@ -31,20 +32,25 @@ const KIND_LABEL: Record<string, string> = {
   profile: "Profil",
 };
 
-export default async function ContentHelperHub() {
+export default async function ContentHelperHub({ searchParams }: { searchParams: Promise<{ seite?: string | string[] }> }) {
   const { supabase, profile } = await getAuthedProfile();
 
-  const { data: jobs } = await supabase
-    .from("content_reviews")
-    .select("id, kind, source_url, status, manual_note, created_at, reviewed_at")
-    .eq("profile_id", profile.id)
-    .order("created_at", { ascending: false })
-    .limit(40);
-
-  const rows = jobs ?? [];
-  const openJobs = rows.filter((j) =>
-    ["submitted", "queued", "processing"].includes(j.status),
-  ).length;
+  const { seite } = await searchParams;
+  const page = typeof seite === "string" && /^[1-9]\d{0,6}$/.test(seite) ? Number(seite) : 1;
+  const first = (page - 1) * 40;
+  const [history, openJobs] = await Promise.all([
+    supabase.from("content_reviews")
+      .select("id, kind, source_url, status, manual_note, created_at, reviewed_at", { count: "exact" })
+      .eq("profile_id", profile.id)
+      .order("created_at", { ascending: false }).order("id", { ascending: false })
+      .range(first, first + 39),
+    openReviews(supabase, profile.id),
+  ]);
+  const total = history.count ?? 0;
+  const gone = page > 1 && ((history.status === 416 && history.error?.code === "PGRST103") ||
+    (!history.error && history.count !== null && first >= total));
+  const failed = !!history.error || history.count === null || history.data?.length !== Math.min(40, total - first);
+  const rows = failed || gone ? [] : history.data ?? [];
 
   return (
     <>
@@ -80,21 +86,23 @@ export default async function ContentHelperHub() {
 
         <div className="flex items-center justify-between gap-3 mb-8 flex-wrap">
           <p className="text-cream/45 text-xs">
-            {rows.length} Anfragen total
-            {openJobs > 0 && (
+            {failed || gone ? "Verlauf nicht verfügbar" : `${total} Anfragen insgesamt`}
+            {openJobs === null ? " · Anzahl offener Anfragen nicht verfügbar" : openJobs > 0 && (
               <span className="text-champagne"> · {openJobs} offen</span>
             )}
           </p>
-          <Link
+          {openJobs !== null && openJobs < 5 && <Link
             href="/portal/services/content-helper/new"
             className="btn-cta btn-shimmer"
           >
             Neue Anfrage
             <span className="btn-cta-arrow" aria-hidden>→</span>
-          </Link>
+          </Link>}
         </div>
 
-        {rows.length === 0 && (
+        {gone ? <Link href="/portal/services/content-helper">Zur ersten Seite</Link>
+          : failed && <p role="alert">Anfragen konnten nicht vollständig geladen werden.</p>}
+        {!failed && !gone && rows.length === 0 && (
           <div className="border border-champagne/15 p-8 md:p-10 text-center">
             <p className="font-display italic text-cream/45 text-xl mb-2">
               Noch nichts eingereicht.
@@ -133,6 +141,12 @@ export default async function ContentHelperHub() {
             </li>
           ))}
         </ul>
+        {!failed && !gone && total > 40 && (
+          <nav aria-label="Anfragen" className="flex gap-5 mt-5 text-champagne text-sm">
+            {page > 1 && <Link href={`/portal/services/content-helper?seite=${page - 1}`}>Zurück</Link>}
+            {first + 40 < total && <Link href={`/portal/services/content-helper?seite=${page + 1}`}>Weiter</Link>}
+          </nav>
+        )}
 
         <p className="text-cream/35 text-xs mt-12 leading-relaxed">
           Max 5 offene Anfragen parallel. Sobald eine zurueck ist, geht eine neue.

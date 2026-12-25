@@ -2,6 +2,8 @@
 
 import { revalidatePath } from "next/cache";
 import { createClient } from "@/lib/supabase/server";
+import { ownContentFile } from "@/lib/services/content-file";
+import { openReviews } from "./open";
 import { assertSafeUrl } from "@/lib/security/safe-fetch";
 
 interface SubmitInput {
@@ -24,17 +26,21 @@ export async function submitContent(input: SubmitInput): Promise<{ ok: boolean; 
   const { data: { user } } = await supabase.auth.getUser();
   if (!user) return { ok: false, error: "Nicht eingeloggt." };
 
-  if (!ALLOWED_KINDS.includes(input.kind)) {
+  if (!input || !ALLOWED_KINDS.includes(input.kind)) {
     return { ok: false, error: "Kind ungueltig." };
   }
 
+  if ([input.source_url, input.video_storage_path, input.manual_note].some(v =>
+      v != null && (typeof v !== "string" || v.trim().length > 500))) {
+    return { ok: false, error: "Eingaben ungültig oder länger als 500 Zeichen." };
+  }
   const source_url = trim(input.source_url, 500);
   const video_storage_path = trim(input.video_storage_path, 500);
   const manual_note = trim(input.manual_note, 500);
 
-  // Mindestens eins von beiden muss da sein (DB-Check)
-  if (!source_url && !video_storage_path) {
-    return { ok: false, error: "Bitte Link oder Datei angeben." };
+  const file = input.kind === "image" || input.kind === "video_file";
+  if (file ? source_url || !ownContentFile(user.id, input.kind, video_storage_path) : !source_url || video_storage_path) {
+    return { ok: false, error: "Bitte die passende Datei oder den passenden Link angeben." };
   }
   if (source_url) {
     // SSRF-Schutz: blockiert nicht-https, private-IPs, link-local,
@@ -46,13 +52,9 @@ export async function submitContent(input: SubmitInput): Promise<{ ok: boolean; 
   }
 
   // Rate-Limit: max 5 offene Jobs pro Creator
-  const { count: openJobs } = await supabase
-    .from("content_reviews")
-    .select("id", { count: "exact", head: true })
-    .eq("profile_id", user.id)
-    .in("status", ["submitted", "queued", "processing"]);
-
-  if ((openJobs ?? 0) >= 5) {
+  const openJobs = await openReviews(supabase, user.id);
+  if (openJobs === null) return { ok: false, error: "Offene Anfragen konnten nicht geprüft werden." };
+  if (openJobs >= 5) {
     return {
       ok: false,
       error: "Du hast bereits 5 offene Anfragen. Bitte warte bis welche abgeschlossen sind.",
@@ -65,7 +67,9 @@ export async function submitContent(input: SubmitInput): Promise<{ ok: boolean; 
       profile_id: user.id,
       kind: input.kind,
       source_url,
-      video_url: input.kind === "video_link" ? source_url : null,
+      // Migration 0056 verlangt auch bei einer offenen Profilprüfung
+      // eine Quelle im bisherigen URL- oder Dateifeld.
+      video_url: source_url,
       video_storage_path,
       manual_note,
       status: "submitted",
@@ -73,7 +77,9 @@ export async function submitContent(input: SubmitInput): Promise<{ ok: boolean; 
     .select("id")
     .single();
 
-  if (error) return { ok: false, error: error.message };
+  if (error || !data?.id) return { ok: false, error: "Speichern nicht bestätigt. Bitte zuerst den Verlauf prüfen." };
+
+  revalidatePath("/portal/admin/services/content-helper");
 
   revalidatePath("/portal/services/content-helper");
   revalidatePath(`/portal/services/content-helper/${data.id}`);
