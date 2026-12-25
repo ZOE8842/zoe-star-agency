@@ -24,7 +24,7 @@ async function fixture(count, input = {}, fail = false) {
       if (init.method === "HEAD") return new Response(null, {
         status: count === null ? 403 : 200, headers: { "Content-Range": "*/" + count },
       });
-      return fail ? Response.json({ message: "private" }, { status: 403 }) : Response.json({ id: "request" });
+      return fail ? Response.json({ message: "private", code:fail==="limit"?"ZMR01":"other" }, { status: 403 }) : Response.json({ id: "request" });
     } },
   });
   db.auth.getUser = async () => ({ data: { user: { id: "me" } } });
@@ -47,6 +47,7 @@ test("Optionsdaten getrennt von Serveraktionen, gespeicherte ID nötig", async (
   assert.equal(result.id, "request");
   assert.equal(calls[1].body.profile_id, "me");
   assert.ok(!(await fixture(0, {}, true)).result.ok);
+  assert.match((await fixture(1, {}, "limit")).result.error,/2 offene/);
 });
 test("Offene Anfragen vollständig prüfen und bei Lesefehler nicht einreichen", async () => {
   for (const n of [null, 2, 24]) {

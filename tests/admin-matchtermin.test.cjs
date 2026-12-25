@@ -28,6 +28,7 @@ async function fixture(changes, fault) {
       const body = init.body && JSON.parse(init.body);
       calls.push({ method: init.method, q, body });
       if (init.method === "GET") return Response.json(prev);
+      if (fault === "limit") return Response.json({message:"private",code:"ZMR01"},{status:400});
       if (fault === "error") return Response.json({ message: "private" }, { status: 403 });
       if (fault === "race") return Response.json([]);
       return Response.json([{ ...prev, ...body, ...(fault === "wrong" ? { scheduled_for: null } : {}) }]);
@@ -62,6 +63,9 @@ test("Kein Geplant ohne gültigen Termin oder bei veraltetem Formular", async ()
   }
 });
 test("Paralleländerung, Fehler oder fehlender Termin lösen keinen Folgeauftrag aus", async () => {
+  const limit=await fixture({status:"partner_found"},"limit");
+  assert.match(limit.result.error,/zwei Anfragen/);
+  assert.deepEqual(limit.effects,[]);
   for (const fault of ["race", "error", "wrong"]) {
     const { result, effects, calls } = await fixture({ scheduled_for: when }, fault);
     assert.equal(result.ok, false);
