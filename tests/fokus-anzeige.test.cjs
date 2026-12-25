@@ -7,7 +7,7 @@ const path = require("node:path");
 const src = fs.readFileSync(path.resolve(__dirname, "../vendor/zoe-ui/src/ui.js"), "utf8");
 const functions = src.slice(src.indexOf("function focusAction("), src.indexOf("function fokus(h)"));
 function render(t, market = "DE") {
-  const context = { market, fmt: String, esc: s => String(s).replaceAll("<", "&lt;"), t };
+  const context = { market, chosenMarket: market, fmt: String, esc: s => String(s).replaceAll("<", "&lt;"), t };
   return vm.runInNewContext(functions + "\nfocusItem(t, false)", context);
 }
 const event = { key: "events", title: "Events", value: null, due: "Start 18:00 · <Test>", action: "/portal/admin/events" };
@@ -47,4 +47,34 @@ test("Fokus: Anreiznamen sind keine Frist", () => {
   const html = render(tasks.find(t => t.key === "anreiz"));
   assert.match(html, /Team &lt;Test>/);
   assert.doesNotMatch(html, /Frist:|<Test>/);
+});
+
+// Nr. 59: Cookie und Klick im selben Mount, ohne echtes DOM oder Speicherung.
+function academyMount(cookie, market = "DE") {
+  const init = src.slice(src.indexOf("/* ZOE-Patch P6, S1 */"), src.indexOf("// Only view names"));
+  const click = src.slice(src.indexOf("if(a==='market-DE'||a==='market-FR')"), src.indexOf("/* ZOE-1.1 U6 + 1.3:"));
+  const context = {
+    market, api: {}, opts: { onMarket() { throw Error("gesperrt"); } }, esc: String,
+    document: { get cookie() { if (cookie === null) throw Error("gesperrt"); return cookie; } },
+    window: {}, autoTake: null, view: "today", go() {},
+  };
+  return vm.runInNewContext(init + "\n" + functions + "\n(a) => {if (a) (()=>{" + click +
+    "})(); return focusAction({action:'/portal/admin/akademie',actionLabel:'Akademie'});}", context);
+}
+test("Fokus: Anzeigestandard ohne eindeutiges Cookie setzt keinen Akademiemarkt", () => {
+  for (const cookie of ["", null, "zoe_admin_region=DEU", "zoe_admin_region=FR; zoe_admin_region=DE",
+    "zoe_admin_region=DE; zoe_admin_region=DE", "zoe_admin_region=XX; zoe_admin_region=FR"]) {
+    const link = academyMount(cookie);
+    assert.ok(link().includes('href="/portal/admin/akademie"'));
+    assert.ok(link("market-DE").includes('href="/portal/admin/akademie?markt=DE"'));
+    assert.ok(link("market-FR").includes('href="/portal/admin/akademie?markt=FR"'));
+  }
+});
+test("Fokus: eindeutige gespeicherte Wahl und spätere manuelle Wahl", () => {
+  for (const m of ["DE", "FR"]) {
+    const other = m === "DE" ? "FR" : "DE";
+    const link = academyMount("a=1; zoe_admin_region=" + m + "; b=2", other);
+    assert.ok(link().includes('href="/portal/admin/akademie?markt=' + m + '"'));
+    assert.ok(link("market-" + other).includes('href="/portal/admin/akademie?markt=' + other + '"'));
+  }
 });
