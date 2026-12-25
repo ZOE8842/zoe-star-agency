@@ -66,6 +66,18 @@ async function check(browser,width,height,pwa){
  await tap('dialog [data-a=go-mine]')
  await page.locator('dialog[open]').waitFor({state:'hidden'})
  await expectTargets('.tools button,.tools select,.tabs button')
+ // Codex-P2 (25.12.): "Meine Auswahl" hat keine Tabs. Damit die Tab-Pruefung nicht leer laeuft,
+ // zusaetzlich die Ansicht mit Tabs oeffnen (Ausgeblendet/Global aus, wie frueher ueber die Masterliste) und erst
+ // nachweisen, dass Tabs da sind, dann Groesse und Abschneiden pruefen wie vorher.
+ for(const ziel of ['go-hidden']){
+  await tap(width<=995?'nav [data-a=more]':'aside [data-a=more]')
+  await page.locator('dialog[open]').waitFor()
+  await tap('dialog [data-a='+ziel+']')
+  await page.locator('dialog[open]').waitFor({state:'hidden'})
+  await page.locator('.tabs button').first().waitFor()
+  assert((await page.locator('.tabs button').count())>=2,ziel+': keine Tabs')
+  await expectTargets('.tools button,.tools select,.tabs button')
+ }
  await tap('[data-a=go-live]:visible')
  // Scouting hat jetzt feste Profilzeilen statt des alten Listenumschalters.
  await page.locator('.scout-row').first().waitFor()
