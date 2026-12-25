@@ -79,3 +79,38 @@ test("Akademie: Vorauswahl, Suche und sichtbare Empfaenger", async t => {
   assert.doesNotMatch(await page.locator("tbody").innerText(), /beta|gamma/);
   assert.deepEqual(errors, []);
 });
+
+test("Akademie Nr. 58: Marktgröße, leerer Markt und erfolglose Suche", async t => {
+  const browser = await pw.chromium.launch({ executablePath: process.env.CHROMIUM || undefined });
+  t.after(() => browser.close());
+  const page = await browser.newPage({ serviceWorkers: "block", viewport: {width: 360, height: 800} });
+  page.setDefaultTimeout(3000);
+  await page.route("**/*", route => route.abort());
+  await page.setContent("<main></main>");
+  await page.evaluate(() => {
+    window.props = {
+      rows: ["alpha", "gamma"].map(handle => ({
+        key: "DE:" + handle, market: "DE", handle, gruppe: "Test", done: 0, total: 1,
+        doneIds: [], next: "A1", nextTitle: "Einleitung", zustand: "faellig", lang: "DE",
+        auswaehlbar: true, hinweis: ""
+      })),
+      initialMarket: "FR", stand: "Test", versand: { verbunden: false }, sendenMoeglich: false
+    };
+  });
+  await page.addScriptTag({ content: bundle() });
+  const count = page.locator("p[aria-live=polite]");
+  const market = page.getByRole("combobox", { name: "Markt", exact: true });
+  const search = page.getByRole("searchbox");
+  assert.match(await count.innerText(), /^0 von 0 /);
+  await page.getByText("Für diesen Markt sind keine Streamer vorhanden.", { exact: true }).waitFor();
+  await search.fill("alpha");
+  await page.getByText("Für diesen Markt sind keine Streamer vorhanden.", { exact: true }).waitFor();
+  await market.selectOption("DE");
+  await page.getByText(/^1 von 2 Streamern/).waitFor();
+  await search.fill("nichts");
+  await page.getByText(/Kein Streamer passt zu „nichts“/).waitFor();
+  assert.match(await count.innerText(), /^0 von 2 /);
+  await market.selectOption("alle");
+  await search.fill("");
+  await page.getByText(/^2 von 2 Streamern/).waitFor();
+});

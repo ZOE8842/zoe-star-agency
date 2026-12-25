@@ -123,7 +123,7 @@ export function AkademieTabelle({ rows, stand, starStand, versand, sendenMoeglic
         </label>
       </div>
       <div className={styles.auswahlLeiste}>
-        <p className={styles.anzahl} aria-live="polite">{sichtbar.length} von {rows.length} Streamern · {auswahl.size} ausgewählt</p>
+        <p className={styles.anzahl} aria-live="polite">{sichtbar.length} von {marktZeilen.length} {marktZeilen.length === 1 ? "Streamer" : "Streamern"} · {auswahl.size} ausgewählt</p>
         <button type="button" className={styles.knopf} onClick={() => { setAuswahl(new Set(heuteFaellig)); setKopiert(""); }} disabled={heuteFaellig.length === 0}>
           Alle heute fälligen Schulungen in der Ansicht auswählen ({heuteFaellig.length})
         </button>
@@ -133,7 +133,11 @@ export function AkademieTabelle({ rows, stand, starStand, versand, sendenMoeglic
       </div>
 
       {sichtbar.length === 0 ? (
-        <p className={styles.leer}>Kein Streamer passt zu „{q}“. Suche nach einem anderen Namen oder einer Gruppe.</p>
+        <p className={styles.leer}>
+          {marktZeilen.length === 0
+            ? markt === "alle" ? "Derzeit sind keine Streamer vorhanden." : "Für diesen Markt sind keine Streamer vorhanden."
+            : `Kein Streamer passt zu „${q.trim()}“. Suche nach einem anderen Namen oder einer Gruppe.`}
+        </p>
       ) : (
         <div className={styles.scroll} tabIndex={0} role="region" aria-label="Tabelle, seitlich scrollbar">
           <table className={styles.tabelle}>
