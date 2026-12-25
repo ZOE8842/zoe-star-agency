@@ -5,7 +5,7 @@
 // /portal/admin/scouting/live. Die Seite liest mit der Sitzung des Admins
 // (RLS: nur portal_is_allowed_admin), der Sync-Dienst mit service_role.
 
-import { readPages } from "./paged";
+import { hoechstens, nachSchluessel, readKeyset, readKeysetStabil, sortiere } from "./paged";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import {
   BOARD_ROOM_TTL_MS,
@@ -56,6 +56,12 @@ export interface RoomRow {
   check_requested_at: string | null;
 }
 
+// A1-Folge: Leistungsgrenzen der stabilen Abrufe (vorher unbegrenzt). Darueber "kein Stand" statt
+// stillem Kuerzen. Produktion 25.12.: 3.395 Raeume in 6 h, 255 Pruefungen DE in 2 h, 0 Entscheidungen.
+export const LIVE_ROOM_MAX = 20_000;
+export const LIVE_CHECK_MAX = 20_000;
+export const LIVE_DECISION_MAX = 20_000;
+
 export const ROOM_COLUMNS =
   "market,room_id,handle,creator_id,started_at,first_seen_at,status,status_at," +
   "in_master,is_team,viewers_now,viewers_total,likes_total,diamonds_session,gifters_count," +
@@ -83,23 +89,24 @@ export async function readMarkedEvents(sb: SupabaseClient, since: string, until:
   bounds?: EventBounds) {
   let reads = 0, total = 0;
   let limit: "history_too_large" | "history_read_limit" | null = null;
-  const readGroup = (rooms?: string[]) => readPages(async (lo, hi) => {
-    if (bounds?.maxReads != null && ++reads > bounds.maxReads) { limit = "history_read_limit"; throw new Error(limit); }
-    const query = sb.from("live_room_events")
-      .select("market,room_id,event_id,kind,occurred_at,recipient_role,gift_name,gift_count,diamonds,final,realtime,supporter_ref", {count:"exact"})
-      .eq("supporter_marked", true).gte("occurred_at", since);
-    if (end === "exclusive") query.lt("occurred_at", until);
-    else query.lte("occurred_at", until);
-    if (market) query.eq("market", market);
-    if (rooms) query.in("room_id", rooms);
-    const page = await query.order("occurred_at", { ascending: false }).order("market").order("event_id").range(lo,hi);
-    // Erste Seite je Gruppe: exakte Zahl zur Summe; readPages prueft danach, dass sie sich nicht aendert
-    if (bounds?.maxTotal != null && lo === 0 && !page.error && typeof page.count === "number") {
-      total += page.count;
-      if (total > bounds.maxTotal) { limit = "history_too_large"; throw new Error(limit); }
-    }
-    return page;
-  }, ["market", "event_id"]);
+  // A1-Folge: Keyset nach id (Ereignisse werden nur angehaengt), Reihenfolge danach wie bisher
+  const readGroup = async (rooms?: string[]) => {
+    const r = await readKeyset(async (after, size) => {
+      if (bounds?.maxReads != null && ++reads > bounds.maxReads) { limit = "history_read_limit"; throw new Error(limit); }
+      const query = sb.from("live_room_events")
+        .select("id,market,room_id,event_id,kind,occurred_at,recipient_role,gift_name,gift_count,diamonds,final,realtime,supporter_ref")
+        .eq("supporter_marked", true).gte("occurred_at", since);
+      if (end === "exclusive") query.lt("occurred_at", until);
+      else query.lte("occurred_at", until);
+      if (market) query.eq("market", market);
+      if (rooms) query.in("room_id", rooms);
+      return nachSchluessel(query, "id", after, size);
+    }, "id", { max: bounds?.maxTotal != null ? bounds.maxTotal - total : 1_000_000 });
+    if (!r.data) return r;
+    total += r.data.length;
+    if (bounds?.maxTotal != null && total > bounds.maxTotal) { limit = "history_too_large"; return { data: null, error: { code: limit } }; }
+    return { data: sortiere(r.data as Record<string, unknown>[], [{ col: "occurred_at", desc: true }, { col: "market" }, { col: "event_id" }]), error: null };
+  };
   // KARTENHISTORIE (00): Raumfilter in Gruppen zu ROOM_GROUP (wie roomsFor), nacheinander;
   // eine fehlgeschlagene Gruppe macht das ganze Ergebnis ungueltig (keine Teilmenge)
   let read: Awaited<ReturnType<typeof readGroup>>;
@@ -368,17 +375,25 @@ export async function loadLiveData(sb: SupabaseClient, now: number, zoe?: { team
   const since = iso(now - 6 * 3600_000);
   const teamQuery = sb.from("live_team_backstage").select("market,scraped_at,live_count,live_total,live_now");
   const [rooms, checks, decisions, health, settings, alerts, events, teamBs, teamRows] = await Promise.all([
-    readPages((lo, hi) => sb.from("live_rooms").select(ROOM_COLUMNS, {count:"exact"})
-      .in("source", ["scout_feed","room_ws"]).gte("status_at", since)
-      .order("status_at", {ascending:false}).order("market").order("room_id").range(lo,hi), ["market","room_id"]),
-    readPages((lo, hi) => sb.from("live_eligibility_checks")
-      .select("market,creator_id,room_id,result,checked_at,source,reason", {count:"exact"})
-      .gte("checked_at", iso(now - 2 * 3600_000))
-      .order("checked_at", {ascending:false}).order("market").order("creator_id").order("source")
-      .range(lo,hi), ["market","creator_id","source","checked_at"]),
-    readPages((lo, hi) => sb.from("live_decisions")
-      .select("creator_id,handle,market,room_id,state,version,decided_at,decided_by", {count:"exact"})
-      .order("creator_id").range(lo,hi), ["creator_id"]),
+    // A1-Folge: status_at aendert sich laufend -> Offset-Seiten konnten Raeume verlieren oder doppeln.
+    // Keyset nach id + zweiter Vergleich der Schluesselmenge; danach die bisherige Reihenfolge.
+    readKeysetStabil((a, n) => nachSchluessel(sb.from("live_rooms").select("id," + ROOM_COLUMNS)
+      .in("source", ["scout_feed","room_ws"]).gte("status_at", since), "id", a, n),
+    (a, n) => nachSchluessel(sb.from("live_rooms").select("id")
+      .in("source", ["scout_feed","room_ws"]).gte("status_at", since), "id", a, n), "id", { max: LIVE_ROOM_MAX })
+      .then((r) => hoechstens(r, LIVE_ROOM_MAX))
+      .then((r) => r.data ? { data: sortiere(r.data as Record<string, unknown>[], [{ col: "status_at", desc: true }, { col: "market" }, { col: "room_id" }]), error: null } : r),
+    // Pruefungen werden nur angehaengt: Keyset nach id genuegt
+    readKeyset((a, n) => nachSchluessel(sb.from("live_eligibility_checks")
+      .select("id,market,creator_id,room_id,result,checked_at,source,reason")
+      .gte("checked_at", iso(now - 2 * 3600_000)), "id", a, n), "id", { max: LIVE_CHECK_MAX })
+      .then((r) => hoechstens(r, LIVE_CHECK_MAX))
+      .then((r) => r.data ? { data: sortiere(r.data as Record<string, unknown>[], [{ col: "checked_at", desc: true }, { col: "market" }, { col: "creator_id" }, { col: "source" }]), error: null } : r),
+    // Entscheidungen (Upsert je creator_id): neue Reservierung waehrend des Lesens darf nicht fehlen
+    readKeysetStabil((a, n) => nachSchluessel(sb.from("live_decisions")
+      .select("creator_id,handle,market,room_id,state,version,decided_at,decided_by"), "creator_id", a, n),
+    (a, n) => nachSchluessel(sb.from("live_decisions").select("creator_id"), "creator_id", a, n), "creator_id", { max: LIVE_DECISION_MAX })
+      .then((r) => hoechstens(r, LIVE_DECISION_MAX)),
     sb.from("live_source_health").select("service,market,state,last_success_at,last_error_at,last_error_kind,rooms_seen,coverage_note,reported_at"),
     optionalRead(sb.from("live_alert_settings").select("armed_at").maybeSingle()),
     // Recruiting ermittelt die genaue Anzahl zusammen mit seiner Trefferliste.
@@ -393,9 +408,12 @@ export async function loadLiveData(sb: SupabaseClient, now: number, zoe?: { team
     // GELB 1 (Codex P2): Team-Identitaeten getrennt und ohne Quellenfilter laden, damit
     // eigene Creator (z. B. Backstage-Zeile im anderen Markt) nie als Scout-Treffer erscheinen.
     // Gleiches 6-h-Fenster wie bisher, nur Testzeilen bleiben aussen vor.
-    readPages((lo, hi) => sb.from("live_rooms").select("market,room_id,creator_id", {count:"exact"})
-      .eq("is_team", true).neq("source", "test").gte("status_at", since)
-      .order("market").order("room_id").range(lo,hi), ["market","room_id"]),
+    readKeysetStabil((a, n) => nachSchluessel(sb.from("live_rooms").select("id,market,room_id,creator_id")
+      .eq("is_team", true).neq("source", "test").gte("status_at", since), "id", a, n),
+    (a, n) => nachSchluessel(sb.from("live_rooms").select("id")
+      .eq("is_team", true).neq("source", "test").gte("status_at", since), "id", a, n), "id", { max: LIVE_ROOM_MAX })
+      .then((r) => hoechstens(r, LIVE_ROOM_MAX))
+      .then((r) => r.data ? { data: sortiere(r.data as Record<string, unknown>[], [{ col: "market" }, { col: "room_id" }]), error: null } : r),
   ]);
 
   const errs = [rooms.error, checks.error, decisions.error, health.error, ...(isolated ? [] : [settings.error, alerts.error, events.error]), teamBs.error, teamRows.error];

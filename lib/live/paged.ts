@@ -114,3 +114,28 @@ export async function readKeysetStabil(
   }
   return { data: null, error: { code: "incomplete_read" } };
 }
+
+// A1-Folge (Bauleitung): gemeinsamer Baustein fuer Keyset-Abfragen mit supabase-js.
+// Haengt "Schluessel > after" an (falls vorhanden) und sortiert aufsteigend nach dem Schluessel.
+export function nachSchluessel<Q extends { gt(c: string, v: string): Q; order(c: string): Q; limit(n: number): Q }>(
+  q: Q, key: string, after: string | null, size: number,
+): Q {
+  return (after === null ? q : q.gt(key, after)).order(key).limit(size);
+}
+
+/** Nach dem Lesen: mehr als max Zeilen gilt als unvollstaendig (Leistungsgrenze, kein stilles Kuerzen). */
+export function hoechstens(r: Rows, max: number): Rows {
+  return r.data && r.data.length > max ? { data: null, error: { code: "incomplete_read" } } : r;
+}
+
+/** Stabile Reihenfolge nach dem Lesen wiederherstellen (Keyset liefert nach dem Schluessel). */
+export function sortiere<T>(rows: T[], keys: { col: keyof T & string; desc?: boolean }[]): T[] {
+  const s = (v: unknown) => (v == null ? "" : String(v));
+  return [...rows].sort((a, b) => {
+    for (const { col, desc } of keys) {
+      const x = s(a[col]), y = s(b[col]);
+      if (x !== y) return (x < y ? -1 : 1) * (desc ? -1 : 1);
+    }
+    return 0;
+  });
+}

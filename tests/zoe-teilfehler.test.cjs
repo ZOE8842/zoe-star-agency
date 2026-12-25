@@ -5,6 +5,8 @@ const assert=require('node:assert/strict')
 const ts=require('typescript')
 const fs=require('node:fs'),path=require('node:path')
 const modules=new Map()
+// A1-Folge: Keyset-Abfragen (order/gt/limit) in den Fakes nachbilden
+const {keyset}=require('./helpers/keyset-emul.cjs')
 function readModule(name,base=process.cwd()){
   if (name==='zod'||name.startsWith('node:')) return require(name)
   if (!name.startsWith('.')&&!name.startsWith('@/')) throw Error('Unerwarteter Import '+name)
@@ -39,16 +41,18 @@ function fake(market,fail,mode='error',snapshot,atTime=at,seen=atTime,extra={}){
  if(snapshot)data.live_team_backstage=[snapshot]
  return {from(name){
    let rows=data[name]??[],cols=''
+   const ops=[]
    const obj=new Proxy({}, {get:(_,key)=>{
      if(key==='then')return (resolve,reject)=>{
-       const fails=name===fail || (fail==='history'&&cols==='market,creator_id,room_id,viewers_now,first_seen_at,measured_at') ||
+       const fails=name===fail || (fail==='history'&&cols.replace(/^id,/,'')==='market,creator_id,room_id,viewers_now,first_seen_at,measured_at') ||
          (fail==='optional'&&['live_room_events','live_alert_settings','live_alerts','scout_profiles'].includes(name))
        if(fails && mode==='reject')return reject(Error('test interruption'))
        const error=fails?{code:'TEST',message:'fixture error'}:null
-       resolve({error,data:error?null:rows,count:error?null:rows.length??1})
+       const d=error?null:keyset(rows,ops)
+       resolve({error,data:d,count:error?null:(Array.isArray(d)?d.length:1)})
      }
      if(['insert','update','delete','upsert','rpc'].includes(key)) throw Error('Schreiben verboten')
-     return (...args)=>{if(key==='select')cols=args[0];if(key==='eq'&&args[0]==='is_team')rows=rows.filter(r=>r.is_team===args[1]);return obj}
+     return (...args)=>{ops.push([key,args]);if(key==='select')cols=args[0];if(key==='eq'&&args[0]==='is_team')rows=rows.filter(r=>r.is_team===args[1]);return obj}
    }})
    return obj
  }}
@@ -419,14 +423,19 @@ test('Markierte Ereignisse auch bei kleinem Seitenlimit vollständig lesen',asyn
    // 7.1.11: Watchlist-Abgleich (aktiver Eintrag seit 2026-01-01)
    if(name==='recruit_watchlist')return {select:()=>({in:async()=>({data:[{id:7,active:true,activated_at:'2026-01-01T00:00:00Z'}],count:1,error:null})})}
    assert.equal(name,'live_room_events')
+   const ops=[]
    const q=new Proxy({},{get(_,key){
      if(key==='range')return lo=>({data:rows.slice(lo,lo+399),count:rows.length,error:null})
-     return ()=>q
+     // A1-Folge: Keyset mit kurzen Seiten (hoechstens 399 je Anfrage)
+     if(key==='then')return resolve=>resolve({data:keyset(rows,ops).slice(0,399),error:null})
+     return (...a)=>{ops.push([key,a]);return q}
    }})
    return q
  }}
  const result=await readMarkedEvents(sb,at,at,'FR')
- assert.deepEqual(result.data,rows)
+ // A1-Folge: vollstaendig, ohne Dublette (Reihenfolge nach occurred_at/market/event_id wie in der Datenbank)
+ assert.equal(result.data.length,rows.length)
+ assert.deepEqual(new Set(result.data.map(e=>e.event_id)),new Set(rows.map(e=>e.event_id)))
 })
 // AGENTURBELEG-1305: Agentur nur mit AKTUELLEM Nachweis (frischer Teamstand mit Raum-ID + passende Raumzeile).
 // data.roster allein (auch Handle aus der Monatsquelle) belegt keine Agentur mehr.
@@ -460,12 +469,13 @@ test('7.1.11: Markierung zählt nur bei aktivem Watchlist-Eintrag ab activated_a
  const watch=[{id:1,active:true,activated_at:'2026-12-01T00:00:00Z'},{id:2,active:false,activated_at:'2026-12-01T00:00:00Z'},{id:3,active:true,activated_at:'2026-12-22T20:30:00Z'}]
  const mk=(watchFail)=>({from(name){
    if(name==='recruit_watchlist')return {select:()=>({in:async(_,ids)=>watchFail?{data:null,error:{code:'TEST'}}:{data:watch.filter(w=>ids.includes(String(w.id))),count:watch.filter(w=>ids.includes(String(w.id))).length,error:null}})}
-   const q=new Proxy({},{get(_,key){ if(key==='range')return lo=>({data:rows.slice(lo,lo+399),count:rows.length,error:null}); return ()=>q }})
+   const ops=[]
+   const q=new Proxy({},{get(_,key){ if(key==='range')return lo=>({data:rows.slice(lo,lo+399),count:rows.length,error:null}); if(key==='then')return resolve=>resolve({data:keyset(rows,ops).slice(0,399),error:null}); return (...a)=>{ops.push([key,a]);return q} }})
    return q
  }})
  const ok=await readMarkedEvents(mk(false),at,at,'DE')
  // a: aktiv; b: deaktiviert; c: vor Aktivierung; d: nach Aktivierung; e: unbekannt; f/g: keine Watchlist-Kennung
- assert.deepEqual(ok.data.map(e=>e.event_id),['a','d'])
+ assert.deepEqual(ok.data.map(e=>e.event_id).sort(),['a','d'])
  // Watchlist nicht lesbar: Anzeige meldet Fehler (keine Markierung), Sync arbeitet ohne Markierungen weiter
  const bad=await readMarkedEvents(mk(true),at,at,'DE')
  assert.equal(bad.data,null); assert.equal(bad.error.code,'watchlist_read_failed')
@@ -513,12 +523,16 @@ test('Historie: exakt sechs Stunden alte Ereignisse belegen keinen der 3000 hist
  const sb={from(table){
    assert.equal(table,'live_room_events')
    let head=false,exclusive=false,page=[]
+   const ops=[]
    const q=new Proxy({},{get(_,key){
      if(key==='then')return resolve=>{
        calls.push([head,exclusive])
-       resolve({error:null,count:rows.length+Number(!exclusive),data:head?null:page})
+       // A1-Folge: Keyset-Seiten (order/gt/limit) statt range
+       const d=head?null:ops.some(o=>o[0]==='order')&&!ops.some(o=>o[0]==='range')?keyset(rows,ops):page
+       resolve({error:null,count:rows.length+Number(!exclusive),data:d})
      }
      return (...args)=>{
+       ops.push([key,args])
        if(key==='range')page=rows.slice(args[0],args[1]+1)
        if(key==='select')head=!!args[1]?.head
        if(key==='lt'||key==='lte'){
@@ -623,9 +637,11 @@ test('30 Tage je Karte bei zu grossem Markt, ohne fremde Raeume oder falsche Ges
   const sb={from(table){
    if(table!=='live_room_events')return fake(market,null,'ok').from(table)
    let filter=null
+   const ops=[]
    const q=new Proxy({},{get(_,key){
-    if(key==='then')return resolve=>resolve({error:null,count:filter?1:3001,data:filter?[e]:null})
-    return (...args)=>{if(key==='in'){assert.deepEqual(args,['room_id',['1001']]);filter=args[1];scoped++}return q}
+    // A1-Folge: Keyset-Seiten; je Gruppe zaehlt nur die erste Seite (ohne gt) als eine Raumabfrage
+    if(key==='then')return resolve=>{if(filter&&!ops.some(o=>o[0]==='gt'))scoped++;resolve({error:null,count:filter?1:3001,data:filter?keyset([e],ops):null})}
+    return (...args)=>{ops.push([key,args]);if(key==='in'){assert.deepEqual(args,['room_id',['1001']]);filter=args[1]}return q}
    }})
    return q
   }}

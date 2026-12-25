@@ -3,6 +3,8 @@
 // nur nach istFreiKandidat (computeAlerts). Glocke = Geschenkhinweise je Ereignis, eine andere Alarmart.
 // Nur lokal, synthetische Daten, kein Netz, keine Schreibaufrufe. Aufruf: node --test tests/anzeige-0632-alarme.test.cjs
 const {test}=require('node:test')
+// A1-Folge: Keyset-Abfragen in Fakes nachbilden
+const {keyset}=require('./helpers/keyset-emul.cjs')
 const assert=require('node:assert/strict')
 const ts=require('typescript')
 const fs=require('node:fs'),path=require('node:path')
@@ -36,10 +38,11 @@ function fake(){
   }
   return {from(name){
     const rows=data[name]??[]
+    const ops=[]
     const obj=new Proxy({}, {get:(_,key)=>{
-      if(key==='then')return (resolve)=>resolve({error:null,data:rows,count:Array.isArray(rows)?rows.length:1})
+      if(key==='then')return (resolve)=>{const d=keyset(rows,ops);resolve({error:null,data:d,count:Array.isArray(d)?d.length:1})}
       if(['insert','update','delete','upsert','rpc'].includes(key)) throw Error('Schreiben verboten')
-      return ()=>obj
+      return (...a)=>{ops.push([key,a]);return obj}
     }})
     return obj
   }}

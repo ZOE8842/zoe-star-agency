@@ -1,5 +1,7 @@
 // Klassische Seite mit echten Lade- und Anzeigemodulen und lokalem Lese-Doppel.
 const test = require("node:test");
+// A1-Folge: Keyset-Abfragen in Fakes nachbilden
+const {keyset}=require('./helpers/keyset-emul.cjs')
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
@@ -23,8 +25,10 @@ const board = component("LiveBoard.tsx",{
 });
 function db(failure) {
   return {from(name) {
+    const ops=[];
     const query=new Proxy({}, {get(_,key){
-      if(key==="then") return (resolve,reject)=>{
+      if(key==="then") return (resolve0,reject)=>{
+        const resolve=v=>resolve0(v&&Array.isArray(v.data)?{...v,data:keyset(v.data,ops)}:v);
         if(name==="live_room_events" && failure?.startsWith("watch-")) {
           return resolve({data:[{market:"FR",room_id:"27",event_id:"event_27",kind:"visit",
             occurred_at:new Date().toISOString(),supporter_ref:"wl:27"}],error:null,count:1});
@@ -46,7 +50,7 @@ function db(failure) {
         resolve({data:name==="live_alert_settings"?null:[],error:null,count:0});
       };
       if(["insert","delete","update","upsert","rpc"].includes(key)) throw Error("Keine Schreibzugriffe");
-      return ()=>query;
+      return (...a)=>{ops.push([key,a]);return query};
     }});
     return query;
   }};
