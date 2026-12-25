@@ -281,5 +281,53 @@ class Direktpruefung0545(unittest.TestCase):
             self.assertEqual(w.ergebnis(a.id, tok, "ok", T0, messzeit=T0, treffer=[schlecht], has_more=False), 409)
 
 
+class Loeschlauf(unittest.TestCase):
+    """Zeitgesteuerter Serverlauf: loescht ohne jede Nutzung rechtzeitig, auch bei Taktabstand und einem
+    ausgefallenen Lauf (Hinweis Oberchat zu e848b28)."""
+
+    def test_schwelle_mit_vorlauf(self):
+        # zwei Taktabstaende plus Puffer vor der 30-Tage-Grenze
+        self.assertLessEqual(V.LOESCH_SCHWELLE + 2 * V.LOESCH_TAKT, V.AUFBEWAHRUNG)
+
+    def test_ohne_operation_rechtzeitig_weg_auch_bei_ausfall(self):
+        # fuer jede Phase des Taktes: Laeufe alle LOESCH_TAKT, der erste Lauf nach Erreichen der Schwelle faellt
+        # aus; der naechste muss loeschen, und zwar spaetestens 30 Tage nach der Anfrage. Keine andere Operation.
+        schritt = timedelta(minutes=30)
+        phase = timedelta(0)
+        while phase < V.LOESCH_TAKT:
+            with self.subTest(phase=str(phase)):
+                w = V.Warteschlange()
+                a = w.anfragen(A1, "ZOE STAR", T0)
+                lauf = T0 + phase
+                ausgefallen = False
+                geloescht_um = None
+                while lauf - T0 <= V.AUFBEWAHRUNG + V.LOESCH_TAKT:
+                    if not ausgefallen and lauf - a.angefragt_at >= V.LOESCH_SCHWELLE:
+                        ausgefallen = True  # genau dieser Lauf faellt aus (schlimmster Fall)
+                    else:
+                        w.loeschlauf(lauf)
+                        if a.id not in w.auftraege and geloescht_um is None:
+                            geloescht_um = lauf
+                    lauf += V.LOESCH_TAKT
+                self.assertIsNotNone(geloescht_um)
+                self.assertLessEqual(geloescht_um - T0, V.AUFBEWAHRUNG)
+            phase += schritt
+
+    def test_loeschlauf_loescht_nicht_zu_frueh(self):
+        w = V.Warteschlange()
+        a = w.anfragen(A1, "ZOE STAR", T0)
+        w.loeschlauf(T0 + V.LOESCH_SCHWELLE - timedelta(seconds=1))
+        self.assertIn(a.id, w.auftraege)
+        w.loeschlauf(T0 + V.LOESCH_SCHWELLE)
+        self.assertNotIn(a.id, w.auftraege)
+
+    def test_ueberwachung_letzter_lauf(self):
+        w = V.Warteschlange()
+        self.assertFalse(w.loeschlauf_ueberfaellig(T0))  # noch nie gelaufen gilt ab Start als frisch
+        w.loeschlauf(T0)
+        self.assertFalse(w.loeschlauf_ueberfaellig(T0 + 2 * V.LOESCH_TAKT))
+        self.assertTrue(w.loeschlauf_ueberfaellig(T0 + 2 * V.LOESCH_TAKT + timedelta(seconds=1)))
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=1)

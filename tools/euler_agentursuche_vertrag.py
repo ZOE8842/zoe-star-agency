@@ -44,6 +44,11 @@ GUELTIG = timedelta(minutes=15)
 UEBERNAHME_FRIST = timedelta(minutes=3)
 MAX_OFFEN_JE_ADMIN = 5
 AUFBEWAHRUNG = timedelta(days=30)
+# Zeitgesteuerter Loeschlauf (greift auch ohne jede Nutzung): Takt und Schwelle mit Vorlauf, damit die 30 Tage
+# auch bei Taktabstand UND einem ausgefallenen Lauf eingehalten werden: Schwelle + 2 Takte + Puffer <= 30 Tage.
+LOESCH_TAKT = timedelta(hours=6)
+LOESCH_PUFFER = timedelta(hours=1)
+LOESCH_SCHWELLE = AUFBEWAHRUNG - 2 * LOESCH_TAKT - LOESCH_PUFFER  # 29 Tage 11 Stunden
 WIEDERVERWENDUNG = timedelta(hours=24)
 WIEDERVERWENDBAR = frozenset({"ok", "leer"})
 MAX_TREFFER = 25
@@ -115,6 +120,7 @@ def _darf(wer, bereich) -> bool:
 class Warteschlange:
     def __init__(self):
         self.auftraege: dict[str, Auftrag] = {}
+        self.letzter_loeschlauf: datetime | None = None
 
     # -- Admin ---------------------------------------------------------------------------------
     def anfragen(self, wer: Berechtigung, query: str, jetzt: datetime, bereich: str = "DE") -> Auftrag:
@@ -216,6 +222,23 @@ class Warteschlange:
         for k in alt:
             del self.auftraege[k]
         return len(alt)
+
+    def loeschlauf(self, jetzt: datetime) -> int:
+        """Zeitgesteuerter Serverlauf (Takt LOESCH_TAKT, im Betrieb z. B. als geplanter Job; hier nur Entwurf).
+        Loescht alle Auftraege ab LOESCH_SCHWELLE Alter, also mit Vorlauf vor der 30-Tage-Grenze. Greift ohne jede
+        Nutzung. Die Loeschung bei jeder Operation (bereinigen) bleibt zusaetzlich."""
+        alt = [k for k, a in self.auftraege.items() if jetzt - a.angefragt_at >= LOESCH_SCHWELLE]
+        for k in alt:
+            del self.auftraege[k]
+        self.letzter_loeschlauf = jetzt
+        return len(alt)
+
+    def loeschlauf_ueberfaellig(self, jetzt: datetime) -> bool:
+        """Ueberwachung: Liegt der letzte Lauf mehr als zwei Takte zurueck, ist der Vorlauf aufgebraucht ->
+        sichtbare Warnung in der Admin-Ansicht bzw. im Health des Servers."""
+        if self.letzter_loeschlauf is None:
+            return False
+        return jetzt - self.letzter_loeschlauf > 2 * LOESCH_TAKT
 
     # -- Server: Fristen -----------------------------------------------------------------------
     def fristen(self, jetzt: datetime) -> None:
