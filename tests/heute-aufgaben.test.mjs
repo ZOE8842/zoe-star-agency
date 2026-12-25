@@ -21,7 +21,7 @@ test('Push: offene Antworten zählen nur Status "offen", verspätet getrennt, Fr
   assert.deepEqual([fehlt.value, fehlt.why], [null, 'Empfängerabgleich fehlt'])
   const none = a.pushTask(null, 'x', FRIST, NOW)
   assert.equal(none.value, null)
-  assert.equal(none.why, 'keine Push-Runde für diese Woche in der Datenbank')
+  assert.equal(none.why, 'Push-Daten für diese Woche nicht verfügbar')
 })
 
 test('Schulung: Zahl nur bei frischem Gruppenabgleich, sonst "–" mit Grund', () => {

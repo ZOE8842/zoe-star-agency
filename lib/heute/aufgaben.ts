@@ -24,7 +24,8 @@ export function pushTask(
   now: number,
 ): TaskCard {
   const base = { key: "push" as const, title: "Push-Antworten offen", href: "/portal/admin/planung", action: "Zur Planung" };
-  if (!input) return { ...base, value: null, why: "keine Push-Runde für diese Woche in der Datenbank", detail: `Woche ${weekLabel}` };
+  // loadWeekOverview liefert sowohl bei fehlender Runde als auch bei Lesefehlern null.
+  if (!input) return { ...base, value: null, why: "Push-Daten für diese Woche nicht verfügbar", detail: `Woche ${weekLabel}` };
   // Codex P2: ohne Empfängerabgleich ist "0 offen" keine belegte Null
   if (input.state === "fehlt") return { ...base, value: null, why: "Empfängerabgleich fehlt", detail: `Woche ${weekLabel}` };
   const st = Object.values(input.statuses);
