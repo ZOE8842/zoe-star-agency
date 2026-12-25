@@ -1,3 +1,4 @@
+import { inboxReturn } from "@/lib/inbox/admin-return";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { getAuthedProfile } from "@/lib/supabase/auth-helpers";
@@ -34,12 +35,14 @@ export default async function MessageDetailPage({
   searchParams,
 }: {
   params: Promise<{ id: string }>;
-  searchParams?: Promise<{ sent?: string }>;
+  searchParams?: Promise<{ sent?: string; adminFilter?: string | string[] }>;
 }) {
   const { id } = await params;
   const sp = searchParams ? await searchParams : {};
   const justSent = sp.sent === "1";
   const { supabase, profile } = await getAuthedProfile();
+
+  const returnHref = inboxReturn(profile.role, sp.adminFilter);
 
   // Versuch mit attachments-Spalte; Fallback ohne (falls Migration noch fehlt)
   let { data: msg } = await supabase
@@ -193,10 +196,10 @@ export default async function MessageDetailPage({
 
       <main className="container-luxe py-10 md:py-16 max-w-[640px] mx-auto">
         <Link
-          href="/portal/inbox"
+          href={returnHref}
           className="inline-flex items-center gap-2 text-cream/40 hover:text-champagne text-[10px] uppercase tracking-[0.3em] mb-12 transition-colors"
         >
-          <span aria-hidden="true">←</span> Inbox
+          <span aria-hidden="true">←</span> {returnHref === "/portal/inbox" ? "Inbox" : "Admin-Nachrichten"}
         </Link>
 
         {justSent && (
@@ -331,7 +334,7 @@ export default async function MessageDetailPage({
               : ""}
           </p>
           <Link
-            href="/portal/inbox"
+            href={returnHref}
             className="text-cream/45 hover:text-champagne transition-colors"
           >
             Zurück

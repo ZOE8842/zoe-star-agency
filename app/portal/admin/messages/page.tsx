@@ -1,3 +1,4 @@
+import { FILTERS, type FilterKey } from "@/lib/inbox/admin-return";
 import { INBOX_WINDOW, waitingIds } from "./overview";
 import Link from "next/link";
 import { requireAdmin } from "@/lib/supabase/auth-helpers";
@@ -5,15 +6,6 @@ import { PortalNav } from "@/components/PortalNav";
 import { BroadcastForm } from "./BroadcastForm";
 
 export const dynamic = "force-dynamic";
-
-const FILTERS = [
-  { key: "all", label: "Alle" },
-  { key: "unread", label: "Ungelesen" },
-  { key: "waiting", label: "Wartet" },
-  { key: "broadcast", label: "Broadcast" },
-  { key: "direct", label: "Direkt" },
-] as const;
-type FilterKey = (typeof FILTERS)[number]["key"];
 
 const CATEGORY_LABEL: Record<string, string> = {
   broadcast: "Broadcast",
@@ -177,7 +169,7 @@ export default async function AdminMessagesPage({ searchParams }: Props) {
               <Link
                 key={m.id}
                 prefetch={false}
-                href={`/portal/inbox/${m.id}`}
+                href={`/portal/inbox/${m.id}?adminFilter=${filter}`}
                 className="border border-champagne/15 hover:border-champagne/50 hover:bg-champagne/5 p-5 flex items-center justify-between gap-4 transition-colors group"
               >
                 <div className="min-w-0 flex-1">

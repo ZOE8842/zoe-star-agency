@@ -6,6 +6,7 @@ const ts = require("typescript");
 const fs = require("node:fs");
 const path = require("node:path");
 const admin = path.join(__dirname,"../app/portal/admin");
+const navigation = require("jiti")(__filename)(path.join(__dirname,"../lib/inbox/admin-return.ts"));
 const helpers = require("jiti")(__filename)(path.join(admin,"messages/overview.ts"));
 const { waitingIds, knownCount, operationTotal, INBOX_WINDOW } = helpers;
 const admins = [{ id:"admin" }];
@@ -43,7 +44,7 @@ async function render(f, fault) {
     };
   }};
   const modules={
-    "./overview":helpers,"./BroadcastForm":{BroadcastForm:()=>null},"@/components/PortalNav":{PortalNav:()=>null},
+    "@/lib/inbox/admin-return":navigation,"./overview":helpers,"./BroadcastForm":{BroadcastForm:()=>null},"@/components/PortalNav":{PortalNav:()=>null},
     "@/lib/supabase/auth-helpers":{requireAdmin:async()=>({supabase,profile:admins[0]})},
     "next/link":{__esModule:true,default:({prefetch,...props})=>React.createElement("a",props)},
     "react/jsx-runtime":require("react/jsx-runtime"),
@@ -53,7 +54,7 @@ async function render(f, fault) {
 }
 test("Wartet und Ungelesen öffnen auch Nachricht 150",async()=>{
   assert.equal(INBOX_WINDOW,150);
-  for(const filter of ["waiting","unread"])assert.match(await render(filter),/href="\/portal\/inbox\/older"/);
+  for(const filter of ["waiting","unread"])assert.ok((await render(filter)).includes('href="/portal/inbox/older?adminFilter='+filter+'"'));
 });
 test("Lesefehler ergeben weder eine leere Inbox noch ungelesene Nachrichten",async()=>{
   for(const [f,fault] of [["waiting","admins"],["all","messages"],["unread","reads"]]){
@@ -62,4 +63,18 @@ test("Lesefehler ergeben weder eine leere Inbox noch ungelesene Nachrichten",asy
     assert.doesNotMatch(html,/internal|Keine Nachrichten|\/portal\/inbox\/older|aria-label="ungelesen"/);
   }
   assert.match(await render("waiting","reads"),/\/portal\/inbox\/older/);
+});
+
+test("Beide Links kehren nur als Admin in einen zugelassenen Nachrichtenfilter zurueck",()=>{
+  const {inboxReturn}=navigation;
+  for(const key of ["all","waiting","direct","broadcast","unread"]){
+    assert.equal(inboxReturn("admin",key),"/portal/admin/messages"+(key==="all"?"":"?f="+key));
+    for(const role of ["creator","manager"])assert.equal(inboxReturn(role,key),"/portal/inbox");
+  }
+  for(const key of [undefined,["waiting"],"//other.invalid","waiting&x=1",""]){
+    assert.equal(inboxReturn("admin",key),"/portal/inbox");
+  }
+  const src=fs.readFileSync(path.join(admin,"../inbox/[id]/page.tsx"),"utf8");
+  assert.ok(src.includes("inboxReturn(profile.role, sp.adminFilter)"));
+  assert.equal(src.split("href={returnHref}").length,3);
 });
