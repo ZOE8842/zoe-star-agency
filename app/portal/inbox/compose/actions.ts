@@ -4,6 +4,7 @@ import { createClient } from "@/lib/supabase/server";
 import { createClient as createSrvClient, type SupabaseClient } from "@supabase/supabase-js";
 import { revalidatePath } from "next/cache";
 import { createNotification } from "@/lib/notifications/center";
+import { attachmentOwner } from "@/lib/inbox/attachment-path";
 
 interface SendArgs {
   recipientId?: string;
@@ -19,6 +20,10 @@ export async function sendMessage({ recipientId, recipientGroup, subject, body, 
     data: { user },
   } = await supabase.auth.getUser();
   if (!user) return { error: "Nicht eingeloggt." };
+  if (attachments !== undefined && (!Array.isArray(attachments) ||
+      attachments.some(path => attachmentOwner(path) !== user.id))) {
+    return { error: "Anhang ungültig. Bitte erneut hochladen." };
+  }
 
   // Subject ist optional — wenn leer, nehmen wir die ersten ~40 Zeichen
   // aus dem Body als Preview-Subject. Body bleibt Pflicht.
