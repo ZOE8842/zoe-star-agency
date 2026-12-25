@@ -4,6 +4,7 @@
 -- NICHT EINSPIELEN ohne Freigabe. Funktionsruempfe 1:1 aus 0071 v1.2 (live_decide,
 -- live_hide_for_me, live_unhide_for_me), danach die neuen
 -- Funktionen und die Freigabeliste entfernen. Entscheidungen und Protokoll bleiben erhalten.
+-- Reihenfolge der Rueckwege: erst 0088, dann 0089 (Pruefung unten).
 -- VORHER die Freigabeliste sichern (Namen der Scouts): danach stehen im Protokoll nur noch UUIDs.
 -- Pruefmassstab (00, gemeinsamer Test 0088+0089): der Rueckweg stellt die Funktionen FACHLICH her,
 -- nicht byte-gleich. Massgeblich ist die normierte md5 (CR, Zeilenkommentare, Leerraum entfernt):
@@ -12,6 +13,17 @@
 -- =============================================================================
 
 begin;
+
+-- Reihenfolge (00, REGEL-0646): 0088 setzt 0089 voraus. Rueckweg deshalb immer 0088 VOR 0089.
+-- Ist 0088 noch eingespielt (live_take_click vorhanden), bricht dieser Rueckweg ab, nichts wird geaendert.
+do $$
+begin
+  if exists (select 1 from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+              where n.nspname = 'public' and p.proname = 'live_take_click') then
+    raise exception 'Rückweg 0089 erst nach Rückweg 0088 (public.live_take_click ist noch vorhanden)';
+  end if;
+end
+$$;
 
 create or replace function public.live_hide_for_me(p_creator_id text, p_market text, p_handle text default null)
 returns jsonb

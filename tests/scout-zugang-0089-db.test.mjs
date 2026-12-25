@@ -429,3 +429,18 @@ test('Codex P2: live_ist_kandidat nie NULL (NULL-Elemente, NULL-Array)', async (
   for (const u of [S2, A]) assert.equal((await green(d, u, 'secBN', '5001')).reason, 'not_candidate', u)
   assert.equal((await green(d, S2, 'secNN', '5002')).ok, true)
 })
+
+test('Rueckweg-Reihenfolge: mit vorhandenem 0088 (live_take_click) bricht der 0089-Rueckweg ab, nichts geaendert', async () => {
+  const d = await db()
+  const stand = async () => (await d.pg.query(`select (select count(*)::int from pg_proc where proname in ('portal_is_scout','scout_rooms','live_admin_release')) f,
+    to_regclass('public.portal_scout_access') is not null t, (select md5(prosrc) from pg_proc where proname = 'live_decide') h`)).rows[0]
+  const vorher = await stand()
+  await d.pg.exec(`create function public.live_take_click() returns void language sql as $$ select $$`)
+  await assert.rejects(d.pg.exec(read('supabase/drafts/0089_scout_rollen_neu_bestaetigen_rueckweg_ENTWURF.sql')), /Rückweg 0089 erst nach Rückweg 0088/)
+  await d.pg.exec('rollback')   // die Datei laeuft in begin/commit; nach dem Abbruch wird die Transaktion verworfen
+  assert.deepEqual(await stand(), vorher)
+  // ohne 0088 laeuft der Rueckweg wie bisher
+  await d.pg.exec(`drop function public.live_take_click()`)
+  await d.pg.exec(read('supabase/drafts/0089_scout_rollen_neu_bestaetigen_rueckweg_ENTWURF.sql'))
+  assert.equal((await stand()).t, false)
+})
