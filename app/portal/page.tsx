@@ -32,22 +32,13 @@ export default async function DashboardPage() {
     redirect(adminLanding(await hasLiveAccess(supabase)) ?? "/portal/admin");
   }
 
-  const now = new Date();
-
   const [
     dashboard,
-    upcomingEventsRes,
     openTicketsRes,
     recentMessagesRes,
-    nextEventRes,
     activePushRes,
   ] = await Promise.all([
     loadDashboardData(supabase, profile),
-    supabase
-      .from("events")
-      .select("id", { count: "exact", head: true })
-      .eq("status", "open")
-      .gte("start_at", now.toISOString()),
     supabase
       .from("support_tickets")
       .select("id", { count: "exact", head: true })
@@ -60,14 +51,6 @@ export default async function DashboardPage() {
       .order("sent_at", { ascending: false })
       .limit(3),
     supabase
-      .from("events")
-      .select("id, title, start_at, category")
-      .eq("status", "open")
-      .gte("start_at", now.toISOString())
-      .order("start_at", { ascending: true })
-      .limit(1)
-      .maybeSingle(),
-    supabase
       .from("tiktok_push_requests")
       .select("status")
       .eq("profile_id", profile.id)
@@ -77,10 +60,10 @@ export default async function DashboardPage() {
   ]);
 
   const { unreadCount } = dashboard;
-  const upcomingEvents = upcomingEventsRes.count ?? 0;
+  const upcomingEvents = dashboard.events?.count ?? null;
   const openTickets = openTicketsRes.count ?? 0;
   const recentMessages = recentMessagesRes.data ?? [];
-  const nextEvent = nextEventRes.data;
+  const nextEvent = dashboard.events?.next;
   const latestPushStatus = activePushRes.data?.status as string | undefined;
 
   // Interest-Status fuer Showcase + Kooperationen (Banner-Anzeige).
@@ -130,20 +113,20 @@ export default async function DashboardPage() {
   // Ungelesene Nachrichten erscheinen bereits in der Today-Queue.
   if (nextEvent) {
     const dt = new Date(nextEvent.start_at);
-    const dateStr = dt.toLocaleDateString("de-DE", { weekday: "long", day: "2-digit", month: "long" });
+    const dateStr = dt.toLocaleDateString("de-DE", { timeZone: "Europe/Berlin", weekday: "long", day: "2-digit", month: "long" });
     featured = {
       eyebrow: "Event",
       headline: nextEvent.title,
       tagline: `${dateStr} · ${nextEvent.category}`,
-      href: "/portal/events",
+      href: `/portal/events/${nextEvent.id}`,
       cta: "Event ansehen",
       accent: "01",
     };
   } else {
     featured = {
       eyebrow: "Creator Services",
-      headline: "Nichts offen.",
-      tagline: "Alle Punkte erledigt. Zeit fuer den naechsten Schritt — Services oder Academy.",
+      headline: "Services entdecken",
+      tagline: "Entdecke Angebote für deine nächsten Schritte.",
       href: "/portal/services",
       cta: "Services",
       accent: "—",
@@ -290,8 +273,8 @@ export default async function DashboardPage() {
                     : "Naechste Woche"
                 }
               />
-              <SideCard href="/portal/events" eyebrow="Events" value={upcomingEvents}
-                hint={upcomingEvents === 0 ? "—" : "offen"} />
+              <SideCard href="/portal/events" eyebrow="Events" value={upcomingEvents ?? "–"}
+                hint={upcomingEvents === null ? "nicht verfügbar" : upcomingEvents === 0 ? "—" : "offen"} />
               <SideCard href="/portal/support" eyebrow="Support" value={openTickets}
                 hint={openTickets === 0 ? "Keine offen" : "in Bearbeitung"}
                 muted={openTickets === 0} />
@@ -426,7 +409,7 @@ function ServiceLink({ href, eyebrow, label, hint }: { href: string; eyebrow: st
   );
 }
 
-function SideCard({ href, eyebrow, value, hint, muted }: { href: string; eyebrow: string; value: number; hint: string; muted?: boolean }) {
+function SideCard({ href, eyebrow, value, hint, muted }: { href: string; eyebrow: string; value: number | "–"; hint: string; muted?: boolean }) {
   return (
     <Link
       href={href}

@@ -4,6 +4,7 @@
 
 import type { SupabaseClient } from "@supabase/supabase-js";
 
+import { dashboardEvents } from "./events";
 import { unreadMessages } from "@/lib/inbox/counts";
 
 export type QueueItem = {
@@ -32,6 +33,7 @@ export type Recommendation = {
 };
 
 export type DashboardData = {
+  events: Awaited<ReturnType<typeof dashboardEvents>>;
   unreadCount: number | null;
   queue: QueueItem[];
   warnings: Warning[];
@@ -39,6 +41,9 @@ export type DashboardData = {
 };
 
 type ProfileLike = {
+  role?: string;
+  creator_category?: string | null;
+  language?: string | null;
   id: string;
   bio: string | null;
   display_name: string | null;
@@ -70,7 +75,6 @@ export async function loadDashboardData(
 ): Promise<DashboardData> {
   const now = new Date();
   const nowIso = now.toISOString();
-  const in48hIso = new Date(now.getTime() + 48 * 3600 * 1000).toISOString();
   const sinceCutoff = profile.last_active_at
     ?? new Date(now.getTime() - 14 * 24 * 3600 * 1000).toISOString();
   const nextMon = nextMondayIso(now);
@@ -83,7 +87,7 @@ export async function loadDashboardData(
     matchOpenRes,
     phoneOpenRes,
     showcaseRes,
-    nextEventRes,
+    events,
     activeChallengeRes,
     lastLessonReadRes,
   ] = await Promise.all([
@@ -138,13 +142,7 @@ export async function loadDashboardData(
       .select("id, is_approved, is_featured, showcase_images")
       .eq("profile_id", profile.id)
       .maybeSingle(),
-    // 8) Naechstes Event in 48h (mit eigenem signup)
-    supabase
-      .from("event_signups")
-      .select("id, event:events(id, title, start_at, status)")
-      .eq("profile_id", profile.id)
-      .order("created_at", { ascending: false })
-      .limit(10),
+    dashboardEvents(supabase, profile, now),
     // 9) Aktive Academy-Challenge
     supabase
       .from("academy_challenges")
@@ -197,6 +195,21 @@ export async function loadDashboardData(
       eyebrow: "Inbox",
       headline: "Postfachstatus nicht vollständig verfügbar",
       href: "/portal/inbox",
+      urgency: "soon",
+    });
+  }
+
+  // Vor den allgemeinen Hinweisen, damit der Termin im Sechserlimit bleibt.
+  const nearEvent = events?.near;
+  if (nearEvent) {
+    queue.push({
+      id: "event-near",
+      eyebrow: "Event",
+      headline: nearEvent.title,
+      hint: new Date(nearEvent.start_at).toLocaleString("de-DE", {
+        weekday: "short", hour: "2-digit", minute: "2-digit", timeZone: "Europe/Berlin",
+      }),
+      href: `/portal/events/${nearEvent.id}`,
       urgency: "soon",
     });
   }
@@ -295,28 +308,6 @@ export async function loadDashboardData(
     });
   }
 
-  // QUEUE 9 — Event in <48h mit Signup
-  type SignupRow = {
-    event?: { id?: string; title?: string; start_at?: string; status?: string } | null;
-  };
-  const nearEvent = (nextEventRes.data as SignupRow[] | null ?? [])
-    .map((r) => r.event)
-    .find((e) => {
-      if (!e || !e.start_at || e.status !== "open") return false;
-      return e.start_at >= nowIso && e.start_at <= in48hIso;
-    });
-  if (nearEvent && nearEvent.id) {
-    const dt = nearEvent.start_at ? new Date(nearEvent.start_at) : null;
-    queue.push({
-      id: "event-near",
-      eyebrow: "Event",
-      headline: nearEvent.title || "Event bald",
-      hint: dt ? dt.toLocaleString("de-DE", { weekday: "short", hour: "2-digit", minute: "2-digit" }) : undefined,
-      href: "/portal/events",
-      urgency: "soon",
-    });
-  }
-
   // WARNING 1 — Showcase aktiv aber unvollstaendig (< 2 Bilder)
   if (showcase && imageCount < 2 && (profile.allow_website_showcase || profile.allow_partner_cooperations)) {
     warnings.push({
@@ -383,6 +374,7 @@ export async function loadDashboardData(
   }
 
   return {
+    events,
     unreadCount,
     queue: queue.slice(0, 6),
     warnings,
