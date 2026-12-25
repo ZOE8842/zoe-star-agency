@@ -646,23 +646,43 @@ function mount(el,api,opts={}){
  }
  function focusAction(t){
  if(!t.action)return '';
+ // ZOE-Patch: Nur das bekannte Akademieziel um die aktive Marktflagge ergänzen.
+ if(t.action==='/portal/admin/akademie'){
+  if(market!=='DE'&&market!=='FR')return '';
+  return `<a class="u7-act" href="/portal/admin/akademie?markt=${market}">${esc(t.actionLabel)}</a>`;
+ }
  if(/^\/portal\/admin\/[a-z\/-]+$/.test(t.action))return `<a class="u7-act" href="${esc(t.action)}">${esc(t.actionLabel)}</a>`;
  if(/^(go-(live|own|mine|today)|leads|notices|abnormal|alerts|month|anreize)$/.test(t.action))return `<button type="button" data-a="${esc(t.action)}" class="u7-act">${esc(t.actionLabel)}</button>`;
  return '';
  }
  function focusItem(t,big){
- return `<div class="u7-task${big?' big':''}"><div class="u7-taskmain"><strong>${esc(t.title)}</strong>${t.value!=null?`<span class="u7-val"><b class="num">${fmt(t.value)}</b> ${esc(t.unit)}</span>`:'<span class="u7-val">Erinnerung</span>'}<small class="why">Frist: ${esc(t.due)}</small></div><div class="u7-taskbtns">${focusAction(t)}<button type="button" data-a="fokus-done" data-k="${esc(t.key)}" class="u7-done" aria-label="${esc(t.title)} als erledigt markieren">Erledigt</button></div></div>`;
+ const event=t.key==='events';
+ const prefix=event||t.key==='anreiz'?'':'Frist: ';
+ const due=t.key==='push-ruecklauf'?String(t.due||'').replace(/^Frist +/,''):t.due;
+ const value=t.value!=null?`<b class="num">${fmt(t.value)}</b> ${esc(t.unit)}`:event?'Anzahl unbekannt':'Erinnerung';
+ return `<div class="u7-task${big?' big':''}"><div class="u7-taskmain"><strong>${esc(t.title)}</strong><span class="u7-val">${value}</span><small class="why">${prefix}${esc(due)}</small></div><div class="u7-taskbtns">${focusAction(t)}<button type="button" data-a="fokus-done" data-k="${esc(t.key)}" class="u7-done" aria-label="${esc(t.title)} als erledigt markieren">Erledigt</button></div></div>`;
  }
  function fokus(h){
  if(!h)return '<p class="u7-off">Aufgaben nicht verbunden.</p>';
- const open=(h.focus||[]).filter(t=>!isDone(h,t.key));
- if(!open.length)return '<p class="u7-off">Heute ist nichts fällig.</p>';
+ // Wie im LIVE-Raster dürfen alte Hinweise nicht als aktuelle Aufgaben stehen bleiben.
+ const tasks=(h.focus||[]).filter(t=>!isDone(h,t.key));
+ const open=stale||bgFailed||result.feedOK===false?tasks.filter(t=>t.key!=='supporter'&&t.key!=='scouting'):tasks;
+ const hint=open.length<tasks.length?'<p class="u7-off">LIVE-Stand unklar. LIVE-Aufgaben erscheinen nach der Aktualisierung wieder.</p>':'';
+ if(!open.length)return hint||'<p class="u7-off">Heute ist nichts fällig.</p>';
  const [first,...more]=open;
- return focusItem(first,true)+(more.length?`<details class="u7-more" id="u7-more"${moreOpen?' open':''}><summary>Weitere (${fmt(more.length)})</summary>${more.map(t=>focusItem(t,false)).join('')}</details>`:'');
+ return hint+focusItem(first,true)+(more.length?`<details class="u7-more" id="u7-more"${moreOpen?' open':''}><summary>Weitere (${fmt(more.length)})</summary>${more.map(t=>focusItem(t,false)).join('')}</details>`:'');
  }
  function backstage(h){
  const X=h&&h.extras;
- if(!X||X.state!=='ok')return '<p class="u7-off">'+(X?xstate(X)+(X.reason?' · '+esc(X.reason):''):'Nicht verbunden')+'</p>';
+ if(!X||X.state!=='ok'||!X.data){
+  const reason=X?xstate(X)+(X.reason?' · '+esc(X.reason):''):'Nicht verbunden';
+  const notice='<p class="u7-off">Backstage-Zusatzdaten · '+reason+'</p>';
+  // Die Lead-Liste hat eine eigene Quelle und bleibt unabhängig erreichbar.
+  const leads=h?.leads;
+  if(!leads||!api.leads)return notice;
+  const summary=leads.total!=null?fmt(leads.total)+(leads.total===1?' Lead':' Leads'):esc(leads.reason||'Anzahl unbekannt');
+  return notice+'<div class="rows">'+line('leads','UsersRound','Lead-Liste öffnen',summary)+'</div>';
+ }
  const x=X.data,names=x.applicants.slice(0,3).map(a=>'@'+esc(a.handle)).join(', ');
  const n=x.notices,unread=n&&Number.isFinite(n.unread)?n.unread:null;
  const ab=x.abnormal,L=h.leads;
@@ -687,12 +707,27 @@ function mount(el,api,opts={}){
  </div>`
  }/* ZOE-1.1 U3 + ZOE-1.4 D1 + Update 7: sechs Bereiche; "Stand fehlt" ≠ "Niemand live" */
  // Update 7: Lead-Liste "Zur Überprüfung" (vollständig, durchsuchbar, seitenweise à 50, neueste zuerst)
+ function leadSearchInvalid(q){
+ const value=(q.search||'').trim();
+ return !!value&&!/[a-z0-9._]/.test(value.toLowerCase());
+ }
  function leadList(){
+ if(leadSearchInvalid(leadQ))return '<p role="status">Bitte gib einen Teil des Handles ein.</p>';
  const q=leadQ,d=q.data;
- const list=q.err?`<p role="alert" class="u7-off">${esc(q.err)}</p>`+(api.leads?btn('leads-retry','Erneut versuchen','filter'):''):!d?'<p role="status">Lead-Liste wird geladen …</p>':!d.items.length?`<p class="u7-off">${q.search?'Keine Treffer.':'Keine Leads gespeichert.'}</p>`:
+ if(q.err){
+  const back=api.leads&&q.page>0?btn('leads-prev','Zur vorherigen Seite','filter'):'';
+  return `<p role="alert" class="u7-off">${esc(q.err)}</p>`+back+(api.leads?btn('leads-retry','Erneut versuchen','filter'):'');
+ }
+ const list=!d?'<p role="status">Lead-Liste wird geladen …</p>':!d.items.length?`<p class="u7-off">${q.search?'Keine Treffer.':'Keine Leads gespeichert.'}</p>`:
   '<div class="rows">'+d.items.map((l,i)=>`<button type="button" class="line" data-a="lead" data-k="${i}"><div><strong>@${esc(l.handle)}</strong><small>${l.appliedAt?'beworben '+esc(berlin(new Date(l.appliedAt).toISOString())):'Bewerbungszeit unbekannt'}${l.gone?' · <b class="u7-gone">nicht mehr in Backstage</b>':''}</small></div>${ic('ChevronRight',18)}</button>`).join('')+'</div>';
- const pager=d&&d.total>d.pageSize?`<div class="pages">${d.page>0?icon('leads-prev','ChevronLeft','Zurück','square'):''}${fmt(d.page*d.pageSize+1)}–${fmt(d.page*d.pageSize+d.items.length)} von ${fmt(d.total)}${(d.page+1)*d.pageSize<d.total?icon('leads-next','ChevronRight','Weiter','square'):''}</div>`:d?`<small class="why">${fmt(d.total)} Leads</small>`:'';
- return list+pager+(d&&d.fullAt?`<small class="why">Letzter vollständiger Abgleich ${esc(berlin(new Date(d.fullAt).toISOString()))}</small>`:d?'<small class="why">Noch kein vollständiger Abgleich: „nicht mehr in Backstage“ ist noch nicht bestimmbar.</small>':'');
+ if(!d)return list;
+ const prev=d.page>0?icon('leads-prev','ChevronLeft','Zurück','square'):'';
+ const more=d.hasMore??((d.page+1)*d.pageSize<d.total);
+ const next=more?icon('leads-next','ChevronRight','Weiter','square'):'';
+ const pager=d.total==null?`<div class="pages">${prev}Seite ${fmt(d.page+1)} · Gesamtzahl unbekannt${next}</div>`:
+  d.total>d.pageSize?`<div class="pages">${prev}${fmt(d.page*d.pageSize+1)}–${fmt(d.page*d.pageSize+d.items.length)} von ${fmt(d.total)}${next}</div>`:`<small class="why">${fmt(d.total)} Leads</small>`;
+ const run=d.runKnown===false?'Letzter vollständiger Abgleich nicht lesbar.':d.fullAt?`Letzter vollständiger Abgleich ${esc(berlin(new Date(d.fullAt).toISOString()))}`:'Noch kein vollständiger Abgleich: „nicht mehr in Backstage“ ist noch nicht bestimmbar.';
+ return list+pager+`<small class="why">${run}</small>`;
  }
  function leadsSheet(){
  return bar('Zur Überprüfung')+`<label class="search">${ic('Search')}<input id="leadfind" type="search" autocomplete="off" placeholder="Handle suchen" aria-label="Lead suchen" value="${esc(leadQ.search)}"></label><div id="u7-leadlist">${leadList()}</div>`;
@@ -701,6 +736,7 @@ function mount(el,api,opts={}){
  async function loadLeads(){
  stopLeadRead();
  if(disposed||!dialog.open||dialog.className!=='u7-leads'||!leadQ||leadQ.market!==market)return;
+ if(leadSearchInvalid(leadQ))return paintLeads();
  if(!api.leads){leadQ={...leadQ,err:'Lead-Liste ist noch nicht angebunden.',data:null};return paintLeads()}
  const my=leadToken,{search,page}=leadQ,m=market;
  leadCtl=typeof AbortController==='function'?new AbortController():null;
@@ -713,7 +749,7 @@ function mount(el,api,opts={}){
  try{
    const r=await api.leads({market:m,search,page,signal:leadCtl?.signal});
    if(my!==leadToken||m!==market)return;
-   if(page>0&&!r.items.length&&page*r.pageSize>=r.total){
+   if(page>0&&!r.items.length&&(r.total==null||page*r.pageSize>=r.total)){
      leadQ={...leadQ,page:0,data:null,err:null};return loadLeads()
    }
    leadQ={...leadQ,data:r,err:null}
@@ -728,9 +764,15 @@ function mount(el,api,opts={}){
  if(box)box.innerHTML=leadList();
  }
  function leadDetail(l){
+ // Auch ein Teillauf aktualisiert lastSeen, aber nur ein Komplettlauf setzt fullAt.
+ const run=leadQ?.data;
+ const presence=run?.runKnown===false||!Number.isFinite(run?.fullAt)?'unbekannt (kein vollständiger Abgleich belegt)':
+  !Number.isFinite(l.lastSeen)?'unbekannt (Zeitpunkt der letzten Sichtung fehlt)':
+  l.lastSeen<run.fullAt?'nicht mehr in Backstage':
+  l.lastSeen>run.fullAt?'nach dem letzten vollständigen Abgleich gesehen':'ja (letzter vollständiger Abgleich)';
  const d=t=>t?esc(berlin(new Date(t).toISOString())):'–';
  const yn=v=>v==null?'–':v?'ja':'nein';
- const rows=[['Beworben',d(l.appliedAt)],['Zuerst gesehen',d(l.firstSeen)],['Zuletzt gesehen',d(l.lastSeen)],['In Backstage',l.gone?'nicht mehr in Backstage':(leadQ&&leadQ.data&&leadQ.data.fullAt&&leadQ.data.runKnown!==false)?'ja (letzter vollständiger Abgleich)':'unbekannt (kein vollständiger Abgleich belegt)'],['Der Agentur beigetreten',yn(l.joined)],['Beworben laut Backstage',yn(l.applied)],['Einladungsprüfung (Code)',l.inviteStatus==null?'–':esc(String(l.inviteStatus))]];
+ const rows=[['Beworben',d(l.appliedAt)],['Zuerst gesehen',d(l.firstSeen)],['Zuletzt gesehen',d(l.lastSeen)],['In Backstage',presence],['Der Agentur beigetreten',yn(l.joined)],['Beworben laut Backstage',yn(l.applied)],['Einladungsprüfung (Code)',l.inviteStatus==null?'–':esc(String(l.inviteStatus))]];
  return bar('@'+esc(l.handle))+`<div class="stats">${rows.map(([k,v])=>`<div><small>${k}</small><strong>${v}</strong></div>`).join('')}</div>`+
   (TT.test(l.profileUrl||'')?`<a class="u7-act" href="${esc(l.profileUrl)}" target="_blank" rel="noopener noreferrer" title="Externe Seite (TikTok)">Profil öffnen · extern ${ic('ExternalLink',14)}</a>`:'<small>Kein gültiger Profil-Link.</small>')+
   btn('leads-back',ic('ChevronLeft',16)+'Zur Liste','restore');
