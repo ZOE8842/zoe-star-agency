@@ -1,6 +1,7 @@
 // Local React refresh control, no remote access. All server responses and handles synthetic.
 const ts=require('typescript'), fs=require('node:fs'),path=require('node:path')
-const {chromium}=require('playwright'),assert=require('node:assert/strict')
+// FEHLERABSCHLUSS-0559: ZOE_ENGINE=webkit prüft denselben Ablauf im iPhone-nahen Motor
+const pw=require('playwright'),engine=process.env.ZOE_ENGINE==='webkit'?'webkit':'chromium',assert=require('node:assert/strict')
 const read=p=>fs.readFileSync(p,'utf8')
 function bundle(){
  let src='const reg={},cache={};function req(k){if(cache[k])return cache[k];const e=cache[k]={};reg[k](e,req);return e;}'
@@ -131,4 +132,4 @@ async function blockedStorage(b){
   assert.equal(await page.evaluate(()=>{advance(120000);return posts}),2)
  }finally{await page.close()}
 }
-;(async()=>{const b=await chromium.launch({executablePath:process.env.CHROMIUM||undefined});try{await blockedStorage(b);await Promise.all([320,359,360,375,389,390,430,768,1440].map(w=>run(b,w)));await Promise.all([320,375,390,430].map(w=>run(b,w,123)))}finally{await b.close()}})().catch(e=>{console.error(e);process.exitCode=1})
+;(async()=>{const b=await pw[engine].launch(engine==='chromium'?{executablePath:process.env.CHROMIUM||undefined}:{});try{await blockedStorage(b);await Promise.all([320,359,360,375,389,390,430,768,1440].map(w=>run(b,w)));await Promise.all([320,375,390,430].map(w=>run(b,w,123)))}finally{await b.close()}})().catch(e=>{console.error(e);process.exitCode=1})

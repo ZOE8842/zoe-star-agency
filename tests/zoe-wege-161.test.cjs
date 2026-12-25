@@ -192,7 +192,9 @@ function delayed(){
 test('Lange Antwort im ersten Aufruf: Hinweis ohne automatische Zweitanfrage, danach Daten',async()=>{
  const {app,advance,nodes,loads,resolve}=delayed()
  advance()
- assert.match(nodes['#body'].innerHTML,/Erneut versuchen/)
+ // FEHLERABSCHLUSS-0559: der Hinweis bietet keinen Neustart an, solange der erste Abruf läuft
+ assert.match(nodes['#body'].innerHTML,/läuft weiter, die Ansicht erscheint von selbst/)
+ assert.doesNotMatch(nodes['#body'].innerHTML,/Erneut versuchen|neu starten/)
  assert.equal(loads.length,1)
  await resolve()
  assert.match(nodes['#results'].innerHTML,/probe_de/)
@@ -203,13 +205,14 @@ test('Meine Creator: manueller Neuversuch, alte Antwort und alte Zeitgeber bleib
  const {app,advance,nodes,loads,click,resolve,profile,edits}=delayed()
  click('go-own');advance()
  assert.match(nodes['#body'].innerHTML,/dauert länger/)
+ // FEHLERABSCHLUSS-0559: ein Neuversuch während des laufenden Abrufs startet keinen zweiten
  click('retry')
- assert.equal(loads.length,3)
+ assert.equal(loads.length,2)
  assert.equal(loads.at(-1).view,'today')
  assert.doesNotMatch(nodes['#body'].innerHTML,/Erneut versuchen/)
  await resolve(null,{ownList:{state:'empty',shown:0,total:0,note:'Test'}})
  const html=nodes['#body'].innerHTML
- loads[1].resolve({items:[profile],total:1});loads[0].reject(Error('alt'));await tick();advance()
+ loads[0].reject(Error('alt'));await tick();advance()
  assert.equal(nodes['#body'].innerHTML,html)
  assert.equal(edits.length,0)
  app.destroy()
@@ -223,3 +226,31 @@ test('Bestehende Daten bei langer Hintergrundaktualisierung erhalten',async()=>{
  await resolve()
  app.destroy();advance()
 })
+
+test('FEHLERABSCHLUSS-0559: nach einem Fehler startet Erneut versuchen genau einen neuen Abruf',async()=>{
+ const {app,nodes,loads,click,resolve}=delayed()
+ loads.at(-1).reject(Error('weg'));await tick()
+ assert.match(nodes['#body'].innerHTML,/Erneut versuchen/)
+ click('retry');click('retry')
+ assert.equal(loads.length,2)
+ await resolve()
+ assert.match(nodes['#results'].innerHTML,/probe_de/)
+ app.destroy()
+})
+// FEHLERABSCHLUSS-0559: "Jetzt LIVE" aus der stündlichen Overview ab 15 Min. als veraltet kennzeichnen (nur Anzeige)
+for(const [min,alt] of [[5,false],[14.9,false],[15,true],[20,true]]){
+ test('FEHLERABSCHLUSS-0559: Jetzt LIVE nach '+min+' Min. '+(alt?'veraltet':'aktuell'),async()=>{
+  const {app,click,nodes,resolve}=mount('zoe.js')
+  await resolve()
+  click('go-today')
+  const at=new Date(Date.now()-min*60000).toISOString()
+  const live={key:'liveNow',label:'Jetzt LIVE',value:7,state:'exact',kind:'ist',unit:'count',source:'Backstage Übersicht (Jetzt LIVE)',period:'zum Messzeitpunkt',note:'7 LIVE'}
+  await resolve(null,{summary:{asOf:'10:00',board:{market:'DE',day:{valid:true,stale:false,measuredAt:at,metrics:[live]}}}})
+  const html=Object.values(nodes).map(n=>n&&n.innerHTML||'').join('\n')
+  const tile=(html.match(/<button type="button" data-a="go-own"[^]*?<\/button>/)||[''])[0]
+  assert.match(tile,/Jetzt LIVE/)
+  assert.equal(/k-old">veraltet/.test(tile),alt)
+  assert.equal(/älter als 15 Min\./.test(tile),alt)
+  app.destroy()
+ })
+}

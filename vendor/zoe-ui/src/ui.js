@@ -114,6 +114,10 @@ function mount(el,api,opts={}){
  /* ZOE-1.1: EINE kompakte Kopfzeile (Marke, Land, Glocke). Die Marke steht mobil hier, am Desktop in der Seitenleiste. */
  const refreshHost=$('header [data-refresh-slot]')||document.createElement('span');
  refreshHost.dataset.refreshSlot='';
+ /* FEHLERABSCHLUSS-0559: WebKit (iPhone) wertet ":has(...) + .reload" nach dem Einhängen des zentralen Knopfs
+    nicht neu aus, dann stehen zwei Knöpfe im Kopf. Ein Beobachter markiert den Platzhalter, solange der zentrale
+    Knopf wirklich darin steckt; ohne ihn (vor der Montage, nach dem Entfernen) bleibt der lokale Knopf sichtbar. */
+ if(!slotObs&&typeof MutationObserver==='function'){const sync=()=>refreshHost.toggleAttribute('data-refresh-docked',[...refreshHost.children].some(e=>e.hasAttribute('data-zoe-refresh')));slotObs=new MutationObserver(sync);slotObs.observe(refreshHost,{childList:true});sync();}
  $('header').innerHTML=`${icon('more','Menu','Menü öffnen','menu-open',22)}${brand()}<div class="crumb">${['today','own','push'].includes(view)?'Agentur':'Recruiting'} ${ic('ChevronRight',15)} <strong>${modes[view]}</strong></div><div class="right">${api.demo?btn('help','Demo','demo'):''}${marketSwitch(market)/* ZOE-1.5: Flaggen statt DE/FR-Text */}${appearanceButton()}${icon('reload','RefreshCw','Jetzt aktualisieren','reload'+(busy?' busy':''),21)/* 2212: Aktualisieren neben Hell/Dunkel */}${bellButton(c)}</div>`;
  $('header .appearance').after(refreshHost);
  window.dispatchEvent(new Event('zoe:refresh-slot'));
@@ -341,7 +345,7 @@ function mount(el,api,opts={}){
  }
  const mtag=m=>`<em class="kind k-${esc(m.kind)}">${KIND[m.kind]||''}</em>`+(m.state==='rounded'?'<em class="kind k-round">gerundet</em>':m.state==='zero'?'<em class="kind k-zero">bestätigt 0</em>':'');
  /* Codex R2 P3: "Jetzt LIVE" bleibt ein Knopf zu "Meine Creator" */
- const mtile=m=>{if(!m)return '';const inner=`<small>${esc(m.label)}</small><strong>${mval(m)}</strong><span class="tags">${mtag(m)}</span><small class="why">${esc(m.note||m.period)}</small>`,cl=`tile${m.state==='missing'?' miss':''}`,t=esc(m.source+' · '+m.period);
+ const mtile=m=>{if(!m)return '';const inner=`<small>${esc(m.label)}</small><strong>${mval(m)}</strong><span class="tags">${mtag(m)}${m.old?'<em class="kind k-old">veraltet</em>':''}</span><small class="why">${esc(m.note||m.period)}</small>`,cl=`tile${m.state==='missing'?' miss':''}`,t=esc(m.source+' · '+m.period);
  return m.key==='liveNow'?`<button type="button" data-a="go-own" class="${cl} open-team" title="${t}">${inner}</button>`:`<div class="${cl}" title="${t}">${inner}</div>`};
  const pick=(list,k)=>(list||[]).find(m=>m.key===k);
  /* ZOE-1.4 D3 (Codex P2): fehlender Bonuswert zeigt "–" mit Grund, bestätigte 0 bleibt 0 */
@@ -381,7 +385,8 @@ function mount(el,api,opts={}){
  const d=b?b.day:null,M=d?d.metrics:[],dia=pick(M,'diamonds'),wk=pick(M,'dayVsLastWeek');
  const I=h&&h.indicators,items=I&&I.state==='ok'?I.items||[]:[],inc=items.find(i=>i.heroOnly);
  const stand=d&&d.diamondsAt?'Stand '+bhm(Date.parse(d.diamondsAt)):/* Hotfix U6: eigene Messzeit des Tageswerts */dia&&typeof dia.note==='string'&&/^Stand \d\d:\d\d/.test(dia.note)?dia.note.slice(0,11):d&&d.measuredAt?'Stand '+bhm(Date.parse(d.measuredAt)):'Stand unbekannt';
- /* Tageswert und Kennzahlen alle zehn Minuten, Overview-Kacheln stündlich. */
+ /* Tageswert und Kennzahlen alle zehn Minuten, Overview-Kacheln stündlich (geprüft 25.12.: scraped_at der letzten
+    48 h, Abstand im Median 60 Min. je Markt; kein 30-Minuten-Takt). */
  /* Hotfix 7.1.9 (A3, Oberchat): Hintergrundtakt 10 Min. -> "veraltet" erst nach 12 Min. ohne neuen Wert;
     laeuft ein Aktualisierungsauftrag, "wird aktualisiert" statt "veraltet" */
  const DAY_OLD_MS=12*60000,REFRESHING=!!(result&&result.refreshing),diaAt=d&&d.diamondsAt?Date.parse(d.diamondsAt):d&&d.measuredAt?Date.parse(d.measuredAt):NaN,diaOld=Number.isFinite(diaAt)&&Date.now()-diaAt>DAY_OLD_MS;
@@ -395,7 +400,11 @@ function mount(el,api,opts={}){
  const overviewAt=tAt(d&&d.measuredAt);
  const overviewStale=d&&(d.stale||!Number.isFinite(overviewAt)||Date.now()-overviewAt>90*60000);
  const keep=m=>m&&!(m.key==='hour'&&m.value==null);
- const tilesFor=keys=>keys.map(k=>pick(M,k)).filter(keep).map(mtile).join('');
+ /* FEHLERABSCHLUSS-0559: "Jetzt LIVE" ist eine Momentaufnahme der stündlichen Overview. Ab 15 Min. Alter wird sie als
+    veraltet gekennzeichnet (nur Anzeige, Abruf- und Auswahlregeln unverändert; ab 90 Min. entfällt der Wert wie bisher). */
+ const LIVE_OLD_MS=15*60000,liveOld=Number.isFinite(overviewAt)&&Date.now()-overviewAt>=LIVE_OLD_MS;
+ const mark=m=>m.key==='liveNow'&&liveOld&&m.state!=='missing'?{...m,old:true,note:'Stand '+bhm(overviewAt)+' · älter als 15 Min.'}:m;
+ const tilesFor=keys=>keys.map(k=>pick(M,k)).filter(keep).map(mark).map(mtile).join('');
  if(I&&I.state!=='ok'||!ind.length){
    const indHtml=I&&I.state!=='ok'?`<div class="srcline">Tageskennzahlen: ${I.state==='not_connected'?'nicht verbunden':I.state==='none'?'noch kein Stand':'nicht lesbar'} · ${esc(I.reason||'')}</div>`:I&&I.reason?`<div class="srcline">Tageskennzahlen: ${esc(I.reason)}</div>`:'';
    if(!d)return hero+indHtml;
@@ -553,6 +562,8 @@ function mount(el,api,opts={}){
  function textSheet(title,str){show(bar(title)+'<textarea readonly>'+esc(str)+'</textarea>'+btn('copy',ic('Copy',17)+'Text kopieren','primary'))}
  /* 2212: true, solange ein Abruf laeuft (Knopf zeigt das, kein zweiter manueller Abruf) */
  let busy=false;
+ /* FEHLERABSCHLUSS-0559: Beobachter des Aktualisieren-Platzhalters (einmal je Montage) */
+ let slotObs=null;
  const markBusy=on=>{const el=$('header .reload');if(el&&el.classList&&el.classList.toggle)el.classList.toggle('busy',on)};
  async function refresh(quiet=false){
  if(disposed)return;
@@ -563,7 +574,9 @@ function mount(el,api,opts={}){
  // Erstantwort bleibt aus. Nur Hilfe anzeigen, keinen zweiten Aufruf starten.
  const slow=result?null:setTimeout(()=>{
    if(!disposed&&token===now&&!result){
-     $('#body').innerHTML='<p role="status">Das Laden dauert länger. Der Abruf läuft weiter. Du kannst warten oder ihn neu starten.</p>'+btn('retry','Erneut versuchen','primary');
+     /* FEHLERABSCHLUSS-0559: kein Neustart-Knopf, solange der erste Abruf läuft (sonst zwei Abrufe gleichzeitig).
+        Scheitert der Abruf, zeigt der Fehlerweg "Erneut versuchen". */
+     $('#body').innerHTML='<p role="status">Das Laden dauert länger. Der Abruf läuft weiter, die Ansicht erscheint von selbst.</p>';
    }
  },12000);
  try{
@@ -720,7 +733,7 @@ function mount(el,api,opts={}){
  if(!b||pending)return;
  const a=b.dataset.a,id=b.closest('[data-id]')?.dataset.id,p=result?.items.find(i=>i.id===id);
  if(a==='cancel-take'){stopAuto();return toast('Automatische Bestätigung abgebrochen.')}
- if(a==='retry'&&!result){resetView();return refresh()}
+ if(a==='retry'&&!result){if(busy)return;/* FEHLERABSCHLUSS-0559: nie parallel zum laufenden Abruf */resetView();return refresh()}
  if(a==='reload'){if(!busy)refresh(true);return}/* 2212: sofort aktualisieren */
  if(a.startsWith('go-'))return go(a.slice(3));
  if(a==='market-DE'||a==='market-FR'){
@@ -802,6 +815,6 @@ function mount(el,api,opts={}){
  /* ZOE-1.5 M1: Menü und Kopf sofort, Daten folgen */
  header();$('#body').innerHTML='<p class="loading" role="status">Daten werden geladen …</p>';
  refresh();
- return {refresh:reload,destroy(){disposed=true;stopAuto();bindings.abort();removeTiles();++token;close();clearTimeout(notice);clearTimeout(throttle);clearTimeout(leadTimer);++leadToken;clearInterval(staleTimer);unsubscribe?.();window.removeEventListener('storage',reload);brandCtl.dispose();root.innerHTML='';window.dispatchEvent(new Event('zoe:refresh-slot'));}};
+ return {refresh:reload,destroy(){disposed=true;stopAuto();slotObs?.disconnect();bindings.abort();removeTiles();++token;close();clearTimeout(notice);clearTimeout(throttle);clearTimeout(leadTimer);++leadToken;clearInterval(staleTimer);unsubscribe?.();window.removeEventListener('storage',reload);brandCtl.dispose();root.innerHTML='';window.dispatchEvent(new Event('zoe:refresh-slot'));}};
 }
 window.ZoeUI={mount};

@@ -96,6 +96,6 @@ dialog.u7-leads .search input{flex:1;min-width:0;width:100%}
 }
 /* ABNAHME-0528: In allen Breiten nur ein Aktualisieren-Knopf. Der lokale Knopf verschwindet erst,
    wenn der zentrale Knopf wirklich im Platzhalter steckt; vorher und nach dessen Entfernen bleibt er.
-   Maßgeblich ist der zentrale Knopf selbst, nicht ein beliebiger Inhalt im Platzhalter. Ohne :has (Safari vor 15.4)
-   bleiben beide Knöpfe sichtbar, der Rückfall geht also nie verloren. */
-.shell .main header .right [data-refresh-slot]:has(> [data-zoe-refresh]) + .reload{display:none}
+   Maßgeblich ist der zentrale Knopf selbst (Attribut vom Beobachter in ui.js), nicht ein beliebiger Inhalt im Platzhalter.
+   FEHLERABSCHLUSS-0559: kein :has mehr, WebKit rechnet es nach dem Einhängen nicht neu (zwei Knöpfe auf dem iPhone). */
+.shell .main header .right [data-refresh-slot][data-refresh-docked] + .reload{display:none}
