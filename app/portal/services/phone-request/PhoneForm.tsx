@@ -2,6 +2,9 @@
 
 import { useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
+import { berlinInstants } from "@/lib/services/berlin-slot";
+import { berlinDate } from "@/lib/push/time";
+import { addDays } from "@/lib/push/rules";
 import { submitPhoneRequest } from "./actions";
 import {
   PHONE_CHANNELS,
@@ -34,12 +37,7 @@ interface Props {
 }
 
 function defaultISO(daysAhead: number, hour: number): string {
-  const d = new Date();
-  d.setDate(d.getDate() + daysAhead);
-  d.setHours(hour, 0, 0, 0);
-  // datetime-local format YYYY-MM-DDTHH:MM
-  const pad = (n: number) => String(n).padStart(2, "0");
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  return addDays(berlinDate(new Date()), daysAhead) + "T" + String(hour).padStart(2, "0") + ":00";
 }
 
 export function PhoneForm({ channels, history }: Props) {
@@ -84,22 +82,30 @@ export function PhoneForm({ channels, history }: Props) {
     if (submitting || !channel) return;
     setError(null);
     setInfo(null);
+    const start = berlinInstants(earliestLocal);
+    const end = berlinInstants(latestLocal);
+    if (start.length !== 1 || end.length !== 1) return setError("Bitte gültige Berliner Zeiten wählen.");
     setSubmitting(true);
-    const r = await submitPhoneRequest({
-      channel,
-      contact_value: contactValue,
-      earliest_at: new Date(earliestLocal).toISOString(),
-      latest_at: new Date(latestLocal).toISOString(),
-      note: note || undefined,
-    });
-    setSubmitting(false);
-    if (!r.ok) {
-      setError(r.error || "Konnte nicht speichern.");
-      return;
+    try {
+      const r = await submitPhoneRequest({
+        channel,
+        contact_value: contactValue,
+        earliest_at: start[0],
+        latest_at: end[0],
+        note: note || undefined,
+      });
+      if (!r.ok) {
+        setError(r.error || "Konnte nicht speichern.");
+        return;
+      }
+      setInfo("Gespeichert. Wir melden uns im gewaehlten Zeitfenster.");
+      setNote("");
+      router.refresh();
+    } catch {
+      setError("Speicherstand unklar. Bitte vor einem neuen Versuch den Verlauf prüfen.");
+    } finally {
+      setSubmitting(false);
     }
-    setInfo("Gespeichert. Wir melden uns im gewaehlten Zeitfenster.");
-    setNote("");
-    router.refresh();
   };
 
   return (
@@ -107,7 +113,8 @@ export function PhoneForm({ channels, history }: Props) {
       <section className="border border-champagne/15 p-5 md:p-7 mb-10">
         <p className="eyebrow mb-5">Wann duerfen wir dich erreichen?</p>
 
-        <form onSubmit={submit} className="space-y-7">
+        <form onSubmit={submit}>
+          <fieldset disabled={submitting} className="space-y-7 min-w-0">
           {/* Channel-Toggle */}
           <div>
             <label className="eyebrow text-cream/65 mb-2.5 block">Kontakt-Kanal</label>
@@ -176,7 +183,7 @@ export function PhoneForm({ channels, history }: Props) {
           </div>
 
           <p className="text-cream/35 text-xs leading-relaxed">
-            Mind. 5 Stunden Zeitfenster, zwischen 09:00 und 22:00 Uhr.
+            Mindestens 5 Stunden am selben Tag, ab 09:00 und vor 22:00 Uhr (Berlin).
             Kein Sofort-Termin — wir melden uns innerhalb deines Fensters.
           </p>
 
@@ -204,6 +211,7 @@ export function PhoneForm({ channels, history }: Props) {
             {submitting ? "Sende…" : "Gespraech anfragen"}
             {!submitting && <span className="btn-cta-arrow" aria-hidden>→</span>}
           </button>
+          </fieldset>
         </form>
       </section>
 
@@ -223,9 +231,9 @@ export function PhoneForm({ channels, history }: Props) {
                   </span>
                 </div>
                 <p className="text-cream/45 text-xs mt-1">
-                  {new Date(h.earliest_at).toLocaleString("de-DE", { dateStyle: "medium", timeStyle: "short" })}
+                  {new Date(h.earliest_at).toLocaleString("de-DE", { dateStyle: "medium", timeStyle: "short", timeZone: "Europe/Berlin" })}
                   {" — "}
-                  {new Date(h.latest_at).toLocaleString("de-DE", { dateStyle: "medium", timeStyle: "short" })}
+                  {new Date(h.latest_at).toLocaleString("de-DE", { dateStyle: "medium", timeStyle: "short", timeZone: "Europe/Berlin" })} (Berlin)
                 </p>
                 {h.note && (
                   <p className="text-cream/55 text-xs italic mt-1">„{h.note}"</p>

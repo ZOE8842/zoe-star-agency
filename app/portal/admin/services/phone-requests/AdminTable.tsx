@@ -73,9 +73,9 @@ export function AdminPhoneTable({ rows }: { rows: Row[] }) {
                 <span className="text-cream/45">{r.contact_value}</span>
               </p>
               <p className="text-cream/45 text-xs mt-1">
-                {new Date(r.earliest_at).toLocaleString("de-DE", { dateStyle: "medium", timeStyle: "short" })}
+                {new Date(r.earliest_at).toLocaleString("de-DE", { dateStyle: "medium", timeStyle: "short", timeZone: "Europe/Berlin" })}
                 {" — "}
-                {new Date(r.latest_at).toLocaleString("de-DE", { dateStyle: "medium", timeStyle: "short" })}
+                {new Date(r.latest_at).toLocaleString("de-DE", { dateStyle: "medium", timeStyle: "short", timeZone: "Europe/Berlin" })} (Berlin)
               </p>
               {r.note && <p className="text-cream/50 text-xs italic mt-2">„{r.note}"</p>}
             </div>

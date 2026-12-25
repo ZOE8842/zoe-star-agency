@@ -8,7 +8,7 @@ export const dynamic = "force-dynamic";
 export default async function PhoneRequestPage() {
   const { supabase, profile } = await getAuthedProfile();
 
-  const { data: history } = await supabase
+  const { data: history, error: historyError } = await supabase
     .from("phone_call_requests")
     .select("id, channel, contact_value, earliest_at, latest_at, status, note, created_at")
     .eq("profile_id", profile.id)
@@ -48,6 +48,7 @@ export default async function PhoneRequestPage() {
           geht. Wir melden uns im gewaehlten Zeitfenster.
         </p>
 
+        {historyError && <p role="alert">Der bisherige Verlauf konnte nicht geladen werden.</p>}
         <PhoneForm
           channels={{
             telegram_username: profile.telegram_username,

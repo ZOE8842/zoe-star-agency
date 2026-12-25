@@ -1,3 +1,5 @@
+import { berlinInput } from "./berlin-slot";
+
 // Phone-Termin Validation + Labels.
 // Regeln: kein 22:00-09:00, mind. 5h Differenz, in der Zukunft.
 
@@ -36,10 +38,13 @@ export function validatePhoneRequest(
   input: PhoneRequestInput,
   now: Date = new Date(),
 ): { ok: boolean; error?: string } {
-  if (!PHONE_CHANNELS.includes(input.channel)) {
+  if (!input || !PHONE_CHANNELS.includes(input.channel)) {
     return { ok: false, error: "Bitte einen Kontakt-Kanal waehlen." };
   }
-  const cv = (input.contact_value || "").trim();
+  if (typeof input.contact_value !== "string" || (input.note != null && typeof input.note !== "string")) {
+    return { ok: false, error: "Kontaktdaten ungültig." };
+  }
+  const cv = input.contact_value.trim();
   if (cv.length === 0) {
     return { ok: false, error: "Bitte deinen Kontakt eintragen." };
   }
@@ -53,7 +58,8 @@ export function validatePhoneRequest(
   }
   const earliest = new Date(input.earliest_at);
   const latest = new Date(input.latest_at);
-  if (Number.isNaN(earliest.getTime()) || Number.isNaN(latest.getTime())) {
+  if (!Number.isFinite(earliest.getTime()) || !Number.isFinite(latest.getTime()) ||
+      earliest.toISOString() !== input.earliest_at || latest.toISOString() !== input.latest_at) {
     return { ok: false, error: "Zeit ungueltig." };
   }
   if (earliest <= now) {
@@ -64,12 +70,10 @@ export function validatePhoneRequest(
   if (diffMs < fiveHoursMs) {
     return { ok: false, error: "Mindestens 5 Stunden Zeitfenster." };
   }
-  // Kein 22-09: weder earliest noch latest darf in 22:00-09:00 fallen
-  for (const d of [earliest, latest]) {
-    const h = d.getHours();
-    if (h >= 22 || h < 9) {
-      return { ok: false, error: "Bitte zwischen 09:00 und 22:00 Uhr." };
-    }
+  const start = berlinInput(input.earliest_at);
+  const end = berlinInput(input.latest_at);
+  if (start.slice(0, 10) !== end.slice(0, 10) || start.slice(11) < "09:00" || end.slice(11) >= "22:00") {
+    return { ok: false, error: "Bitte ein Zeitfenster am selben Tag ab 09:00 und vor 22:00 Uhr (Berlin) wählen." };
   }
   return { ok: true };
 }

@@ -20,16 +20,18 @@ export async function submitPhoneRequest(
   const note = (input.note || "").trim().slice(0, 240) || null;
   const cv = input.contact_value.trim().slice(0, 200);
 
-  const { error } = await supabase.from("phone_call_requests").insert({
+  const { data: saved, error } = await supabase.from("phone_call_requests").insert({
     profile_id: user.id,
     channel: input.channel,
     contact_value: cv,
     earliest_at: input.earliest_at,
     latest_at: input.latest_at,
     note,
-  });
+  }).select("id").maybeSingle();
 
-  if (error) return { ok: false, error: error.message };
+  if (error || !saved?.id) return { ok: false, error: "Speichern nicht bestätigt. Bitte zuerst den Verlauf prüfen." };
+  revalidatePath("/portal/admin/services/phone-requests");
+  revalidatePath("/portal");
   revalidatePath("/portal/services/phone-request");
   revalidatePath("/portal/services");
   return { ok: true };
