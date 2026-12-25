@@ -11,8 +11,8 @@ const Postgres=req("embedded-postgres").default;
 const {Client}=req("pg");
 const read=f=>readFileSync(join(__dirname,"../supabase",f),"utf8").replaceAll("\r","");
 const initial=read("migrations/0011_inbox_v1.sql");
-const up=read("entwurf/event_chat_atomar_ENTWURF.sql");
-const down=read("entwurf/event_chat_atomar_rueckweg_ENTWURF.sql");
+const up=read("entwurf/0098_event_chat_atomar_ENTWURF.sql");
+const down=read("entwurf/0098_event_chat_atomar_rueckweg_ENTWURF.sql");
 const admin=randomUUID(),manager=randomUUID(),inactive=randomUUID(),creator=randomUUID(),extra=randomUUID(),event=randomUUID();
 const call=(db,expected=null,actor=admin,id=event)=>db.query(
   "select public.event_chat_atomar($1,$2,$3) as result",[id,actor,expected]).then(r=>r.rows[0].result);

@@ -12,8 +12,8 @@ const {Client} = req("pg");
 const read = f => readFileSync(join(__dirname,"../supabase",f),"utf8").replaceAll("\r","");
 const base = read("migrations/0009_creator_services.sql");
 const ext = read("migrations/0014_content_helper.sql");
-const up = read("entwurf/content_fuenf_anfragen_ENTWURF.sql");
-const down = read("entwurf/content_fuenf_anfragen_rueckweg_ENTWURF.sql");
+const up = read("entwurf/0094_content_fuenf_anfragen_ENTWURF.sql");
+const down = read("entwurf/0094_content_fuenf_anfragen_rueckweg_ENTWURF.sql");
 const a=randomUUID(), b=randomUUID();
 const insert = (db,owner=a,state="submitted") => db.query(
   "insert into content_reviews(profile_id,status,kind,video_url) values ($1,$2,'profile','https://example.invalid') returning id",

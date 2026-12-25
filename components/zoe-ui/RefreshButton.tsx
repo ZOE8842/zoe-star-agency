@@ -80,9 +80,9 @@ export function RefreshButton() {
   const busyRef = useRef(false);
   // Die Startabstaende gelten auch bei gesperrtem oder vollem Browserspeicher.
   const starts = useRef(new Map<string, number>());
-  useEffect(() => {
-    busyRef.current = view.kind === "busy";
-  }, [view]);
+  // Keine Ableitung aus der Anzeige mehr: Ein verspaeteter Effekt der alten Anzeige
+  // ("done") konnte die Sperre direkt nach einem Neustart kurz loesen. Gesetzt wird sie
+  // synchron in start(), geloest im finally sowie bei Abbruch, Markt- und Bereichswechsel.
   // One controller for the Shadow DOM and the ordinary admin pages.
   const [dock, setDock] = useState<HTMLElement | null>(null);
   useEffect(() => {

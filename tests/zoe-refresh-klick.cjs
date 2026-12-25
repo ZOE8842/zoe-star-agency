@@ -176,6 +176,32 @@ async function marktImHalten(b){
  }finally{await page.close()}
 }
 
+async function neustartAusDone(b){
+ // Hinweis Oberchat 25.12.: Neustart direkt aus der Anzeige "done", Klick und fälliger Takt
+ // im selben Moment dürfen nur einen neuen Auftrag auslösen.
+ const {page,st,btn}=await seite(b)
+ try{
+  await page.waitForFunction(()=>typeof window.takt==='function')
+  st.fertig=true
+  await btn.click()
+  await page.locator('[data-zoe-refresh][aria-busy=false]').waitFor({timeout:15000})
+  assert.equal(st.posts,1)
+  st.fertig=false
+  // Neustart aus done, sofort Doppelklick und Takt
+  await page.locator('[data-zoe-refresh]').evaluate(el=>{el.click();el.click();window.takt()})
+  await page.locator('[data-zoe-refresh][aria-busy=true]').waitFor()
+  // 40 s später (Runde noch gültig, 30-s-Grenze der Rückkehr überschritten): nur die Sperre verhindert einen Start
+  for(let i=0;i<5;i++){
+   await page.evaluate(()=>{window.vorspulen(40000);document.dispatchEvent(new Event('visibilitychange'))})
+   await warte(60)
+   await page.evaluate(()=>{window.vorspulen(-40000)})
+  }
+  await warte(300)
+  assert.equal(st.posts,2,'nur ein neuer Auftrag nach Neustart aus done')
+  assert.deepEqual(st.errs,[])
+ }finally{await page.close()}
+}
+
 async function gegenprobe(b){
  // Ohne Neuzeichnen: ein normaler Klick ergibt genau einen POST
  const {page,st,btn}=await seite(b)
@@ -190,6 +216,6 @@ async function gegenprobe(b){
 
 ;(async()=>{
  const b=await pw[engine].launch(engine==='chromium'?{executablePath:process.env.CHROMIUM||undefined}:{})
- try{await gegenprobe(b);await klickschutz(b);await selbstheilung(b);await takteUndMarkt(b);await marktImHalten(b);console.log('zoe-refresh-klick ok ('+engine+')')}
+ try{await gegenprobe(b);await klickschutz(b);await selbstheilung(b);await takteUndMarkt(b);await marktImHalten(b);await neustartAusDone(b);console.log('zoe-refresh-klick ok ('+engine+')')}
  finally{await b.close()}
 })().catch(e=>{console.error(e);process.exitCode=1})

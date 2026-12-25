@@ -8,7 +8,7 @@ const {randomUUID}=require("node:crypto");
 const req=createRequire(resolve(process.env.ZOE_PGTEST || "C:/Projects/_pgtest","package.json"));
 const Postgres=req("embedded-postgres").default;
 const {Client}=req("pg");
-const read=f=>readFileSync(join(__dirname,"../supabase/entwurf/profil_selbstschutz"+f+"_ENTWURF.sql"),"utf8");
+const read=f=>readFileSync(join(__dirname,"../supabase/entwurf/0096_profil_selbstschutz"+f+"_ENTWURF.sql"),"utf8");
 test("Profilverwaltung, eigene Daten und Rückweg",{timeout:90000},async()=>{
   const parent=resolve(process.cwd()),dir=mkdtempSync(join(parent,".pg-profil-"));
   const port=51000+Math.floor(Math.random()*3500),password=randomUUID();

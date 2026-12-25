@@ -1,3 +1,4 @@
+-- ENTWURF 0098 (Nummer vergeben durch 00 am 25.12.). NICHT EINGESPIELT, Einspielen nur nach Nesips direktem Ja.
 -- Unnummerierter Entwurf. Vor der zugehörigen Serveraktion bereitstellen.
 -- Nur der Server nach requireAdmin() darf den angemeldeten Akteur übergeben.
 -- Weder automatische Anlage noch Ausschluss bisheriger Mitglieder.

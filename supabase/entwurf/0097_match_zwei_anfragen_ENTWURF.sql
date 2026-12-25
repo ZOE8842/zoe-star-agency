@@ -1,3 +1,4 @@
+-- ENTWURF 0097 (Nummer vergeben durch 00 am 25.12.). NICHT EINGESPIELT, Einspielen nur nach Nesips direktem Ja.
 -- Unnummerierte Vorlage für 00. Anlegen und Wiederöffnen teilen sich das
 -- bestehende Limit aus openMatches(). Keine Änderung bestehender Aufträge.
 create or replace function public.match_request_check_limit()

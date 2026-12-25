@@ -1,3 +1,4 @@
+-- ENTWURF 0093 (Nummer vergeben durch 00 am 25.12.). NICHT EINGESPIELT, Einspielen nur nach Nesips direktem Ja.
 -- Lokale Vorlage, Nummer und Einspielung durch ZOE 00 gesondert klären.
 -- Die App zählt vorab für die Anzeige. Erst hier entscheidet die Datenbank
 -- über die Aufnahme. Keine Änderung an bestehenden Anmeldungen oder Policies.

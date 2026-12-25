@@ -1,3 +1,4 @@
+-- ENTWURF 0095 (Nummer vergeben durch 00 am 25.12.). NICHT EINGESPIELT, Einspielen nur nach Nesips direktem Ja.
 -- Lokaler Entwurf. 0002, 0006, 0011 und 0036 sowie tatsächliche Policies vorab abgleichen.
 -- Empfänger beziehen signierte URLs über die geprüfte Route. Andere Buckets unverändert.
 begin;
