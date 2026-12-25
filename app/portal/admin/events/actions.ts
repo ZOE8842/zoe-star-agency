@@ -1,5 +1,6 @@
 "use server";
 
+import { profileIds, saveEventEdit, validateNewProfiles, type PreviousAudience } from "./save-event";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { requireAdmin, requireManagerOrAdmin } from "@/lib/supabase/auth-helpers";
@@ -56,6 +57,9 @@ function admin() {
 }
 
 function validate(input: EventInput): string | null {
+  if (input.visibility_mode !== "all" && input.visibility_mode !== "selected") {
+    return "Sichtbarkeit fehlt oder ist ungültig.";
+  }
   if (!input.title || input.title.trim().length < 2) return "Titel zu kurz.";
   if (input.title.length > 200) return "Titel zu lang.";
   if (!(CATEGORIES as readonly string[]).includes(input.category)) return "Kategorie ungueltig.";
@@ -77,7 +81,7 @@ function validate(input: EventInput): string | null {
     return "Cover-URL muss mit http(s) beginnen.";
   }
   if (input.max_participants !== null && input.max_participants !== undefined) {
-    if (input.max_participants < 1 || input.max_participants > 10_000) {
+    if (!Number.isInteger(input.max_participants) || input.max_participants < 1 || input.max_participants > 10_000) {
       return "Max-Participants ausserhalb 1-10000.";
     }
   }
@@ -92,15 +96,15 @@ export async function adminCreateEvent(
     const err = validate(input);
     if (err) return { ok: false, error: err };
 
-    const visibility = input.visibility_mode === "selected" ? "selected" : "all";
-    const allowedIds = visibility === "selected"
-      ? (input.allowed_profile_ids ?? []).filter((id) => typeof id === "string" && id.length > 0)
-      : [];
-    if (visibility === "selected" && allowedIds.length === 0) {
-      return { ok: false, error: "Bei 'Ausgewählte Creator' mindestens 1 Profil wählen." };
+    const visibility = input.visibility_mode!;
+    const allowedIds = visibility === "selected" ? profileIds(input.allowed_profile_ids) : [];
+    if (!allowedIds || (visibility === "selected" && !allowedIds.length)) {
+      return { ok: false, error: "Bitte mindestens ein gültiges Creator-Profil auswählen." };
     }
 
     const sb = admin();
+    const invalid = await validateNewProfiles(sb, allowedIds);
+    if (invalid) return { ok: false, error: invalid };
     const { data, error } = await sb
       .from("events")
       .insert({
@@ -125,18 +129,19 @@ export async function adminCreateEvent(
       .select("id")
       .single();
 
-    if (error) return { ok: false, error: error.message };
+    if (error || !data?.id) return { ok: false, error: "Anlegen nicht bestätigt. Bitte Eventliste prüfen." };
 
-    if (visibility === "selected" && allowedIds.length > 0) {
-      const allowRows = allowedIds.map((pid) => ({
-        event_id: data.id,
-        profile_id: pid,
-      }));
-      const { error: aErr } = await sb.from("event_allowed_profiles").insert(allowRows);
-      if (aErr) {
-        // Rollback Event, sonst dangling
-        await sb.from("events").delete().eq("id", data.id);
-        return { ok: false, error: `Allowed-Profiles-Insert fehlgeschlagen: ${aErr.message}` };
+    if (allowedIds.length) {
+      const allowRows = allowedIds.map(profile_id => ({ event_id: data.id, profile_id }));
+      const saved = await sb.from("event_allowed_profiles").insert(allowRows, { count: "exact" });
+      if (saved.error || saved.count !== allowedIds.length) {
+        const cleanup = await sb.from("events").delete().eq("id", data.id)
+          .eq("created_by", profile.id).eq("visibility_mode", "selected").select("id").single();
+        revalidatePath("/portal/admin/events");
+        revalidatePath("/portal/events");
+        return { ok: false, error: cleanup.error || cleanup.data?.id !== data.id
+          ? "Auswahl und Rücknahme nicht bestätigt. Bitte vor einem neuen Versuch die Eventliste prüfen."
+          : "Auswahl nicht gespeichert. Das Anlegen wurde zurückgenommen." };
       }
     }
 
@@ -159,16 +164,18 @@ export async function adminCreateEvent(
 export async function adminUpdateEvent(
   id: string,
   input: EventInput,
+  previous: PreviousAudience,
 ): Promise<{ ok: boolean; error?: string; verified_requires_registration?: boolean }> {
   try {
     const { profile } = await requireManagerOrAdmin();
     const err = validate(input);
     if (err) return { ok: false, error: err };
 
-    const visibility = input.visibility_mode === "selected" ? "selected" : "all";
-    const allowedIds = visibility === "selected"
-      ? (input.allowed_profile_ids ?? []).filter((id) => typeof id === "string" && id.length > 0)
-      : [];
+    const visibility = input.visibility_mode!;
+    const allowedIds = visibility === "selected" ? profileIds(input.allowed_profile_ids) : [];
+    if (!allowedIds || (visibility === "selected" && !allowedIds.length)) {
+      return { ok: false, error: "Bitte mindestens ein gültiges Creator-Profil auswählen." };
+    }
 
     const sb = admin();
     const updatePayload = {
@@ -189,38 +196,12 @@ export async function adminUpdateEvent(
       target_categories: normalizeStringArray(input.target_categories),
       target_languages: normalizeStringArray(input.target_languages),
     };
-    const { error } = await sb
-      .from("events")
-      .update(updatePayload)
-      .eq("id", id);
-
-    if (error) {
-      console.error("[adminUpdateEvent] update error:", error);
-      return { ok: false, error: error.message };
-    }
-
-    // Verify-Read nach Update — kostet eine cheap SELECT und gibt
-    // dem Client das DB-Resultat zur Verifikation zurueck.
-    const { data: verifyRow } = await sb
-      .from("events")
-      .select("id, requires_registration, status")
-      .eq("id", id)
-      .maybeSingle();
-
-    // Allowed-Profiles synchronisieren: alte loeschen, neue setzen
-    await sb.from("event_allowed_profiles").delete().eq("event_id", id);
-    if (visibility === "selected" && allowedIds.length > 0) {
-      const allowRows = allowedIds.map((pid) => ({
-        event_id: id,
-        profile_id: pid,
-      }));
-      await sb.from("event_allowed_profiles").insert(allowRows);
-    }
-
+    const failure = await saveEventEdit(sb, id, previous, allowedIds, updatePayload);
     revalidatePath("/portal/admin/events");
     revalidatePath(`/portal/admin/events/${id}`);
     revalidatePath("/portal/events");
     revalidatePath(`/portal/events/${id}`);
+    if (failure) return { ok: false, error: failure };
     await writeAudit({
       actorId: profile.id,
       actorRole: profile.role,
@@ -236,7 +217,7 @@ export async function adminUpdateEvent(
     });
     return {
       ok: true,
-      verified_requires_registration: verifyRow?.requires_registration ?? undefined,
+      verified_requires_registration: updatePayload.requires_registration,
     };
   } catch (e) {
     return { ok: false, error: e instanceof Error ? e.message : "Fehler" };
@@ -246,13 +227,17 @@ export async function adminUpdateEvent(
 export async function adminSetEventStatus(
   id: string,
   status: string,
+  previous: string,
 ): Promise<{ ok: boolean; error?: string }> {
   try {
     const { profile } = await requireManagerOrAdmin();
     if (!(STATUSES as readonly string[]).includes(status)) return { ok: false, error: "Status ungueltig." };
     const sb = admin();
-    const { error } = await sb.from("events").update({ status }).eq("id", id);
-    if (error) return { ok: false, error: error.message };
+    const { data, error } = await sb.from("events").update({ status }).eq("id", id)
+      .eq("status", previous).select("id,status").single();
+    if (error || data?.id !== id || data.status !== status) {
+      return { ok: false, error: "Statusänderung nicht bestätigt. Bitte neu laden." };
+    }
     revalidatePath("/portal/admin/events");
     revalidatePath(`/portal/admin/events/${id}`);
     revalidatePath("/portal/events");
@@ -287,10 +272,12 @@ export async function adminDeleteEvent(
     const { profile } = await requireAdmin();
     if (!id || typeof id !== "string") return { ok: false, error: "Ungueltige Event-ID." };
     const sb = admin();
-    const { error } = await sb.from("events").delete().eq("id", id);
-    if (error) return { ok: false, error: error.message };
+    const { data, error } = await sb.from("events").delete().eq("id", id).select("id").single();
+    if (error || data?.id !== id) return { ok: false, error: "Löschen nicht bestätigt. Bitte neu laden." };
     revalidatePath("/portal/admin/events");
+    revalidatePath("/portal/admin/events/" + id);
     revalidatePath("/portal/events");
+    revalidatePath("/portal/events/" + id);
     await writeAudit({
       actorId: profile.id,
       actorRole: profile.role,

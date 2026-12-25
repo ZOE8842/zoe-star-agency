@@ -26,7 +26,7 @@ export function StatusActions({
   function switchTo(status: string) {
     setError(null);
     startTransition(async () => {
-      const r = await adminSetEventStatus(eventId, status);
+      const r = await adminSetEventStatus(eventId, status, current);
       if (!r.ok) setError(r.error ?? "Fehler.");
       router.refresh();
     });

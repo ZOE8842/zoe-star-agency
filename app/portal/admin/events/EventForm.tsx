@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import { useRouter } from "next/navigation";
 import { adminCreateEvent, adminUpdateEvent } from "./actions";
 import { compressImageIfNeeded } from "@/lib/imageCompress";
@@ -86,6 +86,18 @@ export function EventForm({
     initial?.visibility_mode === "selected" ? "selected" : "all",
   );
   const [allowedIds, setAllowedIds] = useState<string[]>(initial?.allowed_profile_ids ?? []);
+  const [previous, setPrevious] = useState({
+    status, visibility_mode: visibilityMode, allowed_profile_ids: allowedIds,
+  });
+  // Die Statusleiste speichert separat. Andere Eingaben im Formular erhalten.
+  useEffect(() => {
+    const saved = initial?.status;
+    if (saved) {
+      setStatus(saved);
+      setPrevious(prev => ({ ...prev, status: saved }));
+    }
+  }, [initial?.status]);
+  const [creatorLimit, setCreatorLimit] = useState(30);
   const [creatorQuery, setCreatorQuery] = useState("");
   const [requiresRegistration, setRequiresRegistration] = useState<boolean>(
     initial?.requires_registration !== false,
@@ -100,11 +112,15 @@ export function EventForm({
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
 
-  const filteredCreators = creators.filter((c) => {
-    const q = creatorQuery.trim().toLowerCase();
+  const selected = new Set(allowedIds);
+  const active = new Set(creators.map(c => c.id));
+  const missing = allowedIds.filter(id => !active.has(id));
+  const q = creatorQuery.trim().toLowerCase();
+  const matches = creators.filter((c) => {
     if (!q) return true;
     return c.label.toLowerCase().includes(q) || (c.hint ?? "").toLowerCase().includes(q);
-  }).slice(0, 30);
+  });
+  const filteredCreators = matches.slice(0, creatorLimit);
 
   function toggleAllowed(id: string) {
     setAllowedIds((prev) =>
@@ -147,6 +163,7 @@ export function EventForm({
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
+    if (loading || coverUploading) return;
     setLoading(true);
     setError(null);
     setSuccess(null);
@@ -158,14 +175,20 @@ export function EventForm({
       return;
     }
 
+    const end_at = endLocal ? localToIso(endLocal) : null;
+    if (endLocal && !end_at) {
+      setError("End-Datum ungültig.");
+      setLoading(false);
+      return;
+    }
     const payload = {
       title,
       description: description || null,
       category,
       source,
       start_at,
-      end_at: endLocal ? localToIso(endLocal) : null,
-      max_participants: maxParticipants ? parseInt(maxParticipants, 10) : null,
+      end_at,
+      max_participants: maxParticipants ? Number(maxParticipants) : null,
       prize_description: prize || null,
       registration_url: registrationUrl || null,
       rules: rules || null,
@@ -177,37 +200,55 @@ export function EventForm({
       target_categories: targetCategories,
       target_languages: targetLanguages,
     };
-    const r = isEdit
-      ? await adminUpdateEvent(initial!.id, payload)
-      : await adminCreateEvent(payload);
+    try {
+      const r = isEdit
+        ? await adminUpdateEvent(initial!.id, payload, previous)
+        : await adminCreateEvent(payload);
 
-    if (!r.ok) {
-      setError(r.error ?? "Fehler beim Speichern.");
+      if (!r.ok) {
+        setError(r.error ?? "Fehler beim Speichern.");
+        return;
+      }
+
+      setSuccess(isEdit ? "Event aktualisiert." : "Event angelegt.");
+      if (isEdit) {
+        setPrevious({ status, visibility_mode: visibilityMode, allowed_profile_ids: payload.allowed_profile_ids });
+      } else {
+        setTitle("");
+        setDescription("");
+        setStartLocal("");
+        setEndLocal("");
+        setMaxParticipants("");
+        setPrize("");
+        setRegistrationUrl("");
+        setRules("");
+        setCoverUrl("");
+        setCoverFileName(null);
+        setCoverError(null);
+        setCategory("live");
+        setSource("agency");
+        setStatus("open");
+        setVisibilityMode("all");
+        setAllowedIds([]);
+        setCreatorQuery("");
+        setCreatorLimit(30);
+        setRequiresRegistration(true);
+        setTargetCategories([]);
+        setTargetLanguages([]);
+      }
+      router.refresh();
+    } catch {
+      setError("Speichern nicht bestätigt. Bitte vor einem erneuten Versuch die Eventliste prüfen.");
+    } finally {
       setLoading(false);
-      return;
     }
-
-    setSuccess(isEdit ? "Event aktualisiert." : "Event angelegt.");
-    setLoading(false);
-    if (!isEdit) {
-      setTitle("");
-      setDescription("");
-      setStartLocal("");
-      setEndLocal("");
-      setMaxParticipants("");
-      setPrize("");
-      setRegistrationUrl("");
-      setRules("");
-      setCoverUrl("");
-    }
-    router.refresh();
   }
 
   return (
     <form onSubmit={submit} noValidate className="border border-champagne/15 p-8 space-y-5">
       <p className="eyebrow mb-2">{isEdit ? "Event bearbeiten" : "Event anlegen"}</p>
 
-      <div className="grid md:grid-cols-2 gap-4">
+      <fieldset disabled={loading} className="grid min-w-0 md:grid-cols-2 gap-4">
         <Field label="Titel" required full>
           <input
             type="text" required value={title} maxLength={200}
@@ -284,7 +325,7 @@ export function EventForm({
                   type="file"
                   accept="image/jpeg,image/png,image/webp"
                   onChange={handleCoverUpload}
-                  disabled={coverUploading}
+                  disabled={loading || coverUploading}
                   className="sr-only"
                 />
               </label>
@@ -392,20 +433,30 @@ export function EventForm({
               <p className="text-cream/45 text-[10px] uppercase tracking-[0.25em]">
                 {allowedIds.length} ausgewählt
               </p>
+              {missing.length > 0 && (
+                <p className="text-sm text-cream/70">
+                  {missing.length} ausgewählte Profile sind nicht mehr in der aktiven Liste.{" "}
+                  <button type="button" className="underline"
+                    onClick={() => setAllowedIds(ids => ids.filter(id => active.has(id)))}>
+                    Inaktive aus der Auswahl entfernen
+                  </button>
+                </p>
+              )}
               <input
                 type="search"
                 value={creatorQuery}
-                onChange={(e) => setCreatorQuery(e.target.value)}
+                onChange={(e) => { setCreatorQuery(e.target.value); setCreatorLimit(30); }}
                 placeholder="Creator suchen…"
                 className="w-full bg-transparent border-b border-cream/[0.08] focus:border-champagne/60 px-0 py-2 text-cream text-sm focus:outline-none placeholder-cream/30"
               />
               <ul className="max-h-60 overflow-y-auto space-y-1">
                 {filteredCreators.map((c) => {
-                  const on = allowedIds.includes(c.id);
+                  const on = selected.has(c.id);
                   return (
                     <li key={c.id}>
                       <button
                         type="button"
+                        aria-pressed={on}
                         onClick={() => toggleAllowed(c.id)}
                         className={`w-full text-left px-3 py-2 border transition-colors flex items-center justify-between gap-3 ${
                           on
@@ -432,6 +483,12 @@ export function EventForm({
                   <li className="text-cream/35 text-sm px-3 py-2">Keine Treffer.</li>
                 )}
               </ul>
+              {matches.length > creatorLimit && (
+                <button type="button" className="text-sm text-champagne underline"
+                  onClick={() => setCreatorLimit(n => n + 30)}>
+                  Mehr anzeigen ({creatorLimit} von {matches.length})
+                </button>
+              )}
             </div>
           )}
         </Field>
@@ -502,7 +559,7 @@ export function EventForm({
             className={inputCls + " resize-none"}
           />
         </Field>
-      </div>
+      </fieldset>
 
       {error && <div className="border border-red-500/40 bg-red-500/10 px-4 py-2 text-red-300 text-sm">{error}</div>}
       {success && <div className="border border-green-500/40 bg-green-500/10 px-4 py-2 text-green-300 text-sm">{success}</div>}
@@ -516,7 +573,7 @@ export function EventForm({
         <p className="text-cream/45 text-[10px] uppercase tracking-[0.25em]">
           {isEdit ? "Aenderungen werden direkt gespeichert" : "Neues Event anlegen"}
         </p>
-        <button type="submit" disabled={loading} className="btn-primary text-[10px] py-3 px-7 disabled:opacity-50">
+        <button type="submit" disabled={loading || coverUploading} className="btn-primary text-[10px] py-3 px-7 disabled:opacity-50">
           {loading ? (isEdit ? "Speichere…" : "Lege an…") : (isEdit ? "Aenderungen speichern" : "Event anlegen")}
         </button>
       </div>
