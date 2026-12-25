@@ -139,6 +139,9 @@ export function RefreshButton() {
     }
     busyRef.current = true;
     const my = ++run.current;
+    // Am Ende der eigenen Runde sofort freigeben, nicht erst im nachgelagerten Effekt.
+    // Sonst fiele ein Takt direkt nach dem Ende aus. Waehrend der Runde bleibt die Sperre.
+    try {
     // Ein Wechsel kann schon waehrend des POST eintreten. In diesem Fall
     // sofort freigeben, ohne auf den naechsten Anzeige-Timer zu warten.
     const stillCurrent = () => {
@@ -210,6 +213,9 @@ export function RefreshButton() {
       }
     }
     if (stillCurrent()) setView({ kind: "fail", why: "keine Antwort vom Haupt-PC", market });
+    } finally {
+      if (my === run.current) busyRef.current = false;
+    }
   }, [bereich, reload]);
 
   // Bereichswechsel (Events <-> LIVE) beendet die alte Runde. Steht VOR dem Auto-Effekt,
