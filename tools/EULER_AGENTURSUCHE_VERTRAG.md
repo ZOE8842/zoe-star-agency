@@ -83,16 +83,23 @@ Erlaubte Übergänge: `offen → in_arbeit | abgelaufen`, `in_arbeit → <ein En
   Grenztests im Referenzmodell: Bei jeder Operation bleibt ein Eintrag mit 30 Tagen minus 1 s, einer mit genau 30 Tagen wird gelöscht. Beim Löschlauf bleibt ein Eintrag knapp unter der Schwelle, ab der Schwelle wird er gelöscht. Für jede Phase des Taktes, mit genau einem ausgefallenen Lauf und ohne jede andere Operation, ist der Eintrag spätestens nach 30 Tagen weg.
 - **Quelle der Bezeichnung:** Übernommen wird nur das Feld `name` aus dem Euler-Agenturkatalog (öffentliche Agenturbezeichnung). Nicht übernommen werden `display_name`, `contact`, `website_url`, `recruitment_url`, `discord_url`, `tiktok_user_id`, Bilder oder private Namen.
 
-## 5 · Sync-Endpunkte (Form für 00, Bearer wie bestehender Sync)
+## 5 · Sync-Endpunkte (gebaut von 00, Entwurf `prep/agentursuche-sync`, Bearer wie live-refresh: `LIVE_SYNC_BEARER` mit bestehendem Rückfall)
 
 | Aufruf | Antwort | Regeln |
 | --- | --- | --- |
-| `GET …/euler-agenturen/offen` | `{items:[{id, query, gueltig_bis}], count}` | nur `offen` und gültig, **höchstens 3, serverseitig erzwungen, auch wenn ein anderes Limit übergeben wird** (SCOUTDATUM-0552); `count == len(items)`. Zusätzlich sind höchstens 3 Aufträge gleichzeitig `in_arbeit` |
-| `POST …/euler-agenturen/uebernahme {id}` | `{id, token}` oder 409 | atomar: nur `offen` und gültig → `in_arbeit` |
-| `POST …/euler-agenturen/ergebnis {id, token, status, grund?, treffer?, has_more?, messzeit}` | 200 bzw. 409 | nur bei `in_arbeit`, oder einmalig bei `unklar` durch Fristablauf der Übernahme, jeweils mit passendem Token. **Idempotent:** gleicher Token und gleicher Inhalt ergibt 200 ohne Änderung, abweichender Inhalt ergibt 409 |
-| `POST …/euler-agenturen/zustand {zugang, grund?, zeit}` | 200 | `zugang ∈ {bereit, aus, halt, kontingent_erschoepft}`, damit die Ansicht einen Halt erkennbar zeigt |
+| `GET /api/sync/agentursuche/offen?limit=n` | `{items:[{id, query, gueltig_bis}], count}` | nur `offen` und gültig, **höchstens 3, serverseitig erzwungen, auch wenn ein anderes Limit übergeben wird** (SCOUTDATUM-0552); `count == len(items)`. Zusätzlich sind höchstens 3 Aufträge gleichzeitig `in_arbeit` |
+| `POST /api/sync/agentursuche/uebernahme {id}` | 200 `{code: 200, id, token}` bzw. 409 `{code: 409}` | atomar: nur `offen` und gültig → `in_arbeit`. Der Haupt-PC hält an, wenn `id` abweicht oder `token` fehlt |
+| `POST /api/sync/agentursuche/ergebnis {id, token, status, grund?, treffer?, has_more?, messzeit?}` | 200 `{code: 200}` bzw. 409 `{code: 409}` | streng ohne Zusatzfelder. Nur bei `in_arbeit`, oder einmalig bei `unklar` durch Fristablauf der Übernahme, jeweils mit passendem Token. **Idempotent:** gleicher Token und gleicher Inhalt ergibt 200, abweichender Inhalt 409. Ein ungültiger Körper ergibt 409 (keine Endloswiederholung), Nicht-JSON 400, über 40 KB 413 |
+| `POST /api/sync/agentursuche/zustand {zugang, grund?, zeit}` | 200 `{code: 200}` bzw. 409 `{code: 409}` | **Nötig**, damit die Ansicht einen Halt des Euler-Zugangs erkennbar zeigt. `zugang ∈ {bereit, halt, kontingent_erschoepft}`. `grund` (`^[a-z0-9_]{1,40}$`) nur bei `halt`/`kontingent_erschoepft`. `zeit` ist die Uhrzeit des Haupt-PC (höchstens 5 min in der Zukunft). Ein älterer Zustand überschreibt keinen neueren. RPC `euler_agentursuche_zugang_melden(text, text, timestamptz)`, nur service_role. Die Admin-Antworten tragen `zugang: {zugang, grund, zeit, eingang_at}` bzw. `null` neben `auftrag` und `warnung`. Gemeldet wird am Ende jedes Laufs, bei Schalter AUS nicht |
 
-Der Server prüft die Ergebnisfelder gegen Abschnitt 2 und verwirft alles andere (keine Zusatzfelder, `treffer` höchstens 25, `agency_id` nur Ziffern, `name` 1 bis 256 druckbare Zeichen).
+Der Server prüft die Ergebnisfelder gegen Abschnitt 2 und verwirft alles andere: keine Zusatzfelder, `treffer` höchstens 25, `agency_id` nur Ziffern und **ohne Doppelte** (doppelte `agency_id` → 409, im SQL und in der Route gleich), `name` 1 bis 256 druckbare Zeichen.
+
+**HTTP-Adapter am Haupt-PC:** `tools/euler_agentursuche_sync.py` (`SyncServer`, Schalter `SYNC_AKTIV = False`).
+- **Zugang:** Bearer nur aus der Umgebung (`LIVE_SYNC_BEARER`, sonst `BACKSTAGE_SYNC_BEARER`), nie gespeichert oder ausgegeben. Ziel ist der Ursprung aus `LIVE_SYNC_URL`, nur https.
+- **Grenzen:** keine Weiterleitung, Zeitlimit 15 s, höchstens 256 KB Antwort.
+- **Antworten:** 200 ergibt das JSON-Objekt. 409, 400 und 413 ergeben `{code: 409}`. Alles andere wirft `SyncFehler("sync_<grund>")` ohne Inhalt.
+
+**Zuordnung `gesperrt_parameter_ungueltig`:** Ein Parameterfehler aus `euler_rest` ist kein Sperrgrund. Der Haupt-PC meldet ihn als `ungueltig`/`parameter_ungueltig`. Jeder Code aus `euler_rest.SPERR_CODES` ergibt so einen vom Server zulässigen Grund (Test `Konsistenz00`).
 
 ## 6 · Admin-Anfrage und Deduplizierung
 

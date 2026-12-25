@@ -332,5 +332,16 @@ class Loeschlauf(unittest.TestCase):
         self.assertTrue(w.loeschlauf_ueberfaellig(T0 + 2 * V.LOESCH_TAKT + timedelta(seconds=1)))
 
 
+class Doppelt00(unittest.TestCase):
+    def test_doppelte_agency_id_abgelehnt(self):
+        w = V.Warteschlange()
+        a = w.anfragen(A1, "ZOE STAR", T0)
+        tok = w.uebernehmen(a.id, T0)
+        doppelt = [{"agency_id": "5", "name": "A"}, {"agency_id": "5", "name": "B"}]
+        self.assertEqual(w.ergebnis(a.id, tok, "ok", T0, treffer=doppelt, has_more=False), 409)
+        gleich = [{"agency_id": "5", "name": "A"}, {"agency_id": "5", "name": "A"}]
+        self.assertEqual(w.ergebnis(a.id, tok, "ok", T0, treffer=gleich, has_more=False), 409)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=1)

@@ -285,6 +285,9 @@ def _treffer_normalisiert(status, treffer, has_more):
     if status == "ok":
         if type(treffer) is not list or not 1 <= len(treffer) <= MAX_TREFFER or type(has_more) is not bool:
             return None
+        ids = [t.get("agency_id") if type(t) is dict else None for t in treffer]
+        if len(set(map(str, ids))) != len(ids):
+            return None  # 00 Punkt 4: doppelte agency_id ablehnen (409)
         for t in treffer:
             if type(t) is not dict or set(t) != {"agency_id", "name"}:
                 return None

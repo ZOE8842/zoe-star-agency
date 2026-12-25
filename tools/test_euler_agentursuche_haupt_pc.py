@@ -230,5 +230,60 @@ class Token(Basis):
         self.assertEqual([e["id"] for e in self.spool.offen()], ["a"])
 
 
+class Konsistenz00(unittest.TestCase):
+    """00 zu 4f69203 Punkt 1: Sperrcodes und Serverliste muessen zusammenpassen, sonst 409 und Verlust."""
+
+    def test_jede_sperre_ergibt_zulaessigen_grund(self):
+        import euler_agentursuche_vertrag as V
+        for code in sorted(H.R.SPERR_CODES):
+            with self.subTest(code=code):
+                status, grund = H.zuordnen("gesperrt_" + code)
+                self.assertIn(grund, V.GRUENDE[status])
+        for zustand in ("aus", "unverified_code", "invalid_query", "ok", "empty", "denied", "limited",
+                        "client_error", "invalid", "api_error", "http_error", "conflict", "irgendwas"):
+            with self.subTest(zustand=zustand):
+                status, grund = H.zuordnen(zustand)
+                self.assertIn(grund, V.GRUENDE[status])
+
+    def test_sql_gesperrt_liste_gleich_modell(self):
+        import re
+        import euler_agentursuche_vertrag as V
+        sql = (Path(__file__).resolve().parent.parent / "supabase" / "entwurf"
+               / "0090_euler_agentursuche_ENTWURF.sql").read_text(encoding="utf-8")
+        block = re.search(r"when 'gesperrt' then p_grund in \((.*?)\)", sql, re.S).group(1)
+        self.assertEqual(set(re.findall(r"'([a-z0-9_]+)'", block)), set(V.GRUENDE["gesperrt"]))
+
+
+class Zugang(Basis):
+    def test_halt_wird_gemeldet(self):
+        s = Server(["a", "b"])
+        s.zustaende = []
+        s.zustand = lambda p: s.zustaende.append(p) or {"code": 200}
+        self.lauf(s, suche_mit([("denied", None)]))
+        self.assertEqual(s.zustaende, [{"zugang": "halt", "grund": "zugang_abgelehnt", "zeit": T0.isoformat()}])
+
+    def test_kontingent_und_bereit(self):
+        s = Server(["a"])
+        s.zustaende = []
+        s.zustand = lambda p: s.zustaende.append(p) or {"code": 200}
+        self.lauf(s, suche_mit([("gesperrt_kontingent_erschoepft", None)]))
+        self.assertEqual(s.zustaende[-1]["zugang"], "kontingent_erschoepft")
+        s.items = ["b"]
+        self.lauf(s, suche_mit([("empty", ((), False))]))
+        self.assertEqual(s.zustaende[-1], {"zugang": "bereit", "grund": None, "zeit": T0.isoformat()})
+
+    def test_meldefehler_aendert_lauf_nicht(self):
+        s = Server(["a"])
+        s.zustand = mock.Mock(side_effect=ConnectionError("weg"))
+        self.assertEqual(self.lauf(s, suche_mit([("empty", ((), False))]))["zustand"], "fertig")
+
+    def test_aus_meldet_nichts(self):
+        with mock.patch.object(H, "AGENTURSUCHE_AKTIV", False):
+            s = Server(["a"])
+            s.zustand = mock.Mock()
+            self.lauf(s, suche_mit([]))
+            s.zustand.assert_not_called()
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=1)

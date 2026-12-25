@@ -46,6 +46,9 @@ def zuordnen(zustand: str):
     """Unbekannte Zustaende gelten vorsichtig als unklar (kein Erfolg, kein Ersatzabruf)."""
     if type(zustand) is str and zustand in _FEST:
         return _FEST[zustand]
+    if zustand == "gesperrt_parameter_ungueltig":
+        # 00 zu 4f69203 Punkt 1: Parameterfehler ist kein Sperrgrund, sondern "ungueltig" (sonst 409 und Verlust)
+        return ("ungueltig", "parameter_ungueltig")
     if type(zustand) is str and zustand.startswith("gesperrt_"):
         code = zustand[len("gesperrt_"):]
         return ("gesperrt", code if code in R.SPERR_CODES else "unbekannt")
@@ -97,6 +100,24 @@ def _melden(server, spool, e) -> str:
     return "gemeldet" if code == 200 else "konflikte"
 
 
+def _zugang_melden(server, stand, letzter, uhr) -> None:
+    """Zugangszustand fuer die Ansicht melden (Halt des Euler-Zugangs erkennbar). Fehler beim Melden aendern nichts
+    am Lauf (nur Anzeige)."""
+    melden = getattr(server, "zustand", None)
+    if not callable(melden):
+        return
+    if stand["halt"] and letzter is not None:
+        status, grund = letzter
+        zugang = "kontingent_erschoepft" if grund == "kontingent_erschoepft" else "halt"
+        payload = {"zugang": zugang, "grund": grund, "zeit": uhr().isoformat()}
+    else:
+        payload = {"zugang": "bereit", "grund": None, "zeit": uhr().isoformat()}
+    try:
+        melden(payload)
+    except Exception:
+        pass
+
+
 def lauf(server, *, client, spool: Spool, uhr, suche=None) -> dict:
     """Ein Lauf am Haupt-PC. Nur Zaehler und Zustaende zurueckgeben, nie Suchtexte oder Fehlerobjekte."""
     suche = suche or R.suche_agenturen
@@ -118,6 +139,7 @@ def lauf(server, *, client, spool: Spool, uhr, suche=None) -> dict:
     items = antwort.get("items") if type(antwort) is dict else None
     if type(items) is not list or antwort.get("count") != len(items):
         return {**stand, "zustand": "offen_unlesbar"}
+    letzter = None
     for item in items[:MAX_JE_LAUF]:
         if stand["halt"]:
             break
@@ -152,6 +174,9 @@ def lauf(server, *, client, spool: Spool, uhr, suche=None) -> dict:
         stand[_melden(server, spool, {"id": item["id"], "token": ueb["token"], "payload": payload})] += 1
         stand["bearbeitet"] += 1
         stand["halt"] = status in _HALT_STATUS
+        if stand["halt"]:
+            letzter = (status, grund)
+    _zugang_melden(server, stand, letzter, uhr)
     if stand["halt"]:
         stand["zustand"] = "halt"
     elif stand["ausstehend"]:
