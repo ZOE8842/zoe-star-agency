@@ -57,6 +57,8 @@ export async function signupForEvent(eventId: string): Promise<{ ok: boolean; er
     const result = await supabase.from("event_signups")
       .insert({ event_id: eventId, creator_id: profile.id, status: "signed" })
       .select("id").single();
+    // Ein anderer Creator kann nach der Vorabzählung den letzten Platz belegen.
+    if (result.error?.code === "ZEC01") return { ok: false, error: "Event ist voll." };
     if (result.error || !result.data?.id) return failed;
     refresh(eventId);
     return { ok: true };
