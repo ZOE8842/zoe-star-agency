@@ -276,6 +276,10 @@ test('Rueckweg stellt live_decide und live_request_check wieder her (md5 normier
   await d.pg.exec(read('supabase/drafts/0089_scout_rollen_neu_bestaetigen_rueckweg_ENTWURF.sql'))
   assert.deepEqual((await d.pg.query(q)).rows, basis)
   assert.equal((await d.pg.query(`select to_regclass('public.portal_scout_access') t`)).rows[0].t, null)
+  // Kandidatenregel bleibt (gemeinsam mit 0088), weiter fuer Nutzer gesperrt
+  assert.equal((await d.pg.query(`select count(*)::int n from pg_proc where proname = 'live_ist_kandidat'`)).rows[0].n, 1)
+  await d.as(S1); await d.pg.exec('set role authenticated')
+  try { await assert.rejects(d.pg.query(`select public.live_ist_kandidat('x', true, '{}')`), /permission denied/) } finally { await d.pg.exec('reset role') }
   // Produktion 25.12. (nur gelesen): normierte md5 von live_decide
   assert.equal(basis.find((r) => r.proname === 'live_decide').h, 'f00809b75e5f2d41d1495134bf394c41')
   assert.match(basis.find((r) => r.proname === 'live_hide_for_me').args, /p_handle text DEFAULT NULL/)

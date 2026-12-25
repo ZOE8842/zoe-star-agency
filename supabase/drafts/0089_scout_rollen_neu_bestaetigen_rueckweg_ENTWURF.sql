@@ -211,7 +211,8 @@ drop function if exists public.live_reserved_ids(text);
 drop function if exists public.scout_profile_values(text);
 drop function if exists public.scout_checks(text);
 drop function if exists public.scout_rooms(text);
-drop function if exists public.live_ist_kandidat(text, boolean, text[]);
+-- live_ist_kandidat bleibt bestehen: dieselbe Definition steht auch in 0088 (live_take_*), ein Drop
+-- wuerde die andere Migration brechen. Fuer Nutzer gesperrt (revoke), ohne Wirkung.
 drop function if exists public.portal_scout_max();
 drop function if exists public.portal_scout_markt_ok(text);
 drop function if exists public.portal_is_scout();
