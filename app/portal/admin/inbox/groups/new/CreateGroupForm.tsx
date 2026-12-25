@@ -25,15 +25,13 @@ export function CreateGroupForm({ members }: { members: MemberOption[] }) {
   const [error, setError] = useState<string | null>(null);
   const [isPending, startTransition] = useTransition();
 
-  const filtered = useMemo(() => {
+  const [limit, setLimit] = useState(40);
+  const hits = useMemo(() => {
     const q = query.trim().toLowerCase();
-    if (!q) return members.slice(0, 40);
-    return members
-      .filter((m) =>
-        m.label.toLowerCase().includes(q) || (m.hint ?? "").toLowerCase().includes(q),
-      )
-      .slice(0, 40);
+    if (!q) return members;
+    return members.filter(m => m.label.toLowerCase().includes(q) || (m.hint ?? "").toLowerCase().includes(q));
   }, [query, members]);
+  const filtered = hits.slice(0, limit);
 
   function toggleMember(id: string) {
     setSelected((prev) =>
@@ -111,7 +109,7 @@ export function CreateGroupForm({ members }: { members: MemberOption[] }) {
         <input
           type="search"
           value={query}
-          onChange={(e) => setQuery(e.target.value)}
+          onChange={(e) => { setQuery(e.target.value); setLimit(40); }}
           placeholder="Suchen…"
           className="w-full bg-transparent border-b border-cream/[0.08] focus:border-champagne/60 px-0 py-2 text-cream text-base focus:outline-none placeholder-cream/30 mb-3"
         />
@@ -148,6 +146,11 @@ export function CreateGroupForm({ members }: { members: MemberOption[] }) {
             <li className="text-cream/35 text-sm px-3 py-2">Keine Treffer.</li>
           )}
         </ul>
+        {hits.length > limit && (
+          <button type="button" className="text-sm text-champagne underline" onClick={() => setLimit(n => n + 40)}>
+            Mehr anzeigen ({limit} von {hits.length})
+          </button>
+        )}
       </div>
 
       {error && (

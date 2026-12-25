@@ -1,3 +1,4 @@
+import { allRows } from "@/lib/inbox/rows";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { createClient } from "@supabase/supabase-js";
@@ -30,43 +31,44 @@ export default async function AdminGroupDetailPage({ params }: Props) {
   const { profile } = await requireManagerOrAdmin();
   const sr = srClient();
 
-  const { data: conv } = await sr
+  const { data: conv, error: loadError } = await sr
     .from("conversations")
     .select("id, type, title, created_by, created_at, last_message_at")
     .eq("id", id)
     .maybeSingle();
-  if (!conv) notFound();
-
-  const { data: members } = await sr
-    .from("conversation_members")
-    .select("id, profile_id, role, joined_at, last_read_at, muted")
-    .eq("conversation_id", id);
-
-  const memberIds = (members ?? []).map((m) => m.profile_id);
-
-  const { data: memberProfiles } = memberIds.length
-    ? await sr
-        .from("profiles")
-        .select("id, display_name, tiktok_username, role")
-        .in("id", memberIds)
-    : { data: [] };
-
-  const memberMap = new Map(
-    (memberProfiles ?? []).map((p) => [p.id, p]),
+  if (loadError) return (
+    <main className="container-luxe py-12">
+      <p role="alert">Gruppe konnte nicht geladen werden. Bitte neu laden.</p>
+      <Link href="/portal/admin/inbox/groups">Zur Gruppenliste</Link>
+    </main>
   );
+  if (!conv || !["group", "channel", "event"].includes(conv.type)) notFound();
 
-  const { data: allProfiles } = await sr
-    .from("profiles")
-    .select("id, display_name, tiktok_username, role")
-    .in("role", ["creator", "manager", "admin"])
-    .eq("status", "active")
-    .order("display_name", { ascending: true });
-
+  const [members, allProfiles] = await Promise.all([
+    allRows((a, b) => sr.from("conversation_members")
+      .select("id, profile_id, role", { count: "exact" })
+      .eq("conversation_id", id).order("profile_id").range(a, b), row => row.profile_id),
+    allRows((a, b) => sr.from("profiles")
+      .select("id, display_name, tiktok_username, role", { count: "exact" })
+      .in("role", ["creator", "manager", "admin"]).eq("status", "active")
+      .order("display_name", { ascending: true }).order("id").range(a, b), row => row.id),
+  ]);
+  const memberIds = new Set((members ?? []).map(m => m.profile_id));
+  const memberMap = new Map((allProfiles ?? []).map(p => [p.id, p]));
+  // Inaktive bestehende Mitglieder bleiben erkennbar. Anfragen kurz halten.
+  const remaining = [...memberIds].filter(pid => !memberMap.has(pid));
+  for (let i = 0; i < remaining.length; i += 60) {
+    const result = await sr.from("profiles").select("id, display_name, tiktok_username, role")
+      .in("id", remaining.slice(i, i + 60));
+    if (result.error || !result.data) break;
+    for (const p of result.data) memberMap.set(p.id, p);
+  }
+  const incomplete = !members || remaining.some(pid => !memberMap.has(pid));
   const candidates = (allProfiles ?? [])
-    .filter((p) => !memberIds.includes(p.id))
+    .filter(p => !memberIds.has(p.id))
     .map((p) => ({
       id: p.id,
-      label: p.display_name,
+      label: p.display_name?.trim() || p.tiktok_username || "Profil ohne Namen",
       hint: p.tiktok_username ? `@${p.tiktok_username}` : undefined,
     }));
 
@@ -108,28 +110,33 @@ export default async function AdminGroupDetailPage({ params }: Props) {
         </p>
 
         <section className="mb-10">
-          <div className="flex items-baseline justify-between mb-4">
-            <p className="eyebrow">Mitglieder · {members?.length ?? 0}</p>
-            <AddMemberButton conversationId={conv.id} candidates={candidates} />
-          </div>
-          <ul className="space-y-2">
-            {(members ?? []).map((m) => {
-              const p = memberMap.get(m.profile_id);
-              return (
-                <li key={m.id} className="flex items-center justify-between gap-3 border border-champagne/15 p-3">
-                  <div className="min-w-0 flex-1">
-                    <p className="text-cream text-sm">{p?.display_name ?? "—"}</p>
-                    <p className="text-cream/40 text-[10px] uppercase tracking-[0.22em]">
-                      {p?.tiktok_username ? `@${p.tiktok_username} · ` : ""}{p?.role ?? "—"} · {m.role}
-                    </p>
-                  </div>
-                  {m.role !== "owner" && (
-                    <RemoveMemberButton conversationId={conv.id} profileId={m.profile_id} />
-                  )}
-                </li>
-              );
-            })}
-          </ul>
+          {incomplete ? <p role="alert">Mitgliederliste nicht vollständig geladen. Bitte neu laden.</p> : (
+            <>
+              <div className="flex items-baseline justify-between mb-4">
+                <p className="eyebrow">Mitglieder · {members?.length ?? 0}</p>
+                {allProfiles ? <AddMemberButton conversationId={conv.id} candidates={candidates} />
+                  : <p role="status">Die Profilauswahl konnte nicht geladen werden.</p>}
+              </div>
+              <ul className="space-y-2">
+                {(members ?? []).map((m) => {
+                  const p = memberMap.get(m.profile_id);
+                  return (
+                    <li key={m.id} className="flex items-center justify-between gap-3 border border-champagne/15 p-3">
+                      <div className="min-w-0 flex-1">
+                        <p className="text-cream text-sm">{p?.display_name ?? "—"}</p>
+                        <p className="text-cream/40 text-[10px] uppercase tracking-[0.22em]">
+                          {p?.tiktok_username ? `@${p.tiktok_username} · ` : ""}{p?.role ?? "—"} · {m.role}
+                        </p>
+                      </div>
+                      {m.role !== "owner" && (
+                        <RemoveMemberButton conversationId={conv.id} profileId={m.profile_id} />
+                      )}
+                    </li>
+                  );
+                })}
+              </ul>
+            </>
+          )}
         </section>
       </main>
     </>

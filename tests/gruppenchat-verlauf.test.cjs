@@ -69,6 +69,7 @@ function fixture({fault="",n=230,staff=false,member=true,large=false}={}){
     return chain;
   }};
   const mod=page({
+    "@/lib/inbox/rows":require("jiti")(__filename)(path.join(__dirname,"../lib/inbox/rows.ts")),
     "react/jsx-runtime":require("react/jsx-runtime"),
     "next/link":{__esModule:true,default:({prefetch,...props})=>require("react").createElement("a",props)},
     "next/navigation":{notFound(){throw Error("404")}},

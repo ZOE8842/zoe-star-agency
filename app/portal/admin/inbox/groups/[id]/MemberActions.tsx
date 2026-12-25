@@ -23,13 +23,14 @@ export function AddMemberButton({
   const [error, setError] = useState<string | null>(null);
   const [isPending, startTransition] = useTransition();
 
-  const filtered = candidates
+  const [limit, setLimit] = useState(20);
+  const hits = candidates
     .filter((c) => {
       const q = query.trim().toLowerCase();
       if (!q) return true;
       return c.label.toLowerCase().includes(q) || (c.hint ?? "").toLowerCase().includes(q);
-    })
-    .slice(0, 20);
+    });
+  const filtered = hits.slice(0, limit);
 
   function add(id: string) {
     setError(null);
@@ -65,7 +66,7 @@ export function AddMemberButton({
       <input
         type="search"
         value={query}
-        onChange={(e) => setQuery(e.target.value)}
+        onChange={(e) => { setQuery(e.target.value); setLimit(20); }}
         placeholder="Suchen…"
         className="w-full bg-transparent border-b border-cream/[0.08] focus:border-champagne/60 px-0 py-2 text-cream text-sm focus:outline-none"
       />
@@ -84,6 +85,12 @@ export function AddMemberButton({
           </li>
         ))}
       </ul>
+      {!hits.length && <p role="status">Keine passenden Profile.</p>}
+      {hits.length > limit && (
+        <button type="button" className="text-sm text-champagne underline" onClick={() => setLimit(n => n + 20)}>
+          Mehr anzeigen ({limit} von {hits.length})
+        </button>
+      )}
       <button
         type="button"
         onClick={() => setOpen(false)}

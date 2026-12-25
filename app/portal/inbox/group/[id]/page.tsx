@@ -1,3 +1,4 @@
+import { allRows } from "@/lib/inbox/rows";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { createClient } from "@supabase/supabase-js";
@@ -27,28 +28,6 @@ function srClient() {
     process.env.SUPABASE_SERVICE_ROLE_KEY!,
     { auth: { autoRefreshToken: false, persistSession: false } },
   );
-}
-
-// Gruppen können mehr Einträge enthalten als die Antwortgrenze des Dienstes.
-async function allRows<T>(
-  read: (first: number, last: number) => PromiseLike<{data: T[] | null; count: number | null; error: unknown}>,
-  key: (row: T) => string,
-) {
-  const rows = new Map<string,T>();
-  let total: number | undefined;
-  do {
-    const first = rows.size;
-    const { data, count, error } = await read(first, first + 499);
-    if (error || !data || count == null || !Number.isSafeInteger(count) || count < 0 ||
-        (total !== undefined && count !== total) || data.length !== Math.min(500, count - first)) return null;
-    total = count;
-    for (const row of data) {
-      const id = key(row);
-      if (!id || rows.has(id)) return null;
-      rows.set(id, row);
-    }
-  } while (rows.size < total);
-  return [...rows.values()];
 }
 
 export default async function GroupChatPage({ params, searchParams }: Props) {
