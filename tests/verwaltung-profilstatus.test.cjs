@@ -81,7 +81,7 @@ test("Betreuung prüft aktive Zuordnung und kann mit bestätigtem Stand entfernt
 test("Manager sehen keine Rollen- oder Statusauswahl, Admins sehen dieselben Werte im Detail und in der Liste",()=>{
   const react=require("react");
   const hook={useProfileChange:()=>({saving:false,error:null,save(){}})};
-  const {UserRow}=load("UserRow.tsx",{react,"./options":options,"./useProfileChange":hook,"./[id]/actions":{},"next/link":{__esModule:true,default:"a"}});
+  const {UserRow}=load("UserRow.tsx",{react,"./options":options,"./useProfileChange":hook,"./[id]/actions":{},"next/link":{__esModule:true,default:({prefetch,...props})=>react.createElement("a",props)}});
   const {UserActions}=load("[id]/UserActions.tsx",{react,"../options":options,"../useProfileChange":hook,"./actions":{}});
   const user={...setup().profile,display_name:"Test",joined_at:"2026-01-01"};
   const render=isAdmin=>renderToStaticMarkup(react.createElement(UserRow,{user,isAdmin}));

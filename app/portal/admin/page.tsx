@@ -109,7 +109,7 @@ export default async function AdminPage({
   ] = await Promise.all([
     isAdmin
       ? supabase.from("profiles").select("id", { count: "exact", head: true })
-      : supabase.from("profiles").select("id", { count: "exact", head: true }).eq("manager_id", profile.id),
+      : supabase.from("profiles").select("id", { count: "exact", head: true }).eq("manager_id", profile.id).eq("role", "creator"),
     isAdmin ? scopedProfiles : scopedProfiles.eq("manager_id", profile.id),
     isAdmin
       ? supabase.from("support_tickets").select("id", { count: "exact", head: true })
@@ -671,7 +671,7 @@ export default async function AdminPage({
               value={totalUsers}
               href="/portal/admin/users"
             />
-            <Stat label={t("admin.stat_active_creators")} value={activeCreators} href="/portal/admin/users" />
+            <Stat label={t("admin.stat_active_creators")} value={activeCreators} href="/portal/admin/users?status=aktiv" />
             {isAdmin && (
               <Stat label={t("admin.stat_open_invites")} value={openInvites} href="/portal/admin/invites?status=offen" highlight={(openInvites ?? 0) > 0} />
             )}

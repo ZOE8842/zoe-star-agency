@@ -1,23 +1,28 @@
+import { rosterParams, rosterSearch, type RosterParams } from "./roster";
 import { requireManagerOrAdmin } from "@/lib/supabase/auth-helpers";
 import { PortalNav } from "@/components/PortalNav";
 import { UserRow } from "./UserRow";
 
-export default async function AdminUsersPage() {
+export default async function AdminUsersPage({ searchParams }: { searchParams: Promise<RosterParams> }) {
   const { supabase, profile } = await requireManagerOrAdmin();
 
   const isAdmin = profile.role === "admin";
 
-  let query = supabase
-    .from("profiles")
-    .select("id, email, tiktok_username, display_name, role, status, country, language, joined_at, last_active_at")
-    .order("joined_at", { ascending: false });
+  const { active, page } = rosterParams(await searchParams);
+  const size = 50;
+  const start = (page - 1) * size;
+  const href = (n: number) => "/portal/admin/users" + rosterSearch(active, n);
+  let query = supabase.from("profiles")
+    .select("id, email, tiktok_username, display_name, role, status, joined_at", { count: "exact" });
+  if (!isAdmin) query = query.eq("manager_id", profile.id);
+  if (active || !isAdmin) query = query.eq("role", "creator");
+  if (active) query = query.eq("status", "active");
 
-  // Manager: nur eigene Creator (manager_id = self)
-  if (!isAdmin) {
-    query = query.eq("manager_id", profile.id);
-  }
-
-  const { data: users } = await query;
+  const { data: users, count, error } = await query
+    .order("joined_at", { ascending: false }).order("id", { ascending: true })
+    .range(start, start + size - 1);
+  const failed = !!error || !users || count == null ||
+    users.length !== Math.max(0, Math.min(size, count - start));
 
   return (
     <>
@@ -27,7 +32,7 @@ export default async function AdminUsersPage() {
         isAdmin={isAdmin}
         isManager={profile.role === "manager"} />
       <main className="container-luxe py-16">
-        <p className="eyebrow mb-3">{isAdmin ? "Roster · Alle" : "Mein Roster"}</p>
+        <p className="eyebrow mb-3">{isAdmin ? "Roster" : "Mein Roster"}</p>
         <h1 className="heading-display text-4xl md:text-5xl mb-12">
           {isAdmin ? (
             <>User <span className="text-champagne">management.</span></>
@@ -36,7 +41,14 @@ export default async function AdminUsersPage() {
           )}
         </h1>
 
-        <div className="border border-champagne/15 overflow-hidden">
+        <nav aria-label="Roster-Filter" className="mb-5 flex flex-wrap gap-5 text-champagne">
+          <a href="/portal/admin/users" aria-current={!active ? "page" : undefined} className="aria-[current=page]:underline">Alle</a>
+          <a href="/portal/admin/users?status=aktiv" aria-current={active ? "page" : undefined} className="aria-[current=page]:underline">Aktive Creator</a>
+          {!failed && <span>{count} insgesamt</span>}
+        </nav>
+        {failed ? <p role="status">Die Profile konnten nicht vollständig geladen werden.</p>
+          : !users.length ? <p>Keine Profile auf dieser Seite.</p>
+          : <div className="border border-champagne/15 overflow-x-auto">
           <table className="w-full">
             <thead className="bg-champagne/5">
               <tr className="text-left">
@@ -49,10 +61,15 @@ export default async function AdminUsersPage() {
               </tr>
             </thead>
             <tbody>
-              {users?.map((u) => <UserRow key={`${u.id}:${u.role}:${u.status}`} user={u} isAdmin={isAdmin} />)}
+              {users.map((u) => <UserRow key={`${u.id}:${u.role}:${u.status}`} user={u} isAdmin={isAdmin} search={rosterSearch(active, page)} />)}
             </tbody>
           </table>
-        </div>
+        </div>}
+        <nav aria-label="Roster-Seiten" className="mt-6 flex flex-wrap justify-between gap-5 text-champagne">
+          {page > 1 && <a href={href(page - 1)}>Zurück</a>}
+          <span>Seite {page}</span>
+          {!failed && start + size < count && <a href={href(page + 1)}>Weiter</a>}
+        </nav>
       </main>
     </>
   );

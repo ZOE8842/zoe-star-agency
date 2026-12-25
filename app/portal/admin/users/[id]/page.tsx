@@ -1,3 +1,4 @@
+import { rosterParams, rosterSearch, type RosterParams } from "../roster";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { requireManagerOrAdmin } from "@/lib/supabase/auth-helpers";
@@ -9,11 +10,13 @@ import { AdminLanguageSelect } from "@/components/admin/AdminLanguageSelect";
 import { LanguageMismatchHint } from "@/components/admin/LanguageMismatchHint";
 
 export default async function CreatorDetailPage({
-  params,
+  params, searchParams,
 }: {
   params: Promise<{ id: string }>;
+  searchParams: Promise<RosterParams>;
 }) {
   const { id } = await params;
+  const roster = rosterParams(await searchParams);
   const { supabase, profile: admin } = await requireManagerOrAdmin();
 
   const { data: user } = await supabase
@@ -117,7 +120,7 @@ export default async function CreatorDetailPage({
 
       <main className="container-luxe py-16 md:py-24 max-w-3xl mx-auto">
         <Link
-          href="/portal/admin/users"
+          href={"/portal/admin/users" + rosterSearch(roster.active, roster.page)}
           className="inline-flex items-center gap-2 text-cream/40 hover:text-champagne text-[10px] uppercase tracking-[0.3em] mb-16 transition-colors"
         >
           <span aria-hidden="true">←</span> Roster

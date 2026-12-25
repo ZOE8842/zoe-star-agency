@@ -8,24 +8,23 @@ import { ROLES, STATUSES } from "./options";
 
 interface User {
   id: string;
-  email: string;
+  email: string | null;
   tiktok_username: string;
   display_name: string;
   role: string;
   status: string;
-  country: string | null;
   joined_at: string;
 }
 
-export function UserRow({ user, isAdmin }: { user: User; isAdmin: boolean }) {
+export function UserRow({ user, isAdmin, search = "" }: { user: User; isAdmin: boolean; search?: string }) {
   const { saving, error, save } = useProfileChange();
   const [role, setRole] = useState(user.role);
   const [status, setStatus] = useState(user.status);
   return (
     <tr className="border-t border-champagne/10 hover:bg-champagne/5">
       <td className="px-4 py-3 text-sm text-cream font-medium">
-        <Link href={`/portal/admin/users/${user.id}`} className="hover:text-champagne transition-colors">
-          {user.display_name}
+        <Link prefetch={false} href={`/portal/admin/users/${user.id}${search}`} className="hover:text-champagne transition-colors">
+          {user.display_name || user.tiktok_username || "Profil öffnen"}
         </Link>
         {error && <p role="status" className="text-red-300 text-xs">{error}</p>}
       </td>
