@@ -35,17 +35,14 @@ export default async function DashboardPage() {
   const now = new Date();
 
   const [
-    unreadRes,
+    dashboard,
     upcomingEventsRes,
     openTicketsRes,
     recentMessagesRes,
     nextEventRes,
     activePushRes,
   ] = await Promise.all([
-    supabase
-      .from("messages")
-      .select("id", { count: "exact", head: true })
-      .or(`recipient_id.eq.${profile.id},recipient_group.eq.all_creators`),
+    loadDashboardData(supabase, profile),
     supabase
       .from("events")
       .select("id", { count: "exact", head: true })
@@ -79,15 +76,12 @@ export default async function DashboardPage() {
       .maybeSingle(),
   ]);
 
-  const unreadCount = unreadRes.count ?? 0;
+  const { unreadCount } = dashboard;
   const upcomingEvents = upcomingEventsRes.count ?? 0;
   const openTickets = openTicketsRes.count ?? 0;
   const recentMessages = recentMessagesRes.data ?? [];
   const nextEvent = nextEventRes.data;
   const latestPushStatus = activePushRes.data?.status as string | undefined;
-
-  // Dashboard-Aggregator: Today-Queue + Warnings + Recommendations
-  const dashboard = await loadDashboardData(supabase, profile);
 
   // Interest-Status fuer Showcase + Kooperationen (Banner-Anzeige).
   // Fallback: wenn Spalte noch nicht migriert ist, gilt 'pending' nur
@@ -133,16 +127,8 @@ export default async function DashboardPage() {
     accent: string;
   };
   let featured: Featured;
-  if (unreadCount > 0) {
-    featured = {
-      eyebrow: "Inbox",
-      headline: unreadCount === 1 ? "1 ungelesene Nachricht" : `${unreadCount} ungelesene Nachrichten`,
-      tagline: "Es wartet etwas auf dich.",
-      href: "/portal/inbox",
-      cta: "Inbox öffnen",
-      accent: String(unreadCount),
-    };
-  } else if (nextEvent) {
+  // Ungelesene Nachrichten erscheinen bereits in der Today-Queue.
+  if (nextEvent) {
     const dt = new Date(nextEvent.start_at);
     const dateStr = dt.toLocaleDateString("de-DE", { weekday: "long", day: "2-digit", month: "long" });
     featured = {
@@ -326,7 +312,8 @@ export default async function DashboardPage() {
               {recentMessages.map((m) => (
                 <li key={m.id} className="border-t border-champagne/10 last:border-b">
                   <Link
-                    href="/portal/inbox"
+                    href={`/portal/inbox/${m.id}`}
+                    prefetch={false}
                     className="flex items-baseline justify-between gap-6 py-4 md:py-5 group hover:bg-champagne/[0.03] -mx-2 px-2 transition-colors"
                   >
                     <span className="text-cream text-base md:text-lg truncate group-hover:text-champagne transition-colors">

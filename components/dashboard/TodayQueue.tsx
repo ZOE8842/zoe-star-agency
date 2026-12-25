@@ -39,6 +39,7 @@ export async function TodayQueue({ items }: { items: QueueItem[] }) {
           <li key={item.id}>
             <Link
               href={item.href}
+              prefetch={item.id === "inbox-ack" ? false : null}
               className={`group block bg-champagne/[0.02] hover:bg-champagne/5 ${URGENCY_TONE[item.urgency]} pl-5 pr-4 py-4 md:py-5 transition-colors`}
             >
               <div className="flex items-baseline justify-between gap-3 flex-wrap">

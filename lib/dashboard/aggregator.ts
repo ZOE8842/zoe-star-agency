@@ -4,6 +4,8 @@
 
 import type { SupabaseClient } from "@supabase/supabase-js";
 
+import { unreadMessages } from "@/lib/inbox/counts";
+
 export type QueueItem = {
   id: string;
   eyebrow: string;
@@ -30,6 +32,7 @@ export type Recommendation = {
 };
 
 export type DashboardData = {
+  unreadCount: number | null;
   queue: QueueItem[];
   warnings: Warning[];
   recommendations: Recommendation[];
@@ -73,7 +76,7 @@ export async function loadDashboardData(
   const nextMon = nextMondayIso(now);
 
   const [
-    unreadRes,
+    unreadCount,
     ackPendingRes,
     contentDoneRes,
     pushNextRes,
@@ -83,20 +86,20 @@ export async function loadDashboardData(
     nextEventRes,
     activeChallengeRes,
     lastLessonReadRes,
-    coopAckTokenRes,
   ] = await Promise.all([
-    // 1) Ungelesene Messages
-    supabase
-      .from("messages")
-      .select("id", { count: "exact", head: true })
-      .or(`recipient_id.eq.${profile.id},recipient_group.eq.all_creators`),
-    // 2) Acks-erforderlich (messages mit requires_ack ohne acknowledged_at)
-    supabase
-      .from("messages")
-      .select("id, subject, requires_ack")
+    unreadMessages(supabase, profile.id),
+    // Gelesen und bestätigt sind getrennte Zustände. Nur die eigene
+    // Bestätigung entfernt einen Eintrag. Ein Link reicht für die Karte.
+    supabase.from("messages")
+      .select("id, message_reads()", { count: "exact" })
       .or(`recipient_id.eq.${profile.id},recipient_group.eq.all_creators`)
+      .or(`sender_id.neq.${profile.id},sender_id.is.null`)
       .eq("requires_ack", true)
-      .limit(20),
+      .eq("message_reads.reader_id", profile.id)
+      .not("message_reads.acknowledged_at", "is", null)
+      .is("message_reads", null)
+      .order("sent_at", { ascending: false }).order("id", { ascending: false })
+      .limit(1),
     // 3) Content-Reviews fertig seit last_active
     supabase
       .from("content_reviews")
@@ -159,12 +162,6 @@ export async function loadDashboardData(
       .order("created_at", { ascending: false })
       .limit(1)
       .maybeSingle(),
-    // 11) Acknowledged messages map fuer Ack-Pending-Diff
-    supabase
-      .from("message_reads")
-      .select("message_id, acknowledged_at")
-      .eq("reader_id", profile.id)
-      .not("acknowledged_at", "is", null),
   ]);
 
   const queue: QueueItem[] = [];
@@ -172,8 +169,7 @@ export async function loadDashboardData(
   const recommendations: Recommendation[] = [];
 
   // QUEUE 1 — Ungelesene Nachrichten
-  const unreadCount = unreadRes.count ?? 0;
-  if (unreadCount > 0) {
+  if (unreadCount !== null && unreadCount > 0) {
     queue.push({
       id: "inbox-unread",
       eyebrow: "Inbox",
@@ -184,15 +180,24 @@ export async function loadDashboardData(
   }
 
   // QUEUE 2 — Ack-pflichtige Messages noch ohne Ack
-  const ackedIds = new Set((coopAckTokenRes.data ?? []).map((r) => r.message_id));
-  const ackPending = (ackPendingRes.data ?? []).filter((m) => !ackedIds.has(m.id));
-  if (ackPending.length > 0) {
+  const pending = ackPendingRes.error ? null : ackPendingRes.count;
+  const firstId = ackPendingRes.data?.[0]?.id;
+  if (pending !== null && pending > 0 && firstId) {
     queue.push({
       id: "inbox-ack",
       eyebrow: "Inbox",
-      headline: `${ackPending.length} ${plural(ackPending.length, "Bestätigung", "Bestätigungen")} offen`,
-      href: `/portal/inbox/${ackPending[0].id}`,
+      headline: `${pending} ${plural(pending, "Bestätigung", "Bestätigungen")} offen`,
+      href: `/portal/inbox/${firstId}`,
       urgency: "now",
+    });
+  }
+  if (unreadCount === null || pending === null || (pending > 0 && !firstId)) {
+    queue.push({
+      id: "inbox-incomplete",
+      eyebrow: "Inbox",
+      headline: "Postfachstatus nicht vollständig verfügbar",
+      href: "/portal/inbox",
+      urgency: "soon",
     });
   }
 
@@ -378,6 +383,7 @@ export async function loadDashboardData(
   }
 
   return {
+    unreadCount,
     queue: queue.slice(0, 6),
     warnings,
     recommendations,
