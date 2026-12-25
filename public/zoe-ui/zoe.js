@@ -282,6 +282,8 @@ function mount(el,api,opts={}){
    return (hasHints?icon('alerts','HeartHandshake','Supporter-Hinweise','bell dot',21):'')+bell;
  }
  function header(){
+ // Aufschub: die Marktwahl (aria-pressed) aber sofort richtig setzen, der Aktualisieren-Knopf liest den Markt daraus.
+ if(slotHeld){headerDue=true;root.querySelectorAll('header [data-a^="market-"]').forEach(b=>{const on=b.dataset.a==='market-'+market;b.setAttribute('aria-pressed',String(on));b.classList.toggle('on',on)});return}
  address(false);
  /* ZOE-1.5 M1: Kopf und Menü auch ohne Daten (vor dem ersten Abruf, bei Ausfall) */
  const c=result?.counts||{};
@@ -851,6 +853,9 @@ function mount(el,api,opts={}){
  const QUERY_LIMIT_MS=30000;let queryCtl=null;
  /* FEHLERABSCHLUSS-0559: Beobachter des Aktualisieren-Platzhalters (einmal je Montage) */
  let slotObs=null;
+ /* KLICKSCHUTZ 25.12.: Neuzeichnen des Kopfs zwischen Drücken und Loslassen nimmt den Knopf kurz aus dem DOM,
+    dann entsteht kein click. Solange ein Zeiger auf dem Platzhalter gedrückt ist, wird der Kopf erst danach gezeichnet. */
+ let slotHeld=false,headerDue=false,slotPointer=null,slotLimit=0;
  const markBusy=on=>{const el=$('header .reload');if(el&&el.classList&&el.classList.toggle)el.classList.toggle('busy',on)};
  async function refresh(quiet=false){
  if(disposed)return;
@@ -1161,6 +1166,16 @@ function mount(el,api,opts={}){
  },{signal:bindings.signal});
  const listen=(name,fn)=>root.addEventListener(name,fn,{signal:bindings.signal});
  listen('click',click);
+ // Klickschutz: Drücken auf dem Aktualisieren-Platzhalter merken, nach dem Loslassen (nach click) nachzeichnen
+ // Nur der drückende Zeiger gibt frei; höchstens 1,5 s Aufschub, auch bei Fokusverlust oder verborgenem Tab.
+ const releaseSlot=()=>{clearTimeout(slotLimit);if(!slotHeld)return;slotHeld=false;slotPointer=null;if(headerDue){headerDue=false;setTimeout(()=>{if(!disposed)header()},0)}};
+ if(root.addEventListener)root.addEventListener('pointerdown',e=>{if(slotHeld||!(e.target&&e.target.closest&&e.target.closest('[data-refresh-slot]')))return;slotHeld=true;slotPointer=e.pointerId;clearTimeout(slotLimit);slotLimit=setTimeout(releaseSlot,1500)},{capture:true,signal:bindings.signal});
+ // Ohne Browserumgebung (Node-Tests) keine globalen Listener
+ if(typeof window!=='undefined'&&window.addEventListener){
+  for(const n of ['pointerup','pointercancel'])window.addEventListener(n,e=>{if(slotHeld&&(slotPointer===null||e.pointerId===slotPointer))releaseSlot()},{capture:true,signal:bindings.signal});
+  window.addEventListener('blur',releaseSlot,{signal:bindings.signal});
+ }
+ if(typeof document!=='undefined'&&document.addEventListener)document.addEventListener('visibilitychange',()=>{if(document.hidden)releaseSlot()},{signal:bindings.signal});
  listen('input',e=>{if(e.target.id==='leadfind'&&leadQ){stopLeadRead();leadQ={...leadQ,search:e.target.value,page:0,data:null,err:null};paintLeads();clearTimeout(leadTimer);leadTimer=setTimeout(loadLeads,250);return}if(e.target.id==='find'){++token;search=e.target.value;offset=0;clearTimeout(throttle);throttle=setTimeout(()=>refresh(true),160)}});
  listen('change',e=>{if(e.target.tagName==='SELECT'){order=e.target.value;offset=0;refresh()}});
  listen('submit',async e=>{e.preventDefault();
@@ -1182,7 +1197,7 @@ function mount(el,api,opts={}){
  /* ZOE-1.5 M1: Menü und Kopf sofort, Daten folgen */
  header();$('#body').innerHTML='<p class="loading" role="status">Daten werden geladen …</p>';
  refresh();
- return {refresh:reload,destroy(){disposed=true;stopAuto();slotObs?.disconnect();queryCtl?.abort();bindings.abort();removeTiles();++token;close();clearTimeout(notice);clearTimeout(throttle);clearTimeout(leadTimer);++leadToken;clearInterval(staleTimer);unsubscribe?.();window.removeEventListener('storage',onStorage);brandCtl.dispose();root.innerHTML='';window.dispatchEvent(new Event('zoe:refresh-slot'));}};
+ return {refresh:reload,destroy(){disposed=true;stopAuto();clearTimeout(slotLimit);slotObs?.disconnect();queryCtl?.abort();bindings.abort();removeTiles();++token;close();clearTimeout(notice);clearTimeout(throttle);clearTimeout(leadTimer);++leadToken;clearInterval(staleTimer);unsubscribe?.();window.removeEventListener('storage',onStorage);brandCtl.dispose();root.innerHTML='';window.dispatchEvent(new Event('zoe:refresh-slot'));}};
 }
 window.ZoeUI={mount};
 
