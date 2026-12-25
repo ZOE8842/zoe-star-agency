@@ -1,23 +1,32 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { approvePendingCreator, rejectPendingCreator } from "./actions";
 
 export function ApproveButtons({ profileId }: { profileId: string }) {
   const router = useRouter();
+  const running = useRef(false);
   const [busy, setBusy] = useState<string | null>(null);
   const [msg, setMsg] = useState<string | null>(null);
 
   async function run(kind: "approve" | "reject") {
+    if (running.current) return;
+    running.current = true;
     setBusy(kind);
     setMsg(null);
-    const r = kind === "approve"
-      ? await approvePendingCreator(profileId)
-      : await rejectPendingCreator(profileId);
-    setBusy(null);
-    if (!r.ok) return setMsg(r.error || "Fehler.");
-    router.refresh();
+    try {
+      const r = kind === "approve"
+        ? await approvePendingCreator(profileId)
+        : await rejectPendingCreator(profileId);
+      if (!r.ok) return setMsg(r.error || "Entscheidung nicht bestätigt.");
+      router.refresh();
+    } catch {
+      setMsg("Antwort fehlt. Bitte vor einer weiteren Entscheidung die Liste neu laden.");
+    } finally {
+      running.current = false;
+      setBusy(null);
+    }
   }
 
   return (
@@ -36,7 +45,7 @@ export function ApproveButtons({ profileId }: { profileId: string }) {
       >
         {busy === "reject" ? "…" : "✕ Reject"}
       </button>
-      {msg && <span className="text-red-300/85 text-xs">{msg}</span>}
+      {msg && <span role="status" className="text-red-300/85 text-xs">{msg}</span>}
     </div>
   );
 }

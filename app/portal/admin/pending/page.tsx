@@ -11,7 +11,7 @@ export default async function AdminPendingPage() {
   // Nur Creator anzeigen, die WIRKLICH zur Freigabe bereit sind:
   // role=creator + status=pending + onboarding_completed=true
   // → keine halbfertigen Signups in der Approval-Liste.
-  const { data: pendingCreators } = await supabase
+  const { data: pendingCreators, error } = await supabase
     .from("profiles")
     .select("id, display_name, tiktok_username, email, country, language, creator_category, live_format, onboarding_completed, onboarding_completed_at, joined_at, metadata")
     .eq("role", "creator")
@@ -19,7 +19,8 @@ export default async function AdminPendingPage() {
     .eq("onboarding_completed", true)
     .order("onboarding_completed_at", { ascending: true });
 
-  const list = pendingCreators ?? [];
+  const loadFailed = !!error || !pendingCreators;
+  const list = loadFailed ? [] : pendingCreators;
 
   return (
     <>
@@ -46,7 +47,9 @@ export default async function AdminPendingPage() {
           Freischaltung warten. Approve → voller Zugang + Inbox-Push.
         </p>
 
-        {list.length === 0 && (
+        {loadFailed ? (
+          <p role="status" className="text-champagne">Offene Aufnahmen konnten nicht geladen werden. Bitte erneut versuchen.</p>
+        ) : list.length === 0 && (
           <div className="border border-champagne/15 p-8 text-center">
             <p className="font-display italic text-cream/45 text-xl">
               Keine pending Creator gerade.
@@ -62,7 +65,8 @@ export default async function AdminPendingPage() {
             const onbDate = c.onboarding_completed_at
               ? new Date(c.onboarding_completed_at).toLocaleDateString("de-DE", { day: "2-digit", month: "long" })
               : "—";
-            const goals = (c.metadata as { goals?: string[] } | null)?.goals ?? [];
+            const rawGoals = (c.metadata as { goals?: unknown } | null)?.goals;
+            const goals = Array.isArray(rawGoals) ? rawGoals.filter((g): g is string => typeof g === "string") : [];
             return (
               <li key={c.id} className="border border-champagne/15 p-4 md:p-5">
                 <div className="flex items-baseline justify-between gap-3 mb-2 flex-wrap">
