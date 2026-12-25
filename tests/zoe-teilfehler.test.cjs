@@ -417,7 +417,7 @@ test('Markierte Ereignisse auch bei kleinem Seitenlimit vollständig lesen',asyn
  const rows=Array.from({length:2351},(_,i)=>({market:'FR',event_id:String(i),supporter_ref:'wl:7',occurred_at:at}))
  const sb={from(name){
    // 7.1.11: Watchlist-Abgleich (aktiver Eintrag seit 2026-01-01)
-   if(name==='recruit_watchlist')return {select:()=>({in:async()=>({data:[{id:7,active:true,activated_at:'2026-01-01T00:00:00Z'}],error:null})})}
+   if(name==='recruit_watchlist')return {select:()=>({in:async()=>({data:[{id:7,active:true,activated_at:'2026-01-01T00:00:00Z'}],count:1,error:null})})}
    assert.equal(name,'live_room_events')
    const q=new Proxy({},{get(_,key){
      if(key==='range')return lo=>({data:rows.slice(lo,lo+399),count:rows.length,error:null})
@@ -459,7 +459,7 @@ test('7.1.11: Markierung zählt nur bei aktivem Watchlist-Eintrag ab activated_a
  const rows=[ev('a','wl:1','2026-12-22T20:00:00Z'),ev('b','wl:2','2026-12-22T20:00:00Z'),ev('c','wl:3','2026-12-22T19:00:00Z'),ev('d','wl:3','2026-12-22T21:00:00Z'),ev('e','wl:9','2026-12-22T20:00:00Z'),ev('f','frei','2026-12-22T20:00:00Z'),ev('g',null,'2026-12-22T20:00:00Z')]
  const watch=[{id:1,active:true,activated_at:'2026-12-01T00:00:00Z'},{id:2,active:false,activated_at:'2026-12-01T00:00:00Z'},{id:3,active:true,activated_at:'2026-12-22T20:30:00Z'}]
  const mk=(watchFail)=>({from(name){
-   if(name==='recruit_watchlist')return {select:()=>({in:async(_,ids)=>watchFail?{data:null,error:{code:'TEST'}}:{data:watch.filter(w=>ids.includes(String(w.id))),error:null}})}
+   if(name==='recruit_watchlist')return {select:()=>({in:async(_,ids)=>watchFail?{data:null,error:{code:'TEST'}}:{data:watch.filter(w=>ids.includes(String(w.id))),count:watch.filter(w=>ids.includes(String(w.id))).length,error:null}})}
    const q=new Proxy({},{get(_,key){ if(key==='range')return lo=>({data:rows.slice(lo,lo+399),count:rows.length,error:null}); return ()=>q }})
    return q
  }})

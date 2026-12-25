@@ -320,3 +320,31 @@ test('Kartenweg liest nur den Randtag, auch wenn die ersten 30 Tage leer sind',a
   const empty=db({live_rooms:[row('3',30.5)]})
   assert.deepEqual((await H.cardScopeRooms(empty,'DE',prof,now,[])).map(r=>r.room),['3'])
 })
+
+test('Gekürzte Watchlist ist keine vollständige Supporter-Historie, auch im Kartenweg', async () => {
+  for (const market of ['DE','FR']) {
+    const host=room(market,'7001','host','beispiel',false)
+    const events=[ev(market,'7001',1),{...ev(market,'7001',2),supporter_ref:'wl:998'}]
+    const entries=[...watch,{...watch[0],id:'998'}]
+    const data={events:[],rooms:[host],roster:new Map()}
+    for (const scope of [undefined,[host]]) {
+      const short=db({live_room_events:events,recruit_watchlist:entries},{pageSize:1})
+      await assert.rejects(H.supporterHistory(short,market,data,now,scope), /support_history_incomplete/)
+      const missing=db({live_room_events:events,recruit_watchlist:watch},{pageSize:1})
+      const result=await H.supporterHistory(missing,market,data,now,scope)
+      assert.equal(result.att.visits.length,1)
+    }
+  }
+})
+test('Watchlist verlangt eine vollständige eindeutige Antwort für die angefragten IDs',async()=>{
+  const {activeWatch}=readModule('./lib/live/data')
+  for(const [count,data] of [[null,watch],[2,watch],[2,[watch[0],watch[0]]],[1,[{...watch[0],id:'997'}]]]){
+    const sb={from:()=>({select:(_cols,options)=>({in:async()=>({data,count:options?.count==='exact'?count:undefined,error:null})})})}
+    assert.equal(await activeWatch(sb,['wl:999','wl:998']),null)
+  }
+  let exact=false
+  const sb={from:()=>({select:(_cols,options)=>{exact=options?.count==='exact';return {in:async()=>({data:watch,count:1,error:null})}}})}
+  const active=await activeWatch(sb,['wl:999','wl:998'])
+  assert.equal(exact,true)
+  assert.deepEqual([...active.keys()],['wl:999'])
+})

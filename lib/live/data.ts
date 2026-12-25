@@ -140,6 +140,14 @@ export async function readMarkedEvents(sb: SupabaseClient, since: string, until:
   }) };
 }
 
+// Eine fehlende ID ist erlaubt, eine abgeschnittene Antwort auf die Gruppe nicht.
+// Keine Zusatzabfragen: das Lesebudget der Karten bleibt unveraendert.
+export function completeWatchBatch(ids: readonly string[], data: unknown, count: number | null): boolean {
+  if (!Array.isArray(data) || count !== data.length) return false;
+  const remaining = new Set(ids);
+  return data.every(row => row != null && remaining.delete(String(row.id)));
+}
+
 /** Aktive Watchlist-Eintraege (Schluessel "wl:<id>") mit activated_at in ms; null bei Lesefehler. */
 export async function activeWatch(sb: SupabaseClient, refs: readonly (string | null)[], parallel = 1): Promise<Map<string, number> | null> {
   const ids = [...new Set(refs.flatMap((r) => (r && /^wl:[1-9]\d{0,14}$/.test(r) ? [r.slice(3)] : [])))];
@@ -152,15 +160,15 @@ export async function activeWatch(sb: SupabaseClient, refs: readonly (string | n
     while (!failed && next < chunks.length) {
       const part = chunks[next++];
       // Codex-P2 (7.1.11): auch eine abgelehnte Abfrage (Exception) gilt als "nicht lesbar"
-      let res: { data: unknown; error: unknown };
+      let res: { data: unknown; error: unknown; count: number | null };
       try {
-        res = await sb.from("recruit_watchlist").select("id,active,activated_at").in("id", part);
+        res = await sb.from("recruit_watchlist").select("id,active,activated_at", { count: "exact" }).in("id", part);
       } catch {
         failed = true;
         return;
       }
       const { data, error } = res;
-      if (error || !Array.isArray(data)) { failed = true; return; }
+      if (error || !completeWatchBatch(part, data, res.count)) { failed = true; return; }
       for (const w of data as { id: number | string; active: boolean; activated_at: string | null }[]) {
         const at = w.activated_at ? Date.parse(w.activated_at) : NaN;
         if (w.active === true && Number.isFinite(at)) out.set("wl:" + String(w.id), at);
