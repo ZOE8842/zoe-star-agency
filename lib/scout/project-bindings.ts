@@ -29,6 +29,7 @@ import {
 } from "./db-snapshot";
 import { LIVE_MS } from "./config";
 import { todayOnly } from "@/lib/zoe-ui/model";
+import { readPages } from "@/lib/live/paged";
 
 // Beschriftung des Masterlisten-Umfangs (Codex-Gate P2): nur im Raumfenster gesichtete Profile
 export const SCOPE_LABEL = "gesichtet in den letzten 6 h";
@@ -66,6 +67,19 @@ function rowsOf<T>(name: string, res: Result<T>, limit?: number): T[] {
 }
 const EXACT = { count: "exact" } as const;
 
+// A1 (Gesamtcheck 2211): PostgREST liefert je Anfrage hoechstens max-rows Zeilen (Supabase-Standard
+// 1000, darum seitenweise wie lib/live/data.ts). Mit einer einzigen .limit()-Anfrage war bei mehr als
+// 1000 Raeumen (6 h) bzw. Messwerten (2 h) count != geliefert -> "Stand unvollstaendig" -> Scout 1.1
+// zeigte "Daten konnten nicht geladen werden". Die Vollstaendigkeitspruefung bleibt (readPages prueft
+// exakte Gesamtzahl, Totalordnung, keine Luecken/Dubletten); die Obergrenzen bleiben.
+function pagedRows<T>(name: string, res: { data: unknown[] | null; error: { code?: string } | null }, limit?: number): T[] {
+  if (res.error?.code === "incomplete_read") throw new Error(`Stand unvollständig: ${name}`);
+  if (res.error) throw new Error(`Lesen fehlgeschlagen: ${name}`);
+  const rows = (res.data ?? []) as T[];
+  if (limit !== undefined && rows.length > limit) throw new Error(`Stand unvollständig: ${name}`);
+  return rows;
+}
+
 export async function loadScoutSnapshot({ actor, market }: { actor: string; market: DbMarket }): Promise<DbSnapshot> {
   if (market !== "DE" && market !== "FR") throw new Error("Ungültiger Markt");
   // Sitzung erneut pruefen: Daten nur mit der Sitzung genau dieses Admins lesen
@@ -74,37 +88,40 @@ export async function loadScoutSnapshot({ actor, market }: { actor: string; mark
 
   const now = Date.now();
   const since = (w: number) => new Date(now - w).toISOString();
+  // A1: seitenweise mit Totalordnung (eindeutiger Schluessel als letzter Sortierwert)
   const [teamIds, rooms, metrics, checks, decisions, team, health] = await Promise.all([
     // Team-Zuordnung ohne Zeitfenster, beide Maerkte (Vorrang eigener Creator ueberall)
-    supabase
+    readPages((lo, hi) => supabase
       .from("live_rooms")
-      .select("creator_id,handle,market", EXACT)
+      .select("creator_id,handle,market,room_id", EXACT)
       .eq("is_team", true)
       .neq("source", "test")
-      .limit(LIMIT.rooms + 1),
+      .order("market").order("room_id")
+      .range(lo, hi), ["market", "room_id"]),
     // beide Maerkte: eigene Creator haben Vorrang in allen Maerkten
-    supabase
+    readPages((lo, hi) => supabase
       .from("live_rooms")
       .select(ROOM_COLUMNS, EXACT)
       .gte("status_at", since(ROOMS_WINDOW_MS))
-      .order("status_at", { ascending: false })
-      .limit(LIMIT.rooms + 1),
-    supabase
+      .order("status_at", { ascending: false }).order("market").order("room_id")
+      .range(lo, hi), ["market", "room_id"]),
+    readPages((lo, hi) => supabase
       .from("live_room_metrics")
       .select("market,room_id,measured_at,source,viewers_now,viewers_total,likes_total,diamonds_session", EXACT)
       .eq("market", market)
       .gte("measured_at", since(METRICS_WINDOW_MS))
-      .order("measured_at", { ascending: false })
-      .limit(LIMIT.metrics + 1),
-    supabase
+      .order("measured_at", { ascending: false }).order("room_id").order("source")
+      .range(lo, hi), ["market", "room_id", "source", "measured_at"]),
+    readPages((lo, hi) => supabase
       .from("live_eligibility_checks")
-      .select("market,creator_id,room_id,result,checked_at", EXACT)
+      .select("market,creator_id,room_id,result,checked_at,source", EXACT)
       .eq("market", market)
       .gte("checked_at", since(CHECKS_WINDOW_MS))
-      .order("checked_at", { ascending: false })
-      .limit(LIMIT.checks + 1),
+      .order("checked_at", { ascending: false }).order("creator_id").order("source")
+      .range(lo, hi), ["market", "creator_id", "source", "checked_at"]),
     // Entscheidungen gelten marktuebergreifend
-    supabase.from("live_decisions").select("creator_id,state,version,handle,market", EXACT).limit(LIMIT.decisions + 1),
+    readPages((lo, hi) => supabase.from("live_decisions").select("creator_id,state,version,handle,market", EXACT)
+      .order("creator_id").range(lo, hi), ["creator_id"]),
     supabase.from("live_team_backstage").select("market,scraped_at,live_now", EXACT),
     supabase
       .from("live_source_health")
@@ -113,13 +130,13 @@ export async function loadScoutSnapshot({ actor, market }: { actor: string; mark
   ]);
 
   return buildDbSnapshot(market, {
-    teamIds: rowsOf("live_rooms (Team)", teamIds as unknown as Result<DbTeamIdRow>, LIMIT.rooms),
+    teamIds: pagedRows<DbTeamIdRow>("live_rooms (Team)", teamIds, LIMIT.rooms),
     // ZOE 1.6: gleiche Tagesregel wie ZOE-Ansicht und LIVE-Raster (Vortag ohne neue Meldung raus).
     // Vollstaendigkeit wird vorher an der ungefilterten Menge geprueft.
-    rooms: todayOnly(rowsOf("live_rooms", rooms as unknown as Result<DbRoomRow>, LIMIT.rooms), now, (r) => Date.parse(r.status_at)),
-    metrics: rowsOf("live_room_metrics", metrics as unknown as Result<DbMetricRow>, LIMIT.metrics),
-    checks: rowsOf("live_eligibility_checks", checks as unknown as Result<DbCheckRow>, LIMIT.checks),
-    decisions: rowsOf("live_decisions", decisions as unknown as Result<DbDecisionRow>, LIMIT.decisions),
+    rooms: todayOnly(pagedRows<DbRoomRow>("live_rooms", rooms, LIMIT.rooms), now, (r) => Date.parse(r.status_at)),
+    metrics: pagedRows<DbMetricRow>("live_room_metrics", metrics, LIMIT.metrics),
+    checks: pagedRows<DbCheckRow>("live_eligibility_checks", checks, LIMIT.checks),
+    decisions: pagedRows<DbDecisionRow>("live_decisions", decisions, LIMIT.decisions),
     team: rowsOf("live_team_backstage", team as unknown as Result<DbTeamRow>),
     health: rowsOf("live_source_health", health as unknown as Result<DbHealthRow>),
   }, { now, liveMs: LIVE_MS, scope: SCOPE_LABEL, ...feedQuietFor(health, market, now) });

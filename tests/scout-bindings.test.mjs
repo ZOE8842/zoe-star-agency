@@ -48,13 +48,17 @@ const { createScout } = await import("../lib/scout/scout.mjs");
 // countDelta simuliert serverseitiges Abschneiden (Gesamtzahl groesser als gelieferte Zeilen).
 function fakeSb({ tables = {}, allowed = true, rpcError = false, countDelta = {} } = {}) {
   const calls = [];
+  // A1: PostgREST-Nachbildung mit max-rows 1000 und range(from, to) (seitenweises Lesen)
+  const MAX_ROWS = 1000;
   const chain = (name, resolve) => {
     let select = "";
+    let range = null;
     const b = new Proxy(function () {}, {
       get(_t, p) {
-        if (p === "then") return (res, rej) => Promise.resolve(resolve(select)).then(res, rej);
+        if (p === "then") return (res, rej) => Promise.resolve(resolve(select, range)).then(res, rej);
         return (...args) => {
           if (p === "select") select = args[0];
+          if (p === "range") range = args;
           calls.push(`${name}.${String(p)}(${args.map((a) => JSON.stringify(a)).join(",")})`);
           return b;
         };
@@ -66,12 +70,14 @@ function fakeSb({ tables = {}, allowed = true, rpcError = false, countDelta = {}
     calls,
     from(name) {
       calls.push("from:" + name);
-      return chain(name, (select) => {
-        const key = name === "live_rooms" && select === "creator_id,handle,market" ? "live_rooms#team" : name;
+      return chain(name, (select, range) => {
+        const key = name === "live_rooms" && select.startsWith("creator_id,handle,market") ? "live_rooms#team" : name;
         const t = tables[key];
         if (t?.error) return { data: null, error: t.error, count: null };
-        const data = t ?? [];
-        return { data, error: null, count: data.length + (countDelta[key] ?? 0) };
+        const all = t ?? [];
+        const from = range ? range[0] : 0, to = range ? range[1] : all.length - 1;
+        const data = all.slice(from, Math.min(to + 1, from + MAX_ROWS));
+        return { data, error: null, count: all.length + (countDelta[key] ?? 0) };
       });
     },
     rpc(name) {
@@ -146,7 +152,8 @@ test("loadScoutSnapshot: liest nur 0068-Tabellen mit Sitzung, Markt gefiltert, G
   // jede Abfrage mit exakter Gesamtzahl (Vollstaendigkeitspruefung)
   assert.equal(sb.calls.filter((c) => /\.select\(.*\{"count":"exact"\}\)$/.test(c)).length, 7);
   assert(sb.calls.some((c) => c === 'live_room_metrics.eq("market","DE")'));
-  assert(sb.calls.some((c) => c === 'live_decisions.limit(5001)'));
+  // A1: seitenweise statt Einzelanfrage mit Limit
+  assert(sb.calls.some((c) => c === 'live_decisions.range(0,999)'));
   // nur Lesen: keine insert/update/upsert/delete/rpc ausser Admin-Pruefung
   assert.equal(sb.calls.some((c) => /\.(insert|update|upsert|delete)\(/.test(c)), false);
   assert.deepEqual(sb.calls.filter((c) => c.startsWith("rpc:")), ["rpc:portal_is_allowed_admin"]);
