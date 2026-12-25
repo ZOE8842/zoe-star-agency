@@ -255,6 +255,26 @@ class Konsistenz00(unittest.TestCase):
 
 
 class Zugang(Basis):
+    def test_leerlauf_und_abgewiesene_auftraege_loeschen_keinen_halt(self):
+        s = Server(["a"])
+        s.zustaende = []
+        s.zustand = lambda p: s.zustaende.append(p) or {"code": 200}
+        self.lauf(s, suche_mit([("denied", None)]))
+        s.items = []
+        self.lauf(s, suche_mit([]))
+        s.items = ["b"]
+        self.lauf(s, suche_mit([("invalid_query", None)]))
+        s.uebernahme = lambda i: {"code": 409}
+        self.lauf(s, suche_mit([]))
+        self.assertEqual([z["zugang"] for z in s.zustaende], ["halt"])
+
+    def test_nachmeldung_allein_belegt_keine_bereitschaft(self):
+        s = Server([], ergebnis_fehler=0)
+        s.zustand = mock.Mock()
+        self.spool.hinzufuegen("a", "tok-a", {"status": "leer", "treffer": []})
+        self.assertEqual(self.lauf(s, suche_mit([]))["gemeldet"], 1)
+        s.zustand.assert_not_called()
+
     def test_halt_wird_gemeldet(self):
         s = Server(["a", "b"])
         s.zustaende = []

@@ -100,18 +100,18 @@ def _melden(server, spool, e) -> str:
     return "gemeldet" if code == 200 else "konflikte"
 
 
-def _zugang_melden(server, stand, letzter, uhr) -> None:
+def _zugang_melden(server, letzter) -> None:
     """Zugangszustand fuer die Ansicht melden (Halt des Euler-Zugangs erkennbar). Fehler beim Melden aendern nichts
     am Lauf (nur Anzeige)."""
     melden = getattr(server, "zustand", None)
-    if not callable(melden):
+    if not callable(melden) or letzter is None:
         return
-    if stand["halt"] and letzter is not None:
-        status, grund = letzter
+    status, grund, zeit = letzter
+    if status in _HALT_STATUS:
         zugang = "kontingent_erschoepft" if grund == "kontingent_erschoepft" else "halt"
-        payload = {"zugang": zugang, "grund": grund, "zeit": uhr().isoformat()}
+        payload = {"zugang": zugang, "grund": grund, "zeit": zeit}
     else:
-        payload = {"zugang": "bereit", "grund": None, "zeit": uhr().isoformat()}
+        payload = {"zugang": "bereit", "grund": None, "zeit": zeit}
     try:
         melden(payload)
     except Exception:
@@ -168,15 +168,18 @@ def lauf(server, *, client, spool: Spool, uhr, suche=None) -> dict:
             has_more = wert[1]
         elif status == "leer":
             has_more = wert[1] if wert else False
+        # Nur ein neuer Befund darf den alten Zustand ersetzen. Ein Leerlauf,
+        # eine Nachmeldung oder ein lokaler Parameterfehler belegt keinen Zugang.
+        messzeit = uhr().isoformat() if status in ("ok", "leer") else None
+        if status in _HALT_STATUS or messzeit is not None:
+            letzter = (status, grund, messzeit or uhr().isoformat())
         payload = {"status": status, "grund": grund, "treffer": treffer, "has_more": has_more,
-                   "messzeit": uhr().isoformat() if status in ("ok", "leer") else None}
+                   "messzeit": messzeit}
         spool.hinzufuegen(item["id"], ueb["token"], payload)  # erst sichern, dann melden
         stand[_melden(server, spool, {"id": item["id"], "token": ueb["token"], "payload": payload})] += 1
         stand["bearbeitet"] += 1
         stand["halt"] = status in _HALT_STATUS
-        if stand["halt"]:
-            letzter = (status, grund)
-    _zugang_melden(server, stand, letzter, uhr)
+    _zugang_melden(server, letzter)
     if stand["halt"]:
         stand["zustand"] = "halt"
     elif stand["ausstehend"]:
