@@ -18,8 +18,9 @@ export default async function TicketsPage({ searchParams }: {
   const href = (target: number) => `/portal/admin/tickets?${open ? "status=offen&" : ""}seite=${target}`;
 
   // Eine zusätzliche Zeile belegt, ob es eine Folgeseite gibt.
-  const query = supabase.from("support_tickets").select("id, subject, status, created_at");
-  if (open) query.in("status", ["open", "in_progress"]);
+  // Rueckgabewert zuweisen: nicht auf das Selbstveraendern des Builders verlassen (Oberchat, 25.12.)
+  let query = supabase.from("support_tickets").select("id, subject, status, created_at");
+  if (open) query = query.in("status", ["open", "in_progress"]);
   const { data, error } = await query.order("created_at", { ascending: false })
     .order("id").range(start, start + pageSize);
 
