@@ -34,7 +34,7 @@ const modes={live:'LIVE-Scouting',master:'Masterliste',mine:'Meine Auswahl',off:
 function mount(el,api,opts={}){
  if(!api?.query||!api.decide)throw Error('ZOE adapter required');
  const root=el.shadowRoot||el.attachShadow({mode:'open'});
- root.innerHTML=`<style>${styles}</style><div class="shell"><aside></aside><div class="main"><header></header><div id="notice" role="note"></div><div id="stale" role="status"></div><div id="take-status" role="status" hidden></div><section id="body"></section></div><nav></nav><dialog></dialog><div class="toast" role="status" hidden></div></div>`;
+ root.innerHTML=`<style>${styles}</style><div class="shell"><aside></aside><div class="main"><header></header><div id="notice" role="note"></div><div id="stale" role="status"></div><div id="take-status" role="status" hidden></div><section id="body"></section></div><nav></nav><dialog aria-labelledby="zoe-dialog-title"></dialog><div class="toast" role="status" hidden></div></div>`;
  const $=s=>root.querySelector(s), on=(x,v)=>x===v?'on':'';
  const shell=$('.shell'),dialog=$('dialog');
  if(api.demo&&opts.portraits)shell.style.setProperty('--sheet','url("'+new URL(opts.portraits,document.baseURI).href+'")');
@@ -119,7 +119,7 @@ function mount(el,api,opts={}){
  function show(html,cl=''){
  close();returnFocus=rememberFocus();dialog.className=cl;dialog.innerHTML=html;dialog.showModal();dialog.scrollTop=0;
  }
- const bar=t=>`<div class="modalbar"><h2>${t}</h2>${icon('close','X','Schließen','square')}</div>`;
+ const bar=t=>`<div class="modalbar"><h2 id="zoe-dialog-title">${t}</h2>${icon('close','X','Schließen','square')}</div>`;
  /* Hotfix 7.1.5 (A8): Kopf-Glocke = Backstage-Benachrichtigungen, rot mit Anzahl ungelesen (letzter
     bekannter Stand je Markt aus dem Dashboard). Supporter-Hinweise nur noch als eigenes Symbol, wenn es welche gibt. */
  const unreadSeen={};
@@ -998,8 +998,8 @@ function mount(el,api,opts={}){
    leadQ={...leadQ,data:null,err:null};paintLeads();return loadLeads()
  }
  if((a==='leads-prev'||a==='leads-next')&&leadQ){leadQ={...leadQ,page:Math.max(0,leadQ.page+(a==='leads-next'?1:-1)),data:null,err:null};paintLeads();return loadLeads()}
- if(a==='lead'&&leadQ?.data){const l=leadQ.data.items[Number(b.dataset.k)];if(l){dialog.innerHTML=leadDetail(l);dialog.scrollTop=0}return}
- if(a==='leads-back'&&leadQ){dialog.innerHTML=leadsSheet();return}
+ if(a==='lead'&&leadQ?.data){const l=leadQ.data.items[Number(b.dataset.k)];if(l){dialog.innerHTML=leadDetail(l);dialog.scrollTop=0;dialog.querySelector('[data-a=leads-back]')?.focus?.()}return}
+ if(a==='leads-back'&&leadQ){dialog.innerHTML=leadsSheet();dialog.querySelector('#leadfind')?.focus?.();return}
  if(a==='notices'&&result)return openBackstage('u7-notices');
  /* Hotfix 7.1.5: Kopf-Glocke oeffnet die Nachrichten (Daten aus dem Dashboard, sonst erst dorthin) */
  if(a==='bell')return openBell();
