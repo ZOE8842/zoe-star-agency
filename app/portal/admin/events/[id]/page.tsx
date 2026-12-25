@@ -37,7 +37,7 @@ export default async function AdminEventEditPage({ params, searchParams }: Props
   );
   if (!event) notFound();
 
-  const [signups, allowedRows, audience] = await Promise.all([
+  const [signups, allowedRows, audience, membership] = await Promise.all([
     supabase
       .from("event_signups")
       .select("id", { count: "exact", head: true })
@@ -45,6 +45,9 @@ export default async function AdminEventEditPage({ params, searchParams }: Props
       .in("status", ["signed", "confirmed"]),
     selectedProfiles(supabase, id),
     eventAudience(supabase, event),
+    !isAdmin && event.chat_conversation_id ? supabase.from("conversation_members")
+      .select("id").eq("conversation_id", event.chat_conversation_id)
+      .eq("profile_id", profile.id).maybeSingle() : null,
   ]);
   const signupCount = signups.error ? null : signups.count;
 
@@ -129,13 +132,16 @@ export default async function AdminEventEditPage({ params, searchParams }: Props
         <section className="border border-champagne/15 p-6 md:p-7 mb-8">
           <p className="eyebrow mb-2">Event-Chat</p>
           <p className="text-cream/45 text-xs leading-relaxed mb-4 max-w-xl">
-            Im Chat sind Admins, Manager und bestätigte Teilnehmer.
-            Nur Admins können den Chat anlegen und neue Mitglieder manuell hinzufügen.
+            Admins können den Chat anlegen und fehlende Teammitglieder und bestätigte Teilnehmer manuell ergänzen.
           </p>
           {isAdmin ? (
             <EventChatActions eventId={event.id} chatConversationId={event.chat_conversation_id ?? null} />
-          ) : event.chat_conversation_id ? (
+          ) : membership?.error ? (
+            <p role="status">Die Chat-Mitgliedschaft konnte nicht geprüft werden. Bitte neu laden.</p>
+          ) : membership?.data && event.chat_conversation_id ? (
             <Link className="btn-cta" href={`/portal/inbox/group/${event.chat_conversation_id}`}>Chat öffnen</Link>
+          ) : event.chat_conversation_id ? (
+            <p>Du bist noch kein Mitglied. Ein Admin kann die Mitgliederliste abgleichen.</p>
           ) : <p>Noch kein Event-Chat vorhanden.</p>}
         </section>
 
