@@ -268,13 +268,14 @@ async function queueHistory({ supabase, profile }: Awaited<ReturnType<typeof req
   const page = Number.isSafeInteger(n * size) ? n : 1;
   const start = (page - 1) * size;
   const href = (target: number) => `/portal/admin/notifications-queue?status=${status}&seite=${target}`;
-  const { data, error, count } = await supabase.from("platform_notifications")
+  const { data, error, count, status: httpStatus } = await supabase.from("platform_notifications")
     .select("id, profile_id, status, title, body, priority, created_at", { count: "exact" })
     .eq("status", status)
     .order("priority", { ascending: true })
     .order("created_at", { ascending: false })
     .order("id", { ascending: true })
     .range(start, start + size - 1);
+  const pastEnd = page > 1 && httpStatus === 416 && error?.code === "PGRST103";
   const invalid = !!error || !data || count === null || data.length !== Math.max(0, Math.min(size, count - start));
   const rows = invalid ? [] : data ?? [];
   const ids = [...new Set(rows.map(r => r.profile_id))];
@@ -296,8 +297,11 @@ async function queueHistory({ supabase, profile }: Awaited<ReturnType<typeof req
           <a className="py-2 aria-[current=page]:underline" href="/portal/admin/notifications-queue?status=failed" aria-current={status === "failed" ? "page" : undefined}>Fehlgeschlagen</a>
         </nav>
         {profiles.error && <p role="status">Profildaten sind gerade nicht verfügbar.</p>}
-        {invalid ? <p role="status">Die Nachrichten konnten nicht vollständig geladen werden.</p>
-          : !rows.length ? <p>Keine Nachrichten auf dieser Seite.</p>
+        {pastEnd || (!invalid && !rows.length) ? (
+          <p role="status">Keine Nachrichten auf dieser Seite.{" "}
+            {page > 1 && <a className="text-champagne" href={href(1)}>Zur ersten Seite</a>}
+          </p>
+        ) : invalid ? <p role="status">Die Nachrichten konnten nicht vollständig geladen werden.</p>
           : <ul className="space-y-3">{rows.map(r => {
             const creator = names.get(r.profile_id);
             return (

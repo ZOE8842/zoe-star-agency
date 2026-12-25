@@ -32,6 +32,7 @@ function fixture({ deny = false, fault = "", empty = false } = {}) {
       range(lo,hi) {
         assert.equal(opts.count,"exact");
         calls.push(["range",lo,hi]);
+        if (fault==="range") return {status:416, data:null, count:null, error:{code:"PGRST103"}};
         if (fault==="read") return { data:null,error:{message:"internal"},count:null };
         return { data:rows.slice(lo,hi+1-Number(fault==="short")),error:null,count:rows.length };
       },
@@ -186,5 +187,17 @@ test("Heute gesendet zählt nach Versandzeit, Tagesgrenze Berlin im Sommer und W
     const {counts}=await standard("ok",stamp);
     assert.deepEqual(counts.find(q=>q.status==="sent"),{status:"sent",sent_at:midnight});
     assert.deepEqual(counts[0],{created_at:midnight});
+  }
+});
+
+test("Entfallene letzte DM-Seite bietet Rückweg im selben Lesefilter",async()=>{
+  for (const status of ["failed","queued"]) {
+    const f=fixture({fault:"range"});
+    const html=await f.render({status,seite:"11"});
+    assert.match(html,/Keine Nachrichten auf dieser Seite/);
+    assert.ok(html.includes('href="/portal/admin/notifications-queue?status='+status+'&amp;seite=1"'));
+    assert.doesNotMatch(html,/nicht vollständig|Weiter/);
+    assert.equal(f.calls.length,5);
+    assert.match(await fixture({fault:"range"}).render({status}),/nicht vollständig/);
   }
 });
