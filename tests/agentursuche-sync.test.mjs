@@ -262,10 +262,13 @@ test('Fehler der Datenbank: keine Interna in der Antwort, 0090 fehlt -> 503', as
     const x = await ab(res)
     assert.equal(x.status, 500); assert.ok(!JSON.stringify(x.body).includes('geheim')); assert.ok(!JSON.stringify(x.body).includes('euler'))
   }
-  // unerwartete RPC-Antwort -> 500, nichts durchgereicht
+  // unerwartete RPC-Antwort: unbekannte Form -> 500; 200 ohne gueltiges Token -> 409 (Codex 3); nichts durchgereicht
+  globalThis.__agsyncSb = () => ({rpc: async () => ({data: {intern: 'geheim'}, error: null})})
+  const u0 = await ab(await post(UEB, {id: ADMIN}))
+  assert.equal(u0.status, 500); assert.ok(!JSON.stringify(u0.body).includes('geheim'))
   globalThis.__agsyncSb = () => ({rpc: async () => ({data: {code: 200, token: 'abc', intern: 'geheim'}, error: null})})
   const u = await ab(await post(UEB, {id: ADMIN}))
-  assert.equal(u.status, 500); assert.ok(!JSON.stringify(u.body).includes('geheim'))
+  assert.equal(u.status, 409); assert.ok(!JSON.stringify(u.body).includes('geheim'))
 })
 
 test('Quelltext: keine Protokollierung, nur 0090-RPCs, Bearer wie live-refresh, kein Direktzugriff auf Tabellen', () => {
@@ -292,4 +295,92 @@ test('Gruende in der Route stimmen mit euler__grund_ok in 0090 ueberein', () => 
   assert.deepEqual(route, ausSql)
   assert.ok(!Object.values(L.GRUENDE).flat().includes('uebernahme_frist'))
   assert.equal(L.OFFEN_MAX, 3)
+})
+
+// ---------------------------------------------------------------------------------------------------------
+// Codex-Befunde zu bb5fa2d (je Befund ein Test, erst rot, dann gruen)
+
+// Strom mit n Bloecken zu je 1000 Bytes; zaehlt, wie viele Bloecke tatsaechlich gelesen wurden
+function zaehlStrom(n) {
+  const s = {gelesen: 0}
+  let i = 0
+  s.stream = new ReadableStream({pull(c) {
+    if (i >= n) return c.close()
+    i++; s.gelesen++
+    c.enqueue(new TextEncoder().encode(i === 1 ? '{"id":"' + 'a'.repeat(993) : 'a'.repeat(1000)))
+  }}, {highWaterMark: 0})
+  return s
+}
+const postStrom = (mod, stream, headers = {}) => mod.POST(new NextRequest('http://localhost/api/sync/agentursuche/x', {
+  method: 'POST', headers: {...H(), 'content-type': 'application/json', ...headers}, body: stream, duplex: 'half'}))
+
+test('Codex 1: Koerperlimit beim Lesen (Strom), Content-Length ueber dem Limit sofort 413', async () => {
+  const pg = await db(); const aufrufe = verbinde(pg)
+  for (const mod of [UEB, ERGR]) {
+    const s = zaehlStrom(200)  // 200 kB ohne Content-Length
+    const r = await ab(await postStrom(mod, s.stream))
+    assert.equal(r.status, 413)
+    assert.ok(s.gelesen <= 42, `nur bis zum Limit gelesen, nicht ${s.gelesen} Bloecke`)
+    const s2 = zaehlStrom(200)
+    const r2 = await ab(await postStrom(mod, s2.stream, {'content-length': '200000'}))
+    assert.equal(r2.status, 413)
+    assert.ok(s2.gelesen <= 1, `bei Content-Length nichts lesen, nicht ${s2.gelesen}`)
+  }
+  assert.deepEqual(aufrufe, [])
+})
+
+test('Codex 2: Lese- und Client-Fehler landen in der eigenen Fehlerbehandlung ohne Details', async () => {
+  globalThis.__agsyncSb = () => { throw new Error('client geheim') }
+  for (const res of [await get(), await post(UEB, {id: ADMIN}), await post(ERGR, {id: ADMIN, token: ADMIN, status: 'leer', treffer: [], has_more: false})]) {
+    const x = await ab(res)
+    assert.equal(x.status, 500); assert.deepEqual(x.body, {ok: false, reason: 'failed'}); assert.equal(x.cache, 'no-store')
+  }
+  for (const mod of [UEB, ERGR]) {
+    const kaputt = new ReadableStream({pull(c) { c.error(new Error('lesefehler geheim')) }})
+    const x = await ab(await postStrom(mod, kaputt))
+    assert.equal(x.status, 500); assert.deepEqual(x.body, {ok: false, reason: 'failed'})
+  }
+})
+
+test('Codex 3: UUIDs werden klein geschrieben; abweichende id oder fehlendes Token aus der DB -> 409', async () => {
+  const pg = await db(); verbinde(pg)
+  const a = await anfragen(pg, 'ZOE STAR')
+  const r = await ab(await post(UEB, {id: a.id.toUpperCase()}))
+  assert.equal(r.status, 200); assert.equal(r.body.id, a.id)
+  const m = await jetzt(pg)
+  const e = await melde(a.id.toUpperCase(), r.body.token.toUpperCase(), {status: 'leer', treffer: [], has_more: false, messzeit: m})
+  assert.equal(e.status, 200)
+  for (const data of [{code: 200, id: '99999999-9999-4999-8999-999999999999', token: ADMIN}, {code: 200, id: ADMIN}, {code: 200, id: ADMIN, token: ''}]) {
+    globalThis.__agsyncSb = () => ({rpc: async () => ({data, error: null})})
+    const x = await ab(await post(UEB, {id: ADMIN}))
+    assert.equal(x.status, 409, JSON.stringify(data)); assert.deepEqual(x.body, {code: 409})
+  }
+})
+
+test('Codex 4: messzeit kalendarisch geprueft (31. Februar, Monat 13, Stunde 25, Jahr 0) -> 409', async () => {
+  const pg = await db(); const aufrufe = verbinde(pg)
+  const {id, token} = await uebernommen(pg)
+  for (const messzeit of ['2026-02-31T12:00:00Z', '2026-13-01T12:00:00Z', '2026-12-25T25:00:00Z', '2026-12-25T12:60:00Z',
+    '2026-12-25T12:00:61Z', '0000-01-01T00:00:00Z', '2026-12-25T12:00:00+16:00', '2026-02-31T12:00:00', '2026-00-10T12:00:00Z']) {
+    const r = await melde(id, token, {status: 'leer', treffer: [], has_more: false, messzeit})
+    assert.equal(r.status, 409, messzeit)
+  }
+  assert.ok(!aufrufe.includes('euler_agentursuche_ergebnis'))
+  assert.equal((await melde(id, token, {status: 'leer', treffer: [], has_more: false, messzeit: '2024-02-29T00:00:00+01:00'})).status, 200)
+})
+
+test('Codex 5: Suchtextlaenge in Codepoints wie SQL; ein unerwarteter Eintrag wird uebersprungen statt 500', async () => {
+  const pg = await db(); verbinde(pg)
+  await anfragen(pg, '😀'.repeat(65))  // 65 Zeichen laut SQL, 130 UTF-16-Einheiten
+  await anfragen(pg, 'normal')
+  const r = await ab(await get())
+  assert.equal(r.status, 200)
+  assert.equal(r.body.count, 2); assert.equal(r.body.items[0].query, '😀'.repeat(65))
+  const gut = (i) => ({id: `0000000${i}-0000-4000-8000-000000000000`, query: 'abc', gueltig_bis: '2026-12-25T10:00:00+00:00'})
+  globalThis.__agsyncSb = () => ({rpc: async () => ({data: {items: [gut(1), {id: 'kaputt', query: 'geheim'}, gut(2)], count: 3}, error: null})})
+  const x = await ab(await get())
+  assert.equal(x.status, 200)
+  assert.equal(x.body.count, 2); assert.equal(x.body.items.length, 2); assert.equal(x.body.uebersprungen, 1)
+  assert.ok(!JSON.stringify(x.body).includes('geheim'))
+  assert.equal(r.body.uebersprungen, 0)
 })

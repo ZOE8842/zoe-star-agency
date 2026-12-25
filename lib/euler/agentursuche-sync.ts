@@ -48,11 +48,32 @@ function dbFehler(err: { code?: string; message?: string }): Antwort {
   return fehlt ? FEHLT : INTERN;
 }
 
-// Koerper lesen: zu gross -> 413, kein JSON -> 400 (wie akademie-versand / push-device)
-export function leseKoerper(text: string): { ok: true; raw: unknown } | { ok: false; antwort: Antwort } {
-  if (Buffer.byteLength(text, "utf8") > MAX_BODY_BYTES) return { ok: false, antwort: { status: 413, body: { ok: false, reason: "too_large" } } };
+// Koerper lesen (Codex-P2): Content-Length ueber dem Limit -> sofort 413, ohne zu lesen; sonst Strom lesen und
+// Bytes zaehlen, bei mehr als MAX_BODY_BYTES abbrechen (413), ohne den Rest zu puffern. Kein JSON -> 400.
+// Lesefehler werfen weiter und landen in der Fehlerbehandlung der Route (500 ohne Details).
+const ZU_GROSS: Antwort = { status: 413, body: { ok: false, reason: "too_large" } };
+export type KoerperQuelle = { headers: { get(name: string): string | null }; body: ReadableStream<Uint8Array> | null };
+
+export async function leseKoerper(req: KoerperQuelle): Promise<{ ok: true; raw: unknown } | { ok: false; antwort: Antwort }> {
+  const cl = req.headers.get("content-length");
+  if (cl !== null && /^\d+$/.test(cl.trim()) && Number(cl.trim()) > MAX_BODY_BYTES) return { ok: false, antwort: ZU_GROSS };
+  const teile: Uint8Array[] = [];
+  let n = 0;
+  if (req.body) {
+    const reader = req.body.getReader();
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      n += value.byteLength;
+      if (n > MAX_BODY_BYTES) {
+        await reader.cancel().catch(() => undefined); // Rest nicht mehr lesen
+        return { ok: false, antwort: ZU_GROSS };
+      }
+      teile.push(value);
+    }
+  }
   try {
-    return { ok: true, raw: JSON.parse(text) };
+    return { ok: true, raw: JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(Buffer.concat(teile))) };
   } catch {
     return { ok: false, antwort: { status: 400, body: { ok: false, reason: "bad_json" } } };
   }
@@ -60,8 +81,15 @@ export function leseKoerper(text: string): { ok: true; raw: unknown } | { ok: fa
 
 // ---------------------------------------------------------------------------------------------------------
 // GET offen
-const UUID = z.string().uuid();
-const OffenItem = z.object({ id: UUID, query: z.string().min(1).max(128), gueltig_bis: z.string().min(1).max(40) }).strip();
+// Codex-P2: UUIDs am Eingang kanonisch klein (PostgreSQL liefert sie klein zurueck)
+const UUID = z.string().uuid().transform((s) => s.toLowerCase());
+const zeichen = (s: string) => [...s].length; // Unicode-Codepoints wie length() in PostgreSQL
+// Suchtext wie die Tabellenpruefung in 0090: 3..128 Zeichen (Codepoints, nicht UTF-16-Einheiten)
+const OffenItem = z.object({
+  id: UUID,
+  query: z.string().refine((s) => zeichen(s) >= 3 && zeichen(s) <= 128, "query 3..128"),
+  gueltig_bis: z.string().min(1).max(40),
+}).strip();
 
 // Limit aus der Anfrage: nur ganze Zahlen werden beachtet, immer auf 0..3 begrenzt; sonst 3
 export function offenLimit(param: string | null): number {
@@ -74,20 +102,30 @@ export async function holeOffen(sb: RpcClient, limitParam: string | null): Promi
   if (r.error) return dbFehler(r.error);
   const d = r.data as { items?: unknown } | null;
   if (!d || !Array.isArray(d.items)) return INTERN;
-  // zusaetzlich hier auf 3 begrenzen und nur die drei Vertragsfelder herausgeben
+  // zusaetzlich hier auf 3 begrenzen und nur die drei Vertragsfelder herausgeben.
+  // Codex-P2: Ein unerwarteter Eintrag wird uebersprungen und nur gezaehlt (ohne Inhalt, ohne Protokoll),
+  // statt den ganzen Abruf mit 500 scheitern zu lassen. Begruendung: Der Eintrag bleibt "offen" und wird vom
+  // Server nach 15 min "abgelaufen", ohne Euler-Abruf; die gueltigen Auftraege laufen weiter. Ein 500 wuerde
+  // dagegen alle Auftraege bis zum Ablauf blockieren.
   const items = [];
+  let uebersprungen = 0;
   for (const it of d.items.slice(0, OFFEN_MAX)) {
     const p = OffenItem.safeParse(it);
-    if (!p.success) return INTERN;
-    items.push(p.data);
+    if (p.success) items.push(p.data);
+    else uebersprungen++;
   }
-  return { status: 200, body: { items, count: items.length } };
+  return { status: 200, body: { items, count: items.length, uebersprungen } };
 }
 
 // ---------------------------------------------------------------------------------------------------------
 // POST uebernahme {id}
 const UebernahmeBody = z.object({ id: UUID }).strict();
 const UebernahmeRpc = z.object({ code: z.literal(200), id: UUID, token: UUID });
+// Codex-P2: Liefert die Datenbank 200, aber eine abweichende id oder kein gueltiges Token, antwortet die Route 409
+// (nicht bestaetigt). Der Haupt-PC fragt dann nicht bei Euler ab. Die Zeile steht serverseitig auf in_arbeit mit
+// einem nie ausgelieferten Token und zaehlt bis zur Uebernahmefrist (3 min) zu den hoechstens 3 in Arbeit; danach
+// setzt der Server laut Vertrag unklar/uebernahme_frist. Ein Ergebnis ist ohne Token nicht meldbar, die Zeile
+// bleibt unklar (kein neuer Abruf, Neuanfrage nur per Admin-Klick). Sie bleibt nicht dauerhaft haengen.
 
 export async function uebernehmen(sb: RpcClient, raw: unknown): Promise<Antwort> {
   const p = UebernahmeBody.safeParse(raw);
@@ -96,8 +134,9 @@ export async function uebernehmen(sb: RpcClient, raw: unknown): Promise<Antwort>
   if (r.error) return dbFehler(r.error);
   const d = r.data as { code?: unknown } | null;
   if (d && d.code === 409) return KONFLIKT; // auch "limit" (3 in Arbeit): Grund bleibt intern
+  if (!d || d.code !== 200) return INTERN; // unbekannte Antwortform
   const ok = UebernahmeRpc.safeParse(d);
-  if (!ok.success || ok.data.id !== p.data.id) return INTERN;
+  if (!ok.success || ok.data.id !== p.data.id) return KONFLIKT;
   return { status: 200, body: { code: 200, id: ok.data.id, token: ok.data.token } };
 }
 
@@ -112,7 +151,21 @@ const Treffer = z.object({
 }).strict(); // genau zwei Felder, alles andere (contact, URLs, tiktok_user_id ...) -> 409
 
 // messzeit = Uhrzeit des Haupt-PC direkt nach der Euler-Antwort (keine Euler-Zeit). ISO 8601 mit Datum und Uhrzeit.
-const ISO = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d{1,9})?)?(Z|[+-]\d{2}:\d{2})?$/;
+const ISO = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2})(\.\d{1,9})?)?(Z|[+-](\d{2}):(\d{2}))?$/;
+
+// Codex-P2: kalendarisch pruefen (Rueckrechnung von Jahr, Monat, Tag), damit z. B. der 31. Februar nicht erst in
+// PostgreSQL scheitert (22008 -> 500). Jahr ab 1, Stunde 0..23, Minute/Sekunde 0..59, Offset bis 15:59.
+export function messzeitGueltig(s: string): boolean {
+  const m = ISO.exec(s);
+  if (!m) return false;
+  const [j, mo, t, h, mi] = [m[1], m[2], m[3], m[4], m[5]].map(Number);
+  const se = m[6] === undefined ? 0 : Number(m[6]);
+  if (j < 1 || mo < 1 || mo > 12 || t < 1 || h > 23 || mi > 59 || se > 59) return false;
+  if (m[9] !== undefined && (Number(m[9]) > 15 || Number(m[10]) > 59)) return false;
+  const d = new Date(Date.UTC(2000, mo - 1, t));
+  d.setUTCFullYear(j);
+  return d.getUTCFullYear() === j && d.getUTCMonth() === mo - 1 && d.getUTCDate() === t;
+}
 const MIT_ZONE = /(Z|[+-]\d{2}:\d{2})$/;
 
 const ErgebnisBody = z.object({
@@ -122,7 +175,7 @@ const ErgebnisBody = z.object({
   grund: z.string().regex(/^[a-z0-9_]{1,40}$/).nullable().optional(),
   treffer: z.array(Treffer).max(25).nullable().optional(),
   has_more: z.boolean().nullable().optional(),
-  messzeit: z.string().max(40).regex(ISO).nullable().optional(),
+  messzeit: z.string().max(40).refine(messzeitGueltig, "messzeit").nullable().optional(),
 }).strict(); // kein erledigt_at, keine Rohdaten, keine Zusatzfelder
 
 export type Ergebnis = z.infer<typeof ErgebnisBody>;
@@ -139,7 +192,6 @@ export function ergebnisFehler(e: Ergebnis): string | null {
     if (treffer.length > 0) return "treffer";
     if (e.status === "leer" ? typeof e.has_more !== "boolean" : e.has_more != null) return "has_more";
   }
-  if (e.messzeit != null && !Number.isFinite(Date.parse(e.messzeit))) return "messzeit";
   return null;
 }
 
