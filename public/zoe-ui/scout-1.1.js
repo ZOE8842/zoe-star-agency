@@ -154,7 +154,7 @@ function mount(el,api,opts={}){
  const limit=24;
  const photo=p=>p.photo!=null&&DEMO?`<span class="portrait" style="--x:${p.photo%4*100/3}%;--y:${Math.floor(p.photo/4)*50}%"></span>`:p.avatar&&/^https:\/\//.test(p.avatar)?`<img class="portrait" src="${esc(p.avatar)}" alt="" referrerpolicy="no-referrer">`:`<span class="portrait placeholder">${esc(p.handle.slice(0,2).toUpperCase())}</span>`;
  const avatar=p=>`<span class="avatar">${photo(p)}</span>`;
- const label=p=>p.status==='off'?'Deaktiviert':p.status==='mine'?'Mir zugeordnet':({own:'Agentur',bound:'Gebunden',free:'Frei',free_old:'Frei, Prüfung alt'/* ZOE-Patch S6 */,unknown:'Prüfung offen'})[p.eligible]||'Prüfung offen';
+ const label=p=>p.status==='off'?'Deaktiviert':p.status==='mine'?'Mir zugeordnet':p.pruefung?.status==='positiv'&&p.eligible!=='free'?'Positiv geprüft · kein Frei-Kandidat'/* ANZEIGE-0632 */:({own:'Agentur',bound:'Gebunden',free:'Frei',free_old:'Frei, Prüfung alt'/* ZOE-Patch S6 */,unknown:'Prüfung offen'})[p.eligible]||'Prüfung offen';
  const cls=p=>p.eligible==='free'&&p.status==='active'?'green':'';
  /* ZOE-1.1 U1: Originalmarke je Land (brand.js), kein generierter Stern */
  const brandCtl=bindBrand(shell,market);
@@ -336,7 +336,7 @@ function mount(el,api,opts={}){
  pending=true;
  try{
  const rc=await api.decide({id:p.id,state,version:p.version,market:p.market||market,session:p.session??null});
- undo={id:p.id,market:p.market||market,session:p.session??null,version:rc.revision,previous:rc.previous};
+ undo={id:p.id,market:p.market||market,session:p.session??null,version:rc.revision,previous:rc.previous,...(p.bestaetigung?{bestaetigung:p.bestaetigung}:{})};/* ANZEIGE-0632: Sperre bleibt auch ohne Listeneintrag */
  close();await refresh();toast(reverse?'Änderung rückgängig gemacht':({off:'Profil deaktiviert',mine:'Dir zugeordnet',active:'Wieder aktiv'})[state],!reverse);
  }catch(e){close();await refresh();toast('Änderung nicht bestätigt. Bitte Status prüfen.')}
  finally{pending=false}

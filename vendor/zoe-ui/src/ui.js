@@ -73,7 +73,7 @@ function mount(el,api,opts={}){
  const limit=24;
  const photo=p=>p.photo!=null&&api.demo?`<span class="portrait" style="--x:${p.photo%4*100/3}%;--y:${Math.floor(p.photo/4)*50}%"></span>`:p.avatar&&/^https:\/\//.test(p.avatar)?`<img class="portrait" src="${esc(p.avatar)}" alt="" referrerpolicy="no-referrer">`:`<span class="portrait placeholder">${esc(p.handle.slice(0,2).toUpperCase())}</span>`;
  const avatar=p=>`<span class="avatar">${photo(p)}</span>`;
- const label=p=>p.status==='off'?'Deaktiviert':p.status==='mine'?'Mir zugeordnet':p.status==='taken'?'Reserviert':({own:'Agentur',bound:'Gebunden',free:'Frei',unknown:'Prüfung offen'})[p.eligible]||'Prüfung offen';
+ const label=p=>p.status==='off'?'Deaktiviert':p.status==='mine'?'Mir zugeordnet':p.status==='taken'?'Reserviert':p.eligible!=='free'&&p.pruefung?.status==='positiv'?'Positiv geprüft · kein Frei-Kandidat'/* ANZEIGE-0632 */:({own:'Agentur',bound:'Gebunden',free:'Frei',unknown:'Prüfung offen'})[p.eligible]||'Prüfung offen';
  const cls=p=>p.eligible==='free'&&p.status==='active'?'green':'';
  /* ZOE-1.1 U1 (ersetzt ZOE-Patch P2 und den generierten Stern): eine Markenstelle, nur Originalbild je Land */
  const brand=()=>agencyHome(market);
@@ -267,12 +267,15 @@ function mount(el,api,opts={}){
  // Scout 22.12. (Vorgabe Nesip): schlanke Karte ohne Video. Pruefstatus nur aus belegten
  // Pruefungen; ohne Pruefung keine Zusage. Link direkt auf das Original (extern).
  function pruefStatus(p){
+   /* ANZEIGE-0632: positiv geprueft, aber kein Frei-Kandidat (reiner Backstage-Vorschlag) */
+   if(p.eligible!=='free'&&p.pruefung?.status==='positiv')return ['kein','Positiv geprüft · kein Frei-Kandidat'];
    if(p.eligible==='free')return ['frei','frei · '+(p.invitation==='premium'?'Premium':p.invitation==='regular'?'Regulär':'Typ unbekannt')];
    if(p.eligible==='bound')return ['bound','nicht frei'];
    return ['offen','Prüfung fehlt'];
  }
  // Update 7: eine Zeile je Creator. Tippen oeffnet das Detail, dort LIVE öffnen / Bestätigen / Ablehnen.
- function quelleText(p){return p.quelle==='backstage'?'Backstage':p.quelle==='neu'?'neu':'Master'}
+ /* STUDIO-0652: reine Backstage-Vorschlaege deutlich als Vorschlag, nie als Masterliste */
+ function quelleText(p){return p.quelle==='backstage'?'Backstage-Vorschlag':p.quelle==='neu'?'neu':'Master'}
  function typText(p){
    if(p.invitation==='premium')return 'Premium';if(p.invitation==='regular')return 'Regulär';
    const t=p.masterProfile?.creatorType;return t==='Premium'?'Premium*':t==='Regular'?'Regulär*':'Typ ?';

@@ -251,7 +251,7 @@ export function signals(
 
 // ── Uebernehmen (Gruen) ────────────────────────────────────────────────────
 
-export type TakeReason = "bad_request_time" | "not_fresh";
+export type TakeReason = "bad_request_time" | "not_fresh" | "not_candidate";
 
 export class TakeError extends Error {
   reason: TakeReason;
@@ -289,7 +289,21 @@ export function validateTake<R extends RoomRecord>(
   if (!live || live.checked < requestTime || live.at < requestTime) {
     throw new TakeError("not_fresh", "Fresh LIVE and eligibility checks required");
   }
+  // STUDIO-0652/3: Kandidatenregel fuer die Uebernahme, alle Schutzpruefungen oben bleiben wirksam
+  if (!takeKandidat(live, ctx.master)) throw new TakeError("not_candidate", "Room is not a confirmable candidate");
   return { creator: live.id, room: live.room, market: live.market, checked: live.checked };
+}
+
+/** STUDIO-0652/3 · Kandidatenregel fuer validateTake.
+ *  STAND-0088/0089: Bis der gemeinsame Stand 0088/0089 wirksam ist, gilt NUR die Masterliste, und zwar
+ *  in_master der AKTUELLEN Raumzeile (wie live_decide). Erst danach hier auf dieselbe Regel wie live_decide
+ *  und der Klickweg umstellen (voraussichtlich istFreiKandidat). Bewusst kein Schalter.
+ *  Zeilen ohne Raumkennung (nur reine Testdaten ohne row) fallen auf die Creator-Masterliste zurueck. */
+function takeKandidat(r: unknown, master: ReadonlySet<string>): boolean {
+  const o = (r ?? {}) as { id?: unknown; in_master?: unknown; row?: { in_master?: unknown } };
+  const flag = o.row?.in_master ?? o.in_master;
+  if (typeof flag === "boolean") return flag;
+  return typeof o.id === "string" && master.has(o.id);
 }
 
 // ── Entscheidungen mit Versionspruefung ────────────────────────────────────

@@ -1060,12 +1060,18 @@ async function zoeQueryDataInner(
   for (const p of page.items) p.liveUrl = p.live === true ? tiktokLiveUrl(p.handle) : null;
   const feed = feedText(board, req.market, now);
   // ZOE 1.4 (ABNAHME_SCOUT_0003): Zaehlerfolge je Markt und Grund fuer ein leeres Scouting
+  // Dashboard und Glocke nutzen dieselben qualifizierten Hinweise, nie den
+  // Sechs-Stunden-Verlauf als Alarm. Die Historie bleibt auch bei Ausfall lesbar.
+  const currentAlerts = alertOk && board?.markets[req.market].roomWs === "ok"
+    ? supporterAlerts(data, select({ ...selectInput(data, req.market, now), nurFreiKandidaten: true }).scout, req.market, now)
+    : null;
   const diag = recruiting
     ? {
         ...funnelFor(candInput, all, req.market),
         // ZOE 1.6: Alarmstatus wie im alten LIVE-Raster (live_alert_settings / live_alerts)
         alertsArmed: data.connected && !data.problem && !gaps?.settings ? data.armedAt !== null : null,
-        alertsOpen: data.connected && !data.problem && !gaps?.alertCount ? data.alertsOpen : null,
+        // STUDIO-0652/2: sichtbare Zahl offener Alarme = dieselben Alarme wie die Glocke
+        alertsOpen: data.connected && !data.problem && !gaps?.alertCount && currentAlerts ? currentAlerts.length : null,
         // ZOE 1.6: Abdeckung der aktiven Masterliste (Health service=master_list vom Haupt-PC)
         coverage: coverageFor(candInput, req.market, masterListOf(data, req.market)),
         coverageNow: now,
@@ -1139,11 +1145,6 @@ async function zoeQueryDataInner(
   // Update 7: Dashboard-Bereiche nur fuer die Ansicht "Heute" (dash), Scouting-Zahl und
   // Supporter-Zuordnung aus diesem Abruf (keine zweite LIVE-Abfrage)
   const liveOut = showGap ? null : recruiting && feedState !== "ok" ? null : counted.live;
-  // Dashboard und Glocke nutzen dieselben qualifizierten Hinweise, nie den
-  // Sechs-Stunden-Verlauf als Alarm. Die Historie bleibt auch bei Ausfall lesbar.
-  const currentAlerts = alertOk && board?.markets[req.market].roomWs === "ok"
-    ? supporterAlerts(data, select({ ...selectInput(data, req.market, now), nurFreiKandidaten: true }).scout, req.market, now)
-    : null;
   const heute = req.view === "today" && req.dash && dv
     ? await loadHeute(sb, req.market, now, viewer, {
         indicators: dv.indicators,

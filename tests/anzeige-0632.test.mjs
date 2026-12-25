@@ -93,17 +93,18 @@ function profile() {
   return list
 }
 
-test('Summen und Filter: Backstage-only sichtbar in Pruefung, nie frei; neu frei aber nicht bestaetigbar', () => {
+test('Summen und Filter: Backstage-only sichtbar, nie frei; neu frei aber nicht bestaetigbar', () => {
   const list = profile()
   const by = Object.fromEntries(list.map((p) => [p.id, p]))
-  // Codex P3: Backstage-only bleibt sichtbar (in Pruefung), aber nie frei
+  // Codex P3: Backstage-only bleibt sichtbar, aber nie frei; mit positivem Befund eigener Pruefstatus (Runde 3)
   assert.equal(by.b1.eligible, 'unknown')
+  assert.equal(by.b1.pruefung.status, 'positiv')
   assert.equal(by.b1.quelle, 'backstage')
   assert.equal(by.b2.eligible, 'unknown')
   assert.deepEqual(list.filter(M.istFreiLive).map((p) => p.id).sort(), ['m1', 'n1', 'nb'])
   const c = M.countsFor(list, 'DE')
   assert.equal(c.live, 3)
-  assert.equal(c.pruefung, 3) // n2, b1, b2
+  assert.equal(c.pruefung, 2) // n2, b2 (b1 ist positiv geprueft, kein Frei-Kandidat)
   assert.equal(by.nb.quelle, 'neu')
   assert.equal(by.n1.bestaetigung, 'nicht_freigeschaltet')
   assert.equal(by.nb.bestaetigung, 'nicht_freigeschaltet')
@@ -248,4 +249,114 @@ test('Codex P2-3: Rueckgaengig zu "mine" prueft den aktuellen Profilzustand', as
 test('Codex P2-3: Scout 1.1 Rueckgaengig-Weg ebenfalls gesperrt', () => {
   const src = read('vendor/scout-1.1/src/ui.js')
   assert.match(src, /a==='undo'&&undo\)\{if\(undo\.previous==='mine'&&gesperrt\(undo\)\)return;/)
+})
+
+// ── Runde 3 (Codex-Rest zu 37c52cf, STUDIO-0652) ─────────────────────────────
+
+async function mountScout11(itemsFn, decideImpl) {
+  const nodes = {}, handlers = {}, storage = new Map()
+  const lookup = (key) => nodes[key] ??= {after() {}, dataset: {}, innerHTML: '', hidden: true, style: {setProperty() {}}, addEventListener() {}, querySelectorAll() { return [] }, querySelector() { return null }, classList: {toggle() {}, remove() {}, add() {}}}
+  nodes.dialog = {open: false, innerHTML: '', dataset: {}, addEventListener() {}, showModal() { this.open = true }, close() { this.open = false }, querySelector() { return null }}
+  const root = {innerHTML: '', querySelector: lookup, addEventListener: (k, fn) => handlers[k] = fn}
+  const store = {getItem: (k) => storage.get(k), setItem: (k, v) => storage.set(k, v)}
+  const window = {sessionStorage: store, localStorage: store, location: {assign() {}}, scrollTo() {}, addEventListener() {}, removeEventListener() {}, dispatchEvent() {}, matchMedia: () => ({matches: false, addEventListener() {}})}
+  const ctx = vm.createContext({window, document: {baseURI: 'http://x/'}, AbortController, Event, setInterval() {}, clearInterval() {}, setTimeout() { return 1 }, clearTimeout() {}})
+  vm.runInContext(read('public/zoe-ui/scout-1.1.js'), ctx)
+  const calls = []
+  const query = async () => { const items = itemsFn(); return {total: items.length, items, counts: {own: 0, live: items.length, mine: 0, master: 0, off: 0, watch: 0}, summary: {asOf: 'Test'}} }
+  window.ZoeUI.mount({shadowRoot: root}, {query, decide: async (a) => { calls.push(a); return decideImpl(calls.length, a) }}, {start: 'live', market: 'DE'})
+  const settle = () => new Promise((r) => setImmediate(r))
+  for (let i = 0; i < 4; i++) await settle()
+  const click = async (a) => {
+    const button = {dataset: {a}, closest: (s) => s === '[data-id]' ? {dataset: {id: 'sec1'}} : null, setAttribute() {}}
+    handlers.click({target: {closest: () => button}})
+    for (let i = 0; i < 6; i++) await settle()
+  }
+  return {click, calls}
+}
+
+test('Codex-Rest P2: Scout 1.1 Rueckgaengig sendet nichts, wenn das gesperrte Profil aus der Liste verschwunden ist', async () => {
+  let weg = false
+  const ui = await mountScout11(() => weg ? [] : [item({quelle: 'neu', status: 'mine', version: 3, bestaetigung: 'nicht_freigeschaltet'})],
+    () => { weg = true; return {revision: 4, previous: 'mine'} })
+  await ui.click('active') // Freigeben
+  assert.equal(ui.calls.length, 1)
+  await ui.click('undo')
+  assert.equal(ui.calls.length, 1) // kein state:"mine"
+})
+
+const frischPos = (id, room) => ({id, market: 'DE', room, eligible: true, at: now - 20_000})
+function liste(roomsX, checksX, freeIds = new Set()) {
+  return M.buildCandidates({now, rooms: roomsX, checks: checksX, freeIds: {DE: freeIds, FR: new Set()}, decisions: [], watch: new Map(),
+    own: [], ownStale: {DE: false, FR: false}, roomTTL: S.BOARD_SEEN_TTL_MS, checkTTL: S.BOARD_CHECK_TTL_MS})
+}
+
+test('Codex-Rest P3: Backstage-only mit positivem Befund: eigener Pruefstatus, nicht "in Pruefung", nicht frei', () => {
+  const rb = raum('b1', '102', ['backstage'])
+  const [p] = liste([cand('b1', '102', {inMaster: false, roomInMaster: false, ...M.raumKennung(rb.row)})], [frischPos('b1', '102')])
+  assert.notEqual(p.eligible, 'free')
+  assert.deepEqual(p.pruefung, {status: 'positiv', at: now - 20_000})
+  assert.equal(M.istInPruefung(p), false)
+  assert.equal(M.istFreiLive(p), false)
+  assert.deepEqual([M.countsFor([p], 'DE').pruefung, M.countsFor([p], 'DE').live], [0, 0])
+  // ohne Befund bleibt er "in Pruefung"
+  const [q] = liste([cand('b2', '105', {inMaster: false, roomInMaster: false, ...M.raumKennung(rb.row)})], [])
+  assert.equal(q.pruefung, undefined)
+  assert.equal(M.istInPruefung(q), true)
+  const ui = read('vendor/zoe-ui/src/ui.js')
+  assert.match(ui, /Positiv geprüft · kein Frei-Kandidat/)
+})
+
+test('STUDIO-0652/1: Masterlisten-Sicht ohne Backstage-Vorschlaege, Kennzeichnung "Backstage-Vorschlag"', () => {
+  const rb = raum('b1', '102', ['backstage'])
+  const list = liste([cand('m1', '101', {inMaster: true, roomInMaster: true, neu: false, backstage: false}),
+    cand('b1', '102', {inMaster: false, roomInMaster: false, ...M.raumKennung(rb.row)})], [])
+  const by = Object.fromEntries(list.map((p) => [p.id, p]))
+  assert.equal(M.inView(by.m1, 'master'), true)
+  assert.equal(M.inView(by.b1, 'master'), false)
+  assert.equal(M.countsFor(list, 'DE').master, 1)
+  const ui = read('vendor/zoe-ui/src/ui.js')
+  assert.match(ui, /function quelleText\(p\)\{return p\.quelle==='backstage'\?'Backstage-Vorschlag':/)
+})
+
+test('STUDIO-0652/2: Frei-Alarme nur nach istFreiKandidat, needs fuer die Planung unveraendert', () => {
+  const sync = read('lib/sync/live-rooms.ts')
+  assert.match(sync, /if \(sig\.alertKey\) \{\s*\/\/[^\n]*\n\s*if \(!istFreiKandidat\(s\)\) continue;/)
+  assert.match(sync, /needs\.add\(`\$\{s\.market\}\|\$\{s\.row\.creator_id\}\|\$\{s\.room\}`\);/)
+  // gespeicherte Alarme: sichtbar nur, wenn der Raum nicht nachweislich ein reiner Backstage-Vorschlag ist
+  const D = read('lib/live/data.ts')
+  assert.match(D, /export function alarmSichtbar\(/)
+})
+
+test('STUDIO-0652/2: alarmSichtbar blendet nur nachweislich nicht-freie Kandidatenraeume aus', async () => {
+  const src = read('lib/live/data.ts')
+  const m = /export function alarmSichtbar[\s\S]*?\n\}\n/.exec(src)
+  assert.ok(m)
+  const code = stripTypeScriptTypes(m[0]).replace('export function', 'function')
+  const fn = new Function('istFreiKandidat', code + '; return alarmSichtbar')(S.istFreiKandidat)
+  const rows = [raum('b1', '102', ['backstage']), raum('m1', '101', [], true), raum('n1', '103', ['neu'])]
+  assert.equal(fn({market: 'DE', creator_id: 'b1', room_id: '102'}, rows), false)
+  assert.equal(fn({market: 'DE', creator_id: 'm1', room_id: '101'}, rows), true)
+  assert.equal(fn({market: 'DE', creator_id: 'n1', room_id: '103'}, rows), true)
+  assert.equal(fn({market: 'DE', creator_id: 'zz', room_id: '999'}, rows), true) // unbekannt: nicht unterdruecken
+})
+
+test('STUDIO-0652/2: ZOE-Ansicht zaehlt offene Alarme wie die Glocke, Recruiting-Liste und Zaehler gleich gefiltert', () => {
+  const server = read('lib/zoe-ui/server.ts')
+  assert.match(server, /alertsOpen: data\.connected && !data\.problem && !gaps\?\.alertCount && currentAlerts \? currentAlerts\.length : null,/)
+  const rec = read('lib/recruiting/data.ts')
+  assert.match(rec, /alarmSichtbar\(/)
+})
+
+test('STUDIO-0652/3: validateTake verlangt in_master der aktuellen Raumzeile', () => {
+  const row = (inMaster, labels) => ({creator_id: 'a', in_master: inMaster, labels, market: 'DE'})
+  const r0 = {id: 'a', market: 'DE', room: '501', live: true, at: now - 10_000, start: now - 600_000}
+  const ctx = (r) => ({market: 'DE', rooms: [r], checks: [{id: 'a', market: 'DE', room: '501', eligible: true, at: now - 5_000}],
+    master: new Set(['a']), roster: new Map(), decided: new Set(), blocked: new Set(), now, roomTTL: S.TAKE_ROOM_TTL_MS, checkTTL: S.TAKE_CHECK_TTL_MS})
+  const req = {id: 'a', market: 'DE', room: '501', start: r0.start}
+  assert.equal(S.validateTake(ctx({...r0, row: row(true, [])}), req, now - 20_000).creator, 'a')
+  for (const r of [{...r0, row: row(false, ['neu'])}, {...r0, row: row(false, ['backstage'])}, {...r0, row: row(false, ['neu', 'backstage'])}]) {
+    assert.throws(() => S.validateTake(ctx(r), req, now - 20_000), (e) => e.reason === 'not_candidate', JSON.stringify(r.row))
+  }
+  assert.match(read('lib/live/selection.ts'), /STAND-0088\/0089/)
 })

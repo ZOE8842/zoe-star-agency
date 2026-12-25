@@ -17,7 +17,7 @@
 import { createClient as createSrClient, type SupabaseClient } from "@supabase/supabase-js";
 import { writeAudit } from "@/lib/audit/log";
 import { buildEventsByRoom, loadLiveData, selectInput, toLiveEvents, isMissingRelation } from "@/lib/live/data";
-import { BOARD_CHECK_TTL_MS, BOARD_ROOM_TTL_MS, CHECK_BLOCK, CHECK_HOUR_CAP, CHECK_TTL_MS, MARKETS, UNBEANTWORTET_MIT_PROTOKOLL_MS, anforderbar, istNeu, planCheckRequests, select, signals, type CheckCandidate } from "@/lib/live/selection";
+import { BOARD_CHECK_TTL_MS, BOARD_ROOM_TTL_MS, CHECK_BLOCK, CHECK_HOUR_CAP, CHECK_TTL_MS, MARKETS, UNBEANTWORTET_MIT_PROTOKOLL_MS, anforderbar, istFreiKandidat, istNeu, planCheckRequests, select, signals, type CheckCandidate } from "@/lib/live/selection";
 import { normalizeLiveHandle, sourceState } from "@/lib/live/view";
 
 import { collectStarts, type StartReply } from "@/lib/scout/start-sync";
@@ -176,6 +176,8 @@ async function computeAlerts(sb: SupabaseClient, now: number): Promise<{ armed: 
       const checked = "checked" in s && typeof s.checked === "number" ? s.checked : undefined;
       const sig = signals({ id: s.id, market: s.market, room: s.room, start: s.start, checked }, roomEvents, watch, now, data.armedAt);
       if (sig.alertKey) {
+        // STUDIO-0652/2: neue Frei-Alarme nur nach derselben Kandidatenregel wie "geprueft frei"; needs bleibt
+        if (!istFreiKandidat(s)) continue;
         // Trigger exakt wie signals(): nur Echtzeit-Geschenke an den Host ab Aktivierung
         // Alarm schreibt nur die Datenbank-Funktion unter der sec_uid-Sperre;
         // sie prueft alle Bedingungen erneut, Schluessel Markt+sec_uid+Raum.

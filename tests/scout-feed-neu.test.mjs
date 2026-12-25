@@ -42,5 +42,6 @@ test('Server: Auftraege auch fuer neu, Karte zeigt "neu"', () => {
   assert.match(sync, /neu: s\.row\.in_master !== true,/)
   const ui = readFileSync(new URL('../vendor/zoe-ui/src/ui.js', import.meta.url), 'utf8')
   // Update 7: Quelle klein in der Zeile (Master / neu / Backstage)
-  assert.match(ui, /function quelleText\(p\)\{return p\.quelle==='backstage'\?'Backstage':p\.quelle==='neu'\?'neu':'Master'\}/)
+  // STUDIO-0652: Backstage deutlich als Vorschlag gekennzeichnet
+  assert.match(ui, /function quelleText\(p\)\{return p\.quelle==='backstage'\?'Backstage-Vorschlag':p\.quelle==='neu'\?'neu':'Master'\}/)
 })

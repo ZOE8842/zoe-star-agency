@@ -64,6 +64,10 @@ export interface ZoeProfile {
    *  aktuelle Raum nicht in der Masterliste steht (live_decide lehnt mit not_candidate ab). Die Oberflaeche
    *  zeigt dann "Bestätigung noch nicht freigeschaltet" und keinen Bestaetigungsknopf. Fehlt = bisheriges Verhalten. */
   bestaetigung?: "nicht_freigeschaltet";
+  /** ANZEIGE-0632 (Codex-Rest P3): positiver, frischer Befund fuer DIESEN Raum, obwohl der Raum kein
+   *  Frei-Kandidat ist (reiner Backstage-Vorschlag). Nie zusammen mit eligible "free"; zaehlt weder unter
+   *  "in Pruefung" noch unter "geprueft frei". at = Zeit der Pruefung (ms UTC). */
+  pruefung?: { status: "positiv"; at: number };
   frSuche?: boolean; // FR-Suche: Zeile zeigt "gesichtet vor n min"
   checkedAt?: number; // Update 7: Zeit der positiven Pruefung dieses Raums (nur bei frei)
   invitation?: "regular" | "premium"; // nur aus der Pruefzeile (zoe:invite:*), sonst fehlt das Feld
@@ -569,7 +573,8 @@ export function istFreiLive(p: ZoeProfile): boolean {
 
 /** Update 7: aktuell LIVE, noch ohne frische Pruefung (nur als Zahl "in Prüfung" im Kopf). */
 export function istInPruefung(p: ZoeProfile): boolean {
-  return !p.own && p.live === true && p.eligible === "unknown" && p.status === "active" &&
+  // ANZEIGE-0632: positiv gepruefte Backstage-Vorschlaege sind geprueft, nicht "in Pruefung"
+  return !p.own && p.live === true && p.eligible === "unknown" && p.pruefung === undefined && p.status === "active" &&
     p.hidden !== true && liveHandleOk(p.handle) && hasStableId(p.id);
 }
 
@@ -589,7 +594,8 @@ export function inView(p: ZoeProfile, view: ZoeView): boolean {
         hasStableId(p.id)
       );
     case "master":
-      return !p.own && p.status !== "off" && p.hidden !== true && hasStableId(p.id);
+      // STUDIO-0652: reine Backstage-Vorschlaege gehoeren nicht in die Masterlisten-Sicht
+      return !p.own && p.status !== "off" && p.hidden !== true && p.quelle !== "backstage" && hasStableId(p.id);
     case "mine":
       return !p.own && p.status === "mine" && hasStableId(p.id);
     case "hidden":
@@ -1064,6 +1070,10 @@ export function buildCandidates(input: CandInput): ZoeProfile[] {
         ) eligible = "bound";
       }
       const proof = checkById.get(id);
+      // ANZEIGE-0632 (Codex-Rest P3): positiver frischer Befund fuer diesen Raum ohne Frei-Kandidat
+      const positivKein = live === true && eligible === "unknown" && r.backstage === true && (r.roomInMaster ?? r.inMaster) !== true &&
+        !!proof && proof.eligible === true && proof.room === r.room && proof.at >= r.start && proof.at <= now &&
+        now - proof.at <= input.checkTTL;
       const media = eligible === "free" && !hidden.has(id) && (!decision || decision.state === "withdrawn") &&
         proof?.eligible === true && proof.room === r.room && proof.at >= r.start && proof.at <= now &&
         now - proof.at <= input.checkTTL && /^[1-9][0-9]{0,31}$/.test(r.room)
@@ -1081,6 +1091,7 @@ export function buildCandidates(input: CandInput): ZoeProfile[] {
         seenAt: r.at,
         ...(r.frSuche ? { frSuche: true } : {}),
         ...(r.neu && !r.inMaster ? { neu: true } : {}),
+        ...(positivKein ? { pruefung: { status: "positiv" as const, at: proof!.at } } : {}),
         // ANZEIGE-0632: ohne in_master am aktuellen Raum kein Bestaetigungsweg (Anzeige, live_decide prueft selbst)
         ...((r.roomInMaster ?? r.inMaster) !== true ? { bestaetigung: "nicht_freigeschaltet" as const } : {}),
         ...(eligible === "free" && proof?.eligible === true && proof.room === r.room ? { checkedAt: proof.at } : {}),
