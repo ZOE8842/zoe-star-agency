@@ -137,3 +137,23 @@ test('Pruefer P2-f: Fehler nach dem letzten Erfolg -> Feed nicht ok, keine freie
   assert.ok(r.ok && r.feed !== 'ok')
   assert.equal(r.profiles.filter((p) => p.eligible === 'free').length, 0)
 })
+
+test('ANZEIGE-0632: Backstage-only nicht frei, neu (+backstage) frei, neu nicht bestaetigbar', async () => {
+  const raum = (id, room, in_master, labels) => ({market: 'DE', room_id: room, creator_id: id, handle: 'h_' + id, status: 'live',
+    status_at: iso(1), started_at: iso(30), first_seen_at: iso(30), in_master, labels, viewers_now: 1, source: 'scout_feed'})
+  const pr = (id, room) => ({market: 'DE', creator_id: id, room_id: room, result: 'eligible', checked_at: iso(2)})
+  const r = await Z.loadScout(client(daten({
+    scout_rooms: [raum('secM', '1', true, []), raum('secN', '2', false, ['neu']), raum('secK', '3', false, ['backstage']),
+      raum('secNK', '4', false, ['neu', 'backstage'])],
+    scout_checks: [pr('secM', '1'), pr('secN', '2'), pr('secK', '3'), pr('secNK', '4')],
+  })), 'DE', now, 'u-s1')
+  const frei = r.profiles.filter((p) => p.eligible === 'free').map((p) => p.id).sort()
+  assert.deepEqual(frei, ['secM', 'secN', 'secNK'])
+  const by = Object.fromEntries(r.profiles.map((p) => [p.id, p]))
+  assert.equal(Z.bestaetigbar(by.secM), true)
+  assert.equal(Z.bestaetigbar(by.secN), false)
+  assert.equal(Z.bestaetigbar(by.secNK), false)
+  assert.equal(by.secNK.quelle, 'neu')
+  assert.equal(by.secK, undefined)   // Backstage-only erscheint im Scout-Modus gar nicht (nur Admin sieht die Pruefplanung)
+  assert.equal(Z.BESTAETIGUNG_GESPERRT, 'Bestätigung noch nicht freigeschaltet')
+})

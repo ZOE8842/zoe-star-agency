@@ -66,7 +66,8 @@ export async function loadScout(sb: ScoutRpc, market: ZoeMarket, now: number, vi
       id, market, room: r.room_id, handle: typeof r.handle === "string" ? r.handle : "", status, at, start,
       startKnown: typeof r.started_at === "string", inMaster: r.in_master === true,
       neu: r.in_master !== true && labels.includes("neu"),
-      backstage: r.in_master !== true && labels.includes("backstage"),
+      // ANZEIGE-0632: "neu" plus "backstage" gilt als "neu"
+      backstage: r.in_master !== true && labels.includes("backstage") && !labels.includes("neu"),
       frSuche: market === "FR" && labels.includes("fr_suche"),
       isTeam: false, diamonds: null, viewersNow: viewers, viewersTotal: null, likes: null,
     });
@@ -114,13 +115,24 @@ export async function loadScout(sb: ScoutRpc, market: ZoeMarket, now: number, vi
         roster: new Map(), decided, blocked: new Set(), now, roomTTL: BOARD_SEEN_TTL_MS, checkTTL: BOARD_CHECK_TTL_MS })
     : null;
   const freeIds = { DE: new Set<string>(), FR: new Set<string>() } as Record<ZoeMarket, Set<string>>;
-  for (const s of shown?.scout ?? []) freeIds[market].add(s.id);
+  // ANZEIGE-0632 Punkt 1: "geprueft frei" nur Masterliste oder Label "neu" (neu + backstage = neu);
+  // reine Backstage-Vorschlaege werden geprueft, zaehlen aber nicht als frei
+  for (const s of shown?.scout ?? []) {
+    const row = (s.row ?? {}) as { in_master?: boolean; labels?: string[] };
+    if (row.in_master === true || (row.labels ?? []).includes("neu")) freeIds[market].add(s.id);
+  }
   const list = buildCandidates({
     now, rooms: cand, checks: candChecks, freeIds, decisions, watch: new Map(), own: [],
     ownStale: { DE: false, FR: false }, roomTTL: BOARD_SEEN_TTL_MS, checkTTL: BOARD_CHECK_TTL_MS,
     viewer, hidden, hiddenInfo, profiles: profileMap,
   }).filter((p) => p.market === market && !p.own);
   return { ok: true, market, profiles: list, feed: feedState };
+}
+
+/** ANZEIGE-0632 Punkt 2: "neu" ausserhalb der Masterliste ist sichtbar, aber (noch) nicht bestaetigbar. */
+export const BESTAETIGUNG_GESPERRT = "Bestätigung noch nicht freigeschaltet";
+export function bestaetigbar(p: { neu?: boolean; quelle?: string }): boolean {
+  return p.neu !== true && p.quelle === "master";
 }
 
 // ── Aktionen (nur ueber die Datenbankfunktionen, Markt wird dort erneut geprueft) ──────────

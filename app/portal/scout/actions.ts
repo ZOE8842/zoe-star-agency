@@ -8,6 +8,8 @@
 import { z } from "zod";
 import { requireScout } from "@/lib/scout/zugang-server";
 import {
+  BESTAETIGUNG_GESPERRT,
+  bestaetigbar,
   loadScout,
   scoutAusblenden,
   scoutBestaetigen,
@@ -94,6 +96,8 @@ export async function scoutDecide(raw: unknown): Promise<ScoutDecideOutcome> {
   if (!plan.ok) return { ok: false, message: DECIDE_MESSAGES[plan.reason] ?? "Abgelehnt." };
   let res;
   if (plan.action === "green") {
+    // ANZEIGE-0632 Punkt 2: neue Kandidaten erst nach eingespieltem 0088/0089 bestaetigbar
+    if (!p || !bestaetigbar(p)) return { ok: false, message: BESTAETIGUNG_GESPERRT };
     // Raum aus der eigenen Scout-Sicht, nie aus dem Browser: videoKey setzt buildCandidates nur fuer
     // ein frei geprueftes Profil mit Pruefung genau dieses Raums (gleiche Regel wie in der Admin-Ansicht)
     const room = p?.eligible === "free" ? p.videoKey : undefined;
