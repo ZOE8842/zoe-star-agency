@@ -12,6 +12,8 @@ interface MemberOption {
 }
 
 export function CreateGroupForm({ members }: { members: MemberOption[] }) {
+  // B2: feste IDs für Label-Zuordnung (Titel, Typ, Mitgliedersuche); das Formular steht genau einmal auf /new
+  const fid = "neue-gruppe";
   const router = useRouter();
   const [title, setTitle] = useState("");
   // V1.7: Events sind ein eigenes System unter /portal/admin/events — kein
@@ -71,8 +73,9 @@ export function CreateGroupForm({ members }: { members: MemberOption[] }) {
   return (
     <div className="border border-champagne/15 p-6 md:p-8 space-y-6">
       <div>
-        <label className="block text-[10px] uppercase tracking-[0.3em] text-cream/35 mb-2">Titel</label>
+        <label htmlFor={`${fid}-title`} className="block text-[10px] uppercase tracking-[0.3em] text-cream/35 mb-2">Titel</label>
         <input
+          id={`${fid}-title`}
           type="text"
           value={title}
           onChange={(e) => setTitle(e.target.value)}
@@ -83,12 +86,13 @@ export function CreateGroupForm({ members }: { members: MemberOption[] }) {
       </div>
 
       <div>
-        <label className="block text-[10px] uppercase tracking-[0.3em] text-cream/35 mb-3">Typ</label>
-        <div className="flex flex-wrap gap-2">
+        <label id={`${fid}-type`} className="block text-[10px] uppercase tracking-[0.3em] text-cream/35 mb-3">Typ</label>
+        <div role="group" aria-labelledby={`${fid}-type`} className="flex flex-wrap gap-2">
           {(["group", "channel"] as const).map((t) => (
             <button
               key={t}
               type="button"
+              aria-pressed={type === t}
               onClick={() => setType(t)}
               className={`px-3 py-1.5 text-[10px] uppercase tracking-[0.25em] border transition-colors ${
                 type === t
@@ -103,23 +107,25 @@ export function CreateGroupForm({ members }: { members: MemberOption[] }) {
       </div>
 
       <div>
-        <label className="block text-[10px] uppercase tracking-[0.3em] text-cream/35 mb-3">
+        <label htmlFor={`${fid}-search`} className="block text-[10px] uppercase tracking-[0.3em] text-cream/35 mb-3">
           Mitglieder ({selected.length} ausgewählt)
         </label>
         <input
+          id={`${fid}-search`}
           type="search"
           value={query}
           onChange={(e) => { setQuery(e.target.value); setLimit(40); }}
           placeholder="Suchen…"
           className="w-full bg-transparent border-b border-cream/[0.08] focus:border-champagne/60 px-0 py-2 text-cream text-base focus:outline-none placeholder-cream/30 mb-3"
         />
-        <ul className="max-h-72 overflow-y-auto space-y-1">
+        <ul aria-label="Mitglieder zur Auswahl" className="max-h-72 overflow-y-auto space-y-1">
           {filtered.map((m) => {
             const on = selected.includes(m.id);
             return (
               <li key={m.id}>
                 <button
                   type="button"
+                  aria-pressed={on}
                   onClick={() => toggleMember(m.id)}
                   className={`w-full text-left px-3 py-2 border transition-colors flex items-center justify-between gap-3 ${
                     on
@@ -135,7 +141,7 @@ export function CreateGroupForm({ members }: { members: MemberOption[] }) {
                       </p>
                     )}
                   </div>
-                  <span className={`text-[10px] uppercase tracking-[0.25em] shrink-0 ${on ? "text-champagne" : "text-cream/35"}`}>
+                  <span aria-hidden className={`text-[10px] uppercase tracking-[0.25em] shrink-0 ${on ? "text-champagne" : "text-cream/35"}`}>
                     {on ? "Drin" : "+"}
                   </span>
                 </button>
@@ -154,7 +160,7 @@ export function CreateGroupForm({ members }: { members: MemberOption[] }) {
       </div>
 
       {error && (
-        <div className="border border-red-500/40 bg-red-500/10 px-4 py-2 text-red-300 text-sm">{error}</div>
+        <div role="alert" className="border border-red-500/40 bg-red-500/10 px-4 py-2 text-red-300 text-sm">{error}</div>
       )}
 
       <button

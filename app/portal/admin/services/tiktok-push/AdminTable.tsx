@@ -2,6 +2,7 @@
 
 import { useState, useTransition } from "react";
 import { adminUpdatePushStatus } from "./actions";
+import { entryLabel } from "@/lib/a11y/entry-label";
 
 interface SlotEntry {
   date: string;
@@ -83,7 +84,7 @@ export function AdminPushTable({ rows }: { rows: Row[] }) {
         </div>
       )}
       <div className="space-y-3">
-        {rows.map((r) => (
+        {rows.map((r, i) => (
           <div
             key={r.id}
             className="border border-champagne/15 hover:border-champagne/30 transition-colors p-4 md:p-5 grid grid-cols-1 md:grid-cols-[1fr_auto] gap-4"
@@ -114,6 +115,7 @@ export function AdminPushTable({ rows }: { rows: Row[] }) {
             </div>
             <div className="flex md:flex-col items-start gap-2 md:gap-1.5">
               <select
+                aria-label={entryLabel("Status", r.display_name, r.tiktok_username, r.created_at, i + 1)}
                 value={r.status}
                 onChange={(e) => change(r, e.target.value)}
                 disabled={isPending}

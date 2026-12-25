@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useId, useState } from "react";
 import { useRouter } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
 
@@ -23,6 +23,8 @@ interface SuccessState {
 
 export function InviteGenerator({ adminId }: { adminId: string }) {
   const router = useRouter();
+  // B2: feste Feld-IDs, damit jedes <label> per htmlFor mit seinem Feld verbunden ist
+  const fid = useId();
 
   const [mode, setMode] = useState<Mode>("send");
   const [code, setCode] = useState(generateCode());
@@ -129,9 +131,10 @@ export function InviteGenerator({ adminId }: { adminId: string }) {
     <form onSubmit={submit} className="border border-champagne/15 p-8">
       <div className="flex items-center justify-between mb-6">
         <p className="eyebrow">Create invite</p>
-        <div className="flex gap-2 text-[10px] uppercase tracking-[0.2em]">
+        <div role="group" aria-label="Einladungsart" className="flex gap-2 text-[10px] uppercase tracking-[0.2em]">
           <button
             type="button"
+            aria-pressed={mode === "send"}
             onClick={() => setMode("send")}
             className={`px-3 py-1.5 border ${mode === "send" ? "border-champagne text-champagne" : "border-champagne/20 text-cream/40 hover:text-cream/70"}`}
           >
@@ -139,6 +142,7 @@ export function InviteGenerator({ adminId }: { adminId: string }) {
           </button>
           <button
             type="button"
+            aria-pressed={mode === "code_only"}
             onClick={() => setMode("code_only")}
             className={`px-3 py-1.5 border ${mode === "code_only" ? "border-champagne text-champagne" : "border-champagne/20 text-cream/40 hover:text-cream/70"}`}
           >
@@ -149,9 +153,10 @@ export function InviteGenerator({ adminId }: { adminId: string }) {
 
       <div className="grid md:grid-cols-3 gap-4 mb-5">
         <div>
-          <label className="text-cream/60 text-[10px] uppercase tracking-[0.2em] block mb-2">Code</label>
+          <label className="text-cream/60 text-[10px] uppercase tracking-[0.2em] block mb-2" htmlFor={`${fid}-code`}>Code</label>
           <div className="flex gap-2">
             <input
+              id={`${fid}-code`}
               type="text" required value={code}
               onChange={(e) => setCode(e.target.value.toUpperCase())}
               className="flex-1 bg-transparent border border-champagne/30 px-3 py-2 text-cream font-mono text-base focus:border-champagne focus:outline-none"
@@ -159,6 +164,7 @@ export function InviteGenerator({ adminId }: { adminId: string }) {
             <button
               type="button"
               onClick={() => setCode(generateCode())}
+              aria-label="Neuen Code erzeugen"
               className="px-3 py-2 border border-champagne/30 text-champagne text-[10px] uppercase tracking-[0.2em] hover:border-champagne"
             >
               ↻
@@ -166,8 +172,9 @@ export function InviteGenerator({ adminId }: { adminId: string }) {
           </div>
         </div>
         <div>
-          <label className="text-cream/60 text-[10px] uppercase tracking-[0.2em] block mb-2">Role</label>
+          <label className="text-cream/60 text-[10px] uppercase tracking-[0.2em] block mb-2" htmlFor={`${fid}-role`}>Role</label>
           <select
+            id={`${fid}-role`}
             value={role} onChange={(e) => setRole(e.target.value as "creator" | "manager")}
             className="w-full bg-ink border border-champagne/30 px-3 py-2 text-cream text-base focus:border-champagne focus:outline-none"
           >
@@ -176,8 +183,9 @@ export function InviteGenerator({ adminId }: { adminId: string }) {
           </select>
         </div>
         <div>
-          <label className="text-cream/60 text-[10px] uppercase tracking-[0.2em] block mb-2">Expires in (days, 0 = never)</label>
+          <label className="text-cream/60 text-[10px] uppercase tracking-[0.2em] block mb-2" htmlFor={`${fid}-expires`}>Expires in (days, 0 = never)</label>
           <input
+            id={`${fid}-expires`}
             type="number" min={0} max={365} value={expiresInDays}
             onChange={(e) => setExpiresInDays(parseInt(e.target.value) || 0)}
             className="w-full bg-transparent border border-champagne/30 px-3 py-2 text-cream text-base focus:border-champagne focus:outline-none"
@@ -189,8 +197,9 @@ export function InviteGenerator({ adminId }: { adminId: string }) {
         <div className="space-y-4 mb-5 pt-5 border-t border-champagne/10">
           <div className="grid md:grid-cols-2 gap-4">
             <div>
-              <label className="text-cream/60 text-[10px] uppercase tracking-[0.2em] block mb-2">Empfaenger Email</label>
+              <label className="text-cream/60 text-[10px] uppercase tracking-[0.2em] block mb-2" htmlFor={`${fid}-email`}>Empfaenger Email</label>
               <input
+                id={`${fid}-email`}
                 type="email" required value={email}
                 onChange={(e) => setEmail(e.target.value)}
                 placeholder="creator@email.com"
@@ -198,8 +207,9 @@ export function InviteGenerator({ adminId }: { adminId: string }) {
               />
             </div>
             <div>
-              <label className="text-cream/60 text-[10px] uppercase tracking-[0.2em] block mb-2">Name (optional)</label>
+              <label className="text-cream/60 text-[10px] uppercase tracking-[0.2em] block mb-2" htmlFor={`${fid}-name`}>Name (optional)</label>
               <input
+                id={`${fid}-name`}
                 type="text" value={recipientName}
                 onChange={(e) => setRecipientName(e.target.value)}
                 placeholder="Vorname"
@@ -208,10 +218,11 @@ export function InviteGenerator({ adminId }: { adminId: string }) {
             </div>
           </div>
           <div>
-            <label className="text-cream/60 text-[10px] uppercase tracking-[0.2em] block mb-2">
+            <label className="text-cream/60 text-[10px] uppercase tracking-[0.2em] block mb-2" htmlFor={`${fid}-note`}>
               Persoenliche Notiz (optional, max 800)
             </label>
             <textarea
+              id={`${fid}-note`}
               value={personalNote}
               onChange={(e) => setPersonalNote(e.target.value.slice(0, 800))}
               rows={3}

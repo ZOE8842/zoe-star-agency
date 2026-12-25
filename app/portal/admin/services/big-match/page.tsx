@@ -2,6 +2,7 @@ import { servicePage, ServicePage, type ServiceProps } from "../ServicePage";
 import { requireAdmin } from "@/lib/supabase/auth-helpers";
 import { PortalNav } from "@/components/PortalNav";
 import { AdminControls } from "./AdminRow";
+import { entryRef } from "@/lib/a11y/entry-label";
 
 export const dynamic = "force-dynamic";
 
@@ -80,7 +81,7 @@ export default async function AdminBigMatchPage({ searchParams }: ServiceProps) 
           )}
 
           <ul className="space-y-3">
-            {enriched.map((r) => (
+            {enriched.map((r, i) => (
               <li key={r.id} className="border border-champagne/15 p-4 md:p-5">
                 <div className="flex items-baseline justify-between gap-3 mb-2 flex-wrap">
                   <p className="font-display italic text-cream text-lg md:text-xl">
@@ -112,6 +113,7 @@ export default async function AdminBigMatchPage({ searchParams }: ServiceProps) 
                 </p>
 
                 <AdminControls key={r.updated_at}
+                  entry={entryRef(r.creator_name, r.creator_tiktok, r.created_at, i + 1)}
                   row={{
                     id: r.id,
                     updated_at: r.updated_at,

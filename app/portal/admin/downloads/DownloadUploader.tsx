@@ -1,12 +1,14 @@
 "use client";
 
-import { useState } from "react";
+import { useId, useState } from "react";
 import { useRouter } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
 
 const categories = ["logo", "image", "video", "template", "pdf", "guide", "other"] as const;
 
 export function DownloadUploader({ adminId }: { adminId: string }) {
+  // B2: feste Feld-IDs, damit jedes <label> per htmlFor mit seinem Feld verbunden ist
+  const fid = useId();
   const router = useRouter();
   const [title, setTitle] = useState("");
   const [description, setDescription] = useState("");
@@ -67,16 +69,18 @@ export function DownloadUploader({ adminId }: { adminId: string }) {
 
       <div className="grid md:grid-cols-2 gap-4">
         <div className="md:col-span-2">
-          <label className="text-cream/60 text-[10px] uppercase tracking-[0.2em] block mb-2">Title</label>
+          <label className="text-cream/60 text-[10px] uppercase tracking-[0.2em] block mb-2" htmlFor={`${fid}-title`}>Title</label>
           <input
+            id={`${fid}-title`}
             type="text" required value={title} maxLength={200}
             onChange={(e) => setTitle(e.target.value)}
             className="w-full bg-transparent border border-champagne/30 px-3 py-2 text-cream focus:border-champagne focus:outline-none text-base"
           />
         </div>
         <div className="md:col-span-2">
-          <label className="text-cream/60 text-[10px] uppercase tracking-[0.2em] block mb-2">Description (optional)</label>
+          <label className="text-cream/60 text-[10px] uppercase tracking-[0.2em] block mb-2" htmlFor={`${fid}-desc`}>Description (optional)</label>
           <input
+            id={`${fid}-desc`}
             type="text" value={description}
             onChange={(e) => setDescription(e.target.value)}
             className="w-full bg-transparent border border-champagne/30 px-3 py-2 text-cream focus:border-champagne focus:outline-none text-base"
@@ -84,8 +88,9 @@ export function DownloadUploader({ adminId }: { adminId: string }) {
         </div>
 
         <div>
-          <label className="text-cream/60 text-[10px] uppercase tracking-[0.2em] block mb-2">Category</label>
+          <label className="text-cream/60 text-[10px] uppercase tracking-[0.2em] block mb-2" htmlFor={`${fid}-category`}>Category</label>
           <select
+            id={`${fid}-category`}
             value={category} onChange={(e) => setCategory(e.target.value as any)}
             className="w-full bg-ink border border-champagne/30 px-3 py-2 text-cream focus:border-champagne focus:outline-none text-base"
           >
@@ -93,8 +98,9 @@ export function DownloadUploader({ adminId }: { adminId: string }) {
           </select>
         </div>
         <div>
-          <label className="text-cream/60 text-[10px] uppercase tracking-[0.2em] block mb-2">Visibility</label>
+          <label className="text-cream/60 text-[10px] uppercase tracking-[0.2em] block mb-2" htmlFor={`${fid}-visibility`}>Visibility</label>
           <select
+            id={`${fid}-visibility`}
             value={visibleTo} onChange={(e) => setVisibleTo(e.target.value as any)}
             className="w-full bg-ink border border-champagne/30 px-3 py-2 text-cream focus:border-champagne focus:outline-none text-base"
           >
@@ -106,7 +112,7 @@ export function DownloadUploader({ adminId }: { adminId: string }) {
         </div>
 
         <div className="md:col-span-2">
-          <label className="text-cream/60 text-[10px] uppercase tracking-[0.2em] block mb-2">File</label>
+          <label className="text-cream/60 text-[10px] uppercase tracking-[0.2em] block mb-2" htmlFor="file-input">File</label>
           <input
             id="file-input"
             type="file" required
@@ -124,8 +130,8 @@ export function DownloadUploader({ adminId }: { adminId: string }) {
         </p>
       </div>
 
-      {error && <div className="border border-red-500/40 bg-red-500/10 px-4 py-2 text-red-300 text-sm">{error}</div>}
-      {success && <div className="border border-green-500/40 bg-green-500/10 px-4 py-2 text-green-300 text-sm">Asset uploaded.</div>}
+      {error && <div role="alert" className="border border-red-500/40 bg-red-500/10 px-4 py-2 text-red-300 text-sm">{error}</div>}
+      {success && <div role="status" className="border border-green-500/40 bg-green-500/10 px-4 py-2 text-green-300 text-sm">Asset uploaded.</div>}
 
       <button type="submit" disabled={loading} className="btn-primary text-[10px] py-3 px-7 disabled:opacity-50">
         {loading ? "Uploading..." : "Upload asset"}

@@ -46,6 +46,7 @@ async function render(area, status, params, fault) {
     "@/lib/supabase/auth-helpers": { requireAdmin: async () => ({ supabase: db, profile: { id: "me" } }) },
     "@/components/PortalNav": { PortalNav: () => null },
     "./AdminRow": { AdminControls: ({ row }) => row.id },
+    "@/lib/a11y/entry-label": { entryRef: (n, u) => n || u || "" },
     "./AdminTable": { AdminPhoneTable: table, AdminPushTable: table, AdminAbsenceTable: table },
     "../ServicePage": service,
   });

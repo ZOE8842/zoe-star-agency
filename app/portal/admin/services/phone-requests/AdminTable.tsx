@@ -2,6 +2,7 @@
 
 import { useState, useTransition } from "react";
 import { adminUpdatePhoneStatus } from "./actions";
+import { entryLabel } from "@/lib/a11y/entry-label";
 import {
   PHONE_CHANNEL_LABEL,
   PHONE_STATUS_LABEL,
@@ -56,7 +57,7 @@ export function AdminPhoneTable({ rows }: { rows: Row[] }) {
         <div className="border border-red-500/40 bg-red-500/10 px-4 py-2 text-red-300 text-sm mb-4">{error}</div>
       )}
       <div className="space-y-3">
-        {rows.map((r) => (
+        {rows.map((r, i) => (
           <div key={r.id} className="border border-champagne/15 hover:border-champagne/30 transition-colors p-4 md:p-5 grid grid-cols-1 md:grid-cols-[1fr_auto] gap-4">
             <div className="min-w-0">
               <div className="flex items-baseline gap-3 mb-2 flex-wrap">
@@ -81,6 +82,7 @@ export function AdminPhoneTable({ rows }: { rows: Row[] }) {
             </div>
             <div className="flex md:flex-col items-start gap-2 md:gap-1.5">
               <select
+                aria-label={entryLabel("Status", r.display_name, r.tiktok_username, r.created_at, i + 1)}
                 value={r.status}
                 onChange={(e) => change(r, e.target.value)}
                 disabled={isPending}

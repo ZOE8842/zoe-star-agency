@@ -26,7 +26,8 @@ const STATUSES = [
 // Damit die Bestaetigung nicht sofort verschwindet, uebersteht sie genau einen Neuaufbau.
 const carried = new Map<string, string>();
 
-export function AdminControls({ row }: { row: Row }) {
+// B2 Barrierefreiheit: "entry" benennt den Eintrag, damit jedes Feld im Screenreader seinem Match zugeordnet ist.
+export function AdminControls({ row, entry = "diesen Eintrag" }: { row: Row; entry?: string }) {
   const router = useRouter();
   const [status, setStatus] = useState(row.status);
   const [note, setNote] = useState(row.admin_note ?? "");
@@ -76,6 +77,7 @@ export function AdminControls({ row }: { row: Row }) {
         <div>
           <p className="text-cream/45 text-[10px] uppercase tracking-[0.25em] mb-1">Status</p>
           <select
+            aria-label={`Status für ${entry}`}
             disabled={saving}
             value={status}
             onChange={(e) => setStatus(e.target.value)}
@@ -91,12 +93,13 @@ export function AdminControls({ row }: { row: Row }) {
             Termin · Berliner Zeit
           </p>
           <input
+            aria-label={`Termin · Berliner Zeit für ${entry}`}
             type="datetime-local" disabled={saving} value={scheduled}
             onChange={(e) => { setScheduled(e.target.value); setChoice(""); }}
             className="w-full bg-transparent border border-champagne/20 text-cream py-1.5 px-2 text-sm"
           />
           {options.length > 1 && (
-            <select aria-label="Zeitumstellung" disabled={saving} value={choice}
+            <select aria-label={`Zeitumstellung für ${entry}`} disabled={saving} value={choice}
               onChange={e => setChoice(e.target.value)} className="bg-ink text-cream mt-2">
               <option value="">{scheduled === original ? "Gespeicherten Zeitpunkt behalten" : "Zeit auswählen"}</option>
               <option value={options[0]}>Erste Uhrzeit (Sommerzeit)</option>
@@ -110,6 +113,7 @@ export function AdminControls({ row }: { row: Row }) {
           Interne Notiz
         </p>
         <textarea
+          aria-label={`Interne Notiz für ${entry}`}
           disabled={saving}
           value={note}
           rows={2}
