@@ -538,7 +538,11 @@ function mount(el,api,opts={}){
  function leadList(){
  if(leadSearchInvalid(leadQ))return '<p role="status">Bitte gib einen Teil des Handles ein.</p>';
  const q=leadQ,d=q.data;
- const list=q.err?`<p role="alert" class="u7-off">${esc(q.err)}</p>`+(api.leads?btn('leads-retry','Erneut versuchen','filter'):''):!d?'<p role="status">Lead-Liste wird geladen …</p>':!d.items.length?`<p class="u7-off">${q.search?'Keine Treffer.':'Keine Leads gespeichert.'}</p>`:
+ if(q.err){
+  const back=api.leads&&q.page>0?btn('leads-prev','Zur vorherigen Seite','filter'):'';
+  return `<p role="alert" class="u7-off">${esc(q.err)}</p>`+back+(api.leads?btn('leads-retry','Erneut versuchen','filter'):'');
+ }
+ const list=!d?'<p role="status">Lead-Liste wird geladen …</p>':!d.items.length?`<p class="u7-off">${q.search?'Keine Treffer.':'Keine Leads gespeichert.'}</p>`:
   '<div class="rows">'+d.items.map((l,i)=>`<button type="button" class="line" data-a="lead" data-k="${i}"><div><strong>@${esc(l.handle)}</strong><small>${l.appliedAt?'beworben '+esc(berlin(new Date(l.appliedAt).toISOString())):'Bewerbungszeit unbekannt'}${l.gone?' · <b class="u7-gone">nicht mehr in Backstage</b>':''}</small></div>${ic('ChevronRight',18)}</button>`).join('')+'</div>';
  if(!d)return list;
  const prev=d.page>0?icon('leads-prev','ChevronLeft','Zurück','square'):'';
