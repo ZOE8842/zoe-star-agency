@@ -17,6 +17,7 @@ test("Upload bestätigt nur den tatsächlich erstellten eigenen Pfad", async () 
       return { data: mode === "missing" ? null : { path: key } };
     } }) };
     const route = localModule("app/api/content-helper/upload/route.ts", {
+      "@/lib/services/content-access": { contentAccess: async () => true },
       "next/server": { NextResponse: Response },
       "@/lib/supabase/server": { createClient: async () => ({ auth: { getUser: async () => ({ data: { user: { id: "me" } } }) } }) },
       "@supabase/supabase-js": { createClient: () => ({ storage }) },

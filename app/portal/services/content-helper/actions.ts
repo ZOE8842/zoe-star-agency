@@ -3,6 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { createClient } from "@/lib/supabase/server";
 import { ownContentFile } from "@/lib/services/content-file";
+import { contentAccess } from "@/lib/services/content-access";
 import { openReviews } from "./open";
 import { assertSafeUrl } from "@/lib/security/safe-fetch";
 
@@ -25,6 +26,9 @@ export async function submitContent(input: SubmitInput): Promise<{ ok: boolean; 
   const supabase = await createClient();
   const { data: { user } } = await supabase.auth.getUser();
   if (!user) return { ok: false, error: "Nicht eingeloggt." };
+  if (!(await contentAccess(supabase, user.id))) {
+    return { ok: false, error: "Kein Zugriff auf den Content-Helfer." };
+  }
 
   if (!input || !ALLOWED_KINDS.includes(input.kind)) {
     return { ok: false, error: "Kind ungueltig." };
