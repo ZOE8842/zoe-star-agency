@@ -34,8 +34,16 @@ const TYPE_LABEL: Record<string, string> = {
   push_selected: "TikTok-Push",
 };
 
-export default async function AdminNotificationsQueuePage() {
-  const { supabase, profile } = await requireAdmin();
+type QueueParams = { status?: string | string[]; seite?: string | string[] };
+
+export default async function AdminNotificationsQueuePage({ searchParams }: {
+  searchParams: Promise<QueueParams>;
+}) {
+  const session = await requireAdmin();
+  const params = await searchParams;
+  // Filter und ungültige Filteraufrufe erreichen niemals den Auto-Skip der 24-Stunden-Ansicht.
+  if (params.status !== undefined || params.seite !== undefined) return queueHistory(session, params);
+  const { supabase, profile } = session;
 
   const todayStart = new Date();
   todayStart.setHours(0, 0, 0, 0);
@@ -221,5 +229,73 @@ function Count({ label, value, highlight }: { label: string; value: number; high
       <p className="text-cream/45 text-[10px] uppercase tracking-[0.25em] mb-3">{label}</p>
       <p className={`font-display italic font-black text-3xl md:text-4xl leading-none ${text}`}>{value}</p>
     </div>
+  );
+}
+
+async function queueHistory({ supabase, profile }: Awaited<ReturnType<typeof requireAdmin>>, params: QueueParams) {
+  const status = params.status;
+  if (status !== "queued" && status !== "failed") {
+    return (
+      <main className="container-luxe py-12">
+        <p role="status">Dieser DM-Filter ist ungültig.</p>
+        <a href="/portal/admin?ansicht=klassisch" className="text-champagne">Zur Adminübersicht</a>
+      </main>
+    );
+  }
+  const size = 25;
+  const n = typeof params.seite === "string" && /^[1-9]\d*$/.test(params.seite) ? Number(params.seite) : 1;
+  const page = Number.isSafeInteger(n * size) ? n : 1;
+  const start = (page - 1) * size;
+  const href = (target: number) => `/portal/admin/notifications-queue?status=${status}&seite=${target}`;
+  const { data, error, count } = await supabase.from("platform_notifications")
+    .select("id, profile_id, status, title, body, priority, created_at", { count: "exact" })
+    .eq("status", status)
+    .order("priority", { ascending: true })
+    .order("created_at", { ascending: false })
+    .order("id", { ascending: true })
+    .range(start, start + size - 1);
+  const invalid = !!error || !data || count === null || data.length !== Math.max(0, Math.min(size, count - start));
+  const rows = invalid ? [] : data ?? [];
+  const ids = [...new Set(rows.map(r => r.profile_id))];
+  const profiles = ids.length
+    ? await supabase.from("profiles").select("id, display_name, tiktok_username").in("id", ids)
+    : { data: [], error: null };
+  const names = new Map((profiles.data ?? []).map(p => [p.id, p]));
+  const label = status === "queued" ? "Wartende DMs" : "Fehlgeschlagene DMs";
+  return (
+    <>
+      <PortalNav userId={profile.id} displayName={profile.display_name}
+        tiktokUsername={profile.tiktok_username} avatarUrl={profile.avatar_url} isAdmin />
+      <main className="container-luxe py-12 text-cream">
+        <a href="/portal/admin?ansicht=klassisch" className="text-champagne">← Zur Adminübersicht</a>
+        <h1 className="my-4 font-display text-3xl">{label}{!invalid && ` (${count})`}</h1>
+        <p className="text-cream/65">Alle Zeiträume · Nur Ansicht</p>
+        <nav aria-label="DM-Status" className="my-5 flex flex-wrap gap-4 text-champagne">
+          <a className="py-2 aria-[current=page]:underline" href="/portal/admin/notifications-queue?status=queued" aria-current={status === "queued" ? "page" : undefined}>Wartend</a>
+          <a className="py-2 aria-[current=page]:underline" href="/portal/admin/notifications-queue?status=failed" aria-current={status === "failed" ? "page" : undefined}>Fehlgeschlagen</a>
+        </nav>
+        {profiles.error && <p role="status">Profildaten sind gerade nicht verfügbar.</p>}
+        {invalid ? <p role="status">Die Nachrichten konnten nicht vollständig geladen werden.</p>
+          : !rows.length ? <p>Keine Nachrichten auf dieser Seite.</p>
+          : <ul className="space-y-3">{rows.map(r => {
+            const creator = names.get(r.profile_id);
+            return (
+              <li key={r.id} className="border border-champagne/20 p-4 break-words">
+                <p className="font-bold">{creator?.display_name || creator?.tiktok_username || "Profil nicht verfügbar"}</p>
+                <time dateTime={r.created_at} className="text-xs text-cream/65">
+                  {new Date(r.created_at).toLocaleString("de-DE", { dateStyle: "short", timeStyle: "short", timeZone: "Europe/Berlin" })}
+                </time>
+                {r.title && <p className="mt-2 font-semibold">{r.title}</p>}
+                <p className="mt-1">{r.body}</p>
+              </li>
+            );
+          })}</ul>}
+        <nav aria-label="DM-Seiten" className="mt-5 flex flex-wrap items-center justify-between gap-4">
+          {page > 1 && <a className="py-3 text-champagne" href={href(page - 1)}>Zurück</a>}
+          <span>Seite {page}</span>
+          {!invalid && count !== null && start + size < count && <a className="py-3 text-champagne" href={href(page + 1)}>Weiter</a>}
+        </nav>
+      </main>
+    </>
   );
 }

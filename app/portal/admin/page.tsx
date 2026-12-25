@@ -709,8 +709,8 @@ export default async function AdminPage({
               <OpsTile href="/portal/admin/analyse/account" label="Account-Analyse" count={ops.account_analyse} />
               <OpsTile href="/portal/admin/analyse/live" label="LIVE-Report" count={ops.live_report} />
               <OpsTile href="/portal/admin/showcase" label="Showcase pending" count={ops.showcase_pending} />
-              <OpsTile href="/portal/admin/notifications-queue" label="DM-Queue" count={ops.dm_queue} />
-              <OpsTile href="/portal/admin/notifications-queue" label="DM-Fail" count={ops.dm_failed} warn={ops.dm_failed > 0} />
+              <OpsTile href="/portal/admin/notifications-queue?status=queued" label="DM-Queue" count={ops.dm_queue} />
+              <OpsTile href="/portal/admin/notifications-queue?status=failed" label="DM-Fail" count={ops.dm_failed} warn={ops.dm_failed > 0} />
               <OpsTile href="/portal/admin/messages?f=waiting" label="Inbox wartet" count={inboxWaiting} />
             </div>
           </AdminSection>
