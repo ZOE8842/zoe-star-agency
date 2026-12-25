@@ -1,6 +1,6 @@
 "use server";
 
-import { createClient } from "@/lib/supabase/server";
+import { getAuthedProfile } from "@/lib/supabase/auth-helpers";
 import { createClient as createSrvClient, type SupabaseClient } from "@supabase/supabase-js";
 import { revalidatePath } from "next/cache";
 import { createNotification } from "@/lib/notifications/center";
@@ -15,11 +15,21 @@ interface SendArgs {
 }
 
 export async function sendMessage({ recipientId, recipientGroup, subject, body, attachments }: SendArgs) {
-  const supabase = await createClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
-  if (!user) return { error: "Nicht eingeloggt." };
+  // Gleiche Portalpause und Anmeldung wie in der Inbox. Die Action kann auch
+  // ausserhalb der Seite aufgerufen werden, daher keine Onboarding-Ausnahmen.
+  const { user, profile } = await getAuthedProfile();
+  const denied = { error: "Versand an diese Auswahl nicht möglich. Bitte Postfach neu laden." };
+  const staff = profile.role === "admin" || profile.role === "manager";
+  if (profile.id !== user.id || profile.status !== "active" ||
+      (!staff && (profile.role !== "creator" || profile.onboarding_completed !== true))) {
+    return denied;
+  }
+  if (recipientGroup !== undefined) {
+    if (!staff || recipientGroup !== "all_creators" || recipientId !== undefined) return denied;
+  } else if (typeof recipientId !== "string" || !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(recipientId) ||
+             recipientId === user.id) {
+    return denied;
+  }
   if (attachments !== undefined && (!Array.isArray(attachments) ||
       attachments.some(path => attachmentOwner(path) !== user.id))) {
     return { error: "Anhang ungültig. Bitte erneut hochladen." };
@@ -47,21 +57,6 @@ export async function sendMessage({ recipientId, recipientGroup, subject, body, 
     process.env.SUPABASE_SERVICE_ROLE_KEY!,
     { auth: { autoRefreshToken: false, persistSession: false } },
   );
-
-  // Broadcast: nur fuer Admin/Manager. Pruefen.
-  if (recipientGroup === "all_creators") {
-    const { data: senderProfile } = await admin
-      .from("profiles")
-      .select("role")
-      .eq("id", user.id)
-      .maybeSingle();
-    if (!senderProfile || (senderProfile.role !== "admin" && senderProfile.role !== "manager")) {
-      return { error: "Broadcast nur fuer Admin/Manager." };
-    }
-  }
-  if (!recipientGroup && !recipientId) {
-    return { error: "Empfaenger fehlt." };
-  }
 
   const insertPayload: Record<string, unknown> = {
     sender_id: user.id,

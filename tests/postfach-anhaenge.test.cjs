@@ -44,6 +44,8 @@ function fixture(id,rows=[row],error=null,fault=""){
     "next/cache":{revalidatePath(){if(fault==="cache")throw Error("offline")}},
     "@/lib/notifications/center":{createNotification:async()=>{}},
     "@/lib/inbox/attachment-path":helper,
+    "@/lib/supabase/auth-helpers":{getAuthedProfile:async()=>({supabase:session,user:{id},
+      profile:{id,role:"manager",status:"active"}})},
     "@/lib/supabase/server":{createClient:async()=>session},
     "@supabase/supabase-js":{createClient:()=>admin},
   };
