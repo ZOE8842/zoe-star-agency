@@ -23,6 +23,7 @@ const hhmm = (t: number | null) =>
 
 const ago = (t: number | null, now: number) => {
   if (t === null) return "–";
+  if (t > now + 2 * 60_000) return "Zeit liegt in der Zukunft";
   const min = Math.max(0, Math.round((now - t) / 60_000));
   return min < 1 ? "gerade eben" : `vor ${min} Min.`;
 };
@@ -333,12 +334,13 @@ function Card({
 }) {
   const dur = (c.startKnown || c.durationMs < 0 ? "" : "≥") + formatDuration(c.durationMs);
   const stale = c.backstageFresh === "stale";
+  const missingTime = c.origin === "backstage" && c.backstageAt === null;
   // Entscheidung Nesip 19.12.2026: "LIVE laut Backstage, Stand vor xx min"
   const backstageMin = c.backstageAt !== null ? Math.max(0, Math.round((now - c.backstageAt) / 60_000)) : null;
   const badge = stale
     ? "Stand veraltet"
     : c.origin === "backstage"
-      ? backstageMin !== null ? `LIVE laut Backstage, Stand vor ${backstageMin} min` : "LIVE laut Backstage"
+      ? backstageMin !== null ? `LIVE laut Backstage, Stand vor ${backstageMin} min` : "Stand unbekannt"
       : "LIVE";
   const dia = (c.diamondsPartial ? "≥" : "") + formatCount(c.diamonds);
   const icon = "h-3.5 w-3.5 shrink-0";
@@ -350,7 +352,7 @@ function Card({
             <VideoOff className="h-6 w-6" aria-hidden />
             Vorschau fehlt
           </div>
-          <span className={`absolute left-2 top-2 rounded-md px-1.5 py-0.5 text-[10px] font-bold ${stale ? "bg-amber-400 text-black" : "bg-rose-500 text-white"}`}>{badge}</span>
+          <span className={`absolute left-2 top-2 rounded-md px-1.5 py-0.5 text-[10px] font-bold ${stale || missingTime ? "bg-amber-400 text-black" : "bg-rose-500 text-white"}`}>{badge}</span>
           <span className="absolute right-2 top-2 flex gap-1">
             {c.markets.map((m) => (
               <span key={m} className="rounded-md bg-black/60 px-1.5 py-0.5 text-[10px] font-semibold text-cream">
@@ -388,7 +390,7 @@ function Card({
             <dt>Follower</dt>
             <dd className="text-right tabular-nums">{formatCount(c.followerCount)}</dd>
             <dt>Start</dt>
-            <dd className="text-right">{c.startKnown ? `${hhmm(now - c.durationMs)} Uhr` : `unbekannt (gesehen ab ${hhmm(now - c.durationMs)})`}</dd>
+            <dd className="text-right">{c.durationMs < 0 ? "unbekannt" : c.startKnown ? `${hhmm(now - c.durationMs)} Uhr` : `unbekannt (gesehen ab ${hhmm(now - c.durationMs)})`}</dd>
             <dt>LIVE-Status</dt>
             <dd className="text-right">{ago(c.statusAt, now)}</dd>
             <dt>Messwerte</dt>
@@ -413,7 +415,8 @@ function Card({
           {c.backstageAt !== null && (
             <p className={`text-[11px] ${stale ? "text-amber-300" : "text-cream/50"}`}>
               Backstage-Übersicht, Stand {hhmm(c.backstageAt)} Uhr ({ago(c.backstageAt, now)}).{" "}
-              {stale ? "Älter als 75 Minuten: kein Beleg, dass jetzt LIVE." : "Diamanten laut Backstage."}
+              {stale && "Kein aktueller LIVE-Nachweis. "}
+              {c.backstageDiamonds ? "Diamanten laut Backstage." : c.diamonds !== null ? "Diamanten aus Raumdaten." : null}
             </p>
           )}
           {c.diamondsPartial && (

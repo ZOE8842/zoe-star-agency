@@ -596,7 +596,7 @@ export interface CardView {
   likes: number | null;
   followerCount: number | null;
   measuredAt: number | null;
-  statusAt: number;
+  statusAt: number | null;
   observedSince: number | null;
   checkedAt: number | null;
   checkRequestedAt: number | null;
@@ -609,6 +609,7 @@ export interface CardView {
   origin: "room" | "backstage";
   backstageAt: number | null;
   backstageFresh: "live" | "stale" | "none";
+  backstageDiamonds?: boolean;
 }
 
 export interface DecisionView {
@@ -734,8 +735,8 @@ function card(
 // Team eines Marktes: Backstage-Uebersicht ist die Hauptquelle (Entscheidung
 // Nesip 19.12.2026). Gibt es fuer denselben Handle zusaetzlich Raumdaten
 // (Ausnahme: eigener Creator im Scout-Feed), bekommt die Karte deren Messwerte;
-// die Diamanten kommen aus Backstage. Ist der Backstage-Stand aelter als
-// 75 Minuten (TEAM_STALE_MS), gilt die Karte als "Stand veraltet".
+// Backstage-Diamanten nur derselben Sitzung zuordnen. Die Altersgrenze
+// haengt vom jeweiligen Leser ab.
 function teamCards(market: Market, roomCards: CardView[], data: LiveData, now: number): CardView[] {
   const snap = data.teamBackstage.find((t) => t.market === market);
   // Hotfix start-1: meldet der Jetzt-LIVE-Leser (10-min-Takt), gilt die kurze Grenze
@@ -745,11 +746,13 @@ function teamCards(market: Market, roomCards: CardView[], data: LiveData, now: n
   const out: CardView[] = [];
   for (const e of snap?.liveNow ?? []) {
     const room = byHandle.get(e.handle);
-    if (room) {
+    // Nach einem Neustart kann derselbe Handle bereits einen anderen Raum haben.
+    if (room && (!e.roomId || e.roomId === room.roomId)) {
       byHandle.delete(e.handle);
       out.push({
         ...room,
         diamonds: e.diamonds ?? room.diamonds,
+        backstageDiamonds: e.diamonds !== null,
         diamondsPartial: e.diamonds === null ? room.diamondsPartial : false,
         backstageAt: snap?.scrapedAt ?? null,
         backstageFresh: fresh,
@@ -757,7 +760,7 @@ function teamCards(market: Market, roomCards: CardView[], data: LiveData, now: n
       continue;
     }
     out.push({
-      key: `${market}:bs:${e.handle}`,
+      key: `${market}:bs:${e.handle}:${e.roomId ?? ""}`,
       markets: [market],
       market,
       handle: e.handle,
@@ -768,6 +771,7 @@ function teamCards(market: Market, roomCards: CardView[], data: LiveData, now: n
       startKnown: false,
       durationMs: -1,
       diamonds: e.diamonds,
+      backstageDiamonds: e.diamonds !== null,
       diamondsPartial: false,
       gifters: null,
       viewersTotal: null,
@@ -776,7 +780,7 @@ function teamCards(market: Market, roomCards: CardView[], data: LiveData, now: n
       likes: null,
       followerCount: null,
       measuredAt: snap?.scrapedAt ?? null,
-      statusAt: snap?.scrapedAt ?? now,
+      statusAt: snap?.scrapedAt ?? null,
       observedSince: null,
       checkedAt: null,
       checkRequestedAt: null,
