@@ -12,7 +12,7 @@ const audience=load(path.join(root,"app/portal/admin/events/audience.ts"));
 const matching=load(path.join(root,"lib/event-audience.ts"));
 const event={id:"e",title:"Testtermin",source:"agency",category:"live",status:"open",start_at:"2032-04-04T20:00:00Z",
   end_at:"2032-04-04T21:00:00Z",visibility_mode:"selected",target_categories:["Comedy"],target_languages:["de"]};
-function fixture({profile={},allowed=true,fault="",status="open",n=1,chat=null,params={}}={}){
+function fixture({profile={},allowed=true,fault="",status="open",n=1,chat=null,member=false,params={}}={}){
   const calls=[];
   const creator={id:"c",role:"creator",creator_category:"Comedy",language:"de",...profile};
   const item={...event,status,chat_conversation_id:chat};
@@ -45,6 +45,10 @@ function fixture({profile={},allowed=true,fault="",status="open",n=1,chat=null,p
         if(fault==="eventRead" && table==="events")return {data:null,error:{message:"internal"}};
         if(table==="events")return {data:item};
         if(table==="event_allowed_profiles")return {data:allowed?{event_id:"e"}:null};
+        if(table==="conversation_members"){
+          assert.deepEqual(select,{profile_id:creator.id,conversation_id:chat});
+          return {data:member?{id:"cm"}:null,error:fault==="membership"?{message:"internal"}:null};
+        }
         return {data:null};
       },
       then(done){
@@ -237,10 +241,21 @@ test("Manager sehen nur ihren Anmeldeumfang und keine unbenutzbaren Adminaktione
   const html=await fixture({profile,status:"draft"}).render(true,true);
   assert.match(html,/für dich sichtbare Anmeldungen/);
   assert.doesNotMatch(html,/Vorschau|CHATADMIN|Anmeldungen insgesamt/);
-  const open=await fixture({profile,chat:"gruppe"}).render(true,true);
+  const open=await fixture({profile,chat:"gruppe",member:true}).render(true,true);
   assert.match(open,/Vorschau/);
   assert.match(open,/href="\/portal\/inbox\/group\/gruppe"/);
   assert.doesNotMatch(open,/CHATADMIN/);
+});
+test("Event-Links für Manager nur mit bestätigter Mitgliedschaft in beiden Ansichten",async()=>{
+  const opts={profile:{role:"manager"},chat:"gruppe"};
+  for(const adminView of [false,true]){
+    const absent=await fixture(opts).render(adminView,true);
+    assert.doesNotMatch(absent,/inbox\/group\/gruppe/);
+    if(adminView)assert.match(absent,/noch kein Mitglied/);
+    const failed=await fixture({...opts,member:true,fault:"membership"}).render(adminView,true);
+    assert.match(failed,/nicht geprüft werden/);assert.doesNotMatch(failed,/internal|inbox\/group\/gruppe/);
+    assert.match(await fixture({...opts,member:true}).render(adminView,true),/inbox\/group\/gruppe/);
+  }
 });
 test("Admins behalten Vorschau und Chat, Rückweg nach Löschen behält Filter",async()=>{
   const html=await fixture({profile:{role:"admin"},status:"draft",params:{status:"offen",seite:"3"}}).render(true,true);

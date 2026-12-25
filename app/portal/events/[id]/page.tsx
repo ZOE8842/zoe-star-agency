@@ -71,19 +71,21 @@ export default async function EventDetailPage({ params }: Props) {
   const signupCount = totals && !totals.error ? totals.count : null;
   const signedUp = mySignup?.status === "signed" || mySignup?.status === "confirmed";
 
-  // Chat-Link nur zeigen wenn Chat existiert UND User Member ist (oder Staff).
+  // Wie im Gruppenchat brauchen auch Manager einen Mitgliedseintrag.
   let chatVisibleHref: string | null = null;
+  let membershipUnavailable = false;
   if (event.chat_conversation_id) {
-    if (isAdmin || profile.role === "manager") {
+    if (isAdmin) {
       chatVisibleHref = `/portal/inbox/group/${event.chat_conversation_id}`;
     } else {
-      const { data: cm } = await supabase
+      const { data: cm, error } = await supabase
         .from("conversation_members")
         .select("id")
         .eq("conversation_id", event.chat_conversation_id)
         .eq("profile_id", profile.id)
         .maybeSingle();
-      if (cm) chatVisibleHref = `/portal/inbox/group/${event.chat_conversation_id}`;
+      membershipUnavailable = !!error;
+      if (!error && cm) chatVisibleHref = `/portal/inbox/group/${event.chat_conversation_id}`;
     }
   }
 
@@ -201,6 +203,7 @@ export default async function EventDetailPage({ params }: Props) {
           </div>
         )}
 
+        {membershipUnavailable && <p role="status">Die Chat-Mitgliedschaft konnte nicht geprüft werden. Bitte neu laden.</p>}
         {chatVisibleHref && (
           <div className="border border-champagne/30 px-5 py-4 mb-8 flex items-center justify-between gap-3 flex-wrap">
             <p className="text-cream/85 text-sm">
