@@ -34,9 +34,18 @@ export function ReadDisplayedNotices({ userId, entries }: { userId: string; entr
           if (disposed) return;
           const result = await db.from("notifications").update({ status: "read", read_at }, { count: "exact" })
             .eq("user_id", userId).eq("status", "unread").eq("bundle_count", size).in("id", ids);
-          if (result.error || result.count !== ids.length) {
+          if (result.error) {
             if (!disposed) setFailed(true);
             return;
+          }
+          if (result.count !== ids.length) {
+            // Weniger getroffen: vielleicht hat ein zweiter Tab schon markiert. Nur melden, wenn noch etwas ungelesen ist.
+            const rest = await db.from("notifications").select("id", { count: "exact", head: true })
+              .eq("user_id", userId).eq("status", "unread").in("id", ids);
+            if (rest.error || rest.count !== 0) {
+              if (!disposed) setFailed(true);
+              return;
+            }
           }
         }
         if (!disposed) router.refresh();

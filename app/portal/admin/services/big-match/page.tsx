@@ -108,7 +108,7 @@ export default async function AdminBigMatchPage({ searchParams }: ServiceProps) 
                   <p className="text-cream/55 text-sm italic mb-2">„{r.message}"</p>
                 )}
                 <p className="text-cream/35 text-[10px] uppercase tracking-[0.25em]">
-                  Eingereicht {new Date(r.created_at).toLocaleString("de-DE", { dateStyle: "medium", timeStyle: "short" })}
+                  Eingereicht {new Date(r.created_at).toLocaleString("de-DE", { dateStyle: "medium", timeStyle: "short", timeZone: "Europe/Berlin" })}
                 </p>
 
                 <AdminControls key={r.updated_at}

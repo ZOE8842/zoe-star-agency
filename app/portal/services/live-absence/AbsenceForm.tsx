@@ -121,7 +121,7 @@ export function AbsenceForm({ history }: Props) {
 
           <div>
             <label className="eyebrow text-cream/65 mb-2.5 block">
-              Nachricht {reason === "sonstiges" ? "(empfohlen)" : "(optional)"}
+              Nachricht {reason === "sonstiges" ? "(Pflicht)" : "(optional)"}
             </label>
             <textarea
               value={note}

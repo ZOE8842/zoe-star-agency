@@ -7,7 +7,7 @@ async function render(role, mode = "") {
     calls.push(new URL(url).searchParams);
     if (mode === "load") return Response.json({ message: "private" }, { status: 403 });
     return Response.json([{
-      id: "job", profile_id: mode === "other" ? "other" : "me",
+      id: "00000000-0000-4000-8000-0000000000aa", profile_id: mode === "other" ? "other" : "me",
       kind: mode === "image" ? "image" : "video_file", created_at: "2026-01-02",
       status: mode === "failed" ? "failed" : "in_review", error_message: "private",
       video_storage_path: mode === "image" ? image : file,
@@ -29,7 +29,7 @@ async function render(role, mode = "") {
     "@/components/content-helper/SummaryRenderer": { SummaryRenderer: () => null },
     "./AdminTriggerPanel": { AdminTriggerPanel: () => null },
   });
-  const html = renderToStaticMarkup(await page.default({ params: Promise.resolve({ id: "job" }) }));
+  const html = renderToStaticMarkup(await page.default({ params: Promise.resolve({ id: "00000000-0000-4000-8000-0000000000aa" }) }));
   return { html, signs, calls };
 }
 test("Administration sieht Video nur bei passender Dateizuordnung und ohne automatischen Abruf", async () => {
@@ -57,4 +57,17 @@ test("Ladefehler und fehlgeschlagene Prüfung zeigen keine internen Details", as
     assert.match(html, /konnte nicht/);
     assert.doesNotMatch(html, /private/);
   }
+});
+test("Ungültige ID ergibt 404 ohne Datenbankabfrage", async () => {
+  // Keine UUID: notFound() vor jeder Abfrage (sonst Formatfehler als "nicht geladen")
+  const page = localModule("app/portal/services/content-helper/[id]/page.tsx", {
+    "react/jsx-runtime": require("react/jsx-runtime"),
+    "next/link": { __esModule: true, default: (props) => require("react").createElement("a", props) },
+    "next/navigation": { notFound() { throw new Error("not-found"); } },
+    "@/lib/supabase/auth-helpers": { getAuthedProfile: async () => ({ supabase: { from() { throw new Error("abgefragt"); } }, profile: { id: "me", role: "admin" } }) },
+    "@/components/PortalNav": { PortalNav: () => null },
+    "@/components/content-helper/SummaryRenderer": { SummaryRenderer: () => null },
+    "./AdminTriggerPanel": { AdminTriggerPanel: () => null },
+  });
+  await assert.rejects(page.default({ params: Promise.resolve({ id: "job" }) }), /not-found/);
 });

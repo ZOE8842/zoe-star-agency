@@ -22,6 +22,10 @@ const STATUSES = [
   { v: "rejected", l: "Abgelehnt" },
 ];
 
+// Die Zeile wird nach dem Speichern mit neuem updated_at neu aufgebaut (key).
+// Damit die Bestaetigung nicht sofort verschwindet, uebersteht sie genau einen Neuaufbau.
+const carried = new Map<string, string>();
+
 export function AdminControls({ row }: { row: Row }) {
   const router = useRouter();
   const [status, setStatus] = useState(row.status);
@@ -32,7 +36,11 @@ export function AdminControls({ row }: { row: Row }) {
   const options = berlinInstants(scheduled);
   const changedTime = scheduled !== original || !!choice;
   const [saving, setSaving] = useState(false);
-  const [msg, setMsg] = useState<string | null>(null);
+  const [msg, setMsg] = useState<string | null>(() => {
+    const m = carried.get(row.id) ?? null;
+    carried.delete(row.id);
+    return m;
+  });
 
   async function save() {
     if (saving) return;
@@ -51,7 +59,9 @@ export function AdminControls({ row }: { row: Row }) {
         ...(changedTime ? { scheduled_for: scheduled ? choice || options[0] : null } : {}),
       });
       if (!r.ok) return setMsg(r.error || "Speichern fehlgeschlagen.");
-      setMsg(r.warning ?? "Gespeichert.");
+      const done = r.warning ?? "Gespeichert.";
+      setMsg(done);
+      carried.set(row.id, done);
       router.refresh();
     } catch {
       setMsg("Speicherstand unklar. Bitte vor einem neuen Versuch aktualisieren.");
