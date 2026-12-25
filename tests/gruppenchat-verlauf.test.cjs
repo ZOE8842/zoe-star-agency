@@ -23,7 +23,7 @@ const reply=compile("app/portal/inbox/group/[id]/GroupReplyForm.tsx");
 const time=i=>new Date(Date.UTC(2025,0,1,0,i)).toISOString();
 function fixture({fault="",n=230,staff=false,member=true,large=false}={}){
   const marks=[],calls=[],sizes=[],problems=[];
-  const profile={id:"me",role:staff?"admin":"creator"};
+  const profile={id:"me",role:staff==="manager"?"manager":staff?"admin":"creator"};
   const sr={from(table){
     const filters={},order=[];
     const chain={
@@ -118,6 +118,10 @@ test("Leerer Verlauf, fehlende Mitgliedschaft und reine Teamansicht",async()=>{
   const denied=fixture({member:false});
   await assert.rejects(denied.render(),/404/);
   assert.equal(denied.calls.length,0);
+  const outside=fixture({staff:"manager",member:false});
+  await assert.rejects(outside.render(),/404/);
+  assert.equal(outside.calls.length,0);
+  assert.match(await fixture({staff:"manager"}).render(),/M-230!/);
   const staff=fixture({staff:true,member:false});
   await staff.render();
   assert.equal(staff.marks.length,0);
@@ -172,14 +176,14 @@ test("Antwort aus dem Verlauf kehrt nur nach Erfolg zur neuesten Seite zurück",
   }
 });
 
-function delivery(fault=""){
+function delivery(fault="",role="creator"){
   const writes=[],updates=[],invalidations=[];
   const from=table=>{
     const f={};
     const q={
       select(){return q},eq(k,v){f[k]=v;return q},
-      single:async()=>({data:table==="profiles"?{role:"creator"}:fault==="insert"?null:{id:"sent"}}),
-      maybeSingle:async()=>({data:table==="conversations"?{type:["channel","dm"].includes(fault)?fault:"group"}:{role:"member"}}),
+      single:async()=>({data:table==="profiles"?{role}:fault==="insert"?null:{id:"sent"}}),
+      maybeSingle:async()=>({data:table==="conversations"?{type:["channel","dm"].includes(fault)?fault:"group"}:fault==="outside"?null:{role:"member"}}),
       insert(data){writes.push(data);return q},
       update(data){f.data=data;return q},
       or(condition){
@@ -196,8 +200,18 @@ function delivery(fault=""){
     "@supabase/supabase-js":{createClient:()=>({from})},
     "@/lib/audit/log":{},
   });
-  return {writes,updates,invalidations,submit:()=>mod.sendToConversation({conversationId:"g",body:"Lokales Beispiel",requires_ack:true})};
+  return {writes,updates,invalidations,mod,submit:()=>mod.sendToConversation({conversationId:"g",body:"Lokales Beispiel",requires_ack:true})};
 }
+test("Manager brauchen Mitgliedschaft zum Senden und Verwalten",async()=>{
+  const f=delivery("outside","manager");
+  for(const result of [await f.submit(),await f.mod.addConversationMember("g","me"),await f.mod.removeConversationMember("g","other")]){
+    assert.equal(result.ok,false);
+    assert.match(result.error,/Kein Zugriff/);
+  }
+  assert.deepEqual(f.writes,[]);
+  assert.deepEqual(f.updates,[]);
+  assert.equal((await delivery("channel","manager").submit()).ok,true);
+});
 test("Zeitstempel für Gruppe und Absender dürfen nur vorwärts laufen",async()=>{
   const f=delivery();
   const r=await f.submit();

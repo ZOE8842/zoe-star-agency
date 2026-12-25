@@ -31,7 +31,9 @@ function fixture(fault=""){
     const filters={},order=[];
     const c={
       select(){return c},in(k,ids){filters[k]=ids;return c},eq(k,v){filters[k]=v;return c},order(k){order.push(k);return c},
-      maybeSingle:async()=>fault==="load"?{error:{message:"internal"}}:
+      maybeSingle:async()=>table==="conversation_members"?
+        {data:fault!=="outside" && filters.profile_id==="p0" && filters.conversation_id==="g"?{id:"cm"}:null}:
+        fault==="load"?{error:{message:"internal"}}:
         {data:{id:"g",type:fault==="direct"?"dm":"group",title:"Beispiel",created_at:"2026-01-01"}},
       async range(a,b){
         if(fault===table)return {error:{message:"internal"}};
@@ -92,6 +94,7 @@ test("Fehlende oder verkürzte Liste führt nicht zu falschen Aktionen",async()=
   assert.doesNotMatch(await fixture("profiles").render(create),/CREATE/);
   assert.doesNotMatch(await fixture("profiles").render(),/ADD/);
   await assert.rejects(fixture("direct").render(),/404/);
+  await assert.rejects(fixture("outside").render(),/404/);
 });
 for(const [file,fn,field,limit] of [["new/CreateGroupForm","CreateGroupForm","members",40],["[id]/MemberActions","AddMemberButton","candidates",20]]){
   test(fn+" erreicht weitere Treffer ohne Änderung an der Auswahl",()=>{
