@@ -107,6 +107,7 @@ export default async function AdminContentHelper({ searchParams }: ServiceProps)
                     {r.cost_usd && Number(r.cost_usd) > 0 && <> · ${Number(r.cost_usd).toFixed(2)}</>}
                   </span>
                   <Link
+                    prefetch={false}
                     href={`/portal/services/content-helper/${r.id}`}
                     className="text-champagne hover:text-champagne-300"
                   >

@@ -1,7 +1,6 @@
 import { ownContentFile } from "@/lib/services/content-file";
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { createClient as createSrClient } from "@supabase/supabase-js";
 import { getAuthedProfile } from "@/lib/supabase/auth-helpers";
 import { PortalNav } from "@/components/PortalNav";
 import { SummaryRenderer } from "@/components/content-helper/SummaryRenderer";
@@ -57,25 +56,31 @@ export default async function ContentHelperDetailPage({ params }: Props) {
     .eq("id", id);
   if (!isAdmin) q = q.eq("profile_id", profile.id);
 
-  const { data: job } = await q.maybeSingle();
-  if (!job) notFound();
+  const { data: job, error: loadError } = await q.maybeSingle();
+  const back = isAdmin ? "/portal/admin/services/content-helper" : "/portal/services/content-helper";
+  if (loadError) return (
+    <main className="container-luxe py-12">
+      <p role="alert">Die Prüfung konnte nicht geladen werden.</p>
+      <Link href={back} className="text-champagne">Zur Übersicht</Link>
+    </main>
+  );
+  if (!job || (!isAdmin && job.profile_id !== profile.id)) notFound();
 
   const aiScore = (job.ai_score as Record<string, unknown> | null) ?? null;
   const summary = (job.summary as Record<string, unknown> | null) ?? null;
 
-  // Hero-Image (nur kind=image): signed URL fuer 1h aus private Bucket holen.
-  // Service-Role-Client noetig, weil creator-content private ist.
+  // Private Vorschau mit den Rechten der Sitzung (Migration 0014).
+  // Videos nur für die manuelle Prüfung in der Administration laden.
   let previewUrl: string | null = null;
-  if (job.kind === "image" && ownContentFile(job.profile_id, job.kind, job.video_storage_path) && process.env.SUPABASE_SERVICE_ROLE_KEY) {
-    const sr = createSrClient(
-      process.env.NEXT_PUBLIC_SUPABASE_URL!,
-      process.env.SUPABASE_SERVICE_ROLE_KEY,
-      { auth: { autoRefreshToken: false, persistSession: false } },
-    );
-    const { data: signed } = await sr.storage
-      .from("creator-content")
-      .createSignedUrl(job.video_storage_path as string, 3600);
-    previewUrl = signed?.signedUrl ?? null;
+  if ((job.kind === "image" || (isAdmin && job.kind === "video_file")) &&
+      ownContentFile(job.profile_id, job.kind, job.video_storage_path)) {
+    try {
+      const { data, error } = await supabase.storage.from("creator-content")
+        .createSignedUrl(job.video_storage_path, 3600);
+      if (!error) previewUrl = data?.signedUrl ?? null;
+    } catch {
+      // Das Ergebnis bleibt auch bei vorübergehendem Speicherausfall lesbar.
+    }
   }
 
   // Kurzfazit aus ai_score extrahieren (siehe content-prompts.ts Schema)
@@ -120,10 +125,10 @@ export default async function ContentHelperDetailPage({ params }: Props) {
       <main className="container-luxe relative z-10 py-12 md:py-16 max-w-2xl">
         <div className="mb-10">
           <Link
-            href="/portal/services/content-helper"
+            href={back}
             className="text-cream/45 hover:text-champagne text-[11px] uppercase tracking-[0.25em] inline-flex items-center"
           >
-            ← Content Helfer
+            ← {isAdmin ? "Prüfliste" : "Content Helfer"}
           </Link>
         </div>
 
@@ -205,7 +210,17 @@ export default async function ContentHelperDetailPage({ params }: Props) {
           </div>
         )}
 
-        {/* Video-Upload-Original: kein interner Pfad, nur Datum. */}
+        {isAdmin && job.kind === "video_file" && (
+          previewUrl ? (
+            <section className="mb-6">
+              <video controls playsInline preload="none" src={previewUrl} aria-label="Eingereichtes Video"
+                className="w-full max-h-[60vh] bg-ink border border-champagne/15" />
+              <a href={previewUrl} target="_blank" rel="noopener noreferrer" className="text-champagne text-sm">
+                Originalvideo öffnen
+              </a>
+            </section>
+          ) : <p role="alert" className="text-cream/60 mb-6">Video nicht verfügbar. Bitte den Upload prüfen.</p>
+        )}
         {job.video_storage_path && job.kind === "video_file" && (
           <div className="border border-champagne/15 p-4 md:p-5 mb-6">
             <p className="eyebrow mb-2">Original-Datei</p>
@@ -220,10 +235,10 @@ export default async function ContentHelperDetailPage({ params }: Props) {
           </div>
         )}
 
-        {job.status === "submitted" && (
+        {(job.status === "submitted" || job.status === "in_review") && (
           <div className="border border-champagne/15 p-5 md:p-7 mb-6">
             <p className="font-display italic text-cream text-xl mb-2">
-              In Pruefung.
+              {job.status === "in_review" ? "In manueller Prüfung." : "Eingereicht."}
             </p>
             <p className="text-cream/65 text-sm leading-relaxed">
               Wir schauen uns deinen Content an und melden uns mit konkreten
@@ -244,10 +259,10 @@ export default async function ContentHelperDetailPage({ params }: Props) {
           </div>
         )}
 
-        {job.status === "failed" && job.error_message && (
+        {job.status === "failed" && (
           <div className="border border-red-400/40 bg-red-400/5 p-5 mb-6">
             <p className="eyebrow text-red-300 mb-2">Fehler</p>
-            <p className="text-red-300/85 text-sm">{job.error_message}</p>
+            <p className="text-red-300/85 text-sm">Die Prüfung konnte nicht abgeschlossen werden.</p>
           </div>
         )}
 
