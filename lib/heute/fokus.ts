@@ -69,12 +69,22 @@ export function berlinDay(now: number): BerlinDay {
   return { day: `${p.year}-${p.month}-${p.day}`, weekday, dom: d, daysInMonth: new Date(Date.UTC(y, m, 0)).getUTCDate() };
 }
 
-/** Ende des Berliner Tages als ms (fuer "Frist 24:00"). */
+/** Frist 24:00 ist die folgende Berliner Mitternacht, auch an 23- und 25-Stunden-Tagen. */
 export function berlinDayEnd(now: number): number {
-  const fmt = new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Berlin", hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23" });
-  const p = Object.fromEntries(fmt.formatToParts(new Date(now)).map((x) => [x.type, x.value]));
-  const since = ((+p.hour * 60 + +p.minute) * 60 + +p.second) * 1000 + (now % 1000);
-  return now - since + 86_400_000;
+  const [year, month, day] = berlinDay(now).day.split("-").map(Number);
+  const target = Date.UTC(year, month - 1, day + 1);
+  const fmt = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Europe/Berlin", year: "numeric", month: "2-digit", day: "2-digit",
+    hour: "2-digit", minute: "2-digit", hourCycle: "h23",
+  });
+  let t = target;
+  for (let i = 0; i < 3; i++) {
+    const p = Object.fromEntries(fmt.formatToParts(t).map(x => [x.type, x.value]));
+    const wall = Date.UTC(+p.year, +p.month - 1, +p.day, +p.hour, +p.minute);
+    if (wall === target) break;
+    t += target - wall;
+  }
+  return t;
 }
 
 const hm = (t: number) => new Date(t).toLocaleString("de-DE", { timeZone: "Europe/Berlin", weekday: "short", hour: "2-digit", minute: "2-digit" });

@@ -63,6 +63,18 @@ test('Fokus: Wochentage Berlin (Mo, Sa, So mit Frist 24:00) und Monatsanfang/-en
   assert.ok(keys(F.focusTasks(base({now: Date.parse('2026-12-30T10:00:00Z'), market: 'FR'}))).includes('endspurt'))
 })
 
+for (const [season, moments, end] of [
+  ['Sommerzeit', ['2026-03-28T23:00:00.123Z', '2026-03-29T00:59:59Z', '2026-03-29T01:00:00Z'], '2026-03-29T22:00:00Z'],
+  ['Winterzeit', ['2026-10-24T22:00:00.123Z', '2026-10-25T00:30:00Z', '2026-10-25T01:30:00Z'], '2026-10-25T23:00:00Z'],
+]) test('Fokus: unveränderte Sonntagsfrist vor und nach Wechsel auf ' + season, () => {
+  for (const iso of moments) {
+    const now = Date.parse(iso)
+    const tasks = F.focusTasks(base({ now, pushesToday: 2 }))
+    for (const key of ['push-ruecklauf', 'pushes'])
+      assert.equal(tasks.find(t => t.key === key).dueAt, Date.parse(end), iso + ' ' + key)
+  }
+})
+
 test('Fokus: Frist innerhalb 24 Std. steht oben, Berliner Tag stimmt um Mitternacht', () => {
   const sun = Date.parse('2026-12-27T09:00:00Z')
   const t = F.focusTasks(base({now: sun, supporter: 1, pushOpen: {open: 1, deadlineAt: null}}))
