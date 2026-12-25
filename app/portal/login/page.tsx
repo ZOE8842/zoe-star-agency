@@ -109,7 +109,7 @@ function LoginForm() {
           placeholder="Dein Portal-Passwort"
           autoComplete="current-password"
         />
-        <p className="text-cream/75 text-sm mt-2">
+        <p className="hidden sm:block text-cream/75 text-sm mt-2">
           Nutze dein persönliches ZOE-Portal-Passwort.
         </p>
       </div>

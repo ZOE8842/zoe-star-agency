@@ -43,6 +43,11 @@ test("Anmeldung auf schmalen Geräten bleibt lesbar und die Schaltfläche erreic
       assert.equal(logo.height,logo.width);
       console.log(width,height,paused,Math.round(b.y+b.height));
       assert.ok(b.height>=44 && b.y+b.height<=height);
+      if(width<640){
+        const field=await p.locator("#password").boundingBox();
+        // A21s mit geöffneter Tastatur: 84 px unter dem Passwortfeld.
+        assert.ok(b.y + b.height - (field.y + field.height) <= 84);
+      }
       assert.equal(await p.evaluate(()=>document.documentElement.scrollWidth),width);
       assert.equal(await p.locator('a[href="/portal/signup"]').count(),paused?0:1);
       await email.focus();
