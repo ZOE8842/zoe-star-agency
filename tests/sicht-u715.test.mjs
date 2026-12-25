@@ -25,7 +25,8 @@ test('A2: ein Kennzahlen-Block, eine Zeitangabe, keine doppelten Overview-Kachel
   assert.match(ui, /const restKeys=OV_KEYS\.filter\(k=>!replaced\(k\)&&k!=='liveNow'\)/)
   assert.match(ui, /const liveNowRow=d\?liveRow\(\[pick\(M,'liveNow'\)\]\.filter\(keep\)\.map\(mark\)\[0\]\):'';/)
   assert.match(ui, /const showSrc=iS!=='ok'\|\|!!older;/)
-  assert.match(ui, /'Backstage Tageskarte '\+b\.market\+' \(übrige Kacheln\)'\)/)
+  assert.match(ui, /'Backstage Tageskarte '\+b\.market\+' · '\+restKeys\.map\(k=>pick\(M,k\)\)\.filter\(keep\)\.map\(m=>m\.label\)\.join\(', '\)/)
+  assert.doesNotMatch(ui, /übrige Kacheln/) // TEAMCHECK B4/R7
 })
 
 test('Beschriftung: "LIVE heute" / "gültig LIVE heute" statt "Creator LIVE"', async () => {

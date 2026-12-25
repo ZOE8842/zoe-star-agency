@@ -144,7 +144,7 @@ test("Anzeige: Banner unvollstaendig, '–' mit Grund, keine LIVE-Aktion bei eig
   };
   const html = UI.ownTable(res);
   assert.match(html, /ownlist warn/);
-  assert.match(html, /Unvollständig · 2 von 3/);
+  assert.match(html, /Quelle unvollständig · 2 von 3/);
   // Update 3 (Nesip 20.12., Korrektur 13:05): keine Wiedergabe eigener LIVEs in ZOE (kein Rahmen,
   // kein "LIVE ansehen"), der externe TikTok-Link bleibt.
   assert.doesNotMatch(html, /bs-open|iframe|room-test|LIVE ansehen|Kein Bild in ZOE/);
@@ -177,11 +177,11 @@ test("Doppelte Eintraege: nie 'vollstaendig'", () => {
 test("B4: Banner nennt Zustand und Zahl einmal, Grund bzw. Bestätigung bleiben", () => {
   const count = (html, re) => (html.match(re) || []).length;
   const voll = UI.ownBanner(M.ownListState(3, 3, false, ""));
-  assert.match(voll, /Vollständig · 3 von 3 LIVE/);
+  assert.match(voll, /Quelle vollständig · 3 von 3 LIVE/);
   assert.equal(count(voll, /3 von 3/g), 1, "Zahl nicht doppelt");
   assert.equal(count(voll, /[Vv]ollständig/g), 1, "Zustand nicht doppelt");
   const teil = UI.ownBanner(M.ownListState(8, 17, false, ""));
-  assert.match(teil, /Unvollständig · 8 von 17 geladen/);
+  assert.match(teil, /Quelle unvollständig · 8 von 17 geladen/);
   assert.equal(count(teil, /8 von 17/g), 1);
   // unklarer Stand: der Grund bleibt sichtbar (REGEL-0646 und Warnungen inhaltlich gleich)
   assert.match(UI.ownBanner(M.ownListState(2, 3, true, "Stand 12:00 veraltet")), /Stand unklar[^]*<small>Stand 12:00 veraltet<\/small>/);

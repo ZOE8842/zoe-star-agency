@@ -6,15 +6,15 @@
    - Backstage-LIVE-Analyse: direkt in der autorisierten Teamliste und im Profil. */
 
 // Kopfzeile ueber der Liste: Zustand der eigenen LIVE-Liste
-function ownBanner(list){
+function ownBanner(list,asOf){
  if(!list)return '';
  const cls={complete:'ok',incomplete:'warn',empty:'ok',unclear:'warn'}[list.state]||'warn';
- const head={complete:'Vollständig',incomplete:'Unvollständig',empty:'Niemand LIVE',unclear:'Stand unklar'}[list.state]||'Stand unklar';
+ const head={complete:'Quelle vollständig',incomplete:'Quelle unvollständig',empty:'Niemand LIVE',unclear:'Stand unklar'}[list.state]||'Stand unklar';
  const count=list.total==null?fmt(list.shown)+' geladen, Gesamtzahl unbekannt':fmt(list.shown)+' von '+fmt(list.total);
  // B4 (AUFTEILUNG-2212): Zustand und Zahl stehen schon in der Kopfzeile; die Notiz nur zeigen, wenn sie etwas
  // hinzufuegt (Grund bei unklarem Stand, "bestaetigt" bei leerer Liste). Sonst stand dieselbe Zahl doppelt da.
  const extra=list.state==='unclear'||list.state==='empty'||!/\d+ von \d+/.test(list.note||'');
- return `<div class="ownlist ${cls}" role="status"><strong>${esc(head)} · ${count}${list.state==='complete'?' LIVE':list.state==='incomplete'?' geladen':''}</strong>${extra&&list.note?`<small>${esc(list.note)}</small>`:''}</div>`;
+ return `<div class="ownlist ${cls}" role="status"><strong>${esc(head)} · ${count}${list.state==='complete'?' LIVE':list.state==='incomplete'?' geladen':''}${asOf?' · Stand\u00a0'+esc(asOf):''}</strong>${extra&&list.note?`<small>${esc(list.note)}</small>`:''}</div>`;
 }
 
 // Karten-Korrektur P2-1: gerundete Backstage-Diamanten nie als exakte Zahl ("ca. 1.200").
@@ -61,6 +61,6 @@ function ownCell(label,value,note){
 function ownRow(p,room,url){
  const n=p.notes||{};
  return `<div class="ownrow" data-id="${esc(p.id)}"><button class="person" data-a="profile"><span class="avatar"><span class="portrait placeholder">${esc(String(p.handle).slice(0,2).toUpperCase())}</span></span><div><strong>@${esc(p.handle)}</strong><small>${p.live?'<i class="red"></i>LIVE':p.live===null?'LIVE unklar':'nicht LIVE'}</small></div></button>
- <div class="owncells">${ownCell('Diamanten',(p.diamondsRounded&&p.diamonds!=null?'<span title="gerundet">':'<span>')+stone()+diaVal(p)+'</span>'+(n.diamonds||!diaText(p)?'':diaMark(p))/* Karten-Korrektur: Grund vom Server nennt "berechnet" schon */,n.diamonds)}${ownCell(p.measuredDuration?'Dauer bei Messung':'Dauer',time(p.minutes),n.minutes)}${ownCell('Zuschauer',fmt(p.eyes),n.eyes)}${ownCell('Zuschauer gesamt',fmt(p.views),n.views)}</div>
+ <div class="owncells">${ownCell('Diamanten',(p.diamondsRounded&&p.diamonds!=null?'<span title="gerundet">':'<span>')+stone()+diaVal(p)+'</span>'+(n.diamonds||!diaText(p)?'':diaMark(p))/* Karten-Korrektur: Grund vom Server nennt "berechnet" schon */,n.diamonds)}${ownCell(p.measuredDuration?'Dauer bei Messung':'Dauer',time(p.minutes),n.minutes)}${ownCell('Zuschauer',fmt(p.eyes),n.eyes||(p.eyes==null?'nicht geliefert':''))}${ownCell('Zuschauer gesamt',fmt(p.views),n.views||(p.views==null?'nicht geliefert':''))}</div>
  ${url?`<div class="room-actions">${liveLink(url,p.handle)}</div>`:''}</div>`; /* Update 3 (Nesip 20.12.): keine Wiedergabe eigener LIVEs in ZOE, nur externer TikTok-Link */
 }

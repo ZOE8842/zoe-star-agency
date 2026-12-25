@@ -125,3 +125,9 @@ dialog.u7-leads .search input{flex:1;min-width:0;width:100%}
 .shell .u7-liverow.open-team svg{flex:none}
 /* Codex-P2 (B3/B4): Spaltenzahl nach Anzahl der Kennzahlen, damit auch bei mittleren Breiten kein 4+1 entsteht */
 @media(min-width:741px){.u7-kpis:has(>.tile:nth-child(4):last-child){grid-template-columns:repeat(4,minmax(0,1fr))}.u7-kpis:has(>.tile:nth-child(5):last-child){grid-template-columns:repeat(5,minmax(0,1fr))}.u7-kpis:has(>.tile:nth-child(6):last-child){grid-template-columns:repeat(3,minmax(0,1fr))}}
+/* TEAMCHECK-2226: Messzeit der LIVE-Karte, Vergleichshinweis, Filterzeile (Farben aus den Variablen, volle Deckkraft) */
+.u7-stand,.u7-cmpnote{margin:4px 0 0;font-size:12px;color:var(--sub)}
+.ownfilter{display:flex;flex-wrap:wrap;align-items:center;gap:4px 10px;margin:8px 0;padding:8px 12px;border:1px solid var(--line);border-radius:12px}
+.ownfilter small{color:var(--sub)}.ownfilter [data-a=clear]{min-height:44px;margin-left:auto}
+/* TEAMCHECK B7/R15: Rand des Suchfelds als Bedienelement mindestens 3:1 (vorher 1,28 hell, 1,72 dunkel) */
+.shell label.search{border-color:color-mix(in srgb,var(--sub) 72%,var(--surface))}

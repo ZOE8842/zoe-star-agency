@@ -198,7 +198,7 @@ function mount(el,api,opts={}){
  }
  function tools(){
  const c=result.counts;
- return `<div class="tools"><label class="search">${ic('Search')}<input id="find" type="search" autocomplete="off" placeholder="Creator suchen" aria-label="Creator suchen" value="${esc(search)}"></label>${['live','master','own'].includes(view)?btn('watch',watchInner(),'filter '+(only||support!=='all'?'chosen':'')):''}<div class="grow"></div><label class="sort">${ic('ArrowDownWideNarrow',18)}<select aria-label="Sortieren">${Object.entries({diamonds:'Diamanten',eyes:'Zuschauer',minutes:'Dauer',name:'Name A–Z'}).map(([v,k])=>`<option value="${v}" ${order===v?'selected':''}>${k}</option>`).join('')}</select>${ic('ChevronDown',15)}</label>${view==='own'?'<div class="switch">'+icon('grid','LayoutGrid','Kacheln',on(layout,'grid'),19,layout==='grid')+icon('list','List','Listenansicht',on(layout,'list'),19,layout==='list')+'</div>':''}</div>`;
+ return `<div class="tools"><label class="search">${ic('Search')}<input id="find" type="search" autocomplete="off" placeholder="Creator suchen" aria-label="Creator suchen" value="${esc(search)}"></label>${['live','master','own'].includes(view)?btn('watch',watchInner(),'filter '+(only||support!=='all'?'chosen':'')):''}<div class="grow"></div><label class="sort">${ic('ArrowDownWideNarrow',18)}<select aria-label="Sortieren (Zahlen absteigend, Name aufsteigend)">${Object.entries({diamonds:'Diamanten ↓ meiste zuerst',eyes:'Zuschauer ↓ meiste zuerst',minutes:'Dauer ↓ längste zuerst',name:'Name A–Z'}).map(([v,k])=>`<option value="${v}" ${order===v?'selected':''}>${k}</option>`).join('')}</select>${ic('ChevronDown',15)}</label>${view==='own'?'<div class="switch">'+icon('grid','LayoutGrid','Kacheln',on(layout,'grid'),19,layout==='grid')+icon('list','List','Listenansicht',on(layout,'list'),19,layout==='list')+'</div>':''}</div>`;
  }
  const watchInner=()=>ic('Star',17)+(support==='gift'?'Geschenke':support==='visit'?'Besuche':'Supporter')+(view==='live'&&support==='all'&&!liveUnavailable()&&result.counts.watch?'<b>'+fmt(result.counts.watch)+'</b>':'');
  /* ZOE-Patch P5: Kopfbereich getrennt von Suchfeld/Werkzeugen, damit der stille Refresh ihn erneuern kann */
@@ -206,7 +206,7 @@ function mount(el,api,opts={}){
  function top(){
  const c=result.counts,live=view==='live',master=view==='master';
  let extras=live?(stale||bgFailed||((result.feedOK===false||result.sourceOK===false)&&c.live!=null)?'<span class="pill">Stand veraltet</span>':(c.live==null?`<span class="pill" title="${esc(result.liveReason||'')}">Stand unklar${result.liveReason?' · '+esc(result.liveReason):''}</span>`/* B3: keine 0 ohne aktuelle Quelle */:`<span class="pill"><i class="red"></i>${fmt(c.live)} live</span>`))/* ZOE-Patch P1/P6 */:master&&api.demo?btn('reimport',ic('RefreshCw',15)+'Import testen','filter'):'';
- return head(extras)+`<div class="sub">${/* ZOE-1.1: c.master ist KEINE Masterlisten-Groesse, sondern Masterprofile, die im 6-h-Fenster in Raeumen gesichtet wurden ("52") */''}${live?'Nur geprüft freie LIVEs'+(!liveUnavailable()&&Number.isSafeInteger(c.pruefung)&&c.pruefung>0?' · '+fmt(c.pruefung)+' für dich noch ungeprüft'/* Hotfix 7.1.6 (P1-1): keine Abholung belegt, deshalb nicht "in Prüfung" */:'')+' · Ablehnen gilt dauerhaft nur für dich':master?masterSub():view==='mine'?'Nur deine Reservierungen':view==='off'?'Globale Ausschlüsse (alter roter Knopf), bleiben bis zum bestätigten Aktivieren.':view==='hidden'?'Nur für dich ausgeblendet. Alle anderen sehen diese Profile weiter.':ownStatus()}${live?' · '+esc(result.summary.asOf):view==='own'&&result.teamOK!==false?' · '+esc(result.teamAsOf||result.summary.asOf):''}</div>`+
+ return head(extras)+`<div class="sub">${/* ZOE-1.1: c.master ist KEINE Masterlisten-Groesse, sondern Masterprofile, die im 6-h-Fenster in Raeumen gesichtet wurden ("52") */''}${live?'Nur geprüft freie LIVEs'+(!liveUnavailable()&&Number.isSafeInteger(c.pruefung)&&c.pruefung>0?' · '+fmt(c.pruefung)+' für dich noch ungeprüft'/* Hotfix 7.1.6 (P1-1): keine Abholung belegt, deshalb nicht "in Prüfung" */:'')+' · Ablehnen gilt dauerhaft nur für dich':master?masterSub():view==='mine'?'Nur deine Reservierungen':view==='off'?'Globale Ausschlüsse (alter roter Knopf), bleiben bis zum bestätigten Aktivieren.':view==='hidden'?'Nur für dich ausgeblendet. Alle anderen sehen diese Profile weiter.':ownStatus()}${/* TEAMCHECK B5/R1: Uhrzeit mit Quelle benennen */live?' · Scout-Feed '+(/\d\d:\d\d/.test(String(result.summary.asOf))?'Stand ':'')+esc(result.summary.asOf):view==='own'&&result.teamOK!==false?(result.teamAsOf?' · Team-Liste Stand '+esc(result.teamAsOf):' · Stand '+esc(result.summary.asOf)):''}</div>`+
  (view==='own'&&!api.demo?'<div class="tabs">'+btn('own-now','Jetzt LIVE',liveOnly?'on':'')+btn('own-all','Alle Creator',liveOnly?'':'on')+'</div>':'')+
  (master||view==='off'||view==='hidden'?`<div class="tabs">${btn('go-hidden',tag('Ausgeblendet',c.hidden),on(view,'hidden'))}${btn('go-off',tag('Global aus',c.off),on(view,'off'))}</div>`:'');
  }
@@ -287,7 +287,10 @@ function mount(el,api,opts={}){
  }
  if(view==='own'&&liveOnly&&!api.demo&&result.ownList&&(!search&&support==='all'||total>0)){
    const available=items.filter(p=>p.own&&p.market===market&&p.live===true);
-   return ownBanner(result.ownList)+(available.length?'<div class="ownrows '+(layout==='grid'?'room-grid':'')+'">'+available.map(p=>ownRow(p,testURL(p),liveURL(p))).join('')+'</div>':'');
+   /* TEAMCHECK B6/R4: Banner beschreibt die Quelle; bei aktivem Filter steht getrennt, wie viele angezeigt werden */
+   const fil=[search?'Suche „'+esc(search)+'“':'',support!=='all'?'Supporter':''].filter(Boolean).join(', ');
+   const filLine=fil?'<div class="ownfilter" role="status"><strong>'+fmt(available.length)+' von '+(result.ownList.total==null?'?':fmt(result.ownList.total))+' LIVE angezeigt</strong><small>Filter: '+fil+'</small>'+btn('clear','Filter löschen','link')+'</div>':'';
+   return ownBanner(result.ownList,result.teamAsOf)+filLine+(available.length?'<div class="ownrows '+(layout==='grid'?'room-grid':'')+'">'+available.map(p=>ownRow(p,testURL(p),liveURL(p))).join('')+'</div>':'');
  }
  if(!total&&view==='master'&&!search&&!only&&support==='all'){
    const n=result.diagnose?.coverage?.masterTotal;
@@ -472,7 +475,7 @@ function mount(el,api,opts={}){
  /* POSTFACHDESIGN-2224: "Jetzt LIVE" als kompakte Zeile mit eigener Messzeit statt einer einzelnen
     kleinen Kachel; Kennzeichnungen (Art, veraltet ab 15 Min., Grund bei fehlendem Wert) bleiben. */
  const liveRow=m=>{if(!m)return '';const team=Number.isFinite(m.teamMeasuredAt),at=team?m.teamMeasuredAt:overviewAt;
-   const note=m.old||m.state==='missing'||team&&m.note?(m.note||m.period):'Stand '+bhm(at);
+   const note=m.old||m.state==='missing'||team&&m.note?(m.note||m.period):'Stand\u00a0'+(Number.isFinite(at)?bhm(at):'unbekannt');
    return `<button type="button" data-a="go-own" class="u7-liverow open-team${m.state==='missing'?' miss':''}" title="${esc(m.source+' · '+m.period)}"><small>${esc(m.label)}</small><strong>${mval(m)}</strong><span class="tags">${mtag(m)}${m.old?'<em class="kind k-old">veraltet</em>':''}</span><small class="why">${esc(note)}</small>${ic('ChevronRight',18)}</button>`};
  const liveNowRow=d?liveRow([pick(M,'liveNow')].filter(keep).map(mark)[0]):'';
  if(I&&I.state!=='ok'||!ind.length){
@@ -481,7 +484,7 @@ function mount(el,api,opts={}){
    // Codex-P2 (B3/B4): auch ohne Kennzahlen steht Jetzt LIVE als Zeile mit eigener Messzeit
    return hero+indHtml+srcLine({...d,stale:overviewStale},'Backstage Tageskarte '+b.market)+`<div class="tiles">${tilesFor(OV_KEYS.filter(k=>k!=='liveNow'))}</div>`+liveNowRow;
  }
- const kpis=ind.map(i=>`<div class="tile" role="listitem"><small>${esc(i.label)}</small><strong>${esc(uval(i.value,i.unit))}</strong><small class="why" title="${esc(vsYesterday(i))}">${/* Hotfix 7.1.4: nur der Wert von gestern, keine Prozent-Veraenderung */i.same!=null?'gestern '+esc(uval(i.same,i.unit)):i.value==null?'kein Wert in der Messung':'gestern: –'}</small>${/* B4 (AUFTEILUNG-2212): Quelle und Messzeit am Wert; Warnungen (REGEL-0646) bleiben in der Zeile darunter */''}<small class="why src">Backstage · Stand ${esc(bhm(iT))}</small></div>`).join('');
+ const kpis=ind.map(i=>`<div class="tile" role="listitem"><small>${esc(i.label)}</small><strong>${esc(uval(i.value,i.unit))}</strong><small class="why" title="${esc(vsYesterday(i))}">${/* Hotfix 7.1.4: nur der Wert von gestern, keine Prozent-Veraenderung */i.same!=null?'gestern '+esc(uval(i.same,i.unit)):i.value==null?'kein Wert in der Messung':'gestern: –'}</small>${/* B4 (AUFTEILUNG-2212): Quelle und Messzeit am Wert; Warnungen (REGEL-0646) bleiben in der Zeile darunter */''}<small class="why src">Backstage · Stand&nbsp;${Number.isFinite(iT)?esc(bhm(iT)):'unbekannt'}</small></div>`).join('');
  /* Codex-P2: eine Overview-Kachel entfaellt nur, wenn die Kennzahl sie mit Wert ersetzt; uebrige Kacheln
     behalten ihre eigene (aeltere) Messzeit samt Veraltet-Hinweis */
  const byKey=Object.fromEntries(items.map(i=>[i.key,i]));
@@ -495,7 +498,10 @@ const restKeys=OV_KEYS.filter(k=>!replaced(k)&&k!=='liveNow'),rest=d?tilesFor(re
  /* POSTFACHDESIGN-2224: Die Messzeit steht an jedem Wert. Die Sammelzeile bleibt nur bei Warnungen (Alter, veraltet,
     unplausibel, fehlt; REGEL-0646) oder wenn Tageswert und Kennzahlen verschiedene Messzeiten haben. */
  const showSrc=iS!=='ok'||!!older;
- return hero+`<div class="u7-kpis${iOld?' old':''}" role="list">${kpis}</div>`+(showSrc?`<div class="srcline${iOld?' old':''}">Stand ${esc(bhm(kT))}${older}${iTxt} · Backstage · Vergleich = Wert von gestern laut Backstage</div>`:'')+(rest?srcLine({...d,stale:overviewStale},'Backstage Tageskarte '+b.market+' (übrige Kacheln)')+`<div class="tiles">${rest}</div>`:'')+liveNowRow;
+ /* TEAMCHECK B7/R6: Bedeutung von "gestern" bleibt sichtbar. Ob Backstage den ganzen Vortag oder dieselbe Uhrzeit
+    meint, ist dort nicht angegeben (day-value.ts); deshalb ehrlich so benannt. */
+ const cmpNote=showSrc?'':'<p class="u7-cmpnote">„gestern“ = Vergleichswert laut Backstage (ganzer Vortag oder gleiche Uhrzeit ist dort nicht angegeben)</p>';
+ return hero+`<div class="u7-kpis${iOld?' old':''}" role="list">${kpis}</div>`+cmpNote+(showSrc?`<div class="srcline${iOld?' old':''}">Stand ${esc(bhm(kT))}${older}${iTxt} · Backstage · Vergleich = Wert von gestern laut Backstage</div>`:'')+(rest?srcLine({...d,stale:overviewStale},'Backstage Tageskarte '+b.market+' · '+restKeys.map(k=>pick(M,k)).filter(keep).map(m=>m.label).join(', '))+`<div class="tiles">${rest}</div>`:'')+liveNowRow;
  }
  function monthBoard(b){
  const m=b.month,M=m.metrics,cur=pick(M,'monthDiamonds'),vs=pick(M,'monthVsPrev');
@@ -582,7 +588,7 @@ const restKeys=OV_KEYS.filter(k=>!replaced(k)&&k!=='liveNow'),rest=d?tilesFor(re
  const X=h&&h.extras;
  if(!X||X.state!=='ok'||!X.data){
   const reason=X?xstate(X)+(X.reason?' · '+esc(X.reason):''):'Nicht verbunden';
-  const notice='<p class="u7-off">Backstage-Zusatzdaten · '+reason+'</p>';
+  const notice='<p class="u7-off">Backstage-Zusatzdaten (Zur Überprüfung, Achtung Creator) · '+reason+'. Die Kennzahlen oben sind davon nicht betroffen.</p>';/* TEAMCHECK B7/R8 */
   // Die Lead-Liste hat eine eigene Quelle und bleibt unabhängig erreichbar.
   const leads=h?.leads;
   if(!leads||!api.leads)return notice;
@@ -605,9 +611,9 @@ const restKeys=OV_KEYS.filter(k=>!replaced(k)&&k!=='liveNow'),rest=d?tilesFor(re
  const s=result.summary,b=s.board,h=result.heute;
  const left=b||h?(month&&b?monthBoard(b):dayBoard(b,h)):`<div class="hero"><span>${stone()} Diamanten ${month?'im Monat':'heute'}</span><strong>${fmt(month?s.month:s.today)}</strong><span>${month?'Bonus bisher · '+(s.bonus==null?'–':fmt(s.bonus)+' $'):'Letzte Stunde · '+(s.growth==null?'–':'+'+fmt(s.growth))}</span></div>
  <div class="kpis"><div><small>${month?'Prognose':'Gestern'}</small><strong>${month?(s.forecast==null?'–':fmt(s.forecast)+' $'):fmt(s.yesterday)}</strong></div><div><small>Aktiv</small><strong>${fmt(s.active)}</strong></div><div><small>Gültig live</small><strong>${s.rate==null?'–':fmt(s.rate)+' %'}</strong></div><div><small>Jetzt live</small><strong>${fmt(stale||bgFailed||result.teamOK===false?null:result.counts.own)}</strong></div></div>`;
- const live=`<section class="u7-sec" id="u7-live" style="order:3"><div class="section"><h2><button type="button" data-a="go-own">Jetzt LIVE</button></h2>${btn('go-own','Alle ansehen','link')}</div>${liveHint(b)}<div class="rows">${result.items.slice(0,3).map(p=>row(p,true)).join('')||'<p>'+ownStatus()+'</p>'}</div></section>`;
+ const live=`<section class="u7-sec" id="u7-live" style="order:3"><div class="section"><h2><button type="button" data-a="go-own">Jetzt LIVE</button></h2>${btn('go-own','Alle ansehen','link')}</div><p class="u7-stand">Team-Liste Stand&nbsp;${esc(result.teamAsOf||'unbekannt')}</p>${liveHint(b)}<div class="rows">${result.items.slice(0,3).map(p=>row(p,true)).join('')||'<p>'+ownStatus()+'</p>'}</div></section>`;
  const period=(a,label,selected)=>`<button type="button" data-a="${a}" class="${selected?'on':''}" aria-pressed="${selected}">${label}</button>`;
- return head('<div class="switch">'+period('day','Tag',!month)+period('month','Monat',month)+'</div>')+`<div class="sub">${esc(market)} · ${esc(month&&b?.month?.measuredAt?berlin(b.month.measuredAt):s.asOf)}</div>
+ return head('<div class="switch">'+period('day','Tag',!month)+period('month','Monat',month)+'</div>')+`<div class="sub">${esc(market)} · ${/* TEAMCHECK B5/R1: jede Uhrzeit benennen */(t=>(month?'Monatsabruf':'Backstage-Übersicht')+(/\d\d:\d\d/.test(t)?' Stand '+t:': '+(t||'Stand unbekannt')))(String(month&&b?.month?.measuredAt?berlin(b.month.measuredAt):s.asOf??''))}</div>
  <div class="day u7">
  <div class="daycol">${sec('metrics',1,'Metriken','',left)}${sec('anreize',2,'Anreize','',anreize(h))}${sec('fokus',4,'Heute im Fokus','',fokus(h))}</div>
  <div class="daycol">${live}${sec('backstage',5,'Backstage','',backstage(h))}${sec('scout',6,'Scouting','',scoutShort())}</div>

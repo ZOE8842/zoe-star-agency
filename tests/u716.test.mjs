@@ -188,7 +188,7 @@ test('REGEL-0646: Markierungen der Diamanten-Kachel brechen um und werden nicht 
 
 test('B4 (AUFTEILUNG-2212): jede Tageskennzahl nennt Quelle und Messzeit am Wert', () => {
   const ui = read('vendor/zoe-ui/src/ui.js')
-  assert.match(ui, /<small class="why src">Backstage · Stand \$\{esc\(bhm\(iT\)\)\}<\/small><\/div>`\)\.join\(''\);/)
+  assert.match(ui, /<small class="why src">Backstage · Stand&nbsp;\$\{Number\.isFinite\(iT\)\?esc\(bhm\(iT\)\):'unbekannt'\}<\/small><\/div>`\)\.join\(''\);/)
 })
 
 test('B3/B4 (AUFTEILUNG-2212): Kennzahlen-Raster gleichmäßig und Trefferflächen 44 px', () => {
@@ -214,13 +214,13 @@ test('POSTFACHDESIGN-2224: Sammelzeile nur bei Warnung oder Quellenunterschied, 
   // Normalfall: keine Sammelzeile, Messzeit am Wert
   const n=board(day({},5,1),ind(1))
   assert.doesNotMatch(n,/Vergleich = Wert von gestern/)
-  assert.match(n,/<small class="why src">Backstage · Stand T1<\/small>/)
+  assert.match(n,/<small class="why src">Backstage · Stand&nbsp;T1<\/small>/)
   // Warnung (über 12 Min.): Sammelzeile mit Alter
   assert.match(board(day({},5,13),ind(13)),/class="srcline[^"]*">Stand [^<]*<b>vor 13 Min\.<\/b>[^]*Vergleich = Wert von gestern laut Backstage/)
   // Quellenunterschied: Kennzahlen älter als der Tageswert
   assert.match(board(day({},5,1),ind(6)),/Kennzahlen Stand T6[^]*Vergleich = Wert von gestern/)
   // Jetzt LIVE: eine Zeile mit eigener Messzeit (Übersicht bzw. Team-Liste), keine Einzelkachel
-  assert.match(n,/<button type="button" data-a="go-own" class="u7-liverow open-team"[^>]*><small>Jetzt LIVE<\/small><strong>3<\/strong>[^]*<small class="why">Stand T5<\/small>/)
+  assert.match(n,/<button type="button" data-a="go-own" class="u7-liverow open-team"[^>]*><small>Jetzt LIVE<\/small><strong>3<\/strong>[^]*<small class="why">Stand T5<\/small>/)
   assert.match(board(day({teamMeasuredAt:now-2*M,note:'vollständige Team-Liste, Stand 12:04'}),ind(1)),/u7-liverow[^]*<small class="why">vollständige Team-Liste, Stand 12:04<\/small>/)
   // veraltet ab 15 Min. bleibt sichtbar
   const alt=board(day({},20,1),ind(1))
@@ -247,7 +247,7 @@ test('Codex-P2 (B3/B4): Raster nach Anzahl, Jetzt LIVE als Zeile auch ohne Tages
   const d={market:'DE',day:{measuredAt:new Date(now-60000).toISOString(),stale:false,metrics:[{key:'diamonds',value:5,state:'exact'},{key:'total',value:9,state:'exact'},{key:'liveNow',label:'Jetzt LIVE',value:3,state:'exact',source:'S',period:'P'}]}}
   for (const h of [{indicators:{state:'failed',items:[],at:null,reason:'x'}}, null]) {
     const html=board(d,h)
-    assert.match(html,/u7-liverow[^]*Stand HH/)
+    assert.match(html,/u7-liverow[^]*Stand HH/)
     assert.doesNotMatch(html,/<i>liveNow<\/i>/,'keine Einzelkachel')
     assert.match(html,/<i>total<\/i>/,'übrige Kacheln bleiben')
   }
