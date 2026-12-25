@@ -26,10 +26,12 @@ export default function ProfileForm({
   const [busy, start] = useTransition();
   const [next, setNext] = useState<RecruitStatus>(status ?? "interesting");
   const [text, setText] = useState(note ?? "");
-  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const [msg, setMsg] = useState<{ ok: boolean; text: string; note: string; status: RecruitStatus } | null>(null);
   const [draftVersion, setDraftVersion] = useState(version);
   const [draftBase, setDraftBase] = useState<RecruitStatus | null>(status);
-  const outdated = draftVersion !== version;
+  // Nach erfolgreichem Speichern kann die Seitenantwort noch die alte Version enthalten.
+  const outdated = version > draftVersion;
+  const changedSinceSave = msg?.ok && (msg.note !== text || msg.status !== next);
   const kind = transitionKind(draftBase, next);
 
   // Entwurf bewusst auf den aktuellen Server-Stand setzen (eigene Eingabe verwerfen)
@@ -45,16 +47,17 @@ export default function ProfileForm({
     <form
       onSubmit={(e) => {
         e.preventDefault();
+        if (busy || outdated) return;
         start(async () => {
           try {
             const r = await saveRecruitProfile({ creatorId, status: next, note: text, expectedVersion: draftVersion });
-            setMsg({ ok: r.ok, text: r.message });
+            setMsg({ ok: r.ok, text: r.message, note: text, status: next });
             if (r.ok && typeof r.version === "number") {
               setDraftVersion(r.version);
               setDraftBase(next);
             }
           } catch {
-            setMsg({ ok: false, text: "Speichern fehlgeschlagen." });
+            setMsg({ ok: false, text: "Speichern nicht bestätigt.", note: text, status: next });
           }
           router.refresh();
         });
@@ -64,7 +67,7 @@ export default function ProfileForm({
         <div className="mb-3 rounded-xl border border-amber-300/30 bg-amber-300/10 px-3 py-2 text-xs text-amber-200">
           Die Akte wurde inzwischen geändert (jetzt Version {version}, dein Entwurf beruht auf Version {draftVersion}). Speichern wird
           abgelehnt.{" "}
-          <button type="button" onClick={takeServer} className="underline">
+          <button type="button" disabled={busy} onClick={takeServer} className="underline">
             Aktuellen Stand übernehmen
           </button>
         </div>
@@ -97,14 +100,18 @@ export default function ProfileForm({
       />
       <div className="mt-2 flex items-center justify-between gap-3">
         <span className="text-xs text-cream/45">Entwurf auf Version {draftVersion}</span>
-        <button type="submit" disabled={busy} className="rounded-xl bg-champagne text-ink font-semibold px-4 py-2 text-sm disabled:opacity-50">
+        <button type="submit" disabled={busy || outdated} className="rounded-xl bg-champagne text-ink font-semibold px-4 py-2 text-sm disabled:opacity-50">
           Speichern
         </button>
       </div>
-      {msg && (
-        <p className={`mt-2 text-sm ${msg.ok ? "text-emerald-300" : "text-rose-300"}`} role="status">
-          {msg.text}
-        </p>
+      {msg && !outdated && (
+        changedSinceSave ? (
+          <p className="mt-2 text-sm text-amber-300" role="status">Neue Änderungen noch nicht gespeichert.</p>
+        ) : (
+          <p className={`mt-2 text-sm ${msg.ok ? "text-emerald-300" : "text-rose-300"}`} role="status">
+            {msg.text}
+          </p>
+        )
       )}
       <p className="mt-2 text-xs text-cream/45">Speichern verschickt keine Nachricht und keine Einladung.</p>
     </form>
