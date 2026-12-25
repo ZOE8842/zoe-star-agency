@@ -7,7 +7,7 @@
 //   * 0067 backstage_overview_snapshots (Heute, eigene Creator)
 // Kein Service-Role-Schluessel, keine Schreibzugriffe, keine Demo-Daten.
 
-import { nachSchluessel, readKeyset } from "../live/paged";
+import { hoechstens, nachSchluessel, readKeyset } from "../live/paged";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { agencyEvidence, buildBoard, isMissingRelation, loadLiveData, selectInput, type BoardView, type LiveData } from "@/lib/live/data";
 import { BOARD_CHECK_TTL_MS, BOARD_FEED_TTL_MS, BOARD_SEEN_TTL_MS, MARKETS, select } from "@/lib/live/selection";
@@ -706,7 +706,7 @@ export async function loadHides(sb: SupabaseClient, viewer: string): Promise<Hid
     // A1-Folge: Keyset nach creator_id. Eigene Ausblendungen aendert nur dieser Nutzer selbst, deshalb
     // ohne zweiten Vergleich (Leistungsgrenze: 2 statt 4 Abfragen je Ansicht).
     const { data, error } = await readKeyset((a, n) => nachSchluessel(sb.from("live_personal_hides")
-      .select("creator_id,market,handle").eq("user_id", viewer), "creator_id", a, n), "creator_id", { max: 20_000 });
+      .select("creator_id,market,handle").eq("user_id", viewer), "creator_id", a, n), "creator_id", { max: 20_000 }).then((r) => hoechstens(r, 20_000));
     if (error) return none;
     const rows = (data ?? []) as { creator_id: string; market: ZoeMarket; handle: string | null }[];
     return {

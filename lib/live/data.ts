@@ -77,11 +77,14 @@ export const EVENT_ROOM_GROUP = 128;
 export const EVENT_READ_PARALLEL = 4;
 
 /** Grenzen fuer readMarkedEvents (Codex P2, Buero KARTENGRENZE-0451):
- * maxTotal: Grenze fuer die AUSWERTUNG, nicht fuer das Laden. Summe der exakten Zahlen der jeweils ERSTEN Seite
- *           aller Gruppen; darueber "history_too_large" (Nachlieferung zwischen Kopfzaehlung und erster Seite wird
- *           erkannt). Bei paralleler Lesung koennen vor dem Abbruch mehr Zeilen geladen sein (z. B. 4 Gruppen
- *           zu je 1.000); das Ergebnis wird dann ganz verworfen.
+ * maxTotal: hoechstens so viele Ereignisse insgesamt (Summe aller Gruppen, A1-Folge: gezaehlt nach dem
+ *           Keyset-Lesen je Gruppe); darueber "history_too_large". Bei paralleler Lesung koennen vor dem
+ *           Abbruch mehr Zeilen geladen sein (z. B. 4 Gruppen zu je 1.000); das Ergebnis wird dann ganz verworfen.
+ *           Ohne maxTotal gilt EVENT_UNBOUNDED_MAX je Gruppe, darueber "incomplete_read".
  * maxReads: hoechstens so viele Leseseiten insgesamt (kurze PostgREST-Seiten); darueber "history_read_limit". */
+/** Obergrenze je Gruppe ohne maxTotal (Pruefer P2-2): nie stillschweigend mehr Zeilen. */
+export const EVENT_UNBOUNDED_MAX = 1_000_000;
+
 export type EventBounds = { maxTotal?: number; maxReads?: number; watchParallel?: number };
 
 export async function readMarkedEvents(sb: SupabaseClient, since: string, until: string, market?: Market,
@@ -91,7 +94,7 @@ export async function readMarkedEvents(sb: SupabaseClient, since: string, until:
   let limit: "history_too_large" | "history_read_limit" | null = null;
   // A1-Folge: Keyset nach id (Ereignisse werden nur angehaengt), Reihenfolge danach wie bisher
   const readGroup = async (rooms?: string[]) => {
-    const r = await readKeyset(async (after, size) => {
+    const r0 = await readKeyset(async (after, size) => {
       if (bounds?.maxReads != null && ++reads > bounds.maxReads) { limit = "history_read_limit"; throw new Error(limit); }
       const query = sb.from("live_room_events")
         .select("id,market,room_id,event_id,kind,occurred_at,recipient_role,gift_name,gift_count,diamonds,final,realtime,supporter_ref")
@@ -101,7 +104,8 @@ export async function readMarkedEvents(sb: SupabaseClient, since: string, until:
       if (market) query.eq("market", market);
       if (rooms) query.in("room_id", rooms);
       return nachSchluessel(query, "id", after, size);
-    }, "id", { max: bounds?.maxTotal != null ? bounds.maxTotal - total : 1_000_000 });
+    }, "id", { max: bounds?.maxTotal != null ? bounds.maxTotal - total : EVENT_UNBOUNDED_MAX });
+    const r = bounds?.maxTotal != null ? r0 : hoechstens(r0, EVENT_UNBOUNDED_MAX);
     if (!r.data) return r;
     total += r.data.length;
     if (bounds?.maxTotal != null && total > bounds.maxTotal) { limit = "history_too_large"; return { data: null, error: { code: limit } }; }
@@ -389,7 +393,9 @@ export async function loadLiveData(sb: SupabaseClient, now: number, zoe?: { team
       .gte("checked_at", iso(now - 2 * 3600_000)), "id", a, n), "id", { max: LIVE_CHECK_MAX })
       .then((r) => hoechstens(r, LIVE_CHECK_MAX))
       .then((r) => r.data ? { data: sortiere(r.data as Record<string, unknown>[], [{ col: "checked_at", desc: true }, { col: "market" }, { col: "creator_id" }, { col: "source" }]), error: null } : r),
-    // Entscheidungen (Upsert je creator_id): neue Reservierung waehrend des Lesens darf nicht fehlen
+    // Entscheidungen (Upsert je creator_id): zweiter Schluesselvergleich. Eine Reservierung, die waehrend der
+    // ERSTEN Lesung entsteht, faellt als Abweichung auf und wird nachgelesen; eine, die erst waehrend der
+    // Vergleichslesung entsteht, kann fehlen und folgt mit dem naechsten Abruf.
     readKeysetStabil((a, n) => nachSchluessel(sb.from("live_decisions")
       .select("creator_id,handle,market,room_id,state,version,decided_at,decided_by"), "creator_id", a, n),
     (a, n) => nachSchluessel(sb.from("live_decisions").select("creator_id"), "creator_id", a, n), "creator_id", { max: LIVE_DECISION_MAX })

@@ -64,8 +64,10 @@ export async function readKeyset(
   const seen = new Set<string>();
   let after: string | null = null;
   try {
-    // Obergrenze der Seitenzahl: max Zeilen plus Reserve fuer kurze Seiten
-    for (let n = 0; n <= opts.max + 2; n++) {
+    // Obergrenze der Seitenzahl (Pruefer P2-8): kurze PostgREST-Seiten mit mindestens 100 Zeilen plus
+    // Reserve; noch kuerzere Seiten ueber viele Anfragen gelten als unvollstaendig (kein Stand)
+    const seiten = Math.ceil((opts.max + 1) / 100) + 5;
+    for (let n = 0; n < seiten; n++) {
       const { data, error } = await page(after, CHUNK);
       if (error) return { data: null, error };
       if (!Array.isArray(data) || data.length > CHUNK) return fail();
@@ -129,6 +131,9 @@ export function hoechstens(r: Rows, max: number): Rows {
 }
 
 /** Stabile Reihenfolge nach dem Lesen wiederherstellen (Keyset liefert nach dem Schluessel). */
+// Pruefer P2-5: Vergleich nach JS-Zeichencodes, nicht nach Postgres-Kollation. Fuer die genutzten Spalten
+// (ASCII-Kennungen, Markt, Zeitstempel im PostgREST-Format "...+00:00" mit/ohne Bruchteil) gleich;
+// bei Gleichstand nicht-ASCII-Texte kann die Reihenfolge von der Datenbank abweichen.
 export function sortiere<T>(rows: T[], keys: { col: keyof T & string; desc?: boolean }[]): T[] {
   const s = (v: unknown) => (v == null ? "" : String(v));
   return [...rows].sort((a, b) => {

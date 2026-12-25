@@ -133,13 +133,17 @@ test("loadLiveData: Pruefungen per Keyset, Reihenfolge wie bisher; Leistungsgren
 test("readMarkedEvents: Ereignisse per Keyset, Grenzen (maxTotal, maxReads) und Reihenfolge wie bisher", async () => {
   const t = tabellen(10);
   t.live_room_events = Array.from({ length: 2300 }, (_, i) => ({ id: 1 + i, market: "DE", room_id: "1", event_id: "e" + String(i).padStart(5, "0"), kind: "gift",
-    occurred_at: iso(NOW - 1000 * (i % 900)), recipient_role: "host", gift_name: "Rose", gift_count: 1, diamonds: 1, final: true, realtime: true, supporter_ref: "s1", supporter_marked: true }));
-  t.live_watchlist = [{ supporter_ref: "s1", active: true, activated_at: iso(NOW - 86_400_000) }];
+    occurred_at: iso(NOW - 1000 * (i % 900)), recipient_role: "host", gift_name: "Rose", gift_count: 1, diamonds: 1, final: true, realtime: true, supporter_ref: "wl:7", supporter_marked: true }));
+  // Pruefer P2-1: echte Watchlist-Tabelle und Schluesselform "wl:<id>", sonst bleibt die Liste leer
+  t.recruit_watchlist = [{ id: "7", active: true, activated_at: iso(NOW - 86_400_000) }];
   const r = await D.readMarkedEvents(fakeDb(t), iso(NOW - 3_600_000), iso(NOW), "DE", "empty");
-  if (r.data) {
-    const at = r.data.map((e) => e.occurred_at);
-    for (let i = 1; i < at.length; i++) assert.ok(at[i - 1] >= at[i]);
-  }
+  assert.equal(r.error, null);
+  // erwartete Reihenfolge unabhaengig berechnet: occurred_at absteigend, bei Gleichstand event_id
+  const erwartet = t.live_room_events.filter((e) => e.occurred_at >= iso(NOW - 3_600_000))
+    .sort((a, z) => (a.occurred_at !== z.occurred_at ? (a.occurred_at < z.occurred_at ? 1 : -1) : a.event_id < z.event_id ? -1 : 1))
+    .map((e) => e.event_id);
+  assert.ok(erwartet.length > 2000);
+  assert.deepEqual(r.data.map((e) => e.event_id), erwartet);
   const gross = await D.readMarkedEvents(fakeDb(t), iso(NOW - 3_600_000), iso(NOW), "DE", "empty", "inclusive", undefined, { maxTotal: 1000 });
   assert.equal(gross.error?.code, "history_too_large");
   const lesungen = await D.readMarkedEvents(fakeDb(t), iso(NOW - 3_600_000), iso(NOW), "DE", "empty", "inclusive", undefined, { maxReads: 2 });
@@ -155,3 +159,23 @@ test("history pageRooms: Kartenraeume mit wechselndem status_at vollstaendig, Le
   assert.equal(new Set(rooms.map((r) => r.room)).size, 2600);
   await assert.rejects(H.pageRooms(fakeDb(t, { fehler: { tabelle: "live_rooms", seite: 1 } }), "DE", profile, NOW));
 })
+
+test("sortiere: PostgREST-Zeitstempel mit und ohne Bruchteil, Gleichstand, null", async () => {
+  const P = await import("../lib/live/paged.ts");
+  const rows = [
+    { at: "2026-12-25T21:00:00.5+00:00", k: "b" }, { at: "2026-12-25T21:00:00+00:00", k: "a" },
+    { at: "2026-12-25T21:00:01+00:00", k: "c" }, { at: "2026-12-25T21:00:00.5+00:00", k: "a" }, { at: null, k: "z" },
+  ];
+  const s = P.sortiere(rows, [{ col: "at", desc: true }, { col: "k" }]).map((r) => r.at + "|" + r.k);
+  assert.deepEqual(s, ["2026-12-25T21:00:01+00:00|c", "2026-12-25T21:00:00.5+00:00|a", "2026-12-25T21:00:00.5+00:00|b",
+    "2026-12-25T21:00:00+00:00|a", "null|z"]);
+});
+
+test("readKeyset: Seitenobergrenze greift bei winzigen Seiten (kein Endlosabruf)", async () => {
+  const P = await import("../lib/live/paged.ts");
+  let n = 0;
+  // liefert immer genau eine neue Zeile: 1 Zeile je Seite -> nach ceil((max+1)/100)+5 Seiten kein Stand
+  const r = await P.readKeyset(async () => { n++; return { data: [{ id: "k" + String(n).padStart(6, "0") }], error: null }; }, "id", { max: 1000 });
+  assert.equal(r.error?.code, "incomplete_read");
+  assert.equal(n, Math.ceil(1001 / 100) + 5);
+});
