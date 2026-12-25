@@ -1,3 +1,4 @@
+import { INBOX_WINDOW, waitingIds, knownCount, operationTotal } from "./messages/overview";
 import { hasLiveAccess } from "@/lib/live/access-once";
 import { adminLanding } from "@/lib/zoe-ui/entry";
 import { redirect } from "next/navigation";
@@ -54,14 +55,6 @@ function startOfWeekIso(): string {
   const diff = day === 0 ? -6 : 1 - day; // Montag als Wochenstart
   d.setDate(d.getDate() + diff);
   return d.toISOString();
-}
-
-function threadKey(a: string | null, b: string | null, subject: string | null): string {
-  const x = a ?? "";
-  const y = b ?? "";
-  const pair = x < y ? `${x}|${y}` : `${y}|${x}`;
-  const subj = (subject ?? "").replace(/^(re:\s*)+/i, "").trim().toLowerCase();
-  return `${pair}::${subj}`;
 }
 
 export default async function AdminPage({
@@ -155,17 +148,17 @@ export default async function AdminPage({
   // OPERATIONS-OVERVIEW · alle offenen Anfragen / Reviews zentral
   // Admin-only, kein Manager-Scoping noetig.
   let ops = {
-    creators_pending: 0,
-    tiktok_push: 0,
-    phone_request: 0,
-    live_absence: 0,
-    content_helper: 0,
-    big_match: 0,
-    account_analyse: 0,
-    live_report: 0,
-    showcase_pending: 0,
-    dm_queue: 0,
-    dm_failed: 0,
+    creators_pending: null as number | null,
+    tiktok_push: null as number | null,
+    phone_request: null as number | null,
+    live_absence: null as number | null,
+    content_helper: null as number | null,
+    big_match: null as number | null,
+    account_analyse: null as number | null,
+    live_report: null as number | null,
+    showcase_pending: null as number | null,
+    dm_queue: null as number | null,
+    dm_failed: null as number | null,
   };
   if (isAdmin) {
     const todayStart = new Date(); todayStart.setHours(0, 0, 0, 0);
@@ -198,20 +191,20 @@ export default async function AdminPage({
         .eq("status", "failed"),
     ]);
     ops = {
-      creators_pending: pendingRes.count ?? 0,
-      tiktok_push: pushRes.count ?? 0,
-      phone_request: phoneRes.count ?? 0,
-      live_absence: absRes.count ?? 0,
-      content_helper: contentRes.count ?? 0,
-      big_match: matchRes.count ?? 0,
-      account_analyse: aaRes.count ?? 0,
-      live_report: lpRes.count ?? 0,
-      showcase_pending: showcaseRes.count ?? 0,
-      dm_queue: dmQueueRes.count ?? 0,
-      dm_failed: dmFailRes.count ?? 0,
+      creators_pending: knownCount(pendingRes),
+      tiktok_push: knownCount(pushRes),
+      phone_request: knownCount(phoneRes),
+      live_absence: knownCount(absRes),
+      content_helper: knownCount(contentRes),
+      big_match: knownCount(matchRes),
+      account_analyse: knownCount(aaRes),
+      live_report: knownCount(lpRes),
+      showcase_pending: knownCount(showcaseRes),
+      dm_queue: knownCount(dmQueueRes),
+      dm_failed: knownCount(dmFailRes),
     };
   }
-  const opsTotal = Object.values(ops).reduce((s, n) => s + n, 0);
+
 
   // V2-A · Top-Block-Daten · v_creator_incentive_compute (admin-only, aktueller Monat)
   const currentMonthIso = (() => {
@@ -229,7 +222,7 @@ export default async function AdminPage({
   }
 
   // INBOX-WAITING — Threads, deren letzte Message von Non-Admin an Admin ging
-  let inboxWaiting = 0;
+  let inboxWaiting: number | null = null;
   // KPI-Block: Diese-Woche-Counts + Anthropic-Cost
   let kpi = {
     reviews_done: 0,
@@ -253,7 +246,8 @@ export default async function AdminPage({
       supabase.from("messages")
         .select("id, sender_id, recipient_id, recipient_group, subject")
         .order("sent_at", { ascending: false })
-        .limit(150),
+        .order("id", { ascending: false })
+        .limit(INBOX_WINDOW),
       supabase.from("profiles").select("id").eq("role", "admin"),
       supabase.from("content_reviews")
         .select("id", { head: true, count: "exact" })
@@ -283,16 +277,8 @@ export default async function AdminPage({
         .limit(50),
     ]);
 
-    const adminIds = new Set((adminsRes.data ?? []).map((a) => a.id));
-    const seen = new Set<string>();
-    for (const m of recentMsgsRes.data ?? []) {
-      if (m.recipient_group != null || !m.sender_id || !m.recipient_id) continue;
-      const k = threadKey(m.sender_id, m.recipient_id, m.subject);
-      if (seen.has(k)) continue;
-      seen.add(k);
-      if (!adminIds.has(m.sender_id) && adminIds.has(m.recipient_id)) {
-        inboxWaiting++;
-      }
+    if (!recentMsgsRes.error && recentMsgsRes.data && !adminsRes.error && adminsRes.data) {
+      inboxWaiting = waitingIds(recentMsgsRes.data, adminsRes.data).size;
     }
 
     const sumCost = (rows: { cost_usd: unknown }[] | null | undefined) =>
@@ -386,6 +372,7 @@ export default async function AdminPage({
     ];
   }
 
+  const opsTotal = operationTotal([...Object.values(ops), inboxWaiting]);
   return (
     <>
       <PortalNav
@@ -695,9 +682,9 @@ export default async function AdminPage({
         {isAdmin && (
           <AdminSection
             title="Operations-Cockpit"
-            hint="Pending · Push · Telefon · LIVE-Report · DM-Queue · Inbox-wartet"
-            badge={opsTotal > 0 ? opsTotal : null}
-            warn={ops.dm_failed > 0}
+            hint={opsTotal === null ? "Einige Zahlen sind nicht verfügbar" : "Offene Vorgänge inkl. Inbox (letzte " + INBOX_WINDOW + " Nachrichten)"}
+            badge={(opsTotal ?? 0) > 0 ? opsTotal : null}
+            warn={(ops.dm_failed ?? 0) > 0}
           >
             <div className="grid grid-cols-2 md:grid-cols-5 gap-2 md:gap-3">
               <OpsTile href="/portal/admin/pending" label="Creator pending" count={ops.creators_pending} />
@@ -710,7 +697,7 @@ export default async function AdminPage({
               <OpsTile href="/portal/admin/analyse/live" label="LIVE-Report" count={ops.live_report} />
               <OpsTile href="/portal/admin/showcase" label="Showcase pending" count={ops.showcase_pending} />
               <OpsTile href="/portal/admin/notifications-queue?status=queued" label="DM-Queue" count={ops.dm_queue} />
-              <OpsTile href="/portal/admin/notifications-queue?status=failed" label="DM-Fail" count={ops.dm_failed} warn={ops.dm_failed > 0} />
+              <OpsTile href="/portal/admin/notifications-queue?status=failed" label="DM-Fail" count={ops.dm_failed} warn={(ops.dm_failed ?? 0) > 0} />
               <OpsTile href="/portal/admin/messages?f=waiting" label="Inbox wartet" count={inboxWaiting} />
             </div>
           </AdminSection>
@@ -966,9 +953,9 @@ function Stat({ label, value, href, highlight }: { label: string; value: number 
   );
 }
 
-function OpsTile({ href, label, count, warn }: { href: string; label: string; count: number; warn?: boolean }) {
-  const highlight = count > 0;
-  const isWarn = warn && count > 0;
+function OpsTile({ href, label, count, warn }: { href: string; label: string; count: number | null; warn?: boolean }) {
+  const highlight = (count ?? 0) > 0;
+  const isWarn = warn && (count ?? 0) > 0;
   return (
     <Link
       href={href}
@@ -986,7 +973,7 @@ function OpsTile({ href, label, count, warn }: { href: string; label: string; co
       <p className={`font-display italic font-black text-2xl md:text-3xl leading-none ${
         isWarn ? "text-red-300/85" : highlight ? "text-champagne" : "text-cream/55"
       }`}>
-        {count}
+        {count ?? <span aria-label="Anzahl unbekannt">–</span>}
       </p>
     </Link>
   );

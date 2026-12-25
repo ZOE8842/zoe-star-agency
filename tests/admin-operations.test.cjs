@@ -1,0 +1,65 @@
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const React = require("react");
+const { renderToStaticMarkup } = require("react-dom/server");
+const ts = require("typescript");
+const fs = require("node:fs");
+const path = require("node:path");
+const admin = path.join(__dirname,"../app/portal/admin");
+const helpers = require("jiti")(__filename)(path.join(admin,"messages/overview.ts"));
+const { waitingIds, knownCount, operationTotal, INBOX_WINDOW } = helpers;
+const admins = [{ id:"admin" }];
+const msg = { sender_id:"user", recipient_id:"admin", subject:"Frage", recipient_group:null,
+  sent_at:"2026-12-25T10:00:00Z", id:"older", category:"direct" };
+test("Antworten schließen nur das zugehörige Gespräch",()=>{
+  const answer = { ...msg, sender_id:"admin", recipient_id:"user", subject:" RE: Re: Frage ", id:"reply" };
+  const other = { ...msg, subject:"Andere Frage", id:"other" };
+  assert.deepEqual([...waitingIds([answer, msg, other, {...msg, recipient_group:"all", id:"group"}],admins)],["other"]);
+  assert.deepEqual([...waitingIds([msg,answer],admins)], ["older"]);
+});
+test("Cockpit zählt die Inbox mit, ohne eine Teilzahl als Gesamtstand auszugeben",()=>{
+  assert.equal(knownCount({count:0,error:null}),0);
+  assert.equal(knownCount({count:5,error:{}}),null);
+  assert.equal(knownCount({count:null,error:null}),null);
+  assert.equal(operationTotal([0,2,1]),3);
+  assert.equal(operationTotal([0,null,1]),null);
+  const src=fs.readFileSync(path.join(admin,"page.tsx"),"utf8");
+  assert.match(src,/operationTotal\(\[\.\.\.Object.values\(ops\), inboxWaiting\]\)/);
+  assert.match(src,/order\("sent_at", \{ ascending: false \}\)\s*\.order\("id", \{ ascending: false \}\)\s*\.limit\(INBOX_WINDOW\)/);
+});
+async function render(f, fault) {
+  const fileName=path.join(admin,"messages/page.tsx");
+  const {outputText}=ts.transpileModule(fs.readFileSync(fileName,"utf8"),{fileName,compilerOptions:{
+    module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022,jsx:ts.JsxEmit.ReactJSX}});
+  const messages = Array.from({length:149},(_,i)=>({...msg,id:String(i),recipient_id:null,recipient_group:"all"})).concat(msg);
+  const result=(key,data)=>fault===key?{data:null,error:{message:"internal"}}:{data,error:null};
+  const supabase={from(table){
+    const order=[];
+    return {
+      select(){return this},order(k,opts){assert.equal(opts.ascending,false);order.push(k);return this},
+      limit(n){assert.deepEqual(order,["sent_at","id"]);assert.equal(n,150);return result("messages",messages.slice(0,n))},
+      eq(k){return table==="profiles"?result("admins",admins):this},
+      in(){return table==="profiles"?result("names",[]):result("reads",[])},
+    };
+  }};
+  const modules={
+    "./overview":helpers,"./BroadcastForm":{BroadcastForm:()=>null},"@/components/PortalNav":{PortalNav:()=>null},
+    "@/lib/supabase/auth-helpers":{requireAdmin:async()=>({supabase,profile:admins[0]})},
+    "next/link":{__esModule:true,default:({prefetch,...props})=>React.createElement("a",props)},
+    "react/jsx-runtime":require("react/jsx-runtime"),
+  };
+  const out={};new Function("exports","require",outputText)(out,k=>modules[k]);
+  return renderToStaticMarkup(await out.default({searchParams:Promise.resolve({f})}));
+}
+test("Wartet und Ungelesen öffnen auch Nachricht 150",async()=>{
+  assert.equal(INBOX_WINDOW,150);
+  for(const filter of ["waiting","unread"])assert.match(await render(filter),/href="\/portal\/inbox\/older"/);
+});
+test("Lesefehler ergeben weder eine leere Inbox noch ungelesene Nachrichten",async()=>{
+  for(const [f,fault] of [["waiting","admins"],["all","messages"],["unread","reads"]]){
+    const html=await render(f,fault);
+    assert.match(html,/role="status"/);
+    assert.doesNotMatch(html,/internal|Keine Nachrichten|\/portal\/inbox\/older|aria-label="ungelesen"/);
+  }
+  assert.match(await render("waiting","reads"),/\/portal\/inbox\/older/);
+});

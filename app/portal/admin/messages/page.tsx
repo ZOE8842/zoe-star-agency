@@ -1,3 +1,4 @@
+import { INBOX_WINDOW, waitingIds } from "./overview";
 import Link from "next/link";
 import { requireAdmin } from "@/lib/supabase/auth-helpers";
 import { PortalNav } from "@/components/PortalNav";
@@ -26,53 +27,30 @@ interface Props {
   searchParams: Promise<{ f?: string }>;
 }
 
-function stripRePrefix(s: string | null): string {
-  return (s ?? "").replace(/^(re:\s*)+/i, "").trim();
-}
-
-function threadKey(senderId: string | null, recipientId: string | null, subject: string | null): string {
-  const a = senderId ?? "";
-  const b = recipientId ?? "";
-  const pair = a < b ? `${a}|${b}` : `${b}|${a}`;
-  return `${pair}::${stripRePrefix(subject).toLowerCase()}`;
-}
-
 export default async function AdminMessagesPage({ searchParams }: Props) {
   const { supabase, profile } = await requireAdmin();
   const sp = await searchParams;
   const filterRaw = (sp.f || "all") as FilterKey;
   const filter: FilterKey = FILTERS.some((f) => f.key === filterRaw) ? filterRaw : "all";
 
-  // Letzte 100 Messages — egal ob recipient, sender oder broadcast
-  const { data: recentRaw } = await supabase
+  // Gleiches Fenster wie im Cockpit — egal ob recipient, sender oder broadcast
+  const { data: recentRaw, error: messageError } = await supabase
     .from("messages")
     .select("id, subject, category, sender_id, recipient_id, recipient_group, requires_ack, sent_at")
     .order("sent_at", { ascending: false })
-    .limit(100);
+    .order("id", { ascending: false })
+    .limit(INBOX_WINDOW);
   const recent = recentRaw ?? [];
 
   // Alle Admin-IDs holen — Threads gelten als "wartet auf Antwort", wenn
   // die letzte Message von einem Nicht-Admin an einen Admin ging.
-  const { data: admins } = await supabase
+  const { data: admins, error: adminError } = await supabase
     .from("profiles")
     .select("id")
     .eq("role", "admin");
-  const adminIds = new Set((admins ?? []).map((a) => a.id));
-
-  // Waiting-Set: pro Thread die letzte Message, wenn sender=Creator + recipient=Admin
-  // Direct-Messages werden ueber recipient_group=null + recipient_id!=null
-  // identifiziert (category-Enum hat keinen 'direct'-Wert).
-  const seenThread = new Set<string>();
-  const waitingSet = new Set<string>();
-  for (const m of recent) {
-    if (m.recipient_group != null || !m.sender_id || !m.recipient_id) continue;
-    const k = threadKey(m.sender_id, m.recipient_id, m.subject);
-    if (seenThread.has(k)) continue; // recent ist DESC sortiert → erste pro Key ist die neueste
-    seenThread.add(k);
-    if (!adminIds.has(m.sender_id) && adminIds.has(m.recipient_id)) {
-      waitingSet.add(m.id);
-    }
-  }
+  const messagesMissing = !!messageError || !recentRaw;
+  const waitingMissing = messagesMissing || !!adminError || !admins;
+  const waitingSet = waitingMissing ? new Set<string>() : waitingIds(recent, admins);
 
   // Namen aller Sender/Recipients holen
   const ids = new Set<string>();
@@ -91,16 +69,18 @@ export default async function AdminMessagesPage({ searchParams }: Props) {
 
   // Ungelesen-Set: messages, bei denen der Admin recipient ist und kein read_at vorliegt
   const ownRecipientIds = recent.filter((m) => m.recipient_id === profile.id).map((m) => m.id);
+  let readsMissing = messagesMissing;
   const unreadSet = new Set<string>();
   if (ownRecipientIds.length > 0) {
-    const { data: reads } = await supabase
+    const { data: reads, error: readError } = await supabase
       .from("message_reads")
       .select("message_id, read_at")
       .eq("reader_id", profile.id)
       .in("message_id", ownRecipientIds);
+    readsMissing = !!readError || !reads;
     const readIds = new Set((reads ?? []).filter((r) => r.read_at).map((r) => r.message_id));
     for (const id of ownRecipientIds) {
-      if (!readIds.has(id)) unreadSet.add(id);
+      if (!readsMissing && !readIds.has(id)) unreadSet.add(id);
     }
   }
 
@@ -108,7 +88,8 @@ export default async function AdminMessagesPage({ searchParams }: Props) {
   const isBroadcastMsg = (m: typeof recent[number]) => m.recipient_group != null;
   const isDirectMsg = (m: typeof recent[number]) => m.recipient_group == null && m.recipient_id != null;
 
-  const filtered = recent.filter((m) => {
+  const unavailable = (key: FilterKey) => messagesMissing || (key === "waiting" && waitingMissing) || (key === "unread" && readsMissing);
+  const filtered = unavailable(filter) ? [] : recent.filter((m) => {
     if (filter === "unread") return unreadSet.has(m.id);
     if (filter === "waiting") return waitingSet.has(m.id);
     if (filter === "broadcast") return isBroadcastMsg(m);
@@ -139,9 +120,9 @@ export default async function AdminMessagesPage({ searchParams }: Props) {
         <BroadcastForm senderId={profile.id} />
 
         <div className="mt-16 mb-4 flex items-baseline justify-between gap-4 flex-wrap">
-          <p className="eyebrow">Letzte Nachrichten</p>
+          <p className="eyebrow">Letzte {INBOX_WINDOW} Nachrichten</p>
           <p className="text-cream/40 text-[10px] uppercase tracking-[0.25em]">
-            {filtered.length} von {recent.length}
+            {!unavailable(filter) && filtered.length + " von " + recent.length}
           </p>
         </div>
 
@@ -161,13 +142,18 @@ export default async function AdminMessagesPage({ searchParams }: Props) {
                 }`}
               >
                 {f.label}
-                {c > 0 && <span className="ml-2 opacity-65">{c}</span>}
+                {unavailable(f.key) ? " –" : c > 0 && <span className="ml-2 opacity-65">{c}</span>}
               </Link>
             );
           })}
         </div>
 
-        {filtered.length === 0 && (
+        {(waitingMissing || readsMissing) && (
+          <p role="status" className="mb-4 text-champagne">
+            {messagesMissing ? "Nachrichten konnten nicht geladen werden." : "Einige Filter sind momentan nicht verfügbar."}
+          </p>
+        )}
+        {!unavailable(filter) && filtered.length === 0 && (
           <div className="border border-champagne/15 p-8 text-center">
             <p className="text-cream/45 text-sm">Keine Nachrichten in diesem Filter.</p>
           </div>
@@ -190,6 +176,7 @@ export default async function AdminMessagesPage({ searchParams }: Props) {
             return (
               <Link
                 key={m.id}
+                prefetch={false}
                 href={`/portal/inbox/${m.id}`}
                 className="border border-champagne/15 hover:border-champagne/50 hover:bg-champagne/5 p-5 flex items-center justify-between gap-4 transition-colors group"
               >
@@ -221,7 +208,7 @@ export default async function AdminMessagesPage({ searchParams }: Props) {
                   </h3>
                 </div>
                 <span className="text-cream/40 text-[10px] shrink-0">
-                  {new Date(m.sent_at).toLocaleString("de-DE", { dateStyle: "short", timeStyle: "short" })}
+                  {new Date(m.sent_at).toLocaleString("de-DE", { dateStyle: "short", timeStyle: "short", timeZone: "Europe/Berlin" })}
                 </span>
               </Link>
             );
