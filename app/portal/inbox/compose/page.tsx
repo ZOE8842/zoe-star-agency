@@ -7,6 +7,45 @@ import { ComposeForm, type RecipientOption } from "./ComposeForm";
 
 export const dynamic = "force-dynamic";
 
+type Creator = { id: string; display_name: string; tiktok_username: string | null };
+
+async function readRecipients(db: Awaited<ReturnType<typeof getAuthedProfile>>["supabase"]) {
+  // Nur die unveränderliche Profil-ID als Cursor verwenden. Ein geänderter
+  // Anzeigename darf den nächsten Datensatz nicht über die Seitengrenze schieben.
+  let multiplePages = false;
+  const scan = () => {
+    let cursor = "";
+    return allRows<Creator>(async (first, last) => {
+      const query = db.from("profiles")
+        .select("id, display_name, tiktok_username", { count: "exact" })
+        .eq("role", "creator")
+        .eq("status", "active")
+        .order("id", { ascending: true });
+      if (first > 0) multiplePages = true;
+      const page = cursor ? query.gt("id", cursor) : query;
+      const { data, count, error } = await page.limit(last - first + 1);
+      for (const row of data ?? []) {
+        if (typeof row.id !== "string" || row.id <= cursor) return { data: null, count: null, error: true };
+        cursor = row.id;
+      }
+      // PostgREST zählt nach dem Cursor ausschließlich die verbleibenden Profile.
+      return { data, count: count == null || count < 0 ? null : first + count, error };
+    }, creator => creator.id);
+  };
+
+  const rows = await scan();
+  if (!rows) return null;
+  // Ein Tausch im bereits gelesenen Teil kann die Anzahl unverändert lassen.
+  // Mehrseitige Listen nur bei zwei übereinstimmenden Lesedurchläufen anbieten.
+  if (multiplePages) {
+    const check = await scan();
+    if (!check || check.length !== rows.length || check.some((row, i) =>
+      row.id !== rows[i].id || row.display_name !== rows[i].display_name ||
+      row.tiktok_username !== rows[i].tiktok_username)) return null;
+  }
+  return rows.sort((a, b) => a.display_name.localeCompare(b.display_name, "de"));
+}
+
 export default async function ComposePage() {
   const { supabase, profile } = await getAuthedProfile();
   const isAdmin = profile.role === "admin" || profile.role === "manager";
@@ -20,16 +59,7 @@ export default async function ComposePage() {
       (!isAdmin && (profile.role !== "creator" || profile.onboarding_completed !== true))) {
     problem = "Dein Konto ist für den Versand noch nicht freigeschaltet.";
   } else if (isAdmin) {
-    const creators = await allRows<{ id: string; display_name: string; tiktok_username: string | null }>(
-      (first, last) => supabase.from("profiles")
-        .select("id, display_name, tiktok_username", { count: "exact" })
-        .eq("role", "creator")
-        .eq("status", "active")
-        .order("display_name", { ascending: true })
-        .order("id", { ascending: true })
-        .range(first, last),
-      (creator) => creator.id,
-    ).catch(() => null);
+    const creators = await readRecipients(supabase).catch(() => null);
     creatorOptions = creators?.map((c) => ({
       id: c.id,
       label: c.display_name,

@@ -60,20 +60,34 @@ function fixture(changes = {}, fault = "", inbox = []) {
   const session = { from(table) {
     if (table !== "profiles") { assert.equal(table, "messages"); return query(inbox); }
     const filters = {}, sort = [];
-    let countMode;
+    let countMode, after = "";
     return {
       select(_, config) { countMode = config?.count; return this; },
       eq(key, value) { filters[key] = value; return this; },
       order(key, { ascending }) { sort.push([key, ascending]); return this; },
-      async range(first, last) {
-        requests.push({ first, last, filters, sort, countMode });
-        const count = fault === "empty" ? 0 : 1001;
+      gt(field, value) { assert.equal(field, "id"); after = value; return this; },
+      async limit(size) {
+        requests.push({ after, size, filters, sort, countMode });
         if (fault === "offline") throw Error("offline");
-        const data = Array.from({ length: Math.min(count - first, last - first + 1) }, (_, i) =>
-          ({ id: "p" + (first + i), display_name: "Alex", tiktok_username: "name" + (first + i) }));
-        if (first === 500 && fault === "short") data.pop();
-        if (first === 500 && fault === "duplicate") data[0].id = "p0";
-        return { count, data, error: fault === "read" && first === 500 ? { message: "private" } : null };
+        const total = fault === "empty" ? 0 : fault === "onePage" ? 500 : 1001;
+        const rows = Array.from({ length: total }, (_, i) =>
+          ({ id: "p" + String(i).padStart(4, "0"), display_name: "Alex", tiktok_username: "name" + i }));
+        if (requests.length > 1) {
+          // Ein Eintrag fällt vor der Grenze weg. Der Ersatz liegt entweder am
+          // Ende oder ebenfalls im bereits gelesenen Bereich. Die Zahl bleibt gleich.
+          if (fault === "shift" || fault === "swap") {
+            rows.shift();
+            rows.push({ id: fault === "shift" ? "p2000" : "p0000a", display_name: "Bea", tiktok_username: "new" });
+          }
+          if (fault === "rename") rows[0].display_name = "Zoe";
+          if (fault === "handle") rows[0].tiktok_username = "updated";
+        }
+        if (fault === "alphabet") rows.at(-1).display_name = "Ada";
+        const remaining = rows.filter(r => r.id > after).sort((a, b) => a.id < b.id ? -1 : 1);
+        const data = remaining.slice(0, size);
+        if (after && fault === "short") data.pop();
+        if (after && fault === "duplicate") data[0].id = after;
+        return { count: remaining.length, data, error: fault === "read" && after ? { message: "private" } : null };
       },
     };
   } };
@@ -200,13 +214,14 @@ test("Ungeeignete Zuordnung oder Lesefehler führen weder zu einem Ersatzempfän
   }
 });
 
-test("Einzelnachricht lädt aktive Creator seitenweise mit stabilem Zweitschlüssel", async () => {
+test("Einzelnachricht lädt aktive Creator per ID-Cursor und gleicht alle Seiten erneut ab", async () => {
   for (const role of ["admin", "manager"]) {
     const f = fixture({ role });
     await f.render();
-    assert.deepEqual(f.requests, [0, 500, 1000].map(first => ({
-      first, last: first + 499, countMode: "exact", filters: { role: "creator", status: "active" },
-      sort: [["display_name", true], ["id", true]],
+    const cursors = ["", "p0499", "p0999"];
+    assert.deepEqual(f.requests, [...cursors, ...cursors].map(after => ({
+      after, size: 500, countMode: "exact", filters: { role: "creator", status: "active" },
+      sort: [["id", true]],
     })));
     assert.equal(f.options[0].recipientOptions.length, 1001);
     assert.deepEqual(f.options[0].recipientOptions.at(-1), { id: "p1000", label: "Alex", hint: "@name1000" });
@@ -222,4 +237,25 @@ test("Keine Teilliste bei Abruffehler, echte leere Liste bleibt unterscheidbar",
     assert.equal(f.options[0].allowBroadcast, true);
     assert.equal(f.options[0].recipientId, "");
   }
+});
+
+test("Gleiche Anzahl bei Verschiebung oder Austausch hinter dem Cursor reicht nicht für eine Freigabe", async () => {
+  for (const fault of ["shift", "swap", "rename", "handle"]) {
+    const f = fixture({ role: "admin" }, fault);
+    const html = await f.render();
+    assert.match(html, /nicht vollständig geladen/, fault);
+    assert.equal(f.options[0].recipientOptions, undefined, fault);
+    assert.equal(f.options[0].recipientId, "");
+    assert.equal(f.requests.length, fault === "shift" ? 2 : 6);
+    assert.deepEqual(f.writes, []);
+  }
+});
+test("Eine Seite genügt bei genau 500 Einträgen, alphabetische Auswahl erfolgt nach dem Abgleich", async () => {
+  const small = fixture({ role: "manager" }, "onePage");
+  await small.render();
+  assert.equal(small.requests.length, 1);
+  assert.equal(small.options[0].recipientOptions.length, 500);
+  const f = fixture({ role: "admin" }, "alphabet");
+  await f.render();
+  assert.equal(f.options[0].recipientOptions[0].id, "p1000");
 });
