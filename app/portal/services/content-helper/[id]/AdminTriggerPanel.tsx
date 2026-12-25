@@ -33,6 +33,7 @@ export function AdminTriggerPanel({
   aiModel,
 }: Props) {
   const router = useRouter();
+  const previous = { id, status, processingStartedAt, reviewedAt };
   const [isPending, startTransition] = useTransition();
   const [feedback, setFeedback] = useState<string | null>(null);
   const [feedbackTone, setFeedbackTone] = useState<"ok" | "err">("ok");
@@ -54,13 +55,15 @@ export function AdminTriggerPanel({
   ) {
     setFeedback(null);
     startTransition(async () => {
-      const r = await fn();
+      const r = await fn().catch(() => ({
+        ok: false, error: "Speicherstand unklar. Bitte aktualisieren.", queued: false, cost_usd: undefined,
+      }));
       if (!r.ok) {
         setFeedbackTone("err");
         setFeedback(`${label}: ${r.error ?? "Fehler"}`);
       } else if (r.queued) {
         setFeedbackTone("ok");
-        setFeedback(`${label} gestartet · läuft im Hintergrund`);
+        setFeedback("Zur Prüfung eingereiht.");
       } else {
         setFeedbackTone("ok");
         const costNote = typeof r.cost_usd === "number" && r.cost_usd > 0
@@ -107,7 +110,7 @@ export function AdminTriggerPanel({
             type="button"
             onClick={() =>
               run(status === "done" ? "Re-Run" : "Analyse", () =>
-                adminTriggerContentReview(id),
+                adminTriggerContentReview(previous),
               )
             }
             disabled={isPending || isRunning}
@@ -123,22 +126,22 @@ export function AdminTriggerPanel({
         ) : (
           <button
             type="button"
-            onClick={() => run("Set in_review", () => adminSetInReview(id))}
-            disabled={isPending}
+            onClick={() => run("Set in_review", () => adminSetInReview(previous))}
+            disabled={isPending || isRunning || status === "in_review"}
             className="btn-cta-secondary disabled:opacity-40"
           >
-            Auf in_review setzen
+            Manuelle Prüfung starten
           </button>
         )}
 
-        <button
+        {status === "failed" && <button
           type="button"
-          onClick={() => run("Reset", () => adminResetContentReview(id))}
+          onClick={() => run("Reset", () => adminResetContentReview(previous))}
           disabled={isPending}
           className="px-3 py-1.5 border border-cream/25 text-cream/65 text-[10px] uppercase tracking-[0.25em] hover:border-champagne/40 hover:text-cream disabled:opacity-40"
         >
-          Fehler zuruecksetzen
-        </button>
+          Fehler zurücksetzen
+        </button>}
       </div>
 
       {/* Manual Review · für Video/Profile */}
@@ -151,6 +154,7 @@ export function AdminTriggerPanel({
             <textarea
               rows={6}
               maxLength={4000}
+              disabled={isPending}
               value={manualText}
               onChange={(e) => setManualText(e.target.value)}
               placeholder="Manuelle Review · Stimmung, Stärken, Schwächen, Fixes, Hook-Score …"
@@ -158,7 +162,7 @@ export function AdminTriggerPanel({
             />
             <button
               type="button"
-              onClick={() => run("Manuell speichern", () => adminMarkReviewed(id, manualText))}
+              onClick={() => run("Manuell speichern", () => adminMarkReviewed(previous, manualText))}
               disabled={isPending || !manualText.trim()}
               className="btn-cta-secondary disabled:opacity-40"
             >
