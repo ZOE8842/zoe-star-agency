@@ -232,9 +232,17 @@ export function RefreshButton() {
     const visible = () => document.visibilityState === "visible";
     // Codex-P2: haeufige Tab-Wechsel nicht als Anfrageflut - laeuft schon eine Runde oder liegt
     // der letzte Start unter 30 s zurueck, nichts neu anstossen
-    const lastStart = () => {
+    const lastStartOrHint = () => {
       const market = currentMarket();
-      if (market === null) return null;
+      if (market === null) {
+        // Beim Laden fehlt die Leiste noch. Sobald sie bereit ist, meldet
+        // sie sich per zoe:refresh-market, auch ohne bestaetigte Auswahl.
+        const host = document.querySelector("[data-zoe-overlay], [data-zoe-scout-overlay]");
+        if (host ? !host.shadowRoot?.querySelector("header") : document.querySelector("[data-zoe-market-pending]")) return null;
+        // Dieselbe Ansicht behalten, damit der Hinweis nach 5 s ausgeblendet bleibt.
+        setView(prev => prev.kind === "choose" ? prev : { kind: "choose", market: null });
+        return null;
+      }
       const key = LAST_KEY + "." + market + "." + bereich;
       const now = Date.now();
       const local = starts.current.get(key) ?? 0;
@@ -244,14 +252,14 @@ export function RefreshButton() {
     };
     const onShow = () => {
       if (!visible() || busyRef.current) return;
-      const last = lastStart();
+      const last = lastStartOrHint();
       if (last === null) return;
       if (Date.now() - last >= SHOW_GAP_MS) void start();
     };
     const tick = () => {
       if (!visible()) return;
       if (busyRef.current) return;
-      const last = lastStart();
+      const last = lastStartOrHint();
       if (last === null) return;
       if (Date.now() - last >= AUTO_GAP_MS) void start();
     };

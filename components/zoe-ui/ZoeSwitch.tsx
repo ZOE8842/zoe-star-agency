@@ -77,7 +77,7 @@ export function ZoeSwitch() {
     document.documentElement.dataset.zoeTheme = dark ? "black" : "white";
   }, [own, dark]);
   useEffect(() => {
-    if (own && tabMarket && market === tabMarket) window.dispatchEvent(new Event("zoe:refresh-market"));
+    if (own && market) window.dispatchEvent(new Event("zoe:refresh-market"));
   }, [own, market, tabMarket, pathname]);
   if (!own) return <ZoeNativeMenu active={active} market={market} />;
   const toggleMode = () => {
@@ -125,7 +125,8 @@ export function ZoeSwitch() {
     else window.location.reload();
   }
   const areas = ZOE_AREAS.filter(a => a.id !== "planung" || market !== "FR");
-  const flags = <div role="group" aria-label="Land wählen" className={styles.markets}>
+  const flags = <div role="group" aria-label="Land wählen" className={styles.markets}
+    data-zoe-market-pending={market === null ? "" : undefined}>
     {(["DE","FR"] as const).map(m => <button key={m} type="button" aria-pressed={tabMarket === m && market === m}
       data-zoe-refresh-market={m}
       aria-label={m === "DE" ? "Deutschland" : active === "planung" ? "Frankreich · zum Dashboard" : "Frankreich"}

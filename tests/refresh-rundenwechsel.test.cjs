@@ -22,7 +22,14 @@ function mount(reply, path="/portal/admin/events") {
   const modules = {
     react: {
       useRef: current => ({current}), useEffect(fn) {effects.push(fn)}, useLayoutEffect() {},
-      useState: initial => [initial, v => views.push(v)],
+      useState(initial) {
+        let value=initial;
+        return [initial, update => {
+          const next=typeof update==="function" ? update(value) : update;
+          if (!Object.is(value,next)) views.push(next);
+          value=next;
+        }];
+      },
       useCallback(fn) { if (fn.constructor.name === "AsyncFunction") start = fn; return fn },
     },
     "react/jsx-runtime": {jsx() {}, jsxs() {}},
@@ -31,7 +38,7 @@ function mount(reply, path="/portal/admin/events") {
   const ctx = {
     setCookie(value){ cookie = value }, advance(ms){ time += ms }, calls, views,
     setMarket(m){selected=m},
-    overlay(ready){overlay=ready ? {shadowRoot:{querySelector:button,querySelectorAll:()=>button()?[button()]:[]}} : {}},
+    overlay(ready){overlay=ready ? {shadowRoot:{querySelector:key=>key==="header"?{}:button(),querySelectorAll:()=>button()?[button()]:[]}} : {}},
     async auto(){ for (const fn of effects) fn(); await new Promise(resolve=>setImmediate(resolve)) },
     async tick(){ for(const fn of timers) fn(); await new Promise(resolve=>setImmediate(resolve)) },
     async ready(){ events["zoe:refresh-market"]?.(); await new Promise(resolve=>setImmediate(resolve)) },
@@ -131,4 +138,37 @@ test("Marktwahl: im ladenden Overlay nie das Cookie eines anderen Tabs verwenden
   await ui.ready();
   assert.equal(ui.calls.length,1);
   assert.equal(JSON.parse(ui.calls[0].opts.body).market,"FR");
+});
+
+test("Automatik zeigt die fehlende Marktwahl auch ohne Klick nur einmal",async()=>{
+  const ui=mount(()=>ok({ok:false}));
+  ui.setMarket(null);
+  await ui.auto();
+  const hints=()=>ui.views.filter(v=>v?.kind==="choose").length;
+  assert.equal(hints(),1);
+  await ui.tick(); await ui.ready(); await ui.tick();
+  assert.equal(hints(),1);
+  assert.equal(ui.calls.length,0);
+  ui.setMarket("DE");
+  await ui.ready();
+  assert.equal(ui.calls.length,1);
+});
+test("Auch der 15-Sekunden-Takt erkennt die fehlende Wahl ohne Bereitschaftsereignis",async()=>{
+  const ui=mount(()=>ok({ok:false}));
+  ui.overlay(false);
+  await ui.auto();
+  ui.setMarket(null); ui.overlay(true);
+  await ui.tick(); await ui.tick();
+  assert.equal(ui.views.filter(v=>v?.kind==="choose").length,1);
+  assert.equal(ui.calls.length,0);
+});
+test("Kein automatischer Hinweis vor dem Overlay-Kopf, danach bei fehlender Wahl",async()=>{
+  const ui=mount(()=>ok({ok:false}),"/portal/admin/zoe/heute");
+  ui.overlay(false);
+  await ui.auto(); await ui.tick();
+  assert.equal(ui.views.some(v=>v?.kind==="choose"),false);
+  ui.setMarket(null); ui.overlay(true);
+  await ui.ready();
+  assert.equal(ui.views.at(-1)?.kind,"choose");
+  assert.equal(ui.calls.length,0);
 });

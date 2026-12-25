@@ -137,6 +137,7 @@ async function blockedStorage(b){
   })
   await page.addScriptTag({content:bundle()})
   await page.waitForFunction(()=>typeof window.tick==='function')
+  assert.equal(await page.locator('[data-zoe-refresh]').getAttribute('title'),'Aktualisieren')
   await page.locator('[data-zoe-refresh]').click()
   await page.getByText('Markt wählen').waitFor({timeout:4000})
   assert.equal(await page.evaluate(()=>{window.tick();return posts}),0,'kein FR-Auftrag im ladenden Overlay')
@@ -160,6 +161,10 @@ async function classicMarket(b){
   await page.goto('https://app.example.test/portal/admin/events')
   await page.evaluate(()=>{
    document.cookie='zoe_admin_region=FR; Path=/portal/admin'
+   const later=window.setTimeout.bind(window),every=window.setInterval.bind(window)
+   window.hints=0
+   window.setTimeout=(fn,ms,...args)=>ms===5000?(window.hints++,window.hideHint=fn,7332):later(fn,ms,...args)
+   window.setInterval=(fn,ms,...args)=>ms===15000?(window.tick=fn,7331):every(fn,ms,...args)
    window.router={refresh(){}}
    window.posts=[]
    window.fetch=async(_,opts)=>{
@@ -169,8 +174,14 @@ async function classicMarket(b){
   })
   await page.addScriptTag({content:bundle(true)})
   const btn=page.locator('[data-zoe-refresh]')
-  await btn.click()
   await page.getByText('Markt wählen').waitFor()
+  assert.equal(await btn.getAttribute('title'),'Markt wählen')
+  await page.waitForFunction(()=>window.hints===1)
+  await page.evaluate(()=>window.hideHint())
+  await page.waitForFunction(()=>document.querySelector('#root [role=status]').style.opacity==='0')
+  await page.evaluate(()=>{window.tick();document.dispatchEvent(new Event('visibilitychange'))})
+  await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve()))))
+  assert.equal(await page.evaluate(()=>window.hints),1,'kein erneuter Hinweis ohne Wechsel')
   assert.deepEqual(await page.evaluate(()=>posts),[])
   // Das Cookie allein reicht nicht. Die Flagge in dieser Leiste bestaetigt die Wahl.
   await page.locator('[data-zoe-refresh-market="FR"]').first().click()
