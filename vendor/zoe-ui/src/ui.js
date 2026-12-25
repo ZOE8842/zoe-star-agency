@@ -711,9 +711,18 @@ function mount(el,api,opts={}){
    if(!disposed&&token===now&&refreshQueued&&!pending)void refresh(true);
  }
  }
+ // Die offenen Hinweise müssen denselben Stand wie die Glocke zeigen. Keine eigene Abfrage.
+ function paintSupporterHints(){
+   if(!dialog.open||dialog.className!=='u7-supporter'||!result)return;
+   const box=dialog.querySelector('[data-supporter-body]');
+   if(!box)return;
+   const html=api.demo?'<p>'+fmt(result.counts.watch)+' freie LIVE-Profile mit markierten Supportern in '+market+'.</p>'+btn('showwatch','Treffer ansehen','primary'):
+    supporterPanel(result.alerts,market,stale||bgFailed||result.feedOK===false,result.alertState);
+   if(box.innerHTML!==html)box.innerHTML=html;
+ }
  function paint(quiet){
  if(disposed||!result)return;
- removeTiles();header();
+ removeTiles();header();paintSupporterHints();
  const expanded=$('#notice details')?.open;
  $('#notice').innerHTML=(typeof result.notice==='string'?esc(result.notice):'')+(typeof result.noticeMore==='string'&&result.noticeMore?`<details class="more-notice"><summary>Diagnose anzeigen</summary>${esc(result.noticeMore)}</details>`:'');/* ZOE-Patch P3; B3: lange Diagnose einklappbar */
  if(expanded&&$('#notice details'))$('#notice details').open=true;
@@ -902,7 +911,10 @@ function mount(el,api,opts={}){
  show(bar('Menü')+line('go-today','LayoutDashboard','Dashboard','')+line('go-live','Radar','LIVE-Scouting','')+line('go-mine','Bookmark','Meine Auswahl','')+line('go-own','UsersRound','Meine Creator','Lives und Profile')+(pushVisible()?line('go-push','CalendarClock','Push-Planung','Deutschland · Mittwoch bis Sonntag'):'')+line('go-hidden','Eye','Für mich ausgeblendet',fmt(result?.counts?.hidden)+' Profile')+line('go-off','UserRoundMinus','Deaktiviert','Globale Ausschlüsse')+links.map(linkLine).join('')+(api.demo?line('help','Info','Design-Test','Beispieldaten'):''));
  return}
  if(a==='alerts'&&!result)return;
- if(a==='alerts')return show(bar('Supporter-Hinweise')+(api.demo?'<p>'+fmt(result.counts.watch)+' freie LIVE-Profile mit markierten Supportern in '+market+'.</p>'+btn('showwatch','Treffer ansehen','primary'):supporterPanel(result.alerts,market,stale||bgFailed||result.feedOK===false,result.alertState)));/* ZOE-Patch S3 */
+ if(a==='alerts'){
+   show(bar('Supporter-Hinweise')+'<div data-supporter-body></div>','u7-supporter');
+   return paintSupporterHints()
+ }
  if(a==='showwatch')return go('live',true);
  if(a==='reimport'&&api.demo){api.importAgain().then(async r=>{await refresh();toast(fmt(r.total)+' Testprofile · '+fmt(r.off)+' deaktiviert')});return}
  if(a==='edit'&&p)return edit(p);
