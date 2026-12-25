@@ -638,12 +638,16 @@ export interface MarketStatus {
   scoutEmpty: string;
 }
 
+// Das Raster fasst DE und FR in "Alle" zusammen. Beim Filtern braucht
+// jeder Markt seine eigenen Messwerte, Pruefzeiten und Entscheidungsdaten.
+export type RoomCard = CardView & { alternate?: CardView };
+
 export interface BoardView {
   connected: boolean;
   problem: string | null;
   generatedAt: number;
-  scout: CardView[];
-  team: CardView[];
+  scout: RoomCard[];
+  team: RoomCard[];
   mine: DecisionView[];
   out: DecisionView[];
   markets: Record<Market, MarketStatus>;
@@ -792,13 +796,15 @@ function teamCards(market: Market, roomCards: CardView[], data: LiveData, now: n
 }
 
 // Pro Raum nur eine Karte; bei mehreren Maerkten bleibt jede Kennzeichnung.
-function mergeByRoom(cards: CardView[]): CardView[] {
-  const byRoom = new Map<string, CardView>();
+function mergeByRoom(cards: CardView[]): RoomCard[] {
+  const byRoom = new Map<string, RoomCard>();
   for (const c of cards) {
     const k = c.roomId || c.key;
     const prev = byRoom.get(k);
     if (!prev) byRoom.set(k, c);
-    else if (!prev.markets.includes(c.market)) prev.markets.push(c.market);
+    else if (!prev.markets.includes(c.market)) {
+      byRoom.set(k, { ...prev, markets: [...prev.markets, c.market], alternate: c });
+    }
   }
   return [...byRoom.values()].sort((a, b) => (b.diamonds ?? -1) - (a.diamonds ?? -1));
 }

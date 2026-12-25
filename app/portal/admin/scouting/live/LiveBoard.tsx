@@ -7,7 +7,7 @@
 import { useCallback, useEffect, useMemo, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { Check, Clock, ExternalLink, Eye, Gem, Gift, Star, Undo2, UserPlus, Users, VideoOff, X } from "lucide-react";
-import type { BoardView, CardView, DecisionView, MarketStatus } from "@/lib/live/data";
+import type { BoardView, CardView, DecisionView, MarketStatus, RoomCard } from "@/lib/live/data";
 import { emptyText, formatCount, formatDuration, sourceLabel, type SourceState } from "@/lib/live/view";
 import { decideLive } from "./actions";
 
@@ -32,6 +32,21 @@ const ago = (t: number | null, now: number) => {
 const RANK: SourceState[] = ["blocked", "unreachable", "not_connected", "stale", "outside_window", "ok"];
 function worst(states: SourceState[]): SourceState {
   return RANK.find((s) => states.includes(s)) ?? "not_connected";
+}
+
+function cardsForMarket(cards: RoomCard[], market: MarketFilter): CardView[] {
+  if (market === "ALL") return cards;
+  const filtered: CardView[] = [];
+  for (const card of cards) {
+    // Nicht bloss die Laenderkennzeichnung pruefen: Beide Aktionen nutzen
+    // den Schluessel und Markt der jeweils angezeigten Karte.
+    if (card.market === market) {
+      filtered.push(card.alternate ? { ...card, markets: [market] } : card);
+    } else if (card.alternate?.market === market) {
+      filtered.push(card.alternate);
+    }
+  }
+  return filtered.sort((a, b) => (b.diamonds ?? -1) - (a.diamonds ?? -1));
 }
 
 export default function LiveBoard({ board }: { board: BoardView }) {
@@ -80,8 +95,8 @@ export default function LiveBoard({ board }: { board: BoardView }) {
     (markets: string[]) => market === "ALL" || markets.includes(market),
     [market],
   );
-  const scout = useMemo(() => board.scout.filter((c) => inMarket(c.markets)), [board.scout, inMarket]);
-  const team = useMemo(() => board.team.filter((c) => inMarket(c.markets)), [board.team, inMarket]);
+  const scout = useMemo(() => cardsForMarket(board.scout, market), [board.scout, market]);
+  const team = useMemo(() => cardsForMarket(board.team, market), [board.team, market]);
   const mine = useMemo(() => board.mine.filter((d) => inMarket([d.market])), [board.mine, inMarket]);
   const out = useMemo(() => board.out.filter((d) => inMarket([d.market])), [board.out, inMarket]);
 
@@ -440,6 +455,11 @@ function Card({
             </a>
           )}
 
+          {c.markets.length > 1 && (
+            <p className="text-xs text-cream/80">
+              {kind === "scout" ? "Messwerte und Entscheidungen" : "Messwerte"} für {c.market}. Für den anderen Markt oben den Filter wechseln.
+            </p>
+          )}
           {c.identityOpen && (
             <p className="text-[11px] text-amber-300">
               Identität offen: keine stabile TikTok-ID (sec_uid). Nur Anzeige, keine Prüfung, Entscheidung oder Alarm.
