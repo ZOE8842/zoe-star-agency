@@ -260,3 +260,41 @@ test('FEHLERABSCHLUSS-0559: Historienzeile spricht von gespeicherten LIVEs',()=>
  assert.match(ui,/'Gespeicherte LIVEs'\+\(bSeit\?' ab '\+bSeit:''\)/)
  assert.doesNotMatch(ui,/'Beobachtet'\+\(bSeit/)
 })
+// RANDFALL-A (FEHLERABSCHLUSS-0559): Antwort eines älteren Abrufs nach Ansichtswechsel
+// darf die neue Ansicht weder überschreiben noch deren Ladezustand ändern.
+const alt={id:'alt1',handle:'alt_probe',market:'DE',eligible:'free',status:'active',session:1,live:true,version:1,diamonds:1,minutes:1,liveUrl:'https://www.tiktok.com/@alt_probe/live'}
+for(const ausgang of ['antwort','fehler']){
+ test('RANDFALL-A: erster Abruf ('+ausgang+') nach Wechsel zu Meine Creator ohne Wirkung',async()=>{
+  const {app,click,nodes,loads,resolve}=mount('zoe.js')
+  click('go-own')
+  assert.equal(loads.length,2)
+  const laden=nodes['#body'].innerHTML
+  if(ausgang==='antwort')loads[0].resolve({counts:{live:9,own:0,master:9,watch:0},total:1,items:[alt],summary:{asOf:'09:00'},feedOK:true})
+  else loads[0].reject(Error('alt'))
+  await tick()
+  assert.equal(nodes['#body'].innerHTML,laden,'Ladeanzeige der neuen Ansicht bleibt')
+  assert.doesNotMatch(nodes['#results']?.innerHTML||'',/alt_probe/)
+  assert.doesNotMatch(nodes['#body'].innerHTML,/Erneut versuchen|konnten nicht geladen/)
+  // Ladezustand unverändert: der neue Abruf läuft noch, ein Neuversuch startet nichts
+  click('retry');assert.equal(loads.length,2)
+  await resolve(null,{ownList:{state:'empty',shown:0,total:0,note:'Test'}})
+  assert.doesNotMatch(nodes['#body'].innerHTML+(nodes['#results']?.innerHTML||''),/alt_probe/)
+  assert.match(nodes['#body'].innerHTML,/Meine Creator|Test|Keine|Creator/)
+  app.destroy()
+ })
+}
+test('RANDFALL-A: stiller Abruf mit Daten, dann Wechsel; alte Antwort ersetzt die neue Liste nicht',async()=>{
+ const {app,click,nodes,loads,resolve,profile}=mount('zoe.js')
+ await resolve()
+ app.refresh()
+ const n=loads.length
+ click('go-own')
+ assert.equal(loads.length,n+1)
+ await resolve(profile,{ownList:{state:'complete',shown:1,total:1,note:'Test'}})
+ const html=nodes['#body'].innerHTML
+ loads[n-1].resolve({counts:{live:9,own:0,master:9,watch:0},total:1,items:[alt],summary:{asOf:'09:00'},feedOK:true})
+ await tick()
+ assert.equal(nodes['#body'].innerHTML,html)
+ assert.doesNotMatch(nodes['#results'].innerHTML,/alt_probe/)
+ app.destroy()
+})
