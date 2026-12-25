@@ -48,7 +48,11 @@ export default async function TicketsPage({ searchParams }: {
                   {new Date(ticket.created_at).toLocaleString("de-DE", { dateStyle: "short", timeStyle: "short", timeZone: "Europe/Berlin" })}
                 </time>
               </div>
-              <p className="mt-1 break-words">{ticket.subject}</p>
+              <Link prefetch={false}
+                href={`/portal/admin/tickets/${encodeURIComponent(ticket.id)}?${open ? "status=offen&" : ""}seite=${page}`}
+                className="mt-1 block min-h-11 break-words py-2 underline underline-offset-4 hover:text-champagne">
+                {ticket.subject.trim() || "Anfrage ohne Betreff"}
+              </Link>
             </li>
           ))}
         </ul>

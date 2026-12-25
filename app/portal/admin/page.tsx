@@ -936,7 +936,10 @@ export default async function AdminPage({
                     tk.status === "in_progress" ? "border-cream/40 text-cream/60" :
                     "border-cream/20 text-cream/40"
                   }`}>{tk.status}</span>
-                  <p className="text-cream text-sm truncate flex-1">{tk.subject}</p>
+                  <Link prefetch={false} href={`/portal/admin/tickets/${encodeURIComponent(tk.id)}?von=uebersicht`}
+                    className="min-w-0 flex-1 truncate py-3 text-sm text-cream underline underline-offset-4 hover:text-champagne">
+                    {tk.subject.trim() || "Anfrage ohne Betreff"}
+                  </Link>
                   <span className="text-cream/30 text-[10px] uppercase tracking-[0.15em] shrink-0">
                     {new Date(tk.created_at).toLocaleDateString("de-DE", { day: "2-digit", month: "short" })}
                   </span>

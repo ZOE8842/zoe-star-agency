@@ -16,7 +16,7 @@ function page(name, modules = {}) {
   } });
   const result = {};
   const imports = {
-    "next/link": { __esModule: true, default: "a" },
+    "next/link": { __esModule: true, default: ({prefetch, ...props}) => React.createElement("a", props) },
     "react/jsx-runtime": require("react/jsx-runtime"),
     ...modules,
   };
