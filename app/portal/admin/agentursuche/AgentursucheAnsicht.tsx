@@ -12,10 +12,10 @@ export type AnsichtProps = {
   zustand: "kein_zugriff" | "nicht_eingerichtet" | "bereit";
   warnung: boolean;
   meldung: Meldung | null;
-  // nur wenn ein Auftrag geladen ist
   auftrag: Auftrag | null;
+  // Zugangsstand: immer angezeigt; nicht abrufbar = Abfrage fehlt oder scheiterte (kein Ersatzwert)
   zugang: Zugang | null;
-  zugangGeladen: boolean;
+  zugangAbrufbar: boolean;
   trefferVerworfen: boolean;
   wiederverwendet: boolean;
   bereich: Bereich;
@@ -44,7 +44,10 @@ function Rahmen({ children }: { children: ReactNode }) {
   );
 }
 
-function ZugangBox({ zugang }: { zugang: Zugang | null }) {
+function ZugangBox({ zugang, abrufbar }: { zugang: Zugang | null; abrufbar: boolean }) {
+  if (!abrufbar) {
+    return <section style={S.box} data-zugang="nicht_abrufbar"><strong>{TEXT.zugangNichtAbrufbar}</strong></section>;
+  }
   if (!zugang) {
     return <section style={S.box} data-zugang="keiner"><strong>{TEXT.keinZugang}</strong></section>;
   }
@@ -120,6 +123,7 @@ export function AgentursucheAnsicht(p: AnsichtProps) {
       </Rahmen>
     );
   }
+  // Knopf nur aktiv, solange kein Halt und kein erschoepftes Kontingent bekannt ist
   const gestoppt = p.zugang?.zugang === "halt" || p.zugang?.zugang === "kontingent_erschoepft";
   return (
     <Rahmen>
@@ -145,7 +149,7 @@ export function AgentursucheAnsicht(p: AnsichtProps) {
           {gestoppt && <span style={{ marginLeft: 10 }}>Gesperrt, solange der Haupt-PC eine Störung meldet.</span>}
         </div>
       </form>
-      {p.zugangGeladen && <ZugangBox zugang={p.zugang} />}
+      <ZugangBox zugang={p.zugang} abrufbar={p.zugangAbrufbar} />
       {p.auftrag && <AuftragBox auftrag={p.auftrag} verworfen={p.trefferVerworfen} wiederverwendet={p.wiederverwendet} />}
     </Rahmen>
   );

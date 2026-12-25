@@ -49,6 +49,7 @@ export const TEXT = {
   kontingent: "Euler-Kontingent erschöpft. Keine Abfragen, bis der Haupt-PC wieder bereit meldet.",
   bereit: "Euler-Zugang bereit",
   keinZugang: "Kein Zugangsstand gemeldet",
+  zugangNichtAbrufbar: "Zugangsstand nicht abrufbar",
   nichtEingerichtet: "Agentursuche ist noch nicht eingerichtet",
   fehler: "Ansicht derzeit nicht abrufbar. Bitte später neu laden.",
   wiederverwendet: "Ergebnis einer gleichen Suche der letzten 24 Stunden wiederverwendet (keine neue Abfrage).",
@@ -127,7 +128,7 @@ function deuteTreffer(v: unknown): { liste: Treffer[]; verworfen: boolean } {
   return { liste, verworfen };
 }
 
-function deuteZugang(v: unknown): Zugang | null {
+export function deuteZugang(v: unknown): Zugang | null {
   if (!v || typeof v !== "object") return null;
   const o = v as Record<string, unknown>;
   if (o.zugang !== "bereit" && o.zugang !== "halt" && o.zugang !== "kontingent_erschoepft") return null;
@@ -181,6 +182,23 @@ export function deuteLoeschlauf(data: unknown): { art: "ok"; warnung: boolean } 
   const o = data as Record<string, unknown>;
   if (o.ok === true) return { art: "ok", warnung: o.ueberfaellig === true };
   return o.reason === "forbidden" ? { art: "abgelehnt", meldung: "forbidden" } : { art: "fehler" };
+}
+
+// Antwort von euler_agentursuche_zugang_ansicht() (Name vorlaeufig, Abgleich 00/04): {zugang, grund, zeit,
+// eingang_at} oder null; eine Huelle {ok: true, zugang: {...}} wird ebenfalls angenommen.
+// Unlesbar -> "nicht abrufbar" (kein Ersatzwert, kein "bereit").
+export function deuteZugangAnsicht(data: unknown): { art: "ok"; zugang: Zugang | null } | { art: "fehler" } {
+  if (data === null || data === undefined) return { art: "ok", zugang: null };
+  if (typeof data !== "object") return { art: "fehler" };
+  const o = data as Record<string, unknown>;
+  if ("ok" in o) {
+    if (o.ok !== true) return { art: "fehler" };
+    if (o.zugang === null || o.zugang === undefined) return { art: "ok", zugang: null };
+    const z = deuteZugang(o.zugang);
+    return z ? { art: "ok", zugang: z } : { art: "fehler" };
+  }
+  const z = deuteZugang(o);
+  return z ? { art: "ok", zugang: z } : { art: "fehler" };
 }
 
 // Zeit in Berliner Zeit, sekundengenau; ohne gueltige Zeit null (kein Ersatzwert)

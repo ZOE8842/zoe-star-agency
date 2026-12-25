@@ -90,7 +90,66 @@ test('Warnung auch ohne Auftrag (Startseite) ueber loeschlauf_ueberfaellig()', a
     ? {data: {ok: true, letzter_lauf: '2026-12-24T00:00:00+00:00', ueberfaellig: true}, error: null} : {data: null, error: null}})
   const html = await seite(env)
   assert.ok(text(html).includes(WARN))
-  assert.deepEqual(env.aufrufe.map((a) => a.name), ['euler_agentursuche_loeschlauf_ueberfaellig'])
+  // Codex P2 (2): Zugangsstand wird immer mit abgefragt
+  assert.deepEqual(env.aufrufe.map((a) => a.name).sort(), ['euler_agentursuche_loeschlauf_ueberfaellig', 'euler_agentursuche_zugang_ansicht'])
+})
+
+// Codex P2 (1) zu c367057: Warnung immer unabhaengig vom Auftrag ermitteln und zusammenfuehren
+const rpcs = (map) => umgebung({rpc: (n) => (n in map ? map[n] : {data: null, error: {code: 'XX000', message: 'unerwartet'}})})
+const LL = (ueberfaellig) => ({data: {ok: true, letzter_lauf: '2026-12-24T00:00:00+00:00', ueberfaellig}, error: null})
+const FEHLT = {data: null, error: {code: 'PGRST202', message: 'Could not find the function'}}
+test('Codex P2-1: not_found plus ueberfaelliger Loeschlauf zeigt die Warnung', async () => {
+  const env = rpcs({euler_agentursuche_ansicht: {data: {ok: false, reason: 'not_found'}, error: null},
+    euler_agentursuche_loeschlauf_ueberfaellig: LL(true), euler_agentursuche_zugang_ansicht: {data: null, error: null}})
+  const t = text(await seite(env, {id: ID}))
+  assert.ok(t.includes('Auftrag nicht gefunden'))
+  assert.ok(t.includes(WARN))
+  assert.ok(env.aufrufe.some((a) => a.name === 'euler_agentursuche_loeschlauf_ueberfaellig'))
+})
+test('Codex P2-1: Warnung ist ueberfaellig, sobald Ansicht ODER Loeschlauf-Abfrage es meldet', async () => {
+  const mit = (warnung, ll) => rpcs({euler_agentursuche_ansicht: {data: antwort({warnung}), error: null},
+    euler_agentursuche_loeschlauf_ueberfaellig: LL(ll), euler_agentursuche_zugang_ansicht: {data: null, error: null}})
+  assert.ok(text(await seite(mit(null, true), {id: ID})).includes(WARN))
+  assert.ok(text(await seite(mit('loeschlauf_ueberfaellig', false), {id: ID})).includes(WARN))
+  assert.ok(!text(await seite(mit(null, false), {id: ID})).includes('Löschlauf überfällig'))
+})
+
+// Codex P2 (2): Zugang ohne Auftrag ueber euler_agentursuche_zugang_ansicht()
+const start = (zug) => rpcs({euler_agentursuche_loeschlauf_ueberfaellig: LL(false), euler_agentursuche_zugang_ansicht: zug})
+const knopfGesperrt = (html) => /<button[^>]*disabled/.test(html)
+const Z = {zugang: 'bereit', grund: null, zeit: '2026-12-25T08:00:00+00:00', eingang_at: '2026-12-25T08:04:00+00:00'}
+test('Codex P2-2: Zugangs-RPC fehlt -> "Zugangsstand nicht abrufbar", Knopf aktiv, Seite eingerichtet', async () => {
+  const html = await seite(start(FEHLT))
+  const t = text(html)
+  assert.ok(t.includes('Zugangsstand nicht abrufbar'))
+  assert.ok(!t.includes('noch nicht eingerichtet'))
+  assert.ok(/<form/.test(html) && !knopfGesperrt(html))
+  assert.ok(!/PGRST|Could not find/.test(html))
+  // 42883 ebenso
+  assert.ok(text(await seite(start({data: null, error: {code: '42883', message: 'x'}}))).includes('Zugangsstand nicht abrufbar'))
+})
+test('Codex P2-2: Zugangs-RPC null -> "Kein Zugangsstand gemeldet", Knopf aktiv', async () => {
+  const html = await seite(start({data: null, error: null}))
+  assert.ok(text(html).includes('Kein Zugangsstand gemeldet'))
+  assert.ok(!knopfGesperrt(html))
+})
+test('Codex P2-2: Zugangs-RPC bereit -> Beobachtungszeit, Knopf aktiv', async () => {
+  const html = await seite(start({data: Z, error: null}))
+  const t = text(html)
+  assert.ok(t.includes('Euler-Zugang bereit'))
+  assert.match(t, /Beobachtet 25\.12\.2026, 09:00:00/)
+  assert.ok(!knopfGesperrt(html))
+})
+test('Codex P2-2: Zugangs-RPC halt/kontingent -> Stoerung, Knopf gesperrt (auch ohne Auftrag)', async () => {
+  for (const [zugang, grund] of [['halt', 'zugang_abgelehnt'], ['kontingent_erschoepft', 'kontingent_erschoepft']]) {
+    const html = await seite(start({data: {...Z, zugang, grund}, error: null}))
+    assert.ok(text(html).includes('Störung'), zugang)
+    assert.ok(knopfGesperrt(html), zugang)
+  }
+  // auch in der Auftragsansicht hat der aktuelle Zugangsstand Vorrang
+  const env = rpcs({euler_agentursuche_ansicht: {data: antwort({zugang: Z}), error: null},
+    euler_agentursuche_loeschlauf_ueberfaellig: LL(false), euler_agentursuche_zugang_ansicht: {data: {...Z, zugang: 'halt', grund: 'halt'}, error: null}})
+  assert.ok(knopfGesperrt(await seite(env, {id: ID})))
 })
 
 test('Zugang bereit/halt/kontingent: Beobachtungszeit zeit (Berlin), eingang_at nur als eingegangen', async () => {
