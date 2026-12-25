@@ -700,10 +700,11 @@ function card(
     roomId: r.room,
     startKnown,
     durationMs: Math.max(0, now - r.start),
-    diamonds: num(row.diamonds_session),
-    // Diamanten nur ab Beginn der Raumverbindung beobachtet
+    // 7.1.9: Wert aus toRoom, bei room_ws unbekannt (null, hochgerechnet), sonst diamonds_session
+    diamonds: r.diamonds ?? null,
+    // Diamanten nur ab Beginn der Raumverbindung beobachtet; ohne Wert kein Teilwert-Kennzeichen
     diamondsPartial:
-      row.diamonds_session !== null && (observedSince === null || !startKnown || observedSince - r.start > 60_000),
+      r.diamonds != null && (observedSince === null || !startKnown || observedSince - r.start > 60_000),
     gifters: num(row.gifters_count),
     viewersTotal: num(row.viewers_total),
     viewersNow: num(row.viewers_now),
