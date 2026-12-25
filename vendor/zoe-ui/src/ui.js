@@ -391,11 +391,21 @@ function mount(el,api,opts={}){
  const stand=d&&d.diamondsAt?'Stand '+bhm(Date.parse(d.diamondsAt)):/* Hotfix U6: eigene Messzeit des Tageswerts */dia&&typeof dia.note==='string'&&/^Stand \d\d:\d\d/.test(dia.note)?dia.note.slice(0,11):d&&d.measuredAt?'Stand '+bhm(Date.parse(d.measuredAt)):'Stand unbekannt';
  /* Tageswert und Kennzahlen alle zehn Minuten, Overview-Kacheln stündlich (geprüft 25.12.: scraped_at der letzten
     48 h, Abstand im Median 60 Min. je Markt; kein 30-Minuten-Takt). */
- /* Hotfix 7.1.9 (A3, Oberchat): Hintergrundtakt 10 Min. -> "veraltet" erst nach 12 Min. ohne neuen Wert;
-    laeuft ein Aktualisierungsauftrag, "wird aktualisiert" statt "veraltet" */
- const DAY_OLD_MS=12*60000,REFRESHING=!!(result&&result.refreshing),diaAt=d&&d.diamondsAt?Date.parse(d.diamondsAt):d&&d.measuredAt?Date.parse(d.measuredAt):NaN,diaOld=Number.isFinite(diaAt)&&Date.now()-diaAt>DAY_OLD_MS;
+ /* REGEL-0646 (Bauleitung 25.12.): Tageswerte kommen im 10-Min.-Takt. Bis 12 Min. normale Anzeige; über 12 bis
+    einschließlich 25 Min. steht das Alter deutlich daneben (kein Echtzeit-Eindruck); über 25 Min. "veraltet".
+    Fehlende oder unplausible Messzeit (mehr als 2 Min. in der Zukunft) ist sofort markiert. Eine laufende
+    Aktualisierung ergänzt nur "wird aktualisiert" und verdeckt keine dieser Markierungen mehr. */
+ const DAY_AGE_MS=12*60000,DAY_OLD_MS=25*60000,DAY_FUTURE_MS=2*60000,REFRESHING=!!(result&&result.refreshing);
+ const dayState=t=>{if(!Number.isFinite(t))return 'missing';const a=Date.now()-t;return a<-DAY_FUTURE_MS?'future':a>DAY_OLD_MS?'old':a>DAY_AGE_MS?'age':'ok'};
+ const dayMin=t=>Math.floor((Date.now()-t)/60000);
+ // Codex-P2 (REGEL-0646): Alter aus derselben Quelle wie die angezeigte Uhrzeit. Stammt sie nur aus der Notiz,
+ // ist kein Zeitstempel belegt -> "Alter unbekannt" statt der Overview-Zeit.
+ const noteStand=!(d&&d.diamondsAt)&&dia&&typeof dia.note==='string'&&/^Stand \d\d:\d\d/.test(dia.note);
+ const diaAt=d&&d.diamondsAt?Date.parse(d.diamondsAt):noteStand?NaN:d&&d.measuredAt?Date.parse(d.measuredAt):NaN,diaS=dayState(diaAt),diaOld=diaS==='old';
+ const upd=REFRESHING?'<em class="kind">wird aktualisiert …</em>':'';
+ const diaTag=(!dia||dia.state==='missing'?'<em class="kind k-old">Tageswert fehlt</em>':'')+(diaS==='old'?'<em class="kind k-old">veraltet</em>'+upd:diaS==='future'?'<em class="kind k-old">Messzeit unplausibel</em>':diaS==='missing'?(/^Stand \d\d:\d\d$/.test(stand)?'<em class="kind k-old">Alter unbekannt</em>':'<em class="kind k-old">Messzeit fehlt</em>'):diaS==='age'?'<em class="kind k-age">vor '+dayMin(diaAt)+' Min.</em>'+upd:'');
  const wkTxt=wk?(wk.value==null?'– · '+esc(wk.note||'kein Vergleich'):(wk.value>0?'+':'')+mval(wk)):'– · noch kein Verlauf';
- const hero=`<div class="hero u7-hero"><span>${stone()} Diamanten heute <em class="kind k-ist" title="${esc(d?dayLabel(d,Date.now()):'')}">${esc(stand)}</em>${diaOld?(REFRESHING?'<em class="kind">wird aktualisiert …</em>':'<em class="kind k-old">veraltet</em>'):''}${dia&&dia.state==='rounded'?'<em class="kind k-round">gerundet</em>':''}</span><strong>${mval(dia)}</strong>${/* Hotfix 7.1.4: Vorwochenzeile nur mit echtem Wert */wk&&wk.value!=null?`<span class="u7-cmp"><b>Gegen Vorwoche</b> ${wkTxt}</span>`:''}${inc&&inc.same!=null?'<span class="u7-cmp">'+esc(vsYesterday(inc))+'</span>':''}</div>`;
+ const hero=`<div class="hero u7-hero"><span>${stone()} Diamanten heute <em class="kind k-ist" title="${esc(d?dayLabel(d,Date.now()):'')}">${esc(stand)}</em>${diaTag}${dia&&dia.state==='rounded'?'<em class="kind k-round">gerundet</em>':''}</span><strong>${mval(dia)}</strong>${/* Hotfix 7.1.4: Vorwochenzeile nur mit echtem Wert */wk&&wk.value!=null?`<span class="u7-cmp"><b>Gegen Vorwoche</b> ${wkTxt}</span>`:''}${inc&&inc.same!=null?'<span class="u7-cmp">'+esc(vsYesterday(inc))+'</span>':''}</div>`;
  const ind=items.filter(i=>!i.heroOnly);
  /* Hotfix 7.1.5 (A2 kompakt, Oberchat 14:10): EIN Kennzahlen-Block mit EINER Zeitangabe. Die Overview-Kacheln,
     die die Kennzahlen doppeln (aktive/neue Creator, Quoten), entfallen, sobald Kennzahlen da sind.
@@ -422,8 +432,10 @@ function mount(el,api,opts={}){
  const restKeys=OV_KEYS.filter(k=>!replaced(k)),rest=d?tilesFor(restKeys):'';
  const kT=Math.max(...[tAt(d&&d.diamondsAt),iT].filter(Number.isFinite),-Infinity);
  const older=Number.isFinite(iT)&&Number.isFinite(kT)&&kT-iT>2*60000?' · Kennzahlen Stand '+esc(bhm(iT)):'';
- const iOld=Number.isFinite(iT)&&Date.now()-iT>DAY_OLD_MS;
- return hero+`<div class="u7-kpis${iOld?' old':''}" role="list">${kpis}</div><div class="srcline${iOld?' old':''}">Stand ${esc(bhm(kT))}${older}${iOld?(REFRESHING?' · wird aktualisiert …':' · <b>veraltet, letzter verlässlicher Stand</b>'):''} · Backstage · Vergleich = Wert von gestern laut Backstage</div>`+(rest?srcLine({...d,stale:overviewStale},'Backstage Tageskarte '+b.market+' (übrige Kacheln)')+`<div class="tiles">${rest}</div>`:'');
+ /* REGEL-0646: gleiche Stufen für die Kennzahlen (Messzeit iT) */
+ const iS=dayState(iT),iOld=iS==='old'||iS==='future';
+ const iTxt=iS==='old'?' · <b>veraltet, letzter verlässlicher Stand</b>'+(REFRESHING?' · wird aktualisiert …':''):iS==='future'?' · <b>Messzeit unplausibel</b>':iS==='missing'?' · <b>Messzeit fehlt</b>':iS==='age'?' · <b>vor '+dayMin(iT)+' Min.</b>'+(REFRESHING?' · wird aktualisiert …':''):'';
+ return hero+`<div class="u7-kpis${iOld?' old':''}" role="list">${kpis}</div><div class="srcline${iOld?' old':''}">Stand ${esc(bhm(kT))}${older}${iTxt} · Backstage · Vergleich = Wert von gestern laut Backstage</div>`+(rest?srcLine({...d,stale:overviewStale},'Backstage Tageskarte '+b.market+' (übrige Kacheln)')+`<div class="tiles">${rest}</div>`:'');
  }
  function monthBoard(b){
  const m=b.month,M=m.metrics,cur=pick(M,'monthDiamonds'),vs=pick(M,'monthVsPrev');

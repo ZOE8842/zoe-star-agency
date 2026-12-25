@@ -99,3 +99,9 @@ dialog.u7-leads .search input{flex:1;min-width:0;width:100%}
    Maßgeblich ist der zentrale Knopf selbst (Attribut vom Beobachter in ui.js), nicht ein beliebiger Inhalt im Platzhalter.
    FEHLERABSCHLUSS-0559: kein :has mehr, WebKit rechnet es nach dem Einhängen nicht neu (zwei Knöpfe auf dem iPhone). */
 .shell .main header .right [data-refresh-slot][data-refresh-docked] + .reload{display:none}
+
+/* REGEL-0646: Tageswert über 12 bis 25 Min. alt, Alter deutlich (Bernstein, Kontrast 5:1 auf Weiß) */
+.kind.k-age,.hero .kind.k-age{background:#b45309;color:#fff}
+/* REGEL-0646: Markierungen (Alter, veraltet, unplausibel, gerundet) brechen um statt abgeschnitten zu werden;
+   die Kachel hat overflow:hidden, ein Warnhinweis darf nie unsichtbar sein. */
+.hero.u7-hero>span:first-child{display:flex;flex-wrap:wrap;align-items:center;gap:4px 6px;min-width:0;max-width:100%}

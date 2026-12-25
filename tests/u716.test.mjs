@@ -66,12 +66,12 @@ test('C1: keine Masterliste in Menue, Seitenleiste, Tabs; Einstieg und Server le
   assert.match(read('app/portal/admin/zoe/actions.ts'), /parsed\.data\.view === "master" \? \{ \.\.\.parsed\.data, view: "live" \}/)
 })
 
-test('Dashboard: 12 Minuten für Tageswert und Kennzahlen, 90 Minuten für stündliche Kacheln', () => {
+test('Dashboard: REGEL-0646 Tageswerte 12/25 Minuten, 90 Minuten für stündliche Kacheln', () => {
   const ui = read('vendor/zoe-ui/src/ui.js')
-  // 7.1.9 (A3): Schwelle 12 Min., bei laufendem Auftrag "wird aktualisiert"
-  assert.match(ui, /const DAY_OLD_MS=12\*60000,REFRESHING=!!\(result&&result\.refreshing\),/)
-  assert.match(ui, /diaOld\?\(REFRESHING\?'<em class="kind">wird aktualisiert …<\/em>':'<em class="kind k-old">veraltet<\/em>'\):''/)
-  assert.match(ui, /iOld\?\(REFRESHING\?' · wird aktualisiert …':' · <b>veraltet, letzter verlässlicher Stand<\/b>'\):''/)
+  // REGEL-0646 (Bauleitung 25.12.): über 12 Min. Alter nennen, über 25 Min. veraltet; Verhalten in zoe-wege-161
+  assert.match(ui, /const DAY_AGE_MS=12\*60000,DAY_OLD_MS=25\*60000,DAY_FUTURE_MS=2\*60000,REFRESHING=!!\(result&&result\.refreshing\);/)
+  assert.match(ui, /'<em class="kind k-old">veraltet<\/em>'\+upd/)
+  assert.match(ui, /' · <b>veraltet, letzter verlässlicher Stand<\/b>'\+\(REFRESHING\?' · wird aktualisiert …':''\)/)
   assert.equal((ui.match(/stale:overviewStale/g) ?? []).length, 2)
   const b = read('public/zoe-ui/zoe.js')
   assert.ok(b.includes('k-old') && b.includes('NO_MASTER'))
@@ -100,12 +100,88 @@ test('Stündliche Tageskarte bleibt bis 90 Minuten aktuell, Kennzahlen bis 12 Mi
   const at=min=>new Date(now-min*60000).toISOString()
   const render=(age,indicatorAge,stale=false)=>board({market:'DE',day:{metrics:[{key:'total',value:1}],measuredAt:at(age),diamondsAt:at(1),stale}},
     indicatorAge==null?null:{indicators:{state:'ok',items:[{label:'Aktiv',value:1}],at:now-indicatorAge*60000}})
-  for(const k of [null,11,12,13]){
+  // REGEL-0646: Kennzahlen erst über 25 Min. als veraltet (vorher 12)
+  for(const k of [null,11,12,13,25,26]){
     for (const age of [13,60,89,90,91]){
       const html=render(age,k)
       assert.match(html,age>90?/OLD_OV/:/FRESH_OV/)
-      assert.equal(html.includes('u7-kpis old'),k===13)
+      assert.equal(html.includes('u7-kpis old'),k===26)
     }
     assert.match(render(2,k,true),/OLD_OV/)
   }
+})
+
+test('REGEL-0646: Tageswert und Kennzahlen an den Grenzen 12 und 25 Minuten, fehlend, unplausibel, gestört', () => {
+  const ui=read('public/zoe-ui/zoe.js')
+  const make=result=>new Function('result','Date',`
+    const pick=(m,k)=>m.find(x=>x.key===k), bhm=()=>'HH:MM', dayLabel=()=>'', stone=()=>'', esc=String,
+      mval=()=>'', mtile=()=>'<span/>', uval=String, vsYesterday=()=>'', srcLine=d=>d.stale?'OLD_OV':'FRESH_OV';
+    ${ui.slice(ui.indexOf('const OV_KEYS='),ui.indexOf('function monthBoard('))}
+    return dayBoard;
+  `)(result, {parse:Date.parse,now:()=>now})
+  const S=1000, M=60*S
+  const dia={key:'diamonds',value:5,state:'exact'}
+  const render=({dAge=1*M,iAge=1*M,refreshing=false,diamonds=dia,diamondsAt,indicators}={})=>make({refreshing})(
+    {market:'DE',day:{metrics:diamonds?[diamonds]:[],measuredAt:new Date(now-5*M).toISOString(),
+      diamondsAt:diamondsAt!==undefined?diamondsAt:(dAge==null?null:new Date(now-dAge).toISOString())}},
+    {indicators:indicators||{state:'ok',items:[{key:'x',label:'Aktiv',value:1}],at:iAge==null?NaN:now-iAge}})
+  const hero=h=>h.slice(0,h.indexOf('</div>'))
+  const kpi=h=>h.slice(h.indexOf('u7-kpis'))
+  // genau 12 Min.: normale Anzeige, kein Alter, nicht veraltet
+  for(const h of [render({dAge:12*M,iAge:12*M})]){
+    assert.doesNotMatch(hero(h),/k-age|k-old/); assert.doesNotMatch(kpi(h),/vor \d+ Min\.|veraltet/)
+  }
+  // knapp über 12 Min.: Alter deutlich, nicht veraltet
+  for(const h of [render({dAge:12*M+S,iAge:12*M+S})]){
+    assert.match(hero(h),/<em class="kind k-age">vor 12 Min\.<\/em>/); assert.doesNotMatch(hero(h),/veraltet/)
+    assert.match(kpi(h),/ · <b>vor 12 Min\.<\/b>/); assert.ok(!h.includes('u7-kpis old'))
+  }
+  // genau 25 Min.: noch Alter, nicht veraltet
+  for(const h of [render({dAge:25*M,iAge:25*M})]){
+    assert.match(hero(h),/vor 25 Min\./); assert.doesNotMatch(h,/veraltet/); assert.ok(!h.includes('u7-kpis old'))
+  }
+  // knapp über 25 Min.: veraltet
+  for(const h of [render({dAge:25*M+S,iAge:25*M+S})]){
+    assert.match(hero(h),/k-old">veraltet/); assert.doesNotMatch(hero(h),/k-age/)
+    assert.match(kpi(h),/veraltet, letzter verlässlicher Stand/); assert.ok(h.includes('u7-kpis old'))
+  }
+  // laufende Aktualisierung verdeckt "veraltet" nicht mehr, ergänzt nur den Hinweis
+  for(const h of [render({dAge:30*M,iAge:30*M,refreshing:true})]){
+    assert.match(hero(h),/k-old">veraltet<\/em><em class="kind">wird aktualisiert …/)
+    assert.match(kpi(h),/veraltet, letzter verlässlicher Stand<\/b> · wird aktualisiert …/)
+  }
+  // unplausibel: Messzeit mehr als 2 Min. in der Zukunft, auch während einer Aktualisierung
+  for(const refreshing of [false,true]){
+    const h=render({dAge:-3*M,iAge:-3*M,refreshing})
+    assert.match(hero(h),/Messzeit unplausibel/); assert.match(kpi(h),/Messzeit unplausibel/); assert.ok(h.includes('u7-kpis old'))
+  }
+  // bis 2 Min. Uhrabweichung gilt nicht als unplausibel
+  assert.doesNotMatch(render({dAge:-2*M,iAge:-2*M}),/unplausibel/)
+  // fehlend: Tageswert fehlt, Messzeit fehlt (auch mit laufender Aktualisierung)
+  for(const refreshing of [false,true]){
+    assert.match(hero(render({diamonds:null,refreshing})),/Tageswert fehlt/)
+    const h=make({refreshing})({market:'DE',day:{metrics:[dia],measuredAt:null,diamondsAt:null}},{indicators:{state:'ok',items:[{key:'x',label:'Aktiv',value:1}],at:NaN}})
+    assert.match(hero(h),/Messzeit fehlt/); assert.match(kpi(h),/Messzeit fehlt/)
+  }
+  // Codex-P2: ungültiger Zeitstempel und Zeit nur aus der Notiz bleiben markiert, auch bei laufender Aktualisierung
+  for(const refreshing of [false,true]){
+    assert.match(hero(render({diamondsAt:'kaputt',refreshing})),/Messzeit fehlt/)
+    const n=make({refreshing})({market:'DE',day:{metrics:[{...dia,note:'Stand 12:00 · exakt'}],measuredAt:null,diamondsAt:null}},null)
+    assert.match(hero(n),/Stand 12:00<\/em><em class="kind k-old">Alter unbekannt/)
+    // auch wenn eine frische Overview-Zeit vorliegt, gilt die Notiz-Uhrzeit nicht als frisch
+    const f=make({refreshing})({market:'DE',day:{metrics:[{...dia,note:'Stand 12:00 · exakt'}],measuredAt:new Date(now-60000).toISOString(),diamondsAt:null}},null)
+    assert.match(hero(f),/Alter unbekannt/)
+  }
+  // gestört gemeldet: Kennzahlen nicht lesbar bzw. nicht verbunden bleiben sichtbar, auch bei laufender Aktualisierung
+  for(const [state,txt] of [['failed','nicht lesbar'],['not_connected','nicht verbunden'],['none','noch kein Stand']]){
+    const h=render({refreshing:true,indicators:{state,items:[],at:null,reason:'Grund'}})
+    assert.match(h,new RegExp('Tageskennzahlen: '+txt+' · Grund'))
+  }
+})
+
+test('REGEL-0646: Markierungen der Diamanten-Kachel brechen um und werden nicht abgeschnitten', () => {
+  const css = read('vendor/zoe-ui/src/dashboard-u7.css')
+  assert.match(css, /\.u7-hero\{position:relative;overflow:hidden;/)
+  assert.match(css, /\.hero\.u7-hero>span:first-child\{display:flex;flex-wrap:wrap;/)
+  assert.match(css, /\.kind\.k-age,\.hero \.kind\.k-age\{background:#b45309;color:#fff\}/)
 })
