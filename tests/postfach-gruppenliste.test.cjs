@@ -33,6 +33,7 @@ async function load(fault="",count=1002){
     }},
   });
   const modules={
+    react:require("react"),
     "react/jsx-runtime":require("react/jsx-runtime"),
     "next/link":{__esModule:true,default:({prefetch,...props})=>{assert.equal(prefetch,false);return require("react").createElement("a",props)}},
     "@supabase/supabase-js":{createClient:()=>db},"@/lib/inbox/rows":rows,

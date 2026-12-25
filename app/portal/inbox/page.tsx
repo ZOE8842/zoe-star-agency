@@ -1,3 +1,4 @@
+import { unreadMessages, unreadSystem } from "@/lib/inbox/counts";
 import { messagePage } from "@/lib/inbox/message-pages";
 import Link from "next/link";
 import { getAuthedProfile } from "@/lib/supabase/auth-helpers";
@@ -95,26 +96,22 @@ export default async function InboxPage({ searchParams }: Props) {
     const senderIds = messages.map((m) => m.sender_id).filter((id): id is string => !!id);
     const labelMap = await loadProfileLabels(senderIds);
     labelMap.forEach((p, id) => senderMap.set(id, formatPartnerLabel(p)));
-    unreadCount = messages.filter((m) => !readMap.has(m.id)).length;
+    unreadCount = messages.filter((m) => m.sender_id !== profile.id && !readMap.has(m.id)).length;
   }
 
   // Exakte Zahl über alle Seiten, auch bei aktiver Suche. Nur eigene
   // Lesebestätigungen zählen, unabhängig von fremden Broadcast-Lesern.
-  const [unread, systemCount, groupCountRes] = await Promise.all([
-    supabase.from("messages").select("id, message_reads()", { count: "exact", head: true })
-      .or(recipients).eq("message_reads.reader_id", profile.id).is("message_reads", null),
-    supabase.from("notifications").select("id", { count: "exact", head: true })
-      .eq("user_id", profile.id).eq("status", "unread"),
+  const [msgUnreadCount, systemCount, groupCountRes] = await Promise.all([
+    unreadMessages(supabase, profile.id),
+    unreadSystem(supabase, profile.id),
     inboxGroups(profile.id),
   ]);
-  const msgUnreadCount = unread.error ? null : unread.count;
-
   const groupUnread = groupCountRes?.filter(r => r.unread).length ?? null;
 
   const TABS: Array<{ key: TabKey; label: string; count: number | null }> = [
     { key: "messages", label: t("inbox.tab_messages"), count: msgUnreadCount },
     { key: "groups", label: t("inbox.tab_groups"), count: groupUnread },
-    { key: "system", label: t("inbox.tab_system"), count: systemCount.error ? null : systemCount.count },
+    { key: "system", label: t("inbox.tab_system"), count: systemCount },
     { key: "activity", label: t("inbox.tab_activity"), count: 0 },
   ];
 
@@ -232,8 +229,8 @@ export default async function InboxPage({ searchParams }: Props) {
             <ul className="divide-y divide-cream/[0.05]">
               {messages.map((msg) => {
                 const readInfo = readMap.get(msg.id);
-                const unread = !readInfo;
-                const needsAck = msg.requires_ack && !readInfo?.acknowledged_at;
+                const unread = msg.sender_id !== profile.id && !readInfo;
+                const needsAck = msg.sender_id !== profile.id && msg.requires_ack && !readInfo?.acknowledged_at;
                 const isBroadcast = msg.recipient_group != null;
                 const partnerLabel = isBroadcast
                   ? "ZOE Broadcast"

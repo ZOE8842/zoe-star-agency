@@ -34,6 +34,7 @@ async function render(params={},fault="",count=221){
     }},
   });
   const modules={
+    "@/lib/inbox/counts":require("jiti")(__filename)(path.join(root,"lib/inbox/counts.ts")),
     "react/jsx-runtime":require("react/jsx-runtime"),
     "next/link":{__esModule:true,default:({prefetch,...props})=>require("react").createElement("a",props)},
     "@/lib/i18n":{loadLocale:async()=>({t:v=>v})},

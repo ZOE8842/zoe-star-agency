@@ -1,3 +1,4 @@
+import { cache } from "react";
 import Link from "next/link";
 import { allRows } from "@/lib/inbox/rows";
 import { createClient } from "@supabase/supabase-js";
@@ -36,7 +37,7 @@ type GroupRow = {
   conversation: { id: string; type: string; title: string | null; last_message_at: string | null } | null;
 };
 
-export async function inboxGroups(profileId: string) {
+export const inboxGroups = cache(async (profileId: string) => {
   const sr = srClient();
   const memberships = await allRows((a, b) => sr.from("conversation_members")
     .select("conversation_id, last_read_at, conversation:conversations(id,type,title,last_message_at)", { count: "exact" })
@@ -52,7 +53,7 @@ export async function inboxGroups(profileId: string) {
       return { conversation: c, sent, unread: sent > read };
     })
     .sort((a, b) => b.sent - a.sent || a.conversation.id.localeCompare(b.conversation.id));
-}
+});
 
 export function GroupConversationList({ visible }: { visible: Awaited<ReturnType<typeof inboxGroups>> }) {
   if (!visible) return <p role="alert">Die Gruppen konnten nicht vollständig geladen werden. Bitte neu laden.</p>;
