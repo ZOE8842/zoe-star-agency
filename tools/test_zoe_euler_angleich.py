@@ -1,24 +1,29 @@
 """Angleichung zoe_euler.py an das laufende supporter_gifts.py (5883100b), Punkte 1 bis 7 aus dem
 Abgleich vom 23.12.2026. Offline, kein Netz, keine Schluessel, keine Aenderung an supporter_gifts.py.
-Die Gleichheitstests laden supporter_gifts.py NUR LESEND aus SUPPORTER_GIFTS_PY (Standard: Drive-Pfad).
-Fehlt die Datei, werden nur diese Vergleiche uebersprungen.
+Die Gleichheitstests laden supporter_gifts.py NUR aus der festen Referenzkopie tools/referenz/supporter_gifts.py
+(Pruefsumme geprueft, 00-Befund 25.12. P3-1), nie aus dem Drive. Fehlt die Kopie, werden nur diese Vergleiche
+uebersprungen; weicht ihre Pruefsumme ab, scheitert der Test, statt Fremdes auszufuehren.
 Aufruf: python -m pytest -q test_zoe_euler_angleich.py"""
 from datetime import datetime, timezone
+import hashlib
 import importlib.util
-import os
 import sys
+from pathlib import Path
 from types import SimpleNamespace as NS
 import unittest
 
 from test_zoe_euler import NOW, ROOM, HOST, HOST_ID, SENDER, LIST, msg, context
 
-SG_PATH = os.environ.get("SUPPORTER_GIFTS_PY", r"G:\Meine Ablage\TikTok Agency\03_Skripte\supporter_gifts.py")
+SG_PATH = Path(__file__).resolve().parent / "referenz" / "supporter_gifts.py"
+SG_SHA256 = "3046f0f957171af02fb3e1738910a6272755de156456916752da787c21a64a31"   # wie test_euler_sg_vergleich (LF)
 
 
 def load_sg():
-    """supporter_gifts.py nur lesen und laden (beim Import keine Verbindung, nur Definitionen)."""
-    if not os.path.isfile(SG_PATH):
+    """Referenzkopie lesen, Pruefsumme pruefen, laden (beim Import keine Verbindung, nur Definitionen)."""
+    if not SG_PATH.is_file():
         return None
+    if hashlib.sha256(SG_PATH.read_bytes().replace(b"\r\n", b"\n")).hexdigest() != SG_SHA256:
+        raise AssertionError("Referenzkopie supporter_gifts.py veraendert (Pruefsumme)")
     spec = importlib.util.spec_from_file_location("supporter_gifts_lesend", SG_PATH)
     mod = importlib.util.module_from_spec(spec)
     sys.modules[spec.name] = mod  # dataclasses braucht das Modul im Modulverzeichnis

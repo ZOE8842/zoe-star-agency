@@ -65,6 +65,10 @@ class Basis(unittest.TestCase):
         self.p = D.Pfade(self.b)
         self.sched = lade_sched(self.b / "PAUSE.txt")
         self.sched.is_in_scout_window = lambda *_: True               # Pruefer R1 P3-6: unabhaengig von der Uhrzeit
+        # 00-Befund 25.12. (P2-1 b): nie die produktive _schedule.py (G:) laden; fehlt sie, gilt Pause (fail-closed)
+        umbiegen = patch.object(D, "SCHEDULE_PFAD", self.b / "kein_schedule.py")
+        umbiegen.start()
+        self.addCleanup(umbiegen.stop)
 
     def sperre_frei(self):
         sperren = getattr(D, "_SPERRE", [])
@@ -371,12 +375,25 @@ class Schalter(Basis):
         env = {"LOCALAPPDATA": str(self.b), "LIVE_SYNC_URL": "https://x.example/api/sync/live-rooms",
                "LIVE_SYNC_BEARER": "t", "EULERSTREAM_API_KEY": "k"}
         with patch.dict(os.environ, env), patch.object(D, "module_laden", side_effect=AssertionError("nie laden")), \
-                contextlib.redirect_stdout(io.StringIO()):
+                patch.object(D, "sched_laden", return_value=self.sched), \
+                contextlib.redirect_stdout(io.StringIO()):                  # 00-Befund 25.12. P2-1 (a)
             self.assertEqual(self.main(["--aktiv"]), 0)                     # KONTINGENT.json fehlt
             self.kontingent(stunde=1)
             jetzt = D.jetzt_ms()
             self.p.kontingent_buch.write_text(json.dumps([jetzt - 1000]), encoding="utf-8")
             self.assertEqual(self.main(["--aktiv"]), 0)                     # voll
+
+
+class SchedulePfad(Basis):
+    def test_schedule_pfad_zur_laufzeit(self):
+        """00-Befund 25.12. (P2-1 b): sched_laden() wertet SCHEDULE_PFAD beim Aufruf aus. In Tests zeigt er auf Temp;
+        fehlt die Datei, liefert sched_laden None (fail-closed Pause), ohne je G: zu lesen."""
+        self.assertEqual(D.SCHEDULE_PFAD, self.b / "kein_schedule.py")
+        self.assertIsNone(D.sched_laden())
+        attrappe = self.b / "attrappe_schedule.py"
+        attrappe.write_text("KENNUNG = 'attrappe'\n", encoding="utf-8")
+        with patch.object(D, "SCHEDULE_PFAD", attrappe):
+            self.assertEqual(getattr(D.sched_laden(), "KENNUNG", None), "attrappe")
 
 
 class Verdrahtung(Basis):

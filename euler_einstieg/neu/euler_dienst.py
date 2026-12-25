@@ -352,7 +352,9 @@ def module_laden(ordner: Path = HIER):
     return E, A, S
 
 
-def sched_laden(pfad: Path = SCHEDULE_PFAD):
+def sched_laden(pfad: Path | None = None):
+    # 00-Befund 25.12. (P2-1 b): Pfad erst zur Laufzeit auswerten, damit Tests SCHEDULE_PFAD umbiegen koennen.
+    pfad = SCHEDULE_PFAD if pfad is None else pfad
     try:
         spec = _ilu.spec_from_file_location("zoe_schedule_euler", pfad)
         m = _ilu.module_from_spec(spec)
