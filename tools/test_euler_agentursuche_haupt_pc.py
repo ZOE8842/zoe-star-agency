@@ -171,5 +171,51 @@ class SpoolWeg(Basis):
         self.assertEqual(s.uebernommen, [])
 
 
+class Token(Basis):
+    """Oberchat Punkt 4: Uebernahme-Token verschwindet nach bestaetigter Meldung aus dem Spool und gelangt nie
+    in Protokolle oder die Lauf-Zusammenfassung; nicht bestaetigte Meldungen bleiben erhalten."""
+
+    def _spooltext(self):
+        p = Path(self.tmp.name) / "agentursuche_spool.json"
+        return p.read_text(encoding="utf-8") if p.exists() else ""
+
+    def test_token_weg_nach_bestaetigung(self):
+        s = Server(["a"])
+        erg = self.lauf(s, suche_mit([("empty", ((), False))]))
+        self.assertNotIn("tok-a", self._spooltext())
+        self.assertNotIn("tok-a", json.dumps(erg))
+
+    def test_token_bleibt_nur_bis_zur_bestaetigung(self):
+        s = Server(["a"], ergebnis_fehler=1)
+        erg = self.lauf(s, suche_mit([("empty", ((), False))]))
+        self.assertIn("tok-a", self._spooltext())  # unbestaetigt: bleibt fuer die Wiederholung
+        self.assertNotIn("tok-a", json.dumps(erg))
+        s.items = []
+        erg2 = self.lauf(s, suche_mit([]))
+        self.assertNotIn("tok-a", self._spooltext())  # nach Bestaetigung weg
+        self.assertNotIn("tok-a", json.dumps(erg2))
+
+    def test_token_nie_im_protokoll(self):
+        import logging
+        with self.assertLogs(level="DEBUG") as log:
+            logging.getLogger().debug("start")  # Protokoll sicher vorhanden
+            s = Server(["a", "b"], ergebnis_fehler=1)
+            self.lauf(s, suche_mit([("empty", ((), False)), ("ok", ((("5", "A"),), False))]))
+        self.assertNotIn("tok-", "\n".join(log.output))
+
+    def test_unbestaetigte_bleiben_bei_409_anderer(self):
+        s = Server(["a", "b"])
+        antworten = iter([ConnectionError("weg"), {"code": 200}])
+
+        def ergebnis(i, t, p):
+            a = next(antworten)
+            if isinstance(a, Exception):
+                raise a
+            return a
+        s.ergebnis = ergebnis
+        self.lauf(s, suche_mit([("empty", ((), False)), ("empty", ((), False))]))
+        self.assertEqual([e["id"] for e in self.spool.offen()], ["a"])
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=1)

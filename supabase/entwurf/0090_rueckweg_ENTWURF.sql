@@ -12,6 +12,7 @@ drop function if exists public.euler_agentursuche_loeschlauf_ueberfaellig();
 drop function if exists public.euler_agentursuche_ansicht(uuid);
 drop function if exists public.euler_agentursuche_anfragen(text, text);
 drop function if exists public.euler__ansicht(public.euler_agentursuche);
+drop function if exists public.euler__warnung();
 drop function if exists public.euler__darf(text);
 drop function if exists public.euler__fristen();
 drop function if exists public.euler__treffer_ok(text, jsonb, boolean);

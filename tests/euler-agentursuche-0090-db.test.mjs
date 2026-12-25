@@ -195,3 +195,16 @@ test('0090: Rueckweg entfernt alles', async () => {
   const t = (await pg.query(`select count(*)::int n from pg_tables where tablename like 'euler_agentursuche%'`)).rows[0].n
   assert.equal(t, 0)
 })
+
+test('0090: Warnung bei ueberfaelligem Loeschlauf in den Admin-Antworten, Auftragsfelder unveraendert', async () => {
+  const pg = await db()
+  await als(pg, 'service_role', null, `select public.euler_agentursuche_loeschlauf()`)
+  let r = await anfragen(pg, 'ZOE STAR')
+  assert.equal(r.warnung, null)
+  assert.deepEqual(Object.keys(r.auftrag).sort(), ADMIN_FELDER)
+  await pg.query(`update public.euler_agentursuche_loeschlauf set letzter_lauf = now() - interval '12 hours 1 second'`)
+  assert.equal((await ansicht(pg, r.auftrag.id)).warnung, 'loeschlauf_ueberfaellig')
+  r = await anfragen(pg, 'ZOE STAR')
+  assert.equal(r.warnung, 'loeschlauf_ueberfaellig')
+  assert.deepEqual(Object.keys(r.auftrag).sort(), ADMIN_FELDER)
+})

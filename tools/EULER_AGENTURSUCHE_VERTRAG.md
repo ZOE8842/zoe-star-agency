@@ -30,7 +30,7 @@ Es gibt **keine automatischen Mehrfachabrufe**. Der Server setzt `in_arbeit` nie
 | `grund` | text | kurzer Code (`^[a-z0-9_]{1,40}$`), z. B. `halt`, `kontingent_erschoepft`, `schalter_aus` |
 | `treffer` | jsonb | bei `ok`: Liste `[{"agency_id": "<Ziffern>", "name": "<Text>"}]`, 1 bis 25. **Bei jedem anderen Status einheitlich leere Liste `[]`** (nie `null`) |
 | `has_more` | boolean | nur bei `ok`/`leer`, Pflicht |
-| `messzeit` | timestamptz | **Messzeit**, vom Haupt-PC gemeldet (wann Euler geantwortet hat). Gespeichert nur, wenn gültig: mit Zeitzone, nicht vor `angefragt_at`, nicht nach `eingang_at`. Sonst leer, und das Ergebnis ist nicht wiederverwendbar. In der Ansicht sichtbar. |
+| `messzeit` | timestamptz | **Messzeit = Uhrzeit des Haupt-PC direkt nach Eingang der Euler-Antwort**, vom Haupt-PC gemeldet. Das ist **keine Zeitangabe von Euler** und kein Zeitstempel aus der Antwort. Gespeichert nur, wenn gültig: mit Zeitzone, nicht vor `angefragt_at`, nicht nach `eingang_at`. Sonst leer, und das Ergebnis ist nicht wiederverwendbar. In der Ansicht sichtbar. |
 | `eingang_at` | timestamptz | **Eingang** beim Server (Zeit des Ergebnis-POST), getrennt von der Messzeit |
 
 **Nie gespeichert:** Kontakte, URLs, Anker-IDs (`tiktok_user_id`), Bilder, Rohantworten, Schlüssel, HTTP-Kopfzeilen, private Personen- oder Creator-Namen. **Treffer nur mit genau zwei Feldern:** Agentur-ID (Ziffern) und öffentliche Agenturbezeichnung. Der Server lehnt alles andere ab (409). **Keine Suchtexte in Protokollen.** Der Suchtext steht nur in der Auftragszeile, nie in Logs oder Ereignisprotokollen.
@@ -97,7 +97,7 @@ Der Server prüft die Ergebnisfelder gegen Abschnitt 2 und verwirft alles andere
 ## 6 · Admin-Anfrage und Deduplizierung
 
 - **Rolle und Markt prüft der Server (DIREKTPRUEFUNG-0545):** Anfragen und sehen darf nur, wer serverseitig die Rolle Admin hat **und** für den `bereich` (Markt) berechtigt ist. Die Berechtigung kommt aus der Sitzung, nie aus dem Request.
-- **Admin-Antwort:** genau die Felder `id, status, grund, treffer, has_more, messzeit, angefragt_at, bereich, hinweis`. **Kein Übernahme-Token, keine internen Auftragsobjekte**, kein `query_norm`, keine Übernahme- oder Verlaufsdaten.
+- **Admin-Antwort:** Der Auftrag hat genau die Felder `id, status, grund, treffer, has_more, messzeit, angefragt_at, bereich, hinweis`. Daneben, nicht im Auftrag, steht `warnung` (`loeschlauf_ueberfaellig` oder `null`). Die Ansicht muss sie sichtbar anzeigen: „Löschlauf überfällig, die 30-Tage-Löschung ist nicht mehr gesichert.“ **Kein Übernahme-Token, keine internen Auftragsobjekte**, kein `query_norm`, keine Übernahme- oder Verlaufsdaten.
 - **Deduplizierung:** Gleicher `query_norm` im selben berechtigten Bereich mit Status `offen` oder `in_arbeit` gibt die bestehende Zeile zurück, es entsteht keine neue.
 - **Wiederverwendung (UI-0514, DIREKTPRUEFUNG-0545):** **nur** `ok` und `leer` **mit gültiger Messzeit**, Alter ab Messzeit **unter 24 h**, bei gleicher normalisierter Suche **im selben berechtigten Bereich** (Feld `bereich`, z. B. Markt). Die Messzeit wird sichtbar angezeigt. Andere Endzustände (`unklar`, `fehler`, `abgelehnt`, `limitiert`, `gesperrt` …) werden nie wiederverwendet.
 - Höchstens 5 offene Anfragen je Admin.

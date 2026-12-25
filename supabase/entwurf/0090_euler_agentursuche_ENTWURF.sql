@@ -122,6 +122,14 @@ returns boolean language sql stable security definer set search_path = public as
      and exists (select 1 from public.euler_agentursuche_berechtigung b where b.admin_id = auth.uid() and b.bereich = p_bereich)
 $$;
 
+-- Warnung fuer die Admin-Ansicht: letzter Loeschlauf mehr als zwei Takte (12 h) her -> Vorlauf aufgebraucht
+create or replace function public.euler__warnung()
+returns text language sql stable security definer set search_path = public as $$
+  select case when l.letzter_lauf is not null and now() - l.letzter_lauf > interval '12 hours'
+              then 'loeschlauf_ueberfaellig' end
+    from public.euler_agentursuche_loeschlauf l where l.id = 1
+$$;
+
 -- Admin-Antwort: nur feste Felder
 create or replace function public.euler__ansicht(a public.euler_agentursuche)
 returns jsonb language sql stable as $$
@@ -147,18 +155,19 @@ begin
   -- laufender Auftrag zur selben Suche im selben Bereich: diesen zurueckgeben (Dedup)
   select * into v from public.euler_agentursuche
     where query_norm = lower(q) and bereich = p_bereich and status in ('offen', 'in_arbeit');
-  if found then return jsonb_build_object('ok', true, 'auftrag', public.euler__ansicht(v)); end if;
+  if found then return jsonb_build_object('ok', true, 'auftrag', public.euler__ansicht(v), 'warnung', public.euler__warnung()); end if;
   -- Wiederverwendung: nur ok/leer mit gueltiger Messzeit, unter 24 h ab Messzeit, selber Bereich
   select * into v from public.euler_agentursuche
     where query_norm = lower(q) and bereich = p_bereich and status in ('ok', 'leer') and messzeit is not null
       and now() - messzeit >= interval '0' and now() - messzeit < interval '24 hours'
     order by messzeit desc limit 1;
-  if found then return jsonb_build_object('ok', true, 'auftrag', public.euler__ansicht(v), 'wiederverwendet', true); end if;
+  if found then return jsonb_build_object('ok', true, 'auftrag', public.euler__ansicht(v), 'wiederverwendet', true,
+                                          'warnung', public.euler__warnung()); end if;
   select count(*) into n from public.euler_agentursuche where angefragt_von = auth.uid() and status = 'offen';
   if n >= 5 then return jsonb_build_object('ok', false, 'reason', 'zu_viele_offene'); end if;
   insert into public.euler_agentursuche (query, query_norm, angefragt_von, bereich, gueltig_bis)
     values (q, lower(q), auth.uid(), p_bereich, now() + interval '15 minutes') returning * into v;
-  return jsonb_build_object('ok', true, 'auftrag', public.euler__ansicht(v));
+  return jsonb_build_object('ok', true, 'auftrag', public.euler__ansicht(v), 'warnung', public.euler__warnung());
 end $$;
 
 create or replace function public.euler_agentursuche_ansicht(p_id uuid)
@@ -169,7 +178,7 @@ begin
   select * into v from public.euler_agentursuche where id = p_id;
   if not found then return jsonb_build_object('ok', false, 'reason', 'not_found'); end if;
   if public.euler__darf(v.bereich) is not true then return jsonb_build_object('ok', false, 'reason', 'forbidden'); end if;
-  return jsonb_build_object('ok', true, 'auftrag', public.euler__ansicht(v));
+  return jsonb_build_object('ok', true, 'auftrag', public.euler__ansicht(v), 'warnung', public.euler__warnung());
 end $$;
 
 create or replace function public.euler_agentursuche_loeschlauf_ueberfaellig()
@@ -265,6 +274,7 @@ end $$;
 -- Rechte
 revoke all on function public.euler__grund_ok(text, text), public.euler__treffer_ok(text, jsonb, boolean),
   public.euler__fristen(), public.euler__darf(text), public.euler__ansicht(public.euler_agentursuche),
+  public.euler__warnung(),
   public.euler_agentursuche_anfragen(text, text), public.euler_agentursuche_ansicht(uuid),
   public.euler_agentursuche_loeschlauf_ueberfaellig(), public.euler_agentursuche_offen(int),
   public.euler_agentursuche_uebernahme(uuid),
