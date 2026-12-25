@@ -87,7 +87,7 @@ export default async function AdminShowcasePage() {
         <section className="mb-10 md:mb-14">
           <PageHead section="Showcase" className="mb-4" />
           <h1 className="heading-display text-4xl md:text-6xl leading-[1.05]">
-            Featured <span className="text-champagne italic">Roster.</span>
+            Vorgestellte <span className="text-champagne italic">Creator.</span>
           </h1>
           <p className="text-cream/60 text-base md:text-lg mt-4 max-w-2xl">
             Creator-Showcase-Cards verwalten. Approve/Reject, Featured-Toggle und Reihenfolge.

@@ -122,3 +122,5 @@ dialog.u7-leads .search input{flex:1;min-width:0;width:100%}
 .u7-liverow strong{font-size:19px}.u7-liverow .tags{display:inline-flex;gap:4px;flex-wrap:wrap}
 .u7-liverow .why{margin-left:auto;opacity:.75}
 @media(max-width:389px){.u7-liverow{flex-wrap:wrap}.u7-liverow .why{margin-left:0;flex-basis:100%}}
+/* Codex-P2 (B3/B4): Spaltenzahl nach Anzahl der Kennzahlen, damit auch bei mittleren Breiten kein 4+1 entsteht */
+@media(min-width:741px){.u7-kpis:has(>.tile:nth-child(4):last-child){grid-template-columns:repeat(4,minmax(0,1fr))}.u7-kpis:has(>.tile:nth-child(5):last-child){grid-template-columns:repeat(5,minmax(0,1fr))}.u7-kpis:has(>.tile:nth-child(6):last-child){grid-template-columns:repeat(3,minmax(0,1fr))}}

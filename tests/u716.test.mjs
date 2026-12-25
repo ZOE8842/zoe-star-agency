@@ -199,7 +199,7 @@ test('B3/B4 (AUFTEILUNG-2212): Kennzahlen-Raster gleichmäßig und Trefferfläch
 })
 
 test('POSTFACHDESIGN-2224: Sammelzeile nur bei Warnung oder Quellenunterschied, Jetzt LIVE als Zeile mit eigener Messzeit', () => {
-  const ui=read('public/zoe-ui/zoe.js')
+  const ui=read('vendor/zoe-ui/src/ui.js') // Codex-P2: Quelle, nicht das Bundle
   const board=new Function('result','Date',`
     const pick=(m,k)=>m.find(x=>x.key===k), bhm=t=>Number.isFinite(t)?'T'+Math.round((Date.now()-t)/60000):'–', dayLabel=()=>'', stone=()=>'', esc=String,
       mval=m=>String(m.value), mtile=()=>'<span/>', uval=String, vsYesterday=()=>'', srcLine=d=>d.stale?'OLD_OV':'FRESH_OV',
@@ -231,4 +231,24 @@ test('POSTFACHDESIGN-2224: Tastaturfokus mobil wird über die feste Fußleiste g
   const ui = read('vendor/zoe-ui/src/ui.js')
   assert.match(ui, /listen\('focusin',e=>\{const t=e\.target,bar=\$\('nav'\);/)
   assert.match(ui, /if\(top>0&&top<innerHeight&&r\.bottom>top&&window\.scrollBy\)window\.scrollBy\(0,r\.bottom-top\+8\)/)
+})
+
+test('Codex-P2 (B3/B4): Raster nach Anzahl, Jetzt LIVE als Zeile auch ohne Tageskennzahlen', () => {
+  const css = read('vendor/zoe-ui/src/dashboard-u7.css')
+  assert.match(css, /@media\(min-width:741px\)\{\.u7-kpis:has/)
+  assert.ok(css.includes('.u7-kpis:has(>.tile:nth-child(5):last-child){grid-template-columns:repeat(5,minmax(0,1fr))}'))
+  const ui=read('vendor/zoe-ui/src/ui.js')
+  const board=new Function('result','Date',`
+    const pick=(m,k)=>m.find(x=>x.key===k), bhm=()=>'HH', dayLabel=()=>'', stone=()=>'', esc=String,
+      mval=m=>String(m.value), mtile=m=>'<i>'+m.key+'</i>', uval=String, vsYesterday=()=>'', srcLine=()=>'SRC', mtag=()=>'', ic=()=>'';
+    ${ui.slice(ui.indexOf('const OV_KEYS='),ui.indexOf('function monthBoard('))}
+    return dayBoard;
+  `)({}, {parse:Date.parse,now:()=>now})
+  const d={market:'DE',day:{measuredAt:new Date(now-60000).toISOString(),stale:false,metrics:[{key:'diamonds',value:5,state:'exact'},{key:'total',value:9,state:'exact'},{key:'liveNow',label:'Jetzt LIVE',value:3,state:'exact',source:'S',period:'P'}]}}
+  for (const h of [{indicators:{state:'failed',items:[],at:null,reason:'x'}}, null]) {
+    const html=board(d,h)
+    assert.match(html,/u7-liverow[^]*Stand HH/)
+    assert.doesNotMatch(html,/<i>liveNow<\/i>/,'keine Einzelkachel')
+    assert.match(html,/<i>total<\/i>/,'übrige Kacheln bleiben')
+  }
 })

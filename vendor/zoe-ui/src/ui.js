@@ -469,23 +469,24 @@ function mount(el,api,opts={}){
    return {...m,old:true,note:stand+' · älter als 15 Min.'};
  };
  const tilesFor=keys=>keys.map(k=>pick(M,k)).filter(keep).map(mark).map(mtile).join('');
+ /* POSTFACHDESIGN-2224: "Jetzt LIVE" als kompakte Zeile mit eigener Messzeit statt einer einzelnen
+    kleinen Kachel; Kennzeichnungen (Art, veraltet ab 15 Min., Grund bei fehlendem Wert) bleiben. */
+ const liveRow=m=>{if(!m)return '';const team=Number.isFinite(m.teamMeasuredAt),at=team?m.teamMeasuredAt:overviewAt;
+   const note=m.old||m.state==='missing'||team&&m.note?(m.note||m.period):'Stand '+bhm(at);
+   return `<button type="button" data-a="go-own" class="u7-liverow open-team${m.state==='missing'?' miss':''}" title="${esc(m.source+' · '+m.period)}"><small>${esc(m.label)}</small><strong>${mval(m)}</strong><span class="tags">${mtag(m)}${m.old?'<em class="kind k-old">veraltet</em>':''}</span><small class="why">${esc(note)}</small>${ic('ChevronRight',18)}</button>`};
+ const liveNowRow=d?liveRow([pick(M,'liveNow')].filter(keep).map(mark)[0]):'';
  if(I&&I.state!=='ok'||!ind.length){
    const indHtml=I&&I.state!=='ok'?`<div class="srcline">Tageskennzahlen: ${I.state==='not_connected'?'nicht verbunden':I.state==='none'?'noch kein Stand':'nicht lesbar'} · ${esc(I.reason||'')}</div>`:I&&I.reason?`<div class="srcline">Tageskennzahlen: ${esc(I.reason)}</div>`:'';
    if(!d)return hero+indHtml;
-   return hero+indHtml+srcLine({...d,stale:overviewStale},'Backstage Tageskarte '+b.market)+`<div class="tiles">${tilesFor(OV_KEYS)}</div>`;
+   // Codex-P2 (B3/B4): auch ohne Kennzahlen steht Jetzt LIVE als Zeile mit eigener Messzeit
+   return hero+indHtml+srcLine({...d,stale:overviewStale},'Backstage Tageskarte '+b.market)+`<div class="tiles">${tilesFor(OV_KEYS.filter(k=>k!=='liveNow'))}</div>`+liveNowRow;
  }
  const kpis=ind.map(i=>`<div class="tile" role="listitem"><small>${esc(i.label)}</small><strong>${esc(uval(i.value,i.unit))}</strong><small class="why" title="${esc(vsYesterday(i))}">${/* Hotfix 7.1.4: nur der Wert von gestern, keine Prozent-Veraenderung */i.same!=null?'gestern '+esc(uval(i.same,i.unit)):i.value==null?'kein Wert in der Messung':'gestern: –'}</small>${/* B4 (AUFTEILUNG-2212): Quelle und Messzeit am Wert; Warnungen (REGEL-0646) bleiben in der Zeile darunter */''}<small class="why src">Backstage · Stand ${esc(bhm(iT))}</small></div>`).join('');
  /* Codex-P2: eine Overview-Kachel entfaellt nur, wenn die Kennzahl sie mit Wert ersetzt; uebrige Kacheln
     behalten ihre eigene (aeltere) Messzeit samt Veraltet-Hinweis */
  const byKey=Object.fromEntries(items.map(i=>[i.key,i]));
  const replaced=k=>{const r=OV_REPLACE[k];if(!r)return false;const i=byKey[r[0]];return !!i&&(r[1]?i.same!=null:i.value!=null)};
- /* POSTFACHDESIGN-2224: "Jetzt LIVE" als kompakte Zeile mit eigener Messzeit statt einer einzelnen
-    kleinen Kachel; Kennzeichnungen (Art, veraltet ab 15 Min., Grund bei fehlendem Wert) bleiben. */
- const liveRow=m=>{if(!m)return '';const team=Number.isFinite(m.teamMeasuredAt),at=team?m.teamMeasuredAt:overviewAt;
-   const note=m.old||m.state==='missing'||team&&m.note?(m.note||m.period):'Stand '+bhm(at);
-   return `<button type="button" data-a="go-own" class="u7-liverow open-team${m.state==='missing'?' miss':''}" title="${esc(m.source+' · '+m.period)}"><small>${esc(m.label)}</small><strong>${mval(m)}</strong><span class="tags">${mtag(m)}${m.old?'<em class="kind k-old">veraltet</em>':''}</span><small class="why">${esc(note)}</small>${ic('ChevronRight',18)}</button>`};
- const restKeys=OV_KEYS.filter(k=>!replaced(k)&&k!=='liveNow'),rest=d?tilesFor(restKeys):'';
- const liveNowRow=d?liveRow([pick(M,'liveNow')].filter(keep).map(mark)[0]):'';
+const restKeys=OV_KEYS.filter(k=>!replaced(k)&&k!=='liveNow'),rest=d?tilesFor(restKeys):'';
  const kT=Math.max(...[tAt(d&&d.diamondsAt),iT].filter(Number.isFinite),-Infinity);
  const older=Number.isFinite(iT)&&Number.isFinite(kT)&&kT-iT>2*60000?' · Kennzahlen Stand '+esc(bhm(iT)):'';
  /* REGEL-0646: gleiche Stufen für die Kennzahlen (Messzeit iT) */
