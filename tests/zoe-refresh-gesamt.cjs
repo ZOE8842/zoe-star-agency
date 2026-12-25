@@ -67,8 +67,14 @@ async function run(b,width,watch=0){
  assert.equal(layout,true,'buttons at '+width)
  await page.locator('summary').click()
  await page.locator('input#find').fill('qa')
+ // Ein zweiter Tab hat inzwischen die andere Region im gemeinsam genutzten Cookie gespeichert.
+ await page.evaluate(()=>{document.cookie='zoe_admin_region=FR; Path=/'})
+ await page.locator('header [data-a=market-DE][aria-pressed=true]').waitFor()
+ const firstPost=page.waitForResponse(r=>r.url().endsWith('/api/live/refresh')&&r.request().method()==='POST')
  await btn.click()
+ await firstPost
  await page.locator('[data-zoe-refresh][aria-busy=true]').waitFor()
+ assert.equal(requests[0]?.market,'DE','DE-Ansicht muss trotz FR-Cookie den DE-Auftrag senden')
  const status=page.locator('#root [role=status]')
  const checkStatus=async()=>{
    const h=await page.locator('header').boundingBox()
@@ -81,6 +87,7 @@ async function run(b,width,watch=0){
  assert.equal(await page.locator('details[open]').count(),1)
  assert.equal(await page.evaluate(()=>queries>=3),true)
  await page.locator('header [data-a=market-FR]').click()
+ await page.evaluate(()=>{document.cookie='zoe_admin_region=DE; Path=/'})
  await btn.click()
  await page.getByText('Nur gespeicherte Daten · Haupt-PC nicht verbunden').waitFor()
  await checkStatus()

@@ -49,6 +49,12 @@ function hhmm(iso: string | null | undefined): string | null {
 }
 
 function currentMarket(): "DE" | "FR" {
+  // Das Cookie teilen alle Tabs. Im eingeblendeten Dashboard bestimmt die
+  // Auswahl dieses Tabs den Markt fuer Auftrag, Wartezeit und Quittung.
+  const overlay = document.querySelector("[data-zoe-overlay]")?.shadowRoot;
+  const selected = overlay?.querySelector<HTMLElement>('header [data-a^="market-"][aria-pressed="true"]')?.dataset.a;
+  if (selected === "market-DE") return "DE";
+  if (selected === "market-FR") return "FR";
   const m = /(?:^|; )zoe_admin_region=(DE|FR)/.exec(document.cookie)?.[1];
   return m === "FR" ? "FR" : "DE";
 }
