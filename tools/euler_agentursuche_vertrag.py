@@ -14,12 +14,23 @@ Festlegungen (abgestimmt Oberchat/00, 23.12.2026):
 * Ein verspaetetes Ergebnis zum alten Token aendert den neuen Auftrag nie.
 
 Entscheidung Bauleitung UI-0514 (25.12.2026):
-* Aufbewahrung hoechstens 30 Tage, danach automatisch geloescht (bereinigen).
+* Aufbewahrung hoechstens 30 Tage, danach automatisch geloescht.
 * Wiederverwendung unter 24 h nur fuer "ok" und "leer", bei gleicher normalisierter Suche im selben
-  berechtigten Bereich; die Messzeit (erledigt_at) ist sichtbar.
+  berechtigten Bereich; die Messzeit ist sichtbar.
 * Treffer nur oeffentliche Agenturbezeichnung und Agentur-ID (als Text ausgeben), keine Personen- oder
   Creator-Namen, keine Suchtexte in Protokollen (verlauf enthaelt nur Status und Zeit).
 * Treffer sind kein Nachweis einer Mitgliedschaft. Daraus folgt keine externe Aktivierung.
+
+Bauleitung DIREKTPRUEFUNG-0545 Punkt 3 (25.12.2026):
+* Ergebnis ohne Treffer ist einheitlich eine leere Liste (bei jedem Status ausser "ok").
+* Messzeit (vom Haupt-PC gemeldet, wann Euler geantwortet hat) und Eingang (wann der Server das Ergebnis
+  erhielt) sind getrennt; Anfragezeit (angefragt_at) ist ein drittes Feld.
+* Wiederverwendet wird nur "ok"/"leer" mit gueltiger Messzeit, Alter (ab Messzeit) unter 24 h, selber Bereich.
+* Rolle und Markt prueft der Server (Berechtigung). Die Admin-Antwort enthaelt weder Uebernahme-Token noch
+  interne Auftragsobjekte, nur die Felder aus ADMIN_FELDER.
+* Zulaessige Gruende je Status (GRUENDE). "uebernahme_frist" setzt nur der Server.
+* Agenturbezeichnung nur aus TREFFER_QUELLE (oeffentlicher Name im Euler-Agenturkatalog), keine Kontakte,
+  keine privaten Namen. Loeschung spaetestens 30 Tage nach der Anfrage, automatisch bei jeder Operation.
 """
 from __future__ import annotations
 
@@ -36,14 +47,45 @@ AUFBEWAHRUNG = timedelta(days=30)
 WIEDERVERWENDUNG = timedelta(hours=24)
 WIEDERVERWENDBAR = frozenset({"ok", "leer"})
 MAX_TREFFER = 25
+TREFFER_QUELLE = "euler_agency_catalog.name"  # oeffentliche Agenturbezeichnung, kein display_name, keine Kontakte
 
 ENDZUSTAENDE = frozenset({"ok", "leer", "abgelehnt", "limitiert", "unklar", "gesperrt", "fehler", "ungueltig",
                           "abgelaufen"})
 MELDBARE = ENDZUSTAENDE - {"abgelaufen"}  # was der Haupt-PC melden darf
 
+# Zulaessige Gruende je Status, die der HAUPT-PC melden darf ("uebernahme_frist" setzt nur der Server)
+_SPERRGRUENDE = frozenset({
+    "aus", "halt", "belegt", "sperre_unmoeglich", "kontingent_erschoepft", "kontingent_unlesbar",
+    "kontingent_unschreibbar", "kontrollordner_fehlt", "ohne_sperre", "raum_nicht_zugelassen",
+    "route_nicht_freigegeben", "schalter_aus", "schluessel_fehlt", "tls_pflicht", "unverified_code", "unbekannt",
+})
+GRUENDE = {
+    "ok": frozenset({None}),
+    "leer": frozenset({None}),
+    "abgelehnt": frozenset({"zugang_abgelehnt"}),  # Euler 401/403
+    "limitiert": frozenset({"kontingent_euler"}),  # Euler 429
+    "unklar": frozenset({"ausgang_unklar"}),  # Haupt-PC: gesendet, Ausgang unbekannt
+    "gesperrt": _SPERRGRUENDE,
+    "fehler": frozenset({"invalid", "api_error", "http_error", "conflict"}),
+    "ungueltig": frozenset({"parameter_ungueltig"}),
+}
+SERVER_GRUENDE = {"unklar": "uebernahme_frist", "abgelaufen": None}
+
+ADMIN_FELDER = ("id", "status", "grund", "treffer", "has_more", "messzeit", "angefragt_at", "bereich", "hinweis")
+HINWEIS = ("Katalogtreffer (Euler), kein Nachweis einer Mitgliedschaft. Massgeblich bleibt Backstage. "
+           "Daraus folgt keine Freigabe und keine Aktivierung.")
+
 
 def norm(query: str) -> str:
     return query.strip().lower()
+
+
+@dataclass(frozen=True)
+class Berechtigung:
+    """Serverseitig ermittelt (Sitzung/Rolle), nie vom Client uebernommen."""
+    nutzer: str
+    rolle: str
+    maerkte: frozenset
 
 
 @dataclass
@@ -52,17 +94,22 @@ class Auftrag:
     query: str
     query_norm: str
     angefragt_von: str
-    bereich: str  # berechtigter Bereich (z. B. Markt DE/FR), Wiederverwendung nur innerhalb
-    angefragt_at: datetime
+    bereich: str  # berechtigter Bereich (Markt DE/FR), Wiederverwendung nur innerhalb
+    angefragt_at: datetime  # Anfrage
     gueltig_bis: datetime
     status: str = "offen"
     grund: str | None = None
     uebernahme_token: str | None = None
     uebernommen_at: datetime | None = None
     ergebnis: dict | None = None
-    erledigt_at: datetime | None = None  # Messzeit, in der Ansicht sichtbar
+    messzeit: datetime | None = None  # vom Haupt-PC: wann Euler geantwortet hat (nur gueltig gespeichert)
+    eingang_at: datetime | None = None  # Server: wann das Ergebnis einging
     spaet_uebernommen: bool = False  # einmaliger Uebergang unklar(uebernahme_frist) -> Endzustand verbraucht
     verlauf: list = field(default_factory=list)
+
+
+def _darf(wer, bereich) -> bool:
+    return isinstance(wer, Berechtigung) and wer.rolle == "admin" and bereich in wer.maerkte
 
 
 class Warteschlange:
@@ -70,14 +117,17 @@ class Warteschlange:
         self.auftraege: dict[str, Auftrag] = {}
 
     # -- Admin ---------------------------------------------------------------------------------
-    def anfragen(self, admin: str, query: str, jetzt: datetime, bereich: str = "DE") -> Auftrag:
-        """Neuer Admin-Klick. Laeuft zur selben Suche im selben Bereich noch ein Auftrag (offen/in_arbeit), wird
-        DIESER zurueckgegeben (Dedup). UI-0514: ein "ok"/"leer"-Ergebnis juenger als 24 h zur selben Suche im
-        selben Bereich wird wiederverwendet (Messzeit sichtbar). Sonst entsteht ein neuer Auftrag."""
+    def anfragen(self, wer: Berechtigung, query: str, jetzt: datetime, bereich: str = "DE") -> Auftrag:
+        """Neuer Admin-Klick. Rolle und Markt prueft der Server (PermissionError). Laeuft zur selben Suche im
+        selben Bereich noch ein Auftrag (offen/in_arbeit), wird DIESER zurueckgegeben (Dedup). Ein "ok"/"leer"-
+        Ergebnis mit gueltiger Messzeit juenger als 24 h zur selben Suche im selben Bereich wird wiederverwendet.
+        Sonst entsteht ein neuer Auftrag."""
+        if not _darf(wer, bereich):
+            raise PermissionError("keine_berechtigung")
         self.fristen(jetzt)
         q = query.strip()
         if not (3 <= len(q) <= 128) or not q.isprintable():
-            a = self._neu(admin, q, jetzt, bereich)
+            a = self._neu(wer, q, jetzt, bereich)
             self._setze(a, "ungueltig", "parameter_ungueltig")
             return a
         for a in self.auftraege.values():
@@ -85,16 +135,30 @@ class Warteschlange:
                 return a  # alter Auftrag ist noch nicht im Endzustand -> keine Neuanfrage
         wiederverwendbar = [a for a in self.auftraege.values()
                             if a.query_norm == norm(q) and a.bereich == bereich and a.status in WIEDERVERWENDBAR
-                            and a.erledigt_at is not None and jetzt - a.erledigt_at < WIEDERVERWENDUNG]
+                            and a.messzeit is not None and timedelta(0) <= jetzt - a.messzeit < WIEDERVERWENDUNG]
         if wiederverwendbar:
-            return max(wiederverwendbar, key=lambda a: a.erledigt_at)  # juengstes Ergebnis, kein neuer Abruf
-        offen = sum(1 for a in self.auftraege.values() if a.angefragt_von == admin and a.status == "offen")
+            return max(wiederverwendbar, key=lambda a: a.messzeit)  # juengstes Ergebnis, kein neuer Abruf
+        offen = sum(1 for a in self.auftraege.values() if a.angefragt_von == wer.nutzer and a.status == "offen")
         if offen >= MAX_OFFEN_JE_ADMIN:
             raise ValueError("zu_viele_offene")
-        return self._neu(admin, q, jetzt, bereich)
+        return self._neu(wer, q, jetzt, bereich)
 
-    def _neu(self, admin, q, jetzt, bereich):
-        a = Auftrag(id=str(uuid.uuid4()), query=q, query_norm=norm(q), angefragt_von=admin, bereich=bereich,
+    def admin_ansicht(self, auftrag_id: str, wer: Berechtigung, jetzt: datetime) -> dict:
+        """Antwort an die Admin-Ansicht: nur ADMIN_FELDER, kein Token, keine internen Objekte."""
+        self.fristen(jetzt)
+        a = self.auftraege[auftrag_id]  # KeyError, wenn nicht (mehr) vorhanden
+        if not _darf(wer, a.bereich):
+            raise PermissionError("keine_berechtigung")
+        erg = a.ergebnis or {}
+        return {
+            "id": a.id, "status": a.status, "grund": a.grund,
+            "treffer": [dict(t) for t in (erg.get("treffer") or [])],
+            "has_more": erg.get("has_more"), "messzeit": a.messzeit, "angefragt_at": a.angefragt_at,
+            "bereich": a.bereich, "hinweis": HINWEIS,
+        }
+
+    def _neu(self, wer, q, jetzt, bereich):
+        a = Auftrag(id=str(uuid.uuid4()), query=q, query_norm=norm(q), angefragt_von=wer.nutzer, bereich=bereich,
                     angefragt_at=jetzt, gueltig_bis=jetzt + GUELTIG)
         self.auftraege[a.id] = a
         return a
@@ -118,16 +182,21 @@ class Warteschlange:
         return a.uebernahme_token
 
     def ergebnis(self, auftrag_id: str, token: str, status: str, jetzt: datetime, *, grund=None, treffer=None,
-                 has_more=None) -> int:
+                 has_more=None, messzeit=None) -> int:
         """200 bei Uebernahme oder identischer Wiederholung, 409 sonst. Nur mit passendem Token DIESES Auftrags.
         Erlaubt: in_arbeit -> Endzustand; einmalig unklar(uebernahme_frist) -> Endzustand."""
         self.fristen(jetzt)
         a = self.auftraege.get(auftrag_id)
         if a is None or status not in MELDBARE or not token or token != a.uebernahme_token:
             return 409
-        if not _ergebnis_zulaessig(status, treffer, has_more):
+        if grund not in GRUENDE[status]:
+            return 409  # DIREKTPRUEFUNG-0545: nur zulaessige Gruende; uebernahme_frist nur vom Server
+        liste = _treffer_normalisiert(status, treffer, has_more)
+        if liste is None:
             return 409  # UI-0514: nur Agentur-ID und oeffentliche Bezeichnung, sonst nichts
-        neu = {"status": status, "grund": grund, "treffer": treffer, "has_more": has_more}
+        neu = {"status": status, "grund": grund, "treffer": liste,
+               "has_more": has_more if status in ("ok", "leer") else None,
+               "messzeit": _gueltige_messzeit(messzeit, a, jetzt)}
         if a.status == "in_arbeit":
             self._abschluss(a, neu, jetzt)
             return 200
@@ -141,47 +210,67 @@ class Warteschlange:
 
     # -- Server: Aufbewahrung -----------------------------------------------------------------
     def bereinigen(self, jetzt: datetime) -> int:
-        """UI-0514: Auftraege aelter als 30 Tage automatisch loeschen. Rueckgabe: Anzahl geloescht."""
-        alt = [k for k, a in self.auftraege.items() if jetzt - a.angefragt_at > AUFBEWAHRUNG]
+        """Loeschung spaetestens 30 Tage nach der Anfrage (ab genau 30 Tagen). Laeuft automatisch in fristen(),
+        also bei jeder Operation. Rueckgabe: Anzahl geloescht."""
+        alt = [k for k, a in self.auftraege.items() if jetzt - a.angefragt_at >= AUFBEWAHRUNG]
         for k in alt:
             del self.auftraege[k]
         return len(alt)
 
     # -- Server: Fristen -----------------------------------------------------------------------
     def fristen(self, jetzt: datetime) -> None:
-        """Nie zurueck auf offen (kein automatischer zweiter Versuch)."""
+        """Nur der Server stellt Fristablaeufe fest. Nie zurueck auf offen (kein automatischer zweiter Versuch)."""
+        self.bereinigen(jetzt)
         for a in self.auftraege.values():
             if a.status == "offen" and jetzt > a.gueltig_bis:
-                self._setze(a, "abgelaufen", None)
+                self._setze(a, "abgelaufen", SERVER_GRUENDE["abgelaufen"])
             elif a.status == "in_arbeit" and jetzt > a.uebernommen_at + UEBERNAHME_FRIST:
-                self._setze(a, "unklar", "uebernahme_frist")
+                self._setze(a, "unklar", SERVER_GRUENDE["unklar"])
 
     def _abschluss(self, a: Auftrag, neu: dict, jetzt: datetime) -> None:
         a.status, a.grund = neu["status"], neu["grund"]
         a.ergebnis = neu
-        a.erledigt_at = jetzt  # Messzeit
+        a.messzeit = neu["messzeit"]
+        a.eingang_at = jetzt  # Eingang beim Server, getrennt von der Messzeit
         a.verlauf.append((neu["status"], jetzt))
 
     def _setze(self, a: Auftrag, status: str, grund: str | None) -> None:
         a.status, a.grund = status, grund
+        if a.ergebnis is None:
+            a.ergebnis = {"status": status, "grund": grund, "treffer": [], "has_more": None, "messzeit": None}
         a.verlauf.append((status, a.angefragt_at))
 
 
-def _ergebnis_zulaessig(status, treffer, has_more) -> bool:
-    """UI-0514: "ok" nur mit 1..25 Treffern aus genau agency_id (Ziffern) und name (oeffentliche Bezeichnung,
-    druckbarer Text 1..256); "leer" nur mit leerer Liste; beide mit has_more (bool). Andere Status ohne Treffer."""
+def _gueltige_messzeit(messzeit, a: Auftrag, jetzt: datetime):
+    """Gueltig nur: zeitzonenbehaftete Zeit, nicht vor der Anfrage und nicht nach dem Eingang. Sonst None
+    (Ergebnis wird angenommen, ist aber nicht wiederverwendbar)."""
+    if not isinstance(messzeit, datetime) or messzeit.tzinfo is None:
+        return None
+    if messzeit < a.angefragt_at or messzeit > jetzt:
+        return None
+    return messzeit
+
+
+def _treffer_normalisiert(status, treffer, has_more):
+    """"ok": 1..25 Treffer aus genau agency_id (Ziffern) und name (oeffentliche Bezeichnung, druckbarer Text
+    1..256) und has_more (bool). Jeder andere Status: einheitlich leere Liste ([] oder None werden zu []);
+    "leer" zusaetzlich mit has_more (bool). Rueckgabe: Liste oder None (unzulaessig)."""
     if status == "ok":
         if type(treffer) is not list or not 1 <= len(treffer) <= MAX_TREFFER or type(has_more) is not bool:
-            return False
+            return None
         for t in treffer:
             if type(t) is not dict or set(t) != {"agency_id", "name"}:
-                return False
+                return None
             if type(t["agency_id"]) is not str or not re.fullmatch(r"[1-9][0-9]{0,19}", t["agency_id"]):
-                return False
+                return None
             name = t["name"]
             if type(name) is not str or not name.strip() or len(name) > 256 or not name.isprintable():
-                return False
-        return True
-    if status == "leer":
-        return treffer == [] and type(has_more) is bool
-    return treffer is None and has_more is None
+                return None
+        return [dict(t) for t in treffer]
+    if treffer not in (None, []):
+        return None
+    if status == "leer" and type(has_more) is not bool:
+        return None
+    if status != "leer" and has_more is not None:
+        return None
+    return []

@@ -28,9 +28,10 @@ Es gibt **keine automatischen Mehrfachabrufe**. Der Server setzt `in_arbeit` nie
 | `uebernahme_token` | text | zufällig, vom Server bei der Übernahme erzeugt, nur für den Haupt-PC sichtbar |
 | `uebernommen_at` | timestamptz | Server |
 | `grund` | text | kurzer Code (`^[a-z0-9_]{1,40}$`), z. B. `halt`, `kontingent_erschoepft`, `schalter_aus` |
-| `treffer` | jsonb | nur bei `ok`: Liste `[{"agency_id": "<Ziffern>", "name": "<Text>"}]`, höchstens 25 |
+| `treffer` | jsonb | bei `ok`: Liste `[{"agency_id": "<Ziffern>", "name": "<Text>"}]`, 1 bis 25. **Bei jedem anderen Status einheitlich leere Liste `[]`** (nie `null`) |
 | `has_more` | boolean | nur bei `ok`/`leer`, Pflicht |
-| `erledigt_at` | timestamptz | Messzeit (Abfrage am Haupt-PC, UTC), in der Ansicht sichtbar |
+| `messzeit` | timestamptz | **Messzeit**, vom Haupt-PC gemeldet (wann Euler geantwortet hat). Gespeichert nur, wenn gültig: mit Zeitzone, nicht vor `angefragt_at`, nicht nach `eingang_at`. Sonst leer, und das Ergebnis ist nicht wiederverwendbar. In der Ansicht sichtbar. |
+| `eingang_at` | timestamptz | **Eingang** beim Server (Zeit des Ergebnis-POST), getrennt von der Messzeit |
 
 **Nie gespeichert:** Kontakte, URLs, Anker-IDs (`tiktok_user_id`), Bilder, Rohantworten, Schlüssel, HTTP-Kopfzeilen, private Personen- oder Creator-Namen. **Treffer nur mit genau zwei Feldern:** Agentur-ID (Ziffern) und öffentliche Agenturbezeichnung. Der Server lehnt alles andere ab (409). **Keine Suchtexte in Protokollen.** Der Suchtext steht nur in der Auftragszeile, nie in Logs oder Ereignisprotokollen.
 
@@ -50,6 +51,21 @@ Es gibt **keine automatischen Mehrfachabrufe**. Der Server setzt `in_arbeit` nie
 | `ungueltig` | ja | Suchtext verstößt gegen die Regeln | `invalid_query` bzw. Serverprüfung |
 | `abgelaufen` | ja | `gueltig_bis` überschritten, nie übernommen | Server |
 
+**Zulässige Gründe je Status (DIREKTPRUEFUNG-0545):**
+
+| Status | `grund` (vom Haupt-PC) |
+| --- | --- |
+| `ok`, `leer` | leer (`null`) |
+| `abgelehnt` | `zugang_abgelehnt` (Euler 401/403) |
+| `limitiert` | `kontingent_euler` (Euler 429) |
+| `unklar` | `ausgang_unklar`. **`uebernahme_frist` setzt nur der Server**, der Haupt-PC darf ihn nicht melden (409) |
+| `gesperrt` | Sperrcode aus `euler_rest.SPERR_CODES` bzw. `aus` (z. B. `halt`, `kontingent_erschoepft`, `schalter_aus`) |
+| `fehler` | `invalid`, `api_error`, `http_error`, `conflict` |
+| `ungueltig` | `parameter_ungueltig` |
+| `abgelaufen` | nur Server, leer |
+
+Ein anderer Grund wird abgelehnt (409).
+
 Erlaubte Übergänge: `offen → in_arbeit | abgelaufen | ungueltig`, `in_arbeit → <ein Endzustand>` und **einmalig `unklar → <Endzustand>`**, wenn ein verspätetes Ergebnis mit dem gültigen Übernahme-Token eintrifft, nachdem der Server die Übernahme nach 3 min auf `unklar` gesetzt hat. Dann ist der Abruf schon verbraucht, und das Ergebnis soll nicht verloren gehen. Danach ist die Zeile endgültig. Alles andere lehnt der Server ab.
 
 **Zuordnung `client_error` → `unklar`:** Sie ist bewusst vorsichtig. `client_error` entsteht auch, wenn schon das Senden scheiterte. Weil der Haupt-PC das nach außen nicht sicher unterscheiden kann, gilt der vorsichtigere Endzustand.
@@ -59,7 +75,8 @@ Erlaubte Übergänge: `offen → in_arbeit | abgelaufen | ungueltig`, `in_arbeit
 - `gueltig_bis = angefragt_at + 15 min`. Danach übernimmt der Haupt-PC nicht mehr, der Server setzt `abgelaufen`.
 - Eine Übernahme gilt 3 min. Kommt in dieser Zeit kein Ergebnis, setzt der Server **`unklar` mit `grund = uebernahme_frist`** (nicht `offen`), weil die Anfrage schon abgeschickt sein kann. Am Grund ist erkennbar, dass der Server die Frist gesetzt hat und nicht der Haupt-PC.
 - Abgeholt wird im regulären Lauf des Haupt-PC (heute alle 5 min), höchstens **3 Anfragen je Lauf**, älteste zuerst.
-- **Aufbewahrung (UI-0514, Bauleitung 25.12.):** höchstens 30 Tage ab `angefragt_at`, danach **automatische Löschung** der ganzen Zeile samt Treffern.
+- **Aufbewahrung (UI-0514, DIREKTPRUEFUNG-0545):** Gelöscht wird **spätestens 30 Tage nach `angefragt_at`**, also bei einem Alter ab genau 30 Tagen, die ganze Zeile samt Treffern. Das geschieht **automatisch** (im Modell bei jeder Operation, auf dem Server per geplantem Job bzw. bei jedem Zugriff). Grenztest: 30 Tage minus 1 s bleibt, genau 30 Tage wird gelöscht.
+- **Quelle der Bezeichnung:** Übernommen wird nur das Feld `name` aus dem Euler-Agenturkatalog (öffentliche Agenturbezeichnung). Nicht übernommen werden `display_name`, `contact`, `website_url`, `recruitment_url`, `discord_url`, `tiktok_user_id`, Bilder oder private Namen.
 
 ## 5 · Sync-Endpunkte (Form für 00, Bearer wie bestehender Sync)
 
@@ -74,9 +91,10 @@ Der Server prüft die Ergebnisfelder gegen Abschnitt 2 und verwirft alles andere
 
 ## 6 · Admin-Anfrage und Deduplizierung
 
-- Anfragen darf nur, wer serverseitig als Admin geprüft ist. Die Ergebnisse sieht ebenfalls nur ein Admin.
+- **Rolle und Markt prüft der Server (DIREKTPRUEFUNG-0545):** Anfragen und sehen darf nur, wer serverseitig die Rolle Admin hat **und** für den `bereich` (Markt) berechtigt ist. Die Berechtigung kommt aus der Sitzung, nie aus dem Request.
+- **Admin-Antwort:** genau die Felder `id, status, grund, treffer, has_more, messzeit, angefragt_at, bereich, hinweis`. **Kein Übernahme-Token, keine internen Auftragsobjekte**, kein `query_norm`, keine Übernahme- oder Verlaufsdaten.
 - **Deduplizierung:** Gleicher `query_norm` im selben berechtigten Bereich mit Status `offen` oder `in_arbeit` gibt die bestehende Zeile zurück, es entsteht keine neue.
-- **Wiederverwendung (UI-0514):** Unter 24 h **nur** für `ok` und `leer`, bei gleicher normalisierter Suche **im selben berechtigten Bereich** (Feld `bereich`, z. B. Markt). Die Messzeit `erledigt_at` wird sichtbar angezeigt. Andere Endzustände (`unklar`, `fehler`, `abgelehnt`, `limitiert`, `gesperrt` …) werden nie wiederverwendet.
+- **Wiederverwendung (UI-0514, DIREKTPRUEFUNG-0545):** **nur** `ok` und `leer` **mit gültiger Messzeit**, Alter ab Messzeit **unter 24 h**, bei gleicher normalisierter Suche **im selben berechtigten Bereich** (Feld `bereich`, z. B. Markt). Die Messzeit wird sichtbar angezeigt. Andere Endzustände (`unklar`, `fehler`, `abgelehnt`, `limitiert`, `gesperrt` …) werden nie wiederverwendet.
 - Höchstens 5 offene Anfragen je Admin.
 - Nach `unklar`, `abgelehnt` oder `limitiert` bietet die Ansicht **keinen** „Erneut versuchen“-Knopf an, solange der Haupt-PC `zugang = halt` meldet.
 - **Neuanfrage (abgestimmt Oberchat/00, 23.12.):** Eine Neuanfrage entsteht nur durch einen **neuen Admin-Klick**. Sie ist ein neuer Auftrag mit neuer `id`, bekommt bei der Übernahme einen neuen Token und läuft durch die normale Budgetbuchung am Haupt-PC. Der alte Auftrag zur selben Suche muss vorher in einem Endzustand sein. Solange er `offen` oder `in_arbeit` ist, liefert ein neuer Klick den alten Auftrag zurück. Es gibt **keinen automatischen zweiten Versuch**. Der Server setzt nie zurück auf `offen` und legt nie selbst einen Auftrag an.
@@ -93,6 +111,10 @@ Der Server prüft die Ergebnisfelder gegen Abschnitt 2 und verwirft alles andere
 ## 7a · Referenzmodell und Vertragstests
 
 `tools/euler_agentursuche_vertrag.py` (Klasse `Warteschlange`, inkl. UI-0514: `bereinigen`, Wiederverwendung, Trefferprüfung) bildet die Zustände, Übergänge, Fristen, Deduplizierung und Token-Regeln dieses Vertrags als reine Zustandslogik ab, ohne Netz und ohne Datenbank. `tools/test_euler_agentursuche_vertrag.py` enthält die Vertragstests, darunter: Übernahmefrist ergibt `unklar`/`uebernahme_frist`, nie zurück auf `offen`, ein verspätetes Ergebnis wird einmalig mit gültigem Token übernommen, eine Neuanfrage nur nach Endzustand und mit neuem Token, das alte Token ändert den neuen Auftrag nicht, kein automatischer zweiter Versuch. Server und Migration (00) müssen sich so verhalten.
+
+**Migration:** Für den Server ist eine Migration nötig (Tabelle mit den Feldern aus Abschnitt 2 inklusive `bereich`, `messzeit`, `eingang_at`). Die Nummer vergibt 00. Angelegt oder eingespielt ist nichts.
+
+**Stand der Freigabe (DIREKTPRUEFUNG-0545):** Die Bauleitung hat dem Konzept als **Entwicklungsgrundlage** zugestimmt. Das ist eine **Arbeitsberechtigung** für Entwurf und lokale Tests, **keine technische Freigabe**: keine Aktivierung, keine neue Rechtevergabe, keine zusätzlichen externen Abfragen.
 
 ## 8 · Teil am Haupt-PC (04, erst nach Zustimmung von 00)
 
