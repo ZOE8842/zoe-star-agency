@@ -14,6 +14,7 @@ herein (in ZOE: euler_rest.EulerRest.get). Keine Wiederholung, kein Logging von 
 Erfolg nur, wenn HTTP 200 UND der fachliche code dem belegten Erfolgscode der Route entspricht.
 Ist kein Erfolgscode belegt (None), findet kein Abruf statt.
 """
+import unicodedata
 import re
 
 ID_RE = re.compile(r"[1-9][0-9]{0,19}\Z")  # \Z statt $: kein abschliessendes Zeilenende (Befund 23.12.)
@@ -96,7 +97,8 @@ def agencies(get, query, *, success_code, zaehler=None):
         if type(key) is not int or not _id(str(key)) or type(name) is not str or len(name) > 256:
             return "invalid", None
         # Inhalt: unbrauchbarer Name -> nur diesen Eintrag verwerfen, nichts ersetzen
-        if not name.strip() or not name.isprintable():
+        # sichtbar nur mit mindestens einem Zeichen der Kategorie L, N, P oder S (gleiche Regel wie Admin/Sync)
+        if not name.isprintable() or not any(unicodedata.category(c)[0] in "LNPS" for c in name):
             verworfen += 1
             continue
         if key in out and out[key] != name:

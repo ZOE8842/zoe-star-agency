@@ -73,6 +73,15 @@ class Catalogs(unittest.TestCase):
                          ("empty", ((), False)))
         self.assertEqual(zaehler, {"verworfen": 0})
 
+    def test_nur_kombinierende_zeichen_unsichtbar(self):
+        # 00: U+034F (CGJ) und U+FE0F (Variationsselektor) sind Mn und zaehlen nicht als sichtbar
+        rows = [dict(A, agency_id=1, name="\u034f"), dict(A, agency_id=2, name="\ufe0f"),
+                dict(A, agency_id=3, name="A\ufe0f")]
+        zaehler = {}
+        erg = agencies(response(agencies=rows, has_more=False), "Test", success_code=200, zaehler=zaehler)
+        self.assertEqual(erg, ("ok", ((("3", "A\ufe0f"),), False)))  # sichtbarer Name unveraendert
+        self.assertEqual(zaehler, {"verworfen": 2})
+
     def test_namen_werden_nicht_umgeschrieben(self):
         erg = agencies(response(agencies=[dict(A, name=" Test Agency ")], has_more=False), "Test", success_code=200)
         self.assertEqual(erg, ("ok", (((R, " Test Agency "),), False)))

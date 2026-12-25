@@ -428,6 +428,21 @@ class Sichtbar(Basis):
         st = self.lauf(s, suche_mit([("empty", ((), False))]))
         self.assertEqual((st["verworfen"], s.gemeldet[0][2]["status"]), (0, "leer"))
 
+    def test_nur_mn_zeichen_unsichtbar_sichtbare_unveraendert(self):
+        s = Server(["a"])
+        st = self.lauf(s, suche_mit([("ok", ((("1", "\u034f"), ("2", "\ufe0f"), ("3", "A\ufe0f"), ("4", "1"),
+                                                 ("5", "!"), ("6", "\u20ac")), False))]))
+        self.assertEqual(s.gemeldet[0][2]["treffer"], [{"agency_id": "3", "name": "A\ufe0f"},
+                                                      {"agency_id": "4", "name": "1"},
+                                                      {"agency_id": "5", "name": "!"},
+                                                      {"agency_id": "6", "name": "\u20ac"}])
+        self.assertEqual(st["verworfen"], 2)
+
+    def test_nur_mn_alle_verworfen_fehler(self):
+        s = Server(["a"])
+        self.lauf(s, suche_mit([("ok", ((("1", "\u034f\ufe0f"),), False))]))
+        self.assertEqual((s.gemeldet[0][2]["status"], s.gemeldet[0][2]["grund"]), ("fehler", "invalid"))
+
     def test_sichtbare_namen_mit_formatzeichen_bleiben(self):
         s = Server(["a"])
         self.lauf(s, suche_mit([("ok", ((("7", "A\u200dB"),), False))]))

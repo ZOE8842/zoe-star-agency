@@ -30,14 +30,16 @@ MAX_JE_LAUF = 3
 MAX_ERGEBNIS_BYTES = 40_000
 
 
-# Unsichtbare Zeichen: Leer-/Trennzeichen (Z*), Steuer- und Formatzeichen (Cc, Cf, z. B. U+200B, U+200D, U+FEFF)
-_UNSICHTBAR = frozenset({"Zs", "Zl", "Zp", "Cc", "Cf"})
+# Positivdefinition (00, wie Admin und Sync): sichtbar nur mit mindestens einem Zeichen der Kategorie
+# L (Buchstabe), N (Ziffer), P (Satzzeichen) oder S (Symbol). Leer-, Steuer-, Format- und kombinierende Zeichen
+# allein (z. B. U+200B, U+FEFF, U+034F, U+FE0F) zaehlen nicht.
+_SICHTBAR = frozenset("LNPS")
 
 
 def _sichtbar(name) -> bool:
     """Wahr, wenn der Name mindestens ein sichtbares Zeichen hat (Admin und Sync lehnen sonst das ganze
     Ergebnis mit 409 ab, 00: bewusst strenger als 0090)."""
-    return type(name) is str and any(not c.isspace() and unicodedata.category(c) not in _UNSICHTBAR for c in name)
+    return type(name) is str and any(unicodedata.category(c)[0] in _SICHTBAR for c in name)
 
 
 def uhr_utc() -> datetime:
