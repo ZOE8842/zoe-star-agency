@@ -908,7 +908,7 @@ export function ownListState(shown: number, total: number | null, stale: boolean
 export interface ZoeBeobachtet {
   lives: number; // Anzahl verschiedener gesichteter LIVE-Raeume
   avgZuschauer: number | null; // Mittel der zuletzt gemessenen Zuschauer je Raum
-  seit: number; // Beginn der Aufzeichnung (aeltester gesicherter Raum im Bestand)
+  seit: number; // Erste belegte Sichtung dieses Creators im gewaehlten Markt
 }
 
 export interface ZoeMasterProfile {

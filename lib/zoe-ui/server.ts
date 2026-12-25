@@ -12,7 +12,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { agencyEvidence, buildBoard, isMissingRelation, loadLiveData, selectInput, type BoardView, type LiveData } from "@/lib/live/data";
 import { BOARD_CHECK_TTL_MS, BOARD_FEED_TTL_MS, BOARD_SEEN_TTL_MS, MARKETS, select } from "@/lib/live/selection";
 import { normalizeLiveHandle, sourceLabel, sourceState, tiktokLiveUrl, TEAM_LIVE_STALE_MS } from "@/lib/live/view";
-import { CARD_HISTORY_TIMEOUT_MS, CARD_SCOPE_WINDOW_MS, deadlineClient, historyHint, pageRooms, supporterHistory } from "./history";
+import { CARD_HISTORY_TIMEOUT_MS, cardScopeRooms, deadlineClient, historyHint, loadBeobachtet, pageRooms, supporterHistory } from "./history";
 import { applyFieldMetrics, dropTeamAlt, fieldWindowStart, loadFieldMetrics } from "./field-metrics";
 import { prepareCreatorDetails, type OfficialCreator } from "./creator-detail";
 import { readMonthlyMetrics } from "@/lib/planung/snapshot";
@@ -47,7 +47,6 @@ import {
   type CandRoom,
   type ZoeMarket,
   type ZoeMasterProfile,
-  type ZoeBeobachtet,
   type ZoeRequest,
   type ZoeResponse,
   type ZoeSummary,
@@ -747,35 +746,6 @@ async function monthlyFor(sb: SupabaseClient, items: { own: boolean; market: Zoe
   return out;
 }
 
-// Update 7: eigene Beobachtung je geprueft freiem Kandidaten aus live_rooms (Feed/Raumverbindung).
-// Nur Zaehlen und Mitteln vorhandener Messungen, nichts geschaetzt. Fehler = keine Werte.
-async function loadBeobachtet(sb: SupabaseClient, market: ZoeMarket, ids: string[]): Promise<Map<string, ZoeBeobachtet>> {
-  const out = new Map<string, ZoeBeobachtet>();
-  const liste = [...new Set(ids.filter((x) => typeof x === "string" && x))].slice(0, 200);
-  if (!liste.length) return out;
-  const beginn = await sb.from("live_rooms").select("first_seen_at").in("source", ["scout_feed", "room_ws"])
-    .order("first_seen_at", { ascending: true }).limit(1);
-  if (beginn.error) throw new Error("history_read_failed");
-  const seit = !beginn.error && Array.isArray(beginn.data) && beginn.data[0] ? Date.parse(String((beginn.data[0] as { first_seen_at: unknown }).first_seen_at)) : NaN;
-  if (!Number.isFinite(seit)) return out;
-  const { data, error } = await sb.from("live_rooms").select("creator_id,room_id,viewers_now")
-    .eq("market", market).in("source", ["scout_feed", "room_ws"]).in("creator_id", liste).limit(5000);
-  if (error || !Array.isArray(data)) throw new Error("extra_read_failed");
-  const je = new Map<string, Map<string, number | null>>();
-  for (const r of data as { creator_id: string | null; room_id: string; viewers_now: number | null }[]) {
-    if (!r.creator_id || !r.room_id) continue;
-    const m = je.get(r.creator_id) ?? new Map<string, number | null>();
-    const v = typeof r.viewers_now === "number" && Number.isFinite(r.viewers_now) && r.viewers_now >= 0 ? r.viewers_now : null;
-    if (!m.has(r.room_id) || (v !== null && (m.get(r.room_id) ?? -1) < v)) m.set(r.room_id, v);
-    je.set(r.creator_id, m);
-  }
-  for (const [id, raeume] of je) {
-    const werte = [...raeume.values()].filter((v): v is number => v !== null);
-    out.set(id, { lives: raeume.size, avgZuschauer: werte.length ? Math.round(werte.reduce((a, b) => a + b, 0) / werte.length) : null, seit });
-  }
-  return out;
-}
-
 // 0078: belegte Profildaten der gesichteten fremden Kandidaten (Admin-Lesen ueber RLS).
 // Fehlt die Tabelle oder ist sie nicht lesbar, gibt es keine Profile (Anzeige "Nicht belegt").
 async function loadScoutProfiles(
@@ -994,7 +964,7 @@ async function zoeQueryDataInner(
   if (recruiting) {
     const [profiles, history] = await Promise.allSettled([
       loadScoutProfiles(sb, req.market, page.items.map(p => ({ id: p.id, market: p.market, isTeam: p.own }))),
-      loadBeobachtet(sb, req.market, [...freeIds[req.market]]),
+      loadBeobachtet(sb, req.market, page.items, freeIds[req.market], now),
     ]);
     if (profiles.status === "fulfilled") { for (const p of page.items) p.masterProfile = profiles.value.get(p.id); }
     else extrasMissing.push("Profildaten");
@@ -1025,7 +995,7 @@ async function zoeQueryDataInner(
   // Codex P2 (Runde 2): auch bei leerem 30-Tage-Ergebnis, das 31-Tage-Fenster entscheidet selbst
   if (supportResult.status === "rejected" && supportResult.reason?.message === "support_history_too_large"
       && roomsResult.status === "fulfilled") {
-    // 00: eigenes Raumfenster (31 Tage) fuer den Umfang; Frist begrenzt die Wartezeit (laufende Abfragen
+    // 00: vorhandene 30 Tage um den Randtag ergaenzen; Frist begrenzt die Wartezeit (laufende Abfragen
     // werden nicht abgebrochen, nach der Frist startet keine neue); jeder Fehler -> bisheriger Hinweis.
     // Grund ohne Personendaten im Serverlog (Pruefer B P3-2).
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -1034,7 +1004,7 @@ async function zoeQueryDataInner(
     });
     const guarded = deadlineClient(sb, Date.now() + CARD_HISTORY_TIMEOUT_MS);   // nach der Frist keine neue Abfrage
     cardHistory = await Promise.race([
-      pageRooms(guarded, req.market, page.items, now, CARD_SCOPE_WINDOW_MS)
+      cardScopeRooms(guarded, req.market, page.items, now, roomsResult.value)
         .then(scope => supporterHistory(guarded, req.market, data, now, scope)),
       timeout,
     ]).catch((e: unknown) => {

@@ -52,6 +52,7 @@ function db(tables,opt={}){
         log.push(entry)
         let rows=(tables[table]??[]).filter(r=>f.every(fn=>fn(r)))
         const count=rows.length
+        entry.count=count
         if(head)return resolve({error:null,count:opt.headCount??count,data:null})
         rows=rows.slice(lo,opt.pageSize?Math.min(hi+1,lo+opt.pageSize):hi+1)
         resolve({error:null,count,data:rows})
@@ -201,7 +202,7 @@ test('Raumfenster des Kartenwegs 31 Tage: Raum mit Status vor 30,5 Tagen kommt m
 
 test('Server: Kartenweg mit eigenem Raumfenster, Gesamtfrist, Grund im Log, Hinweis zaehlt uebersprungene Karten',()=>{
   const s=fs.readFileSync('lib/zoe-ui/server.ts','utf8')
-  assert.match(s,/pageRooms\(guarded, req\.market, page\.items, now, CARD_SCOPE_WINDOW_MS\)/)
+  assert.match(s,/cardScopeRooms\(guarded, req\.market, page\.items, now, roomsResult\.value\)/)
   assert.match(s,/supporterHistory\(guarded, req\.market, data, now, scope\)/)
   assert.match(s,/deadlineClient\(sb, Date\.now\(\) \+ CARD_HISTORY_TIMEOUT_MS\)/)
   // Codex P2 (Runde 2): Start auch bei leerem 30-Tage-Ergebnis
@@ -285,4 +286,37 @@ test('Codex P3 (KARTENFRIST): Frist laeuft zwischen from() und select() ab -> se
  time=3001
  assert.throws(()=>b.select('event_id'),/card_history_timeout/)
  assert.equal(calls.length,0)
+})
+
+for(const market of ['DE','FR'])test(market+' Beobachtung nur je sichtbarem freien Profil mit eigener Zeit und echten Messungen',async()=>{
+  const free=new Set([...Array.from({length:220},(_,i)=>'off'+i),'a','b','team'])
+  const visible=['a','b','team','blocked'].map(id=>({id,market,own:id==='team'}))
+  const row=(id,creator_id,h,viewers_now)=>({market,creator_id,room_id:id,first_seen_at:stamp(h),viewers_now,source:'room_ws'})
+  const other=market==='DE'?'FR':'DE'
+  const sb=db({live_rooms:[
+    row('1','a',2,0),row('2','a',25,20),row('3','b',3,null),row('4','off1',500,99),
+    row('5','blocked',900,88),row('6','team',200,77),row('7','a',-3,66),
+    {...row('8','a',800,55),market:other},{...row('9','a',77,44),source:'other'}
+  ]},{pageSize:2})
+  assert.equal((await H.loadBeobachtet(sb,market,[...visible.slice(2),{market:other,id:'a'}],free,now)).size,0)
+  assert.equal(sb.log.length,0)
+  const history=await H.loadBeobachtet(sb,market,visible,free,now)
+  assert.equal(history.size,2)
+  assert.deepEqual(history.get('a'),{lives:2,seit:Date.parse(stamp(25)),avgZuschauer:10})
+  assert.deepEqual(history.get('b'),{lives:1,seit:Date.parse(stamp(3)),avgZuschauer:null})
+  assert.equal(sb.log.length,2)
+  assert.ok(sb.log.every(q=>q.count===3 && q.in[1]===2))
+})
+
+test('Kartenweg liest nur den Randtag, auch wenn die ersten 30 Tage leer sind',async()=>{
+  const row=(id,d)=>({market:'DE',room_id:id,handle:'own_x',creator_id:'ownX',first_seen_at:stamp(d*24+1),
+    status:'ended',status_at:stamp(d*24),is_team:true,source:'room_ws'})
+  const sb=db({live_rooms:[row('1',2),row('2',30),row('3',30.5),row('4',31),row('5',31.1),{...row('6',31),market:'FR'}]})
+  const prof=[{own:true,handle:'own_x',id:'bs:DE:own_x'}]
+  const recent=await H.pageRooms(sb,'DE',prof,now)
+  const scope=await H.cardScopeRooms(sb,'DE',prof,now,recent)
+  assert.deepEqual(scope.map(r=>r.room).sort(),['1','2','3','4'])
+  assert.deepEqual(sb.log.map(q=>q.count),[2,3])
+  const empty=db({live_rooms:[row('3',30.5)]})
+  assert.deepEqual((await H.cardScopeRooms(empty,'DE',prof,now,[])).map(r=>r.room),['3'])
 })

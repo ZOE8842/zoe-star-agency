@@ -2,7 +2,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { readPages } from "../live/paged";
 import { agencyEvidence, EVENT_READ_PARALLEL, EVENT_ROOM_GROUP, ROOM_COLUMNS, ROOM_GROUP, readMarkedEvents, toRoom, type LiveData, type LiveRoom, type RoomRow } from "../live/data";
 import { attributeEvents, markingsFor } from "../supporter/events";
-import type { ZoeMarket, ZoeProfile } from "./model";
+import type { ZoeBeobachtet, ZoeMarket, ZoeProfile } from "./model";
 
 const iso = (ms: number) => new Date(ms).toISOString();
 const month = 30 * 86400000;
@@ -37,6 +37,43 @@ export async function pageRooms(sb: SupabaseClient, market: ZoeMarket, profiles:
   return [...team, ...scouts];
 }
 
+// Ausschliesslich die sichtbaren, bereits geprueft freien Kandidaten. Das erste
+// belegte Datum und die Zuschauer-Stichprobe stammen aus denselben Raeumen.
+export async function loadBeobachtet(sb: SupabaseClient, market: ZoeMarket, profiles: ZoeProfile[],
+  freeIds: ReadonlySet<string>, now: number): Promise<Map<string, ZoeBeobachtet>> {
+  const ids = [...new Set(profiles.filter(p => !p.own && p.market === market && p.id && freeIds.has(p.id)).map(p => p.id))];
+  const stats = new Map<string, { seit: number; lives: number; sum: number; samples: number }>();
+  let rows = 0, requests = 0;
+  for (let i = 0; i < ids.length; i += ROOM_GROUP) {
+    const group = ids.slice(i, i + ROOM_GROUP);
+    const result = await readPages((lo, hi) => {
+      // Bei zu grossen oder unvollstaendigen Ergebnissen keine Teilstatistik anzeigen.
+      if (++requests > 10 || rows + lo >= 5000) throw new Error("history_read_limit");
+      return sb.from("live_rooms").select("market,creator_id,room_id,viewers_now,first_seen_at", { count: "exact" })
+        .eq("market", market).in("source", ["scout_feed", "room_ws"]).in("creator_id", group)
+        .lte("first_seen_at", iso(now)).order("room_id").range(lo, Math.min(hi, 4999 - rows));
+    }, ["market", "room_id"]);
+    if (!result.data) throw new Error("history_read_failed");
+    rows += result.data.length;
+    for (const r of result.data as RoomRow[]) {
+      if (r.market !== market || !r.creator_id || !group.includes(r.creator_id) || !r.first_seen_at) continue;
+      const at = Date.parse(r.first_seen_at);
+      if (!Number.isFinite(at) || at > now) continue;
+      const t = stats.get(r.creator_id) ?? { seit: at, lives: 0, sum: 0, samples: 0 };
+      t.seit = Math.min(t.seit, at);
+      t.lives++;
+      const v = r.viewers_now;
+      if (typeof v === "number" && Number.isFinite(v) && v >= 0) { t.sum += v; t.samples++; }
+      stats.set(r.creator_id, t);
+    }
+  }
+  const out = new Map<string, ZoeBeobachtet>();
+  for (const [id, t] of stats) {
+    out.set(id, { seit: t.seit, lives: t.lives, avgZuschauer: t.samples ? Math.round(t.sum / t.samples) : null });
+  }
+  return out;
+}
+
 // Separate from current-room filters, alerts and eligibility. Use a single bounded
 // time interval so an older event cannot become a new notification.
 /** Hotfix 7.1.9 (Codex-P2): Obergrenze der 30-Tage-Historie je Abfrage; darueber nur das aktuelle Fenster. */
@@ -55,6 +92,17 @@ export const CARD_HISTORY_MAX_QUERIES = CARD_HISTORY_MAX_GROUPS + cardReadBudget
 /** Raumfenster des Kartenwegs (Pruefer A P3-1/P3-2, Codex P1): 30 Tage + 1 Tag, damit ein Raum, dessen letzte
  * Statusmeldung knapp vor dem 30-Tage-Fenster liegt, mit seinen Ereignissen im Fenster mitkommt. */
 export const CARD_SCOPE_WINDOW_MS = month + 86400000;
+
+// Nur den fehlenden Randtag laden. Die inklusive Grenze vermeidet Luecken bei
+// Submillisekunden. Bei Ueberlappung hat die bereits geladene Raumzeile Vorrang.
+export async function cardScopeRooms(sb: SupabaseClient, market: ZoeMarket, profiles: ZoeProfile[],
+  now: number, recent: LiveRoom[]): Promise<LiveRoom[]> {
+  const older = await pageRooms(sb, market, profiles, now - month, CARD_SCOPE_WINDOW_MS - month);
+  const scope = new Map(older.map(r => [r.room, r]));
+  for (const r of recent) if (r.market === market) scope.set(r.room, r);
+  return [...scope.values()];
+}
+
 /** Frist des Kartenwegs im Server (Pruefer B P2-2): Promise.race begrenzt nur die Wartezeit, danach bisheriger
  * Hinweis. Laufende Abfragen werden nicht abgebrochen; deadlineClient verhindert nur neue. */
 export const CARD_HISTORY_TIMEOUT_MS = 3000;
