@@ -52,6 +52,7 @@ LOESCH_SCHWELLE = AUFBEWAHRUNG - 2 * LOESCH_TAKT - LOESCH_PUFFER  # 29 Tage 11 S
 WIEDERVERWENDUNG = timedelta(hours=24)
 WIEDERVERWENDBAR = frozenset({"ok", "leer"})
 MAX_TREFFER = 25
+MAX_JE_LAUF = 3  # SCOUTDATUM-0552: serverseitig, unabhaengig vom uebergebenen Limit
 TREFFER_QUELLE = "euler_agency_catalog.name"  # oeffentliche Agenturbezeichnung, kein display_name, keine Kontakte
 
 ENDZUSTAENDE = frozenset({"ok", "leer", "abgelehnt", "limitiert", "unklar", "gesperrt", "fehler", "ungueltig",
@@ -171,9 +172,11 @@ class Warteschlange:
 
     # -- Haupt-PC ------------------------------------------------------------------------------
     def offen(self, jetzt: datetime, limit: int = 3) -> list[Auftrag]:
+        """SCOUTDATUM-0552: hoechstens drei Auftraege pro Lauf, auch wenn ein anderes Limit uebergeben wird."""
         self.fristen(jetzt)
+        n = max(0, min(int(limit) if type(limit) is int else 3, MAX_JE_LAUF))
         liste = sorted((a for a in self.auftraege.values() if a.status == "offen"), key=lambda a: a.angefragt_at)
-        return liste[:limit]
+        return liste[:n]
 
     def uebernehmen(self, auftrag_id: str, jetzt: datetime) -> str | None:
         """Atomar: nur offen und gueltig -> in_arbeit mit neuem Token. Sonst None (409)."""
@@ -181,6 +184,8 @@ class Warteschlange:
         a = self.auftraege.get(auftrag_id)
         if a is None or a.status != "offen" or jetzt > a.gueltig_bis:
             return None
+        if sum(1 for x in self.auftraege.values() if x.status == "in_arbeit") >= MAX_JE_LAUF:
+            return None  # hoechstens drei gleichzeitig in Arbeit
         a.status = "in_arbeit"
         a.uebernahme_token = secrets.token_urlsafe(24)
         a.uebernommen_at = jetzt

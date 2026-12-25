@@ -1,0 +1,175 @@
+# -*- coding: utf-8 -*-
+"""Tests Haupt-PC-Modul Agentursuche. Kein Netz, keine DB: Server und Suche sind Attrappen.
+Aufruf: cd tools && python -B test_euler_agentursuche_haupt_pc.py"""
+import json
+import tempfile
+import unittest
+from datetime import datetime, timezone
+from pathlib import Path
+from unittest import mock
+
+import euler_agentursuche_haupt_pc as H
+
+T0 = datetime(2026, 12, 25, 6, 0, 0, tzinfo=timezone.utc)
+
+
+class Server:
+    """Attrappe der Sync-Endpunkte (Form laut Vertrag)."""
+
+    def __init__(self, items, ergebnis_fehler=0):
+        self.items = list(items)
+        self.uebernommen, self.gemeldet = [], []
+        self.ergebnis_fehler = ergebnis_fehler
+        self.offen_aufrufe = 0
+
+    def offen(self):
+        self.offen_aufrufe += 1
+        return {"items": [{"id": i, "query": f"suche {i}", "gueltig_bis": "x"} for i in self.items],
+                "count": len(self.items)}
+
+    def uebernahme(self, auftrag_id):
+        self.uebernommen.append(auftrag_id)
+        return {"code": 200, "id": auftrag_id, "token": "tok-" + auftrag_id}
+
+    def ergebnis(self, auftrag_id, token, payload):
+        if self.ergebnis_fehler > 0:
+            self.ergebnis_fehler -= 1
+            raise ConnectionError("sync weg")
+        self.gemeldet.append((auftrag_id, token, payload))
+        return {"code": 200}
+
+
+def suche_mit(zustaende):
+    aufrufe = []
+
+    def suche(client, query):
+        aufrufe.append(query)
+        z = zustaende[len(aufrufe) - 1] if len(aufrufe) <= len(zustaende) else ("empty", ((), False))
+        return z
+    suche.aufrufe = aufrufe
+    return suche
+
+
+class Basis(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.spool = H.Spool(Path(self.tmp.name) / "agentursuche_spool.json")
+        self.an = mock.patch.object(H, "AGENTURSUCHE_AKTIV", True)
+        self.an.start()
+        self.kat = mock.patch.object(H.R, "KATALOGE_AKTIV", True)
+        self.kat.start()
+
+    def tearDown(self):
+        self.an.stop()
+        self.kat.stop()
+        self.tmp.cleanup()
+
+    def lauf(self, server, suche):
+        return H.lauf(server, client=object(), spool=self.spool, uhr=lambda: T0, suche=suche)
+
+
+class Schalter(Basis):
+    def test_aus_nimmt_keinen_auftrag(self):
+        for modul, attr in ((H, "AGENTURSUCHE_AKTIV"), (H.R, "KATALOGE_AKTIV")):
+            with self.subTest(attr=attr), mock.patch.object(modul, attr, False):
+                s = Server(["a"])
+                self.assertEqual(self.lauf(s, suche_mit([]))["zustand"], "aus")
+                self.assertEqual((s.offen_aufrufe, s.uebernommen), (0, []))
+
+
+class Ablauf(Basis):
+    def test_hoechstens_drei_je_lauf(self):
+        s = Server(["a", "b", "c", "d", "e"])
+        suche = suche_mit([])
+        self.lauf(s, suche)
+        self.assertEqual(len(s.uebernommen), 3)
+        self.assertEqual(len(suche.aufrufe), 3)
+
+    def test_zuordnung_der_zustaende(self):
+        faelle = [
+            (("ok", ((("5", "Agentur A"),), True)), "ok", None),
+            (("empty", ((), False)), "leer", None),
+            (("denied", None), "abgelehnt", "zugang_abgelehnt"),
+            (("limited", None), "limitiert", "kontingent_euler"),
+            (("client_error", None), "unklar", "ausgang_unklar"),
+            (("gesperrt_kontingent_erschoepft", None), "gesperrt", "kontingent_erschoepft"),
+            (("gesperrt_halt", None), "gesperrt", "halt"),
+            (("aus", None), "gesperrt", "aus"),
+            (("invalid", None), "fehler", "invalid"),
+            (("api_error", None), "fehler", "api_error"),
+            (("invalid_query", None), "ungueltig", "parameter_ungueltig"),
+            (("irgendwas", None), "unklar", "ausgang_unklar"),  # unbekannt -> vorsichtig unklar
+        ]
+        for zustand, status, grund in faelle:
+            with self.subTest(zustand=zustand[0]):
+                self.assertEqual(H.zuordnen(zustand[0]), (status, grund))
+
+    def test_meldung_inhalt_und_messzeit(self):
+        s = Server(["a", "b"])
+        self.lauf(s, suche_mit([("ok", ((("5", "Agentur A"),), True)), ("denied", None)]))
+        (_, tok_a, p_a) = s.gemeldet[0]
+        self.assertEqual(tok_a, "tok-a")
+        self.assertEqual(p_a, {"status": "ok", "grund": None, "treffer": [{"agency_id": "5", "name": "Agentur A"}],
+                               "has_more": True, "messzeit": T0.isoformat()})
+        (_, _, p_b) = s.gemeldet[1]
+        self.assertEqual(p_b, {"status": "abgelehnt", "grund": "zugang_abgelehnt", "treffer": [], "has_more": None,
+                               "messzeit": None})
+
+    def test_halt_stoppt_weitere_auftraege(self):
+        for haltzustand in ("denied", "limited", "client_error", "gesperrt_halt", "gesperrt_belegt"):
+            with self.subTest(z=haltzustand):
+                s = Server(["a", "b", "c"])
+                suche = suche_mit([(haltzustand, None)])
+                erg = self.lauf(s, suche)
+                self.assertEqual(len(suche.aufrufe), 1)
+                self.assertEqual(s.uebernommen, ["a"])  # b und c werden nicht uebernommen
+                self.assertTrue(erg["halt"])
+
+    def test_kein_suchtext_im_ergebnis_oder_spool(self):
+        s = Server(["a"], ergebnis_fehler=1)
+        self.lauf(s, suche_mit([("empty", ((), False))]))
+        self.assertNotIn("suche a", (Path(self.tmp.name) / "agentursuche_spool.json").read_text(encoding="utf-8"))
+
+
+class SpoolWeg(Basis):
+    def test_melden_wird_wiederholt_nie_die_abfrage(self):
+        s = Server(["a"], ergebnis_fehler=1)
+        suche = suche_mit([("ok", ((("5", "A"),), False))])
+        self.lauf(s, suche)
+        self.assertEqual(s.gemeldet, [])
+        self.assertEqual(len(self.spool.offen()), 1)
+        s.items = []  # Server liefert den Auftrag nicht mehr als offen
+        self.lauf(s, suche)
+        self.assertEqual(len(suche.aufrufe), 1)  # keine zweite Euler-Abfrage
+        self.assertEqual([g[0] for g in s.gemeldet], ["a"])
+        self.assertEqual(self.spool.offen(), [])
+
+    def test_spool_vor_dem_melden_geschrieben(self):
+        s = Server(["a"])
+        gesehen = {}
+        alt = s.ergebnis
+
+        def ergebnis(auftrag_id, token, payload):
+            gesehen["spool"] = [e["id"] for e in self.spool.offen()]
+            return alt(auftrag_id, token, payload)
+        s.ergebnis = ergebnis
+        self.lauf(s, suche_mit([("empty", ((), False))]))
+        self.assertEqual(gesehen["spool"], ["a"])  # schon gespoolt, bevor gemeldet wird
+        self.assertEqual(self.spool.offen(), [])
+
+    def test_409_entfernt_eintrag_ohne_wiederholung(self):
+        s = Server(["a"])
+        s.ergebnis = lambda i, t, p: {"code": 409}
+        self.lauf(s, suche_mit([("empty", ((), False))]))
+        self.assertEqual(self.spool.offen(), [])
+
+    def test_kaputter_spool_blockiert_lauf(self):
+        (Path(self.tmp.name) / "agentursuche_spool.json").write_text("{kaputt", encoding="utf-8")
+        s = Server(["a"])
+        erg = self.lauf(s, suche_mit([]))
+        self.assertEqual(erg["zustand"], "spool_unlesbar")
+        self.assertEqual(s.uebernommen, [])
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=1)

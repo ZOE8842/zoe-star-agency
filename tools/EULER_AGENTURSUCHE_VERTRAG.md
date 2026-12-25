@@ -85,9 +85,9 @@ Erlaubte Übergänge: `offen → in_arbeit | abgelaufen | ungueltig`, `in_arbeit
 
 | Aufruf | Antwort | Regeln |
 | --- | --- | --- |
-| `GET …/euler-agenturen/offen` | `{items:[{id, query, gueltig_bis}], count}` | nur `offen` und gültig, höchstens 3; `count == len(items)` |
+| `GET …/euler-agenturen/offen` | `{items:[{id, query, gueltig_bis}], count}` | nur `offen` und gültig, **höchstens 3, serverseitig erzwungen, auch wenn ein anderes Limit übergeben wird** (SCOUTDATUM-0552); `count == len(items)`. Zusätzlich sind höchstens 3 Aufträge gleichzeitig `in_arbeit` |
 | `POST …/euler-agenturen/uebernahme {id}` | `{id, token}` oder 409 | atomar: nur `offen` und gültig → `in_arbeit` |
-| `POST …/euler-agenturen/ergebnis {id, token, status, grund?, treffer?, has_more?, erledigt_at}` | 200 bzw. 409 | nur bei `in_arbeit`, oder einmalig bei `unklar` durch Fristablauf der Übernahme, jeweils mit passendem Token. **Idempotent:** gleicher Token und gleicher Inhalt ergibt 200 ohne Änderung, abweichender Inhalt ergibt 409 |
+| `POST …/euler-agenturen/ergebnis {id, token, status, grund?, treffer?, has_more?, messzeit}` | 200 bzw. 409 | nur bei `in_arbeit`, oder einmalig bei `unklar` durch Fristablauf der Übernahme, jeweils mit passendem Token. **Idempotent:** gleicher Token und gleicher Inhalt ergibt 200 ohne Änderung, abweichender Inhalt ergibt 409 |
 | `POST …/euler-agenturen/zustand {zugang, grund?, zeit}` | 200 | `zugang ∈ {bereit, aus, halt, kontingent_erschoepft}`, damit die Ansicht einen Halt erkennbar zeigt |
 
 Der Server prüft die Ergebnisfelder gegen Abschnitt 2 und verwirft alles andere (keine Zusatzfelder, `treffer` höchstens 25, `agency_id` nur Ziffern, `name` 1 bis 256 druckbare Zeichen).
@@ -105,7 +105,7 @@ Der Server prüft die Ergebnisfelder gegen Abschnitt 2 und verwirft alles andere
 
 ## 7 · Anzeige (Pflichttexte)
 
-- Treffer: „Katalogtreffer (Euler), kein Beleg für eine Mitgliedschaft. Maßgeblich bleibt Backstage.“ Namen **als Text** ausgeben (kein HTML, keine Verlinkung), dazu Messzeit `erledigt_at`.
+- Treffer: „Katalogtreffer (Euler), kein Beleg für eine Mitgliedschaft. Maßgeblich bleibt Backstage.“ Namen **als Text** ausgeben (kein HTML, keine Verlinkung), dazu die Messzeit `messzeit`.
 - Aus Treffern folgt **keine** Freigabe, Agenturprüfung oder externe Aktivierung.
 - Ist `has_more` wahr: „Weitere Treffer vorhanden, Suche verfeinern.“
 - Bei `leer`: „Kein Katalogtreffer. Das belegt nicht, dass keine Agentur besteht.“
@@ -119,6 +119,23 @@ Der Server prüft die Ergebnisfelder gegen Abschnitt 2 und verwirft alles andere
 
 **Stand der Freigabe (DIREKTPRUEFUNG-0545):** Die Bauleitung hat dem Konzept als **Entwicklungsgrundlage** zugestimmt. Das ist eine **Arbeitsberechtigung** für Entwurf und lokale Tests, **keine technische Freigabe**: keine Aktivierung, keine neue Rechtevergabe, keine zusätzlichen externen Abfragen.
 
-## 8 · Teil am Haupt-PC (04, erst nach Zustimmung von 00)
+## 8 · Lokaler Entwurf (Zustimmung Bauleitung SCOUTDATUM-0552, Grundlage für die lokale Umsetzung)
+
+**Serverseite:** `supabase/entwurf/0090_euler_agentursuche_ENTWURF.sql` mit Rückweg `supabase/entwurf/0090_rueckweg_ENTWURF.sql`. Die Nummer 0090 hat 00 reserviert. Die Dateien liegen bewusst nicht in `supabase/migrations/`, damit `supabase db push` sie nicht einspielt. **Nicht eingespielt.** Lokale DB-Tests: `node --test tests/euler-agentursuche-0090-db.test.mjs` (PGlite).
+
+- **Admin (authenticated):** `euler_agentursuche_anfragen(query, bereich)`, `euler_agentursuche_ansicht(id)`, `euler_agentursuche_loeschlauf_ueberfaellig()`. Die Antwort läuft immer über die festen Ausgabefelder, auch direkt nach dem Anlegen.
+- **Haupt-PC (service_role):** `euler_agentursuche_offen(p_limit)` liefert höchstens 3 Aufträge, auch wenn ein anderes Limit übergeben wird. Dazu `euler_agentursuche_uebernahme(id)` (höchstens 3 gleichzeitig `in_arbeit`), `euler_agentursuche_ergebnis(...)` und `euler_agentursuche_loeschlauf()`.
+- **Bereinigung ohne Zugriff:** Der Löschlauf ist als Funktion angelegt, der Zeitplan (pg_cron alle 6 h) steht nur als Kommentar im Entwurf.
+- **Marktberechtigung:** Sie kommt aus der Tabelle `euler_agentursuche_berechtigung` (Admin und Bereich). Sie zu befüllen wäre eine Rechtevergabe und ist **nicht** Teil des Entwurfs.
+
+**Haupt-PC-Modul:** `tools/euler_agentursuche_haupt_pc.py` mit dem Schalter `AGENTURSUCHE_AKTIV = False`, zusätzlich gilt `KATALOGE_AKTIV`. Tests: `tools/test_euler_agentursuche_haupt_pc.py`.
+
+- **Ablauf je Lauf:** Zuerst werden offene Meldungen aus dem Spool erneut **gemeldet**, nie erneut abgefragt. Dann kommen höchstens 3 Aufträge an die Reihe, je Auftrag Übernahme, genau eine Suche, Spool und Meldung. Nach einem Halt-Zustand (`abgelehnt`, `limitiert`, `unklar`, `gesperrt`) folgen in diesem Lauf keine weiteren Aufträge.
+- **Zuordnung:** Die Zustände aus `suche_agenturen` werden auf Status und Grund laut Tabelle in Abschnitt 3 abgebildet. Unbekannte Zustände gelten als `unklar`/`ausgang_unklar`.
+- **Messzeit:** Sie wird nur bei `ok`/`leer` gesetzt, mit der Zeit direkt nach der Antwort.
+- **Spool:** Er ist eine lokale Datei, atomar geschrieben. Ist er unlesbar, ist der Lauf blockiert. Er enthält keine Suchtexte, enthält aber den Übernahme-Token für die Wiederholung der Meldung.
+- **Server-Zugang:** Er wird hereingereicht (`offen`, `uebernahme`, `ergebnis`). Die konkreten Sync-Endpunkte entwirft 00.
+
+### Ursprüngliche Beschreibung
 
 Ein kleines Modul ruft im bestehenden Lauf auf: offen holen, dann **je Anfrage nacheinander** übernehmen und sofort einmal `suche_agenturen` mit einem Client je Lauf, Ergebnis mit Token melden und den Zugangszustand melden. Schlägt das Melden fehl, wiederholt das Modul nur das **Melden** mit demselben Token und Inhalt, nie die Abfrage bei Euler. Der Schalter bleibt AUS, bis Nesip direkt Ja sagt.
