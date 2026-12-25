@@ -34,11 +34,15 @@ export function AdminPhoneTable({ rows }: { rows: Row[] }) {
   const [isPending, startTransition] = useTransition();
   const [error, setError] = useState<string | null>(null);
 
-  const change = (id: string, status: string) => {
+  const change = (row: Row, status: string) => {
     setError(null);
     startTransition(async () => {
-      const r = await adminUpdatePhoneStatus(id, status as never);
-      if (!r.ok) setError(r.error ?? "Fehler.");
+      try {
+        const r = await adminUpdatePhoneStatus(row.id, status as never, row.status);
+        if (!r.ok) setError(r.error ?? "Speichern fehlgeschlagen.");
+      } catch {
+        setError("Speicherstand unklar. Bitte vor einem neuen Versuch aktualisieren.");
+      }
     });
   };
 
@@ -78,7 +82,7 @@ export function AdminPhoneTable({ rows }: { rows: Row[] }) {
             <div className="flex md:flex-col items-start gap-2 md:gap-1.5">
               <select
                 value={r.status}
-                onChange={(e) => change(r.id, e.target.value)}
+                onChange={(e) => change(r, e.target.value)}
                 disabled={isPending}
                 className="bg-transparent border border-champagne/30 hover:border-champagne text-cream text-xs px-2 py-1.5 focus:outline-none focus:border-champagne"
               >
