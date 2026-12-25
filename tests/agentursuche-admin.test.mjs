@@ -366,3 +366,40 @@ test('Codex P2 6cd5f87: Ansicht ok + zugang null + zugang_ansicht-Fehler -> "Zug
   const html = await seite(env, {id: ID})
   assert.ok(text(html).includes('Störung') && /<button[^>]*disabled/.test(html))
 })
+
+test('0090: Suchtext im Formular und der Aktion nach Unicode-Zeichen zaehlen', async () => {
+  const env = mitAnsicht(antwort())
+  const stern = '\u{1f31f}'
+  const q = stern.repeat(128)
+  const f = new FormData()
+  f.set('bereich', 'DE')
+  for (const wert of [stern.repeat(2), q+stern, 'a\tb', '\nABC']) {
+    f.set('query', wert)
+    await assert.rejects(env.actions.anfragenAction(f), e => e.ziel.endsWith('meldung=parameter_ungueltig'))
+  }
+  assert.equal(env.aufrufe.length, 0)
+  assert.equal(env.lib.pruefeSuchtext('  '+q+'  '), q)
+  assert.equal(env.lib.pruefeSuchtext(stern+'AB'), stern+'AB')
+  const feld = (await seite(env)).match(/<input[^>]*name="query"[^>]*>/)[0]
+  assert.doesNotMatch(feld, /maxlength="128"/i)
+  const pattern = new RegExp('^(?:'+feld.match(/pattern="([^"]+)"/)[1]+')$', 'u')
+  for (const v of [stern.repeat(2), q+stern, 'ab ', 'x'.repeat(129)]) assert.ok(!pattern.test(v))
+  for (const v of ['  abc  ', q, 'A B', stern.repeat(3)]) assert.ok(pattern.test(v))
+})
+
+test('0090: 256 Unicode-Zeichen im Namen bleiben sichtbar, 257 werden verworfen', async () => {
+  const name = '\u{1f31f}'.repeat(256)
+  const treffer = [{agency_id:'9',name}, {agency_id:'8',name:name+'x'}]
+  const html = await seite(mitAnsicht(antwort({auftrag:{treffer}})), {id: ID})
+  assert.ok(html.includes(name))
+  assert.ok(!html.includes(name+'x'))
+  assert.ok(html.includes('Einzelne Treffer'))
+})
+
+test('0090: ungueltige Katalogkennungen und leere Bezeichnungen unterdruecken', () => {
+  const treffer = ['0','01','1'.repeat(21)].map(agency_id=>({agency_id,name:'Test'}))
+  treffer.push({agency_id:'2',name:'   '},{agency_id:'3',name:'Nord'})
+  const ergebnis = mitAnsicht(antwort()).lib.deuteAntwort(antwort({auftrag:{treffer}}))
+  assert.deepEqual(ergebnis.auftrag.treffer,[{agency_id:'3',name:'Nord'}])
+  assert.equal(ergebnis.trefferVerworfen,true)
+})

@@ -136,7 +136,9 @@ export function AgentursucheAnsicht(p: AnsichtProps) {
       <form action={p.action} style={{ ...S.box, display: "grid", gap: 10 }}>
         <label>
           Suchtext (Agenturbezeichnung, 3 bis 128 Zeichen)
-          <input name="query" required minLength={3} maxLength={128} autoComplete="off" style={S.feld} />
+          {/* HTML-Laengenlimits wuerden ein Zeichen ausserhalb der BMP doppelt zaehlen. */}
+          <input name="query" required pattern="\s*\S[\s\S]{1,126}\S\s*" title="3 bis 128 Zeichen ohne äußere Leerzeichen"
+            autoComplete="off" style={S.feld} />
         </label>
         <label>
           Markt

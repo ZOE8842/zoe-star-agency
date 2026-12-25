@@ -86,7 +86,7 @@ export const STATUS_TEXT: Record<Status, string> = {
 // Pruefungen
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const GRUND = /^[a-z0-9_]{1,40}$/;
-const ZIFFERN = /^\d{1,32}$/;
+const ZIFFERN = /^[1-9][0-9]{0,19}$/;
 // druckbar: keine Steuerzeichen (gleiche Regel wie 0090: query !~ '[[:cntrl:]]')
 const STEUER = /[\u0000-\u001f\u007f-\u009f]/;
 
@@ -95,9 +95,12 @@ export const istBereich = (v: unknown): v is Bereich => typeof v === "string" &&
 
 // Suchtext wie 0090: Rand-Leerzeichen weg, 3 bis 128 Zeichen, keine Steuerzeichen
 export function pruefeSuchtext(v: unknown): string | null {
-  if (typeof v !== "string") return null;
+  if (typeof v !== "string" || STEUER.test(v)) return null;
   const q = v.trim();
-  if (q.length < 3 || q.length > 128 || STEUER.test(q)) return null;
+  // PostgreSQL und Sync zaehlen Unicode-Codepoints, keine UTF-16-Einheiten.
+  if (q.length > 256) return null;
+  const anzahl = [...q].length;
+  if (anzahl < 3 || anzahl > 128) return null;
   return q;
 }
 
@@ -109,7 +112,8 @@ export function fehltFunktion(err: { code?: string; message?: string } | null | 
 }
 
 const zeitOk = (v: unknown): v is string => typeof v === "string" && v.length <= 64 && !Number.isNaN(Date.parse(v));
-const textOk = (v: unknown, max: number): v is string => typeof v === "string" && v.length >= 1 && v.length <= max && !STEUER.test(v);
+const nameOk = (v: unknown): v is string =>
+  typeof v === "string" && v.length <= 512 && v.trim() !== "" && !STEUER.test(v) && [...v].length <= 256;
 
 // Treffer: nur agency_id (Ziffern) + name (1..256 Zeichen), hoechstens 25, ohne doppelte agency_id
 function deuteTreffer(v: unknown): { liste: Treffer[]; verworfen: boolean } {
@@ -119,7 +123,7 @@ function deuteTreffer(v: unknown): { liste: Treffer[]; verworfen: boolean } {
   let verworfen = false;
   for (const t of v.slice(0, 25)) {
     const o = t && typeof t === "object" ? (t as Record<string, unknown>) : null;
-    if (o && typeof o.agency_id === "string" && ZIFFERN.test(o.agency_id) && textOk(o.name, 256) && !gesehen.has(o.agency_id)) {
+    if (o && typeof o.agency_id === "string" && ZIFFERN.test(o.agency_id) && nameOk(o.name) && !gesehen.has(o.agency_id)) {
       gesehen.add(o.agency_id);
       liste.push({ agency_id: o.agency_id, name: o.name });
     } else verworfen = true;
