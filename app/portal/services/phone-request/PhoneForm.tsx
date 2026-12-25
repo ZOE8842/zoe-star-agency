@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useId, useState } from "react";
 import { useRouter } from "next/navigation";
 import { berlinInstants } from "@/lib/services/berlin-slot";
 import { berlinDate } from "@/lib/push/time";
@@ -42,6 +42,7 @@ function defaultISO(daysAhead: number, hour: number): string {
 
 export function PhoneForm({ channels, history }: Props) {
   const router = useRouter();
+  const id = useId();
   const [channel, setChannel] = useState<PhoneChannel | "">(() => {
     if (channels.telegram_username) return "telegram";
     if (channels.whatsapp_url) return "whatsapp";
@@ -62,6 +63,9 @@ export function PhoneForm({ channels, history }: Props) {
   const [info, setInfo] = useState<string | null>(null);
 
   const onChannel = (next: PhoneChannel) => {
+    if (channel === next) return;
+    setError(null);
+    setInfo(null);
     setChannel(next);
     if (next === "telegram" && channels.telegram_username)
       setContactValue(`@${channels.telegram_username}`);
@@ -72,14 +76,13 @@ export function PhoneForm({ channels, history }: Props) {
     else setContactValue("");
   };
 
-  const ready = useMemo(
-    () => !!channel && !!contactValue.trim() && !!earliestLocal && !!latestLocal,
-    [channel, contactValue, earliestLocal, latestLocal],
-  );
+  const missing = !channel ? "Bitte wähle zuerst einen Kontaktkanal."
+    : !contactValue.trim() ? "Bitte gib an, wie wir dich erreichen können."
+    : !earliestLocal || !latestLocal ? "Bitte gib Anfang und Ende des Zeitfensters an." : "";
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (submitting || !channel) return;
+    if (submitting || !channel || missing) return;
     setError(null);
     setInfo(null);
     const start = berlinInstants(earliestLocal);
@@ -98,7 +101,7 @@ export function PhoneForm({ channels, history }: Props) {
         setError(r.error || "Konnte nicht speichern.");
         return;
       }
-      setInfo("Gespeichert. Wir melden uns im gewaehlten Zeitfenster.");
+      setInfo("Deine Gesprächsanfrage wurde gespeichert.");
       setNote("");
       router.refresh();
     } catch {
@@ -111,17 +114,20 @@ export function PhoneForm({ channels, history }: Props) {
   return (
     <>
       <section className="border border-champagne/15 p-5 md:p-7 mb-10">
-        <p className="eyebrow mb-5">Wann duerfen wir dich erreichen?</p>
+        <p id={id + "-title"} className="eyebrow mb-5">Wann dürfen wir dich erreichen?</p>
 
-        <form onSubmit={submit}>
-          <fieldset disabled={submitting} className="space-y-7 min-w-0">
+        <form onSubmit={submit} aria-labelledby={id + "-title"}
+          onChange={() => { setError(null); setInfo(null); }}
+          className="[&_:focus-visible]:outline [&_:focus-visible]:outline-2 [&_:focus-visible]:outline-offset-4 [&_:focus-visible]:outline-champagne">
+          <fieldset aria-labelledby={id + "-title"} disabled={submitting} className="space-y-7 min-w-0">
           {/* Channel-Toggle */}
-          <div>
-            <label className="eyebrow text-cream/65 mb-2.5 block">Kontakt-Kanal</label>
+          <fieldset>
+            <legend className="eyebrow text-cream/80 mb-2.5 block">Kontaktkanal (Pflichtfeld)</legend>
             <div className="flex flex-wrap gap-2">
               {PHONE_CHANNELS.map((c) => (
                 <button
                   key={c}
+                  aria-pressed={channel === c}
                   type="button"
                   onClick={() => onChannel(c)}
                   className={`px-4 py-2.5 text-sm border transition-all ${
@@ -130,22 +136,22 @@ export function PhoneForm({ channels, history }: Props) {
                       : "border-champagne/20 text-cream/70 hover:border-champagne/50 hover:text-cream"
                   }`}
                 >
-                  {channel === c && <span className="mr-1.5">✓</span>}
+                  {channel === c && <span aria-hidden="true" className="mr-1.5">✓</span>}
                   {PHONE_CHANNEL_LABEL[c]}
                 </button>
               ))}
             </div>
-            <p className="text-cream/35 text-xs mt-2">
+            <p id={id + "-help"} className="text-cream/80 text-sm mt-2">
               {channel === "whatsapp"
                 ? "Link (wa.me/...) oder Nummer. Nummer ist fuer das ZOE Team sichtbar."
-                : "Telegram/Instagram werden privat genutzt — nur fuer ZOE."}
+                : channel ? "Gib deinen Benutzernamen für den gewählten Kanal ein." : "Wähle Telegram, Instagram oder WhatsApp."}
             </p>
-          </div>
+          </fieldset>
 
           {/* Contact-Value */}
           <div>
-            <label className="eyebrow text-cream/65 mb-2.5 block">Erreichbar unter</label>
-            <input
+            <label htmlFor={id + "-contact"} className="eyebrow text-cream/80 mb-2.5 block">Erreichbar unter (Pflichtfeld)</label>
+            <input id={id + "-contact"} required aria-describedby={id + "-help"}
               type="text"
               value={contactValue}
               onChange={(e) => setContactValue(e.target.value)}
@@ -156,59 +162,62 @@ export function PhoneForm({ channels, history }: Props) {
                 "kanal zuerst waehlen"
               }
               maxLength={200}
-              className="w-full bg-transparent border-b border-champagne/20 focus:border-champagne text-cream py-2.5 placeholder-cream/25 focus:outline-none"
+              className="w-full bg-transparent border-b border-champagne/20 focus:border-champagne text-cream py-2.5 placeholder-cream/25"
             />
           </div>
 
           {/* Time-Window */}
           <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
             <div>
-              <label className="eyebrow text-cream/65 mb-2.5 block">Frueheste Zeit</label>
-              <input
+              <label htmlFor={id + "-start"} className="eyebrow text-cream/80 mb-2.5 block">Früheste Zeit (Pflichtfeld)</label>
+              <input id={id + "-start"} required aria-describedby={id + "-period"}
                 type="datetime-local"
                 value={earliestLocal}
                 onChange={(e) => setEarliestLocal(e.target.value)}
-                className="w-full bg-transparent border-b border-champagne/20 focus:border-champagne text-cream py-2.5 focus:outline-none"
+                className="w-full bg-transparent border-b border-champagne/20 focus:border-champagne text-cream py-2.5"
               />
             </div>
             <div>
-              <label className="eyebrow text-cream/65 mb-2.5 block">Spaeteste Zeit</label>
-              <input
+              <label htmlFor={id + "-end"} className="eyebrow text-cream/80 mb-2.5 block">Späteste Zeit (Pflichtfeld)</label>
+              <input id={id + "-end"} required aria-describedby={id + "-period"}
                 type="datetime-local"
                 value={latestLocal}
                 onChange={(e) => setLatestLocal(e.target.value)}
-                className="w-full bg-transparent border-b border-champagne/20 focus:border-champagne text-cream py-2.5 focus:outline-none"
+                className="w-full bg-transparent border-b border-champagne/20 focus:border-champagne text-cream py-2.5"
               />
             </div>
           </div>
 
-          <p className="text-cream/35 text-xs leading-relaxed">
-            Mindestens 5 Stunden am selben Tag, ab 09:00 und vor 22:00 Uhr (Berlin).
+          <p id={id + "-period"} className="text-cream/80 text-sm leading-relaxed">
+            Wähle ein zukünftiges Zeitfenster von mindestens 5 Stunden am selben Tag, ab 09:00 und vor 22:00 Uhr (Berlin).
             Kein Sofort-Termin — wir melden uns innerhalb deines Fensters.
           </p>
 
           {/* Note */}
           <div>
-            <label className="eyebrow text-cream/65 mb-2.5 block">Worum gehts? (optional)</label>
-            <input
+            <label htmlFor={id + "-note"} className="eyebrow text-cream/80 mb-2.5 block">Worum geht es? (optional)</label>
+            <input id={id + "-note"}
               type="text"
               value={note}
               onChange={(e) => setNote(e.target.value.slice(0, 240))}
               maxLength={240}
               placeholder="z.B. Match-Anfrage besprechen"
-              className="w-full bg-transparent border-b border-champagne/20 focus:border-champagne text-cream py-2.5 placeholder-cream/25 focus:outline-none"
+              className="w-full bg-transparent border-b border-champagne/20 focus:border-champagne text-cream py-2.5 placeholder-cream/25"
             />
           </div>
 
-          {error && <p className="text-champagne/70 text-xs italic">{error}</p>}
-          {info && <p className="text-champagne/85 text-xs italic">{info}</p>}
+          {error && <p role="alert" className="text-champagne text-sm">{error}</p>}
+          <p role="status" id={id + "-status"} className="text-champagne text-sm">
+            {submitting ? "Anfrage wird gesendet …" : info || missing}
+          </p>
 
           <button
             type="submit"
-            disabled={!ready || submitting}
+            disabled={!!missing || submitting}
+            aria-describedby={id + "-status"}
             className="btn-cta btn-shimmer disabled:opacity-40 disabled:cursor-not-allowed"
           >
-            {submitting ? "Sende…" : "Gespraech anfragen"}
+            {submitting ? "Sende…" : "Gespräch anfragen"}
             {!submitting && <span className="btn-cta-arrow" aria-hidden>→</span>}
           </button>
           </fieldset>

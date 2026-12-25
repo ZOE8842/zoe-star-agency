@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useId, useState } from "react";
 import { useRouter } from "next/navigation";
 import { submitBigMatch } from "./actions";
 import { BIG_MATCH_OPTIONS } from "./options";
@@ -10,6 +10,7 @@ const O = BIG_MATCH_OPTIONS;
 
 export function BigMatchForm({ blocked }: { blocked: boolean }) {
   const router = useRouter();
+  const id = useId();
   const [desired_date, setDate] = useState("");
   const [desired_time, setTime] = useState("");
   const [own_level, setOwn] = useState("");
@@ -22,9 +23,17 @@ export function BigMatchForm({ blocked }: { blocked: boolean }) {
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  const [saved, setSaved] = useState(false);
+  const feedback = (
+    <p role="status" className="text-sm text-champagne">
+      {submitting ? "Anfrage wird gesendet …" : saved ? "Deine Big-Match-Anfrage wurde gespeichert." : ""}
+    </p>
+  );
+
   if (blocked) {
     return (
       <div className="border border-champagne/15 p-5 md:p-7">
+        {feedback}
         <p className="eyebrow text-champagne mb-3">2 offene Anfragen — Warteschlange voll</p>
         <p className="text-cream/65 text-sm md:text-base leading-relaxed">
           Du hast schon 2 Big-Match-Anfragen in Bearbeitung. Sobald eine
@@ -39,8 +48,9 @@ export function BigMatchForm({ blocked }: { blocked: boolean }) {
     e.preventDefault();
     if (submitting) return;
     setError(null);
-    if (!own_level) return setError("Bitte dein eigenes Level waehlen.");
-    if (!match_type) return setError("Bitte Match-Art waehlen.");
+    setSaved(false);
+    if (!own_level) return setError("Bitte dein eigenes Level wählen.");
+    if (!match_type) return setError("Bitte Match-Art wählen.");
     setSubmitting(true);
     try {
       const r = await submitBigMatch({
@@ -55,6 +65,7 @@ export function BigMatchForm({ blocked }: { blocked: boolean }) {
         message: message || null,
       });
       if (!r.ok) return setError(r.error || "Konnte nicht senden.");
+      setSaved(true);
       router.refresh();
       setDate(""); setTime(""); setOwn(""); setType("");
       setOpp(""); setGoal(""); setMessage("");
@@ -68,37 +79,39 @@ export function BigMatchForm({ blocked }: { blocked: boolean }) {
   const today = berlinDate(new Date());
 
   return (
-    <form onSubmit={submit}>
+    <form onSubmit={submit} aria-labelledby={id + "-title"} onChange={() => { setError(null); setSaved(false); }}
+      className="[&_:focus-visible]:outline [&_:focus-visible]:outline-2 [&_:focus-visible]:outline-offset-4 [&_:focus-visible]:outline-champagne">
       <fieldset disabled={submitting} className="border border-champagne/15 p-5 md:p-7 space-y-7">
-      <p className="eyebrow text-champagne">Big Match anfragen</p>
+      <legend id={id + "-title"} className="eyebrow text-champagne">Big Match anfragen</legend>
+      <p className="text-sm text-cream/80">Bitte wähle dein Level und die Match-Art. Die übrigen Angaben sind freiwillig.</p>
 
       <div className="grid md:grid-cols-2 gap-5">
         <div>
-          <label className="eyebrow block mb-2">Wunsch-Datum</label>
-          <input
+          <label htmlFor={id + "-date"} className="eyebrow block mb-2">Wunsch-Datum</label>
+          <input id={id + "-date"}
             type="date" value={desired_date} min={today}
             onChange={(e) => setDate(e.target.value)}
-            className="w-full bg-transparent border-b border-champagne/20 focus:border-champagne text-cream py-3 focus:outline-none"
+            className="w-full bg-transparent border-b border-champagne/20 focus:border-champagne text-cream py-3"
           />
         </div>
         <div>
-          <label className="eyebrow block mb-2">Wunsch-Uhrzeit</label>
-          <input
+          <label htmlFor={id + "-time"} className="eyebrow block mb-2">Wunsch-Uhrzeit</label>
+          <input id={id + "-time"}
             type="text" maxLength={24} value={desired_time}
             placeholder="z.B. 20-22 Uhr"
             onChange={(e) => setTime(e.target.value)}
-            className="w-full bg-transparent border-b border-champagne/20 focus:border-champagne text-cream py-3 placeholder-cream/25 focus:outline-none"
+            className="w-full bg-transparent border-b border-champagne/20 focus:border-champagne text-cream py-3 placeholder-cream/25"
           />
         </div>
       </div>
 
       <div className="grid md:grid-cols-2 gap-5">
-        <Select label="Dein Level *" value={own_level} onChange={setOwn} options={O.own_levels} />
-        <Select label="Match-Art *" value={match_type} onChange={setType} options={O.match_types} />
+        <Select required label="Dein Level *" value={own_level} onChange={setOwn} options={O.own_levels} />
+        <Select required label="Match-Art *" value={match_type} onChange={setType} options={O.match_types} />
       </div>
 
       <div className="grid md:grid-cols-2 gap-5">
-        <Select label="Gegner-Staerke" value={opp} onChange={setOpp} options={O.opponent_levels} />
+        <Select label="Gegnerstärke" value={opp} onChange={setOpp} options={O.opponent_levels} />
         <Select label="Ziel" value={goal} onChange={setGoal} options={O.goals} />
       </div>
 
@@ -108,18 +121,19 @@ export function BigMatchForm({ blocked }: { blocked: boolean }) {
       </div>
 
       <div>
-        <label className="eyebrow block mb-2">Nachricht an ZOE (optional)</label>
-        <textarea
+        <label htmlFor={id + "-message"} className="eyebrow block mb-2">Nachricht an ZOE (optional)</label>
+        <textarea id={id + "-message"}
           value={message}
           rows={3}
           maxLength={500}
           placeholder="Was sollen wir bei der Gegner-Suche beachten?"
           onChange={(e) => setMessage(e.target.value)}
-          className="w-full bg-transparent border-b border-champagne/20 focus:border-champagne text-cream py-2.5 placeholder-cream/25 focus:outline-none resize-none"
+          className="w-full bg-transparent border-b border-champagne/20 focus:border-champagne text-cream py-2.5 placeholder-cream/25 resize-none"
         />
       </div>
 
-      {error && <p className="text-champagne/70 text-xs italic">{error}</p>}
+      {error && <p role="alert" className="text-champagne text-sm">{error}</p>}
+      {feedback}
 
       <button
         type="submit"
@@ -141,15 +155,16 @@ export function BigMatchForm({ blocked }: { blocked: boolean }) {
 }
 
 function Select({
-  label, value, onChange, options,
-}: { label: string; value: string; onChange: (v: string) => void; options: string[] }) {
+  label, value, onChange, options, required = false,
+}: { label: string; value: string; onChange: (v: string) => void; options: string[]; required?: boolean }) {
+  const id = useId();
   return (
     <div>
-      <label className="eyebrow block mb-2">{label}</label>
-      <select
+      <label htmlFor={id} className="eyebrow block mb-2">{label}</label>
+      <select id={id} required={required}
         value={value}
         onChange={(e) => onChange(e.target.value)}
-        className="w-full bg-transparent border-b border-champagne/20 focus:border-champagne text-cream py-3 focus:outline-none"
+        className="w-full bg-transparent border-b border-champagne/20 focus:border-champagne text-cream py-3"
       >
         <option value="" className="bg-ink">— bitte wählen —</option>
         {options.map((o) => (
