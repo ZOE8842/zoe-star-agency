@@ -1,6 +1,6 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { readPages } from "../live/paged";
-import { agencyEvidence, EVENT_READ_PARALLEL, EVENT_ROOM_GROUP, ROOM_COLUMNS, ROOM_GROUP, readMarkedEvents, toRoom, type LiveData, type LiveRoom, type RoomRow } from "../live/data";
+import { agencyEvidence, completeWatchBatch, EVENT_READ_PARALLEL, EVENT_ROOM_GROUP, ROOM_COLUMNS, ROOM_GROUP, readMarkedEvents, toRoom, type LiveData, type LiveRoom, type RoomRow } from "../live/data";
 import { attributeEvents, markingsFor } from "../supporter/events";
 import type { ZoeBeobachtet, ZoeMarket, ZoeProfile } from "./model";
 
@@ -207,14 +207,15 @@ export async function supporterHistory(sb: SupabaseClient, market: ZoeMarket, da
   const members = agencyEvidence(data, now);
   if (members.size) {
     for (let i = 0; i < ids.length; i += 100) {
+      const part = ids.slice(i, i + 100);
       let result;
       try {
-        result = await sb.from("recruit_watchlist").select("id,supporter_id").in("id", ids.slice(i, i + 100));
+        result = await sb.from("recruit_watchlist").select("id,supporter_id", { count: "exact" }).in("id", part);
       } catch {
         agencyMissing = true;
         continue;
       }
-      if (result.error) { agencyMissing = true; continue; }
+      if (result.error || !completeWatchBatch(part, result.data, result.count)) { agencyMissing = true; continue; }
       for (const w of result.data ?? []) {
         if (members.has(w.supporter_id)) agencies.set("wl:" + w.id, "ZOE Star Agency");
       }

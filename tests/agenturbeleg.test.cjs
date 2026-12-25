@@ -141,3 +141,21 @@ test('Oberchat 24.12.: Texte ohne Mitgliedschaftsbehauptung, Quelle benannt; Bun
   const k = fs.readFileSync('lib/sync/live-rooms.ts', 'utf8')
   assert.doesNotMatch(k, /Der 10-Min\.-Leser ist aus, live_team_backstage veraltet daher/)
 })
+
+test('Gekürzte Agenturantwort meldet fehlenden Nachweis und behält die Besuche',async()=>{
+  for (const market of ['DE','FR']) {
+    const base=live(market)
+    const data={...base,rooms:[...base.rooms,room(market,'8001','hostCreator','host_y')],events:[ev(market)]}
+    for (const answer of [{count:2,data:watch},{count:null,data:watch},{count:1,data:null}]) {
+      const inner=db({live_room_events:[]})
+      const sb={from(name){
+        if(name!=='recruit_watchlist')return inner.from(name)
+        return {select:(_cols,opts)=>({in:async()=>({error:null,data:answer.data,count:opts?.count==='exact'?answer.count:null})})}
+      }}
+      const h=await H.supporterHistory(sb,market,data,now)
+      assert.equal(h.att.visits.length,1)
+      assert.equal(h.agencyMissing,true)
+      assert.equal(h.agencies.size,0)
+    }
+  }
+})
