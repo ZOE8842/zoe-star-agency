@@ -11,7 +11,7 @@ function bundle(){
  const file='components/zoe-ui/RefreshButton.tsx'
  const code=ts.transpileModule(read(file),{fileName:file,compilerOptions:{target:ts.ScriptTarget.ES2022,jsx:ts.JsxEmit.ReactJSX,module:ts.ModuleKind.CommonJS}}).outputText
  src+='reg["next/navigation"]=e=>{e.useRouter=()=>window.router;e.usePathname=()=>location.pathname};reg.ctrl=function(exports,require){\n'+code+'\n};'
- return src+'req("client").createRoot(document.getElementById("root")).render(req("react").createElement(req("ctrl").RefreshButton));'
+ return src+'window.refreshRoot=req("client").createRoot(document.getElementById("root"));window.refreshRoot.render(req("react").createElement(req("ctrl").RefreshButton));'
 }
 async function run(b,width){
  const page=await b.newPage({viewport:{width,height:820},hasTouch:width<500,isMobile:width<500,serviceWorkers:'block'})
@@ -43,8 +43,9 @@ async function run(b,width){
     decide(){throw Error('no writes')}
   },{start:'own',market:'DE',onMarket(m){document.cookie='zoe_admin_region='+m+'; Path=/'}})
  })
+ await page.locator('header .reload').waitFor()
+ assert.equal(await page.locator('header .reload').isVisible(),true,'fallback before mount '+width)
  if(width<390){
-   await page.locator('header .reload').waitFor()
    assert.equal(await page.evaluate(()=>innerWidth),width,'local refresh fits '+width)
  }
  await page.addScriptTag({content:bundle()})
@@ -52,8 +53,9 @@ async function run(b,width){
  await btn.waitFor()
  assert.equal(await page.locator('[data-zoe-refresh]').count(),1)
  assert.match(await page.locator('#top').innerText(),/12:06/)
+ assert.equal(await page.locator('header .reload').isVisible(),false,'one refresh at '+width)
+ assert.equal(await page.locator('header').evaluate(h=>[...h.querySelectorAll('.reload,[data-zoe-refresh]')].filter(e=>e.getClientRects().length&&getComputedStyle(e).display!=='none').length),1,'exactly one at '+width)
  if(width<390){
-   assert.equal(await page.locator('header .reload').isVisible(),false)
    assert.equal(await page.locator('header').evaluate(el=>el.getBoundingClientRect().right<=window.innerWidth && window.innerWidth===document.documentElement.clientWidth && document.documentElement.scrollWidth<=window.innerWidth),true,'no overflow at '+width)
    assert.equal(await page.evaluate(()=>innerWidth),width)
  }
@@ -74,6 +76,12 @@ async function run(b,width){
  await btn.click()
  await page.getByText('Nur gespeicherte Daten · Haupt-PC nicht verbunden').waitFor()
  assert.deepEqual(requests,[{market:'DE',bereich:'jetzt_live'},{market:'FR',bereich:'jetzt_live'}])
+ await page.evaluate(()=>window.refreshRoot.unmount())
+ assert.equal(await page.locator('[data-zoe-refresh]').count(),0)
+ assert.equal(await page.locator('header .reload').isVisible(),true,'fallback after unmount '+width)
+ // fremder Inhalt im Platzhalter ersetzt den zentralen Knopf nicht
+ await page.locator('header [data-refresh-slot]').evaluate(el=>el.append(document.createElement('i')))
+ assert.equal(await page.locator('header .reload').isVisible(),true,'fallback with foreign slot content '+width)
  assert.deepEqual(errs,[])
  await page.close()
  console.log('OK header refresh',width)

@@ -81,7 +81,6 @@ dialog.u7-leads .search input{flex:1;min-width:0;width:100%}
 /* Auf schmalen Geräten bleibt der lokale Abruf verfügbar, bis der zentrale Knopf
    eingehängt ist. Dieser lädt ebenfalls die Ansicht neu. Nur ZOE Admin. */
 @media(max-width:389px){
- .shell .main header .right [data-refresh-slot]:not(:empty) + .reload{display:none}
  .shell .main header .right .market .flag{width:44px;min-width:44px}
 }
 @media(max-width:359px){
@@ -95,3 +94,8 @@ dialog.u7-leads .search input{flex:1;min-width:0;width:100%}
  .shell .main header:has([data-a="alerts"]){flex-wrap:wrap;height:auto}
  .shell .main header .right:has([data-a="alerts"]){flex-shrink:0}
 }
+/* ABNAHME-0528: In allen Breiten nur ein Aktualisieren-Knopf. Der lokale Knopf verschwindet erst,
+   wenn der zentrale Knopf wirklich im Platzhalter steckt; vorher und nach dessen Entfernen bleibt er.
+   Maßgeblich ist der zentrale Knopf selbst, nicht ein beliebiger Inhalt im Platzhalter. Ohne :has (Safari vor 15.4)
+   bleiben beide Knöpfe sichtbar, der Rückfall geht also nie verloren. */
+.shell .main header .right [data-refresh-slot]:has(> [data-zoe-refresh]) + .reload{display:none}
