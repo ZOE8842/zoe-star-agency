@@ -15,15 +15,12 @@ export interface BigMatchInput {
   message?: string | null;
 }
 
-const OWN_LEVELS = ["Newcomer", "Aufsteiger", "Etabliert", "Top-Performer"];
-const MATCH_TYPES = ["Battle", "PK", "Multi-Gast-Match", "Talk-Match"];
-const OPPONENT_LEVELS = ["Aehnlich stark", "Staerker (Stretch)", "Schwaecher (Coaching)", "Egal"];
-const LANGUAGES = ["Deutsch", "Englisch", "Tuerkisch", "Arabisch", "Sonstiges"];
-const COUNTRIES = ["DE", "AT", "CH", "EU", "Welt"];
-const GOALS = ["Diamanten", "Wachstum", "Reichweite", "Community", "Test"];
+import { BIG_MATCH_OPTIONS as options } from "./options";
+import { openMatches } from "./open";
+import { berlinDate } from "@/lib/push/time";
 
 function pick(val: string | undefined | null, allowed: string[]): string | null {
-  if (!val) return null;
+  if (typeof val !== "string" || !val) return null;
   const v = val.trim();
   return allowed.includes(v) ? v : null;
 }
@@ -35,28 +32,33 @@ export async function submitBigMatch(
   const { data: { user } } = await supabase.auth.getUser();
   if (!user) return { ok: false, error: "Nicht eingeloggt." };
 
+  if (!input || [input.desired_time, input.message, input.desired_date].some(v => v != null && typeof v !== "string")) {
+    return { ok: false, error: "Eingaben ungültig." };
+  }
   // own_level + match_type sind Pflicht und muessen in der Whitelist sein
-  const own = pick(input.own_level, OWN_LEVELS);
-  const type = pick(input.match_type, MATCH_TYPES);
+  const own = pick(input.own_level, options.own_levels);
+  const type = pick(input.match_type, options.match_types);
   if (!own) return { ok: false, error: "Eigenes Level bitte aus der Liste waehlen." };
   if (!type) return { ok: false, error: "Match-Art bitte aus der Liste waehlen." };
 
-  const opponent = pick(input.desired_opponent_level, OPPONENT_LEVELS);
-  const lang = pick(input.language, LANGUAGES);
-  const country = pick(input.country, COUNTRIES);
-  const goal = pick(input.goal, GOALS);
+  const opponent = pick(input.desired_opponent_level, options.opponent_levels);
+  const lang = pick(input.language, options.languages);
+  const country = pick(input.country, options.countries);
+  const goal = pick(input.goal, options.goals);
 
-  const desired_date = input.desired_date && /^\d{4}-\d{2}-\d{2}$/.test(input.desired_date) ? input.desired_date : null;
+  const desired_date = input.desired_date || null;
+  if (desired_date) {
+    const d = new Date(desired_date + "T00:00:00Z");
+    if (!Number.isFinite(d.getTime()) || d.toISOString().slice(0, 10) !== desired_date ||
+        desired_date < berlinDate(new Date())) return { ok: false, error: "Bitte ein gültiges Datum ab heute wählen." };
+  }
   const desired_time = (input.desired_time || "").trim().slice(0, 24) || null;
   const message = (input.message || "").trim().slice(0, 500) || null;
 
   // Rate-Limit: max 2 offene Anfragen pro Creator
-  const { count: openCount } = await supabase
-    .from("match_requests")
-    .select("id", { head: true, count: "exact" })
-    .eq("profile_id", user.id)
-    .in("status", ["requested", "in_review", "partner_found"]);
-  if ((openCount ?? 0) >= 2) {
+  const openCount = await openMatches(supabase, user.id);
+  if (openCount === null) return { ok: false, error: "Offene Anfragen konnten nicht geprüft werden." };
+  if (openCount >= 2) {
     return { ok: false, error: "Du hast bereits 2 offene Big-Match-Anfragen. Warte bis ZOE eine geplant hat." };
   }
 
@@ -77,18 +79,12 @@ export async function submitBigMatch(
     })
     .select("id")
     .single();
-  if (error) return { ok: false, error: error.message };
+  if (error || !data?.id) return { ok: false, error: "Speichern nicht bestätigt. Bitte zuerst den Verlauf prüfen." };
+
+  revalidatePath("/portal");
+  revalidatePath("/portal/admin/services/big-match");
 
   revalidatePath("/portal/services/big-match");
   revalidatePath("/portal/services");
   return { ok: true, id: data.id };
 }
-
-export const BIG_MATCH_OPTIONS = {
-  own_levels: OWN_LEVELS,
-  match_types: MATCH_TYPES,
-  opponent_levels: OPPONENT_LEVELS,
-  languages: LANGUAGES,
-  countries: COUNTRIES,
-  goals: GOALS,
-};

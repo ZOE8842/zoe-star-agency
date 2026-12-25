@@ -1,3 +1,4 @@
+import { openMatches } from "./open";
 import Link from "next/link";
 import { getAuthedProfile } from "@/lib/supabase/auth-helpers";
 import { PortalNav } from "@/components/PortalNav";
@@ -23,19 +24,28 @@ const STATUS_TONE: Record<string, string> = {
   rejected: "border border-red-400/40 text-red-300/85",
 };
 
-export default async function BigMatchPage() {
+export default async function BigMatchPage({ searchParams }: { searchParams: Promise<{ seite?: string | string[] }> }) {
   const { supabase, profile } = await getAuthedProfile();
 
-  const { data: rows } = await supabase
+  const { seite } = await searchParams;
+  const page = typeof seite === "string" && /^[1-9]\d{0,6}$/.test(seite) ? Number(seite) : 1;
+  const first = (page - 1) * 20;
+  const [open, history] = await Promise.all([
+    openMatches(supabase, profile.id),
+    supabase
     .from("match_requests")
     .select(
-      "id, status, desired_date, desired_time, own_level, match_type, desired_opponent_level, goal, language, country, message, scheduled_for, created_at, updated_at",
+      "id, status, desired_date, desired_time, own_level, match_type, desired_opponent_level, goal, language, country, message, scheduled_for, created_at, updated_at", { count: "exact" },
     )
     .eq("profile_id", profile.id)
     .order("created_at", { ascending: false })
-    .limit(20);
-  const list = rows ?? [];
-  const open = list.filter((r) => ["requested", "in_review", "partner_found"].includes(r.status));
+    .order("id", { ascending: false }).range(first, first + 19),
+  ]);
+  const total = history.count ?? 0;
+  const gone = page > 1 && ((history.status === 416 && history.error?.code === "PGRST103") ||
+    (!history.error && history.count !== null && first >= total));
+  const failed = !!history.error || history.count === null || history.data?.length !== Math.min(20, total - first);
+  const list = failed || gone ? [] : history.data ?? [];
 
   return (
     <>
@@ -71,7 +81,10 @@ export default async function BigMatchPage() {
           um den Gegner.
         </p>
 
-        <BigMatchForm blocked={open.length >= 2} />
+        {open === null ? <p role="alert">Offene Anfragen konnten nicht geprüft werden. Bitte aktualisieren.</p>
+          : <BigMatchForm blocked={open >= 2} />}
+        {gone ? <Link href="/portal/services/big-match">Zur ersten Seite</Link>
+          : failed && <p role="alert">Verlauf nicht vollständig verfügbar.</p>}
 
         {list.length > 0 && (
           <section className="mt-12">
@@ -88,7 +101,7 @@ export default async function BigMatchPage() {
                     </span>
                   </div>
                   <p className="text-cream/55 text-[11px] uppercase tracking-[0.22em] mb-2">
-                    {r.desired_date ? new Date(r.desired_date).toLocaleDateString("de-DE") : "Datum offen"}
+                    {r.desired_date ? new Date(r.desired_date).toLocaleDateString("de-DE", { timeZone: "UTC" }) : "Datum offen"}
                     {r.desired_time && <> · {r.desired_time}</>}
                     {r.goal && <> · Ziel: {r.goal}</>}
                     {r.desired_opponent_level && <> · Gegner: {r.desired_opponent_level}</>}
@@ -107,6 +120,10 @@ export default async function BigMatchPage() {
                 </li>
               ))}
             </ul>
+            <nav className="flex gap-5 mt-5 text-champagne text-sm" aria-label="Anfragen">
+              {page > 1 && <Link href={`/portal/services/big-match?seite=${page - 1}`}>Zurück</Link>}
+              {first + 20 < total && <Link href={`/portal/services/big-match?seite=${page + 1}`}>Weiter</Link>}
+            </nav>
           </section>
         )}
 

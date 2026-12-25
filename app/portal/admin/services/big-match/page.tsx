@@ -101,7 +101,7 @@ export default async function AdminBigMatchPage({ searchParams }: ServiceProps) 
                   {r.country && <> · {r.country}</>}
                 </p>
                 <p className="text-cream/65 text-sm mb-2">
-                  {r.desired_date ? new Date(r.desired_date).toLocaleDateString("de-DE") : "Datum offen"}
+                  {r.desired_date ? new Date(r.desired_date).toLocaleDateString("de-DE", { timeZone: "UTC" }) : "Datum offen"}
                   {r.desired_time && <> · {r.desired_time}</>}
                 </p>
                 {r.message && (

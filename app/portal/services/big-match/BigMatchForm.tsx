@@ -2,7 +2,9 @@
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
-import { submitBigMatch, BIG_MATCH_OPTIONS } from "./actions";
+import { submitBigMatch } from "./actions";
+import { BIG_MATCH_OPTIONS } from "./options";
+import { berlinDate } from "@/lib/push/time";
 
 const O = BIG_MATCH_OPTIONS;
 
@@ -40,28 +42,34 @@ export function BigMatchForm({ blocked }: { blocked: boolean }) {
     if (!own_level) return setError("Bitte dein eigenes Level waehlen.");
     if (!match_type) return setError("Bitte Match-Art waehlen.");
     setSubmitting(true);
-    const r = await submitBigMatch({
-      desired_date: desired_date || null,
-      desired_time: desired_time || null,
-      own_level,
-      match_type,
-      desired_opponent_level: opp || null,
-      language: lang || null,
-      country: country || null,
-      goal: goal || null,
-      message: message || null,
-    });
-    setSubmitting(false);
-    if (!r.ok) return setError(r.error || "Konnte nicht senden.");
-    router.refresh();
-    setDate(""); setTime(""); setOwn(""); setType("");
-    setOpp(""); setGoal(""); setMessage("");
+    try {
+      const r = await submitBigMatch({
+        desired_date: desired_date || null,
+        desired_time: desired_time || null,
+        own_level,
+        match_type,
+        desired_opponent_level: opp || null,
+        language: lang || null,
+        country: country || null,
+        goal: goal || null,
+        message: message || null,
+      });
+      if (!r.ok) return setError(r.error || "Konnte nicht senden.");
+      router.refresh();
+      setDate(""); setTime(""); setOwn(""); setType("");
+      setOpp(""); setGoal(""); setMessage("");
+    } catch {
+      setError("Speicherstand unklar. Bitte vor einem neuen Versuch den Verlauf prüfen.");
+    } finally {
+      setSubmitting(false);
+    }
   }
 
-  const today = new Date().toISOString().slice(0, 10);
+  const today = berlinDate(new Date());
 
   return (
-    <form onSubmit={submit} className="border border-champagne/15 p-5 md:p-7 space-y-7">
+    <form onSubmit={submit}>
+      <fieldset disabled={submitting} className="border border-champagne/15 p-5 md:p-7 space-y-7">
       <p className="eyebrow text-champagne">Big Match anfragen</p>
 
       <div className="grid md:grid-cols-2 gap-5">
@@ -127,6 +135,7 @@ export function BigMatchForm({ blocked }: { blocked: boolean }) {
         steht oder wir noch Infos brauchen. Keine Garantie — wir bauen
         nur Matches die wirklich Sinn ergeben.
       </p>
+      </fieldset>
     </form>
   );
 }
