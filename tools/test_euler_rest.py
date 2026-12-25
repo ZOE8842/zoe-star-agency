@@ -95,6 +95,30 @@ class Schalter(Basis):
             self.assertEqual(st["anfragen"], 0)
 
 
+class Verworfen(Basis):
+    """Verworfene Katalogeintraege: nur die Anzahl lokal im Protokoll, ohne Namen und Kennungen."""
+
+    def test_einige_verworfen_ok_mit_zaehlprotokoll(self):
+        c, st = self.client(body={"code": 200, "agencies": [{"agency_id": 5, "name": "A"},
+                                                             {"agency_id": 777001, "name": "Geheim\u00a0Name"}],
+                                  "has_more": False})
+        self.assertEqual(E.suche_agenturen(c, "ZOE STAR"), ("ok", ((("5", "A"),), False)))
+        self.assertEqual(c.protokoll[-1]["verworfen"], 1)
+        text = repr(c.protokoll)
+        self.assertNotIn("Geheim", text)
+        self.assertNotIn("777001", text)
+
+    def test_alle_verworfen_fehlerzustand(self):
+        c, st = self.client(body={"code": 200, "agencies": [{"agency_id": 5, "name": "\u200b"}], "has_more": False})
+        self.assertEqual(E.suche_agenturen(c, "ZOE STAR"), ("invalid", None))
+        self.assertEqual(c.protokoll[-1]["verworfen"], 1)
+
+    def test_keiner_verworfen_wie_bisher(self):
+        c, st = self.client(body={"code": 200, "agencies": [{"agency_id": 5, "name": "A"}], "has_more": True})
+        self.assertEqual(E.suche_agenturen(c, "ZOE STAR"), ("ok", ((("5", "A"),), True)))
+        self.assertNotIn("verworfen", c.protokoll[-1])
+
+
 class Weg(Basis):
     def test_fester_host_route_und_kopf(self):
         c, st = self.client(body={"code": 200, "agencies": [{"agency_id": 5, "name": "A"}], "has_more": True})

@@ -59,9 +59,19 @@ class Catalogs(unittest.TestCase):
         self.assertEqual(erg, ("ok", ((("1", "Gut Eins"), ("7", "Gut Zwei")), False)))
         self.assertEqual(zaehler, {"verworfen": 5})
 
-    def test_alle_namen_unbrauchbar_ergibt_leer_has_more_bleibt(self):
+    def test_alle_namen_unbrauchbar_ergibt_fehlerzustand_nie_leer(self):
+        # Bauleitung: "leer" heisst ohne Treffer; alles verworfen ist ein Fehlerzustand
         rows = [dict(A, agency_id=1, name="\ufeff"), dict(A, agency_id=2, name="X\u2028Y")]
-        self.assertEqual(agencies(response(agencies=rows, has_more=True), "Test", success_code=200), ("empty", ((), True)))
+        zaehler = {}
+        self.assertEqual(agencies(response(agencies=rows, has_more=True), "Test", success_code=200, zaehler=zaehler),
+                         ("invalid", None))
+        self.assertEqual(zaehler, {"verworfen": 2})
+
+    def test_ohne_verwerfen_wie_bisher(self):
+        zaehler = {}
+        self.assertEqual(agencies(response(agencies=[], has_more=False), "Test", success_code=200, zaehler=zaehler),
+                         ("empty", ((), False)))
+        self.assertEqual(zaehler, {"verworfen": 0})
 
     def test_namen_werden_nicht_umgeschrieben(self):
         erg = agencies(response(agencies=[dict(A, name=" Test Agency ")], has_more=False), "Test", success_code=200)

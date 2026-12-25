@@ -175,7 +175,8 @@ def lauf(server, *, client, spool: Spool, uhr=None, suche=None) -> dict:
     """Ein Lauf am Haupt-PC. Nur Zaehler und Zustaende zurueckgeben, nie Suchtexte oder Fehlerobjekte."""
     suche = suche or R.suche_agenturen
     uhr = uhr or uhr_utc
-    stand = {"zustand": "aus", "gemeldet": 0, "konflikte": 0, "ausstehend": 0, "bearbeitet": 0, "halt": False}
+    stand = {"zustand": "aus", "gemeldet": 0, "konflikte": 0, "ausstehend": 0, "bearbeitet": 0, "halt": False,
+             "verworfen": 0}  # verworfen: nur Anzahl, lokal, nie im Spool oder in der Meldung
     if AGENTURSUCHE_AKTIV is not True or R.KATALOGE_AKTIV is not True:
         return stand
     try:
@@ -221,8 +222,10 @@ def lauf(server, *, client, spool: Spool, uhr=None, suche=None) -> dict:
             # Treffer ohne sichtbares Zeichen vor dem Senden verwerfen; has_more bleibt wie von Euler gemeldet
             treffer = [{"agency_id": k, "name": n} for k, n in wert[0] if _sichtbar(n)]
             has_more = wert[1]
+            stand["verworfen"] += len(wert[0]) - len(treffer)
             if not treffer:
-                status, grund = "leer", None  # alle verworfen: leer, Grund laut GRUENDE["leer"] = None
+                # Bauleitung: "leer" heisst ohne Treffer. Alle verworfen -> Fehlerzustand (GRUENDE["fehler"])
+                status, grund, has_more = "fehler", "invalid", None
         elif status == "leer":
             has_more = wert[1] if wert else False
         # Nur ein neuer Befund darf den alten Zustand ersetzen. Ein Leerlauf,

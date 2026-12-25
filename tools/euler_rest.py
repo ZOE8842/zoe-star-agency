@@ -662,8 +662,12 @@ def suche_agenturen(client: EulerRest, query: str):
         return "aus", None
     start = len(client.protokoll)
     g = _GetMitSperre(client)
-    erg = _mit_sperre(agencies(g, query, success_code=ERFOLGSCODE["agencies"]), g)
+    zaehler = {}
+    erg = _mit_sperre(agencies(g, query, success_code=ERFOLGSCODE["agencies"], zaehler=zaehler), g)
     client._nutz("agencies", erg[0], len(erg[1][0]) if erg[1] else 0, start)
+    if zaehler.get("verworfen"):
+        # nur die Anzahl verworfener Eintraege, lokal; keine Namen, keine Kennungen
+        client.protokoll[-1]["verworfen"] = zaehler["verworfen"]
     return erg
 
 

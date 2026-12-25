@@ -407,13 +407,26 @@ class Sichtbar(Basis):
         self.assertEqual(p["treffer"], [{"agency_id": "99", "name": "Agentur A"}])
         self.assertTrue(p["has_more"])  # unveraendert
 
-    def test_alle_unsichtbar_ergibt_leer(self):
+    def test_alle_unsichtbar_ergibt_fehlerzustand_nie_leer(self):
         treffer = tuple((str(i + 1), n) for i, n in enumerate(self.UNSICHTBAR))
         s = Server(["a"])
-        self.lauf(s, suche_mit([("ok", (treffer, False))]))
+        st = self.lauf(s, suche_mit([("ok", (treffer, False))]))
         p = s.gemeldet[0][2]
-        self.assertEqual((p["status"], p["grund"], p["treffer"], p["has_more"]), ("leer", None, [], False))
-        self.assertIsNotNone(p["messzeit"])
+        self.assertEqual((p["status"], p["grund"], p["treffer"], p["messzeit"]), ("fehler", "invalid", [], None))
+        self.assertEqual(st["verworfen"], len(self.UNSICHTBAR))
+        self.assertFalse(st["halt"])
+
+    def test_einige_verworfen_zaehler_ohne_inhalt(self):
+        s = Server(["a"])
+        st = self.lauf(s, suche_mit([("ok", ((("1", "\u200b"), ("2", "Agentur A")), False))]))
+        self.assertEqual(st["verworfen"], 1)
+        self.assertEqual(s.gemeldet[0][2]["status"], "ok")
+        self.assertNotIn("verworfen", s.gemeldet[0][2])  # nicht im Spool/Koerper
+
+    def test_keiner_verworfen_zaehler_null(self):
+        s = Server(["a"])
+        st = self.lauf(s, suche_mit([("empty", ((), False))]))
+        self.assertEqual((st["verworfen"], s.gemeldet[0][2]["status"]), (0, "leer"))
 
     def test_sichtbare_namen_mit_formatzeichen_bleiben(self):
         s = Server(["a"])

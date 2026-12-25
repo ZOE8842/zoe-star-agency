@@ -76,7 +76,7 @@ def agencies(get, query, *, success_code, zaehler=None):
     00 (25.12.): Ein Name ohne sichtbares Zeichen oder mit nicht druckbarem Zeichen (Cc, Cf, Zs ausser Leerzeichen,
     Zl, Zp) verwirft NUR diesen Eintrag (gezaehlt in zaehler["verworfen"]); die uebrigen gelten weiter. Die ganze
     Antwort bleibt invalid bei Strukturfehlern (Form, Typen, Ziffern-ID, Laenge). Namen werden nie umgeschrieben.
-    has_more kommt unveraendert von der Quelle."""
+    has_more kommt unveraendert von der Quelle. Sind ALLE Eintraege verworfen: "invalid" (nie "empty")."""
     if type(query) is not str or not 3 <= len(query.strip()) <= 128 or not query.isprintable():
         return "invalid_query", None
     state, doc = _body(get, "/webcast/agencies/catalog/search",
@@ -104,6 +104,9 @@ def agencies(get, query, *, success_code, zaehler=None):
         out[key] = name
     if type(zaehler) is dict:
         zaehler["verworfen"] = verworfen
+    if verworfen and not out:
+        # Bauleitung: "empty" heisst ohne Treffer. Alles verworfen ist ein Fehlerzustand (-> fehler/invalid).
+        return "invalid", None
     # Der Katalog beschreibt Agenturen, nie eine Mitgliedschaft.
     return ("ok" if out else "empty"), (tuple((str(k), v) for k, v in out.items()), more)
 
