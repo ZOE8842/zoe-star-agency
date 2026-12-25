@@ -1,3 +1,4 @@
+import { eventFilter, type EventParams } from "../filter";
 import { eventAudience, selectedProfiles } from "../audience";
 import Link from "next/link";
 import { notFound } from "next/navigation";
@@ -12,10 +13,12 @@ export const dynamic = "force-dynamic";
 
 interface Props {
   params: Promise<{ id: string }>;
+  searchParams: Promise<EventParams>;
 }
 
-export default async function AdminEventEditPage({ params }: Props) {
+export default async function AdminEventEditPage({ params, searchParams }: Props) {
   const { id } = await params;
+  const { page, open, search } = eventFilter(await searchParams);
   const { supabase, profile } = await requireManagerOrAdmin();
   const isAdmin = profile.role === "admin";
 
@@ -70,10 +73,10 @@ export default async function AdminEventEditPage({ params }: Props) {
       <main className="container-luxe py-12 md:py-16">
         <div className="mb-8 flex items-baseline justify-between gap-3 flex-wrap">
           <Link
-            href="/portal/admin/events"
+            href={"/portal/admin/events" + search(page)}
             className="text-cream/45 hover:text-champagne text-[11px] uppercase tracking-[0.25em] inline-flex items-center"
           >
-            ← Alle Events
+            ← {open ? "Offene Events ab jetzt" : "Alle Events"}
           </Link>
           <div className="flex items-baseline gap-4 flex-wrap">
             <Link

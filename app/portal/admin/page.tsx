@@ -675,7 +675,7 @@ export default async function AdminPage({
             {isAdmin && (
               <Stat label={t("admin.stat_open_invites")} value={openInvites} href="/portal/admin/invites?status=offen" highlight={(openInvites ?? 0) > 0} />
             )}
-            <Stat label={t("admin.stat_events_open")} value={upcomingEvents} href="/portal/admin/events" />
+            <Stat label={t("admin.stat_events_open")} value={upcomingEvents} href="/portal/admin/events?status=offen" />
             {isAdmin && (
               <Stat label={t("admin.stat_tickets_open")} value={openTickets} href="/portal/admin/tickets?status=offen" highlight={hasOpenTickets} />
             )}

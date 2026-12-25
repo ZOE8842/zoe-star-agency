@@ -7,6 +7,7 @@ const ts=require("typescript");
 const { renderToStaticMarkup }=require("react-dom/server");
 const root=path.join(__dirname,"..");
 const load=require("jiti")(__filename);
+const filters=load(path.join(root,"app/portal/admin/events/filter.ts"));
 const audience=load(path.join(root,"app/portal/admin/events/audience.ts"));
 const matching=load(path.join(root,"lib/event-audience.ts"));
 const event={id:"e",title:"Testtermin",source:"agency",category:"live",status:"open",start_at:"2032-04-04T20:00:00Z",
@@ -28,7 +29,7 @@ function fixture({profile={},allowed=true,fault="",status="open",n=1}={}){
       eq(k,v){select[k]=v;return this},in(){return this},order(){return this},or(){return this},
       gte(){return this},lt(){return this},limit(){return this},
       async range(a,b){
-        if(table==="events")return {data:[item],error:null};
+        if(table==="events")return {data:[item],count:1,error:null};
         calls.push([table,a,b]);
         if(table==="profiles")assert.deepEqual(select,{role:"creator",status:"active"});
         else {assert.equal(table,"event_allowed_profiles");assert.equal(select.event_id,"e")}
@@ -61,7 +62,7 @@ function fixture({profile={},allowed=true,fault="",status="open",n=1}={}){
     "next/navigation":{notFound(){throw Error("404")}},
     "@/lib/supabase/auth-helpers":{getAuthedProfile:auth,requireManagerOrAdmin:auth},
     "@/components/PortalNav":{PortalNav:()=>null},"@/lib/event-audience":matching,
-    "./audience":audience,"../audience":audience,"./EventForm":form,"../EventForm":form,
+    "./filter":filters,"../filter":filters,"./audience":audience,"../audience":audience,"./EventForm":form,"../EventForm":form,
     "./SignupButtons":{SignupButtons:()=>null},"@/components/events/EventCoverLightbox":{EventCoverLightbox:()=>null},
     "./EventChatActions":{EventChatActions:()=>null},"./DeleteEventButton":{DeleteEventButton:()=>null},"./StatusActions":{StatusActions:()=>null},
   };
@@ -171,4 +172,60 @@ test("Fehlende Eventdaten und Anmeldungen werden nicht als leere Ergebnisse ange
   const {html}=await list("agency",[{...event,visibility_mode:"all"}],"1","event_signups");
   assert.match(html,/Anmeldestand konnte nicht/);
   assert.doesNotMatch(html,/Anmelden/);
+});
+
+async function adminList(params,mode="ok"){
+  const queries=[];
+  const supabase=require("@supabase/supabase-js").createClient("https://local.invalid","fixture",{
+    auth:{persistSession:false,autoRefreshToken:false,detectSessionInUrl:false},
+    global:{fetch:async(url,init)=>{
+      assert.equal(init.method,"GET");
+      const u=new URL(url);
+      if(u.pathname.endsWith("/profiles"))return Response.json([],{headers:{"content-range":"*/0"}});
+      queries.push(u.searchParams);
+      if(mode==="range")return Response.json({code:"PGRST103"},{status:416});
+      if(mode==="error")return Response.json({message:"internal"},{status:400});
+      const offset=Number(u.searchParams.get("offset"));
+      const n=Math.max(0,Math.min(80,161-offset))-(mode==="short"?1:0);
+      return Response.json(Array.from({length:n},(_,i)=>({...event,id:String(offset+i)})),{headers:{"content-range":"*/161"}});
+    }},
+  });
+  const fileName=path.join(root,"app/portal/admin/events/page.tsx");
+  const {outputText}=ts.transpileModule(fs.readFileSync(fileName,"utf8"),{
+    fileName,compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022,jsx:ts.JsxEmit.ReactJSX},
+  });
+  const modules={
+    "react/jsx-runtime":require("react/jsx-runtime"),
+    "next/link":{__esModule:true,default:"a"},
+    "@/lib/supabase/auth-helpers":{requireManagerOrAdmin:async()=>({supabase,profile:{id:"test",role:"admin"}})},
+    "@/components/PortalNav":{PortalNav:()=>null},"./filter":filters,"./audience":audience,"./EventForm":{EventForm:()=>null},
+  };
+  const mod={};new Function("exports","require",outputText)(mod,k=>modules[k]);
+  const html=renderToStaticMarkup(await mod.default({searchParams:Promise.resolve(params)}));
+  return {html,q:queries[0]};
+}
+test("Die Admin-Kachel öffnet exakt künftige offene Termine und die Liste reicht über 80 hinaus",async()=>{
+  const text=fs.readFileSync(path.join(root,"app/portal/admin/page.tsx"),"utf8");
+  assert.match(text,/value=\{upcomingEvents\} href="\/portal\/admin\/events\?status=offen"/);
+  const {q,html}=await adminList({status:"offen",seite:"2"});
+  assert.equal(q.get("status"),"eq.open");
+  assert.match(q.get("start_at"),/^gte\./);
+  assert.equal(q.get("order"),"start_at.asc,id.asc");
+  assert.equal(q.get("offset"),"80");assert.equal(q.get("limit"),"80");
+  assert.match(html,/events\/80\?status=offen&amp;seite=2/);
+  assert.match(html,/status=offen&amp;seite=3/);
+  assert.match(html,/161 insgesamt/);
+  const all=await adminList({seite:"3"});
+  assert.equal(all.q.has("status"),false);assert.equal(all.q.get("order"),"start_at.desc,id.asc");
+  assert.doesNotMatch(all.html,/Weiter/);
+  assert.equal(filters.eventFilter({status:["offen"],seite:"99e"}).search(1),"");
+});
+test("Admin-Eventliste unterscheidet Fehler, Teilantwort und entfallene Folgeseite",async()=>{
+  for(const mode of ["error","short"]){
+    const {html}=await adminList({},mode);
+    assert.match(html,/nicht vollständig/);assert.doesNotMatch(html,/Testtermin|internal|Keine Events/);
+  }
+  const {html}=await adminList({status:"offen",seite:"4"},"range");
+  assert.match(html,/Keine Events auf dieser Seite/);
+  assert.match(html,/events\?status=offen">Zur ersten Seite/);
 });

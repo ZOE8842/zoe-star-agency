@@ -1,3 +1,4 @@
+import { eventFilter, type EventParams } from "./filter";
 import { eventAudience } from "./audience";
 import Link from "next/link";
 import { requireManagerOrAdmin } from "@/lib/supabase/auth-helpers";
@@ -6,16 +7,25 @@ import { EventForm } from "./EventForm";
 
 export const dynamic = "force-dynamic";
 
-export default async function AdminEventsPage() {
+export default async function AdminEventsPage({ searchParams }: { searchParams: Promise<EventParams> }) {
   const { supabase, profile } = await requireManagerOrAdmin();
 
-  const { data: events } = await supabase
-    .from("events")
-    .select("id, title, category, source, start_at, end_at, status, max_participants, cover_image_url")
-    .order("start_at", { ascending: false })
-    .limit(80);
-
-  const audience = await eventAudience(supabase);
+  const { open, page, search } = eventFilter(await searchParams);
+  const size = 80;
+  const start = (page - 1) * size;
+  const href = (n: number) => "/portal/admin/events" + search(n);
+  const query = supabase.from("events")
+    .select("id, title, category, source, start_at, end_at, status, max_participants", { count: "exact" });
+  const filtered = open ? query.eq("status", "open").gte("start_at", new Date().toISOString()) : query;
+  const [result, audience] = await Promise.all([
+    filtered.order("start_at", { ascending: open }).order("id", { ascending: true })
+      .range(start, start + size - 1),
+    eventAudience(supabase),
+  ]);
+  const { data: events, count, error } = result;
+  const pastEnd = page > 1 && result.status === 416 && error?.code === "PGRST103";
+  const failed = !!error || !events || count == null ||
+    events.length !== Math.max(0, Math.min(size, count - start));
 
   return (
     <>
@@ -34,15 +44,21 @@ export default async function AdminEventsPage() {
           <p role="status">Die Zielgruppen konnten nicht vollständig geladen werden. Bitte erneut laden.</p>
         )}
 
-        <div className="mt-16 mb-6 flex items-baseline justify-between">
-          <p className="eyebrow">Alle Events</p>
-          <p className="text-cream/40 text-[10px] uppercase tracking-[0.25em]">{events?.length ?? 0} Eintraege</p>
-        </div>
+        <nav aria-label="Eventfilter" className="mt-16 mb-6 flex items-baseline gap-5 flex-wrap">
+          <Link href="/portal/admin/events" aria-current={!open ? "page" : undefined} className="aria-[current=page]:underline">Alle Events</Link>
+          <Link href="/portal/admin/events?status=offen" aria-current={open ? "page" : undefined} className="aria-[current=page]:underline">Offene Events ab jetzt</Link>
+          {!failed && <span>{count} insgesamt</span>}
+        </nav>
+        {pastEnd || (!failed && !events.length) ? (
+          <p role="status">Keine Events auf dieser Seite.{" "}
+            {page > 1 && <Link href={href(1)}>Zur ersten Seite</Link>}
+          </p>
+        ) : failed ? <p role="status">Die Events konnten nicht vollständig geladen werden.</p> : null}
         <div className="space-y-2">
-          {(events ?? []).map((e) => (
+          {!failed && events.map((e) => (
             <Link
               key={e.id}
-              href={`/portal/admin/events/${e.id}`}
+              href={`/portal/admin/events/${e.id}${search(page)}`}
               className="block border border-champagne/15 hover:border-champagne/50 hover:bg-champagne/5 p-5 transition-colors group"
             >
               <div className="flex items-baseline justify-between gap-3 flex-wrap">
@@ -61,8 +77,8 @@ export default async function AdminEventsPage() {
                   </div>
                   <h3 className="font-display italic text-lg text-cream group-hover:text-champagne transition-colors">{e.title}</h3>
                   <p className="text-cream/50 text-xs mt-1">
-                    {new Date(e.start_at).toLocaleString("de-DE", { dateStyle: "medium", timeStyle: "short" })}
-                    {e.end_at && <> — {new Date(e.end_at).toLocaleString("de-DE", { dateStyle: "medium", timeStyle: "short" })}</>}
+                    {new Date(e.start_at).toLocaleString("de-DE", { dateStyle: "medium", timeStyle: "short", timeZone: "Europe/Berlin" })}
+                    {e.end_at && <> — {new Date(e.end_at).toLocaleString("de-DE", { dateStyle: "medium", timeStyle: "short", timeZone: "Europe/Berlin" })}</>}
                     {e.max_participants && ` · max ${e.max_participants}`}
                   </p>
                 </div>
@@ -71,6 +87,11 @@ export default async function AdminEventsPage() {
             </Link>
           ))}
         </div>
+        <nav aria-label="Eventseiten" className="mt-6 flex flex-wrap justify-between gap-5">
+          {page > 1 && <Link href={href(page - 1)}>Zurück</Link>}
+          <span>Seite {page}</span>
+          {!failed && start + size < count && <Link href={href(page + 1)}>Weiter</Link>}
+        </nav>
       </main>
     </>
   );
