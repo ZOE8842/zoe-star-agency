@@ -55,19 +55,21 @@ export default async function EventDetailPage({ params }: Props) {
   const isTikTok = event.source === "tiktok";
 
   // Signup-Status fuer aktuellen User
-  const { data: mySignup } = await supabase
+  const { data: mySignup, error: signupError } = await supabase
     .from("event_signups")
     .select("status, signed_at")
     .eq("event_id", id)
     .eq("creator_id", profile.id)
     .maybeSingle();
 
-  // Signup-Count
-  const { count: signupCount } = await supabase
+  // Nur Admins sehen laut Profilrichtlinien die vollständige Anmeldezahl.
+  const totals = isAdmin && event.max_participants ? await supabase
     .from("event_signups")
     .select("id", { count: "exact", head: true })
     .eq("event_id", id)
-    .in("status", ["signed", "confirmed"]);
+    .in("status", ["signed", "confirmed"]) : null;
+  const signupCount = totals && !totals.error ? totals.count : null;
+  const signedUp = mySignup?.status === "signed" || mySignup?.status === "confirmed";
 
   // Chat-Link nur zeigen wenn Chat existiert UND User Member ist (oder Staff).
   let chatVisibleHref: string | null = null;
@@ -221,7 +223,7 @@ export default async function EventDetailPage({ params }: Props) {
               <p className="eyebrow">Teilnahme</p>
               {event.max_participants && (
                 <p className="text-cream/45 text-[10px] uppercase tracking-[0.25em]">
-                  {signupCount ?? 0} / {event.max_participants} Plaetze
+                  {isAdmin ? `${signupCount ?? "–"} / ` : "Max. "}{event.max_participants} Plätze
                 </p>
               )}
             </div>
@@ -247,10 +249,14 @@ export default async function EventDetailPage({ params }: Props) {
                   {isPast ? "Event ist beendet." : "Kein TikTok-Anmelde-Link gesetzt."}
                 </p>
               )
+            ) : signupError ? (
+              <p role="status">Der Anmeldestand konnte nicht geladen werden. Bitte erneut versuchen.</p>
+            ) : mySignup && !signedUp ? (
+              <p role="status">{mySignup.status === "rejected" ? "Anmeldung abgelehnt." : "Keine aktive Anmeldung."}</p>
             ) : (
               <SignupButtons
                 eventId={event.id}
-                signedUp={!!mySignup}
+                signedUp={signedUp}
                 disabled={!canSignup || signupsFull}
                 disabledReason={signupDisabledReason}
               />

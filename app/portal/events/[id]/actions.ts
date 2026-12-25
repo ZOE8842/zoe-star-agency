@@ -1,7 +1,8 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
-import { createClient as createSsrClient } from "@/lib/supabase/server";
+import { getAuthedProfile } from "@/lib/supabase/auth-helpers";
+import { matchesAudience } from "@/lib/event-audience";
 import { createClient as createSrClient } from "@supabase/supabase-js";
 
 function admin() {
@@ -12,82 +13,69 @@ function admin() {
   );
 }
 
-export async function signupForEvent(
-  eventId: string,
-): Promise<{ ok: boolean; error?: string }> {
+function refresh(eventId: string) {
+  revalidatePath(`/portal/events/${eventId}`);
+  revalidatePath("/portal/events");
+  revalidatePath(`/portal/admin/events/${eventId}`);
+}
+
+export async function signupForEvent(eventId: string): Promise<{ ok: boolean; error?: string }> {
+  const { supabase, profile } = await getAuthedProfile();
+  const unavailable = { ok: false, error: "Dieses Event ist für die Anmeldung nicht verfügbar." };
+  const failed = { ok: false, error: "Anmeldung nicht bestätigt. Bitte den aktuellen Stand prüfen." };
   try {
-    const supabase = await createSsrClient();
-    const { data: { user } } = await supabase.auth.getUser();
-    if (!user) return { ok: false, error: "Nicht eingeloggt." };
-
-    const sb = admin();
-
-    // Event laden + Status pruefen
-    const { data: event, error: eErr } = await sb
-      .from("events")
-      .select("id, status, end_at, source, max_participants")
-      .eq("id", eventId)
-      .maybeSingle();
-    if (eErr || !event) return { ok: false, error: eErr?.message ?? "Event nicht gefunden." };
-    if (event.status !== "open") return { ok: false, error: "Event ist nicht offen fuer Anmeldungen." };
-    if (event.source === "tiktok") return { ok: false, error: "TikTok-Events haben keine interne Anmeldung." };
-    if (event.end_at && new Date(event.end_at) < new Date()) {
-      return { ok: false, error: "Event ist bereits beendet." };
+    const { data: event, error } = await supabase.from("events")
+      .select("id, status, end_at, source, max_participants, requires_registration, visibility_mode, target_categories, target_languages")
+      .eq("id", eventId).maybeSingle();
+    if (error || !event || event.status !== "open" || event.source === "tiktok" ||
+        event.requires_registration !== true || (event.end_at && !(Date.parse(event.end_at) >= Date.now()))) return unavailable;
+    if (profile.role !== "admin" && profile.role !== "manager") {
+      if (!matchesAudience(event, profile)) return unavailable;
+      if (event.visibility_mode === "selected") {
+        const allowed = await supabase.from("event_allowed_profiles").select("event_id")
+          .eq("event_id", eventId).eq("profile_id", profile.id).maybeSingle();
+        if (allowed.error || !allowed.data) return unavailable;
+      } else if ((event.visibility_mode ?? "all") !== "all") return unavailable;
     }
 
-    // Max-Participants-Check
-    if (event.max_participants) {
-      const { count } = await sb
-        .from("event_signups")
+    // Existierende Bestätigungen, Ablehnungen und Anwesenheitsvermerke niemals überschreiben.
+    const existing = await supabase.from("event_signups").select("status")
+      .eq("event_id", eventId).eq("creator_id", profile.id).maybeSingle();
+    if (existing.error) return failed;
+    if (existing.data) {
+      return ["signed", "confirmed"].includes(existing.data.status) ? { ok: true } : unavailable;
+    }
+
+    if (event.max_participants != null) {
+      // Nur die Gesamtzahl erfordert die vorhandene serverseitige Übersicht.
+      const capacity = await admin().from("event_signups")
         .select("id", { count: "exact", head: true })
-        .eq("event_id", eventId)
-        .in("status", ["signed", "confirmed"]);
-      if ((count ?? 0) >= event.max_participants) {
-        return { ok: false, error: "Event ist voll." };
-      }
+        .eq("event_id", eventId).in("status", ["signed", "confirmed"]);
+      if (capacity.error || capacity.count == null) return failed;
+      if (capacity.count >= event.max_participants) return { ok: false, error: "Event ist voll." };
     }
-
-    // Upsert auf unique (event_id, creator_id)
-    const { error: insErr } = await sb
-      .from("event_signups")
-      .upsert(
-        {
-          event_id: eventId,
-          creator_id: user.id,
-          status: "signed",
-        },
-        { onConflict: "event_id,creator_id", ignoreDuplicates: false },
-      );
-    if (insErr) return { ok: false, error: insErr.message };
-
-    revalidatePath(`/portal/events/${eventId}`);
-    revalidatePath("/portal/events");
+    const result = await supabase.from("event_signups")
+      .insert({ event_id: eventId, creator_id: profile.id, status: "signed" })
+      .select("id").single();
+    if (result.error || !result.data?.id) return failed;
+    refresh(eventId);
     return { ok: true };
-  } catch (e) {
-    return { ok: false, error: e instanceof Error ? e.message : "Fehler" };
+  } catch {
+    return failed;
   }
 }
 
-export async function cancelEventSignup(
-  eventId: string,
-): Promise<{ ok: boolean; error?: string }> {
+export async function cancelEventSignup(eventId: string): Promise<{ ok: boolean; error?: string }> {
+  const { supabase, profile } = await getAuthedProfile();
+  const failed = { ok: false, error: "Stornierung nicht bestätigt. Bitte den aktuellen Stand prüfen." };
   try {
-    const supabase = await createSsrClient();
-    const { data: { user } } = await supabase.auth.getUser();
-    if (!user) return { ok: false, error: "Nicht eingeloggt." };
-
-    const sb = admin();
-    const { error } = await sb
-      .from("event_signups")
-      .delete()
-      .eq("event_id", eventId)
-      .eq("creator_id", user.id);
-    if (error) return { ok: false, error: error.message };
-
-    revalidatePath(`/portal/events/${eventId}`);
-    revalidatePath("/portal/events");
+    const result = await supabase.from("event_signups")
+      .delete().eq("event_id", eventId).eq("creator_id", profile.id)
+      .in("status", ["signed", "confirmed"]).select("id").maybeSingle();
+    if (result.error || !result.data?.id) return failed;
+    refresh(eventId);
     return { ok: true };
-  } catch (e) {
-    return { ok: false, error: e instanceof Error ? e.message : "Fehler" };
+  } catch {
+    return failed;
   }
 }

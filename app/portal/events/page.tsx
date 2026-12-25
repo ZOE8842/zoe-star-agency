@@ -85,7 +85,7 @@ export default async function EventsPage({ searchParams }: SearchProps) {
     .select("event_id, status")
     .eq("creator_id", profile.id)
     .in("event_id", rows.map(r => r.id))
-    .in("status", ["signed", "confirmed"]) : { data: [], error: null };
+    : { data: [], error: null };
   const signupsUnknown = !!signups.error || !signups.data;
   const signupMap = new Map((signups.data ?? []).map(s => [s.event_id, s.status]));
 
@@ -138,7 +138,8 @@ export default async function EventsPage({ searchParams }: SearchProps) {
 
         <div className="grid gap-4 md:gap-5">
           {rows.map((ev) => {
-            const userSignup = signupMap.get(ev.id);
+            const signupStatus = signupMap.get(ev.id);
+            const userSignup = signupStatus === "signed" || signupStatus === "confirmed";
             const startDate = new Date(ev.start_at);
             const endDate = ev.end_at ? new Date(ev.end_at) : null;
             const isPast = tab === "past";
@@ -173,7 +174,7 @@ export default async function EventsPage({ searchParams }: SearchProps) {
                     )}
                     {userSignup && !isPast && (
                       <span className="text-[10px] uppercase tracking-[0.25em] text-champagne">
-                        {userSignup === "confirmed" ? "Bestaetigt" : userSignup}
+                        {signupStatus === "confirmed" ? "Bestätigt" : "Angemeldet"}
                       </span>
                     )}
                   </div>
@@ -233,7 +234,7 @@ export default async function EventsPage({ searchParams }: SearchProps) {
                       <span className="btn-cta-arrow" aria-hidden>↗</span>
                     </a>
                   )}
-                  {ev.source !== "tiktok" && ev.requires_registration !== false && !signupsUnknown && !userSignup && ev.status === "open" && !isPast && (
+                  {ev.source !== "tiktok" && ev.requires_registration !== false && !signupsUnknown && !signupStatus && ev.status === "open" && !isPast && (
                     <Link href={`/portal/events/${ev.id}`} className="btn-cta btn-shimmer">
                       Anmelden
                       <span className="btn-cta-arrow" aria-hidden>→</span>
