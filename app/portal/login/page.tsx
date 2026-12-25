@@ -78,10 +78,10 @@ function LoginForm() {
   }
 
   return (
-    <form onSubmit={handleSubmit} className="space-y-5">
+    <form onSubmit={handleSubmit} className="space-y-4 sm:space-y-5">
       <div className="stagger-3">
-        <label htmlFor="email" className="block text-cream/55 text-[10px] uppercase tracking-[0.25em] mb-2">
-          Email
+        <label htmlFor="email" className="block text-cream/80 text-xs uppercase tracking-[0.18em] mb-2">
+          E-Mail
         </label>
         <input
           id="email"
@@ -89,14 +89,14 @@ function LoginForm() {
           required
           value={email}
           onChange={(e) => setEmail(e.target.value)}
-          className="w-full bg-transparent border border-champagne/30 px-4 py-3 text-cream placeholder-cream/30 focus:border-champagne focus:outline-none transition"
-          placeholder="you@email.com"
+          className="w-full bg-transparent border border-champagne/30 px-4 py-3 text-cream placeholder-cream/60 text-base focus:border-champagne focus:outline-none transition"
+          placeholder="name@beispiel.de"
           autoComplete="email"
         />
       </div>
 
       <div className="stagger-4">
-        <label htmlFor="password" className="block text-cream/55 text-[10px] uppercase tracking-[0.25em] mb-2">
+        <label htmlFor="password" className="block text-cream/80 text-xs uppercase tracking-[0.18em] mb-2">
           Passwort
         </label>
         <input
@@ -105,17 +105,17 @@ function LoginForm() {
           required
           value={password}
           onChange={(e) => setPassword(e.target.value)}
-          className="w-full bg-transparent border border-champagne/30 px-4 py-3 text-cream placeholder-cream/30 focus:border-champagne focus:outline-none transition"
+          className="w-full bg-transparent border border-champagne/30 px-4 py-3 text-cream placeholder-cream/60 text-base focus:border-champagne focus:outline-none transition"
           placeholder="Dein Portal-Passwort"
           autoComplete="current-password"
         />
-        <p className="text-cream/40 text-xs mt-2">
+        <p className="text-cream/75 text-sm mt-2">
           Nutze dein persönliches ZOE-Portal-Passwort.
         </p>
       </div>
 
       {error && (
-        <div className="border border-red-500/40 bg-red-500/10 px-4 py-3 text-red-300 text-sm">
+        <div role="alert" className="border border-red-500/40 bg-red-500/10 px-4 py-3 text-red-300 text-sm">
           {error}
         </div>
       )}
@@ -149,20 +149,20 @@ export default function LoginPage() {
       <div className="atelier-atmosphere" />
       <div className="atelier-grain" />
 
-      <main className="relative z-10 min-h-screen flex items-center justify-center px-6 py-16">
+      <main className="relative z-10 min-h-screen flex items-center justify-center px-4 py-5 sm:px-6 sm:py-16">
         <div className="w-full max-w-md">
 
-          <Link href="/" className="block mb-10 mx-auto w-fit stagger-1">
-            <BrandLogo size={96} />
+          <Link href="/" className="block mb-4 sm:mb-10 mx-auto w-fit stagger-1">
+            <BrandLogo size={96} className="max-sm:!w-16 max-sm:!h-16" />
           </Link>
 
-          <p className="eyebrow text-center mb-4 stagger-1">Login</p>
+          <p className="eyebrow text-center mb-2 sm:mb-4 stagger-1">Login</p>
 
-          <h1 className="heading-display text-cream text-4xl md:text-5xl text-center leading-[1.05] mb-4 stagger-2">
+          <h1 className="heading-display text-cream text-3xl sm:text-4xl md:text-5xl text-center leading-[1.05] mb-2 sm:mb-4 stagger-2">
             Willkommen <span className="text-champagne italic">zurück.</span>
           </h1>
 
-          <p className="text-cream/60 text-center text-sm md:text-base mb-10 stagger-2">
+          <p className="text-cream/75 text-center text-sm md:text-base mb-5 sm:mb-10 stagger-2">
             {paused ? "Interner Zugang." : "Zugang zum TikTok LIVE Creator Portal."}
           </p>
 
@@ -171,10 +171,10 @@ export default function LoginPage() {
           </Suspense>
 
           {/* Sub-Links — kompakter, sekundärer */}
-          <div className="flex justify-between items-center mt-10 text-xs">
+          <div className="flex justify-between items-center mt-4 sm:mt-10 text-xs">
             <Link
               href="/portal/forgot-password"
-              className="text-cream/45 hover:text-champagne transition-colors text-[11px]"
+              className="inline-flex min-h-11 items-center text-cream/75 hover:text-champagne transition-colors text-sm"
             >
               Passwort vergessen?
             </Link>
