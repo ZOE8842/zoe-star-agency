@@ -10,6 +10,8 @@
 // * Keine Ersatzwerte: fehlt eine Zeit oder ein Zustand, steht das so in der Ansicht.
 // * Datenbankfehler werden nie roh angezeigt, nur als fester Zustand.
 
+import { katalognameOk, suchtextSql } from "./agentursuche-zeichen";
+
 export const BEREICHE = ["DE", "FR"] as const;
 export type Bereich = (typeof BEREICHE)[number];
 
@@ -87,21 +89,14 @@ export const STATUS_TEXT: Record<Status, string> = {
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const GRUND = /^[a-z0-9_]{1,40}$/;
 const ZIFFERN = /^[1-9][0-9]{0,19}$/;
-// druckbar: keine Steuerzeichen (gleiche Regel wie 0090: query !~ '[[:cntrl:]]')
-const STEUER = /[\u0000-\u001f\u007f-\u009f]/;
 
 export const istUuid = (v: unknown): v is string => typeof v === "string" && UUID.test(v);
 export const istBereich = (v: unknown): v is Bereich => typeof v === "string" && (BEREICHE as readonly string[]).includes(v);
 
-// Suchtext wie 0090: Rand-Leerzeichen weg, 3 bis 128 Zeichen, keine Steuerzeichen
+// Suchtext wie 0090 (gemeinsame Regel lib/euler/agentursuche-zeichen.ts): nur U+0020 am Rand kuerzen wie btrim,
+// 3 bis 128 Codepoints, Steuerzeichen an jeder Stelle abgelehnt, NBSP u. a. zaehlen als Zeichen
 export function pruefeSuchtext(v: unknown): string | null {
-  if (typeof v !== "string" || STEUER.test(v)) return null;
-  const q = v.trim();
-  // PostgreSQL und Sync zaehlen Unicode-Codepoints, keine UTF-16-Einheiten.
-  if (q.length > 256) return null;
-  const anzahl = [...q].length;
-  if (anzahl < 3 || anzahl > 128) return null;
-  return q;
+  return suchtextSql(v);
 }
 
 // 0090 fehlt (Funktion oder Tabelle unbekannt) -> "noch nicht eingerichtet"
@@ -112,8 +107,8 @@ export function fehltFunktion(err: { code?: string; message?: string } | null | 
 }
 
 const zeitOk = (v: unknown): v is string => typeof v === "string" && v.length <= 64 && !Number.isNaN(Date.parse(v));
-const nameOk = (v: unknown): v is string =>
-  typeof v === "string" && v.length <= 512 && v.trim() !== "" && !STEUER.test(v) && [...v].length <= 256;
+// Katalogname: gemeinsame Regel mit dem Sync (katalognameOk), inkl. hatSichtbaresZeichen -> bewusst strenger als 0090
+const nameOk = katalognameOk;
 
 // Treffer: nur agency_id (Ziffern) + name (1..256 Zeichen), hoechstens 25, ohne doppelte agency_id
 function deuteTreffer(v: unknown): { liste: Treffer[]; verworfen: boolean } {

@@ -7,6 +7,7 @@
 // Die Datenbank prueft alles noch einmal (euler__grund_ok, euler__treffer_ok); die Route lehnt vorher ab,
 // damit nichts Unzulaessiges die Datenbank erreicht.
 import { z } from "zod";
+import { katalognameOk, suchtextGespeichertOk } from "./agentursuche-zeichen";
 
 // SCOUTDATUM-0552: hoechstens drei Auftraege je Abruf, serverseitig, egal welches Limit kommt
 export const OFFEN_MAX = 3;
@@ -83,11 +84,11 @@ export async function leseKoerper(req: KoerperQuelle): Promise<{ ok: true; raw: 
 // GET offen
 // Codex-P2: UUIDs am Eingang kanonisch klein (PostgreSQL liefert sie klein zurueck)
 const UUID = z.string().uuid().transform((s) => s.toLowerCase());
-const zeichen = (s: string) => [...s].length; // Unicode-Codepoints wie length() in PostgreSQL
-// Suchtext wie die Tabellenpruefung in 0090: 3..128 Zeichen (Codepoints, nicht UTF-16-Einheiten)
+// Suchtext: gemeinsame Regel lib/euler/agentursuche-zeichen.ts (Massstab 0090)
 const OffenItem = z.object({
   id: UUID,
-  query: z.string().refine((s) => zeichen(s) >= 3 && zeichen(s) <= 128, "query 3..128"),
+  // wie die Tabellenpruefung von 0090: bereits gekuerzt (nur U+0020, btrim), 3..128 Codepoints, keine Steuerzeichen
+  query: z.string().refine(suchtextGespeichertOk, "query"),
   gueltig_bis: z.string().min(1).max(40),
 }).strip();
 
@@ -142,12 +143,11 @@ export async function uebernehmen(sb: RpcClient, raw: unknown): Promise<Antwort>
 
 // ---------------------------------------------------------------------------------------------------------
 // POST ergebnis {id, token, status, grund?, treffer?, has_more?, messzeit?}
-const STEUER = /[\u0000-\u001f\u007f-\u009f]/; // Steuerzeichen (auch C1) sind nicht druckbar
 const Treffer = z.object({
   agency_id: z.string().regex(/^[1-9][0-9]{0,19}$/), // nur Ziffern, wie euler__treffer_ok
-  name: z.string()
-    .refine((s) => [...s].length >= 1 && [...s].length <= 256, "name 1..256")
-    .refine((s) => s.trim() !== "" && !STEUER.test(s), "name druckbar"),
+  // gemeinsame Regel mit der Admin-Ansicht: btrim-Kuerzung nur U+0020, 1..256 Codepoints, keine Steuerzeichen,
+  // dazu hatSichtbaresZeichen -> bewusst strenger als 0090 (Name nur aus NBSP/ZWJ/BOM ergibt 409)
+  name: z.string().refine(katalognameOk, "name"),
 }).strict(); // genau zwei Felder, alles andere (contact, URLs, tiktok_user_id ...) -> 409
 
 // messzeit = Uhrzeit des Haupt-PC direkt nach der Euler-Antwort (keine Euler-Zeit). ISO 8601 mit Datum und Uhrzeit.
