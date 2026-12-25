@@ -71,6 +71,13 @@ WATCH_MAX_AGE_MS = 300000
 WATCH_CLOCK_SKEW_MS = 30000
 # gleiche Regel wie EventSchema.event_id in app/api/sync/live-rooms/route.ts
 EVENT_ID_RE = re.compile(r"[A-Za-z0-9:_.-]{3,200}")
+# BESUCH-0850 / REAKTIVIERUNG-0720 (Buero 24.12.): Uebergangsschalter fuer die Besuchskennung. None = AUS, Verhalten
+# unveraendert (v:{raum}:wl_{ref}). Nur ein Mensch setzt einen einmalig festgelegten UTC-Millisekundenwert, gleich auf
+# SAEMTLICHEN Sendern, und erst nach belegtem Ausschluss des alten Lesers als Besuchssender und Pruefung ausstehender
+# Sendungen (MISCHBETRIEB-0904). Massgeblich ist die Aktivierung (activated_at der Watchlist), nicht die Startzeit:
+# activated > Stichtag -> Suffix ":a{activated}", am Stichtag und davor die alte Kennung. Gespeicherte Sendungen behalten
+# ihre Kennungen; kein Zurueckwechseln, keine parallelen Versionen. Geschenke unveraendert.
+VISIT_CUTOVER_MS = None
 
 
 def watch_index(snapshot, now):
@@ -364,6 +371,9 @@ class Room:
             category = "visit"
             # wie supporter_gifts.visit_event: ein Besuch je Raum und Supporter
             event_id = f"v:{self.base['room_id']}:wl_{ref}"
+            activated = watch[sender][1]
+            if VISIT_CUTOVER_MS is not None and activated > VISIT_CUTOVER_MS:
+                event_id += f":a{activated}"   # BESUCH-0850: eigene Kennung je Aktivierung nach dem Stichtag
             # EULER-0553: fertige ID vor dem Merken pruefen wie die Import-API (^[A-Za-z0-9:_.-]{3,200}$);
             # zu lang -> auslassen, weder kuerzen noch auf msgId ausweichen
             if not EVENT_ID_RE.fullmatch(event_id):

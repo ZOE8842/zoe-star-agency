@@ -1,7 +1,8 @@
 """SERIENID-1420 (Buero 24.12., ueber Oberchat): Serienkennung nur aus str oder int.
 
 Vertrag: supporter_gifts nimmt group_id/message_id aus den TikTokLive-Protobuf-Objekten (Ganzzahl), Euler v3 liefert
-sie in JSON als Zeichenkette (Tests: groupId "555", msgId str). bool und float sind nie gueltige Kennungen. Bisher
+sie in den Testdaten als Zeichenkette (groupId "555", msgId str); das tatsaechliche Euler-Format ist bisher nur aus
+Testdaten bekannt (Schema offen, EULER.md). bool und float sind nie gueltige Kennungen. Bisher
 wurden True, 1.0 und 1.9 per int() zur Serie 1; eine fehlerhafte Meldung konnte so die gueltige Serie 1 belegen,
 die richtige Menge ging verloren. Jetzt: solche Meldungen zaehlen als "invalid", die richtige bleibt erhalten.
 SERIENTEST-1615: Zeichenketten nur als ASCII-Dezimalzahl (optional "-", Leerraum aussen); "+1", "1_0" und
@@ -71,7 +72,7 @@ class Serienkennung(unittest.TestCase):
     def test_gruppe_false_oder_null_komma_null_blockiert_nicht(self):
         """groupId False/0.0 -> invalid; die spaetere gueltige Meldung mit Gruppe 0 und GLEICHER msgId zaehlt."""
         for market in MAERKTE:
-            for wert in (False, 0.0):
+            for wert in (False, 0.0, "+0"):          # SERIENBELEG-1631: "+0" zaehlt ebenfalls invalid
                 with self.subTest(market=market, wert=wert):
                     r = context(market)
                     rows = lesen(r, geschenk(1, group=wert, msg_id="5", menge=1),
