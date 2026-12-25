@@ -138,8 +138,9 @@ export function AgentursucheAnsicht(p: AnsichtProps) {
           Suchtext (Agenturbezeichnung, 3 bis 128 Zeichen)
           {/* HTML-Laengenlimits wuerden ein Zeichen ausserhalb der BMP doppelt zaehlen. Das pattern (Browser: v-Flag,
               zaehlt Codepoints) folgt der gemeinsamen Regel (lib/euler/agentursuche-zeichen.ts): nur U+0020 am Rand,
-              3..128 Zeichen, keine Steuerzeichen (C0, DEL, C1). Es laesst eher zu wenig zu; massgeblich ist der Server. */}
-          <input name="query" required pattern=" *[^\x00-\x20\x7F-\x9F][^\x00-\x1F\x7F-\x9F]{1,126}[^\x00-\x20\x7F-\x9F] *"
+              3..128 Zeichen, keine Steuerzeichen (C0, DEL, C1). Es laesst eher zu wenig zu; massgeblich ist der Server.
+              Randleerzeichen hoechstens 64 je Seite, damit das Rohlimit des Servers (4096) nie erreicht wird (Codex P3). */}
+          <input name="query" required pattern=" {0,64}[^\x00-\x20\x7F-\x9F][^\x00-\x1F\x7F-\x9F]{1,126}[^\x00-\x20\x7F-\x9F] {0,64}"
             title="3 bis 128 Zeichen ohne Steuerzeichen; Leerzeichen am Rand werden entfernt"
             autoComplete="off" style={S.feld} />
         </label>

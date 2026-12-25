@@ -145,10 +145,17 @@ test('Eingabefeld-pattern: laesst nichts zu, was der Server ablehnt; keine Steue
   const html = read('app/portal/admin/agentursuche/AgentursucheAnsicht.tsx')
   const pattern = /name="query"[^>]*pattern="([^"]+)"/.exec(html)[1]
   const re = new RegExp('^(?:' + pattern + ')$', 'v')       // Browser kompilieren pattern mit dem v-Flag
-  const weitere = ['\tabc', 'a\tb', 'abc\t', '\u0085abc', 'ab', ' ab ', 'x'.repeat(129), A.repeat(129), '\x7fabc']
+  // Codex P3: sehr viele Randleerzeichen bestanden das pattern, scheiterten aber am Rohlimit (4096) der Admin-Pruefung
+  const weitere = ['\tabc', 'a\tb', 'abc\t', '\u0085abc', 'ab', ' ab ', 'x'.repeat(129), A.repeat(129), '\x7fabc',
+    ' '.repeat(4094) + 'abc', ' '.repeat(65) + 'abc', 'abc' + ' '.repeat(65), ' '.repeat(64) + 'abc' + ' '.repeat(64)]
+  const { suchtextSql } = await import(zeichenUrl)
   for (const s of [...SUCHE.map((f) => f[1]), ...weitere]) {
-    if (re.test(s)) assert.notEqual(await sqlSuche(s), null, 'pattern laesst zu, Server lehnt ab: ' + JSON.stringify(s))
+    if (re.test(s)) {
+      assert.notEqual(await sqlSuche(s), null, 'pattern laesst zu, SQL lehnt ab: ' + JSON.stringify(s))
+      assert.notEqual(suchtextSql(s), null, 'pattern laesst zu, Admin-Server lehnt ab: ' + JSON.stringify(s))
+    }
   }
+  assert.equal(re.test(' '.repeat(4094) + 'abc'), false)
   for (const s of ['\tabc', 'a\tb', 'ab\u0085c', '\x7fabc']) assert.equal(re.test(s), false, JSON.stringify(s))
   for (const s of ['abc', '  abc  ', NBSP + 'ab', A.repeat(128)]) assert.equal(re.test(s), true, JSON.stringify(s))
 })
