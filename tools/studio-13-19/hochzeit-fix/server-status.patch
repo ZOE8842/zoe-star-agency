@@ -1,0 +1,117 @@
+--- a/server.py
++++ b/server.py
+@@ -102,4 +102,48 @@
+
+
++class StudioStatus:
++    """Nur bestaetigte Signale der lokalen Bruecke, keine Logdaten speichern."""
++    def __init__(self, quelle):
++        self._lock = threading.Lock()
++        self._quelle = quelle if quelle in ("simulator", "szenario", "tiktok") else "unbekannt"
++        self._status = "unknown"
++        self._messung = None
++
++    @staticmethod
++    def _utc():
++        from datetime import datetime, timezone
++        return datetime.fromtimestamp(jetzt_ms() / 1000, tz=timezone.utc).isoformat(timespec="milliseconds")
++
++    def signal(self, art, offline_status=None):
++        if self._quelle != "tiktok":
++            return
++        with self._lock:
++            if art == "tiktok_verbunden":
++                self._status = "live"
++            elif art == "tiktok_live_ende" or (art == "tiktok_offline" and offline_status == 4):
++                self._status = "ended"
++            elif art == "tiktok_fehler":
++                self._status = "error"
++            elif art == "tiktok_getrennt":
++                if self._status in ("ended", "error"):
++                    return
++                self._status = "unknown"
++            elif art in ("tiktok_offline", "tiktok_live_erkannt"):
++                self._status = "unknown"
++            else:
++                return
++            self._messung = self._utc()
++
++    def ereignis(self):
++        with self._lock:
++            if self._status == "live":
++                self._messung = self._utc()
++
++    def lesen(self):
++        with self._lock:
++            return {"status": self._status, "measured_at": self._messung,
++                    "server_zeit": self._utc(), "quelle": self._quelle, "run_id": RUN_ID}
++
++
+ class Verteiler:
+     """Merkt sich die verbundenen Spiel-Fenster und schickt jedes Event an alle.
+@@ -107,5 +151,6 @@
+     ?ab=<letzte Nummer> und bekommt nur, was ihm fehlt. So zählt nach einem Verbindungsabbruch nichts doppelt."""
+
+-    def __init__(self, bei_nachricht=None):
++    def __init__(self, bei_nachricht=None, status=None):
++        self.studio_status = status
+         self.verbindungen = set()
+         self.erster_client = asyncio.Event()
+@@ -164,4 +209,6 @@
+
+     def senden(self, ev: dict) -> None:
++        if self.studio_status is not None:
++            self.studio_status.ereignis()
+         self.seq += 1
+         ev = {**ev, "seq": self.seq, "ts": jetzt_ms()}
+@@ -188,5 +235,6 @@
+     }
+
+-    def __init__(self, *args, spiel_dir, musik_dir, **kwargs):
++    def __init__(self, *args, spiel_dir, musik_dir, status=None, **kwargs):
++        self.studio_status = status
+         self.musik_dir = Path(musik_dir)
+         super().__init__(*args, directory=str(spiel_dir), **kwargs)
+@@ -201,4 +249,11 @@
+     def do_GET(self):
+         pfad = self.path.split("?", 1)[0]
++        if pfad == "/status.json":
++            if self.studio_status is None:
++                self._antwort(503, "application/json; charset=utf-8", b'{"status":"unknown"}')
++            else:
++                daten = self.studio_status.lesen()
++                self._antwort(200, "application/json; charset=utf-8", json.dumps(daten).encode("utf-8"))
++            return
+         if pfad == "/musik_liste.json":
+             namen = []
+@@ -226,6 +281,6 @@
+
+
+-def starte_http(port: int, spiel_dir=None, musik_dir=None):
+-    handler = functools.partial(SpielHandler, spiel_dir=spiel_dir or SPIEL_DIR, musik_dir=musik_dir or MUSIK_DIR)
++def starte_http(port: int, spiel_dir=None, musik_dir=None, *, status=None):
++    handler = functools.partial(SpielHandler, status=status, spiel_dir=spiel_dir or SPIEL_DIR, musik_dir=musik_dir or MUSIK_DIR)
+     httpd = http.server.ThreadingHTTPServer(("127.0.0.1", port), handler)
+     threading.Thread(target=httpd.serve_forever, daemon=True).start()
+@@ -288,5 +343,10 @@
+         # Echtes LIVE: sofort lesen. Kommt das Spiel-Fenster später, bekommt es alles nachgeladen.
+         import bruecke
+-        await bruecke.datenstrom(args.konto, verteiler.senden, log)
++        def bruecken_log(art, **daten):
++            if verteiler.studio_status is not None:
++                verteiler.studio_status.signal(art, daten.get("status"))
++            log(art, **daten)
++
++        await bruecke.datenstrom(args.konto, verteiler.senden, bruecken_log)
+         return
+     await verteiler.erster_client.wait()
+@@ -302,6 +362,7 @@
+
+ async def hauptprogramm(args) -> None:
+-    verteiler = Verteiler(bei_nachricht=bei_spiel_nachricht)
+-    httpd = starte_http(args.http_port)
++    status = StudioStatus(args.quelle)
++    verteiler = Verteiler(bei_nachricht=bei_spiel_nachricht, status=status)
++    httpd = starte_http(args.http_port, status=status)
+     log("start", quelle=args.quelle, ws_port=args.ws_port, http_port=args.http_port)
+     try:

@@ -12,7 +12,11 @@ export function quelleStatus(snap, jetzt = new Date()) {
   if (!snap || !snap.measured_at) return { zustand: "ausfall", grund: "keine Messung vorhanden" };
   if (snap.status === "error") return { zustand: "ausfall", grund: "Quelle meldet Fehler" };
   const alter = (jetzt - new Date(snap.measured_at)) / 1000;
-  if (!(alter >= -5)) return { zustand: "ausfall", grund: "Messzeit in der Zukunft (Uhr falsch)" };
+  if (!Number.isFinite(alter)) return { zustand: "ausfall", grund: "Messzeit ung\u00fcltig" };
+  if (alter < 0) return { zustand: "ausfall", grund: "Messzeit in der Zukunft (Uhr falsch)" };
+  if (snap.status === "live" && (snap.quelle === "simulator" || snap.quelle === "szenario")) {
+    return { zustand: "ausfall", grund: "Testquelle meldet LIVE" };
+  }
   if (alter > AUSFALL_AB_S) return { zustand: "ausfall", grund: `Messung ${Math.round(alter / 60)} min alt` };
   if (alter > FRISCH_BIS_S) return { zustand: "veraltet", grund: `Messung ${Math.round(alter)} s alt`, alterS: Math.round(alter) };
   if (snap.status === "unknown") return { zustand: "veraltet", grund: "Raumstatus unklar", alterS: Math.round(alter) };

@@ -1,0 +1,2 @@
+# Patches immer mit LF, sonst scheitert git apply in Tests (Studio-Status, 25.12.)
+*.patch -text

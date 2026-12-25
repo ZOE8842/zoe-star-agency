@@ -235,6 +235,21 @@ test("LIVE Studio: aktuell, veraltet, Ausfall", () => {
   assert.equal(ls.quelleStatus(null, JETZT).zustand, "ausfall");
 });
 
+test("LIVE Studio: Zeitgrenzen und widerspruechlicher Serverstatus", () => {
+  const snap = { status: "live", quelle: "tiktok", muenzen_session: 20, measured_at: vor(0) };
+  for (const [ms, erwartet] of [[-1, "ausfall"], [0, "aktuell"], [120000, "aktuell"],
+    [120001, "veraltet"], [600000, "veraltet"], [600001, "ausfall"]]) {
+    const measured_at = new Date(JETZT.getTime() - ms).toISOString();
+    assert.equal(ls.quelleStatus({ ...snap, measured_at }, JETZT).zustand, erwartet);
+  }
+  for (const abweichung of [{ measured_at: "ungueltig" }, { measured_at: vor(-1) },
+    { quelle: "simulator" }, { quelle: "szenario" }]) {
+    const o = ls.overlayDaten(ls.SPIELE[0], { ...snap, ...abweichung }, JETZT);
+    assert.equal(o.quelle.zustand, "ausfall");
+    assert.equal(o.wert, null);
+  }
+});
+
 test("LIVE Studio: bei Ausfall kein erfundener Wert", () => {
   const sp = ls.SPIELE[0];
   const o = ls.overlayDaten(sp, { status: "error", measured_at: vor(5), muenzen_session: 999 }, JETZT);
