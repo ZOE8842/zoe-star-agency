@@ -80,10 +80,9 @@ export async function GET(request: NextRequest) {
           !FINISHED.includes(r.status) || !(Date.parse(r.created_at) < Date.parse(cutoff)))) {
       return skip("Datei weiterhin benötigt oder Zuordnung geändert");
     }
-    const { error: rmErr } = await supabase.storage.from(BUCKET).remove([path]);
-    if (rmErr && !rmErr.message.toLowerCase().includes("not found")) {
-      return skip("Datei konnte nicht entfernt werden");
-    }
+    // Erst die Referenz an den geprüften Status gebunden entfernen, dann die Datei.
+    // Erneutes Einreihen verlangt einen vorhandenen Pfad und scheitert danach sauber,
+    // statt einen Auftrag mit bereits gelöschtem Original zu starten.
     const { data: saved, error: upErr } = await supabase
       .from("content_reviews")
       .update({ video_storage_path: null })
@@ -94,6 +93,17 @@ export async function GET(request: NextRequest) {
       .select("id").maybeSingle();
     if (upErr || saved?.id !== row.id) {
       return skip("Entfernen der Referenz nicht bestätigt");
+    }
+    // Die Referenz wird bewusst nicht wiederhergestellt: Eine Wiederherstellung
+    // könnte parallel eine bereits als frei gezählte Datei erneut einreihbar machen.
+    // Die Zeile ist abgeschlossen und abgelaufen; die Datei bleibt dann nur liegen.
+    const { count: left, error: leftErr } = await supabase.from("content_reviews")
+      .select("id", { count: "exact", head: true })
+      .eq("video_storage_path", path);
+    if (leftErr || left !== 0) return skip("Datei weiterhin benötigt oder Zuordnung geändert");
+    const { error: rmErr } = await supabase.storage.from(BUCKET).remove([path]);
+    if (rmErr && !rmErr.message.toLowerCase().includes("not found")) {
+      return skip("Datei konnte nicht entfernt werden");
     }
     return { id: row.id, ok: true };
   }
