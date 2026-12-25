@@ -18,18 +18,18 @@ class Clock extends Date {
 }
 const data = { today:"2026-12-26", groups:[{market:"DE",current:true,ids:["11111"]}],
   people:[{market:"DE",id:"11111",active:true,handle:"beispiel"}] };
-function fixture(snapshot = {}, access = true) {
+function fixture(snapshot = {}, access = true, roster = recent) {
   const calls = [], mod = {};
   const sb = { async rpc(name, args) {
     calls.push({name,args});
-    return { data: { ok:true, campaign_id:"runde", rows: name === "push_admin_roster" ? 1 : [], roster_complete:true } };
+    return { data: { ok:true, campaign_id:"runde", rows: name === "push_admin_roster" ? 1 : [], campaign:roster, ...roster } };
   }};
   const deps = {
     "@/lib/supabase/auth-helpers": { requireAdmin: async () => ({ supabase:sb }) },
     "@/lib/live/access-once": { hasLiveAccess: async () => access },
     "@/lib/planung/snapshot": { readSnapshotFile: async () => ({ kind:"ok", data, rosterAt:new Date(now).toISOString(), ...snapshot }) },
     "@supabase/supabase-js": { createClient: () => sb },
-    "@/lib/push/yang": { buildYang: () => ({items:[],text:""}) },
+    "@/lib/push/yang": { buildYang: () => { calls.push({name:"buildYang"}); return {items:[],text:""}; } },
   };
   for (const key of ["push/roster","push/time","push/admin","planung/core"]) {
     deps["@/lib/"+key] = load(path.join(root,"lib",key+".ts"));
@@ -72,4 +72,22 @@ test("Ein fehlendes Profil darf keinen vollständigen Abgleich auslösen", async
   assert.equal(f.calls.at(-1).args.p_complete,false);
   assert.ok(result.problems.length);
   assert.deepEqual(result.eligible,[]);
+});
+
+const recent = {roster_complete:true,roster_synced_at:new Date(now).toISOString()};
+const unsafeRosters = [
+  {...recent,roster_complete:false}, {...recent,roster_complete:"true"},
+  {roster_complete:true}, {...recent,roster_synced_at:null}, {...recent,roster_synced_at:"unbekannt"},
+  {...recent,roster_synced_at:new Date(now+1).toISOString()},
+  {...recent,roster_synced_at:new Date(now-48*3600000-1).toISOString()}
+];
+test("Yang erzeugt bei lückenhaftem oder veraltetem Stand keine Liste", async () => {
+  for (const roster of unsafeRosters) {
+    const f = fixture({},true,roster);
+    assert.equal((await f.mod.yangExportAction(week)).ok,false);
+    assert.deepEqual(f.calls.map(c=>c.name),["push_admin_week"]);
+  }
+  const f = fixture({},true,{...recent,roster_synced_at:new Date(now-48*3600000).toISOString()});
+  assert.equal((await f.mod.yangExportAction(week)).ok,true);
+  assert.equal(f.calls.at(-1).name,"buildYang");
 });

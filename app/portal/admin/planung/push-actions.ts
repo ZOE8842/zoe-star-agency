@@ -10,7 +10,7 @@ import { requireAdmin } from "@/lib/supabase/auth-helpers";
 import { isMissingRelation } from "@/lib/live/data";
 import { hasLiveAccess } from "@/lib/live/access-once";
 import { readSnapshotFile } from "@/lib/planung/snapshot";
-import { snapshotSyncIssue } from "@/lib/push/admin";
+import { rosterState, snapshotSyncIssue } from "@/lib/push/admin";
 import { rosterRows } from "@/lib/push/roster";
 import { hashToken } from "@/lib/push/store";
 import { buildYang, type OverviewRow, type YangExport } from "@/lib/push/yang";
@@ -23,6 +23,15 @@ type Fail = { ok: false; message: string };
 const NOT_CONNECTED: Fail = { ok: false, message: "Push-Speicher nicht verbunden (Migration 0070 nicht eingespielt)." };
 
 const WRONG_WEEK: Fail = { ok: false, message: "Die Planungswoche stimmt nicht mehr. Bitte neu laden." };
+
+type RosterStamp = { roster_complete?: boolean; roster_synced_at?: string | null };
+const STALE_ROSTER: Fail = { ok: false, message: "Wochenliste fehlt, ist unvollständig oder veraltet. Bitte zuerst abgleichen." };
+
+function rosterReady(stamp: RosterStamp | undefined, rows: unknown): boolean {
+  if (!Array.isArray(rows) || typeof stamp?.roster_synced_at !== "string") return false;
+  const state = rosterState(stamp.roster_synced_at, stamp.roster_complete === true, rows.length, Date.now());
+  return state === "vollstaendig" || state === "leer";
+}
 
 async function guard() {
   const { supabase } = await requireAdmin();
@@ -123,8 +132,9 @@ export async function yangExportAction(expectedWeek: unknown): Promise<Fail | ({
   if (expectedWeek !== week) return WRONG_WEEK;
   const { data, error } = await sb.rpc("push_admin_week", { p_market: "DE", p_week_start: week });
   if (error) return isMissingRelation(error) ? NOT_CONNECTED : { ok: false, message: "Übersicht nicht lesbar." };
-  const d = data as { ok?: boolean; campaign_id?: string; rows?: OverviewRow[] };
+  const d = data as { ok?: boolean; campaign_id?: string; campaign?: RosterStamp; rows?: OverviewRow[] };
   if (!d?.ok || !d.campaign_id) return { ok: false, message: "Für diese Woche gibt es noch keine Runde." };
+  if (!rosterReady(d.campaign, d.rows)) return STALE_ROSTER;
   return { ok: true, campaignId: d.campaign_id, weekStart: week, ...buildYang(d.rows ?? [], week) };
 }
 
