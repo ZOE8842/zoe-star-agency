@@ -32,9 +32,9 @@ async function mount(flags = {}, start = "live") {
     counts: { live: 3, own: 0, watch: 1, pruefung: 4 }, alerts: [alert], ...flags };
   loads[0].resolve(result);
   await tick();
-  return { nodes, dialog, app, loads,
+  return { nodes, dialog, app, loads, result,
     html: () => dialog.innerHTML.includes("data-supporter-body") ? body.innerHTML : dialog.innerHTML,
-    open: () => root.events.click({ target: { closest: s => s === "[data-a]" ? {dataset:{a:"alerts"},closest:()=>null} : null } }),
+    open: (a = "alerts") => root.events.click({ target: { closest: s => s === "[data-a]" ? {dataset:{a},closest:()=>null} : null } }),
     expire(){ now += 181000; timers.find(([,ms]) => ms === 15000)[0](); },
     async update(changes) {
       app.refresh();
@@ -117,4 +117,54 @@ for (const why of ["Zeitablauf", "Lesefehler", "Teamquelle"]) test("Jetzt LIVE: 
   assert.doesNotMatch(live(), /<i class="red">| · seit /);
   await ui.update({feedOK:false, teamOK:true});
   assert.match(live(), /<i class="red"><\/i>LIVE/);
+});
+
+function dashboardNotices(text, unread = 2) {
+  const extras = { state:"ok", data: { at:100000, applicants:[], notices: {
+    total: 3, unread, items: [{ text, at: 100000, translated:false }],
+  } } };
+  return { heute: { extras, focus: [], indicators:{ state:"none", items:[] } } };
+}
+test("Glocke aus dem Scouting öffnet die Nachrichten mit einem Klick", async () => {
+  const ui = await mount();
+  ui.open("bell");
+  assert.equal(ui.loads.length, 2);
+  ui.loads[1].resolve({ ...ui.result, ...dashboardNotices("Text <neu>") });
+  await tick();
+  assert.equal(ui.dialog.open, true);
+  assert.match(ui.dialog.innerHTML, /Text &lt;neu&gt;/);
+  assert.equal(ui.loads.length, 2);
+});
+test("Glocke im Dashboard zeigt den Lesefehler statt dieselbe Seite neu zu laden", async () => {
+  const ui = await mount({ heute: { extras: {state:"failed", reason:"Quelle <offline>"}, focus:[] } }, "today");
+  ui.open("bell");
+  assert.equal(ui.loads.length, 1);
+  assert.match(ui.dialog.innerHTML, /Nicht lesbar · Quelle &lt;offline&gt;/);
+});
+test("Glocke ohne Dashboarddaten nennt die fehlende Quelle statt eines Leerstands", async () => {
+  const ui = await mount({}, "today");
+  ui.open("bell");
+  assert.equal(ui.loads.length, 1);
+  assert.match(ui.dialog.innerHTML, /nicht verfügbar/);
+  assert.doesNotMatch(ui.dialog.innerHTML, /Keine Benachrichtigungen/);
+});
+test("Marktwechsel verwirft den ausstehenden Glockenklick", async () => {
+  const ui = await mount();
+  ui.open("bell");
+  ui.open("market-FR");
+  ui.loads[2].resolve({ ...ui.result, ...dashboardNotices("Antwort FR") });
+  await tick();
+  ui.loads[1].resolve({ ...ui.result, ...dashboardNotices("Antwort DE") });
+  await tick();
+  assert.ok(!ui.dialog.open);
+  assert.doesNotMatch(ui.nodes["#body"].innerHTML, /Antwort DE/);
+});
+test("Glocke verdrängt keinen inzwischen geöffneten Dialog", async () => {
+  const ui = await mount();
+  ui.open("bell");
+  ui.open("more");
+  ui.loads[1].resolve({ ...ui.result, ...dashboardNotices("Text neu") });
+  await tick();
+  assert.match(ui.dialog.innerHTML, /Menü/);
+  assert.doesNotMatch(ui.dialog.innerHTML, /Text neu/);
 });

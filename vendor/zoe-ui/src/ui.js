@@ -99,7 +99,7 @@ function mount(el,api,opts={}){
  const unreadSeen={};
  const liveUnavailable=()=>stale||bgFailed||result?.feedOK===false||result?.sourceOK===false;
  function bellButton(c){
-   const X=result?.heute?.extras,n=X&&X.state==='ok'?X.data.notices:null;
+   const X=result?.heute?.extras,n=X?.state==='ok'?X.data?.notices:null;
    if(n&&Number.isFinite(n.unread))unreadSeen[market]=n.unread;
    const u=unreadSeen[market];
    const bell=`<button data-a="bell" class="bell u7-bell" title="Benachrichtigungen von Backstage" aria-label="${u?esc(fmt(u)+' ungelesene Benachrichtigungen von Backstage'):'Benachrichtigungen von Backstage'}">${ic('Bell',21)}${u?`<b class="u7-bellnum">${fmt(u)}</b>`:''}</button>`;
@@ -618,8 +618,18 @@ function mount(el,api,opts={}){
   (TT.test(l.profileUrl||'')?`<a class="u7-act" href="${esc(l.profileUrl)}" target="_blank" rel="noopener noreferrer" title="Externe Seite (TikTok)">Profil öffnen · extern ${ic('ExternalLink',14)}</a>`:'<small>Kein gültiger Profil-Link.</small>')+
   btn('leads-back',ic('ChevronLeft',16)+'Zur Liste','restore');
  }
+ async function openBell(){
+   if(!result)return;
+   if(view!=='today'&&!result.heute?.extras){
+     const navigation=go('today'),request=token;
+     await navigation;
+     if(disposed||request!==token||view!=='today'||!result||dialog.open)return;
+   }
+   show(noticesSheet());
+ }
  function noticesSheet(){
- const X=result?.heute?.extras,n=X&&X.state==='ok'?X.data.notices:null;
+ const X=result?.heute?.extras,n=X?.state==='ok'?X.data?.notices:null;
+ if(!X||(X.state==='ok'&&!X.data))return bar('Benachrichtigungen von Backstage')+'<p class="u7-off">Backstage-Daten nicht verfügbar.</p>';
  if(!n)return bar('Benachrichtigungen von Backstage')+'<p class="u7-off">'+(X&&X.state!=='ok'?xstate(X)+(X.reason?' · '+esc(X.reason):''):'Keine Benachrichtigungen im Backstage-Stand.')+'</p>';
  return bar('Benachrichtigungen von Backstage')+`<p>${n.unread==null?'Ungelesen: –':fmt(n.unread)+' ungelesen'}${n.total!=null?' · '+fmt(n.total)+' gesamt':''} · Stand ${esc(bhm(X.data.at))}</p>`+
   (n.items.length?'<div class="rows">'+n.items.map(i=>`<div class="u7-notice"><strong>${esc(i.text)}</strong>${i.translated?(i.original?`<small>Original: ${esc(i.original)}</small>`:''):'<small class="why">nicht übersetzt</small>'}${i.linkText?`<small>${esc(i.linkText)}</small>`:''}<small>${i.at?esc(berlin(new Date(i.at).toISOString())):'Zeit unbekannt'}</small></div>`).join('')+'</div>':'<p class="u7-off">Keine Einträge im Stand.</p>')+
@@ -907,7 +917,7 @@ function mount(el,api,opts={}){
  if(a==='leads-back'&&leadQ){dialog.innerHTML=leadsSheet();return}
  if(a==='notices'&&result)return show(noticesSheet());
  /* Hotfix 7.1.5: Kopf-Glocke oeffnet die Nachrichten (Daten aus dem Dashboard, sonst erst dorthin) */
- if(a==='bell'){if(result?.heute?.extras?.state==='ok')return show(noticesSheet());return go('today')}
+ if(a==='bell')return openBell();
  if(a==='abnormal'&&result)return show(abnormalSheet());
  if(a==='clear')return go(view);
  if(a==='prev'||a==='next'){offset+=a==='next'?limit:-limit;window.scrollTo(0,0)}

@@ -12,7 +12,8 @@ const bundle = read('public/zoe-ui/zoe.js')
 test('A8: Kopf-Glocke = Backstage-Benachrichtigungen, rot mit Anzahl, fuehrt zur Nachrichtenansicht', () => {
   assert.match(ui, /\$\{appearanceButton\(\)\}\$\{icon\('reload'[^`]*?\}\$\{bellButton\(c\)\}<\/div>`/)
   assert.match(ui, /<b class="u7-bellnum">\$\{fmt\(u\)\}<\/b>/)
-  assert.match(ui, /if\(a==='bell'\)\{if\(result\?\.heute\?\.extras\?\.state==='ok'\)return show\(noticesSheet\(\)\);return go\('today'\)\}/)
+  assert.match(ui, /if\(a==='bell'\)return openBell\(\);/)
+  assert.match(ui, /async function openBell\(\)[\s\S]*?go\('today'\)[\s\S]*?await navigation;[\s\S]*?show\(noticesSheet\(\)\);/)
   assert.match(read('vendor/zoe-ui/src/dashboard-u7.css'), /\.u7-bellnum\{/)
 })
 
