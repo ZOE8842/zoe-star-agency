@@ -25,6 +25,7 @@ export interface EventInitial {
   status: string;
   visibility_mode?: "all" | "selected" | null;
   allowed_profile_ids?: string[];
+  bearbeitungsstand?: number | null;
   requires_registration?: boolean;
   target_categories?: string[] | null;
   target_languages?: string[] | null;
@@ -88,6 +89,7 @@ export function EventForm({
   const [allowedIds, setAllowedIds] = useState<string[]>(initial?.allowed_profile_ids ?? []);
   const [previous, setPrevious] = useState({
     status, visibility_mode: visibilityMode, allowed_profile_ids: allowedIds,
+    bearbeitungsstand: initial?.bearbeitungsstand ?? null,
   });
   // Die Statusleiste speichert separat. Andere Eingaben im Formular erhalten.
   useEffect(() => {
@@ -212,7 +214,10 @@ export function EventForm({
 
       setSuccess(isEdit ? "Event aktualisiert." : "Event angelegt.");
       if (isEdit) {
-        setPrevious({ status, visibility_mode: visibilityMode, allowed_profile_ids: payload.allowed_profile_ids });
+        // Neuer Bearbeitungsstand aus der Datenbank, sonst wäre die nächste Speicherung ein Konflikt
+        const next = "bearbeitungsstand" in r && typeof r.bearbeitungsstand === "number" ? r.bearbeitungsstand : null;
+        setPrevious({ status, visibility_mode: visibilityMode, allowed_profile_ids: payload.allowed_profile_ids,
+          bearbeitungsstand: next });
       } else {
         setTitle("");
         setDescription("");

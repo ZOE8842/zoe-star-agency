@@ -25,7 +25,7 @@ export default async function AdminEventEditPage({ params, searchParams }: Props
   const { data: event, error: eventError } = await supabase
     .from("events")
     .select(
-      "id, title, description, category, source, start_at, end_at, max_participants, status, cover_image_url, prize_description, registration_url, rules, visibility_mode, requires_registration, target_categories, target_languages, chat_conversation_id",
+      "id, title, description, category, source, start_at, end_at, max_participants, status, cover_image_url, prize_description, registration_url, rules, visibility_mode, requires_registration, target_categories, target_languages, chat_conversation_id, bearbeitungsstand",
     )
     .eq("id", id)
     .maybeSingle();
@@ -64,6 +64,8 @@ export default async function AdminEventEditPage({ params, searchParams }: Props
     status: event.status,
     visibility_mode: (event.visibility_mode as "all" | "selected" | null) ?? "all",
     allowed_profile_ids: (allowedRows ?? []).map(row => row.profile_id),
+    // Ab 0092: Ausgangsstand des Inhalts für den Konfliktvergleich beim Speichern
+    bearbeitungsstand: typeof event.bearbeitungsstand === "number" ? event.bearbeitungsstand : null,
     requires_registration: event.requires_registration ?? true,
     target_categories: event.target_categories ?? [],
     target_languages: event.target_languages ?? [],

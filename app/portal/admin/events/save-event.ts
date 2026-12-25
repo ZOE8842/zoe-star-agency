@@ -4,6 +4,8 @@ export type PreviousAudience = {
   status: string;
   visibility_mode: "all" | "selected";
   allowed_profile_ids: string[];
+  // Ab 0092: Bearbeitungsstand des geladenen Inhalts (Konflikterkennung in der Datenbank)
+  bearbeitungsstand?: number | null;
 };
 
 export function profileIds(ids: unknown): string[] | null {
@@ -15,142 +17,77 @@ export function profileIds(ids: unknown): string[] | null {
 type Db = Parameters<typeof selectedProfiles>[0];
 const conflict = "Event oder Auswahl inzwischen geändert. Bitte neu laden und prüfen.";
 const partial = "Speichern unvollständig oder unbestätigt. Bitte das Event neu laden und die Auswahl prüfen.";
+const reasons: Record<string, string> = {
+  konflikt: conflict,
+  auswahl_ungueltig: "Neue Creator-Auswahl nicht mehr verfügbar. Bitte neu laden.",
+  keine_berechtigung: "Keine Berechtigung zum Speichern dieses Events.",
+  nicht_gefunden: conflict,
+  ungueltig: "Bitte mindestens ein gültiges Creator-Profil auswählen.",
+};
 
-function matches(rows: { profile_id: string }[] | null, ids: string[]) {
-  return rows !== null && rows.length === ids.length &&
-    rows.every((row, i) => row.profile_id === ids[i]);
+type RpcAnswer = { ok?: unknown; grund?: unknown; status?: unknown; visibility_mode?: unknown;
+  requires_registration?: unknown; auswahl?: unknown; bearbeitungsstand?: unknown; id?: unknown } | null;
+
+function sameIds(saved: unknown, expected: string[] | null) {
+  const s = profileIds(saved);
+  return !!s && !!expected && s.join(",") === expected.join(",");
 }
 
-// Mehrere REST-Aufrufe sind keine Transaktion. Vor neuen Inhalten zuerst alte
-// Freigaben einschränken, neue erst danach erteilen. Nie pauschal löschen.
+// Ab Migration 0092: Inhalt und Auswahl in EINER Transaktion speichern
+// (public.event_save_atomar). Die Datenbank sperrt das Event, vergleicht den
+// Ausgangsstand samt Bearbeitungsstand und prüft die Berechtigung der Sitzung.
+// Deshalb MUSS hier der Sitzungs-Client übergeben werden, nicht der Service-Role-Client.
+// Bei Fehlern gibt es bewusst KEINEN Rückfall auf getrennte Schreibvorgänge.
 export async function saveEventEdit(
-  db: Db, id: string, previous: PreviousAudience, wanted: string[],
+  session: Db, id: string, previous: PreviousAudience, wanted: string[],
   payload: { status: string; visibility_mode: string; requires_registration: boolean },
-) {
+): Promise<{ error: string } | { error: null; bearbeitungsstand: number }> {
   const before = profileIds(previous?.allowed_profile_ids);
-  if (!before || !["all", "selected"].includes(previous.visibility_mode)) return conflict;
-  const current = await db.from("events").select("status,visibility_mode").eq("id", id).maybeSingle();
-  if (current.error || !current.data || current.data.status !== previous.status ||
-      (current.data.visibility_mode ?? "all") !== previous.visibility_mode) return conflict;
-  if (!matches(await selectedProfiles(db, id), before)) return conflict;
-
-  const old = new Set(before);
-  const next = new Set(wanted);
-  const add = wanted.filter(pid => !old.has(pid));
-  const remove = before.filter(pid => !next.has(pid));
-  const invalid = await validateNewProfiles(db, add);
-  if (invalid) return invalid;
-
-  const kept = before.filter(pid => next.has(pid));
-  async function revoke() {
-    for (let i = 0; i < remove.length; i += 80) {
-      const group = remove.slice(i, i + 80);
-      const del = await db.from("event_allowed_profiles").delete({ count: "exact" })
-        .eq("event_id", id).in("profile_id", group);
-      if (del.error || del.count !== group.length) return partial;
-    }
-    // Auch fremde, zwischenzeitlich erteilte Freigaben vor dem Inhalts-Update
-    // entziehen, sonst sähen sie den neuen Inhalt bis zur Bereinigung.
-    if (matches(await selectedProfiles(db, id), kept)) return null;
-    if (!await sweep(db, id, kept)) return partial;
-    return matches(await selectedProfiles(db, id), kept) ? null : partial;
-  }
-
-  // Ab dem Inhalts-Update kann der neue Inhalt gespeichert sein. Jeder spätere
-  // Abbruch (auch ein gescheiterter oder unbestätigter Insert) läuft deshalb über
-  // settle(), damit fremde Zusatzfreigaben für diesen Inhalt entfallen.
-  let written = false;
-  const fail = () => settle(db, id, payload, wanted, add, true);
+  const version = previous?.bearbeitungsstand;
+  if (!before || !["all", "selected"].includes(previous?.visibility_mode) ||
+      typeof version !== "number" || !Number.isSafeInteger(version) || version < 0) return { error: conflict };
   try {
-    if (payload.visibility_mode === "selected" && await revoke()) return partial;
-    written = true;
-    let update = db.from("events").update(payload).eq("id", id).eq("status", previous.status);
-    update = current.data.visibility_mode == null ? update.is("visibility_mode", null)
-      : update.eq("visibility_mode", previous.visibility_mode);
-    const { data, error } = await update.select("id,status,visibility_mode,requires_registration").single();
-    if (error || !data || data.id !== id || data.status !== payload.status ||
-        data.visibility_mode !== payload.visibility_mode ||
-        data.requires_registration !== payload.requires_registration) return await fail();
-    if (payload.visibility_mode === "all" && await revoke()) return await fail();
-    if (add.length) {
-      // Unmittelbar vor dem Freigeben: Hat inzwischen eine andere Speicherung die
-      // Auswahl verändert, nicht freigeben, sondern bereinigen und neu laden lassen.
-      if (payload.visibility_mode === "selected" &&
-          !matches(await selectedProfiles(db, id), kept)) return await fail();
-      const inserted = await db.from("event_allowed_profiles")
-        .insert(add.map(profile_id => ({ event_id: id, profile_id })), { count: "exact" });
-      if (inserted.error || inserted.count !== add.length) return await fail();
-    }
-    return await settle(db, id, payload, wanted, add, false);
+    const { data, error } = await session.rpc("event_save_atomar", {
+      p_event_id: id,
+      p_expected_version: version,
+      p_expected_status: previous.status,
+      p_expected_mode: previous.visibility_mode,
+      p_expected_ids: before,
+      p_payload: payload,
+      p_wanted: wanted,
+    });
+    const r = data as RpcAnswer;
+    if (error || !r || typeof r !== "object") return { error: partial };
+    if (r.ok !== true) return { error: reasons[String(r.grund)] ?? partial };
+    // Rückmeldung der Datenbank gegen den gesendeten Stand prüfen
+    const expected = payload.visibility_mode === "selected" ? profileIds(wanted) : [];
+    if (r.status !== payload.status || r.visibility_mode !== payload.visibility_mode ||
+        r.requires_registration !== payload.requires_registration || !sameIds(r.auswahl, expected) ||
+        typeof r.bearbeitungsstand !== "number" || !Number.isSafeInteger(r.bearbeitungsstand) ||
+        r.bearbeitungsstand < version || r.bearbeitungsstand > version + 1) return { error: partial };
+    // Der Trigger erhöht nur bei geänderten Formularfeldern; sonst bleibt der Stand gleich.
+    return { error: null, bearbeitungsstand: r.bearbeitungsstand };
   } catch {
-    if (!written) return partial;
-    try { return await fail(); } catch { return partial; }
+    return { error: partial };
   }
 }
 
-// Gleicher gespeicherter Wert? Zeitpunkte als Zeit, Listen ohne Reihenfolge vergleichen.
-function sameValue(saved: unknown, sent: unknown) {
-  if ((saved ?? null) === (sent ?? null)) return true;
-  if (Array.isArray(saved) && Array.isArray(sent)) {
-    return JSON.stringify([...saved].sort()) === JSON.stringify([...sent].sort());
-  }
-  if (typeof saved === "string" && typeof sent === "string") {
-    // Ohne Zeitzone speichert die Datenbank (Sitzungszone UTC) den Wert als UTC.
-    const utc = (v: string) => /(?:[zZ]|[+-]\d{2}:?\d{2})$/.test(v) ? v : `${v}Z`;
-    const a = Date.parse(utc(saved)), b = Date.parse(utc(sent));
-    return /^\d{4}-\d{2}-\d{2}T/.test(sent) && !Number.isNaN(a) && a === b;
-  }
-  return false;
-}
-
-// Abschluss nach dem Schreiben: Zwei gleichzeitige Speicherungen dürfen nie mehr
-// Empfänger freigeben, als der zuletzt gespeicherte Inhalt vorsieht.
-// Ist der Inhalt noch der eigene, fremde Zusatzfreigaben entziehen; ist er es
-// nicht mehr, die eigenen neuen Freigaben zurücknehmen. Im Zweifel weniger Empfänger.
-async function settle(
-  db: Db, id: string, payload: Record<string, unknown>, wanted: string[], add: string[],
-  failed: boolean,
-) {
-  const keys = Object.keys(payload);
-  const row = await db.from("events").select(keys.join(",")).eq("id", id).maybeSingle();
-  const data = row.data as Record<string, unknown> | null;
-  const ours = !row.error && !!data && keys.every(k => sameValue(data[k], payload[k]));
-  const known = !row.error && !!data;
-  const rows = await selectedProfiles(db, id).catch(() => null);
-  if (!failed && ours && matches(rows, wanted)) return null;
-  // Eigener oder unbekannter Inhalt: alle Freigaben außerhalb der eigenen Auswahl entziehen.
-  if (ours || !known) await sweep(db, id, wanted);
-  // Fremder oder unbekannter Inhalt: eigene neue Freigaben zurücknehmen.
-  if (!ours) {
-    for (let i = 0; i < add.length; i += 80) {
-      await db.from("event_allowed_profiles").delete()
-        .eq("event_id", id).in("profile_id", add.slice(i, i + 80))
-        .then(() => undefined, () => undefined);
-    }
-  }
-  return partial;
-}
-
-// Entzieht alle Freigaben des Events außer den genannten Profilen.
-async function sweep(db: Db, id: string, keep: string[]) {
+// Ab Migration 0092: Anlegen mit Auswahl in EINER Transaktion (public.event_create_atomar).
+const notCreated = "Anlegen nicht bestätigt. Bitte Eventliste prüfen.";
+export async function createEventAtomar(
+  session: Db, wanted: string[], payload: { visibility_mode: string } & Record<string, unknown>,
+): Promise<{ error: string } | { error: null; id: string }> {
   try {
-    let del = db.from("event_allowed_profiles").delete().eq("event_id", id);
-    if (keep.length) del = del.not("profile_id", "in", `(${keep.join(",")})`);
-    const { error } = await del;
-    return !error;
+    const { data, error } = await session.rpc("event_create_atomar", { p_payload: payload, p_wanted: wanted });
+    const r = data as RpcAnswer;
+    if (error || !r || typeof r !== "object") return { error: notCreated };
+    if (r.ok !== true) return { error: reasons[String(r.grund)] ?? notCreated };
+    const expected = payload.visibility_mode === "selected" ? profileIds(wanted) : [];
+    if (typeof r.id !== "string" || !profileIds([r.id]) || !sameIds(r.auswahl, expected) ||
+        r.bearbeitungsstand !== 0) return { error: notCreated };
+    return { error: null, id: r.id };
   } catch {
-    return false;
+    return { error: notCreated };
   }
 }
 
-export async function validateNewProfiles(db: Db, ids: string[]) {
-  // Vor dem ersten Schreibzugriff alle neu gewählten Profile prüfen.
-  for (let i = 0; i < ids.length; i += 80) {
-    const group = ids.slice(i, i + 80);
-    const check = await db.from("profiles").select("id", { count: "exact", head: true })
-      .eq("role", "creator").eq("status", "active").in("id", group);
-    if (check.error || check.count !== group.length) return "Neue Creator-Auswahl nicht mehr verfügbar. Bitte neu laden.";
-  }
-
-  return null;
-}

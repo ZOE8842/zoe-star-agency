@@ -11,12 +11,12 @@ const { outputText } = ts.transpileModule(fs.readFileSync(path.join(root, "actio
 });
 const uuid = n => "00000000-0000-4000-8000-" + String(n).padStart(12, "0");
 const [a,b,c] = [1,2,3].map(uuid);
-const old = {status:"open", visibility_mode:"selected", allowed_profile_ids:[a,b]};
+const old = {status:"open", visibility_mode:"selected", allowed_profile_ids:[a,b], bearbeitungsstand:0};
 const edit = {...old, title:"Beispiel", category:"live", source:"agency", start_at:"2027-01-02T00:00:00Z",
   requires_registration:false, allowed_profile_ids:[b,c]};
 function setup(fault="", initial=[a,b]) {
   const people = new Set(initial), writes=[], audits=[];
-  let row = {id:"e", status:"open", visibility_mode:"selected", requires_registration:true};
+  let row = {id:"e", status:"open", visibility_mode:"selected", requires_registration:true, bearbeitungsstand:0};
   const db = { from(table) {
     const filters = {};
     let op="read", payload;
@@ -60,7 +60,33 @@ function setup(fault="", initial=[a,b]) {
     }
     return chain;
   }};
-  const auth = async()=>({profile:{id:"manager",role:"admin"}});
+  // Ab 0092: Bearbeiten läuft als EIN RPC über den Sitzungs-Client.
+  // Die Nachbildung prüft Ausgangsstand und Creator wie event_save_atomar.
+  const rpcs=[];
+  const session={ async rpc(name,args){
+    rpcs.push({name,args});
+    if(name==="event_create_atomar"){
+      if(fault==="rpc.error") return {data:null,error:{message:"abgelehnt"}};
+      const p=args.p_payload;
+      const wanted=p.visibility_mode==="selected"?[...new Set(args.p_wanted)].sort():[];
+      Object.assign(row,p,{bearbeitungsstand:0}); people.clear(); wanted.forEach(x=>people.add(x));
+      return {data:{ok:true,id:uuid(500),auswahl:wanted,bearbeitungsstand:0},error:null};
+    }
+    if(fault==="rpc.error") return {data:null,error:{message:"abgelehnt"}};
+    if(fault==="rpc.null") return {data:null,error:null};
+    const now=[...people].sort();
+    const exp=[...new Set(args.p_expected_ids)].sort();
+    if(fault==="rpc.konflikt" || args.p_expected_version!==row.bearbeitungsstand || args.p_expected_status!==row.status || args.p_expected_mode!==row.visibility_mode ||
+        now.join()!==exp.join()) return {data:{ok:false,grund:"konflikt"},error:null};
+    const p=args.p_payload;
+    const wanted=p.visibility_mode==="selected"?[...new Set(args.p_wanted)].sort():[];
+    if(fault==="inactive" && wanted.some(x=>!people.has(x))) return {data:{ok:false,grund:"auswahl_ungueltig"},error:null};
+    Object.assign(row,p,{bearbeitungsstand:row.bearbeitungsstand+1}); people.clear(); wanted.forEach(x=>people.add(x));
+    const auswahl=fault==="rpc.abweichend"?[...wanted,uuid(999)]:wanted;
+    return {data:{ok:true,auswahl,status:p.status,visibility_mode:p.visibility_mode,
+      requires_registration:p.requires_registration,bearbeitungsstand:row.bearbeitungsstand},error:null};
+  }};
+  const auth = async()=>({profile:{id:"manager",role:"admin"},supabase:session});
   const modules = {
     "./save-event":helpers,"next/cache":{revalidatePath(){}}, "next/navigation":{},
     "@/lib/supabase/auth-helpers":{requireManagerOrAdmin:auth,requireAdmin:auth},
@@ -69,71 +95,92 @@ function setup(fault="", initial=[a,b]) {
   };
   const actions={};
   new Function("exports","require","process",outputText)(actions,key=>modules[key],{env:{}});
-  return {people,writes,audits,actions,save:(patch={},previous=old)=>actions.adminUpdateEvent("e",{...edit,...patch},previous)};
+  return {people,writes,audits,actions,rpcs,save:(patch={},previous=old)=>actions.adminUpdateEvent("e",{...edit,...patch},previous)};
 }
-test("Änderung behält gemeinsame Auswahl und bestätigt erst das Endergebnis",async()=>{
+test("Änderung läuft als ein RPC mit Sitzung und bestätigt erst das Endergebnis",async()=>{
   const f=setup();
   const result=await f.save({allowed_profile_ids:[c,b,c]});
   assert.equal(result.ok,true);
   assert.equal(result.verified_requires_registration,false);
-  assert.deepEqual([...f.people],[b,c]);
-  assert.deepEqual(f.writes,["event_allowed_profiles.delete","events.update","event_allowed_profiles.insert"]);
+  assert.deepEqual([...f.people].sort(),[b,c]);
+  assert.deepEqual(f.writes,[],"keine Einzelaufrufe mehr über den Service-Role-Client");
+  assert.equal(f.rpcs.length,1);
+  assert.equal(f.rpcs[0].name,"event_save_atomar");
+  assert.deepEqual(f.rpcs[0].args.p_expected_ids,[a,b].sort());
+  assert.deepEqual(f.rpcs[0].args.p_wanted,[b,c].sort());
+  assert.equal(f.rpcs[0].args.p_expected_version,0);
+  assert.equal(result.bearbeitungsstand,1);
   assert.deepEqual(f.audits,["event.update"]);
 });
-test("Reine Textänderung schreibt keine Freigaben",async()=>{
+test("Veralteter Bearbeitungsstand bei gleicher Auswahl ist ein Konflikt",async()=>{
   const f=setup();
-  assert.ok((await f.save({allowed_profile_ids:[b,a]})).ok);
-  assert.deepEqual(f.writes,["events.update"]);
+  assert.ok((await f.save({title:"Erste"})).ok);
+  const r=await f.save({title:"Veraltet"});
+  assert.equal(r.ok,false);
+  assert.match(r.error,/neu laden/);
+  assert.equal(f.audits.length,1);
+  for(const v of [null,undefined,-1,1.5,"0"]){
+    const g=setup();
+    assert.equal((await g.save({},{...old,bearbeitungsstand:v})).ok,false);
+    assert.equal(g.rpcs.length,0,"ohne gültigen Bearbeitungsstand kein Aufruf");
+  }
 });
-test("Ungültige Eingaben und veraltete Auswahl bleiben ohne Schreibzugriff", async()=>{
+test("Ungültige Eingaben ohne RPC, veraltete Auswahl als Konflikt ohne Änderung", async()=>{
   for(const patch of [{allowed_profile_ids:[]},{allowed_profile_ids:["falsch"]},{visibility_mode:null},
     {visibility_mode:undefined},{max_participants:NaN},{max_participants:2.4}]) {
     const f=setup();
     assert.equal((await f.save(patch)).ok,false);
+    assert.equal(f.rpcs.length,0);
     assert.deepEqual(f.writes,[]);
   }
   for(const previous of [{...old,status:"closed"},{...old,allowed_profile_ids:[a]},{...old,visibility_mode:"all"}]){
     const f=setup();
-    assert.equal((await f.save({},previous)).ok,false);
-    assert.deepEqual(f.writes,[]);
+    const r=await f.save({},previous);
+    assert.equal(r.ok,false);
+    assert.match(r.error,/neu laden/);
+    assert.deepEqual([...f.people].sort(),[a,b]);
+    assert.deepEqual(f.audits,[]);
   }
+  const kaputt=setup();
+  assert.equal((await kaputt.save({},{...old,allowed_profile_ids:["x"]})).ok,false);
+  assert.equal(kaputt.rpcs.length,0);
 });
-for(const fault of ["short","inactive","missing","event_allowed_profiles.read","profiles.read",
-  "event_allowed_profiles.delete","events.update","lost","event_allowed_profiles.insert","verify"]) {
+for(const fault of ["rpc.error","rpc.null","rpc.konflikt","inactive","rpc.abweichend"]) {
   test("Speicherfehler ohne Erfolgsquittung · "+fault, async()=>{
     const f=setup(fault);
     assert.equal((await f.save()).ok,false);
     assert.deepEqual(f.audits,[]);
-    assert.ok(f.people.has(b));
-    if(fault!=="verify") assert.ok(!f.people.has(c));
-    if(fault==="event_allowed_profiles.delete") assert.deepEqual(f.writes,["event_allowed_profiles.delete"]);
-    if(["short","inactive","missing","event_allowed_profiles.read","profiles.read"].includes(fault)) assert.deepEqual(f.writes,[]);
   });
 }
-test("Große Auswahl bleibt vollständig und auf das Event begrenzt",async()=>{
+test("Große Auswahl wird vollständig als Ausgangsstand übergeben",async()=>{
   const ids=Array.from({length:190},(_,i)=>uuid(i+100));
   const f=setup("",ids);
   assert.ok((await f.save({}, {...old,allowed_profile_ids:ids})).ok);
-  assert.deepEqual([...f.people],[b,c]);
-  assert.equal(f.writes.filter(x=>x.endsWith(".delete")).length,3);
+  assert.deepEqual([...f.people].sort(),[b,c]);
+  assert.equal(f.rpcs[0].args.p_expected_ids.length,190);
 });
-test("Wechsel zu allen entfernt Freigaben erst nach bestätigtem Status",async()=>{
-  const f=setup("lost");
+test("Wechsel zu allen: leere Auswahl, Fehler ohne Quittung",async()=>{
+  const f=setup("rpc.error");
   assert.equal((await f.save({visibility_mode:"all"})).ok,false);
-  assert.deepEqual([...f.people],[a,b]);
+  assert.deepEqual([...f.people].sort(),[a,b]);
   const ok=setup();
   assert.ok((await ok.save({visibility_mode:"all"})).ok);
   assert.equal(ok.people.size,0);
 });
-test("Anlegen meldet Fehlschlag einer Rücknahme und dedupliziert IDs",async()=>{
-  const f=setup("event_allowed_profiles.insert+events.delete",[]);
+test("Anlegen läuft als ein RPC mit Sitzung, Fehler ohne Erfolgsquittung",async()=>{
+  const f=setup("rpc.error",[]);
   const result=await f.actions.adminCreateEvent(edit);
   assert.equal(result.ok,false);
-  assert.match(result.error,/Rücknahme/);
   assert.deepEqual(f.audits,[]);
+  assert.deepEqual(f.writes,[],"kein Rückfall auf getrennte Schreibvorgänge");
   const ok=setup("",[]);
-  assert.ok((await ok.actions.adminCreateEvent({...edit,allowed_profile_ids:[a,a,b]})).ok);
-  assert.deepEqual([...ok.people],[a,b]);
+  const r=await ok.actions.adminCreateEvent({...edit,allowed_profile_ids:[a,a,b]});
+  assert.ok(r.ok);
+  assert.equal(ok.rpcs[0].name,"event_create_atomar");
+  assert.deepEqual(ok.rpcs[0].args.p_wanted,[a,b]);
+  assert.deepEqual([...ok.people].sort(),[a,b]);
+  assert.deepEqual(ok.writes,[]);
+  assert.deepEqual(ok.audits,["event.create"]);
 });
 test("Status oder Löschen ohne betroffene Zeile sind kein Erfolg",async()=>{
   const f=setup("lost");

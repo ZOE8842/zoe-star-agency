@@ -1,6 +1,6 @@
 "use server";
 
-import { profileIds, saveEventEdit, validateNewProfiles, type PreviousAudience } from "./save-event";
+import { createEventAtomar, profileIds, saveEventEdit, type PreviousAudience } from "./save-event";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { requireAdmin, requireManagerOrAdmin } from "@/lib/supabase/auth-helpers";
@@ -92,7 +92,7 @@ export async function adminCreateEvent(
   input: EventInput,
 ): Promise<{ ok: boolean; id?: string; error?: string }> {
   try {
-    const { profile } = await requireManagerOrAdmin();
+    const { profile, supabase } = await requireManagerOrAdmin();
     const err = validate(input);
     if (err) return { ok: false, error: err };
 
@@ -102,48 +102,31 @@ export async function adminCreateEvent(
       return { ok: false, error: "Bitte mindestens ein gültiges Creator-Profil auswählen." };
     }
 
-    const sb = admin();
-    const invalid = await validateNewProfiles(sb, allowedIds);
-    if (invalid) return { ok: false, error: invalid };
-    const { data, error } = await sb
-      .from("events")
-      .insert({
-        title: input.title.trim(),
-        description: input.description?.trim() || null,
-        category: input.category,
-        source: input.source,
-        start_at: input.start_at,
-        end_at: input.end_at || null,
-        max_participants: input.max_participants ?? null,
-        prize_description: input.prize_description?.trim() || null,
-        registration_url: input.registration_url?.trim() || null,
-        rules: input.rules?.trim() || null,
-        cover_image_url: input.cover_image_url?.trim() || null,
-        status: input.status,
-        visibility_mode: visibility,
-        requires_registration: normalizeRequiresRegistration(input.requires_registration),
-        target_categories: normalizeStringArray(input.target_categories),
-        target_languages: normalizeStringArray(input.target_languages),
-        created_by: profile.id,
-      })
-      .select("id")
-      .single();
-
-    if (error || !data?.id) return { ok: false, error: "Anlegen nicht bestätigt. Bitte Eventliste prüfen." };
-
-    if (allowedIds.length) {
-      const allowRows = allowedIds.map(profile_id => ({ event_id: data.id, profile_id }));
-      const saved = await sb.from("event_allowed_profiles").insert(allowRows, { count: "exact" });
-      if (saved.error || saved.count !== allowedIds.length) {
-        const cleanup = await sb.from("events").delete().eq("id", data.id)
-          .eq("created_by", profile.id).eq("visibility_mode", "selected").select("id").single();
-        revalidatePath("/portal/admin/events");
-        revalidatePath("/portal/events");
-        return { ok: false, error: cleanup.error || cleanup.data?.id !== data.id
-          ? "Auswahl und Rücknahme nicht bestätigt. Bitte vor einem neuen Versuch die Eventliste prüfen."
-          : "Auswahl nicht gespeichert. Das Anlegen wurde zurückgenommen." };
-      }
+    // Ab 0092: Event und Auswahl in einer Transaktion über die angemeldete Sitzung.
+    // Kein Rückfall auf getrennte Schreibvorgänge bei Fehlern.
+    const created = await createEventAtomar(supabase, allowedIds, {
+      title: input.title.trim(),
+      description: input.description?.trim() || null,
+      category: input.category,
+      source: input.source,
+      start_at: input.start_at,
+      end_at: input.end_at || null,
+      max_participants: input.max_participants ?? null,
+      prize_description: input.prize_description?.trim() || null,
+      registration_url: input.registration_url?.trim() || null,
+      rules: input.rules?.trim() || null,
+      cover_image_url: input.cover_image_url?.trim() || null,
+      status: input.status,
+      visibility_mode: visibility,
+      requires_registration: normalizeRequiresRegistration(input.requires_registration),
+      target_categories: normalizeStringArray(input.target_categories),
+      target_languages: normalizeStringArray(input.target_languages),
+    });
+    if (created.error !== null) {
+      revalidatePath("/portal/admin/events");
+      return { ok: false, error: created.error };
     }
+    const data = { id: created.id };
 
     revalidatePath("/portal/admin/events");
     revalidatePath("/portal/events");
@@ -165,9 +148,10 @@ export async function adminUpdateEvent(
   id: string,
   input: EventInput,
   previous: PreviousAudience,
-): Promise<{ ok: boolean; error?: string; verified_requires_registration?: boolean }> {
+): Promise<{ ok: boolean; error?: string; verified_requires_registration?: boolean; bearbeitungsstand?: number }> {
   try {
-    const { profile } = await requireManagerOrAdmin();
+    // Sitzungs-Client: event_save_atomar prüft Rolle und Portalpause selbst (0092).
+    const { profile, supabase } = await requireManagerOrAdmin();
     const err = validate(input);
     if (err) return { ok: false, error: err };
 
@@ -177,7 +161,6 @@ export async function adminUpdateEvent(
       return { ok: false, error: "Bitte mindestens ein gültiges Creator-Profil auswählen." };
     }
 
-    const sb = admin();
     const updatePayload = {
       title: input.title.trim(),
       description: input.description?.trim() || null,
@@ -196,7 +179,8 @@ export async function adminUpdateEvent(
       target_categories: normalizeStringArray(input.target_categories),
       target_languages: normalizeStringArray(input.target_languages),
     };
-    const failure = await saveEventEdit(sb, id, previous, allowedIds, updatePayload);
+    const saved = await saveEventEdit(supabase, id, previous, allowedIds, updatePayload);
+    const failure = saved.error;
     revalidatePath("/portal/admin/events");
     revalidatePath(`/portal/admin/events/${id}`);
     revalidatePath("/portal/events");
@@ -218,6 +202,7 @@ export async function adminUpdateEvent(
     return {
       ok: true,
       verified_requires_registration: updatePayload.requires_registration,
+      bearbeitungsstand: saved.error === null ? saved.bearbeitungsstand : undefined,
     };
   } catch (e) {
     return { ok: false, error: e instanceof Error ? e.message : "Fehler" };
