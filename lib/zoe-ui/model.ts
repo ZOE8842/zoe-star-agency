@@ -454,7 +454,7 @@ export function scoutEmptyText(
 ): string {
   if (!feed.ok) return `${feed.label}. Ohne aktuelle Quelle wird nichts als frei gemeldet, das ist kein Nullwert.`;
   if (unchecked > 0) {
-    return `${unchecked} LIVE aus der Masterliste ohne frische Einladbarkeitsprüfung. Sie erscheinen erst nach einer positiven Prüfung.`;
+    return `${unchecked} ${unchecked === 1 ? "LIVE-Profil" : "LIVE-Profile"} ohne frische Einladbarkeitsprüfung. Nur positiv geprüfte Kandidaten können als frei erscheinen.`;
   }
   if (f.liveFresh === 0) {
     return `Für die ${f.master} gesichteten Master-Kandidaten fehlt ein aktueller LIVE-Nachweis.`;

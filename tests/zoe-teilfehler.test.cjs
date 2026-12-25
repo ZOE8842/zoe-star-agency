@@ -669,3 +669,18 @@ test('AGENTURBELEG Codex P2: Ladeweg zaehlt die Raum-ID in der rohen Liste (Eint
   assert.equal(agencyEvidence(dup,now).size,0,'roh doppelt ('+market+')')
  }
 })
+
+test('Pruefhinweis: positives Backstage-Profil bleibt ohne Frei-Status und ohne offene Pruefung',async()=>{
+ for(const market of ['DE','FR']){
+  const room={market,room_id:'100100',creator_id:mark,handle:'fixture_1',in_master:false,labels:['backstage'],
+    is_team:false,status:'live',status_at:at,started_at:at,first_seen_at:at,source:'scout_feed'}
+  for(const offen of [false,true]){
+   const db=fake(market,null,'ok',null,at,at,{live_rooms:[room],...(offen?{live_eligibility_checks:[]}:{})})
+   const r=await zoeQueryData(db,{market,view:'live',search:'',only:false,order:'diamonds',offset:0,limit:30},now,'test_viewer')
+   assert.equal(r.ok,true)
+   assert.ok(r.data.counts.live===0||r.data.counts.live===null)
+   assert.equal(r.data.counts.pruefung,offen?1:0)
+   assert.equal(/Freigabeprüfung fehlt|Weitere Prüfungen offen/.test(r.data.emptyText),offen,r.data.emptyText)
+  }
+ }
+})

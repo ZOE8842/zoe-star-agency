@@ -1073,11 +1073,10 @@ async function zoeQueryDataInner(
       }
     : null;
   const feedState = board ? board.markets[req.market].feed : "not_connected";
-  const unchecked = all.filter(
-    (p) => p.market === req.market && !p.own && p.live === true && p.eligible === "unknown" && p.status === "active" && p.hidden !== true,
-  ).length;
   // Dasselbe Ergebnis auf Dashboard und Scouting, keine zweite Datenabfrage.
   const counted = countsFor(all, req.market, own.liveCount);
+  // Ein positiver Backstage-Befund bleibt ohne Frei-Status, ist aber bereits geprueft.
+  const unchecked = counted.pruefung ?? 0;
   // Tagesgrenze nicht mit einem Pruefausfall verwechseln. Keine alten Raeume freischalten.
   const onlyPriorDay = () => {
     const start = berlinDayStart(now);
