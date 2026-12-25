@@ -35,20 +35,27 @@ export function SeenButton({ id }: { id: number }) {
   const [busy, start] = useTransition();
   const [msg, setMsg] = useState<string | null>(null);
   return (
-    <button
-      type="button"
-      disabled={busy}
-      onClick={() =>
-        start(async () => {
-          const r = await markAlertSeen({ id });
-          if (!r.ok) setMsg(r.message);
-          router.refresh();
-        })
-      }
-      className="text-xs rounded-lg border border-champagne/30 px-2.5 py-1 text-cream/80 disabled:opacity-50"
-    >
-      {msg ?? "Gesehen"}
-    </button>
+    <div className="max-w-[50%] text-right">
+      <button
+        type="button"
+        disabled={busy}
+        onClick={() =>
+          start(async () => {
+            try {
+              const r = await markAlertSeen({ id });
+              setMsg(r.ok ? null : r.message);
+            } catch {
+              setMsg("Speichern nicht bestätigt. Bitte erneut versuchen.");
+            }
+            router.refresh();
+          })
+        }
+        className="text-xs rounded-lg border border-champagne/30 px-2.5 py-1 text-cream/80 disabled:opacity-50"
+      >
+        Gesehen
+      </button>
+      {msg && <p role="status" className="mt-1 text-xs text-rose-300">{msg}</p>}
+    </div>
   );
 }
 
@@ -66,8 +73,8 @@ export interface WatchItem {
 export function WatchlistPanel({ items }: { items: WatchItem[] }) {
   const router = useRouter();
   const [busy, start] = useTransition();
-  const [secUid, setSecUid] = useState("");
-  const [label, setLabel] = useState("");
+  const [draft, setDraft] = useState({ secUid: "", label: "" });
+  const { secUid, label } = draft;
   const [note, setNote] = useState<{ ok: boolean; text: string } | null>(null);
 
   const run = (fn: () => Promise<{ ok: boolean; message: string }>, onOk?: () => void) =>
@@ -91,9 +98,10 @@ export function WatchlistPanel({ items }: { items: WatchItem[] }) {
         className="grid gap-2 sm:grid-cols-[1fr_12rem_auto]"
         onSubmit={(e) => {
           e.preventDefault();
+          if (busy || !secUid.trim()) return;
           run(() => addWatch({ supporterId: secUid, label: label || null }), () => {
-            setSecUid("");
-            setLabel("");
+            // Nur den tatsächlich abgeschickten Entwurf leeren.
+            setDraft(current => current === draft ? { secUid: "", label: "" } : current);
           });
         }}
       >
@@ -101,7 +109,7 @@ export function WatchlistPanel({ items }: { items: WatchItem[] }) {
         <input
           id="watch-secuid"
           value={secUid}
-          onChange={(e) => setSecUid(e.target.value)}
+          onChange={(e) => setDraft({ ...draft, secUid: e.target.value })}
           placeholder="sec_uid (kein Handle)"
           autoComplete="off"
           autoCapitalize="off"
@@ -112,7 +120,7 @@ export function WatchlistPanel({ items }: { items: WatchItem[] }) {
         <input
           id="watch-label"
           value={label}
-          onChange={(e) => setLabel(e.target.value)}
+          onChange={(e) => setDraft({ ...draft, label: e.target.value })}
           placeholder="Label (optional)"
           maxLength={40}
           autoComplete="off"
