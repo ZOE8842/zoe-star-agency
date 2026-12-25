@@ -15,8 +15,9 @@ async function roomsFor(sb: SupabaseClient, market: ZoeMarket, field: "room_id" 
   for (let i = 0; i < keys.length; i += ROOM_GROUP) {
     const part = keys.slice(i, i + ROOM_GROUP);
     // A1-Folge: Keyset nach id (keine Luecke bei Verschiebungen). Ohne zweiten Vergleich: ein Raum, der
-    // erst waehrend des Lesens ins 30-Tage-Fenster kommt, folgt mit dem naechsten Abruf (Leistungsgrenze:
-    // je Gruppe 2 statt 4 Abfragen).
+    // erst waehrend des Lesens ins 30-Tage-Fenster kommt oder herausfaellt (status_at > jetzt bzw. aelter
+    // als das Fenster), folgt mit dem naechsten Abruf (Leistungsgrenze: je Gruppe 2 statt 4 Abfragen).
+    // Lesereihenfolge jetzt nach id (uuid); die Aufrufer sortieren selbst.
     const abfrage = (cols: string) => {
       const q = sb.from("live_rooms").select(cols)
         .eq("market", market).in("source", ["room_ws", "scout_feed"]).in(field, part);

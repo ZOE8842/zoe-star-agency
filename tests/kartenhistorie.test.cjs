@@ -187,7 +187,7 @@ test('Buero KARTENGRENZE: Nachlieferung zwischen Kopf und erster Seite -> zu gro
 })
 
 test('Buero KARTENGRENZE: kurze PostgREST-Seiten -> Lesebudget greift, nie Teildaten',async()=>{
-  const page=vollSeite('DE',1,30)                                   // eine Gruppe: Budget 1 + 3 = 4 Seiten
+  const page=vollSeite('DE',1,30)                                   // eine Gruppe: Budget 2*1 + 3 = 5 Seiten (Keyset-Endseite)
   const rows=Array.from({length:25},(_,i)=>ev('DE',page[0].room,i))
   const sb=db({live_room_events:rows,recruit_watchlist:watch},{pageSize:1})
   await assert.rejects(H.supporterHistory(sb,'DE',{events:[],rooms:[],roster:new Map()},now,page),/incomplete/)
