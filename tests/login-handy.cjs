@@ -14,7 +14,7 @@ function view(paused){
     "next/navigation":{useRouter:()=>({}),useSearchParams:()=>new URLSearchParams()},
     "@/lib/portal-window":{portalPaused:()=>paused},
     "@/lib/auth/error-messages":{},"@/lib/supabase/client":{},
-    "@/components/zoe-ui/BrandLogo":{BrandLogo:({size,className})=>React.createElement("span",{className:"inline-block "+className,style:{width:size,height:size}})}
+    "@/components/zoe-ui/BrandLogo":{BrandLogo:({size,className})=>React.createElement("span",{className:"inline-block "+className,style:{display:"inline-block",width:size,height:size}})}
   };
   const page={};
   new Function("exports","require",outputText)(page,name=>{assert.ok(name in mods,name);return mods[name]});
@@ -38,6 +38,9 @@ test("Anmeldung auf schmalen Geräten bleibt lesbar und die Schaltfläche erreic
       assert.equal(await email.getAttribute("placeholder"),"name@beispiel.de");
       assert.equal(await p.getByLabel("Passwort",{exact:true}).getAttribute("type"),"password");
       const b=await p.getByRole("button",{name:"Einloggen",exact:false}).boundingBox();
+      const logo=await p.locator("main span").first().boundingBox();
+      assert.equal(logo.width,width<640 ? 64 : 96);
+      assert.equal(logo.height,logo.width);
       console.log(width,height,paused,Math.round(b.y+b.height));
       assert.ok(b.height>=44 && b.y+b.height<=height);
       assert.equal(await p.evaluate(()=>document.documentElement.scrollWidth),width);
