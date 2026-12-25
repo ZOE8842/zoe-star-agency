@@ -52,7 +52,7 @@ function mount(el,api,opts={}){
  function stopAuto(){autoGen++;if(autoTake){clearTimeout(autoTake.timer);autoTake=null;$('#take-status').hidden=true}}
  const SCOUT=opts.scout===true,ALLOW=v=>!SCOUT||SCOUT_VIEWS.includes(v);
  let view=Object.hasOwn(modes,opts.start)&&ALLOW(NO_MASTER(opts.start))?NO_MASTER(opts.start):'live',market=opts.market==='FR'?'FR':'DE',order='diamonds',only=false,offset=0,search='',layout='grid',result,token=0,undo,notice,throttle,month=false,pending=false,slotMap={},cleanVideo,lastOk=0,stale=false,bgFailed=false,support='all';/* ZOE-Patch P6, S1 */
- if(!api.demo){
+ if(!api.demo&&!SCOUT){ /* Scout-Modus: Startmarkt kommt vom Server, nicht aus dem Admin-Cookie */
    try{const saved=/(?:^|; *)zoe_admin_region=(DE|FR)(?:;|$)/.exec(document.cookie)?.[1];if(saved)market=saved}catch{}
  }
  // Only view names in the fragment. No IDs, search terms or personal links.

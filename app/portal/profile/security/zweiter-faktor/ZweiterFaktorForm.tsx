@@ -8,7 +8,7 @@
 import { useEffect, useState } from "react";
 import { createClient } from "@/lib/supabase/client";
 
-type Schritt = { kind: "laden" } | { kind: "aktiv" } | { kind: "einrichten"; factorId: string; qr: string; secret: string } |
+type Schritt = { kind: "laden" } | { kind: "start" } | { kind: "aktiv" } | { kind: "einrichten"; factorId: string; qr: string; secret: string } |
   { kind: "bestaetigen"; factorId: string } | { kind: "fehler"; text: string };
 
 export function ZweiterFaktorForm({ ziel }: { ziel: string | null }) {
@@ -26,7 +26,7 @@ export function ZweiterFaktorForm({ ziel }: { ziel: string | null }) {
       if (error) return setSchritt({ kind: "fehler", text: "Zweiter Faktor ist in diesem Portal noch nicht verfügbar." });
       const vorhanden = list?.totp?.find((f) => f.status === "verified");
       if (vorhanden) return setSchritt({ kind: "bestaetigen", factorId: vorhanden.id });
-      setSchritt({ kind: "laden" });
+      setSchritt({ kind: "start" });
     })().catch(() => setSchritt({ kind: "fehler", text: "Zweiter Faktor konnte nicht geprüft werden." }));
   }, []);
 
@@ -34,6 +34,9 @@ export function ZweiterFaktorForm({ ziel }: { ziel: string | null }) {
     setBusy(true); setMeldung(null);
     try {
       const sb = createClient();
+      // Pruefer P2-2: abgebrochene, unbestaetigte Einrichtungen zuerst entfernen (sonst blockiert der Name)
+      const { data: list } = await sb.auth.mfa.listFactors();
+      for (const f of list?.all ?? []) if (f.factor_type === "totp" && f.status !== "verified") await sb.auth.mfa.unenroll({ factorId: f.id });
       const { data, error } = await sb.auth.mfa.enroll({ factorType: "totp", friendlyName: "Authenticator-App" });
       if (error || !data) return setMeldung("Einrichten nicht möglich (zweiter Faktor im Portal noch nicht freigeschaltet).");
       setSchritt({ kind: "einrichten", factorId: data.id, qr: data.totp.qr_code, secret: data.totp.secret });
@@ -59,7 +62,8 @@ export function ZweiterFaktorForm({ ziel }: { ziel: string | null }) {
   if (schritt.kind === "fehler") return <p role="alert" className="text-cream/80 text-sm">{schritt.text}</p>;
   return (
     <div className="space-y-4 text-sm text-cream/80">
-      {schritt.kind === "laden" && (
+      {schritt.kind === "laden" && <p role="status">Wird geprüft …</p>}
+      {schritt.kind === "start" && (
         <button type="button" onClick={einrichten} disabled={busy} className="btn-luxe">Authenticator-App einrichten</button>
       )}
       {schritt.kind === "einrichten" && (

@@ -77,3 +77,11 @@ test("Scout-Seite und Aktionen pruefen requireScout und nutzen nur den Scout-Les
   assert.doesNotMatch(shell, /zoeQuery|zoeDecide|zoeAdminGlobal|links=|leads/)
   assert.match(shell, /<ZoeOverlay adapter=\{adapter\} start="live" market=\{market\} scout \/>/)
 })
+
+test("Pruefer-Runde: kein Gruen fuer eigene Ausblendung, Admin-Cookie im Scout-Modus ignoriert, MFA-Neustart", () => {
+  const src = (p) => fs.readFileSync(path.join(__dirname, "..", p), "utf8")
+  assert.match(src("app/portal/scout/actions.ts"), /if \(state === "mine" && p\?\.hidden === true\) return/)
+  assert.match(src("vendor/zoe-ui/src/ui.js"), /if\(!api\.demo&&!SCOUT\)\{/)
+  const f = src("app/portal/profile/security/zweiter-faktor/ZweiterFaktorForm.tsx")
+  assert.ok(f.indexOf("unenroll") > 0 && f.indexOf("unenroll") < f.indexOf("mfa.enroll("))
+})

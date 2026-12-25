@@ -86,6 +86,8 @@ export async function scoutDecide(raw: unknown): Promise<ScoutDecideOutcome> {
   const lage = await loadScout(supabase, market, Date.now(), user.id);
   if (!lage.ok) return { ok: false, message: SCOUT_MELDUNG.kein_zugang };
   const p = lage.profiles.find((x) => x.id === id);
+  // wie Admin (B1): fuer dich ausgeblendet -> nichts bestaetigen
+  if (state === "mine" && p?.hidden === true) return { ok: false, message: "Für dich ausgeblendet. Nichts bestätigt." };
   const current = p ? { state: p.status === "mine" ? "green" : p.status === "taken" ? "green" : p.status === "off" ? "red" : "withdrawn",
     version: p.version, by: p.status === "mine" ? user.id : null } : null;
   const plan = planDecision(id, p && p.version > 0 ? current : null, state, version, { viewer: user.id, hidden: p?.hidden === true });
