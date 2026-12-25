@@ -16,12 +16,13 @@ import { cookies } from "next/headers";
 import type { Metadata } from "next";
 import { requireAdmin } from "@/lib/supabase/auth-helpers";
 import { hasLiveAccess } from "@/lib/live/access-once";
-import { campaign, FR_ENABLED, pushWeek, textsDE, type PlanInput } from "@/lib/planung/core";
+import { addDays, campaign, FR_ENABLED, pushWeek, textsDE, type PlanInput } from "@/lib/planung/core";
 import { PlanungStart } from "@/components/planung/PlanungStart";
 import { loadSnapshot, readSnapshotFile } from "@/lib/planung/snapshot";
 import { testProfilesEnabled, testSnapshot } from "@/lib/planung/testprofiles";
 import { loadWeekOverview, pushStoreConnected, rosterState, snapshotSyncIssue, type RosterState } from "@/lib/push/admin";
 import { rosterRows } from "@/lib/push/roster";
+import { GeraeteArchiv } from "./GeraeteArchiv";
 import { PushRunde } from "./PushRunde";
 import { berlinDate, pushDeadline, testWeek } from "@/lib/push/time";
 import { pushDates, personalMessage } from "@/lib/push/dates";
@@ -132,6 +133,7 @@ export default async function PlanungPage() {
       <PlanungClient snapshot={data} options={options} status={status} />
       {/* 05/06: Wochenrunde (0070) mit Links und Yang-Export */}
       <PushRunde key={week} week={week} connected={storeConnected && state === "vollstaendig"} canSync={canSync} storageReady={storeConnected} listStatus={status.title} />
+      {storeConnected && <GeraeteArchiv key={"archiv-" + week} latest={addDays(week, -14)} />}
       {storeConnected && syncIssue && <p role="status">Wochenliste nicht importierbar. {syncIssue}</p>}
       <details open={locked}>
         <summary style={{ padding: 14, cursor: "pointer", fontWeight: 700 }}>Platinum Push · Creator-Vorschau DE / FR / TR</summary>

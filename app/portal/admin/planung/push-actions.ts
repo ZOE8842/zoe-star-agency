@@ -9,6 +9,7 @@ import { randomBytes } from "node:crypto";
 import { requireAdmin } from "@/lib/supabase/auth-helpers";
 import { isMissingRelation } from "@/lib/live/data";
 import { hasLiveAccess } from "@/lib/live/access-once";
+import { isIsoDate } from "@/lib/planung/core";
 import { readSnapshotFile } from "@/lib/planung/snapshot";
 import { rosterState, snapshotSyncIssue } from "@/lib/push/admin";
 import { rosterRows } from "@/lib/push/roster";
@@ -230,6 +231,26 @@ export async function deviceKlaerenAction(previous = false): Promise<Fail | { ok
   const p = await foldPlan(sr, week, true);
   if (!p) return { ok: false, message: "Für diese Woche ist keine Runde vorhanden oder der Auftragsstand ist nicht abrufbar." };
   return { ok: true, week, previous, range: pushDates(week, "DE").range, klaeren: p.klaeren };
+}
+
+// Archiv ausschließlich zum Nachlesen. Ältere Runden erhalten keine Auflösungsaktion.
+export async function deviceArchiveAction(requested: unknown): Promise<Fail | {
+  ok: true; week: string; range: string; entries: { handle: string; status: string }[];
+}> {
+  const sb = await guard();
+  if (!sb) return { ok: false, message: "Kein Zugriff." };
+  const latest = addDays(testWeek(new Date()), -14);
+  if (!isIsoDate(requested) || requested > latest || new Date(requested + "T12:00Z").getUTCDay() !== 3) {
+    return { ok: false, message: "Bitte einen Mittwoch vor der Vorwoche wählen." };
+  }
+  const sr = foldClient();
+  if (!sr) return { ok: false, message: "Der Auftragsstand ist nicht erreichbar." };
+  const plan = await foldPlan(sr, requested, true);
+  if (!plan) return { ok: false, message: "Keine Runde gefunden oder Auftragsstand nicht abrufbar." };
+  return {
+    ok: true, week: requested, range: pushDates(requested, "DE").range,
+    entries: plan.klaeren.map(({ handle, status }) => ({ handle, status })),
+  };
 }
 
 // 7.1.12 (05, 23.12.2026): unklaren Geraeteversand nach Sichtpruefung von Hand aufloesen. Nur Admin-Sitzung
