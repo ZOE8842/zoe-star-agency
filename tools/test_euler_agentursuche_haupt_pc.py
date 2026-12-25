@@ -138,7 +138,7 @@ class SpoolWeg(Basis):
         self.lauf(s, suche)
         self.assertEqual(s.gemeldet, [])
         self.assertEqual(len(self.spool.offen()), 1)
-        s.items = []  # Server liefert den Auftrag nicht mehr als offen
+        s.items = ["a"]  # Eine veraltete Liste darf auch nach der Wiederholung keinen neuen Abruf starten.
         self.lauf(s, suche)
         self.assertEqual(len(suche.aufrufe), 1)  # keine zweite Euler-Abfrage
         self.assertEqual([g[0] for g in s.gemeldet], ["a"])
@@ -160,8 +160,21 @@ class SpoolWeg(Basis):
     def test_409_entfernt_eintrag_ohne_wiederholung(self):
         s = Server(["a"])
         s.ergebnis = lambda i, t, p: {"code": 409}
-        self.lauf(s, suche_mit([("empty", ((), False))]))
+        r = self.lauf(s, suche_mit([]))
+        self.assertEqual((r["zustand"], r["gemeldet"], r["konflikte"]), ("meldung_abgelehnt", 0, 1))
         self.assertEqual(self.spool.offen(), [])
+
+    def test_uebernahme_falscher_auftrag_und_abbruch_der_suche(self):
+        suche = suche_mit([])
+        s = Server(["a", "b"])
+        s.uebernahme = lambda i: {"code": 200, "id": "anderer", "token": "t"}
+        self.assertTrue(self.lauf(s, suche)["halt"])
+        self.assertFalse(suche.aufrufe)
+        s = Server(["a", "b"])
+        r = self.lauf(s, mock.Mock(side_effect=TimeoutError()))
+        self.assertTrue(r["halt"])
+        self.assertEqual(s.uebernommen, ["a"])
+        self.assertEqual(s.gemeldet[0][2]["status"], "unklar")
 
     def test_kaputter_spool_blockiert_lauf(self):
         (Path(self.tmp.name) / "agentursuche_spool.json").write_text("{kaputt", encoding="utf-8")

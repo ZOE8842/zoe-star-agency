@@ -44,7 +44,7 @@ _HALT_STATUS = frozenset({"abgelehnt", "limitiert", "unklar", "gesperrt"})
 
 def zuordnen(zustand: str):
     """Unbekannte Zustaende gelten vorsichtig als unklar (kein Erfolg, kein Ersatzabruf)."""
-    if zustand in _FEST:
+    if type(zustand) is str and zustand in _FEST:
         return _FEST[zustand]
     if type(zustand) is str and zustand.startswith("gesperrt_"):
         code = zustand[len("gesperrt_"):]
@@ -62,7 +62,10 @@ class Spool:
         if not self.pfad.exists():
             return []
         d = json.loads(self.pfad.read_text(encoding="utf-8"))
-        if type(d) is not list or any(type(e) is not dict or set(e) != {"id", "token", "payload"} for e in d):
+        if type(d) is not list or any(type(e) is not dict or set(e) != {"id", "token", "payload"}
+                                      or type(e["id"]) is not str or not e["id"]
+                                      or type(e["token"]) is not str or not e["token"]
+                                      or type(e["payload"]) is not dict for e in d):
             raise ValueError("spool_unlesbar")
         return d
 
@@ -81,43 +84,61 @@ class Spool:
         self._schreiben([e for e in self.offen() if e["id"] != auftrag_id])
 
 
-def _melden(server, spool, e) -> bool:
-    """True, wenn erledigt (200 oder 409); False bei Uebertragungsfehler (bleibt im Spool)."""
+def _melden(server, spool, e) -> str:
+    """Nur 200 ist bestaetigt. 409 endet ohne Wiederholung, Transportfehler bleiben im Spool."""
     try:
         antwort = server.ergebnis(e["id"], e["token"], e["payload"])
     except Exception:
-        return False
-    if type(antwort) is dict and antwort.get("code") in (200, 409):
-        spool.entfernen(e["id"])
-        return True
-    return False
+        return "ausstehend"
+    code = antwort.get("code") if type(antwort) is dict else None
+    if code not in (200, 409):
+        return "ausstehend"
+    spool.entfernen(e["id"])
+    return "gemeldet" if code == 200 else "konflikte"
 
 
 def lauf(server, *, client, spool: Spool, uhr, suche=None) -> dict:
-    """Ein Lauf am Haupt-PC. client: EulerRest fuer diesen Lauf und diese Sitzung. Rueckgabe: Zusammenfassung
-    nur mit Zahlen und Zustaenden (keine Suchtexte)."""
+    """Ein Lauf am Haupt-PC. Nur Zaehler und Zustaende zurueckgeben, nie Suchtexte oder Fehlerobjekte."""
     suche = suche or R.suche_agenturen
+    stand = {"zustand": "aus", "gemeldet": 0, "konflikte": 0, "ausstehend": 0, "bearbeitet": 0, "halt": False}
     if AGENTURSUCHE_AKTIV is not True or R.KATALOGE_AKTIV is not True:
-        return {"zustand": "aus", "gemeldet": 0, "bearbeitet": 0, "halt": False}
+        return stand
     try:
         ausstehend = spool.offen()
     except (OSError, ValueError):
-        return {"zustand": "spool_unlesbar", "gemeldet": 0, "bearbeitet": 0, "halt": False}
-    gemeldet = sum(1 for e in ausstehend if _melden(server, spool, e))
-    antwort = server.offen()
+        return {**stand, "zustand": "spool_unlesbar"}
+    gesehen = set()
+    for e in ausstehend:
+        gesehen.add(e["id"])
+        stand[_melden(server, spool, e)] += 1
+    try:
+        antwort = server.offen()
+    except Exception:
+        return {**stand, "zustand": "offen_unlesbar"}
     items = antwort.get("items") if type(antwort) is dict else None
-    if type(items) is not list:
-        return {"zustand": "offen_unlesbar", "gemeldet": gemeldet, "bearbeitet": 0, "halt": False}
-    bearbeitet, halt = 0, False
+    if type(items) is not list or antwort.get("count") != len(items):
+        return {**stand, "zustand": "offen_unlesbar"}
     for item in items[:MAX_JE_LAUF]:
-        if halt:
+        if stand["halt"]:
             break
         if type(item) is not dict or type(item.get("id")) is not str or type(item.get("query")) is not str:
             continue
-        ueb = server.uebernahme(item["id"])
-        if type(ueb) is not dict or ueb.get("code") != 200 or not ueb.get("token"):
+        if item["id"] in gesehen:
             continue
-        zustand, wert = suche(client, item["query"])  # genau eine Suche je Auftrag
+        gesehen.add(item["id"])
+        try:
+            ueb = server.uebernahme(item["id"])
+        except Exception:
+            return {**stand, "zustand": "uebernahme_unklar", "halt": True}
+        if type(ueb) is dict and ueb.get("code") == 409:
+            continue
+        if (type(ueb) is not dict or ueb.get("code") != 200 or ueb.get("id") != item["id"]
+                or type(ueb.get("token")) is not str or not ueb["token"]):
+            return {**stand, "zustand": "uebernahme_unklar", "halt": True}
+        try:
+            zustand, wert = suche(client, item["query"])  # genau eine Suche je Auftrag
+        except Exception:
+            zustand, wert = "client_error", None
         status, grund = zuordnen(zustand)
         treffer, has_more = [], None
         if status == "ok":
@@ -128,8 +149,15 @@ def lauf(server, *, client, spool: Spool, uhr, suche=None) -> dict:
         payload = {"status": status, "grund": grund, "treffer": treffer, "has_more": has_more,
                    "messzeit": uhr().isoformat() if status in ("ok", "leer") else None}
         spool.hinzufuegen(item["id"], ueb["token"], payload)  # erst sichern, dann melden
-        if _melden(server, spool, {"id": item["id"], "token": ueb["token"], "payload": payload}):
-            gemeldet += 1
-        bearbeitet += 1
-        halt = status in _HALT_STATUS
-    return {"zustand": "fertig", "gemeldet": gemeldet, "bearbeitet": bearbeitet, "halt": halt}
+        stand[_melden(server, spool, {"id": item["id"], "token": ueb["token"], "payload": payload})] += 1
+        stand["bearbeitet"] += 1
+        stand["halt"] = status in _HALT_STATUS
+    if stand["halt"]:
+        stand["zustand"] = "halt"
+    elif stand["ausstehend"]:
+        stand["zustand"] = "meldung_ausstehend"
+    elif stand["konflikte"]:
+        stand["zustand"] = "meldung_abgelehnt"
+    else:
+        stand["zustand"] = "fertig"
+    return stand
