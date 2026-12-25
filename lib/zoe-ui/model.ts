@@ -413,10 +413,10 @@ export function funnelText(f: ZoeFunnel): string {
     (f.alertsArmed === undefined
       ? ""
       : f.alertsArmed === null
-        ? " Alarme: Stand unbekannt."
+        ? " Der Status der Raumalarme ist unbekannt."
         : f.alertsArmed
-          ? ` Alarme: aktiv · ${f.alertsOpen ?? "?"} offen.`
-          : " Alarme: aus (nicht aktiviert).")
+          ? ` Raumalarme aktiv · DE und FR · letzte 24 Stunden · ${f.alertsOpen == null ? "Anzahl unbekannt" : `${f.alertsOpen} offen`}.`
+          : " Raumalarme für DE und FR sind ausgeschaltet.")
   );
 }
 

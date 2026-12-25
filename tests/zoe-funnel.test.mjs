@@ -165,9 +165,12 @@ test('Diagnose nennt Identitaet offen und Alarmstatus', () => {
   const base = {market: 'DE', rows: 5, previousDay: 0, rooms: 5, noId: 2, ids: 3, team: 0, notMaster: 0, master: 3,
     liveFresh: 0, freeFresh: 0, reserved: 0, globalOff: 0, hiddenMine: 0, visible: 0}
   assert.match(M.funnelText(base), /Identität offen \(ohne stabile ID, nie entscheidbar\): 2 Raumzeilen\.$/)
-  assert.match(M.funnelText({...base, alertsArmed: true, alertsOpen: 4}), /Alarme: aktiv · 4 offen\.$/)
-  assert.match(M.funnelText({...base, alertsArmed: false, alertsOpen: 0}), /Alarme: aus \(nicht aktiviert\)\.$/)
-  assert.match(M.funnelText({...base, alertsArmed: null, alertsOpen: null}), /Alarme: Stand unbekannt\.$/)
+  assert.match(M.funnelText({...base, alertsArmed: true, alertsOpen: 4}), /Raumalarme aktiv · DE und FR · letzte 24 Stunden · 4 offen\.$/)
+  assert.match(M.funnelText({...base, alertsArmed: false, alertsOpen: 0}), /Raumalarme für DE und FR sind ausgeschaltet\.$/)
+  assert.match(M.funnelText({...base, alertsArmed: null, alertsOpen: null}), /Status der Raumalarme ist unbekannt\.$/)
+  assert.match(M.funnelText({...base, alertsArmed: true, alertsOpen: null}), /Anzahl unbekannt\.$/)
+  assert.match(M.funnelText({...base, alertsArmed: true, alertsOpen: 1}), /1 offen\.$/)
+  assert.match(M.funnelText({...base, alertsArmed: true, alertsOpen: 0}), /0 offen\.$/)
   // noId zaehlt Raumzeilen ohne sec_uid
   const inp = input([room(1), room(2, {id: null}), room(3, {id: 'bad id!'})], {now: Date.parse('2026-12-19T21:01:00Z')})
   assert.equal(M.funnelFor(inp, M.buildCandidates(inp), 'DE').noId, 2)
