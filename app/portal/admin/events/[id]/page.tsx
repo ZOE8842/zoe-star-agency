@@ -22,13 +22,19 @@ export default async function AdminEventEditPage({ params, searchParams }: Props
   const { supabase, profile } = await requireManagerOrAdmin();
   const isAdmin = profile.role === "admin";
 
-  const { data: event } = await supabase
+  const { data: event, error: eventError } = await supabase
     .from("events")
     .select(
       "id, title, description, category, source, start_at, end_at, max_participants, status, cover_image_url, prize_description, registration_url, rules, visibility_mode, requires_registration, target_categories, target_languages, chat_conversation_id",
     )
     .eq("id", id)
     .maybeSingle();
+  if (eventError) return (
+    <main className="container-luxe py-12">
+      <p role="alert">Das Event konnte nicht geladen werden. Bitte erneut versuchen.</p>
+      <Link href={"/portal/admin/events" + search(page)}>Zur Eventliste</Link>
+    </main>
+  );
   if (!event) notFound();
 
   const [signups, allowedRows, audience] = await Promise.all([
@@ -79,12 +85,12 @@ export default async function AdminEventEditPage({ params, searchParams }: Props
             ← {open ? "Offene Events ab jetzt" : "Alle Events"}
           </Link>
           <div className="flex items-baseline gap-4 flex-wrap">
-            <Link
+            {(isAdmin || event.status !== "draft") && <Link
               href={`/portal/events/${event.id}`}
               className="text-cream/45 hover:text-champagne text-[10px] uppercase tracking-[0.25em]"
             >
               Vorschau →
-            </Link>
+            </Link>}
             {isAdmin && (
               <a
                 href="#gefahrenzone"
@@ -101,7 +107,9 @@ export default async function AdminEventEditPage({ params, searchParams }: Props
           {event.title}
         </h1>
         <p className="text-cream/45 text-sm mb-12">
-          {signupCount ?? "–"} Anmeldungen
+          {signupCount == null ? "Anmeldezahl nicht verfügbar"
+            : isAdmin ? `${signupCount} Anmeldungen insgesamt`
+            : `${signupCount} für dich sichtbare Anmeldungen · Gesamtzahl nur für Admins`}
           {event.max_participants ? ` · ${event.max_participants} Plaetze` : ""}
         </p>
 
@@ -119,13 +127,14 @@ export default async function AdminEventEditPage({ params, searchParams }: Props
         <section className="border border-champagne/15 p-6 md:p-7 mb-8">
           <p className="eyebrow mb-2">Event-Chat</p>
           <p className="text-cream/45 text-xs leading-relaxed mb-4 max-w-xl">
-            Optionaler Group-Chat. Members: Admin + Manager + bestaetigte Anmeldungen.
-            Sync laeuft NICHT automatisch — nach neuen Anmeldungen manuell synchronisieren.
+            Im Chat sind Admins, Manager und bestätigte Teilnehmer.
+            Nur Admins können den Chat anlegen und neue Mitglieder manuell hinzufügen.
           </p>
-          <EventChatActions
-            eventId={event.id}
-            chatConversationId={event.chat_conversation_id ?? null}
-          />
+          {isAdmin ? (
+            <EventChatActions eventId={event.id} chatConversationId={event.chat_conversation_id ?? null} />
+          ) : event.chat_conversation_id ? (
+            <Link className="btn-cta" href={`/portal/inbox/group/${event.chat_conversation_id}`}>Chat öffnen</Link>
+          ) : <p>Noch kein Event-Chat vorhanden.</p>}
         </section>
 
         {audience && allowedRows ? <EventForm initial={initial} {...audience} /> : (
@@ -138,7 +147,7 @@ export default async function AdminEventEditPage({ params, searchParams }: Props
             <p className="text-cream/65 text-sm mb-4 leading-relaxed">
               Event hart loeschen. Anmeldungen + Berechtigungen werden mitgeloescht. Cover-Bild bleibt im Storage.
             </p>
-            <DeleteEventButton eventId={event.id} title={event.title} />
+            <DeleteEventButton eventId={event.id} title={event.title} returnTo={"/portal/admin/events" + search(page)} />
           </section>
         )}
 

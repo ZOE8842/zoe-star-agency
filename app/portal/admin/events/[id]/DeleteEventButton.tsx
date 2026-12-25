@@ -4,7 +4,7 @@ import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { adminDeleteEvent } from "../actions";
 
-export function DeleteEventButton({ eventId, title }: { eventId: string; title: string }) {
+export function DeleteEventButton({ eventId, title, returnTo }: { eventId: string; title: string; returnTo: string }) {
   const router = useRouter();
   const [isPending, startTransition] = useTransition();
   const [confirming, setConfirming] = useState(false);
@@ -17,14 +17,19 @@ export function DeleteEventButton({ eventId, title }: { eventId: string; title: 
     }
     setError(null);
     startTransition(async () => {
-      const r = await adminDeleteEvent(eventId);
-      if (!r.ok) {
-        setError(r.error ?? "Fehler beim Loeschen.");
+      try {
+        const r = await adminDeleteEvent(eventId);
+        if (!r.ok) {
+          setError(r.error ?? "Fehler beim Löschen.");
+          setConfirming(false);
+          return;
+        }
+        router.push(returnTo);
+        router.refresh();
+      } catch {
         setConfirming(false);
-        return;
+        setError("Löschen nicht bestätigt. Bitte zuerst die Eventliste prüfen.");
       }
-      router.push("/portal/admin/events");
-      router.refresh();
     });
   }
 

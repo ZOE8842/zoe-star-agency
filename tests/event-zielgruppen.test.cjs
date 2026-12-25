@@ -12,10 +12,10 @@ const audience=load(path.join(root,"app/portal/admin/events/audience.ts"));
 const matching=load(path.join(root,"lib/event-audience.ts"));
 const event={id:"e",title:"Testtermin",source:"agency",category:"live",status:"open",start_at:"2032-04-04T20:00:00Z",
   end_at:"2032-04-04T21:00:00Z",visibility_mode:"selected",target_categories:["Comedy"],target_languages:["de"]};
-function fixture({profile={},allowed=true,fault="",status="open",n=1}={}){
+function fixture({profile={},allowed=true,fault="",status="open",n=1,chat=null,params={}}={}){
   const calls=[];
   const creator={id:"c",role:"creator",creator_category:"Comedy",language:"de",...profile};
-  const item={...event,status};
+  const item={...event,status,chat_conversation_id:chat};
   const supabase={from(table){
     const select={};
     const query={
@@ -42,11 +42,13 @@ function fixture({profile={},allowed=true,fault="",status="open",n=1}={}){
         return {data,count:fault==="changed"&&a>0?n+1:n,error:null};
       },
       async maybeSingle(){
+        if(fault==="eventRead" && table==="events")return {data:null,error:{message:"internal"}};
         if(table==="events")return {data:item};
         if(table==="event_allowed_profiles")return {data:allowed?{event_id:"e"}:null};
         return {data:null};
       },
       then(done){
+        if(table==="event_signups" && fault==="count")return done({error:{message:"internal"},count:null});
         const data=table==="events"?[item]:table==="event_allowed_profiles"&&allowed?[{event_id:"e"}]:[];
         done({data,error:null,count:data.length});
       },
@@ -64,7 +66,7 @@ function fixture({profile={},allowed=true,fault="",status="open",n=1}={}){
     "@/components/PortalNav":{PortalNav:()=>null},"@/lib/event-audience":matching,
     "./filter":filters,"../filter":filters,"./audience":audience,"../audience":audience,"./EventForm":form,"../EventForm":form,
     "./SignupButtons":{SignupButtons:()=>null},"@/components/events/EventCoverLightbox":{EventCoverLightbox:()=>null},
-    "./EventChatActions":{EventChatActions:()=>null},"./DeleteEventButton":{DeleteEventButton:()=>null},"./StatusActions":{StatusActions:()=>null},
+    "./EventChatActions":{EventChatActions:()=>"CHATADMIN"},"./DeleteEventButton":{DeleteEventButton:p=>p.returnTo},"./StatusActions":{StatusActions:()=>null},
   };
   async function render(admin=false,detail=false){
     const fileName=path.join(root,"app/portal",admin?"admin":"","events",detail?"[id]":"","page.tsx");
@@ -73,7 +75,7 @@ function fixture({profile={},allowed=true,fault="",status="open",n=1}={}){
     });
     const page={};
     new Function("exports","require",outputText)(page,k=>{assert.ok(k in modules,k);return modules[k]});
-    return renderToStaticMarkup(await page.default({params:Promise.resolve({id:"e"}),searchParams:Promise.resolve({})}));
+    return renderToStaticMarkup(await page.default({params:Promise.resolve({id:"e"}),searchParams:Promise.resolve(params)}));
   }
   return {calls,render,forms,supabase};
 }
@@ -228,4 +230,63 @@ test("Admin-Eventliste unterscheidet Fehler, Teilantwort und entfallene Folgesei
   const {html}=await adminList({status:"offen",seite:"4"},"range");
   assert.match(html,/Keine Events auf dieser Seite/);
   assert.match(html,/events\?status=offen">Zur ersten Seite/);
+});
+
+test("Manager sehen nur ihren Anmeldeumfang und keine unbenutzbaren Adminaktionen",async()=>{
+  const profile={role:"manager"};
+  const html=await fixture({profile,status:"draft"}).render(true,true);
+  assert.match(html,/für dich sichtbare Anmeldungen/);
+  assert.doesNotMatch(html,/Vorschau|CHATADMIN|Anmeldungen insgesamt/);
+  const open=await fixture({profile,chat:"gruppe"}).render(true,true);
+  assert.match(open,/Vorschau/);
+  assert.match(open,/href="\/portal\/inbox\/group\/gruppe"/);
+  assert.doesNotMatch(open,/CHATADMIN/);
+});
+test("Admins behalten Vorschau und Chat, Rückweg nach Löschen behält Filter",async()=>{
+  const html=await fixture({profile:{role:"admin"},status:"draft",params:{status:"offen",seite:"3"}}).render(true,true);
+  assert.match(html,/0 Anmeldungen insgesamt/);
+  assert.match(html,/CHATADMIN/);
+  assert.match(html,/Vorschau/);
+  assert.match(html,/\/portal\/admin\/events\?status=offen&amp;seite=3/);
+});
+test("Ladefehler im Editor sind weder 404 noch echte Null",async()=>{
+  const profile={role:"admin"};
+  const html=await fixture({profile,fault:"eventRead"}).render(true,true);
+  assert.match(html,/nicht geladen/);
+  assert.doesNotMatch(html,/FORM|CHATADMIN|internal/);
+  assert.match(await fixture({profile,fault:"count"}).render(true,true),/Anmeldezahl nicht verfügbar/);
+});
+
+// Aktionen als isolierte Aufrufe ohne Browser, Navigation oder Serverzugriff.
+async function control(name, props, fail=true) {
+  const fileName=path.join(root,"app/portal/admin/events/[id]",name+".tsx");
+  const {outputText}=ts.transpileModule(fs.readFileSync(fileName,"utf8"),{
+    fileName,compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022,jsx:ts.JsxEmit.ReactJSX},
+  });
+  const errors=[],routes=[];
+  let pending;
+  const action=async()=>{if(fail)throw Error("offline");return {ok:true}};
+  const modules={
+    "react/jsx-runtime":require("react/jsx-runtime"),
+    "react":{useState:initial=>[initial===false?true:initial,v=>{if(typeof v==="string")errors.push(v)}],
+      useTransition:()=>[false,fn=>{pending=fn()}]},
+    "next/navigation":{useRouter:()=>({push:path=>routes.push(path),refresh(){}})},
+    "../actions":{adminDeleteEvent:action,adminSetEventStatus:action},
+  };
+  const out={};
+  new Function("exports","require",outputText)(out,k=>modules[k]);
+  const top=out[name](props).props.children[0];
+  const btn=name==="StatusActions"?top.props.children.find(b=>!b.props.disabled):top;
+  btn.props.onClick();
+  await pending;
+  return {errors,routes};
+}
+test("Status und bestätigtes Löschen fangen Abbrüche ab und navigieren nur nach Erfolg",async()=>{
+  const props={eventId:"e",title:"Test",current:"open",returnTo:"/portal/admin/events?status=offen&seite=3"};
+  for(const name of ["DeleteEventButton","StatusActions"]){
+    const r=await control(name,props);
+    assert.deepEqual(r.routes,[]);
+    assert.match(r.errors[0],/nicht bestätigt/);
+  }
+  assert.deepEqual((await control("DeleteEventButton",props,false)).routes,[props.returnTo]);
 });
