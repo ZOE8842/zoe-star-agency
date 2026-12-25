@@ -20,16 +20,26 @@ export function GroupAckButton({
   showCount,
 }: Props) {
   const router = useRouter();
-  const [done, setDone] = useState(acknowledged);
+  const [confirmed, setConfirmed] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const done = acknowledged || confirmed === messageId;
   const [isPending, startTransition] = useTransition();
 
   function submit() {
     if (done || isPending) return;
+    setError(null);
     startTransition(async () => {
-      const r = await acknowledgeGroupMessage(messageId, conversationId);
-      if (r.error) return;
-      setDone(true);
-      router.refresh();
+      try {
+        const r = await acknowledgeGroupMessage(messageId, conversationId);
+        if (!("success" in r) || !r.success) {
+          setError("error" in r ? r.error : "Bestätigung nicht gespeichert.");
+          return;
+        }
+        setConfirmed(messageId);
+        router.refresh();
+      } catch {
+        setError("Keine Bestätigung erhalten. Bitte neu laden.");
+      }
     });
   }
 
@@ -52,6 +62,7 @@ export function GroupAckButton({
       >
         {isPending ? "Sende…" : "Bestaetigen"}
       </button>
+      {error && <span role="alert">{error}</span>}
       {showCount && typeof ackCount === "number" && ackCount > 0 && (
         <span className="text-cream/45 text-[10px] uppercase tracking-[0.25em]">
           {ackCount} bereits bestaetigt

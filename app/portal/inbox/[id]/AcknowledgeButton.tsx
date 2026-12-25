@@ -3,26 +3,27 @@
 import { useState } from "react";
 import { acknowledgeMessage } from "./actions";
 
-export function AcknowledgeButton({
-  messageId,
-  userId: _userId,
-}: {
-  messageId: string;
-  userId: string;
-}) {
+export function AcknowledgeButton({ messageId }: { messageId: string }) {
   const [loading, setLoading] = useState(false);
+  const [done, setDone] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   async function handle() {
+    if (loading || done) return;
     setLoading(true);
     setError(null);
-    const result = await acknowledgeMessage(messageId);
-    if ("error" in result && result.error) {
-      setError(result.error);
+    try {
+      const result = await acknowledgeMessage(messageId);
+      if ("success" in result && result.success) setDone(true);
+      else setError("error" in result ? result.error : "Bestätigung nicht gespeichert.");
+    } catch {
+      setError("Keine Bestätigung erhalten. Bitte neu laden.");
+    } finally {
       setLoading(false);
     }
-    // success: revalidate triggert Server-Re-Render
   }
+
+  if (done) return <p role="status">Bestätigt</p>;
 
   return (
     <div>

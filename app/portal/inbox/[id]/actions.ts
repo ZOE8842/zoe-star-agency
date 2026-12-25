@@ -1,156 +1,61 @@
 "use server";
 
-import { createClient } from "@/lib/supabase/server";
+import { getAuthedProfile } from "@/lib/supabase/auth-helpers";
 import { createClient as createSrvClient } from "@supabase/supabase-js";
 import { revalidatePath } from "next/cache";
 
-// Mark-as-read — idempotent. Wenn chainIds uebergeben werden, werden ALLE
-// Messages des Threads als gelesen markiert. Sonst nur die einzelne msg.
-// revalidatePath am Ende sorgt dafuer, dass die Inbox-Liste nach
-// Page-Open sofort den korrekten Unread-State zeigt.
-export async function markRead(
-  messageId: string,
-  userId: string,
-  chainIds?: string[],
-) {
-  const admin = createSrvClient(
-    process.env.NEXT_PUBLIC_SUPABASE_URL!,
-    process.env.SUPABASE_SERVICE_ROLE_KEY!,
-    { auth: { autoRefreshToken: false, persistSession: false } },
-  );
+const failed = { error: "Bestätigung nicht gespeichert oder nicht überprüfbar. Bitte neu laden." };
+type Auth = Awaited<ReturnType<typeof getAuthedProfile>>;
 
-  const allIds = Array.from(new Set([messageId, ...(chainIds ?? [])]));
-  if (allIds.length === 0) return;
-
-  // Bereits gelesene message_reads pruefen
-  const { data: existingReads } = await admin
-    .from("message_reads")
-    .select("id, message_id, read_at")
-    .eq("reader_id", userId)
-    .in("message_id", allIds);
-  const existingMap = new Map(
-    (existingReads ?? []).map((r) => [r.message_id, r]),
-  );
-
+async function confirm({ supabase, profile }: Auth, messageId: string, conversationId?: string) {
+  // Bereits erfasste Lese- und Bestätigungszeiten auch bei parallelen Klicks erhalten.
+  const key = { message_id: messageId, reader_id: profile.id };
   const now = new Date().toISOString();
-  const inserts: Array<{ message_id: string; reader_id: string; read_at: string }> = [];
-  const updateIds: string[] = [];
+  const inserted = await supabase.from("message_reads")
+    .upsert({ ...key, read_at: now, acknowledged_at: now },
+      { onConflict: "message_id,reader_id", ignoreDuplicates: true });
+  if (inserted.error) return failed;
+  const changed = await supabase.from("message_reads").update({ acknowledged_at: now })
+    .match(key).is("acknowledged_at", null);
+  if (changed.error) return failed;
+  const saved = await supabase.from("message_reads").select("acknowledged_at").match(key).maybeSingle();
+  if (saved.error || !saved.data?.acknowledged_at) return failed;
 
-  for (const mid of allIds) {
-    const existing = existingMap.get(mid);
-    if (existing?.read_at) continue; // bereits gelesen
-    if (existing) {
-      updateIds.push(existing.id);
-    } else {
-      inserts.push({ message_id: mid, reader_id: userId, read_at: now });
-    }
-  }
-
-  if (inserts.length > 0) {
-    await admin.from("message_reads").insert(inserts);
-  }
-  if (updateIds.length > 0) {
-    await admin
-      .from("message_reads")
-      .update({ read_at: now })
-      .in("id", updateIds);
-  }
-
-  // Inbox-Liste + Detail-Page revalidieren — Unread-Badge verschwindet
-  // nach Page-Open sofort. revalidatePath kann beim Aufruf aus
-  // Server-Component-Render in seltenen Faellen werfen → try/catch.
   try {
+    revalidatePath(conversationId ? `/portal/inbox/group/${conversationId}` : `/portal/inbox/${messageId}`);
     revalidatePath("/portal/inbox");
-    revalidatePath(`/portal/inbox/${messageId}`);
   } catch {
-    /* ignore — naechster Page-Visit nutzt force-dynamic sowieso */
+    // Die gespeicherte Bestätigung ist schon geprüft.
   }
+  return { success: true };
 }
 
 export async function acknowledgeMessage(messageId: string) {
-  const supabase = await createClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
-  if (!user) return { error: "Nicht eingeloggt." };
-
-  const admin = createSrvClient(
-    process.env.NEXT_PUBLIC_SUPABASE_URL!,
-    process.env.SUPABASE_SERVICE_ROLE_KEY!,
-    { auth: { autoRefreshToken: false, persistSession: false } },
-  );
-
-  const now = new Date().toISOString();
-
-  // Upsert mit acknowledged_at
-  const { data: existing } = await admin
-    .from("message_reads")
-    .select("id")
-    .eq("message_id", messageId)
-    .eq("reader_id", user.id)
-    .maybeSingle();
-
-  if (existing) {
-    await admin
-      .from("message_reads")
-      .update({ acknowledged_at: now, read_at: now })
-      .eq("id", existing.id);
-  } else {
-    await admin.from("message_reads").insert({
-      message_id: messageId,
-      reader_id: user.id,
-      read_at: now,
-      acknowledged_at: now,
-    });
-  }
-
-  revalidatePath(`/portal/inbox/${messageId}`);
-  revalidatePath("/portal/inbox");
-  return { success: true };
+  const auth = await getAuthedProfile();
+  const { supabase, profile } = auth;
+  const result = await supabase.from("messages").select("id,recipient_id,recipient_group,sender_id,requires_ack")
+    .eq("id", messageId).is("conversation_id", null).maybeSingle();
+  const msg = result.data;
+  if (result.error || !msg?.requires_ack || msg.sender_id === profile.id ||
+      (msg.recipient_id !== profile.id && msg.recipient_group !== "all_creators")) return failed;
+  return confirm(auth, messageId);
 }
 
-// V2 · Group-Channel Acknowledge. Gleiche message_reads-Logik wie
-// direct-Acknowledge, aber zusaetzlich Revalidate fuer den Gruppen-Pfad.
-export async function acknowledgeGroupMessage(
-  messageId: string,
-  conversationId: string,
-) {
-  const supabase = await createClient();
-  const { data: { user } } = await supabase.auth.getUser();
-  if (!user) return { error: "Nicht eingeloggt." };
-
+export async function acknowledgeGroupMessage(messageId: string, conversationId: string) {
+  const auth = await getAuthedProfile();
+  const { profile } = auth;
   const admin = createSrvClient(
     process.env.NEXT_PUBLIC_SUPABASE_URL!,
     process.env.SUPABASE_SERVICE_ROLE_KEY!,
     { auth: { autoRefreshToken: false, persistSession: false } },
   );
-
-  const now = new Date().toISOString();
-  const { data: existing } = await admin
-    .from("message_reads")
-    .select("id")
-    .eq("message_id", messageId)
-    .eq("reader_id", user.id)
-    .maybeSingle();
-
-  if (existing) {
-    await admin
-      .from("message_reads")
-      .update({ acknowledged_at: now, read_at: now })
-      .eq("id", existing.id);
-  } else {
-    await admin.from("message_reads").insert({
-      message_id: messageId,
-      reader_id: user.id,
-      read_at: now,
-      acknowledged_at: now,
-    });
+  if (profile.role !== "admin" && profile.role !== "manager") {
+    const member = await admin.from("conversation_members").select("id")
+      .eq("conversation_id", conversationId).eq("profile_id", profile.id).maybeSingle();
+    if (member.error || !member.data) return failed;
   }
-
-  try {
-    revalidatePath(`/portal/inbox/group/${conversationId}`);
-  } catch {
-    /* render context — naechster Page-Visit ist force-dynamic */
-  }
-  return { success: true };
+  const msg = await admin.from("messages").select("id,sender_id,requires_ack")
+    .eq("id", messageId).eq("conversation_id", conversationId).maybeSingle();
+  if (msg.error || !msg.data?.requires_ack || msg.data.sender_id === profile.id) return failed;
+  return confirm(auth, messageId, conversationId);
 }

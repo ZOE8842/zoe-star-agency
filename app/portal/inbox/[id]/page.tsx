@@ -9,7 +9,7 @@ import { ReactionBar } from "@/components/inbox/ReactionBar";
 import { loadProfileLabels, formatPartnerLabel } from "@/lib/inbox/profile-labels";
 import { AcknowledgeButton } from "./AcknowledgeButton";
 import { ReplyForm } from "./ReplyForm";
-import { markRead } from "./actions";
+import { markDisplayedRead } from "@/lib/inbox/mark-displayed";
 
 const CATEGORY_LABEL: Record<string, string> = {
   broadcast: "Broadcast",
@@ -70,10 +70,9 @@ export default async function MessageDetailPage({
     profile.role === "admin";
   if (!isRecipient) notFound();
 
-  // markRead wird weiter unten nach Chain-Load aufgerufen, damit ALLE
-  // Thread-Items als gelesen markiert werden (nicht nur die aktuelle msg).
-
-  const { data: readInfo } = await supabase
+  const addressed = msg.sender_id !== profile.id &&
+    (msg.recipient_id === profile.id || msg.recipient_group === "all_creators");
+  const { data: readInfo, error: readError } = await supabase
     .from("message_reads")
     .select("read_at, acknowledged_at")
     .eq("message_id", msg.id)
@@ -163,13 +162,10 @@ export default async function MessageDetailPage({
   }];
   const replySubject = `Re: ${baseSubject}`;
 
-  // Mark ALL Thread-Items als gelesen — defensiv, damit ein markRead-Fehler
-  // nie die Detail-Page crashen laesst (war Bug-Quelle bei Broadcasts).
-  try {
-    await markRead(msg.id, profile.id, items.map((i) => i.id));
-  } catch (e) {
-    console.error("[inbox-detail] markRead failed:", e);
-  }
+  const displayed = items.filter(item =>
+    item.recipient_id === profile.id || (item.id === msg.id && msg.recipient_group === "all_creators")
+  ).map(item => item.id);
+  const readSaved = await markDisplayedRead(displayed);
 
   // Reactions fuer aktuelle Message
   const { data: reactionsRaw } = await supabase
@@ -205,6 +201,7 @@ export default async function MessageDetailPage({
           <span aria-hidden="true">←</span> {returnHref === "/portal/inbox" ? "Inbox" : "Admin-Nachrichten"}
         </Link>
 
+        {(!readSaved || readError) && <p role="status">Lesestand nicht vollständig bestätigt. Bitte neu laden.</p>}
         {justSent && (
           <div className="border border-champagne/40 bg-champagne/5 px-4 py-3 mb-10 flex items-center justify-between gap-3">
             <p className="text-champagne text-sm">Nachricht gesendet.</p>
@@ -229,7 +226,7 @@ export default async function MessageDetailPage({
               )
             ) : readInfo?.acknowledged_at ? (
               <span className="text-champagne">Bestaetigt</span>
-            ) : msg.requires_ack ? (
+            ) : msg.requires_ack && addressed && !readError ? (
               <span className="text-champagne">Bestaetigung offen</span>
             ) : readInfo?.read_at ? (
               <span className="text-cream/45">Gelesen</span>
@@ -299,7 +296,7 @@ export default async function MessageDetailPage({
         </article>
 
         {/* Acknowledge falls noetig */}
-        {msg.requires_ack && (
+        {msg.requires_ack && addressed && !readError && (
           <div className="mt-32 pt-12 border-t border-cream/[0.05]">
             {readInfo?.acknowledged_at ? (
               <p className="text-cream/35 text-[11px] uppercase tracking-[0.3em]">
@@ -312,7 +309,7 @@ export default async function MessageDetailPage({
                   Bitte bestätige, dass du diese Nachricht gelesen und verstanden
                   hast.
                 </p>
-                <AcknowledgeButton messageId={msg.id} userId={profile.id} />
+                <AcknowledgeButton key={msg.id} messageId={msg.id} />
               </div>
             )}
           </div>
