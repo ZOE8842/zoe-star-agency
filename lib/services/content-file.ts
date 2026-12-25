@@ -16,3 +16,14 @@ export function ownContentFile(owner: string, kind: string, path: unknown): path
   return Object.entries(contentFormats).some(([mime, ext]) =>
     match[1] === ext && mime.startsWith(kind === "image" ? "image/" : "video/"));
 }
+
+export function uploadProblem(kind: string, file: Pick<File, "type" | "size">): string | null {
+  const image = kind === "image";
+  if ((!image && kind !== "video_file") || !Object.hasOwn(contentFormats, file.type) ||
+      !file.type.startsWith(image ? "image/" : "video/")) return "Dateityp passt nicht zur Auswahl.";
+  if (!file.size) return "Die Datei ist leer.";
+  if (file.size > (image ? imageLimit : videoLimit)) {
+    return image ? "Bilder dürfen maximal 5 MB groß sein." : "Videos dürfen maximal 200 MB groß sein.";
+  }
+  return null;
+}

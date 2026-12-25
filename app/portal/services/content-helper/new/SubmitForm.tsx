@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
+import { uploadProblem } from "@/lib/services/content-file";
 import { submitContent } from "../actions";
 
 type Kind = "video_link" | "video_file" | "image" | "profile";
@@ -21,44 +22,62 @@ export function SubmitForm() {
 
   const onFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
-    if (!file) return;
-    setError(null);
+    if (!file || uploading || submitting) return;
+    // Bei einer fehlgeschlagenen Neuauswahl nie die vorige Datei absenden.
+    e.target.value = "";
+    setStoragePath("");
+    setUploadedName(null);
+    const problem = uploadProblem(kind, file);
+    setError(problem);
+    if (problem) return;
     setUploading(true);
-    const fd = new FormData();
-    fd.append("file", file);
-    const res = await fetch("/api/content-helper/upload", { method: "POST", body: fd });
-    const j = await res.json();
-    setUploading(false);
-    if (!res.ok) {
-      setError(j.error || "Upload fehlgeschlagen.");
-      return;
+    try {
+      const fd = new FormData();
+      fd.append("file", file);
+      fd.append("kind", kind);
+      const res = await fetch("/api/content-helper/upload", { method: "POST", body: fd });
+      const j = await res.json();
+      if (!res.ok || !j?.success || typeof j.storage_path !== "string" || !j.storage_path ||
+          j.mime !== file.type || j.size !== file.size) {
+        setError("Upload nicht bestätigt. Bitte erneut auswählen.");
+        return;
+      }
+      setStoragePath(j.storage_path);
+      setUploadedName(file.name);
+    } catch {
+      setError("Upload fehlgeschlagen. Bitte erneut auswählen.");
+    } finally {
+      setUploading(false);
     }
-    setStoragePath(j.storage_path);
-    setUploadedName(file.name);
   };
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (submitting) return;
+    if (submitting || uploading || (isUploadKind ? !storagePath : !sourceUrl.trim())) return;
     setError(null);
     setSubmitting(true);
-    const r = await submitContent({
-      kind,
-      source_url: isUploadKind ? undefined : sourceUrl,
-      video_storage_path: isUploadKind ? storagePath : undefined,
-      manual_note: note,
-    });
-    setSubmitting(false);
-    if (!r.ok) {
-      setError(r.error || "Konnte nicht speichern.");
-      return;
+    try {
+      const r = await submitContent({
+        kind,
+        source_url: isUploadKind ? undefined : sourceUrl,
+        video_storage_path: isUploadKind ? storagePath : undefined,
+        manual_note: note,
+      });
+      if (!r.ok || !r.id) {
+        setError(r.error || "Konnte nicht speichern.");
+        return;
+      }
+      router.push(`/portal/services/content-helper/${r.id}`);
+    } catch {
+      setError("Speicherstand unklar. Bitte vor einem neuen Versuch den Verlauf prüfen.");
+    } finally {
+      setSubmitting(false);
     }
-    router.push(`/portal/services/content-helper/${r.id}`);
-    router.refresh();
   };
 
   return (
-    <form onSubmit={submit} className="border border-champagne/15 p-5 md:p-7 space-y-7">
+    <form onSubmit={submit}>
+      <fieldset disabled={uploading || submitting} className="border border-champagne/15 p-5 md:p-7 space-y-7">
       <div>
         <label className="eyebrow block mb-3">Was reichst du ein?</label>
         <div className="flex flex-wrap gap-2">
@@ -71,7 +90,7 @@ export function SubmitForm() {
             <button
               key={k.v}
               type="button"
-              onClick={() => { setKind(k.v); setStoragePath(""); setUploadedName(null); setSourceUrl(""); }}
+              onClick={() => { if (kind === k.v) return; setError(null); setKind(k.v); setStoragePath(""); setUploadedName(null); setSourceUrl(""); }}
               className={`px-4 py-2.5 text-sm border transition-all ${
                 kind === k.v
                   ? "border-champagne bg-champagne/10 text-champagne"
@@ -123,7 +142,7 @@ export function SubmitForm() {
             <p className="text-champagne/85 text-xs italic mt-2">✓ Hochgeladen: {uploadedName}</p>
           )}
           <p className="text-cream/35 text-xs mt-2">
-            Max 200 MB. {kind === "video_file" ? "MP4 / MOV / WebM / M4V." : "JPEG / PNG / WebP / GIF."}
+            {kind === "video_file" ? "Max. 200 MB · MP4 / MOV / WebM / M4V." : "Max. 5 MB · JPEG / PNG / WebP / GIF."}
           </p>
         </div>
       )}
@@ -150,6 +169,7 @@ export function SubmitForm() {
         {submitting ? "Sende…" : "Einreichen"}
         {!submitting && <span className="btn-cta-arrow" aria-hidden>→</span>}
       </button>
+      </fieldset>
     </form>
   );
 }
