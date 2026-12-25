@@ -14,7 +14,7 @@ export const dynamic = "force-dynamic";
 type TabKey = "messages" | "groups" | "system" | "activity";
 
 interface Props {
-  searchParams: Promise<{ q?: string; tab?: string }>;
+  searchParams: Promise<{ q?: string | string[]; tab?: string | string[]; seite?: string | string[] }>;
 }
 
 function formatRelative(d: Date): string {
@@ -34,22 +34,13 @@ export default async function InboxPage({ searchParams }: Props) {
   const { loadLocale } = await import("@/lib/i18n");
   const { t } = await loadLocale();
   const params = await searchParams;
-  const query = (params.q || "").trim();
+  const query = typeof params.q === "string" ? params.q.trim() : "";
+  const page = typeof params.seite === "string" && /^[1-9]\d{0,6}$/.test(params.seite) ? Number(params.seite) : 1;
   const tabRaw = params.tab as TabKey | undefined;
   const tab: TabKey =
     tabRaw === "system" || tabRaw === "activity" || tabRaw === "groups"
       ? tabRaw
       : "messages";
-
-  // System-Tab geoeffnet → alle eigenen unread-Notifications als gelesen markieren.
-  // Erfolgt VOR den Counts, damit das Badge im selben Render aktualisiert ist.
-  if (tab === "system") {
-    await supabase
-      .from("notifications")
-      .update({ status: "read", read_at: new Date().toISOString() })
-      .eq("user_id", profile.id)
-      .eq("status", "unread");
-  }
 
   // Nur fuer Messages-Tab laden — andere Tabs brauchen das nicht
   let messages: Array<{
@@ -97,7 +88,7 @@ export default async function InboxPage({ searchParams }: Props) {
   // echtes "unread" (Messages MINUS message_reads), nicht die Gesamt-Zahl
   // aller Messages. HEAD-Count ohne JOIN haette ALLE Messages gezaehlt
   // (auch bereits gelesene Broadcasts) → Badge blieb stale.
-  const [msgIdsRes, { count: sysUnreadCount }, groupCountRes] = await Promise.all([
+  const [msgIdsRes, systemCount, groupCountRes] = await Promise.all([
     supabase
       .from("messages")
       .select("id")
@@ -148,10 +139,10 @@ export default async function InboxPage({ searchParams }: Props) {
     return new Date(r.conversation.last_message_at) > new Date(r.last_read_at);
   }).length;
 
-  const TABS: Array<{ key: TabKey; label: string; count: number }> = [
+  const TABS: Array<{ key: TabKey; label: string; count: number | null }> = [
     { key: "messages", label: t("inbox.tab_messages"), count: msgUnreadCount ?? 0 },
     { key: "groups", label: t("inbox.tab_groups"), count: groupUnread },
-    { key: "system", label: t("inbox.tab_system"), count: sysUnreadCount ?? 0 },
+    { key: "system", label: t("inbox.tab_system"), count: systemCount.error ? null : systemCount.count },
     { key: "activity", label: t("inbox.tab_activity"), count: 0 },
   ];
 
@@ -195,6 +186,7 @@ export default async function InboxPage({ searchParams }: Props) {
             return (
               <Link
                 key={t.key}
+                prefetch={false}
                 href={href}
                 className={`px-3 py-3 text-[11px] uppercase tracking-[0.25em] transition-colors whitespace-nowrap inline-flex items-center gap-2 ${
                   active
@@ -203,7 +195,7 @@ export default async function InboxPage({ searchParams }: Props) {
                 }`}
               >
                 {t.label}
-                {t.count > 0 && (
+                {t.count == null ? <span title="Anzahl nicht verfügbar">–</span> : t.count > 0 && (
                   <span className={`px-1.5 py-0.5 text-[9px] tracking-normal ${
                     active ? "bg-champagne text-ink" : "bg-champagne/15 text-champagne"
                   }`}>
@@ -345,7 +337,7 @@ export default async function InboxPage({ searchParams }: Props) {
             <p className="text-cream/45 text-sm mb-6">
               System-Hinweise und automatische Statusmeldungen.
             </p>
-            <SystemNotificationsList supabase={supabase} userId={profile.id} />
+            <SystemNotificationsList supabase={supabase} userId={profile.id} page={page} />
           </div>
         )}
 
