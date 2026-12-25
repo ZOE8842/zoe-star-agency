@@ -2,7 +2,7 @@
 
 import { useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
-import { sendMessage } from "./actions";
+import { useMessageSend } from "./useMessageSend";
 import { AttachmentField, type UploadedAttachment } from "@/components/AttachmentField";
 
 export interface RecipientOption {
@@ -34,8 +34,7 @@ export function ComposeForm({
   const [subject, setSubject] = useState("");
   const [body, setBody] = useState("");
   const [attachments, setAttachments] = useState<UploadedAttachment[]>([]);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const { send, loading, blocked, error, setError, onAttachmentBlocked } = useMessageSend();
 
   const filteredRecipients = useMemo(() => {
     if (!recipientOptions) return [];
@@ -69,8 +68,7 @@ export function ComposeForm({
       return;
     }
 
-    setLoading(true);
-    const result = await sendMessage({
+    const newId = await send({
       ...(isBroadcast
         ? { recipientGroup: "all_creators" as const }
         : { recipientId: targetId }),
@@ -79,26 +77,14 @@ export function ComposeForm({
       attachments: attachments.map((a) => a.path),
     });
 
-    if ("error" in result && result.error) {
-      setError(result.error);
-      setLoading(false);
-      return;
-    }
-
-    // Wenn die Server-Action die neue Message-ID zurueckgegeben hat,
-    // direkt zur Detail-Page springen — mit ?sent=1 fuer den
-    // Bestaetigungs-Banner. Sonst Fallback auf Inbox-Liste.
-    const newId = (result as { id?: string }).id;
-    if (newId) {
-      router.push(`/portal/inbox/${newId}?sent=1`);
-    } else {
-      router.push("/portal/inbox");
-    }
+    if (!newId) return;
+    router.push(`/portal/inbox/${newId}?sent=1`);
     router.refresh();
   }
 
   return (
-    <form onSubmit={submit} className="space-y-12">
+    <form onSubmit={submit}>
+      <fieldset disabled={loading} className="min-w-0 space-y-12">
       {/* Target-Switch — nur fuer Admin/Manager mit Broadcast-Recht */}
       {allowBroadcast && (
         <div>
@@ -238,11 +224,11 @@ export function ComposeForm({
         <p className="text-[10px] uppercase tracking-[0.3em] text-cream/35 mb-4">
           Anlagen
         </p>
-        <AttachmentField attachments={attachments} onChange={setAttachments} />
+        <AttachmentField attachments={attachments} onChange={setAttachments} onBlockedChange={onAttachmentBlocked} />
       </div>
 
       {error && (
-        <div className="border-l-2 border-red-500/40 pl-4 text-red-300/80 text-sm">
+        <div role="alert" className="border-l-2 border-red-500/40 pl-4 text-red-300/80 text-sm">
           {error}
         </div>
       )}
@@ -257,12 +243,13 @@ export function ComposeForm({
         </button>
         <button
           type="submit"
-          disabled={loading}
+          disabled={loading || blocked}
           className="btn-primary disabled:opacity-50"
         >
           {loading ? "Sende…" : "Nachricht senden"}
         </button>
       </div>
+      </fieldset>
     </form>
   );
 }

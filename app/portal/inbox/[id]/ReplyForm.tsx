@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
-import { sendMessage } from "../compose/actions";
+import { useMessageSend } from "../compose/useMessageSend";
 import { AttachmentField, type UploadedAttachment } from "@/components/AttachmentField";
 
 export function ReplyForm({
@@ -15,8 +15,7 @@ export function ReplyForm({
   const router = useRouter();
   const [body, setBody] = useState("");
   const [attachments, setAttachments] = useState<UploadedAttachment[]>([]);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const { send, loading, blocked, error, setError, onAttachmentBlocked } = useMessageSend();
   const [sent, setSent] = useState(false);
 
   async function submit(e: React.FormEvent) {
@@ -28,23 +27,17 @@ export function ReplyForm({
       return;
     }
 
-    setLoading(true);
-    const result = await sendMessage({
+    const newId = await send({
       recipientId,
       subject: defaultSubject,
       body: body.trim(),
       attachments: attachments.map((a) => a.path),
     });
 
-    if ("error" in result && result.error) {
-      setError(result.error);
-      setLoading(false);
-      return;
-    }
+    if (!newId) return;
 
     setSent(true);
     setBody("");
-    setLoading(false);
     router.refresh();
   }
 
@@ -58,6 +51,7 @@ export function ReplyForm({
 
   return (
     <form onSubmit={submit}>
+      <fieldset disabled={loading} className="min-w-0">
       <textarea
         rows={6}
         maxLength={5000}
@@ -68,11 +62,11 @@ export function ReplyForm({
       />
 
       <div className="mt-6">
-        <AttachmentField attachments={attachments} onChange={setAttachments} />
+        <AttachmentField attachments={attachments} onChange={setAttachments} onBlockedChange={onAttachmentBlocked} />
       </div>
 
       {error && (
-        <div className="border-l-2 border-red-500/40 pl-4 text-red-300/80 text-sm mt-4">
+        <div role="alert" className="border-l-2 border-red-500/40 pl-4 text-red-300/80 text-sm mt-4">
           {error}
         </div>
       )}
@@ -80,12 +74,13 @@ export function ReplyForm({
       <div className="flex justify-end mt-6">
         <button
           type="submit"
-          disabled={loading || body.trim().length < 5}
+          disabled={loading || blocked || body.trim().length < 5}
           className="text-champagne hover:text-champagne-300 text-[11px] uppercase tracking-[0.3em] inline-flex items-center min-h-[40px] px-3 disabled:opacity-30 disabled:cursor-not-allowed transition-colors"
         >
           {loading ? "Sende…" : "Antwort senden"}
         </button>
       </div>
+      </fieldset>
     </form>
   );
 }

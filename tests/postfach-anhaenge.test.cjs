@@ -14,7 +14,7 @@ function compile(file){
 }
 const download=compile("../app/api/messages/download/route.ts");
 const compose=compile("../app/portal/inbox/compose/actions.ts");
-function fixture(id,rows=[row],error=null){
+function fixture(id,rows=[row],error=null,fault=""){
   const signed=[],sent=[];
   const session={auth:{getUser:async()=>({data:{user:id?{id}:null}})},from(table){
     assert.equal(table,"messages");
@@ -33,11 +33,15 @@ function fixture(id,rows=[row],error=null){
   }};
   const admin={storage:{from:bucket=>({createSignedUrl:async p=>{
     assert.equal(bucket,"message-attachments");signed.push(p);return {data:{signedUrl:"local"}};
-  }})},from:table=>({insert(v){assert.equal(table,"messages");sent.push(v);return this},
-    select(){return this},single:async()=>({data:{id:"saved"}})})};
+  }})},from:table=>({insert(v){assert.equal(table,"messages");sent.push({...v});return this},
+    select(){return this},single:async()=>{
+      if(fault==="column"&&sent.length===1)return {error:{message:"private attachments missing"}};
+      if(fault==="empty")return {data:null};
+      return {data:{id:"saved"}};
+    }})};
   const modules={
     "next/server":{NextResponse:{json:(body,{status=200}={})=>({body,status})}},
-    "next/cache":{revalidatePath(){}},
+    "next/cache":{revalidatePath(){if(fault==="cache")throw Error("offline")}},
     "@/lib/notifications/center":{createNotification:async()=>{}},
     "@/lib/inbox/attachment-path":helper,
     "@/lib/supabase/server":{createClient:async()=>session},
@@ -48,6 +52,21 @@ function fixture(id,rows=[row],error=null){
   return {signed,sent,get:(p=path)=>api.GET({nextUrl:{searchParams:new URLSearchParams({path:p})}}),
     send:attachments=>api.sendMessage({recipientId:me,subject:"Beispiel",body:"Test",attachments})};
 }
+test("Bei Speicherfehler nie stillschweigend einen zweiten Versand ohne Anlage starten",async()=>{
+  const f=fixture(owner,[row],null,"column");
+  const result=await f.send([path]);
+  assert.equal(f.sent.length,1);
+  assert.deepEqual(f.sent[0].attachments,[path]);
+  assert.match(result.error,/nicht bestätigt/);
+  assert.doesNotMatch(result.error,/private/);
+});
+test("Fehlende Quittung ist kein Erfolg, Cachefehler macht einen bestätigten Versand nicht rückgängig",async()=>{
+  const missing=fixture(owner,[row],null,"empty");
+  assert.match((await missing.send([])).error,/nicht bestätigt/);
+  const cache=fixture(owner,[row],null,"cache");
+  assert.equal((await cache.send([path])).id,"saved");
+  assert.equal(cache.sent.length,1);
+});
 test("Absender, tatsächlicher Empfänger und Rundnachricht, auch bei erneutem Versand",async()=>{
   for(const f of [fixture(owner),fixture(me,[{...row,recipient_id:other},row]),fixture(other,[{...row,recipient_group:"all_creators",recipient_id:null}])]){
     assert.equal((await f.get()).status,200);

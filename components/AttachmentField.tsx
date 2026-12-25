@@ -19,9 +19,11 @@ function formatSize(b: number): string {
 export function AttachmentField({
   attachments,
   onChange,
+  onBlockedChange,
 }: {
   attachments: UploadedAttachment[];
   onChange: (next: UploadedAttachment[]) => void;
+  onBlockedChange: (blocked: boolean) => void;
 }) {
   const fileInput = useRef<HTMLInputElement>(null);
   const [loading, setLoading] = useState(false);
@@ -29,28 +31,35 @@ export function AttachmentField({
 
   async function handleFile(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
-    if (!file) return;
+    if (!file || loading) return;
+    const input = e.target;
     setError(null);
     setLoading(true);
+    onBlockedChange(true);
 
-    // Client-Side Compression bei Bildern (umgeht Vercel 4.5 MB Body-Limit)
-    const compressed = await compressImageIfNeeded(file);
-    const fd = new FormData();
-    fd.append("file", compressed);
-    const res = await fetch("/api/messages/upload", {
-      method: "POST",
-      body: fd,
-    });
-    const data = await res.json();
-    setLoading(false);
-
-    if (!res.ok) {
-      setError(data.error || "Upload fehlgeschlagen.");
-      return;
+    try {
+      const compressed = await compressImageIfNeeded(file);
+      const fd = new FormData();
+      fd.append("file", compressed);
+      const res = await fetch("/api/messages/upload", { method: "POST", body: fd });
+      if (!res.ok) {
+        setError(res.status === 413 ? "Die Anlage ist zu groß." : "Die Anlage konnte nicht hochgeladen werden.");
+        return;
+      }
+      const data = await res.json();
+      if (typeof data?.path !== "string" || !data.path || typeof data.name !== "string" ||
+          !Number.isFinite(data.size) || typeof data.mime !== "string") {
+        setError("Der Upload wurde nicht vollständig bestätigt.");
+        return;
+      }
+      onChange([...attachments, data]);
+      onBlockedChange(false);
+    } catch {
+      setError("Upload unterbrochen. Bitte die Datei erneut auswählen.");
+    } finally {
+      input.value = "";
+      setLoading(false);
     }
-
-    onChange([...attachments, data]);
-    if (fileInput.current) fileInput.current.value = "";
   }
 
   function remove(idx: number) {
@@ -81,6 +90,7 @@ export function AttachmentField({
               </span>
               <button
                 type="button"
+                disabled={loading}
                 onClick={() => remove(i)}
                 className="text-cream/30 hover:text-champagne text-[10px] uppercase tracking-[0.3em] shrink-0"
               >
@@ -101,8 +111,12 @@ export function AttachmentField({
       </button>
 
       {error && (
-        <p className="border-l-2 border-red-500/40 pl-4 text-red-300/80 text-sm mt-3">
+        <p role="alert" className="border-l-2 border-red-500/40 pl-4 text-red-300/80 text-sm mt-3">
           {error}
+          <button type="button" className="ml-2 underline" disabled={loading}
+            onClick={() => { setError(null); onBlockedChange(false); }}>
+            Ohne diese Anlage fortfahren
+          </button>
         </p>
       )}
     </div>
