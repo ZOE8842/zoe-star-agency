@@ -48,6 +48,8 @@
 --   Die Kandidatenregel steht abgegrenzt in live_ist_kandidat (0088 sollte sie mitnutzen).
 --
 -- Tests: tests/scout-zugang-0089-db.test.mjs (PGlite), supabase/drafts/0089_paralleltest.mjs (Postgres 17).
+-- Gemeinsamer Test 0088+0089 (00, 25.12.): PASS, 320 Faelle, beide Reihenfolgen und Rueckwege.
+-- Rueckweg-Massstab ist die normierte md5 (live_decide f00809b7…), nicht die rohe (siehe Rueckweg-Kopf).
 -- Rueckweg: 0089_scout_rollen_neu_bestaetigen_rueckweg_ENTWURF.sql (live_decide, live_hide_for_me,
 -- live_unhide_for_me aus 0071 v1.2 wiederherstellen, neue Funktionen und portal_scout_access entfernen).
 -- =============================================================================

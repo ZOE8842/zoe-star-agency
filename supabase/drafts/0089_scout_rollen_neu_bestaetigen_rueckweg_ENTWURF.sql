@@ -5,6 +5,10 @@
 -- live_hide_for_me, live_unhide_for_me), danach die neuen
 -- Funktionen und die Freigabeliste entfernen. Entscheidungen und Protokoll bleiben erhalten.
 -- VORHER die Freigabeliste sichern (Namen der Scouts): danach stehen im Protokoll nur noch UUIDs.
+-- Pruefmassstab (00, gemeinsamer Test 0088+0089): der Rueckweg stellt die Funktionen FACHLICH her,
+-- nicht byte-gleich. Massgeblich ist die normierte md5 (CR, Zeilenkommentare, Leerraum entfernt):
+-- live_decide = f00809b75e5f2d41d1495134bf394c41. Die rohe md5(pg_get_functiondef) weicht ab
+-- (Produktion 63aee93e…, nach diesem Rueckweg z. B. c5b0573a…), weil 0071 v1.2 Kommentarzeilen enthaelt.
 -- =============================================================================
 
 begin;

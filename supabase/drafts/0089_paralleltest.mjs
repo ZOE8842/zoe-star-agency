@@ -124,7 +124,11 @@ try {
   out.abweichungen.push(`Abbruch: ${e.message}`)
 } finally {
   try { await server.stop() } catch {}
-  rmSync(DIR, {recursive: true, force: true})
+  // 00 P3c: unter Windows kurz nach dem Serverstopp teils EPERM -> mit kurzer Wartezeit wiederholen
+  for (let i = 0; i < 10; i++) {
+    try { rmSync(DIR, {recursive: true, force: true}); break }
+    catch (e) { if (i === 9) out.abweichungen.push(`Aufraeumen: ${e.code || e.message}`); else await new Promise((r) => setTimeout(r, 300 * (i + 1))) }
+  }
   out.ergebnis = out.abweichungen.length ? 'abweichung' : 'bestanden'
   writeFileSync(new URL('./ergebnis_parallel_0089.json', import.meta.url), JSON.stringify(out, null, 1))
   console.log(JSON.stringify(out))
