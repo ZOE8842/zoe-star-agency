@@ -24,10 +24,13 @@ async function db({mit0089 = true} = {}) {
     create role anon; create role authenticated; create role service_role bypassrls;
     create schema auth;
     create function auth.uid() returns uuid language sql stable as $$ select nullif(current_setting('test.uid', true), '')::uuid $$;
+    create function auth.jwt() returns jsonb language sql stable as
+      $$ select jsonb_build_object('aal', coalesce(nullif(current_setting('test.aal', true), ''), 'aal2')) $$;
     create function public.portal_is_allowed_admin() returns boolean language sql stable as $$ select auth.uid() = '${A}'::uuid $$;
     create function public.portal_access_ok() returns boolean language sql stable as
       $$ select coalesce(current_setting('test.pause', true), '') <> '1' or public.portal_is_allowed_admin() $$;
     grant usage on schema auth to authenticated; grant execute on function auth.uid() to authenticated;
+    grant execute on function auth.jwt() to authenticated;
   `)
   await pg.exec(read('supabase/migrations/0068_live_scouting.sql'))
   await pg.exec(read('supabase/drafts/0071_zoe11_reservierung_ausblenden_ENTWURF.sql'))
@@ -331,4 +334,28 @@ test('Pruefer-Runde 2: Rueckgabe nach Marktentzug, lange Begruendung, Creator in
   await d.pg.query(`update public.live_decisions set state = 'green', version = 3, market = 'FR', checked_at = now() where creator_id = 'secF'`)
   assert.deepEqual((await d.rows(S2, `select * from public.live_reserved_ids('DE')`)).map((r) => Object.values(r)[0]), ['secF'])
   assert.deepEqual(await d.rows(S2, `select * from public.scout_decision_states('DE')`), [{creator_id: 'secF', state: 'green', version: 3}])
+})
+
+test('Pruefer-Runde 3: ohne zweiten Faktor (aal1) kein Scout-Zugriff, Admin unberuehrt; Feed-Fehlerzeit; Team nie im Stand', async () => {
+  const d = await db()
+  await seed(d.pg, 'secA', '1001')
+  await d.pg.query(`select set_config('test.aal', 'aal1', false)`)
+  for (const [sql] of AKTIONEN) await d.nein(S2, sql)
+  await d.nein(S2, `select public.live_unhide_for_me('secA')`)
+  await d.nein(S2, `select public.live_decide('secA', 'DE', '', 'undo', 1)`)
+  assert.equal(await d.one(S2, `select public.portal_is_scout()`), false)
+  assert.equal((await d.rows(A, `select * from public.scout_rooms('DE')`)).length, 1)
+  await d.pg.query(`select set_config('test.aal', '', false)`)
+  assert.equal((await d.rows(S2, `select * from public.scout_rooms('DE')`)).length, 1)
+  // Feed-Zustand mit Fehlerzeit
+  await d.pg.query(`insert into public.live_source_health (service, market, state, last_success_at, last_error_at, reported_at)
+    values ('scout_feed', 'DE', 'degraded', now() - interval '3 minutes', now() - interval '1 minute', now())`)
+  const f = await d.rows(S2, `select * from public.scout_feed_state('DE')`)
+  assert.ok(f[0].last_error_at)
+  // eigener Creator mit Entscheidungszeile erscheint weder im Stand noch in der Vergabe
+  await seed(d.pg, 'secT', '1009', {team: true})
+  await d.pg.query(`insert into public.live_decisions (creator_id, handle, market, room_id, state, version, decided_by)
+    values ('secT', 't.1009', 'DE', '1009', 'red', 1, $1)`, [A])
+  assert.ok(!(await d.rows(S2, `select * from public.scout_decision_states('DE')`)).some((r) => r.creator_id === 'secT'))
+  assert.ok(!(await d.rows(S2, `select * from public.live_reserved_ids('DE')`)).some((r) => Object.values(r)[0] === 'secT'))
 })

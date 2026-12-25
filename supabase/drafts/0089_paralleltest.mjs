@@ -57,6 +57,7 @@ try {
     create role anon; create role authenticated; create role service_role;
     create schema auth;
     create function auth.uid() returns uuid language sql stable as $$ select nullif(current_setting('test.uid', true), '')::uuid $$;
+    create function auth.jwt() returns jsonb language sql stable as $$ select '{"aal": "aal2"}'::jsonb $$;
     create function public.portal_is_allowed_admin() returns boolean language sql stable as $$ select auth.uid() = '${A}'::uuid $$;
     create function public.portal_access_ok() returns boolean language sql stable as $$ select true $$;`)
   await setup.query(read('supabase/migrations/0068_live_scouting.sql'))

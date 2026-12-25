@@ -11,6 +11,8 @@
 --     verweigern dieselbe Pruefung portal_scout_markt_ok(). Admins unveraendert.
 --   2 Persoenlich, widerrufbar: je Zeile user_id, Name (label, Pflicht), granted_by (Pflicht),
 --     revoked_at. Keine Registrierung, kein Schreibrecht fuer authenticated.
+--     Vergabeablauf (App): das Konto braucht eine profiles-Zeile mit Rolle ungleich 'creator'
+--     (sonst greifen Onboarding-/Status-Weiterleitungen) und einen eingerichteten zweiten Faktor.
 --   3 Maerkte je Zugang: markets text[] (Standard leer = kein Markt). Jede Lese- und Aktions-
 --     funktion prueft den Markt serverseitig.
 --   4 Reservierungsdauer unveraendert (keine Frist). Neu: administrative Freigabe
@@ -67,13 +69,16 @@ alter table public.portal_scout_access enable row level security;
 revoke all on table public.portal_scout_access from public, anon, authenticated;
 grant select, insert, update on table public.portal_scout_access to service_role;
 
--- Scout = freigegeben, nicht widerrufen, ausserhalb der Portalpause (Vorgabe 1)
+-- Scout = freigegeben, nicht widerrufen, Sitzung mit zweitem Faktor (aal2, Vorgabe 9), ausserhalb der
+-- Portalpause (Vorgabe 1)
 create or replace function public.portal_is_scout()
 returns boolean
 language sql stable security definer
 set search_path = pg_catalog, public
 as $$
+  -- Pruefer P1 (Runde 3): zweiter Faktor auch in der Datenbank (sonst direkter PostgREST-Zugriff mit aal1)
   select auth.uid() is not null
+     and coalesce(auth.jwt() ->> 'aal', '') = 'aal2'
      and public.portal_access_ok()
      and exists (select 1 from public.portal_scout_access s
                   where s.user_id = auth.uid() and s.revoked_at is null)
@@ -195,7 +200,8 @@ begin
   return query select d.creator_id from public.live_decisions d
                 where d.state in ('green', 'red')
                   and (d.market = p_market or exists (select 1 from public.live_rooms r where r.creator_id = d.creator_id
-                         and r.market = p_market and r.status_at >= now() - interval '6 hours'));
+                         and r.market = p_market and r.status_at >= now() - interval '6 hours'))
+                  and not exists (select 1 from public.live_rooms t where t.creator_id = d.creator_id and t.is_team);
 end;
 $$;
 
@@ -213,14 +219,15 @@ begin
   -- fuer Creator, die in diesem Markt in den letzten 6 h gesichtet wurden
   return query select d.creator_id, d.state, d.version from public.live_decisions d
                 where exists (select 1 from public.live_rooms r where r.creator_id = d.creator_id and r.market = p_market
-                                and r.status_at >= now() - interval '6 hours');
+                                and r.status_at >= now() - interval '6 hours')
+                  and not exists (select 1 from public.live_rooms t where t.creator_id = d.creator_id and t.is_team);
 end;
 $$;
 
 -- Zustand des Scout-Feeds im Markt (nur service scout_feed, nur Zustand und Zeiten): ohne aktuellen
 -- Feed zeigt die Scout-Ansicht keine Kandidaten (wie die Admin-Ansicht, sourceState)
 create or replace function public.scout_feed_state(p_market text)
-returns table (state text, last_success_at timestamptz, reported_at timestamptz, last_error_kind text)
+returns table (state text, last_success_at timestamptz, last_error_at timestamptz, reported_at timestamptz, last_error_kind text)
 language plpgsql stable security definer
 set search_path = pg_catalog, public
 as $$
@@ -228,7 +235,7 @@ begin
   if not public.portal_scout_markt_ok(p_market) then
     raise exception 'not_allowed' using errcode = '42501';
   end if;
-  return query select h.state, h.last_success_at, h.reported_at, h.last_error_kind
+  return query select h.state, h.last_success_at, h.last_error_at, h.reported_at, h.last_error_kind
                  from public.live_source_health h
                 where h.service = 'scout_feed' and h.market in (p_market, 'ALL');
 end;

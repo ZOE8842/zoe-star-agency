@@ -105,7 +105,7 @@ export async function loadScout(sb: ScoutRpc, market: ZoeMarket, now: number, vi
   }
   // Feed-Zustand wie in der Admin-Ansicht; ohne aktuellen Feed keine Kandidaten (fail-closed)
   const health: HealthRow[] = feed.map((h) => ({ service: "scout_feed", market, state: String(h.state ?? "unknown"),
-    lastSuccessAt: ms(h.last_success_at), lastErrorAt: null, lastErrorKind: typeof h.last_error_kind === "string" ? h.last_error_kind : null,
+    lastSuccessAt: ms(h.last_success_at), lastErrorAt: ms(h.last_error_at), lastErrorKind: typeof h.last_error_kind === "string" ? h.last_error_kind : null,
     reportedAt: ms(h.reported_at) }));
   const feedState = sourceState(health, "scout_feed", market, now, FEED_TTL_MS);
   const shown = feedState === "ok"

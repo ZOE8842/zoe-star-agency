@@ -130,3 +130,10 @@ test('Serverzugang: Pause ueber getAuthedProfile, zweiter Faktor aal2, dann port
   assert.match(s, /if \(error \|\| ok !== true\) redirect\("\/portal"\)/)
   assert.doesNotMatch(s, /requireAdmin|portal_is_allowed_admin|SERVICE_ROLE/)
 })
+
+test('Pruefer P2-f: Fehler nach dem letzten Erfolg -> Feed nicht ok, keine freien Profile (wie Admin)', async () => {
+  const r = await Z.loadScout(client(daten({scout_feed_state: [{state: 'degraded', last_success_at: iso(3), last_error_at: iso(1),
+    reported_at: iso(1), last_error_kind: 'x'}]})), 'DE', now, 'u-s1')
+  assert.ok(r.ok && r.feed !== 'ok')
+  assert.equal(r.profiles.filter((p) => p.eligible === 'free').length, 0)
+})
