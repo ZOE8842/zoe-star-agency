@@ -279,7 +279,7 @@ test('Quelltext: keine Protokollierung, nur 0090-RPCs, Bearer wie live-refresh, 
     assert.doesNotMatch(s, /console\.|Sentry|captureException|logger/, p)
     assert.doesNotMatch(s, /\.from\(/, p)
     assert.doesNotMatch(s, /process\.env\.[A-Z_]*BEARER/, p)  // Bearer nur ueber sync-auth
-    for (const m of s.matchAll(/rpc\(\s*"([a-z_]+)"/g)) assert.match(m[1], /^euler_agentursuche_(offen|uebernahme|ergebnis)$/, p)
+    for (const m of s.matchAll(/rpc\(\s*"([a-z_]+)"/g)) assert.match(m[1], /^euler_agentursuche_(offen|uebernahme|ergebnis|zugang_melden)$/, p)
   }
   for (const p of dateien.slice(0, 3)) assert.match(read(p), /checkLiveSyncAuth\(request\)/, p)
 })
@@ -383,4 +383,117 @@ test('Codex 5: Suchtextlaenge in Codepoints wie SQL; ein unerwarteter Eintrag wi
   assert.equal(x.body.count, 2); assert.equal(x.body.items.length, 2); assert.equal(x.body.uebersprungen, 1)
   assert.ok(!JSON.stringify(x.body).includes('geheim'))
   assert.equal(r.body.uebersprungen, 0)
+})
+
+// ---------------------------------------------------------------------------------------------------------
+// Stand 04 @ 6ff08a0: Zustand-Route und doppelte agency_id
+
+test('ergebnis: doppelte agency_id -> 409 schon in der Route (kein RPC-Aufruf)', async () => {
+  const pg = await db(); const aufrufe = verbinde(pg)
+  const {id, token} = await uebernommen(pg)
+  const m = await jetzt(pg)
+  aufrufe.length = 0
+  const r = await melde(id, token, {status: 'ok', treffer: [{agency_id: '5', name: 'A'}, {agency_id: '5', name: 'B'}], has_more: false, messzeit: m})
+  assert.equal(r.status, 409); assert.deepEqual(r.body, {code: 409})
+  assert.deepEqual(aufrufe, [])
+  assert.equal((await melde(id, token, {status: 'ok', treffer: [{agency_id: '5', name: 'A'}, {agency_id: '6', name: 'A'}], has_more: false, messzeit: m})).status, 200)
+})
+
+const ZST = () => import(url(stripTypeScriptTypes(read('app/api/sync/agentursuche/zustand/route.ts'))
+  .replace('"next/server"', href('next/server.js'))
+  .replace('"@supabase/supabase-js"', JSON.stringify(fakeSupabase))
+  .replace('"@/lib/security/sync-auth"', JSON.stringify(auth))
+  .replace('"@/lib/euler/agentursuche-sync"', JSON.stringify(lib))))
+const zugangDb = async (pg) => (await pg.query(`select zugang, grund, zeit from public.euler_agentursuche_zugang where id = 1`)).rows[0]
+
+test('zustand: Bearer wie die anderen Routen, Groessenlimit, Fehler ohne Details', async () => {
+  const Z = await ZST()
+  const pg = await db(); const aufrufe = verbinde(pg)
+  const ok = {zugang: 'bereit', zeit: await jetzt(pg)}
+  for (const b of [null, 'falsch']) assert.equal((await post(Z, ok, b)).status, 401)
+  assert.deepEqual(aufrufe, [])
+  const s = zaehlStrom(200)
+  assert.equal((await postStrom(Z, s.stream)).status, 413); assert.ok(s.gelesen <= 42)
+  assert.equal((await postStrom(Z, zaehlStrom(200).stream, {'content-length': '200000'})).status, 413)
+  assert.equal((await post(Z, 'kein json')).status, 400)
+  globalThis.__agsyncSb = () => { throw new Error('geheim') }
+  const x = await ab(await post(Z, ok))
+  assert.equal(x.status, 500); assert.deepEqual(x.body, {ok: false, reason: 'failed'}); assert.equal(x.cache, 'no-store')
+})
+
+test('zustand: gueltige Meldungen 200, aelterer Zustand ueberschreibt keinen neueren', async () => {
+  const Z = await ZST()
+  const pg = await db(); verbinde(pg)
+  const t = Date.parse(await jetzt(pg))
+  const iso = (ms) => new Date(ms).toISOString().replace('Z', '+00:00')
+  let r = await ab(await post(Z, {zugang: 'halt', grund: 'zugang_abgelehnt', zeit: iso(t)}))
+  assert.equal(r.status, 200); assert.deepEqual(r.body, {code: 200}); assert.equal(r.cache, 'no-store')
+  assert.equal((await zugangDb(pg)).zugang, 'halt')
+  r = await ab(await post(Z, {zugang: 'bereit', zeit: iso(t - 60_000)}))  // aelter: 200, aber keine Aenderung
+  assert.equal(r.status, 200); assert.equal((await zugangDb(pg)).zugang, 'halt')
+  assert.equal((await post(Z, {zugang: 'kontingent_erschoepft', grund: 'kontingent_erschoepft', zeit: iso(t + 1000)})).status, 200)
+  assert.equal((await zugangDb(pg)).zugang, 'kontingent_erschoepft')
+  assert.equal((await post(Z, {zugang: 'kontingent_erschoepft', zeit: iso(t + 2000)})).status, 200)  // grund optional
+  // Python isoformat() mit Mikrosekunden und Offset
+  assert.equal((await post(Z, {zugang: 'bereit', zeit: new Date(t + 3000).toISOString().replace(/\.(\d{3})Z$/, '.$1000+01:00').replace(/T(\d{2})/, (a, h) => 'T' + String((+h + 1) % 24).padStart(2, '0'))})).status, 200)
+})
+
+test('zustand: strikter Koerper, unzulaessige Werte -> 409 ohne RPC', async () => {
+  const Z = await ZST()
+  const pg = await db(); const aufrufe = verbinde(pg)
+  const jetztIso = await jetzt(pg)
+  const t = Date.parse(jetztIso)
+  const iso = (ms) => new Date(ms).toISOString()
+  aufrufe.length = 0
+  for (const b of [
+    {zugang: 'aus', zeit: jetztIso}, {zugang: 'BEREIT', zeit: jetztIso}, {zeit: jetztIso}, {zugang: 'bereit'},
+    {zugang: 'bereit', grund: 'halt', zeit: jetztIso}, {zugang: 'halt', grund: 'Halt!', zeit: jetztIso},
+    {zugang: 'halt', grund: 'x'.repeat(41), zeit: jetztIso}, {zugang: 'bereit', zeit: jetztIso, extra: 1},
+    {zugang: 'bereit', zeit: jetztIso.replace('Z', '')}, {zugang: 'bereit', zeit: '2026-02-31T12:00:00Z'},
+    {zugang: 'bereit', zeit: 'gestern'}, {zugang: 'bereit', zeit: 12345}, {zugang: 'bereit', zeit: iso(t + 6 * 60_000)},
+    {zugang: 'halt', grund: null, zeit: jetztIso, x: null}, [], null,
+  ]) {
+    const r = await ab(await post(Z, b))
+    assert.equal(r.status, 409, JSON.stringify(b)); assert.deepEqual(r.body, {code: 409})
+  }
+  assert.deepEqual(aufrufe, [])
+  assert.equal((await zugangDb(pg)).zugang, null)
+  assert.equal((await post(Z, {zugang: 'bereit', zeit: iso(t + 4 * 60_000)})).status, 200)  // bis 5 min Zukunft
+})
+
+test('zustand: Quelltext nur RPC euler_agentursuche_zugang_melden, keine Protokollierung, Bearer wie live-refresh', () => {
+  const s = read('app/api/sync/agentursuche/zustand/route.ts')
+  assert.match(s, /checkLiveSyncAuth\(request\)/)
+  assert.doesNotMatch(s.replace(/^\s*\/\/.*$/gm, ''), /console\.|Sentry|\.from\(|rpc\(/)
+  const l = read('lib/euler/agentursuche-sync.ts')
+  assert.match(l, /rpc\("euler_agentursuche_zugang_melden"/)
+})
+
+test('Adapter tools/euler_agentursuche_sync.py (04 @ 6ff08a0): Koerperform ohne Nullwerte wird angenommen', async () => {
+  // ergebnis(): id, token, status und treffer immer; grund/has_more/messzeit nur, wenn nicht None
+  const adapter = (id, token, payload) => {
+    const k = {id, token}
+    for (const f of ['status', 'grund', 'treffer', 'has_more', 'messzeit']) {
+      if (f in payload && (payload[f] !== null || f === 'status' || f === 'treffer')) k[f] = payload[f]
+    }
+    return k
+  }
+  for (const [status, grund] of [['ok', null], ['leer', null], ['abgelehnt', 'zugang_abgelehnt'], ['unklar', 'ausgang_unklar'],
+    ['gesperrt', 'halt'], ['fehler', 'api_error'], ['ungueltig', 'parameter_ungueltig']]) {
+    const pg = await db(); verbinde(pg)
+    const {id, token} = await uebernommen(pg)
+    const m = status === 'ok' || status === 'leer' ? await jetzt(pg) : null
+    const payload = {status, grund, treffer: status === 'ok' ? ERG : [], has_more: status === 'ok' || status === 'leer' ? false : null, messzeit: m}
+    const r = await ab(await post(ERGR, adapter(id, token, payload)))
+    assert.equal(r.status, 200, status); assert.deepEqual(r.body, {code: 200})
+  }
+  // offen(): GET ?limit=3; uebernahme(): {id}; zustand(): Nullwerte weggelassen
+  const Z = await ZST()
+  const pg = await db(); verbinde(pg)
+  const a = await anfragen(pg, 'ZOE STAR')
+  const o = await ab(await get('?limit=3'))
+  assert.equal(o.status, 200); assert.equal(o.body.items[0].id, a.id)
+  const u = await ab(await post(UEB, {id: o.body.items[0].id}))
+  assert.equal(u.body.code, 200); assert.equal(u.body.id, o.body.items[0].id); assert.ok(u.body.token)
+  assert.equal((await post(Z, {zugang: 'bereit', zeit: await jetzt(pg)})).status, 200)
 })

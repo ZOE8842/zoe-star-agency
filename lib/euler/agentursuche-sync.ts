@@ -1,7 +1,7 @@
 // Agentursuche (Weg b, TAKT-1732) · Logik der Sync-Endpunkte fuer den Haupt-PC · ENTWURF.
 // Vertrag: tools/EULER_AGENTURSUCHE_VERTRAG.md (Agent 04), Datenbank: supabase/entwurf/0090 (NICHT eingespielt).
 // Die Routen unter app/api/sync/agentursuche/* rufen nur diese Funktionen; diese rufen nur die 0090-RPCs
-// euler_agentursuche_offen / _uebernahme / _ergebnis (service_role). Kein Tabellenzugriff.
+// euler_agentursuche_offen / _uebernahme / _ergebnis / _zugang_melden (service_role). Kein Tabellenzugriff.
 // Datenschutz: Suchtexte, Tokens und Treffer werden nie protokolliert (kein console, kein Sentry) und
 // Fehlermeldungen der Datenbank nie nach aussen gegeben.
 // Die Datenbank prueft alles noch einmal (euler__grund_ok, euler__treffer_ok); die Route lehnt vorher ab,
@@ -173,7 +173,10 @@ const ErgebnisBody = z.object({
   token: UUID,
   status: z.enum(STATUS),
   grund: z.string().regex(/^[a-z0-9_]{1,40}$/).nullable().optional(),
-  treffer: z.array(Treffer).max(25).nullable().optional(),
+  // doppelte agency_id -> 409, wie euler__treffer_ok (Stand 04 @ 6ff08a0)
+  treffer: z.array(Treffer).max(25)
+    .refine((t) => new Set(t.map((x) => x.agency_id)).size === t.length, "agency_id doppelt")
+    .nullable().optional(),
   has_more: z.boolean().nullable().optional(),
   messzeit: z.string().max(40).refine(messzeitGueltig, "messzeit").nullable().optional(),
 }).strict(); // kein erledigt_at, keine Rohdaten, keine Zusatzfelder
@@ -215,6 +218,36 @@ export async function melden(sb: RpcClient, raw: unknown): Promise<Antwort> {
     p_has_more: e.status === "ok" || e.status === "leer" ? e.has_more : null,
     p_messzeit: messzeitFuerDb(e.messzeit),
   });
+  if (r.error) return dbFehler(r.error);
+  const code = (r.data as { code?: unknown } | null)?.code;
+  if (code === 200) return { status: 200, body: { code: 200 } };
+  if (code === 409) return KONFLIKT;
+  return INTERN;
+}
+
+// ---------------------------------------------------------------------------------------------------------
+// POST zustand {zugang, grund?, zeit} (Vertrag Abschnitt 5, Stand 04 @ 6ff08a0)
+// Zugangszustand des Haupt-PC, damit die Ansicht einen Halt des Euler-Zugangs zeigt. Ein aelterer Zustand
+// ueberschreibt keinen neueren (prueft die Datenbank; Antwort trotzdem 200).
+export const ZUGAENGE = ["bereit", "halt", "kontingent_erschoepft"] as const;
+export const ZUKUNFT_MAX_MS = 5 * 60_000; // Uhrabweichung des Haupt-PC
+
+const ZustandBody = z.object({
+  zugang: z.enum(ZUGAENGE),
+  grund: z.string().regex(/^[a-z0-9_]{1,40}$/).nullable().optional(),
+  // zeit = Uhrzeit des Haupt-PC; Pflicht mit Zeitzone und kalendarisch gueltig
+  zeit: z.string().max(40).refine((t) => messzeitGueltig(t) && MIT_ZONE.test(t), "zeit"),
+}).strict();
+
+export async function zustandMelden(sb: RpcClient, raw: unknown, jetzt: number = Date.now()): Promise<Antwort> {
+  const p = ZustandBody.safeParse(raw);
+  if (!p.success) return KONFLIKT;
+  const d = p.data;
+  // grund nur bei halt oder kontingent_erschoepft
+  if (d.zugang === "bereit" && d.grund != null) return KONFLIKT;
+  // hoechstens 5 Minuten in der Zukunft (die Datenbank prueft dasselbe noch einmal)
+  if (Date.parse(d.zeit) > jetzt + ZUKUNFT_MAX_MS) return KONFLIKT;
+  const r = await sb.rpc("euler_agentursuche_zugang_melden", { p_zugang: d.zugang, p_grund: d.grund ?? null, p_zeit: d.zeit });
   if (r.error) return dbFehler(r.error);
   const code = (r.data as { code?: unknown } | null)?.code;
   if (code === 200) return { status: 200, body: { code: 200 } };

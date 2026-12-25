@@ -208,3 +208,29 @@ test('0090: Warnung bei ueberfaelligem Loeschlauf in den Admin-Antworten, Auftra
   assert.equal(r.warnung, 'loeschlauf_ueberfaellig')
   assert.deepEqual(Object.keys(r.auftrag).sort(), ADMIN_FELDER)
 })
+
+test('0090: doppelte agency_id in der Trefferliste wird abgelehnt (409)', async () => {
+  const pg = await db()
+  const a = (await anfragen(pg, 'ZOE STAR')).auftrag
+  const t = (await uebernahme(pg, a.id)).token
+  assert.equal((await ergebnis(pg, a.id, t, 'ok', {treffer: [{agency_id: '5', name: 'A'}, {agency_id: '5', name: 'B'}], has_more: false})).code, 409)
+  assert.equal((await ergebnis(pg, a.id, t, 'ok', {treffer: [{agency_id: '5', name: 'A'}, {agency_id: '6', name: 'B'}], has_more: false})).code, 200)
+})
+
+test('0090: Zugangszustand melden und in den Admin-Antworten anzeigen', async () => {
+  const pg = await db()
+  const melden = (z, g, t) => als(pg, 'service_role', null, `select public.euler_agentursuche_zugang_melden($1, $2, $3::timestamptz) r`, [z, g, t]).then(r0)
+  let r = await anfragen(pg, 'ZOE STAR')
+  assert.equal(r.zugang, null)
+  assert.equal((await melden('halt', 'zugang_abgelehnt', await jetzt(pg))).code, 200)
+  r = await ansicht(pg, r.auftrag.id)
+  assert.equal(r.zugang.zugang, 'halt'); assert.equal(r.zugang.grund, 'zugang_abgelehnt')
+  assert.deepEqual(Object.keys(r.auftrag).sort(), ADMIN_FELDER)
+  assert.equal((await melden('offen', null, await jetzt(pg))).code, 409)
+  assert.equal((await melden('bereit', 'x', await jetzt(pg))).code, 409)
+  assert.equal((await melden('halt', 'Bearer abc', await jetzt(pg))).code, 409)
+  const alt = new Date(Date.now() - 3600_000).toISOString()
+  assert.equal((await melden('bereit', null, alt)).code, 200)  // aelter: ueberschreibt nicht
+  assert.equal((await ansicht(pg, r.auftrag.id)).zugang.zugang, 'halt')
+  await assert.rejects(als(pg, 'authenticated', ADMIN, `select public.euler_agentursuche_zugang_melden('bereit', null, now())`))
+})
