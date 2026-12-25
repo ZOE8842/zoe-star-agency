@@ -70,14 +70,18 @@ function ZugangBox({ zugang, abrufbar }: { zugang: Zugang | null; abrufbar: bool
 }
 
 function AuftragBox({ auftrag, verworfen, wiederverwendet }: { auftrag: Auftrag; verworfen: boolean; wiederverwendet: boolean }) {
+  // Die Anzeige verwirft z. B. rein unsichtbare Namen aus aelteren
+  // Antworten. Ohne lesbare Treffer ist ein gemeldetes "ok" kein Erfolg.
+  const unlesbar = auftrag.status === "ok" && auftrag.treffer.length === 0;
+  const status = unlesbar ? "fehler" : auftrag.status;
   const messzeit = berlinZeit(auftrag.messzeit);
   const angefragt = berlinZeit(auftrag.angefragt_at);
   return (
-    <section style={S.box} data-status={auftrag.status}>
+    <section style={S.box} data-status={status}>
       <h2 style={{ fontSize: 18, margin: "0 0 8px" }}>Auftrag · Markt {auftrag.bereich}</h2>
-      {wiederverwendet && <p style={S.hinweis}>{TEXT.wiederverwendet}</p>}
+      {wiederverwendet && !unlesbar && <p style={S.hinweis}>{TEXT.wiederverwendet}</p>}
       <dl style={S.dl}>
-        <dt>Status</dt><dd style={{ margin: 0 }}>{STATUS_TEXT[auftrag.status]}</dd>
+        <dt>Status</dt><dd style={{ margin: 0 }}>{STATUS_TEXT[status]}</dd>
         {auftrag.grund && <><dt>Grund</dt><dd style={{ margin: 0 }}><code>{auftrag.grund}</code></dd></>}
         <dt>Messzeit</dt><dd style={{ margin: 0 }}>{messzeit ?? "keine gültige Messzeit"}</dd>
         <dt>Angefragt</dt><dd style={{ margin: 0 }}>{angefragt ?? "unbekannt"}</dd>
@@ -87,7 +91,8 @@ function AuftragBox({ auftrag, verworfen, wiederverwendet }: { auftrag: Auftrag;
           <a href={`/portal/admin/agentursuche?id=${auftrag.id}`}>Stand neu laden</a>
         </p>
       )}
-      {auftrag.status === "ok" && (
+      {unlesbar && <p role="alert" style={S.stoerung}>Keine lesbaren Treffer in der Antwort. Das Suchergebnis lässt sich nicht beurteilen.</p>}
+      {status === "ok" && (
         <div style={{ marginTop: 12 }}>
           <p style={S.hinweis}><strong>{TEXT.keinNachweis}</strong> {TEXT.katalog}</p>
           <ul style={{ margin: 0, paddingLeft: 20 }}>

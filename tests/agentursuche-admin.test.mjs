@@ -214,6 +214,19 @@ test('Treffer als Text: HTML maskiert, nur agency_id + Bezeichnung, kein Link, H
   assert.equal((html.match(/<button/g) || []).length, 1)              // nur "Suche anfragen"
 })
 
+test('0090: ok ohne lesbare Treffer zeigt einen Fehler und keine Erfolgsmeldung', async () => {
+  for (const treffer of [[], null, [{agency_id:'3', name:'\u00a0\u200b'}]]) {
+    const html = await seite(mitAnsicht(antwort({auftrag:{treffer,has_more:true}})),{id:ID,wv:'1'})
+    assert.match(html,/data-status="fehler"/)
+    assert.ok(text(html).includes('Keine lesbaren Treffer'))
+    assert.doesNotMatch(text(html),/Katalogtreffer vorhanden|Kein Katalogtreffer|Weitere Treffer vorhanden|Einzelne Treffer|wiederverwendet/)
+  }
+  const gemischt = [{agency_id:'1',name:'\u200b'}, {agency_id:'2',name:'Nord'}]
+  const html = await seite(mitAnsicht(antwort({auftrag:{treffer:gemischt}})),{id:ID})
+  assert.match(html,/data-status="ok"/)
+  assert.ok(text(html).includes('Nord') && text(html).includes('Einzelne Treffer'))
+})
+
 test('Treffer mit ungueltiger agency_id werden nicht angezeigt; leer zeigt Pflichttext', async () => {
   const t = text(await seite(mitAnsicht(antwort({auftrag: {treffer: [{agency_id: '12a', name: 'X-Agentur'}, {agency_id: '9', name: 'Gut'}]}})), {id: ID}))
   assert.ok(!t.includes('X-Agentur'))
