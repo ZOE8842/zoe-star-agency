@@ -79,6 +79,7 @@ test("Ladefehler zeigen keine leere Liste oder Freigabeknöpfe, fehlerhafte Ziel
     const screen=load("page.tsx",{
       "next/link":{__esModule:true,default:"a"},
       "@/lib/supabase/auth-helpers":{requireAdmin:async()=>({supabase:{from:()=>query},profile:{id:"admin"}})},
+      "@/components/admin/PageHead":{PageHead:({section})=>"Admin › "+section},/* B3: Seitenkopf */
       "@/components/PortalNav":{PortalNav:()=>null},"./ApproveButtons":{ApprovalFeedback:({children})=>children,ApproveButtons:()=>"BUTTONS"},
     });
     return renderToStaticMarkup(await screen.default());
