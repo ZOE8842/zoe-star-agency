@@ -487,7 +487,8 @@ def kopierdienst_bereit(starten: bool = True, warten: float = 3.0) -> bool:
     def offen():
         # Prüf-Agent P2: nicht nur „Port offen“, sondern wirklich die Kopier-Seite (fremder Dienst auf 8765 zählt nicht)
         try:
-            ohne_proxy = urllib.request.build_opener(urllib.request.ProxyHandler({}))   # lokal, nie über einen Proxy
+            # lokal, nie über einen Proxy, und KEINE Weiterleitung (Codex P2: ein Dienst auf 8765 könnte umleiten)
+            ohne_proxy = urllib.request.build_opener(urllib.request.ProxyHandler({}), KeineWeiterleitung())
             with ohne_proxy.open(f"http://{KOPIERDIENST[0]}:{KOPIERDIENST[1]}/k.html", timeout=2) as r:
                 return r.status == 200 and b"KOPIEREN" in r.read(4096)
         except Exception:  # noqa: BLE001
@@ -507,6 +508,22 @@ def kopierdienst_bereit(starten: bool = True, warten: float = 3.0) -> bool:
     return False
 
 
+def sperre_freigeben(sperre) -> None:
+    """Fold-Sperre sicher freigeben (msvcrt-Byte-Sperre lösen, Handle schließen). Mehrfacher Aufruf ist harmlos."""
+    if sperre is None or getattr(sperre, "closed", False):
+        return
+    try:
+        import msvcrt
+        sperre.seek(0)
+        msvcrt.locking(sperre.fileno(), msvcrt.LK_UNLCK, 1)
+    except Exception:  # noqa: BLE001 - Attrappen/andere Systeme: Schließen gibt die Sperre ebenfalls frei
+        pass
+    try:
+        sperre.close()
+    except Exception:  # noqa: BLE001
+        pass
+
+
 def vorbereiten(konf):
     """25.12. (Fehlerabschluss): Fold-Sperre und Kopierdienst VOR dem ersten Abholen. Ist etwas nicht bereit,
     wird KEIN Auftrag abgeholt (sonst entstünde nach Lease-Ablauf ein unnötiger Unklar-Fall)."""
@@ -516,7 +533,13 @@ def vorbereiten(konf):
         sperre = fold_sperre.holen("Push-Linkversand")
     except SystemExit as e:                                   # fold_sperre meldet "belegt" per SystemExit
         raise Stopp("Fold belegt (anderes Sende-Programm): " + str(e)) from None
-    if not kopierdienst_bereit():
+    try:
+        bereit = kopierdienst_bereit()
+    except BaseException:
+        sperre_freigeben(sperre)                              # Codex P2: auch wenn die Prüfung selbst scheitert
+        raise
+    if not bereit:
+        sperre_freigeben(sperre)                              # Codex P2: Sperre nicht behalten, wenn nichts läuft
         raise Stopp("Kopierdienst 127.0.0.1:8765 nicht erreichbar")
     return sperre
 
@@ -526,12 +549,22 @@ def worker(api, konf, absender, test_praefix=False, max_auftraege=0, schlafen=ti
     """Holt nacheinander Aufträge ab, die Nesip in der App angelegt hat (je Auftrag genau eine Person).
     Ohne Auftrag: kein Gerätezugriff, kein Versand. Stopp (übrige Aufträge bleiben "wartet") bei: falschem Absender,
     Warnhinweis, unklarem Versand, 3 Fehlern in Folge, 4 nicht eindeutig geöffneten Chats in Folge."""
-    import random
-    geraet, n, folge, folge_chat = None, 0, 0, 0
     zahl = {"gesendet": 0, "fehler": 0, "uebersprungen": 0, "unklar": 0}
     roh_issue = api.issue
-    # erst Fold-Sperre + Kopierdienst, dann (und nur dann) Aufträge abholen; Sperre bleibt bis Prozessende
+    # erst Fold-Sperre + Kopierdienst, dann (und nur dann) Aufträge abholen. Codex P2: Freigabe in JEDEM Pfad
     sperre = (vorbereitung or vorbereiten)(konf)
+    try:
+        return _lauf(api, konf, absender, test_praefix, max_auftraege, schlafen, geraet_fabrik, kopier_pruefung,
+                     sperre, roh_issue, zahl)
+    finally:
+        api.issue = roh_issue
+        sperre_freigeben(sperre)
+
+
+def _lauf(api, konf, absender, test_praefix, max_auftraege, schlafen, geraet_fabrik, kopier_pruefung, sperre,
+          roh_issue, zahl) -> int:
+    import random
+    geraet, n, folge, folge_chat = None, 0, 0, 0
     while not max_auftraege or n < max_auftraege:
         # Prüf-Agent P2: Kopierdienst vor JEDEM Abholen erneut prüfen (Ausfall mitten im Lauf -> kein neuer Auftrag)
         if not (kopier_pruefung or kopierdienst_bereit)():
