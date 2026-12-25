@@ -1,6 +1,6 @@
 // Analyse-Watchdog · CDX-1 Stop-the-Bleed
 //
-// Markiert "stuck" rows in account_analyses + content_reviews als failed.
+// Markiert "stuck" rows in account_analyses, live_performance_reports und content_reviews als failed.
 // Lifecycle:
 //   status='processing' + processing_started_at < NOW() - 5 min
 //   -> status='failed' + error_message='watchdog: ...'
@@ -29,6 +29,7 @@ async function recordHealth(
   ok: boolean,
   aaCount: number,
   crCount: number,
+  liveCount: number,
   errorMsg: string | null,
 ): Promise<void> {
   await supabase
@@ -37,12 +38,13 @@ async function recordHealth(
       source: "claude_worker",
       kind: "analyse_watchdog",
       ok,
-      count_items: aaCount + crCount,
+      count_items: aaCount + crCount + liveCount,
       error_message: errorMsg,
       payload: {
         threshold_minutes: STUCK_THRESHOLD_MINUTES,
         account_analyses_failed: aaCount,
         content_reviews_failed: crCount,
+        live_performance_reports_failed: liveCount,
       },
     })
     .then(
@@ -61,52 +63,40 @@ export async function GET(req: NextRequest) {
     { auth: { autoRefreshToken: false, persistSession: false } },
   );
 
+  const now = Date.now();
   const cutoffIso = new Date(
-    Date.now() - STUCK_THRESHOLD_MINUTES * 60 * 1000,
+    now - STUCK_THRESHOLD_MINUTES * 60 * 1000,
   ).toISOString();
   const stuckMsg = `watchdog: processing > ${STUCK_THRESHOLD_MINUTES}min (function-timeout-suspected)`;
-  const nowIso = new Date().toISOString();
+  const nowIso = new Date(now).toISOString();
 
-  // 1) account_analyses
-  const { data: aa, error: aaErr } = await supabase
-    .from("account_analyses")
-    .update({
-      status: "failed",
-      error_message: stuckMsg,
-      completed_at: nowIso,
-    })
-    .eq("status", "processing")
-    .lt("processing_started_at", cutoffIso)
-    .select("id");
+  // Gleiche Frist für alle drei Arbeitslisten. Der Abschlusszeitpunkt
+  // heißt bei Content-Prüfungen reviewed_at (Migrationen 0014 und 0015).
+  async function expire(table: string, finishedAt: "completed_at" | "reviewed_at") {
+    const { error, count } = await supabase.from(table)
+      .update({ status: "failed", error_message: stuckMsg, [finishedAt]: nowIso }, { count: "exact" })
+      .eq("status", "processing")
+      .lt("processing_started_at", cutoffIso);
+    return { count: count ?? 0, error: error || count === null ? table : null };
+  }
 
-  // 2) content_reviews
-  // Achtung: diese Tabelle hat KEIN completed_at, der Abschluss-Zeitstempel
-  // heisst hier reviewed_at. Bis 2026-08-20 stand hier completed_at, dadurch
-  // lief der Watchdog bei jedem Durchlauf in
-  // "Could not find the 'completed_at' column" und hat nie aufgeraeumt.
-  const { data: cr, error: crErr } = await supabase
-    .from("content_reviews")
-    .update({
-      status: "failed",
-      error_message: stuckMsg,
-      reviewed_at: nowIso,
-    })
-    .eq("status", "processing")
-    .lt("processing_started_at", cutoffIso)
-    .select("id");
+  const [accounts, content, live] = await Promise.all([
+    expire("account_analyses", "completed_at"),
+    expire("content_reviews", "reviewed_at"),
+    expire("live_performance_reports", "completed_at"),
+  ]);
+  const aaCount = accounts.count;
+  const crCount = content.count;
+  const liveCount = live.count;
+  const errorParts = [accounts.error, content.error, live.error].filter(Boolean);
 
-  const aaCount = aa?.length ?? 0;
-  const crCount = cr?.length ?? 0;
-
-  if (aaErr || crErr) {
-    const errorParts = [aaErr?.message, crErr?.message].filter(
-      (m): m is string => !!m,
-    );
+  if (errorParts.length) {
     await recordHealth(
       supabase,
       false,
       aaCount,
       crCount,
+      liveCount,
       `watchdog query failed: ${errorParts.join(" | ")}`,
     );
     return NextResponse.json(
@@ -115,18 +105,20 @@ export async function GET(req: NextRequest) {
         threshold_minutes: STUCK_THRESHOLD_MINUTES,
         account_analyses_failed: aaCount,
         content_reviews_failed: crCount,
+        live_performance_reports_failed: liveCount,
         error: errorParts.join(" | "),
       },
       { status: 500 },
     );
   }
 
-  await recordHealth(supabase, true, aaCount, crCount, null);
+  await recordHealth(supabase, true, aaCount, crCount, liveCount, null);
 
   return NextResponse.json({
     ok: true,
     threshold_minutes: STUCK_THRESHOLD_MINUTES,
     account_analyses_failed: aaCount,
     content_reviews_failed: crCount,
+    live_performance_reports_failed: liveCount,
   });
 }
