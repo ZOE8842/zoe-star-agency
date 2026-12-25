@@ -78,3 +78,13 @@ dialog.u7-leads .search input{flex:1;min-width:0;width:100%}
 /* Hotfix 7.1.6: veraltete Tageswerte gedimmt und markiert */
 .u7-kpis.old{opacity:.6}.kind.k-old,.hero .kind.k-old{background:#d82749;color:#fff}
 
+/* Auf schmalen Geräten bleibt der lokale Abruf verfügbar, bis der zentrale Knopf
+   eingehängt ist. Dieser lädt ebenfalls die Ansicht neu. Nur ZOE Admin. */
+@media(max-width:389px){
+ .shell .main header .right [data-refresh-slot]:not(:empty) + .reload{display:none}
+ .shell .main header .right .market .flag{width:44px;min-width:44px}
+}
+@media(max-width:359px){
+ .shell .main header div.right,.shell .main header .right .market.flags{gap:0}
+ .shell .main header:has(.market.flags){gap:0}
+}

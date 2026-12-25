@@ -43,11 +43,20 @@ async function run(b,width){
     decide(){throw Error('no writes')}
   },{start:'own',market:'DE',onMarket(m){document.cookie='zoe_admin_region='+m+'; Path=/'}})
  })
+ if(width<390){
+   await page.locator('header .reload').waitFor()
+   assert.equal(await page.evaluate(()=>innerWidth),width,'local refresh fits '+width)
+ }
  await page.addScriptTag({content:bundle()})
  const btn=page.locator('header .appearance + [data-refresh-slot] button')
  await btn.waitFor()
  assert.equal(await page.locator('[data-zoe-refresh]').count(),1)
  assert.match(await page.locator('#top').innerText(),/12:06/)
+ if(width<390){
+   assert.equal(await page.locator('header .reload').isVisible(),false)
+   assert.equal(await page.locator('header').evaluate(el=>el.getBoundingClientRect().right<=window.innerWidth && window.innerWidth===document.documentElement.clientWidth && document.documentElement.scrollWidth<=window.innerWidth),true,'no overflow at '+width)
+   assert.equal(await page.evaluate(()=>innerWidth),width)
+ }
  const layout=await page.locator('header').evaluate(el=>{
    const a=[...el.querySelectorAll('button')].map(e=>e.getBoundingClientRect()).filter(b=>b.width).sort((a,b)=>a.left-b.left)
    return a.every((r,i)=>r.left>=0 && r.right<=innerWidth+.1 && r.width>=43.9 && r.height>=43.9 && (!i||a[i-1].right<=r.left+.01))
@@ -69,4 +78,4 @@ async function run(b,width){
  await page.close()
  console.log('OK header refresh',width)
 }
-;(async()=>{const b=await chromium.launch({executablePath:process.env.CHROMIUM||undefined});try{await Promise.all([320,375,390,430,768,1440].map(w=>run(b,w)))}finally{await b.close()}})().catch(e=>{console.error(e);process.exitCode=1})
+;(async()=>{const b=await chromium.launch({executablePath:process.env.CHROMIUM||undefined});try{await Promise.all([320,359,360,375,389,390,430,768,1440].map(w=>run(b,w)))}finally{await b.close()}})().catch(e=>{console.error(e);process.exitCode=1})
