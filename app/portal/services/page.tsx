@@ -11,7 +11,8 @@ interface ServiceCard {
   title: string;
   short: string;
   description: string;
-  badge: "aktiv";
+  /** B12: nur bei Abweichung vom Normalzustand (alle Services aktiv), sonst kein Abzeichen */
+  badge?: "neu" | "pausiert";
   href: string;
 }
 
@@ -21,7 +22,6 @@ const SERVICES: ServiceCard[] = [
     short: "ZOE organisiert starke Matches",
     description:
       "Datum, Level, Ziel — wir suchen den Gegner. Agencygefuehrt, kein Self-Service.",
-    badge: "aktiv",
     href: "/portal/services/big-match",
   },
   {
@@ -29,7 +29,6 @@ const SERVICES: ServiceCard[] = [
     short: "Wunschzeiten fuer LIVE-Traffic",
     description:
       "Geplante LIVE-Zeiten anmelden. Naechste Woche, max drei Wuensche.",
-    badge: "aktiv",
     href: "/portal/services/tiktok-push",
   },
   {
@@ -37,7 +36,6 @@ const SERVICES: ServiceCard[] = [
     short: "Rueckruf vom Management",
     description:
       "Rueckruf-Fenster waehlen. Wir melden uns ueber deinen Kanal.",
-    badge: "aktiv",
     href: "/portal/services/phone-request",
   },
   {
@@ -45,7 +43,6 @@ const SERVICES: ServiceCard[] = [
     short: "Krank, Technik, privat",
     description:
       "Grund + Zeitraum reichen. Kein langer Brief noetig.",
-    badge: "aktiv",
     href: "/portal/services/live-absence",
   },
   {
@@ -53,17 +50,18 @@ const SERVICES: ServiceCard[] = [
     short: "Video- und Profil-Feedback",
     description:
       "Hook, Schnitt, Licht, Ton — und was dir noch fehlt.",
-    badge: "aktiv",
     href: "/portal/services/content-helper",
   },
 ];
 
-const BADGE_STYLES: Record<ServiceCard["badge"], string> = {
-  aktiv: "bg-champagne text-ink",
+const BADGE_STYLES: Record<NonNullable<ServiceCard["badge"]>, string> = {
+  neu: "bg-champagne text-ink",
+  pausiert: "border border-cream/40 text-cream",
 };
 
-const BADGE_LABEL: Record<ServiceCard["badge"], string> = {
-  aktiv: "Aktiv",
+const BADGE_LABEL: Record<NonNullable<ServiceCard["badge"]>, string> = {
+  neu: "Neu",
+  pausiert: "Pausiert",
 };
 
 export default async function ServicesHubPage() {
@@ -103,11 +101,13 @@ export default async function ServicesHubPage() {
                 <h2 className="font-display italic text-cream text-xl md:text-2xl leading-tight">
                   {s.title}
                 </h2>
-                <span className={`shrink-0 px-2.5 py-0.5 text-[9px] uppercase tracking-[0.25em] ${BADGE_STYLES[s.badge]}`}>
-                  {BADGE_LABEL[s.badge]}
-                </span>
+                {s.badge && (
+                  <span className={`shrink-0 px-2.5 py-0.5 text-[10px] uppercase tracking-[0.2em] ${BADGE_STYLES[s.badge]}`}>
+                    {BADGE_LABEL[s.badge]}
+                  </span>
+                )}
               </div>
-              <p className="text-cream/55 text-[11px] uppercase tracking-[0.22em] mb-3">
+              <p className="text-cream/70 text-xs uppercase tracking-[0.18em] mb-3">
                 {s.short}
               </p>
               <p className="text-cream/65 text-sm md:text-base leading-relaxed">

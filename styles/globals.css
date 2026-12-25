@@ -900,3 +900,15 @@ html[data-zoe-theme="white"] [data-zoe-surface] { background: #f6f6f8; color: #1
 html[data-zoe-theme="black"] [data-zoe-surface] { background: #0c0c10; color: #f1f1f5; color-scheme: dark; min-height: 100dvh; }
 [data-zoe-surface] { padding-bottom: 1px; }
 html[data-zoe-theme="black"] [data-zoe-surface] { --zoe-surface: #16161d; --zoe-ink: #f1f1f5; --zoe-sub: #a6a6b5; --zoe-soft: #1d1d26; --zoe-line: #2c2c36; }
+
+/* B12 (TEAMCHECK-2226, mit 02 abgestimmt): eigenständige Links (Navigation, Kartenaktionen, Rückwege)
+   bekommen auf schmalen Geräten eine Trefferfläche von mindestens 44 px. Nur über die Klasse tap-link,
+   damit Links im Fließtext, in Formularhinweisen und Tabellenzellen nicht wachsen. Außerhalb von @layer,
+   damit Tailwind die Regel nicht entfernt, solange die Klasse noch in keiner Datei vorkommt. */
+@media (max-width: 740px) {
+  a.tap-link, .tap-link {
+    min-height: 44px;
+    display: inline-flex;
+    align-items: center;
+  }
+}
