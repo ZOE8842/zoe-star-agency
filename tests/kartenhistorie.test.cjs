@@ -195,7 +195,7 @@ test('Raumfenster des Kartenwegs 31 Tage: Raum mit Status vor 30,5 Tagen kommt m
   const row=(id,h)=>({market:'DE',room_id:id,handle:'own_x',creator_id:'ownX',started_at:stamp(h+2),first_seen_at:stamp(h+2),
     status:'ended',status_at:stamp(h),in_master:false,is_team:true,source:'room_ws',labels:[]})
   const sb=db({live_rooms:[row('5001',24),row('5002',30.5*24)]})
-  const prof=[{own:true,handle:'own_x',id:'bs:DE:own_x'}]
+  const prof=[{market:'DE',own:true,handle:'own_x',id:'bs:DE:own_x'}]
   assert.deepEqual((await H.pageRooms(sb,'DE',prof,now)).map(r=>r.room),['5001'])
   assert.deepEqual((await H.pageRooms(sb,'DE',prof,now,H.CARD_SCOPE_WINDOW_MS)).map(r=>r.room).sort(),['5001','5002'])
 })
@@ -312,7 +312,7 @@ test('Kartenweg liest nur den Randtag, auch wenn die ersten 30 Tage leer sind',a
   const row=(id,d)=>({market:'DE',room_id:id,handle:'own_x',creator_id:'ownX',first_seen_at:stamp(d*24+1),
     status:'ended',status_at:stamp(d*24),is_team:true,source:'room_ws'})
   const sb=db({live_rooms:[row('1',2),row('2',30),row('3',30.5),row('4',31),row('5',31.1),{...row('6',31),market:'FR'}]})
-  const prof=[{own:true,handle:'own_x',id:'bs:DE:own_x'}]
+  const prof=[{market:'DE',own:true,handle:'own_x',id:'bs:DE:own_x'}]
   const recent=await H.pageRooms(sb,'DE',prof,now)
   const scope=await H.cardScopeRooms(sb,'DE',prof,now,recent)
   assert.deepEqual(scope.map(r=>r.room).sort(),['1','2','3','4'])
@@ -347,4 +347,29 @@ test('Watchlist verlangt eine vollständige eindeutige Antwort für die angefrag
   const active=await activeWatch(sb,['wl:999','wl:998'])
   assert.equal(exact,true)
   assert.deepEqual([...active.keys()],['wl:999'])
+})
+
+test('Kartenhistorie: alte Teamräume derselben ID verdrängen keine Scout-Besuche am Randtag',async()=>{
+  for (const market of ['DE','FR']) {
+    const row=(id,h,team)=>({market,room_id:id,handle:'beispiel',creator_id:'creator',
+      first_seen_at:stamp(h+2),status:'ended',status_at:stamp(h),is_team:team,source:'room_ws'})
+    const sb=db({live_rooms:[row('101',24,false),row('102',30.5*24,false),row('103',30.5*24,true)],
+      live_room_events:[ev(market,'101',1),...Array.from({length:3001},(_,i)=>ev(market,'103',i))],
+      recruit_watchlist:watch})
+    const prof=[{own:false,market,id:'creator',handle:'beispiel'}]
+    const recent=await H.pageRooms(sb,market,prof,now)
+    const page=await H.cardScopeRooms(sb,market,prof,now,recent)
+    const h=await H.supporterHistory(sb,market,{events:[],rooms:[],roster:new Map()},now,page)
+    assert.deepEqual(page.map(r=>r.room).sort(),['101','102'])
+    assert.equal(h.att.visits.length,1)
+  }
+})
+test('Kartenräume: fremder Markt löst keine Abfrage aus, gleiche Schlüssel werden nur einmal gelesen',async()=>{
+  const sb=db({live_rooms:[]})
+  const prof=[{market:'FR',own:true,handle:'team'},{market:'FR',own:false,id:'gast'}]
+  await H.pageRooms(sb,'DE',prof,now)
+  assert.equal(sb.log.length,0)
+  await H.pageRooms(sb,'FR',Array.from({length:40},()=>prof).flat(),now)
+  assert.equal(sb.log.length,2)
+  assert.ok(sb.log.every(q=>q.in[1]===1))
 })

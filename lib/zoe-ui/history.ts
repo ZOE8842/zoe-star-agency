@@ -16,7 +16,8 @@ async function roomsFor(sb: SupabaseClient, market: ZoeMarket, field: "room_id" 
       const q = sb.from("live_rooms").select(ROOM_COLUMNS, {count:"exact"})
         .eq("market", market).in("source", ["room_ws", "scout_feed"]).in(field, part);
       if (field !== "room_id") q.gte("status_at", iso(now - windowMs)).lte("status_at", iso(now));
-      if (field === "handle") q.eq("is_team", true);
+      // Wie bei der Profilzuordnung: fruehere Teamraeume gehoeren nicht zur Scout-Karte.
+      if (field !== "room_id") q.eq("is_team", field === "handle");
       return q.order("room_id").range(lo, hi);
     }, ["market", "room_id"]);
     if (!result.data) throw new Error("room_history_incomplete");
@@ -30,9 +31,10 @@ async function roomsFor(sb: SupabaseClient, market: ZoeMarket, field: "room_id" 
 
 /** Raeume der Karten. windowMs: Untergrenze fuer status_at (Standard 30 Tage; Kartenweg 31 Tage, CARD_SCOPE_WINDOW_MS). */
 export async function pageRooms(sb: SupabaseClient, market: ZoeMarket, profiles: ZoeProfile[], now: number, windowMs = month) {
+  const visible = profiles.filter(p => p.market === market);
   const [team, scouts] = await Promise.all([
-    roomsFor(sb, market, "handle", profiles.filter(p => p.own).map(p => p.handle.toLowerCase()), now, windowMs),
-    roomsFor(sb, market, "creator_id", profiles.filter(p => !p.own).map(p => p.id), now, windowMs),
+    roomsFor(sb, market, "handle", [...new Set(visible.filter(p => p.own).map(p => p.handle.toLowerCase()))], now, windowMs),
+    roomsFor(sb, market, "creator_id", [...new Set(visible.filter(p => !p.own).map(p => p.id))], now, windowMs),
   ]);
   return [...team, ...scouts];
 }
