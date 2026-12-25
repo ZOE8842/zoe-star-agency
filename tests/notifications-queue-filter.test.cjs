@@ -72,7 +72,7 @@ for (const status of ["queued","failed"]) test("DM-Filter " + status + " erreich
   assert.doesNotMatch(last,/Weiter/);
 });
 
-test("DM-Filter prüft Adminzugriff und lässt ungültige Filter nicht in den Auto-Skip fallen",async()=>{
+test("DM-Filter prüft Adminzugriff und lehnt ungültige Filter ohne Abfrage ab",async()=>{
   const blocked = fixture({deny:true});
   await assert.rejects(blocked.render({status:"queued"}),/redirect/);
   assert.deepEqual(blocked.calls,[]);
@@ -103,7 +103,7 @@ test("DM-Standardansicht behält 24-Stunden-Fenster und 200er-Limit",async()=>{
   assert.deepEqual(f.calls.slice(0,5),["platform_notifications",["since","created_at"],["priority",true],["created_at",false],["limit",200]]);
 });
 
-// Abruf, Statuswechsel durch Worker und bedingtes Update nur im Arbeitsspeicher.
+// Die Standardansicht darf bei aktiven Showcases nur lesen.
 async function standard(mode="ok", stamp="2026-12-25T23:15:00Z"){
   const row={id:"one",profile_id:"owner",type:"showcase_approved",status:"queued",sent_at:null,created_at:stamp,body:"Test"};
   const current={...row};
@@ -115,23 +115,15 @@ async function standard(mode="ok", stamp="2026-12-25T23:15:00Z"){
       error:mode==="showcase"?{message:"internal"}:null,
     })})};
     assert.equal(table,"platform_notifications");
-    let patch,head=false;
+    let head=false;
     const where={};
     return {
       select(fields,opts){head=!!opts?.head;return this},
       order(){return this},limit(){return this},
       in(k,v){where[k]=v;return this},is(k,v){where[k]=v;return this},
       eq(k,v){where[k]=v;return this},gte(k,v){where[k]=v;return this},
-      update(p){patch=p;return this},
+      update(){calls.push("update");assert.fail("Kein Update beim Laden");},
       then(done){
-        if(patch){
-          calls.push(where);
-          if(mode==="race")current.status="sending";
-          if(mode==="error")return done({error:{message:"internal"},data:null});
-          const matches=Object.entries(where).every(([k,v])=>Array.isArray(v)?v.includes(current[k]):current[k]===v);
-          if(matches)Object.assign(current,patch);
-          return done({data:matches?[{id:current.id,status:current.status}]:[],error:null});
-        }
         if(head){
           counts.push(where);
           return done(mode==="read"?{count:0,error:{message:"internal"}}:
@@ -146,7 +138,7 @@ async function standard(mode="ok", stamp="2026-12-25T23:15:00Z"){
     "react/jsx-runtime":require("react/jsx-runtime"),
     "@/lib/supabase/auth-helpers":{requireAdmin:async()=>({supabase,profile:{id:"admin"}})},
     "@/components/PortalNav":{PortalNav:()=>null},
-    "./RowActions":{RowActions:({status})=>{shown.push(status);return null}},
+    "./RowActions":{RowActions:({status,showcase})=>{shown.push([status,showcase]);return null}},
   };
   const page={};
   new Function("exports","require","Date",outputText)(page,k=>modules[k],class extends Date {
@@ -155,21 +147,17 @@ async function standard(mode="ok", stamp="2026-12-25T23:15:00Z"){
   const html=renderToStaticMarkup(await page.default({searchParams:Promise.resolve({})}));
   return {html,calls,counts,shown,current};
 }
-test("Showcase: nur bestätigter Übergang bei noch wartender unversandter Nachricht",async()=>{
-  const {html,calls,counts,shown}=await standard();
-  assert.deepEqual(calls,[{id:["one"],type:"showcase_approved",status:"queued",sent_at:null}]);
-  assert.deepEqual(shown,["skipped"]);
-  assert.match(html,/Uebersprungen/);
-  assert.equal(counts.filter(c=>c.status==="queued").length,2);
-  assert.match(html,/In Queue<\/p><p[^>]*>0<\/p>/);
-});
-test("Showcase: Übernahme durch Worker oder Schreibfehler wird nicht als Überspringen angezeigt",async()=>{
-  for(const mode of ["race","error"]){
-    const {html,shown,current}=await standard(mode);
-    assert.equal(current.status,mode==="race"?"sending":"queued");
-    assert.deepEqual(shown,[]);
-    assert.match(html,/Status unbestätigt/);
-    assert.doesNotMatch(html,/Uebersprungen|internal/);
+test("Showcase bleibt beim Laden und Aktualisieren wartend, nur Hinweis und manuelle Aktion",async()=>{
+  for(let i=0;i<2;i++){
+    const {html,calls,counts,shown,current}=await standard();
+    assert.deepEqual(calls,[]);
+    assert.deepEqual(shown,[["queued","live"]]);
+    assert.match(html,/Wartet/);
+    assert.match(html,/kann noch versendet werden/);
+    assert.doesNotMatch(html,/Uebersprungen/);
+    assert.equal(current.status,"queued");
+    assert.equal(counts.filter(c=>c.status==="queued").length,1);
+    assert.match(html,/In Queue<\/p><p[^>]*>1<\/p>/);
   }
 });
 test("Lesefehler führen zu keinem Abgleich und keinem vorgetäuschten Nullstand",async()=>{
@@ -180,6 +168,7 @@ test("Lesefehler führen zu keinem Abgleich und keinem vorgetäuschten Nullstand
   assert.equal((failed.html.match(/Anzahl unbekannt/g)||[]).length,4);
   const partial=await standard("showcase");
   assert.deepEqual(partial.calls,[]);
+  assert.deepEqual(partial.shown,[["queued","unknown"]]);
   assert.match(partial.html,/Showcase-Status konnte nicht geprüft/);
 });
 test("Heute gesendet zählt nach Versandzeit, Tagesgrenze Berlin im Sommer und Winter",async()=>{

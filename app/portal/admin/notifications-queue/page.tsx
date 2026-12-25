@@ -42,7 +42,6 @@ export default async function AdminNotificationsQueuePage({ searchParams }: {
 }) {
   const session = await requireAdmin();
   const params = await searchParams;
-  // Filter und ungültige Filteraufrufe erreichen niemals den Auto-Skip der 24-Stunden-Ansicht.
   if (params.status !== undefined || params.seite !== undefined) return queueHistory(session, params);
   const { supabase, profile } = session;
 
@@ -79,7 +78,7 @@ export default async function AdminNotificationsQueuePage({ searchParams }: {
 
   const rows = list.error ? null : list.data;
   const totalToday = created.error ? null : created.count;
-  let queuedAll = queued.error ? null : queued.count;
+  const queuedAll = queued.error ? null : queued.count;
   const failedAll = failed.error ? null : failed.count;
   const sentAll = sent.error ? null : sent.count;
   const ids = Array.from(new Set((rows ?? []).map((r) => r.profile_id)));
@@ -96,55 +95,21 @@ export default async function AdminNotificationsQueuePage({ searchParams }: {
       .filter((r) => r.type === "showcase_approved")
       .map((r) => r.profile_id),
   ));
-  const showcaseLiveSet = new Set<string>();
-  let showcaseUnavailable = false;
+  const showcaseLive = new Map<string, boolean>();
   if (showcaseProfileIds.length > 0) {
     const { data: showcases, error: showcaseError } = await supabase
       .from("showcase_creators")
       .select("profile_id, is_approved, is_featured")
       .in("profile_id", showcaseProfileIds);
-    showcaseUnavailable = !!showcaseError || !showcases;
-    for (const s of showcaseUnavailable ? [] : showcases ?? []) {
-      if (s.is_approved && s.is_featured) showcaseLiveSet.add(s.profile_id);
-    }
-  }
-
-  // Auto-Skip: showcase_approved-Eintraege mit status=queued, deren
-  // Showcase bereits LIVE ist, werden automatisch auf "skipped" gesetzt.
-  // Damit verschwindet das widerspruechliche "Wartet" auf LIVE-Cards.
-  const autoSkipIds: string[] = [];
-  for (const r of rows ?? []) {
-    if (r.type === "showcase_approved" && r.status === "queued" && !r.sent_at && showcaseLiveSet.has(r.profile_id)) {
-      autoSkipIds.push(r.id);
-    }
-  }
-  const uncertain = new Set(autoSkipIds);
-  if (autoSkipIds.length > 0) {
-    // Der Worker kann die Nachricht seit dem Lesen übernommen haben.
-    const { data: changed, error } = await supabase
-      .from("platform_notifications")
-      .update({ status: "skipped", error_message: "auto: showcase bereits live" })
-      .in("id", autoSkipIds)
-      .eq("type", "showcase_approved")
-      .eq("status", "queued")
-      .is("sent_at", null)
-      .select("id, status");
-    if (!error) {
-      for (const item of changed ?? []) {
-        if (item.status === "skipped") uncertain.delete(item.id);
+    if (!showcaseError) {
+      for (const s of showcases ?? []) {
+        if (typeof s.is_approved === "boolean" && typeof s.is_featured === "boolean") {
+          showcaseLive.set(s.profile_id, s.is_approved && s.is_featured);
+        }
       }
     }
-    for (const r of rows ?? []) {
-      if (autoSkipIds.includes(r.id) && !uncertain.has(r.id)) {
-        r.status = "skipped";
-        r.error_message = "auto: showcase bereits live";
-      }
-    }
-    // Die erste Zählung stammt von vor dem Abgleich.
-    const updated = await supabase.from("platform_notifications")
-      .select("id", { head: true, count: "exact" }).eq("status", "queued");
-    queuedAll = updated.error ? null : updated.count;
   }
+  const showcaseUnavailable = showcaseProfileIds.some(id => !showcaseLive.has(id));
 
   return (
     <>
@@ -175,7 +140,6 @@ export default async function AdminNotificationsQueuePage({ searchParams }: {
         </div>
 
         {showcaseUnavailable && <p role="status">Showcase-Status konnte nicht geprüft werden.</p>}
-        {uncertain.size > 0 && <p role="status">Einige Einträge haben sich geändert oder konnten nicht bestätigt werden. Bitte neu laden.</p>}
         {!rows ? <p role="status">Nachrichten konnten nicht geladen werden.</p> : rows.length === 0 && (
           <p className="text-cream/45 italic font-display text-lg">Keine Events in den letzten 24 h.</p>
         )}
@@ -183,6 +147,8 @@ export default async function AdminNotificationsQueuePage({ searchParams }: {
         <ul className="space-y-3">
           {(rows ?? []).map((r) => {
             const creator = map.get(r.profile_id);
+            const showcase = r.type !== "showcase_approved" ? undefined :
+              !showcaseLive.has(r.profile_id) ? "unknown" : showcaseLive.get(r.profile_id) ? "live" : "inactive";
             return (
               <li key={r.id} className={`border p-4 md:p-5 ${r.status === "failed" ? "border-red-400/40 bg-red-400/5" : "border-champagne/15"}`}>
                 <div className="flex items-baseline justify-between gap-3 mb-2 flex-wrap">
@@ -192,19 +158,25 @@ export default async function AdminNotificationsQueuePage({ searchParams }: {
                       <span className="text-cream/45 text-sm">@{creator.tiktok_username}</span>
                     )}
                   </p>
-                  <span className={`shrink-0 px-2.5 py-0.5 text-[10px] uppercase tracking-[0.25em] ${uncertain.has(r.id) ? "" : STATUS_TONE[r.status] ?? ""}`}>
-                    {uncertain.has(r.id) ? "Status unbestätigt" : STATUS_LABEL[r.status] ?? r.status}
+                  <span className={`shrink-0 px-2.5 py-0.5 text-[10px] uppercase tracking-[0.25em] ${STATUS_TONE[r.status] ?? ""}`}>
+                    {STATUS_LABEL[r.status] ?? r.status}
                   </span>
                 </div>
 
                 <p className="text-cream/55 text-[11px] uppercase tracking-[0.22em] mb-2">
                   {TYPE_LABEL[r.type] ?? r.type} · prio {r.priority}
                   {r.attempts > 0 && <> · {r.attempts} versuch{r.attempts === 1 ? "" : "e"}</>}
-                  {r.type === "showcase_approved" && showcaseLiveSet.has(r.profile_id) && (
+                  {showcase === "live" && (
                     <> · <span className="text-champagne">Showcase live</span></>
                   )}
                 </p>
 
+                {showcase === "live" && r.status === "queued" && !r.sent_at && (
+                  <p className="text-champagne text-sm mb-2">
+                    Die DM wartet trotz aktivem Showcase und kann noch versendet werden.
+                    Das Öffnen dieser Liste stoppt den Versand nicht.
+                  </p>
+                )}
                 <p className="text-cream text-sm leading-relaxed mb-2 break-words">{r.body}</p>
 
                 {r.context_url && (
@@ -223,7 +195,9 @@ export default async function AdminNotificationsQueuePage({ searchParams }: {
                     {r.sent_at && <> · sent {new Date(r.sent_at).toLocaleTimeString("de-DE", { timeZone: "Europe/Berlin" })}</>}
                     {r.cooldown_until && <> · cooldown bis {new Date(r.cooldown_until).toLocaleTimeString("de-DE", { timeZone: "Europe/Berlin" })}</>}
                   </span>
-                  {!r.sent_at && !uncertain.has(r.id) && <RowActions key={r.status} id={r.id} status={r.status} />}
+                  {!r.sent_at && (
+                    <RowActions id={r.id} status={r.status} showcase={showcase} profileId={r.profile_id} />
+                  )}
                 </div>
               </li>
             );
