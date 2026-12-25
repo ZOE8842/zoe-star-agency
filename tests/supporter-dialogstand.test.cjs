@@ -168,3 +168,41 @@ test("Glocke verdrängt keinen inzwischen geöffneten Dialog", async () => {
   assert.match(ui.dialog.innerHTML, /Menü/);
   assert.doesNotMatch(ui.dialog.innerHTML, /Text neu/);
 });
+
+for (const action of ["bell", "notices"]) test("Backstage-Dialog aktualisiert Text, Anzahl und Fehler über " + action, async () => {
+  const ui = await mount(dashboardNotices("Vorher"), "today");
+  ui.open(action);
+  assert.match(ui.dialog.innerHTML, /Vorher/);
+  await ui.update(dashboardNotices("Danach", 0));
+  assert.equal(ui.dialog.open, true);
+  assert.match(ui.dialog.innerHTML, /Danach/);
+  assert.match(ui.dialog.innerHTML, /0 ungelesen/);
+  assert.doesNotMatch(ui.dialog.innerHTML, /Vorher/);
+  await ui.update({ heute: { extras: {state:"failed",reason:"Quelle <offline>"},focus:[] } });
+  assert.match(ui.dialog.innerHTML, /Quelle &lt;offline&gt;/);
+  assert.doesNotMatch(ui.dialog.innerHTML, /Danach/);
+  assert.equal(ui.loads.length, 3);
+});
+test("Backstage-Dialog: alte Zahlen beim Abruffehler gekennzeichnet, danach wieder aktuell", async () => {
+  const ui = await mount(dashboardNotices("Vorher"), "today");
+  ui.open("bell");
+  await ui.update(null);
+  assert.match(ui.dialog.innerHTML, /Letzter bekannter Stand/);
+  assert.match(ui.nodes.header.innerHTML, /Letzter bekannter Stand/);
+  await ui.update(dashboardNotices("Danach"));
+  assert.doesNotMatch(ui.dialog.innerHTML, /Letzter bekannter Stand/);
+  assert.doesNotMatch(ui.nodes.header.innerHTML, /Letzter bekannter Stand/);
+});
+test("Dialog Achtung Creator folgt dem Abruf und dem Quellstatus", async () => {
+  const data = dashboardNotices("Beispiel");
+  data.heute.extras.data.abnormal = {total: 15, expiring: 11, decrease: 3, audience: 1};
+  const ui = await mount(data, "today");
+  ui.open("abnormal");
+  assert.match(ui.dialog.innerHTML, />11</);
+  const next = dashboardNotices("Beispiel");
+  next.heute.extras.data.abnormal = {total: 7, expiring: 3, decrease: 3, audience: 1};
+  await ui.update(next);
+  assert.doesNotMatch(ui.dialog.innerHTML, />11</);
+  await ui.update({ heute: {extras:{ state:"failed",reason:"Quelle <offline>" },focus:[]} });
+  assert.match(ui.dialog.innerHTML, /Quelle &lt;offline&gt;/);
+});
