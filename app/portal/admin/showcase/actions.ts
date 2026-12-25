@@ -3,7 +3,8 @@
 import { revalidatePath } from "next/cache";
 import { createClient } from "@/lib/supabase/server";
 import { queuePlatformNotification } from "@/lib/notifications/platform";
-import { queueInboxNotification, pushActivityFeed } from "@/lib/notifications/inbox";
+import { pushActivityFeed } from "@/lib/notifications/inbox";
+import { adminInbox, inboxWarning } from "@/lib/notifications/admin-inbox";
 import { invalidateShowcase } from "@/lib/showcase/invalidation";
 
 async function requireAdminClient() {
@@ -17,12 +18,12 @@ async function requireAdminClient() {
     .eq("id", user.id)
     .single();
   if (!profile || profile.role !== "admin") throw new Error("Nur Admin.");
-  return { supabase, userId: user.id };
+  return { supabase, userId: user.id, profile };
 }
 
-export async function approveShowcase(id: string, featured: boolean = true): Promise<{ ok: boolean; error?: string }> {
+export async function approveShowcase(id: string, featured: boolean = true): Promise<{ ok: boolean; error?: string; warning?: string }> {
   try {
-    const { supabase, userId } = await requireAdminClient();
+    const { supabase, userId, profile } = await requireAdminClient();
 
     // Vorher-Status lesen damit wir Push nur bei echtem Approve-Wechsel triggern
     const { data: prev } = await supabase
@@ -40,7 +41,8 @@ export async function approveShowcase(id: string, featured: boolean = true): Pro
       return { ok: false, error: `Approve blockiert · nur ${validCount}/2 Bilder. Creator muss erst zweites Bild hochladen.` };
     }
 
-    const { error } = await supabase
+    if (!prev) return { ok: false, error: "Showcase fehlt." };
+    const { data: saved, error } = await supabase
       .from("showcase_creators")
       .update({
         is_approved: true,
@@ -48,18 +50,23 @@ export async function approveShowcase(id: string, featured: boolean = true): Pro
         approved_at: new Date().toISOString(),
         approved_by: userId,
       })
-      .eq("id", id);
+      .eq("id", id).eq("is_approved", prev.is_approved).eq("profile_id", prev.profile_id)
+      .select("id, profile_id, is_approved, is_featured").maybeSingle();
     if (error) return { ok: false, error: error.message };
+    if (!saved || saved.id !== id || !saved.is_approved || saved.is_featured !== featured ||
+        saved.profile_id !== prev.profile_id) return { ok: false, error: "Showcase inzwischen geändert. Bitte neu laden." };
 
     // Bei Wechsel false → true: Inbox + Activity-Feed + External-Push-Queue
-    if (prev && !prev.is_approved && featured) {
-      await queueInboxNotification(supabase, {
-        user_id: prev.profile_id,
+    let warning: string | undefined;
+    if (!prev.is_approved && featured) {
+      const inbox = await adminInbox(profile)({
+        user_id: saved.profile_id,
         type: "badge",
         title: "Dein Showcase wurde bestaetigt",
         body: "Dein Showcase wurde bestaetigt ⭐ Du bist jetzt im naechsten Schritt.",
         link: "/portal/profile/showcase",
       });
+      if (!inbox.ok) warning = inboxWarning;
       await pushActivityFeed(supabase, {
         type: "showcase_approved",
         actor_id: prev.profile_id,
@@ -77,7 +84,7 @@ export async function approveShowcase(id: string, featured: boolean = true): Pro
 
     revalidatePath("/portal/admin/showcase");
     await invalidateShowcase();
-    return { ok: true };
+    return { ok: true, warning };
   } catch (err: unknown) {
     return { ok: false, error: err instanceof Error ? err.message : "Fehler." };
   }

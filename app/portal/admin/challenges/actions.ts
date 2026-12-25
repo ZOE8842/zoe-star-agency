@@ -2,7 +2,9 @@
 
 import { revalidatePath } from "next/cache";
 import { requireAdmin } from "@/lib/supabase/auth-helpers";
-import { queueInboxNotification, pushActivityFeed } from "@/lib/notifications/inbox";
+import { pushActivityFeed } from "@/lib/notifications/inbox";
+import { adminInbox, inboxWarning } from "@/lib/notifications/admin-inbox";
+import { allRows } from "@/lib/inbox/rows";
 
 interface ChallengeInput {
   slug: string;
@@ -25,7 +27,7 @@ function slugify(s: string): string {
 
 export async function createChallenge(
   input: ChallengeInput,
-): Promise<{ ok: boolean; id?: string; error?: string }> {
+): Promise<{ ok: boolean; id?: string; error?: string; warning?: string }> {
   const { supabase, profile } = await requireAdmin();
 
   const slug = slugify(input.slug || input.title);
@@ -48,45 +50,49 @@ export async function createChallenge(
       is_active: input.is_active,
       created_by: profile.id,
     })
-    .select("id")
+    .select("id, title, is_active")
     .single();
   if (error) return { ok: false, error: error.message };
+  if (!data?.id || data.is_active !== input.is_active) return { ok: false, error: "Speichern nicht bestätigt. Bitte neu laden." };
 
   // Wenn aktiv -> Push an alle aktiven Creator (gebuendelt via bundle_key='academy')
-  if (input.is_active) {
-    await broadcastNewChallenge(supabase, data.id, input.title);
-  }
+  const warning = data.is_active ? await broadcastNewChallenge(supabase, profile, data.id, data.title) : undefined;
 
   revalidatePath("/portal/admin/challenges");
   revalidatePath("/portal/academy");
-  return { ok: true, id: data.id };
+  return { ok: true, id: data.id, warning };
 }
 
 async function broadcastNewChallenge(
   supabase: Awaited<ReturnType<typeof requireAdmin>>["supabase"],
+  profile: { role: string },
   challengeId: string,
   title: string,
 ) {
-  const { data: creators } = await supabase
+  const creators = await allRows((a, b) => supabase
     .from("profiles")
-    .select("id")
+    .select("id", { count: "exact" })
     .eq("role", "creator")
-    .eq("status", "active");
-  for (const c of creators ?? []) {
-    await queueInboxNotification(supabase, {
+    .eq("status", "active").order("id").range(a, b), c => c.id).catch(() => null);
+  const notify = adminInbox(profile);
+  let incomplete = !creators;
+  for (let i = 0; creators && i < creators.length; i += 10) {
+    const results = await Promise.all(creators.slice(i, i + 10).map(c => notify({
       user_id: c.id,
       type: "academy",
       title: `Neue Academy-Challenge: ${title}`,
       body: "Schau dir die Aufgabe an und reich deine Einsendung ein bevor die Zeit laeuft.",
       link: "/portal/academy",
       bundle_key: "academy",
-    });
+    })));
+    if (results.some(r => !r.ok)) incomplete = true;
   }
   await pushActivityFeed(supabase, {
     type: "academy_lesson",
     headline: `Neue Challenge: ${title}`,
     extra: { challenge_id: challengeId },
   });
+  return incomplete ? inboxWarning : undefined;
 }
 
 export async function updateChallenge(input: {
@@ -118,27 +124,20 @@ export async function updateChallenge(input: {
 export async function toggleChallengeActive(
   id: string,
   active: boolean,
-): Promise<{ ok: boolean; error?: string }> {
-  const { supabase } = await requireAdmin();
-  // Lese Titel fuer Broadcast
-  const { data: prev } = await supabase
-    .from("academy_challenges")
-    .select("title, is_active")
-    .eq("id", id)
-    .single();
-  const { error } = await supabase
+): Promise<{ ok: boolean; error?: string; warning?: string }> {
+  const { supabase, profile } = await requireAdmin();
+  const { data: saved, error } = await supabase
     .from("academy_challenges")
     .update({ is_active: active })
-    .eq("id", id);
+    .eq("id", id).eq("is_active", !active)
+    .select("id, title, is_active").maybeSingle();
   if (error) return { ok: false, error: error.message };
-  // Nur Push wenn Wechsel false -> true
-  if (active && prev && !prev.is_active) {
-    await broadcastNewChallenge(supabase, id, prev.title);
-  }
+  if (!saved || saved.id !== id || saved.is_active !== active) return { ok: false, error: "Challenge inzwischen geändert. Bitte neu laden." };
+  const warning = active ? await broadcastNewChallenge(supabase, profile, id, saved.title) : undefined;
   revalidatePath("/portal/admin/challenges");
   revalidatePath(`/portal/admin/challenges/${id}`);
   revalidatePath("/portal/academy");
-  return { ok: true };
+  return { ok: true, warning };
 }
 
 export async function extendChallenge(
@@ -159,7 +158,7 @@ export async function extendChallenge(
 export async function reviewSubmission(input: {
   submission_id: string;
   status: "approved" | "rejected" | "winner";
-}): Promise<{ ok: boolean; error?: string }> {
+}): Promise<{ ok: boolean; error?: string; warning?: string }> {
   const { supabase, profile } = await requireAdmin();
 
   const { data: prev } = await supabase
@@ -169,17 +168,22 @@ export async function reviewSubmission(input: {
     .single();
   if (!prev) return { ok: false, error: "Submission nicht gefunden." };
 
-  const { error } = await supabase
+  const { data: saved, error } = await supabase
     .from("academy_challenge_submissions")
     .update({
       status: input.status,
       reviewed_by: profile.id,
       reviewed_at: new Date().toISOString(),
     })
-    .eq("id", input.submission_id);
+    .eq("id", input.submission_id).eq("profile_id", prev.profile_id).eq("status", prev.status)
+    .select("id, profile_id, status").maybeSingle();
   if (error) return { ok: false, error: error.message };
+  if (!saved || saved.id !== prev.id || saved.status !== input.status || saved.profile_id !== prev.profile_id) {
+    return { ok: false, error: "Einsendung inzwischen geändert. Bitte neu laden." };
+  }
 
   // Bei Status-Wechsel: Push an Submitter
+  let warning: string | undefined;
   if (prev.status !== input.status) {
     const { data: ch } = await supabase
       .from("academy_challenges")
@@ -194,13 +198,14 @@ export async function reviewSubmission(input: {
       ? { t: `Einsendung angenommen: ${title}`, b: "Wir haben deine Einsendung gepruefte und freigegeben. Bleibt im Pool fuer Gewinner-Auswahl." }
       : { t: `Einsendung nicht angenommen: ${title}`, b: "Diesmal hat es nicht gepasst. Du kannst beim naechsten Mal wieder einreichen." };
 
-    await queueInboxNotification(supabase, {
-      user_id: prev.profile_id,
+    const inbox = await adminInbox(profile)({
+      user_id: saved.profile_id,
       type: "academy",
       title: txt.t,
       body: txt.b,
       link: "/portal/academy",
     });
+    if (!inbox.ok) warning = inboxWarning;
 
     if (input.status === "winner") {
       await pushActivityFeed(supabase, {
@@ -214,5 +219,5 @@ export async function reviewSubmission(input: {
   revalidatePath("/portal/admin/challenges");
   revalidatePath(`/portal/admin/challenges/${prev.challenge_id}`);
   revalidatePath("/portal/academy");
-  return { ok: true };
+  return { ok: true, warning };
 }

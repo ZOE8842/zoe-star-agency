@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { createChallenge } from "../actions";
 
@@ -33,6 +34,7 @@ export function ChallengeForm() {
   const [is_active, setActive] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [saved, setSaved] = useState<{ id: string; warning: string }>();
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
@@ -47,10 +49,17 @@ export function ChallengeForm() {
     });
     setBusy(false);
     if (!r.ok) return setError(r.error || "Fehler.");
+    if (r.id && r.warning) return setSaved({ id: r.id, warning: r.warning });
     router.push(`/portal/admin/challenges/${r.id}`);
     router.refresh();
   }
 
+  if (saved) return (
+    <div role="status">
+      <p>{saved.warning}</p>
+      <Link className="text-champagne underline" href={`/portal/admin/challenges/${saved.id}`}>Zur Challenge</Link>
+    </div>
+  );
   return (
     <form onSubmit={submit} className="border border-champagne/15 p-5 md:p-7 space-y-6">
       <Field label="Titel *">

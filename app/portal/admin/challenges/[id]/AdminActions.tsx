@@ -9,22 +9,30 @@ import {
 export function ToggleActive({ id, active }: { id: string; active: boolean }) {
   const router = useRouter();
   const [busy, setBusy] = useState(false);
+  const [notice, setNotice] = useState<string>();
   async function toggle() {
     setBusy(true);
-    await toggleChallengeActive(id, !active);
-    setBusy(false);
-    router.refresh();
+    try {
+      const result = await toggleChallengeActive(id, !active);
+      setNotice(result.ok ? result.warning : result.error);
+      router.refresh();
+    } catch {
+      setNotice("Status unklar. Bitte neu laden.");
+    } finally {
+      setBusy(false);
+    }
   }
   return (
-    <button
+    <><button
       onClick={toggle}
       disabled={busy}
       className={`px-3 py-1.5 text-[10px] uppercase tracking-[0.25em] border ${
         active ? "border-champagne bg-champagne text-ink" : "border-champagne/40 text-champagne"
       } disabled:opacity-50`}
     >
-      {busy ? "…" : active ? "Aktiv · pausieren" : "Aktivieren + Push"}
+      {busy ? "…" : active ? "Aktiv · pausieren" : "Aktivieren + Postfachhinweis"}
     </button>
+    {notice && <span role="status">{notice}</span>}</>
   );
 }
 
@@ -57,6 +65,7 @@ export function ReviewButtons({ submission_id }: { submission_id: string }) {
     const r = await reviewSubmission({ submission_id, status });
     setBusy(null);
     if (!r.ok) return setMsg(r.error || "Fehler.");
+    if (r.warning) setMsg(r.warning);
     router.refresh();
   }
   return (

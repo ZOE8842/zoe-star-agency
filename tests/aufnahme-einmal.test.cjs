@@ -39,9 +39,12 @@ function setup(fields={},mode="ok"){
   }};
   const actions=load("actions.ts",{
     "next/cache":{revalidatePath(){}},
-    "@/lib/supabase/auth-helpers":{requireAdmin:async()=>{if(mode==="deny")throw Error("denied");return {supabase}}},
+    "@/lib/supabase/auth-helpers":{requireAdmin:async()=>{if(mode==="deny")throw Error("denied");return {supabase,profile:{role:"admin"}}}},
+    "@/lib/notifications/admin-inbox":{adminInbox:actor=>async notice=>{
+      assert.equal(actor.role,"admin");assert.equal(notice.user_id,row.id);
+      calls.push("inbox");return {ok:mode!=="inbox" && mode!=="both"};
+    }},
     "@/lib/notifications/inbox":{
-      queueInboxNotification:async()=>{calls.push("inbox");return {ok:mode!=="inbox" && mode!=="both"}},
       pushActivityFeed:async()=>{calls.push("feed");if(mode==="both"||mode==="feed")throw Error("internal");return {ok:true}},
     },
   });

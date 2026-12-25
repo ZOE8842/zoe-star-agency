@@ -69,11 +69,12 @@ export function ShowcaseAdminTable({ rows }: { rows: Row[] }) {
   const [error, setError] = useState<string | null>(null);
   const [editRow, setEditRow] = useState<EditRowData | null>(null);
 
-  function run(fn: () => Promise<{ ok: boolean; error?: string }>) {
+  function run(fn: () => Promise<{ ok: boolean; error?: string; warning?: string }>) {
     setError(null);
     startTransition(async () => {
       const r = await fn();
       if (!r.ok) setError(r.error ?? "Fehler.");
+        else if (r.warning) setError(r.warning);
     });
   }
 
