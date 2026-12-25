@@ -17,7 +17,7 @@ interface SendArgs {
 export async function sendMessage({ recipientId, recipientGroup, subject, body, attachments }: SendArgs) {
   // Gleiche Portalpause und Anmeldung wie in der Inbox. Die Action kann auch
   // ausserhalb der Seite aufgerufen werden, daher keine Onboarding-Ausnahmen.
-  const { user, profile } = await getAuthedProfile();
+  const { supabase, user, profile } = await getAuthedProfile();
   const denied = { error: "Versand an diese Auswahl nicht möglich. Bitte Postfach neu laden." };
   const staff = profile.role === "admin" || profile.role === "manager";
   if (profile.id !== user.id || profile.status !== "active" ||
@@ -57,6 +57,38 @@ export async function sendMessage({ recipientId, recipientGroup, subject, body, 
     process.env.SUPABASE_SERVICE_ROLE_KEY!,
     { auth: { autoRefreshToken: false, persistSession: false } },
   );
+
+  if (recipientId !== undefined) {
+    try {
+      // Creator dürfen andere Profile nicht direkt lesen. Nur die für die
+      // Entscheidung nötigen Felder prüfen und keine Profildaten zurückgeben.
+      const target = await admin.from("profiles").select("id, role, status")
+        .eq("id", recipientId).maybeSingle();
+      if (target.error || target.data?.id !== recipientId || target.data.status !== "active") return denied;
+      if (target.data.role === "creator") {
+        if (!staff) return denied;
+      } else {
+        if (target.data.role !== "manager" && target.data.role !== "admin") return denied;
+        let allowed = !staff && profile.manager_id === recipientId;
+        if (!staff && !profile.manager_id && target.data.role === "admin") {
+          const fallback = await admin.from("profiles").select("id").eq("role", "admin")
+            .eq("status", "active").order("joined_at", { ascending: true }).limit(1).maybeSingle();
+          if (fallback.error) return denied;
+          allowed = fallback.data?.id === recipientId;
+        }
+        // Antworten auf Direkt- und Rundnachrichten anderer Teammitglieder
+        // nur mit belegtem Eingang im eigenen Postfach, nie aus Gruppenchats.
+        if (!allowed) {
+          const received = await supabase.from("messages").select("id")
+            .eq("sender_id", recipientId).is("conversation_id", null)
+            .or(`recipient_id.eq.${user.id},recipient_group.eq.all_creators`).limit(1).maybeSingle();
+          if (received.error || !received.data?.id) return denied;
+        }
+      }
+    } catch {
+      return denied;
+    }
+  }
 
   const insertPayload: Record<string, unknown> = {
     sender_id: user.id,

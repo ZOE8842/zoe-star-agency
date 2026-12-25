@@ -33,7 +33,9 @@ function fixture(id,rows=[row],error=null,fault=""){
   }};
   const admin={storage:{from:bucket=>({createSignedUrl:async p=>{
     assert.equal(bucket,"message-attachments");signed.push(p);return {data:{signedUrl:"local"}};
-  }})},from:table=>({insert(v){assert.equal(table,"messages");sent.push({...v});return this},
+  }})},from:table=>table==="profiles"?{
+      select(){return this},eq(){return this},maybeSingle:async()=>({data:{id:me,role:"creator",status:"active"}})
+    }:({insert(v){assert.equal(table,"messages");sent.push({...v});return this},
     select(){return this},single:async()=>{
       if(fault==="column"&&sent.length===1)return {error:{message:"private attachments missing"}};
       if(fault==="empty")return {data:null};
