@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import json
 import os
+import unicodedata
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -27,6 +28,16 @@ MAX_JE_LAUF = 3
 # Grenze der Ergebnisroute (40 KB). Der gesendete Koerper (UTF-8, wie im Adapter) muss darunter bleiben,
 # sonst lehnt die Route mit 413 ab (AGENTUR-0702). Das Limit selbst wird nicht geaendert.
 MAX_ERGEBNIS_BYTES = 40_000
+
+
+# Unsichtbare Zeichen: Leer-/Trennzeichen (Z*), Steuer- und Formatzeichen (Cc, Cf, z. B. U+200B, U+200D, U+FEFF)
+_UNSICHTBAR = frozenset({"Zs", "Zl", "Zp", "Cc", "Cf"})
+
+
+def _sichtbar(name) -> bool:
+    """Wahr, wenn der Name mindestens ein sichtbares Zeichen hat (Admin und Sync lehnen sonst das ganze
+    Ergebnis mit 409 ab, 00: bewusst strenger als 0090)."""
+    return type(name) is str and any(not c.isspace() and unicodedata.category(c) not in _UNSICHTBAR for c in name)
 
 
 def uhr_utc() -> datetime:
@@ -207,8 +218,11 @@ def lauf(server, *, client, spool: Spool, uhr=None, suche=None) -> dict:
         status, grund = zuordnen(zustand)
         treffer, has_more = [], None
         if status == "ok":
-            treffer = [{"agency_id": k, "name": n} for k, n in wert[0]]
+            # Treffer ohne sichtbares Zeichen vor dem Senden verwerfen; has_more bleibt wie von Euler gemeldet
+            treffer = [{"agency_id": k, "name": n} for k, n in wert[0] if _sichtbar(n)]
             has_more = wert[1]
+            if not treffer:
+                status, grund = "leer", None  # alle verworfen: leer, Grund laut GRUENDE["leer"] = None
         elif status == "leer":
             has_more = wert[1] if wert else False
         # Nur ein neuer Befund darf den alten Zustand ersetzen. Ein Leerlauf,

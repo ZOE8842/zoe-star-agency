@@ -393,6 +393,34 @@ class Groesse(Basis):
         self.assertEqual([e["id"] for e in self.spool.offen()], ["a"])
 
 
+class Sichtbar(Basis):
+    """00: Admin und Sync lehnen Namen ohne sichtbares Zeichen ab (409 fuer das ganze Ergebnis) -> vorher verwerfen."""
+
+    UNSICHTBAR = ("\u200b\u00a0", "\u200d", "\ufeff", "\u3000 ", "   ", "\u2028")
+
+    def test_unsichtbare_treffer_verworfen_rest_bleibt(self):
+        treffer = tuple((str(i + 1), n) for i, n in enumerate(self.UNSICHTBAR)) + (("99", "Agentur A"),)
+        s = Server(["a"])
+        self.lauf(s, suche_mit([("ok", (treffer, True))]))
+        p = s.gemeldet[0][2]
+        self.assertEqual((p["status"], p["grund"]), ("ok", None))
+        self.assertEqual(p["treffer"], [{"agency_id": "99", "name": "Agentur A"}])
+        self.assertTrue(p["has_more"])  # unveraendert
+
+    def test_alle_unsichtbar_ergibt_leer(self):
+        treffer = tuple((str(i + 1), n) for i, n in enumerate(self.UNSICHTBAR))
+        s = Server(["a"])
+        self.lauf(s, suche_mit([("ok", (treffer, False))]))
+        p = s.gemeldet[0][2]
+        self.assertEqual((p["status"], p["grund"], p["treffer"], p["has_more"]), ("leer", None, [], False))
+        self.assertIsNotNone(p["messzeit"])
+
+    def test_sichtbare_namen_mit_formatzeichen_bleiben(self):
+        s = Server(["a"])
+        self.lauf(s, suche_mit([("ok", ((("7", "A\u200dB"),), False))]))
+        self.assertEqual(s.gemeldet[0][2]["treffer"], [{"agency_id": "7", "name": "A\u200dB"}])
+
+
 class Uebersprungen(Basis):
     def test_offen_mit_uebersprungen_wird_normal_bearbeitet(self):
         s = Server(["a"])
