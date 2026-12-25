@@ -18,13 +18,17 @@ async function detail(params={},fault="",role="creator"){
     recipient_id:i%2?"other":"me",sender_id:i%2?"me":"other"}));
   if(fault==="sent")Object.assign(rows.at(-1),{sender_id:"me",recipient_id:"other"});
   if(fault==="foreign")rows.at(-1).recipient_id="third";
+  if(fault==="files"||fault==="legacy"){
+    for(const i of [1,2,1101,1102])rows[i].attachments=["Datei-"+i+"!"];
+  }
   const supabase={from(table){
-    let ids;
-    const q={eq(){return q},select(){return q},or(){return q},order(){return q},in(_,v){ids=v;return q},
+    let ids,columns;
+    const q={eq(){return q},select(c){columns=c;return q},or(){return q},order(){return q},in(_,v){ids=v;return q},
       async maybeSingle(){
         if(table==="messages"){
           if(fault==="load")return {error:{message:"internal"}};
           if(fault==="absent")return {data:null};
+          if(fault==="legacy" && columns.includes("attachments"))return {error:{code:"42703"}};
           return {data:rows.at(-1)};
         }
         return {data:null};
@@ -38,7 +42,8 @@ async function detail(params={},fault="",role="creator"){
       then(done){
         if(table==="message_reactions")return done({data:[]});
         bodies.push(ids.length);
-        const data=rows.filter(m=>ids.includes(m.id));
+        if(fault==="legacy" && columns.includes("attachments"))return done({error:{code:"42703"}});
+        const data=rows.filter(m=>ids.includes(m.id)).map(m=>columns.includes("attachments")?m:{...m,attachments:undefined});
         if(fault==="changed")data.pop();
         done({data});
       },
@@ -52,7 +57,7 @@ async function detail(params={},fault="",role="creator"){
     "@/lib/supabase/auth-helpers":{getAuthedProfile:async()=>({supabase,profile:{id:"me",role}})},
     "@/lib/inbox/mark-displayed":{markDisplayedRead:async ids=>{marked.push(...ids);return true}},
     "@/lib/inbox/profile-labels":{loadProfileLabels:async()=>new Map(),formatPartnerLabel:()=>"Beispiel"},
-    "@/components/PortalNav":{PortalNav:()=>null},"@/components/AttachmentList":{AttachmentList:()=>null},
+    "@/components/PortalNav":{PortalNav:()=>null},"@/components/AttachmentList":{AttachmentList:({paths})=>paths.join(",")},
     "@/components/inbox/ReactionBar":{ReactionBar:()=>null},"./ReplyForm":{ReplyForm:()=>null},
     "./AcknowledgeButton":{AcknowledgeButton:()=>"ACK"},
   };
@@ -62,6 +67,20 @@ async function detail(params={},fault="",role="creator"){
   const html=renderToStaticMarkup(await out.default({params:Promise.resolve({id:"m1102"}),searchParams:Promise.resolve(params)}));
   return {html,marked,pages,bodies};
 }
+test("Jede Antwort zeigt ihre Anlagen im passenden Abschnitt, andere Betreffe bleiben draußen",async()=>{
+  const recent=await detail({},"files");
+  assert.match(recent.html,/Text-1101![\s\S]*Datei-1101![\s\S]*Text-1102![\s\S]*Datei-1102!/);
+  assert.doesNotMatch(recent.html,/Datei-2!/);
+  const old=await detail({abschnitt:"1"},"files");
+  assert.match(old.html,/Datei-2!/);
+  assert.doesNotMatch(old.html,/Datei-1!|Datei-1101!|Datei-1102!/);
+});
+test("Ohne Anlagenspalte bleiben die Texte mit einem Hinweis verfügbar",async()=>{
+  const f=await detail({},"legacy");
+  assert.match(f.html,/Anlagen konnten nicht geladen/);
+  assert.match(f.html,/Text-1101!/);
+  assert.doesNotMatch(f.html,/Datei-1102!/);
+});
 test("Versandbestätigung nur beim Absender, kein eigener Lesestatus oder Ack",async()=>{
   for(const role of ["creator","manager","admin"]){
     const sent=await detail({sent:"1"},"sent",role);

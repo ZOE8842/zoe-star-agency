@@ -54,6 +54,7 @@ export default async function MessageDetailPage({
     .select("id, subject, body, category, sent_at, requires_ack, sender_id, recipient_id, recipient_group, attachments")
     .eq("id", id)
     .maybeSingle();
+  const attachmentsUnavailable = !msg;
   if (!msg) {
     const fallback = await supabase
       .from("messages")
@@ -95,6 +96,7 @@ export default async function MessageDetailPage({
     sender_id: string | null;
     recipient_id: string | null;
     category: string;
+    attachments?: string[] | null;
   };
   let correspondence: ChainItem[] = [];
   const size = 50;
@@ -129,9 +131,11 @@ export default async function MessageDetailPage({
       const n = typeof sp.abschnitt === "string" && /^[1-9]\d{0,6}$/.test(sp.abschnitt) ? Number(sp.abschnitt) : 0;
       section = n && n <= sections ? n : Math.floor(selected / size) + 1;
       const ids = matches.slice((section - 1) * size, section * size).map(m => m.id);
-      const chain = await supabase.from("messages")
-        .select("id, subject, body, sent_at, sender_id, recipient_id, category")
-        .or(partners).in("id", ids).order("sent_at").order("id");
+      const messages = supabase.from("messages");
+      const query = attachmentsUnavailable
+        ? messages.select("id, subject, body, sent_at, sender_id, recipient_id, category")
+        : messages.select("id, subject, body, sent_at, sender_id, recipient_id, category, attachments");
+      const chain = await query.or(partners).in("id", ids).order("sent_at").order("id");
       if (chain.error || !chain.data || chain.data.length !== ids.length ||
           chain.data.some((m, i) => m.id !== ids[i] || stripRePrefix(m.subject || "") !== baseSubject)) {
         historyFailed = true;
@@ -194,6 +198,7 @@ export default async function MessageDetailPage({
     sender_id: msg.sender_id,
     recipient_id: msg.recipient_id,
     category: msg.category,
+    attachments: msg.attachments,
   }];
   const selectedVisible = items.some(item => item.id === msg.id);
   const replySubject = `Re: ${baseSubject}`;
@@ -284,6 +289,7 @@ export default async function MessageDetailPage({
           </p>
         )}
 
+        {attachmentsUnavailable && <p role="status">Anlagen konnten nicht geladen werden. Bitte bei Bedarf neu laden.</p>}
         {historyFailed ? <p role="status">Der Verlauf konnte nicht vollständig geladen werden. Nur die gewählte Nachricht ist sichtbar.</p>
           : sections > 1 && (
             <nav aria-label="Gesprächsverlauf" className="flex flex-wrap gap-4 mb-6 text-champagne">
@@ -297,6 +303,9 @@ export default async function MessageDetailPage({
         <article className="space-y-4 mb-12">
           {items.map((item) => {
             const isFromMe = item.sender_id === profile.id;
+            const paths = Array.isArray(item.attachments)
+              ? [...new Set(item.attachments.filter(path => typeof path === "string" && path.length > 0))]
+              : [];
             const senderName = item.sender_id ? senderMap.get(item.sender_id) : null;
             return (
               <div
@@ -322,10 +331,9 @@ export default async function MessageDetailPage({
                     {formatLongDate(item.sent_at)}
                   </p>
 
-                  {/* Attachments + Reactions — nur am aktuellen Item */}
-                  {item.id === msg.id && msg.attachments && msg.attachments.length > 0 && (
+                  {paths.length > 0 && (
                     <div className="mt-2 w-full">
-                      <AttachmentList paths={msg.attachments} />
+                      <AttachmentList paths={paths} />
                     </div>
                   )}
                   {item.id === msg.id && (
