@@ -1,19 +1,25 @@
 """Test-Waechter fuer die Euler-Testsaetze (00-Befund 25.12. zu c70a346, P2-1 c). Uebernommen aus der geprueften
 Fassung C:\\Projects\\_zoe_kopplung2\\waechter_lauf.py (Kopplung Runde 4: Codex und Pruefer PASS) mit drei bewussten
-Unterschieden fuer Euler: (1) erlaubt sind zusaetzlich der Arbeitsordner (Elternordner des Testordners) und mit
---erlaube genannte Ordner; (2) ctypes darf nur kernel32 laden (der Euler-Code prueft Dateien ueber kernel32);
+Unterschieden fuer Euler: (1) der Arbeitsordner (Elternordner des Testordners) ist nur LESEND erlaubt, Schreibrecht
+gibt es nur fuer den Testordner, %TEMP% und ausdruecklich mit --erlaube genannte Ordner; ein Testordner direkt unter
+einer Laufwerkswurzel (oder die Wurzel selbst) wird abgewiesen; (2) ctypes darf nur kernel32 laden (der Euler-Code
+prueft Dateien ueber kernel32): mit vollem Systempfad %SystemRoot%\\System32\\kernel32.dll oder als bloßer Name ohne
+Verzeichnis, Letzteres nur, wenn beim Start nachgewiesen ist, dass er auf genau diese Datei aufloest;
 (3) die Python-Installation ist nur lesend erlaubt, dazu einige R4-P3 (weitere Pfadstellen, Prozess- und
 Registry-Eingriffe gesperrt).
 
 Bricht verbotene Zugriffe ab, bevor sie geschehen. POSITIVLISTE: Erlaubt ist nur, was ausdruecklich erlaubt ist.
 - Dateien: Audit-Ereignisse aus open, os.*, shutil.*, _winapi.* (u. a. CopyFile2, ueber das shutil.copy2 unter Windows
   kopiert, CreateJunction), tempfile.*, sqlite3.*, glob.*, pathlib.* nur, wenn JEDES Pfadargument unter einem erlaubten
-  Ordner liegt: %TEMP%, Testordner, Arbeitsordner, --erlaube-Ordner; die Python-Installation (sys.base_prefix,
-  sys.prefix) nur zum Lesen (open im Lesemodus, listdir, scandir). Sonst gesperrt, also auch Laufwerk G: (Drive,
+  Ordner liegt: %TEMP%, Testordner, --erlaube-Ordner; Arbeitsordner und Python-Installation (sys.base_prefix,
+  sys.prefix), --lesend-Ordner und der Ordner des Waechters nur zum Lesen (open nur mit Modus aus r/b/t, os.open nur
+  mit O_RDONLY/O_BINARY/O_TEXT/O_NOINHERIT/O_SEQUENTIAL/O_RANDOM, listdir, scandir; jedes andere Flag, etwa
+  O_TEMPORARY = Loeschen beim Schliessen, gilt als Schreiben). Sonst gesperrt, also auch Laufwerk G: (Drive,
   _schedule.py, PAUSE.txt), C:\\ZOE_RUNTIME, %LOCALAPPDATA%\\zoe_*, ~\\.claude, UNC-, Volume-, GLOBALROOT-Pfade und
   file:-URIs. Erlaubt ist das Geraet NUL. abspath und realpath muessen beide erlaubt sein; realpath erst nach
   erlaubtem abspath.
-- ctypes: nur dlopen von kernel32 (und Symbolsuche darin); jede andere Bibliothek, cdata und call_function gesperrt.
+- ctypes: nur dlopen von kernel32 (siehe oben, und Symbolsuche darin); jede andere Bibliothek, jede kernel32.dll
+  ausserhalb von System32, cdata und call_function gesperrt.
 - Netz: Namensaufloesung, sendto/sendmsg gesperrt; bind nur auf Loopback; connect nur zu einem eigenen TCP-Socket mit
   genau derselben Loopback-Adresse, Familie und Port (internes asyncio-Socketpaar). IocpProactor.connect/sendto
   (ConnectEx/WSASendTo ohne eigenes Audit-Ereignis) werden im Laeufer umhuellt.
@@ -21,9 +27,13 @@ Bricht verbotene Zugriffe ab, bevor sie geschehen. POSITIVLISTE: Erlaubt ist nur
   _winapi.CreateProcess, os.kill, os.killpg, _winapi.OpenProcess, _winapi.TerminateProcess, Registry-Schreiben.
 Rekursionsschutz je Thread. Der Waechter ist ein sys.addaudithook, wird vor dem Laden der Testmodule gesetzt und bleibt
 bis Prozessende aktiv.
-Grenzen: Aufrufe nativer Bibliotheken ohne Audit-Ereignis erkennt er nicht. Dazu gehoeren die kernel32-Aufrufe des
-Euler-Codes selbst (z. B. CreateFileW): Pfade, die der Code dort uebergibt, prueft der Waechter nicht.
-Aufruf: python -I -B waechter_lauf.py [--erlaube <ordner>] ... <testordner> <unittest-argumente ...>"""
+Grenzen (00, 25.12.): Er sieht nur Audit-Ereignisse. Metadatenabfragen wie os.stat, os.lstat, os.access,
+os.path.exists/isfile/isdir und Path.exists() loesen keines aus und werden NICHT erfasst; "0 Sperren" belegt nur, dass
+kein erfasster Zugriff verboten war. kernel32 ist, einmal geladen, fuer JEDEN Code offen (z. B. CreateFileW,
+DeleteFileW, MoveFileExW, CreateProcessW, LoadLibraryW); solche Aufrufe prueft er nicht.
+Aufruf: python -I -B waechter_lauf.py [--erlaube <ordner>] [--lesend <ordner>] ... <testordner> <unittest-argumente>
+--erlaube gibt Schreibrecht, --lesend nur Leserecht (frischer Checkout: --lesend <repo> genuegt).
+Rueckgabe: 0 alles gruen und keine Sperre, 1 sonst, 2 Testordner bzw. --erlaube-Ordner an/unter einer Laufwerkswurzel."""
 import os
 import socket
 import sys
@@ -41,6 +51,8 @@ PFADSTELLEN = {"open": (0,), "os.rename": (0, 1), "os.replace": (0, 1), "os.link
                "tempfile.mkstemp": (0,), "tempfile.mkdtemp": (0,), "sqlite3.connect": (0,),
                "sqlite3.load_extension": (1,)}
 NUR_LESEND_ERLAUBT = {"open", "os.listdir", "os.scandir", "os.add_dll_directory"}
+LESE_FLAGS = (os.O_RDONLY | getattr(os, "O_BINARY", 0) | getattr(os, "O_TEXT", 0) | getattr(os, "O_NOINHERIT", 0)
+              | getattr(os, "O_SEQUENTIAL", 0) | getattr(os, "O_RANDOM", 0))
 NAMEN = {"socket.getaddrinfo", "socket.gethostbyname", "socket.gethostbyname_ex", "socket.gethostbyaddr",
          "socket.getnameinfo"}
 PROZESS = {"subprocess.Popen", "os.system", "os.startfile", "os.posix_spawn", "os.fork", "os.forkpty",
@@ -48,7 +60,10 @@ PROZESS = {"subprocess.Popen", "os.system", "os.startfile", "os.posix_spawn", "o
            "ctypes.cdata", "ctypes.call_function", "sqlite3.enable_load_extension",
            "winreg.CreateKey", "winreg.DeleteKey", "winreg.DeleteValue", "winreg.SetValue", "winreg.SetValueEx",
            "winreg.SaveKey", "winreg.LoadKey"}
-CTYPES_ERLAUBT = ("kernel32", "kernel32.dll")
+SYSTEM_KERNEL32 = os.path.join(os.environ.get("SystemRoot") or r"C:\Windows", "System32", "kernel32.dll")
+# Vorlaeufig; einschalten() ersetzt den Wert vor dem Haken durch GetSystemDirectoryW (nicht durch die Umgebung
+# steuerbar, Pruefer R2 P3-2). Gelingt das nicht, bleibt der bloße Name gesperrt.
+_kernel32_kurz = [False]                                  # bloßer Name erlaubt? (nur nach Nachweis in einschalten)
 LOOPBACK = ("127.0.0.1", "::1")
 GERAETE = ("nul", "\\\\.\\nul")
 treffer = []
@@ -108,11 +123,66 @@ def _schreibt(ereignis, args) -> bool:
     if ereignis != "open":
         return False
     modus = args[1] if len(args) > 1 else "r"
-    if isinstance(modus, str):
-        return any(z in modus for z in "wax+")
-    if isinstance(modus, int):                            # os.open: Flags
-        return bool(modus & (os.O_WRONLY | os.O_RDWR | os.O_APPEND | os.O_CREAT | os.O_TRUNC))
+    if modus is None and len(args) > 2:                   # os.open meldet ("open", (pfad, None, flags))
+        modus = args[2]
+    if isinstance(modus, str):                            # Positivliste: nur r, b, t gelten als lesend
+        return not modus or not set(modus) <= set("rbt")
+    if isinstance(modus, int):                            # os.open: nur ausdruecklich lesende Flags (Codex/Pruefer
+        return bool(modus & ~LESE_FLAGS)                  # R2 P2: O_TEMPORARY loescht beim Schliessen)
     return True
+
+
+def _gleich(a: str, b: str) -> bool:
+    return os.path.normcase(os.path.abspath(a)) == os.path.normcase(os.path.abspath(b))
+
+
+def _dlopen_erlaubt(name) -> bool:
+    """Nur kernel32: voller Systempfad, oder der bloße Name ohne Verzeichnis, wenn er nachweislich dorthin aufloest."""
+    try:
+        if name is None:
+            return False
+        n = os.fsdecode(name)
+        if ("\\" in n or "/" in n or ":" in n):
+            return _gleich(n, SYSTEM_KERNEL32)
+        return _kernel32_kurz[0] and n.lower() in ("kernel32", "kernel32.dll")
+    except Exception:                                     # noqa: BLE001
+        return False
+
+
+def _systempfad_bestimmen() -> str | None:
+    """System32\\kernel32.dll ueber GetSystemDirectoryW (vor dem Haken aufrufen)."""
+    try:
+        import ctypes
+        puffer = ctypes.create_unicode_buffer(520)
+        n = ctypes.WinDLL("kernel32").GetSystemDirectoryW(puffer, 520)
+        return os.path.join(puffer.value, "kernel32.dll") if 0 < n < 520 else None
+    except Exception:                                     # noqa: BLE001
+        return None
+
+
+def _kernel32_pruefen() -> bool:
+    """Vor dem Einschalten: Loest der bloße Name kernel32 auf %SystemRoot%\\System32\\kernel32.dll auf?"""
+    try:
+        import _winapi
+        import ctypes
+        return _gleich(_winapi.GetModuleFileName(ctypes.WinDLL("kernel32")._handle), SYSTEM_KERNEL32)
+    except Exception:                                     # noqa: BLE001 - dann bleibt der bloße Name gesperrt
+        return False
+
+
+def ordner_pruefen(ordner) -> str | None:
+    """Fester Grund, wenn der Ordner eine Laufwerkswurzel ist oder direkt darunter liegt (sonst None)."""
+    o = os.path.abspath(ordner)
+    eltern = os.path.dirname(o)
+    if os.path.dirname(o) == o or os.path.dirname(eltern) == eltern:
+        return "ordner_unter_laufwerkswurzel"
+    return None
+
+
+def rechte(ordner, extra=()):
+    """(schreibend, lesend): Schreiben nur Testordner und --erlaube-Ordner; der Elternordner nur lesend."""
+    o = os.path.abspath(ordner)
+    return [o, *[os.path.abspath(e) for e in extra]], [os.path.dirname(o)]
 
 
 def _sperren(ereignis):
@@ -139,8 +209,7 @@ def waechter(ereignis, args):
         if ereignis in PROZESS or ereignis.startswith(("os.spawn", "os.exec")):
             _sperren(ereignis)
         if ereignis == "ctypes.dlopen":
-            name = os.path.basename(os.fsdecode(args[0])).lower() if args and args[0] is not None else ""
-            if name not in CTYPES_ERLAUBT:
+            if not _dlopen_erlaubt(args[0] if args else None):
                 _sperren(ereignis)
         if ereignis in NAMEN or ereignis in ("socket.sendto", "socket.sendmsg"):
             _sperren(ereignis)
@@ -182,19 +251,29 @@ def _proactor_umhuellen():
     we.IocpProactor.connect, we.IocpProactor.sendto = connect, sendto
 
 
-def einschalten(*ordner):
+def einschalten(*ordner, lesend=()):
     erlauben(tempfile.gettempdir(), *ordner)
-    lesend_erlauben(sys.base_prefix, sys.prefix, os.path.dirname(os.path.abspath(__file__)))  # eigene Quelle (Traceback)
+    lesend_erlauben(sys.base_prefix, sys.prefix, os.path.dirname(os.path.abspath(__file__)), *lesend)  # + eigene Quelle
+    global SYSTEM_KERNEL32
+    pfad = _systempfad_bestimmen()                        # vor dem Haken: ctypes laedt hier noch ungeprueft
+    if pfad:
+        SYSTEM_KERNEL32 = pfad
+    _kernel32_kurz[0] = bool(pfad) and _kernel32_pruefen()
     _proactor_umhuellen()
     sys.addaudithook(waechter)
 
 
 if __name__ == "__main__":
-    argv, extra = sys.argv[1:], []
-    while len(argv) >= 2 and argv[0] == "--erlaube":
-        extra.append(os.path.abspath(argv[1]))
+    argv, extra, nur_lesen = sys.argv[1:], [], []
+    while len(argv) >= 2 and argv[0] in ("--erlaube", "--lesend"):
+        (extra if argv[0] == "--erlaube" else nur_lesen).append(os.path.abspath(argv[1]))
         argv = argv[2:]
     ordner = os.path.abspath(argv[0])
+    for o in [ordner, *extra, *nur_lesen]:
+        grund = ordner_pruefen(o)
+        if grund:                                         # vor jedem Zugriff abbrechen (00, 25.12.)
+            print(f"WAECHTER: {grund}")
+            sys.exit(2)
     os.chdir(ordner)
     sys.path.insert(0, ordner)
     sys.dont_write_bytecode = True
@@ -203,7 +282,8 @@ if __name__ == "__main__":
             strom.reconfigure(encoding="utf-8", errors="replace")
         except (AttributeError, ValueError):
             pass
-    einschalten(ordner, os.path.dirname(ordner), *extra)
+    schreibend, nur_lesend = rechte(ordner, extra)
+    einschalten(*schreibend, lesend=[*nur_lesend, *nur_lesen])
     prog = unittest.main(module=None, argv=["waechter"] + argv[1:], exit=False)
     print(f"WAECHTER: {len(treffer)} gesperrte Zugriffe")
     sys.exit(0 if prog.result.wasSuccessful() and not treffer else 1)
