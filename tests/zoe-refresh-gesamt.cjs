@@ -95,4 +95,33 @@ async function run(b,width,watch=0){
  await page.close()
  console.log('OK header refresh',width,watch)
 }
-;(async()=>{const b=await chromium.launch({executablePath:process.env.CHROMIUM||undefined});try{await Promise.all([320,359,360,375,389,390,430,768,1440].map(w=>run(b,w)));await Promise.all([320,375,390,430].map(w=>run(b,w,123)))}finally{await b.close()}})().catch(e=>{console.error(e);process.exitCode=1})
+// Ohne Speicherzugriff darf der 15-Sekunden-Timer weder die Sperrfrist umgehen
+// noch eine noch nicht quittierte Runde neu starten.
+async function blockedStorage(b){
+ const page=await b.newPage({serviceWorkers:'block'})
+ try{
+  await page.route('**/*',r=>r.fulfill({contentType:'text/html',body:'<div id="root"></div>'}))
+  await page.goto('http://localhost/portal/admin/zoe')
+  await page.evaluate(()=>{
+   window.router={refresh(){}}
+   Object.defineProperty(window,'localStorage',{get(){throw new Error('gesperrt')}})
+   let now=Date.now()
+   Date.now=()=>now
+   window.advance=ms=>{now+=ms; window.tick()}
+   const original=window.setInterval.bind(window)
+   window.setInterval=(fn,ms)=>ms===15000?(window.tick=fn,7331):original(fn,ms)
+   window.posts=0
+   window.fetch=async()=>{
+    if(++window.posts===1)return Response.json({ok:false,reason:'nicht_verfuegbar'},{status:503})
+    return new Promise(()=>{})
+   }
+  })
+  await page.addScriptTag({content:bundle()})
+  await page.getByText('Nur gespeicherte Daten · Haupt-PC nicht verbunden').waitFor({timeout:4000})
+  assert.equal(await page.evaluate(()=>{advance(15000);document.dispatchEvent(new Event('visibilitychange')); return posts}),1)
+  assert.equal(await page.evaluate(()=>{advance(105000);return posts}),2)
+  await page.locator('[aria-busy=true]').waitFor({timeout:4000})
+  assert.equal(await page.evaluate(()=>{advance(120000);return posts}),2)
+ }finally{await page.close()}
+}
+;(async()=>{const b=await chromium.launch({executablePath:process.env.CHROMIUM||undefined});try{await blockedStorage(b);await Promise.all([320,359,360,375,389,390,430,768,1440].map(w=>run(b,w)));await Promise.all([320,375,390,430].map(w=>run(b,w,123)))}finally{await b.close()}})().catch(e=>{console.error(e);process.exitCode=1})

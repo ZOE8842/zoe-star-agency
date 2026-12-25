@@ -59,6 +59,8 @@ export function RefreshButton() {
   const [view, setView] = useState<View>({ kind: "idle" });
   // laeuft gerade eine Runde? (fuer die Drossel beim Tab-Wechsel)
   const busyRef = useRef(false);
+  // Die Startabstaende gelten auch bei gesperrtem oder vollem Browserspeicher.
+  const starts = useRef(new Map<string, number>());
   useEffect(() => {
     busyRef.current = view.kind === "busy";
   }, [view]);
@@ -110,13 +112,18 @@ export function RefreshButton() {
   }, [router]);
 
   const start = useCallback(async () => {
+    if (busyRef.current) return;
+    busyRef.current = true;
     const my = ++run.current;
-    const until = Date.now() + WAIT_MS;
+    const started = Date.now();
+    const until = started + WAIT_MS;
     const market = currentMarket();
+    const key = LAST_KEY + "." + market + "." + bereich;
+    starts.current.set(key, started);
     setView({ kind: "busy", market });
     reload();
     try {
-      window.localStorage.setItem(LAST_KEY + "." + market + "." + bereich, String(Date.now()));
+      window.localStorage.setItem(key, String(started));
     } catch {}
     let id: string | null = null;
     try {
@@ -199,26 +206,32 @@ export function RefreshButton() {
     const visible = () => document.visibilityState === "visible";
     // Codex-P2: haeufige Tab-Wechsel nicht als Anfrageflut - laeuft schon eine Runde oder liegt
     // der letzte Start unter 30 s zurueck, nichts neu anstossen
+    const lastStart = () => {
+      const key = LAST_KEY + "." + currentMarket() + "." + bereich;
+      const now = Date.now();
+      const local = starts.current.get(key) ?? 0;
+      let shared = 0;
+      try { shared = Number(window.localStorage.getItem(key)); } catch {}
+      return Math.max(local <= now ? local : 0, Number.isFinite(shared) && shared <= now ? shared : 0);
+    };
     const onShow = () => {
       if (!visible() || busyRef.current) return;
-      let last = 0;
-      try {
-        last = Number(window.localStorage.getItem(LAST_KEY + "." + currentMarket() + "." + bereich) ?? 0) || 0;
-      } catch {}
+      const last = lastStart();
       if (Date.now() - last >= SHOW_GAP_MS) void start();
     };
     const tick = () => {
       if (!visible()) return;
-      let last = 0;
-      try {
-        last = Number(window.localStorage.getItem(LAST_KEY + "." + currentMarket() + "." + bereich) ?? 0) || 0;
-      } catch {}
+      if (busyRef.current) return;
+      const last = lastStart();
       if (Date.now() - last >= AUTO_GAP_MS) void start();
     };
-    onShow();
+    // Bei sofortigem Abbau (u.a. Strict Mode) keine verwaiste Runde starten.
+    let active = true;
+    queueMicrotask(() => { if (active) onShow(); });
     const timer = window.setInterval(tick, 15_000);
     document.addEventListener("visibilitychange", onShow);
     return () => {
+      active = false;
       window.clearInterval(timer);
       document.removeEventListener("visibilitychange", onShow);
     };
