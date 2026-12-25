@@ -31,14 +31,18 @@ export async function GET(request: NextRequest) {
   );
 
   const url = new URL(request.url);
-  const maxA = Math.max(1, Math.min(10, Number(url.searchParams.get("maxAccount") ?? 3)));
-  const maxL = Math.max(1, Math.min(10, Number(url.searchParams.get("maxLive") ?? 3)));
-  const maxC = Math.max(1, Math.min(10, Number(url.searchParams.get("maxContent") ?? 3)));
-
-  const result = await runWorkerBatch(supabase, { maxAccount: maxA, maxLive: maxL, maxContent: maxC });
-
+  const [maxAccount, maxLive, maxContent] = ["maxAccount", "maxLive", "maxContent"]
+    .map(key => Number(url.searchParams.get(key) ?? 3));
+  if (![maxAccount, maxLive, maxContent].every(n => Number.isInteger(n) && n >= 1 && n <= 10)) {
+    return NextResponse.json({ success: false, error: "Pro Bereich sind 1 bis 10 Aufträge möglich." }, { status: 400 });
+  }
+  const result = await runWorkerBatch(supabase, { maxAccount, maxLive, maxContent });
+  const unavailable = result.unavailable;
+  const items = [...result.account, ...result.live, ...result.content];
   return NextResponse.json({
-    success: true,
+    success: !unavailable.length && items.every(r => r.ok && !r.warning),
+    unavailable,
+    warnings: items.filter(r => r.warning).length,
     timestamp: new Date().toISOString(),
     processed: {
       account: result.account.length,
@@ -52,7 +56,7 @@ export async function GET(request: NextRequest) {
     },
     total_cost_usd: Number(result.total_cost_usd.toFixed(4)),
     details: { account: result.account, live: result.live, content: result.content },
-  });
+  }, { status: unavailable.length ? 503 : 200 });
 }
 
 // POST mit { id, kind } um eine einzelne Analyse manuell zu triggern

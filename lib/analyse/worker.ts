@@ -630,6 +630,7 @@ export async function runWorkerBatch(
   supabase: SupabaseClient,
   opts: { maxAccount?: number; maxLive?: number; maxContent?: number } = {},
 ): Promise<{
+  unavailable: string[];
   account: ProcessResult[];
   live: ProcessResult[];
   content: ProcessResult[];
@@ -645,24 +646,32 @@ export async function runWorkerBatch(
       .from("account_analyses")
       .select("id")
       .in("status", ["submitted", "queued"])
-      .order("created_at", { ascending: true })
+      .order("created_at", { ascending: true }).order("id")
       .limit(maxA),
     supabase
       .from("live_performance_reports")
       .select("id")
       .in("status", ["submitted", "queued"])
-      .order("created_at", { ascending: true })
+      .order("created_at", { ascending: true }).order("id")
       .limit(maxL),
     supabase
       .from("content_reviews")
       .select("id")
       .in("status", ["submitted", "queued"])
-      .order("created_at", { ascending: true })
+      .order("created_at", { ascending: true }).order("id")
       .limit(maxC),
   ]);
-  const aaPending = aaPendingRes.data;
-  const lpPending = lpPendingRes.data;
-  const crPending = crPendingRes.data;
+  const unavailable: string[] = [];
+  function pending(kind: string, result: { error: unknown; data: { id: string }[] | null }) {
+    if (result.error || !result.data) {
+      unavailable.push(kind);
+      return [];
+    }
+    return result.data;
+  }
+  const aaPending = pending("account", aaPendingRes);
+  const lpPending = pending("live", lpPendingRes);
+  const crPending = pending("content", crPendingRes);
 
   // PERF: 3 Analyse-Typen parallel verarbeiten. Innerhalb eines Typs bleibt
   // sequentiell, weil Anthropic-Calls Rate-Limit + Cost-Tracking haben.
@@ -695,5 +704,5 @@ export async function runWorkerBatch(
     liveResults.reduce((s, r) => s + r.cost_usd, 0) +
     contentResults.reduce((s, r) => s + r.cost_usd, 0);
 
-  return { account: accountResults, live: liveResults, content: contentResults, total_cost_usd };
+  return { unavailable, account: accountResults, live: liveResults, content: contentResults, total_cost_usd };
 }
