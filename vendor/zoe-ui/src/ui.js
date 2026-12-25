@@ -581,6 +581,10 @@ function mount(el,api,opts={}){
  function textSheet(title,str){show(bar(title)+'<textarea readonly>'+esc(str)+'</textarea>'+btn('copy',ic('Copy',17)+'Text kopieren','primary'))}
  /* 2212: true, solange ein Abruf laeuft (Knopf zeigt das, kein zweiter manueller Abruf) */
  let busy=false,refreshQueued=false;
+ /* Nr. 29: Eine hängende Abfrage endete erst mit dem Zeitlimit der Plattform. Nach QUERY_LIMIT_MS endet das Warten
+    als gestörte Quelle (nie als leere Liste oder 0); api.query bekommt ein AbortSignal. Die Server-Action selbst
+    läuft auf dem Server ggf. weiter, ihre späte Antwort wird verworfen. Kein automatischer Neuversuch. */
+ const QUERY_LIMIT_MS=30000;let queryCtl=null;
  /* FEHLERABSCHLUSS-0559: Beobachter des Aktualisieren-Platzhalters (einmal je Montage) */
  let slotObs=null;
  const markBusy=on=>{const el=$('header .reload');if(el&&el.classList&&el.classList.toggle)el.classList.toggle('busy',on)};
@@ -592,6 +596,7 @@ function mount(el,api,opts={}){
  const now=++token;
  busy=true;markBusy(true);
  // Erstantwort bleibt aus. Nur Hilfe anzeigen, keinen zweiten Aufruf starten.
+ let limitTimer=null;
  const slow=result?null:setTimeout(()=>{
    if(!disposed&&token===now&&!result){
      /* FEHLERABSCHLUSS-0559: kein Neustart-Knopf, solange der erste Abruf läuft (sonst zwei Abrufe gleichzeitig).
@@ -602,11 +607,18 @@ function mount(el,api,opts={}){
  try{
  // Der Server filtert die eigene LIVE-Liste vor der Seiteneinteilung.
  const source=view==='own'&&liveOnly?'today':view;
- const res=await api.query(view==='today'?{view:source,market,search,order,only,support,offset,limit,dash:true}:{view:source,market,search,order,only,support,offset,limit});/* Update 7: dash nur für das Dashboard */
+ const q=view==='today'?{view:source,market,search,order,only,support,offset,limit,dash:true}:{view:source,market,search,order,only,support,offset,limit};/* Update 7: dash nur für das Dashboard */
+ // Nr. 29: ältere Abfrage (z. B. nach Ansichtswechsel) abbrechen, eigene Frist setzen
+ queryCtl?.abort();const ctl=typeof AbortController==='function'?new AbortController():null;queryCtl=ctl;
+ // Eine Frist für den ganzen Datenabruf dieser Runde (Abfrage und ggf. Push-Zeiten)
+ const limitP=new Promise((_,reject)=>{limitTimer=setTimeout(()=>{ctl?.abort();
+   reject(Object.assign(new Error('query_timeout'),{timeout:true,zoe:'Keine Antwort nach '+QUERY_LIMIT_MS/1000+' Sekunden. Die Abfrage wurde abgebrochen, die Quelle gilt als gestört.'}))},QUERY_LIMIT_MS)});
+ limitP.catch(()=>{});
+ const res=await Promise.race([api.query(q,ctl?{signal:ctl.signal}:undefined),limitP]);
  if(token!==now)return;
  if(res.total<=offset&&offset){offset=0;return refresh()}
  if(view==='push'&&api.readSlots){
- const slots=await Promise.all(res.items.map(async p=>[p.id,await api.readSlots(p.id)]));
+ const slots=await Promise.race([Promise.all(res.items.map(async p=>[p.id,await api.readSlots(p.id)])),limitP]);/* Nr. 29: gleiche Frist */
  if(token!==now)return;slotMap=Object.fromEntries(slots)
  }
  const dialogId=dialog.open&&dialog.querySelector('[data-id]')?.dataset.id;
@@ -625,6 +637,8 @@ function mount(el,api,opts={}){
  }
  busy=false;paint(quiet);
  }catch(e){if(token!==now)return;busy=false;markBusy(false);
+ // Nr. 29: nach einem Abbruch keine vorgemerkte automatische Folgeabfrage gegen die gestörte Quelle
+ if(e&&e.timeout)refreshQueued=false;
  /* ZOE-Patch P6: misslungener Hintergrund-Refresh laesst den letzten Stand stehen und meldet es */
  if(quiet&&result){if(dialog.className==='room-test-dialog')close();bgFailed=true;
    /* Codex P2 (Abgleich 1.7): offenes Profil ohne veralteten LIVE-Link neu zeichnen */
@@ -634,6 +648,7 @@ function mount(el,api,opts={}){
  resetView();$('#body').innerHTML='<p>'+(typeof e?.zoe==='string'?esc(e.zoe):'Daten konnten nicht geladen werden.')+'</p>'+btn('retry','Erneut versuchen','primary')}/* ZOE-Patch P4 */
  finally{
    if(slow!==null)clearTimeout(slow);
+   clearTimeout(limitTimer);
    // Nur die noch aktuelle Ansicht darf eine vorgemerkte Aktualisierung nachholen.
    if(!disposed&&token===now&&refreshQueued&&!pending)void refresh(true);
  }
@@ -851,6 +866,6 @@ function mount(el,api,opts={}){
  /* ZOE-1.5 M1: Menü und Kopf sofort, Daten folgen */
  header();$('#body').innerHTML='<p class="loading" role="status">Daten werden geladen …</p>';
  refresh();
- return {refresh:reload,destroy(){disposed=true;stopAuto();slotObs?.disconnect();bindings.abort();removeTiles();++token;close();clearTimeout(notice);clearTimeout(throttle);clearTimeout(leadTimer);++leadToken;clearInterval(staleTimer);unsubscribe?.();window.removeEventListener('storage',onStorage);brandCtl.dispose();root.innerHTML='';window.dispatchEvent(new Event('zoe:refresh-slot'));}};
+ return {refresh:reload,destroy(){disposed=true;stopAuto();slotObs?.disconnect();queryCtl?.abort();bindings.abort();removeTiles();++token;close();clearTimeout(notice);clearTimeout(throttle);clearTimeout(leadTimer);++leadToken;clearInterval(staleTimer);unsubscribe?.();window.removeEventListener('storage',onStorage);brandCtl.dispose();root.innerHTML='';window.dispatchEvent(new Event('zoe:refresh-slot'));}};
 }
 window.ZoeUI={mount};

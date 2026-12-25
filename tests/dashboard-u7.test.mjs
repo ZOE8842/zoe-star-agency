@@ -184,7 +184,7 @@ async function mountUI(h, leadsImpl) {
   const root = {querySelector: lookup, addEventListener: (k, fn) => handlers[k] = fn}
   const store = {getItem: (k) => storage.get(k), setItem: (k, v) => storage.set(k, v)}
   const window = {sessionStorage: store, localStorage: store, location: {assign() {}}, scrollTo() {}, addEventListener() {}, removeEventListener() {}, dispatchEvent() {}}
-  const ctx = vm.createContext({window, AbortController, Event, setInterval() {}, clearInterval() {}, setTimeout: (f) => { f(); return 0 }, clearTimeout() {}})
+  const ctx = vm.createContext({window, AbortController, Event, setInterval() {}, clearInterval() {}, setTimeout: (f, ms) => { /* Nr. 29: die 30-s-Abfragefrist nicht sofort auslösen */ if (!(ms >= 30000)) f(); return 0 }, clearTimeout() {}})
   vm.runInContext(read('public/zoe-ui/zoe.js'), ctx)
   const calls = []
   const query = async (args) => { calls.push(args); return {total: 0, items: [], counts: {own: 0, live: 2, mine: 0, watch: 0}, summary: {asOf: 'Test'}, heute: h} }

@@ -8,7 +8,7 @@ function mount(file,roomTest=false,timers={}){
  const root=node()
  const ctx={window:win,localStorage,AbortController,Event,setInterval:()=>1,setTimeout:()=>1,clearInterval(){},clearTimeout(){},console,...timers}
  vm.runInNewContext(fs.readFileSync('public/zoe-ui/'+file,'utf8'),ctx)
- const app=win.ZoeUI.mount({shadowRoot:root},{query:q=>new Promise((resolve,reject)=>loads.push({...q,resolve,reject})),decide(q){edits.push(q);throw Error('test')}},{start:'live',market:'DE',roomTest})
+ const app=win.ZoeUI.mount({shadowRoot:root},{query:(q,o)=>new Promise((resolve,reject)=>loads.push({...q,signal:o&&o.signal,resolve,reject})),decide(q){edits.push(q);throw Error('test')}},{start:'live',market:'DE',roomTest})
  const click=(a,id)=>root.events.click({target:{closest:s=>s==='[data-a]'?{dataset:{a},closest:()=>id?{dataset:{id}}:null}:null}})
  const profile={id:'de1',handle:'probe_de',market:'DE',eligible:'free',status:'active',session:1000,live:true,version:1,diamonds:600,minutes:20,liveUrl:'https://www.tiktok.com/@probe_de/live'}
  const resolve=async(p=profile,flags={})=>{loads.at(-1).resolve({counts:{live:1,own:0,master:1,watch:1},total:p?1:0,items:p?[p]:[],summary:{asOf:'10:00'},feedOK:true,...flags});await tick()}
@@ -187,7 +187,10 @@ for(const market of ['DE','FR'])for(const filter of ['gift','visit'])for(const v
 function delayed(){
  const timers=new Map()
  const a=mount('zoe.js',false,{setTimeout(fn,ms){timers.set(fn,ms);return fn},clearTimeout(fn){timers.delete(fn)}})
- return {...a,advance(){for(const [fn,ms] of [...timers])if(ms===12000){timers.delete(fn);fn()}}}
+ return {...a,advance(){for(const [fn,ms] of [...timers])if(ms===12000){timers.delete(fn);fn()}},
+  // Nr. 29: alle Zeitgeber mit dieser Frist bzw. nur den zuerst gesetzten auslösen
+  fire(ms){for(const [fn,m] of [...timers])if(m===ms){timers.delete(fn);fn()}},
+  fireFirst(ms){for(const [fn,m] of [...timers])if(m===ms){timers.delete(fn);fn();return}}}
 }
 test('Lange Antwort im ersten Aufruf: Hinweis ohne automatische Zweitanfrage, danach Daten',async()=>{
  const {app,advance,nodes,loads,resolve}=delayed()
@@ -296,5 +299,57 @@ test('RANDFALL-A: stiller Abruf mit Daten, dann Wechsel; alte Antwort ersetzt di
  await tick()
  assert.equal(nodes['#body'].innerHTML,html)
  assert.doesNotMatch(nodes['#results'].innerHTML,/alt_probe/)
+ app.destroy()
+})
+
+// Nr. 29 (Fehlerliste): hängende Dashboard-Anfrage endete erst mit dem Plattform-Zeitlimit.
+// Ziel: nach 30 s endet das Warten als gestörte Quelle (nie leer oder 0), keine automatische Wiederholung.
+test('Nr. 29: hängende Erstanfrage endet nach 30 s als gestörte Quelle, späte Antwort ohne Wirkung',async()=>{
+ const {app,advance,fire,nodes,loads,click}=delayed()
+ advance();fire(30000);await tick()
+ const html=nodes['#body'].innerHTML
+ assert.match(html,/Keine Antwort nach 30 Sekunden/)
+ assert.match(html,/Quelle gilt als gestört/)
+ assert.match(html,/Erneut versuchen/)
+ assert.doesNotMatch(html,/Keine Treffer|>0<|0 freie/)
+ assert.equal(loads.length,1)
+ assert.equal(loads[0].signal&&loads[0].signal.aborted,true,'Abfrage erhält ein abgebrochenes Signal')
+ loads[0].resolve({counts:{live:1,own:0,master:1,watch:1},total:1,items:[{id:'spaet',handle:'spaet_de',market:'DE',eligible:'free',status:'active',session:1,live:true,version:1}],summary:{asOf:'10:00'},feedOK:true})
+ await tick()
+ assert.equal(nodes['#body'].innerHTML,html,'späte Antwort ändert nichts')
+ click('retry')
+ assert.equal(loads.length,2,'Neuversuch nur von Hand')
+ app.destroy()
+})
+test('Nr. 29: hängender Hintergrundabruf behält Daten und meldet Störung statt leerer Liste',async()=>{
+ const {app,fire,nodes,loads,resolve}=delayed()
+ await resolve()
+ app.refresh()
+ assert.equal(loads.length,2)
+ fire(30000);await tick()
+ const all=Object.values(nodes).map(n=>n&&n.innerHTML||'').join(' ')
+ assert.match(all,/Aktuelle LIVE-Daten fehlen|Stand veraltet|LIVE-Stand unklar/)
+ assert.doesNotMatch(all,/Keine Treffer/)
+ assert.equal(loads[1].signal&&loads[1].signal.aborted,true)
+ app.destroy()
+})
+test('Nr. 29: Ansichtswechsel hat Vorrang, die Frist der alten Anfrage berührt die neue nicht',async()=>{
+ const {app,fireFirst,click,nodes,loads,resolve}=delayed()
+ click('go-own')
+ assert.equal(loads.length,2)
+ const laden=nodes['#body'].innerHTML
+ fireFirst(30000);await tick()
+ assert.equal(nodes['#body'].innerHTML,laden,'neue Ansicht lädt weiter')
+ assert.doesNotMatch(nodes['#body'].innerHTML,/Keine Antwort/)
+ await resolve(null,{ownList:{state:'empty',shown:0,total:0,note:'Test'}})
+ assert.doesNotMatch(nodes['#body'].innerHTML,/Keine Antwort/)
+ app.destroy()
+})
+test('Nr. 29: nach Abbruch keine automatische Folgeabfrage aus vorgemerkten Signalen',async()=>{
+ const {app,fire,loads}=delayed()
+ app.refresh();app.refresh()
+ assert.equal(loads.length,1,'Signale während der Anfrage werden vorgemerkt')
+ fire(30000);await tick()
+ assert.equal(loads.length,1,'kein automatischer neuer Abruf nach dem Abbruch')
  app.destroy()
 })
