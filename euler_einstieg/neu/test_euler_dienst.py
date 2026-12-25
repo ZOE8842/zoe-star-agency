@@ -173,6 +173,30 @@ class Schalter(Basis):
         self.assertEqual([r["room_id"] for r in gesehen["erwartete_raeume"]], [T.ROOM])
         self.assertEqual(gesehen["max_alter_ms"], 180000)
 
+    def test_vorpruefung_defekt_gibt_leere_vorgabe(self):
+        """RAUMLISTE-P3: Scheitert die Vorpruefung, bekommt lauf() die leere Vorgabe [] (nie None), damit der
+        Aufrufer unter Laufsperre nichts zulaesst."""
+        self.an(self.p.schalter)
+        self.kontingent()
+        self.zuteilung_ein_raum()
+        gesehen = {}
+
+        def lauf_spion(**kw):
+            gesehen.update(kw)
+            return {"zustand": "keine_zuteilung", "grund": "zuteilung_geaendert"}
+
+        def defekt(*_a, **_k):
+            raise A.ZuteilungFehler("zuteilung_defekt")
+        fake_a = types.SimpleNamespace(lauf=lauf_spion, zuteilung_lesen=defekt)
+        with patch.dict(os.environ, self.voll(), clear=True), \
+                patch.object(D, "module_laden", return_value=(E, fake_a, S)), \
+                patch.object(D, "sched_laden", return_value=self.sched), \
+                contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(self.main(["--aktiv"]), 0)
+        self.assertIn("erwartete_raeume", gesehen)
+        self.assertIsNotNone(gesehen["erwartete_raeume"])
+        self.assertEqual(gesehen["erwartete_raeume"], [])
+
     def test_kontingent_uhr_alarm(self):
         """Pruefer R1 P3-3: Zukunftsbuchung stoppt nicht still."""
         self.an(self.p.schalter)

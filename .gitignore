@@ -33,3 +33,7 @@ reports/
 # Push: Empfänger-Datenstände nie einchecken
 tools/push/*.json
 Planung_Snapshot*.json
+
+# Python-Cache nie einchecken (Pruefer B P3, 25.12.)
+__pycache__/
+*.pyc

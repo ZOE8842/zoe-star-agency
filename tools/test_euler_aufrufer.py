@@ -114,6 +114,17 @@ class Aufrufer(unittest.TestCase):
         erg = self.lauf(ze, erwartete_raeume=vorgabe, max_alter_ms=180000)
         self.assertEqual((erg["zustand"], ze.aufrufe), ("gelaufen", 1))
 
+    def test_dienst_leere_vorgabe_laesst_nichts_zu(self):
+        """RAUMLISTE-P3: Eine leere Vorgabe (Dienst konnte nicht vorpruefen) laesst weder eine leere noch eine
+        gueltige Zuteilung zu. Sonst liefe lauf() mit 0 Raeumen weiter und saehe Versand vor."""
+        for raeume in ([], [raum()]):
+            with self.subTest(raeume=len(raeume)):
+                self.zuteilen(raeume)
+                ze = FakeZE()
+                erg = self.lauf(ze, erwartete_raeume=[], max_alter_ms=180000)
+                self.assertEqual((erg["zustand"], erg["grund"]), ("keine_zuteilung", "zuteilung_geaendert"))
+                self.assertEqual((ze.aufrufe, self.health), (0, []))
+
     def test_standard_aus_ohne_dateizugriff(self):
         for aktiv in (False, None, "true", 1):
             self.assertEqual(self.lauf(FakeZE(), aktiv=aktiv), {"zustand": "aus"})

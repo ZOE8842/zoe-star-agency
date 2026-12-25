@@ -237,7 +237,7 @@ Grenzen der Zustandsmeldung (Prüfer 76922ec, P3):
 - **Standard AUS:** `main()` verweigert `--aktiv`. Ein Start braucht eine eigene Freigabe. Am Raster ist nichts geändert. `einrichten()` legt nur die Ablageorte an (Kontroll-, Halt- und Spool-Ordner), als bewusster eigener Schritt. Das Versuchsbuch `versuche.json` legt es **nicht** an. Ohne Buch meldet der Adapter einen Halt. Das Buch richtet 00 beim ersten freigegebenen Lauf ein.
 - **Offene Entscheidungen** (Nesip/00):
   - Entschieden (Oberchat, strengere Variante, umgesetzt in v36): `versand_freigabe` deckt auch die Zustandsmeldung (Health) ab. Ohne Freigabe geht nichts raus.
-  - Die drei getrennten Schritte mit Rückweg und Freigabe bleiben unverändert: Kontingent über `limits()`, Raster-Schalter `--euler-spool` mit Standard AUS, erster Lauf mit einem Raum.
+  - Die drei getrennten Schritte mit Rückweg und Freigabe bleiben unverändert: Kontingent über `limits()`, Raster-Schalter `--euler-spool` mit Standard AUS, erster Lauf mit einem Raum. (Überholt, 25.12.: Einen Schalter `--euler-spool` gibt es im Code nicht. Stattdessen schreibt allein der Raster-Haken `zuteilung.json`, und der Euler-Dienst läuft nur mit `--aktiv` und seiner Schalterdatei, siehe `euler_einstieg/EINSTIEG.md`.)
 - **Halt aufheben:** siehe Abschnitt v36 unten (Konstante `AUFHEBEN`, Stand v36).
 
 
