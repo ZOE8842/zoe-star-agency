@@ -91,11 +91,12 @@ class Routen(Basis):
         self.assertEqual(json.loads(daten.decode("utf-8")), {"id": ident, "token": token, **payload})
 
     def test_statuscodes(self):
-        for status, erwartet in ((409, {"code": 409}), (400, {"code": 409}), (413, {"code": 409})):
+        for status, erwartet in ((409, {"code": 409}), (400, {"code": 409})):
             with self.subTest(status=status):
                 self.assertEqual(server(Opener(status=status)).ergebnis("a", "t", {"status": "leer", "treffer": []}),
                                  erwartet)
-        for status in (401, 403, 500, 503, 302):
+        # AGENTUR-0702: 413 ist kein endgueltiger Konflikt (Ergebnis bleibt im Spool, nie verworfen)
+        for status in (413, 401, 403, 500, 503, 302):
             with self.subTest(status=status), self.assertRaises(S.SyncFehler):
                 server(Opener(status=status)).offen()
 

@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import json
 import os
+from datetime import datetime, timezone
 from pathlib import Path
 
 import euler_rest as R
@@ -23,6 +24,46 @@ import euler_rest as R
 # Schalter: Standard AUS (Echtbetrieb erst nach Nesips direktem Ja)
 AGENTURSUCHE_AKTIV = False
 MAX_JE_LAUF = 3
+# Grenze der Ergebnisroute (40 KB). Der gesendete Koerper (UTF-8, wie im Adapter) muss darunter bleiben,
+# sonst lehnt die Route mit 413 ab (AGENTUR-0702). Das Limit selbst wird nicht geaendert.
+MAX_ERGEBNIS_BYTES = 40_000
+
+
+def uhr_utc() -> datetime:
+    """Standarduhr des Haupt-PC: immer mit Zeitzone (UTC)."""
+    return datetime.now(timezone.utc)
+
+
+def _zeit_iso(uhr) -> str:
+    """Zeitpunkt immer MIT Zeitzone (00 zu 3613ded: ohne Zone 409 bzw. leere messzeit). Liefert die Uhr keine
+    Zeit mit Zone oder faellt aus, gilt die UTC-Zeit des Haupt-PC."""
+    try:
+        t = uhr()
+    except Exception:
+        t = None
+    if not isinstance(t, datetime) or t.utcoffset() is None:
+        t = uhr_utc()
+    return t.isoformat()
+
+
+def _koerper_bytes(auftrag_id, token, payload) -> int:
+    # gleiche Kodierung wie euler_agentursuche_sync (UTF-8, ensure_ascii=False, nur gesetzte Felder)
+    koerper = {"id": auftrag_id, "token": token}
+    koerper.update({k: v for k, v in payload.items() if v is not None or k in ("status", "treffer")})
+    return len(json.dumps(koerper, ensure_ascii=False).encode("utf-8"))
+
+
+def _passend(auftrag_id, token, payload) -> dict:
+    """Trefferliste von hinten kuerzen, bis der Koerper unter die Routengrenze passt; dann has_more = True
+    (weitere Treffer vorhanden). Kein Treffer wird veraendert, nur weggelassen."""
+    treffer = list(payload["treffer"])
+    gekuerzt = False
+    while treffer and _koerper_bytes(auftrag_id, token, {**payload, "treffer": treffer}) > MAX_ERGEBNIS_BYTES:
+        treffer.pop()
+        gekuerzt = True
+    if not gekuerzt:
+        return payload
+    return {**payload, "treffer": treffer, "has_more": True}
 
 # Zustand aus euler_rest.suche_agenturen -> (status, grund) laut Vertrag (Gruende je Status)
 _FEST = {
@@ -118,9 +159,10 @@ def _zugang_melden(server, letzter) -> None:
         pass
 
 
-def lauf(server, *, client, spool: Spool, uhr, suche=None) -> dict:
+def lauf(server, *, client, spool: Spool, uhr=None, suche=None) -> dict:
     """Ein Lauf am Haupt-PC. Nur Zaehler und Zustaende zurueckgeben, nie Suchtexte oder Fehlerobjekte."""
     suche = suche or R.suche_agenturen
+    uhr = uhr or uhr_utc
     stand = {"zustand": "aus", "gemeldet": 0, "konflikte": 0, "ausstehend": 0, "bearbeitet": 0, "halt": False}
     if AGENTURSUCHE_AKTIV is not True or R.KATALOGE_AKTIV is not True:
         return stand
@@ -170,11 +212,11 @@ def lauf(server, *, client, spool: Spool, uhr, suche=None) -> dict:
             has_more = wert[1] if wert else False
         # Nur ein neuer Befund darf den alten Zustand ersetzen. Ein Leerlauf,
         # eine Nachmeldung oder ein lokaler Parameterfehler belegt keinen Zugang.
-        messzeit = uhr().isoformat() if status in ("ok", "leer") else None
+        messzeit = _zeit_iso(uhr) if status in ("ok", "leer") else None
         if status in _HALT_STATUS or messzeit is not None:
-            letzter = (status, grund, messzeit or uhr().isoformat())
-        payload = {"status": status, "grund": grund, "treffer": treffer, "has_more": has_more,
-                   "messzeit": messzeit}
+            letzter = (status, grund, messzeit or _zeit_iso(uhr))
+        payload = _passend(item["id"], ueb["token"], {"status": status, "grund": grund, "treffer": treffer,
+                                                       "has_more": has_more, "messzeit": messzeit})
         spool.hinzufuegen(item["id"], ueb["token"], payload)  # erst sichern, dann melden
         stand[_melden(server, spool, {"id": item["id"], "token": ueb["token"], "payload": payload})] += 1
         stand["bearbeitet"] += 1

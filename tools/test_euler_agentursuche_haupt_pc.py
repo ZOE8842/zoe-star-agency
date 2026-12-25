@@ -305,5 +305,80 @@ class Zugang(Basis):
             s.zustand.assert_not_called()
 
 
+class Zeitzone(Basis):
+    """00 zu 3613ded Punkt 2: zustand.zeit und ergebnis.messzeit nur mit Zeitzone (sonst 409 bzw. leer)."""
+
+    def _zeiten(self, uhr):
+        s = Server(["a"])
+        s.zustaende = []
+        s.zustand = lambda p: s.zustaende.append(p) or {"code": 200}
+        H.lauf(s, client=object(), spool=self.spool, uhr=uhr, suche=suche_mit([("empty", ((), False))]))
+        return [s.gemeldet[0][2]["messzeit"], s.zustaende[0]["zeit"]]
+
+    def test_naive_uhr_ergibt_zeit_mit_zone(self):
+        for z in self._zeiten(lambda: datetime(2026, 12, 25, 7, 0, 0)):
+            self.assertIsNotNone(datetime.fromisoformat(z).utcoffset())
+
+    def test_kaputte_uhr_ergibt_zeit_mit_zone(self):
+        def kaputt():
+            raise OSError("uhr weg")
+        for z in self._zeiten(kaputt):
+            self.assertIsNotNone(datetime.fromisoformat(z).utcoffset())
+
+    def test_standarduhr_utc(self):
+        self.assertEqual(H.uhr_utc().utcoffset().total_seconds(), 0)
+        s = Server(["a"])
+        H.lauf(s, client=object(), spool=self.spool, suche=suche_mit([("empty", ((), False))]))
+        self.assertIsNotNone(datetime.fromisoformat(s.gemeldet[0][2]["messzeit"]).utcoffset())
+
+    def test_aware_uhr_bleibt(self):
+        self.assertEqual(self._zeiten(lambda: T0), [T0.isoformat(), T0.isoformat()])
+
+
+class Groesse(Basis):
+    """AGENTUR-0702: ein Ergebnis darf nie an der 40-kB-Grenze der Route scheitern und verworfen werden."""
+
+    TREFFER = tuple((str(10**15 + i), "\U0001F600" * 256) for i in range(25))
+
+    def _gesendet(self, s):
+        aid, tok, payload = s.gemeldet[0]
+        return payload, len(json.dumps({"id": aid, "token": tok, **payload}, ensure_ascii=False).encode("utf-8"))
+
+    def test_volle_liste_mit_4_byte_zeichen_passt_ungekuerzt(self):
+        s = Server(["a"])
+        self.lauf(s, suche_mit([("ok", (self.TREFFER, False))]))
+        payload, groesse = self._gesendet(s)
+        self.assertLessEqual(groesse, H.MAX_ERGEBNIS_BYTES)  # UTF-8: ca. 27 KB statt ca. 78 KB mit Escapes
+        self.assertEqual(len(payload["treffer"]), 25)
+        self.assertFalse(payload["has_more"])
+
+    def test_sicherheitsnetz_kuerzt_statt_zu_verwerfen(self):
+        with mock.patch.object(H, "MAX_ERGEBNIS_BYTES", 10_000):
+            s = Server(["a"])
+            self.lauf(s, suche_mit([("ok", (self.TREFFER, False))]))
+            payload, groesse = self._gesendet(s)
+            self.assertLessEqual(groesse, 10_000)
+        self.assertTrue(0 < len(payload["treffer"]) < 25)
+        self.assertTrue(payload["has_more"])  # gekuerzt: weitere Treffer vorhanden
+        self.assertEqual([t["agency_id"] for t in payload["treffer"]],
+                         [k for k, _ in self.TREFFER[:len(payload["treffer"])]])
+        self.assertEqual(self.spool.offen(), [])  # gemeldet, nichts verworfen oder haengen geblieben
+
+    def test_kleine_liste_unveraendert(self):
+        s = Server(["a"])
+        self.lauf(s, suche_mit([("ok", ((("123", "Agentur Ä"),), False))]))
+        self.assertEqual(s.gemeldet[0][2]["treffer"], [{"agency_id": "123", "name": "Agentur Ä"}])
+        self.assertFalse(s.gemeldet[0][2]["has_more"])
+
+
+class Uebersprungen(Basis):
+    def test_offen_mit_uebersprungen_wird_normal_bearbeitet(self):
+        s = Server(["a"])
+        basis = s.offen
+        s.offen = lambda: {**basis(), "uebersprungen": 2}
+        st = self.lauf(s, suche_mit([("empty", ((), False))]))
+        self.assertEqual((st["zustand"], st["gemeldet"]), ("fertig", 1))
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=1)

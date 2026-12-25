@@ -7,8 +7,10 @@ LIVE_SYNC_URL (nur https). Keine Weiterleitungen, Zeitlimit, Groessenlimit der A
 
 Antworten an euler_agentursuche_haupt_pc (das Modul prueft antwort["code"]):
 * HTTP 200 -> JSON-Objekt der Route ({code: 200, ...} bzw. {items, count})
-* HTTP 409 -> {"code": 409}; HTTP 400/413 -> {"code": 409} (Koerper unbrauchbar, nicht endlos wiederholen)
-* alles andere (401/403/5xx, Netz, ungueltiges JSON) -> Ausnahme "sync_<grund>" ohne Inhalt; das Modul wertet
+* HTTP 409 -> {"code": 409}; HTTP 400 -> {"code": 409} (Koerper unbrauchbar, nicht endlos wiederholen)
+* HTTP 413 ist KEIN endgueltiger Konflikt (AGENTUR-0702): Ausnahme, das Ergebnis bleibt im Spool. Das Modul
+  haelt den Koerper ohnehin unter MAX_ERGEBNIS_BYTES (Trefferliste gekuerzt, has_more = True)
+* alles andere (401/403/413/5xx, Netz, ungueltiges JSON) -> Ausnahme "sync_<grund>" ohne Inhalt; das Modul wertet
   das als ausstehend (Meldung) bzw. Halt (Uebernahme) bzw. offen_unlesbar.
 """
 from __future__ import annotations
@@ -105,7 +107,7 @@ class SyncServer:
             req.headers.clear()  # Bearer nicht laenger im Objekt halten
         if grund is not None:
             raise SyncFehler("sync_" + grund)  # ausserhalb des except: keine Kette
-        if status in (409, 400, 413):
+        if status in (409, 400):
             return {"code": 409}
         if status != 200:
             raise SyncFehler(f"sync_http_{status}")
