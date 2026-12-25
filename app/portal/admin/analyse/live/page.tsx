@@ -2,6 +2,7 @@ import Link from "next/link";
 import { requireAdmin } from "@/lib/supabase/auth-helpers";
 import { PortalNav } from "@/components/PortalNav";
 import { TriggerButton } from "../TriggerButton";
+import { PageHead } from "@/components/admin/PageHead";
 
 export const dynamic = "force-dynamic";
 
@@ -61,9 +62,9 @@ export default async function AdminLiveReportsQueue() {
       />
 
       <main className="container-luxe py-12 md:py-16">
-        <p className="eyebrow mb-4">Admin · Analyse</p>
+        <PageHead section="Analyse" className="mb-4" />
         <h1 className="font-display italic text-cream text-4xl md:text-5xl leading-[1.05] tracking-[-0.02em] mb-4">
-          LIVE Performance <span className="text-champagne">Queue.</span>
+          LIVE-Leistung: <span className="text-champagne">Warteschlange.</span>
         </h1>
         <p className="text-cream/60 text-base md:text-lg leading-relaxed mb-12 max-w-2xl">
           Web-Modul-Version des frueheren ZOE-App /zoecheck. KPI-Reports

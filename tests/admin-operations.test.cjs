@@ -90,6 +90,8 @@ async function render(f, fault) {
     "@/lib/supabase/auth-helpers":{requireAdmin:async()=>({supabase,profile:admins[0]})},
     "next/link":{__esModule:true,default:({prefetch,...props})=>React.createElement("a",props)},
     "react/jsx-runtime":require("react/jsx-runtime"),
+    // B3: gemeinsamer Seitenkopf "Admin › Bereich"
+    "@/components/admin/PageHead":{PageHead:({section})=>require("react").createElement("nav",{"aria-label":"Pfad"},"Admin › "+section)},
   };
   const out={};new Function("exports","require",outputText)(out,k=>modules[k]);
   return renderToStaticMarkup(await out.default({searchParams:Promise.resolve({f})}));

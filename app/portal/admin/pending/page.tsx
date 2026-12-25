@@ -2,6 +2,7 @@ import Link from "next/link";
 import { requireAdmin } from "@/lib/supabase/auth-helpers";
 import { PortalNav } from "@/components/PortalNav";
 import { ApprovalFeedback, ApproveButtons } from "./ApproveButtons";
+import { PageHead } from "@/components/admin/PageHead";
 
 export const dynamic = "force-dynamic";
 
@@ -38,9 +39,9 @@ export default async function AdminPendingPage() {
             ← Admin
           </Link>
         </div>
-        <p className="eyebrow mb-3">Admin · Aufnahme</p>
+        <PageHead section="Aufnahme" className="mb-3" />
         <h1 className="font-display italic text-cream text-4xl md:text-5xl leading-[1.05] tracking-[-0.02em] mb-4">
-          Pending <span className="text-champagne">Approvals.</span>
+          Offene <span className="text-champagne">Freigaben.</span>
         </h1>
         <p className="text-cream/60 text-base md:text-lg leading-relaxed mb-10 max-w-2xl">
           Creator die das Onboarding fertig haben + auf deine

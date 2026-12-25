@@ -105,3 +105,15 @@ dialog.u7-leads .search input{flex:1;min-width:0;width:100%}
 /* REGEL-0646: Markierungen (Alter, veraltet, unplausibel, gerundet) brechen um statt abgeschnitten zu werden;
    die Kachel hat overflow:hidden, ein Warnhinweis darf nie unsichtbar sein. */
 .hero.u7-hero>span:first-child{display:flex;flex-wrap:wrap;align-items:center;gap:4px 6px;min-width:0;max-width:100%}
+
+/* B4 (AUFTEILUNG-2212): Tageskennzahlen gleichmäßig. Desktop alle in einer Reihe statt 4+1;
+   schmal zwei Spalten, eine übrige Kachel nimmt die volle Breite statt einer Lücke (2+2+1). */
+.u7-kpis{grid-template-columns:repeat(auto-fit,minmax(112px,1fr))}
+@media(max-width:740px){
+ .u7-kpis{grid-template-columns:repeat(2,minmax(0,1fr))}
+ .u7-kpis>.tile:last-child:nth-child(odd),.u7-sec .tiles>.tile:last-child:nth-child(odd),.u7-sec .tiles>button:last-child:nth-child(odd){grid-column:1/-1}
+}
+/* B3 (AUFTEILUNG-2212): Trefferflächen mindestens 44 px, auch am Desktop (Tag/Monat, Raster/Liste,
+   Überschrift und Link "Alle ansehen" der Karte Jetzt LIVE). Farben unverändert. */
+.switch [data-a="day"],.switch [data-a="month"],[data-a="grid"],[data-a="list"]{min-height:44px;min-width:44px}
+.u7-sec .section h2 [data-a="go-own"],.u7-sec .section>[data-a="go-own"]{min-height:44px;display:inline-flex;align-items:center}

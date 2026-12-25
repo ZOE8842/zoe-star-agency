@@ -18,6 +18,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { requireAdmin } from "@/lib/supabase/auth-helpers";
 import { PortalNav } from "@/components/PortalNav";
+import { PageHead } from "@/components/admin/PageHead";
 
 export const dynamic = "force-dynamic";
 
@@ -100,7 +101,7 @@ export default async function AdminAccountAnalyseDetail({ params }: Props) {
           </Link>
         </div>
 
-        <p className="eyebrow mb-3 text-champagne">Admin-Ansicht · Account-Analyse</p>
+        <PageHead section="Kontoanalyse" className="mb-3 text-champagne" />
         <h1 className="font-display italic text-cream text-3xl md:text-4xl leading-[1.05] tracking-[-0.02em] mb-2">
           @{row.target_tiktok_username}
         </h1>

@@ -2,6 +2,7 @@ import { berlinDate, berlinMidnight } from "@/lib/push/time";
 import { requireAdmin } from "@/lib/supabase/auth-helpers";
 import { PortalNav } from "@/components/PortalNav";
 import { RowActions } from "./RowActions";
+import { PageHead } from "@/components/admin/PageHead";
 
 export const dynamic = "force-dynamic";
 
@@ -122,9 +123,9 @@ export default async function AdminNotificationsQueuePage({ searchParams }: {
       />
 
       <main className="container-luxe py-12 md:py-16">
-        <p className="eyebrow mb-4">Admin · Plattform</p>
+        <PageHead section="Plattform" className="mb-4" />
         <h1 className="font-display italic text-cream text-4xl md:text-5xl leading-[1.05] tracking-[-0.02em] mb-4">
-          TikTok-DM <span className="text-champagne">Queue.</span>
+          TikTok-Nachrichten: <span className="text-champagne">Warteschlange.</span>
         </h1>
         <p className="text-cream/60 text-base md:text-lg leading-relaxed mb-12 max-w-2xl">
           External-Push via @zoe.star.agency. Worker laeuft lokal auf
@@ -134,7 +135,7 @@ export default async function AdminNotificationsQueuePage({ searchParams }: {
 
         <div className="grid grid-cols-2 md:grid-cols-4 gap-3 md:gap-4 mb-10 md:mb-14">
           <Count label="Heute gesamt" value={totalToday} />
-          <Count label="In Queue" value={queuedAll} highlight={(queuedAll ?? 0) > 0} />
+          <Count label="Wartend" value={queuedAll} highlight={(queuedAll ?? 0) > 0} />
           <Count label="Heute gesendet" value={sentAll} />
           <Count label="Fehler" value={failedAll} highlight={(failedAll ?? 0) > 0 && "warn"} />
         </div>

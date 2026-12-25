@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { requireAdmin } from "@/lib/supabase/auth-helpers";
 import { PortalNav } from "@/components/PortalNav";
+import { PageHead } from "@/components/admin/PageHead";
 
 export const dynamic = "force-dynamic";
 
@@ -69,9 +70,9 @@ export default async function AdminAnalyseHealth() {
           </Link>
         </div>
 
-        <p className="eyebrow mb-4">Admin · Analyse</p>
+        <PageHead section="Analyse" className="mb-4" />
         <h1 className="font-display italic text-cream text-4xl md:text-5xl leading-[1.05] tracking-[-0.02em] mb-4">
-          Datenquellen-<span className="text-champagne">Health.</span>
+          Zustand der <span className="text-champagne">Datenquellen.</span>
         </h1>
         <p className="text-cream/60 text-base md:text-lg leading-relaxed mb-12 max-w-2xl">
           Letzte 24 h pro Quelle (Apify, Backstage-Sync, Claude-Worker) +
@@ -82,7 +83,7 @@ export default async function AdminAnalyseHealth() {
         <div className="grid md:grid-cols-3 gap-3 md:gap-4 mb-12">
           <HealthCard label="Apify · TikTok Public" h={apifyHealth} />
           <HealthCard label="Backstage Daily-Sync" h={backstageHealth} />
-          <HealthCard label="Claude Worker" h={workerHealth} />
+          <HealthCard label="Analyse-Dienst" h={workerHealth} />
         </div>
 
         <div className="grid md:grid-cols-2 gap-3 mb-12">

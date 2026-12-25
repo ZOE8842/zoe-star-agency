@@ -1,6 +1,7 @@
 import { requireAdmin } from "@/lib/supabase/auth-helpers";
 import { PortalNav } from "@/components/PortalNav";
 import { ShowcaseAdminTable } from "./ShowcaseAdminTable";
+import { PageHead } from "@/components/admin/PageHead";
 
 export default async function AdminShowcasePage() {
   const { supabase, profile } = await requireAdmin();
@@ -84,7 +85,7 @@ export default async function AdminShowcasePage() {
 
       <main className="container-luxe py-12 md:py-20">
         <section className="mb-10 md:mb-14">
-          <p className="eyebrow mb-4">Admin · Showcase</p>
+          <PageHead section="Showcase" className="mb-4" />
           <h1 className="heading-display text-4xl md:text-6xl leading-[1.05]">
             Featured <span className="text-champagne italic">Roster.</span>
           </h1>
@@ -113,14 +114,14 @@ export default async function AdminShowcasePage() {
 
         {pending.length > 0 && (
           <section className="mb-12 md:mb-16">
-            <p className="eyebrow text-champagne mb-5">Pending Review · {pending.length}</p>
+            <p className="eyebrow text-champagne mb-5">Zur Prüfung · {pending.length}</p>
             <ShowcaseAdminTable rows={pending} />
           </section>
         )}
 
         {live.length > 0 && (
           <section className="mb-12 md:mb-16">
-            <p className="eyebrow mb-5">Live · {live.length}</p>
+            <p className="eyebrow mb-5">LIVE · {live.length}</p>
             <ShowcaseAdminTable rows={live} />
           </section>
         )}

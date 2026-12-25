@@ -172,3 +172,20 @@ test("Doppelte Eintraege: nie 'vollstaendig'", () => {
   assert.equal(r.total, null);
   assert.match(r.note, /doppelte/);
 });
+
+// B4 (AUFTEILUNG-2212): Vollständigkeit nur einmal nennen; Notiz nur, wenn sie etwas hinzufügt.
+test("B4: Banner nennt Zustand und Zahl einmal, Grund bzw. Bestätigung bleiben", () => {
+  const count = (html, re) => (html.match(re) || []).length;
+  const voll = UI.ownBanner(M.ownListState(3, 3, false, ""));
+  assert.match(voll, /Vollständig · 3 von 3 LIVE/);
+  assert.equal(count(voll, /3 von 3/g), 1, "Zahl nicht doppelt");
+  assert.equal(count(voll, /[Vv]ollständig/g), 1, "Zustand nicht doppelt");
+  const teil = UI.ownBanner(M.ownListState(8, 17, false, ""));
+  assert.match(teil, /Unvollständig · 8 von 17 geladen/);
+  assert.equal(count(teil, /8 von 17/g), 1);
+  // unklarer Stand: der Grund bleibt sichtbar (REGEL-0646 und Warnungen inhaltlich gleich)
+  assert.match(UI.ownBanner(M.ownListState(2, 3, true, "Stand 12:00 veraltet")), /Stand unklar[^]*<small>Stand 12:00 veraltet<\/small>/);
+  assert.match(UI.ownBanner(M.ownListState(3, 2, false, "")), /Mehr Profile gelistet/);
+  // leere Liste: "bestätigt" bleibt
+  assert.match(UI.ownBanner(M.ownListState(0, 0, false, "")), /Niemand LIVE · 0 von 0[^]*Bestätigt: gerade niemand LIVE/);
+});

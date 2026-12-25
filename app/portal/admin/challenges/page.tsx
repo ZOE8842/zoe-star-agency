@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { requireAdmin } from "@/lib/supabase/auth-helpers";
 import { PortalNav } from "@/components/PortalNav";
+import { PageHead } from "@/components/admin/PageHead";
 
 export const dynamic = "force-dynamic";
 
@@ -50,7 +51,7 @@ export default async function AdminChallengesPage() {
 
       <main className="container-luxe py-12 md:py-16">
         <div className="flex items-baseline justify-between gap-3 flex-wrap mb-4">
-          <p className="eyebrow">Admin · Academy</p>
+          <PageHead section="Akademie" />
           <Link
             href="/portal/admin/challenges/new"
             className="text-champagne hover:text-champagne-300 text-[10px] uppercase tracking-[0.25em] border border-champagne/40 px-3 py-2 inline-flex"
@@ -59,7 +60,7 @@ export default async function AdminChallengesPage() {
           </Link>
         </div>
         <h1 className="font-display italic text-cream text-4xl md:text-5xl leading-[1.05] tracking-[-0.02em] mb-4">
-          Challenges <span className="text-champagne">Cockpit.</span>
+          Challenges <span className="text-champagne">verwalten.</span>
         </h1>
         <p className="text-cream/60 text-base md:text-lg leading-relaxed mb-10 max-w-2xl">
           Anlegen, aktivieren, Einsendungen pruefen, Gewinner markieren —

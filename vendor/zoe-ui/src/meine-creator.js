@@ -11,7 +11,10 @@ function ownBanner(list){
  const cls={complete:'ok',incomplete:'warn',empty:'ok',unclear:'warn'}[list.state]||'warn';
  const head={complete:'Vollständig',incomplete:'Unvollständig',empty:'Niemand LIVE',unclear:'Stand unklar'}[list.state]||'Stand unklar';
  const count=list.total==null?fmt(list.shown)+' geladen, Gesamtzahl unbekannt':fmt(list.shown)+' von '+fmt(list.total);
- return `<div class="ownlist ${cls}" role="status"><strong>${esc(head)} · ${count}</strong><small>${esc(list.note)}</small></div>`;
+ // B4 (AUFTEILUNG-2212): Zustand und Zahl stehen schon in der Kopfzeile; die Notiz nur zeigen, wenn sie etwas
+ // hinzufuegt (Grund bei unklarem Stand, "bestaetigt" bei leerer Liste). Sonst stand dieselbe Zahl doppelt da.
+ const extra=list.state==='unclear'||list.state==='empty'||!/\d+ von \d+/.test(list.note||'');
+ return `<div class="ownlist ${cls}" role="status"><strong>${esc(head)} · ${count}${list.state==='complete'?' LIVE':list.state==='incomplete'?' geladen':''}</strong>${extra&&list.note?`<small>${esc(list.note)}</small>`:''}</div>`;
 }
 
 // Karten-Korrektur P2-1: gerundete Backstage-Diamanten nie als exakte Zahl ("ca. 1.200").

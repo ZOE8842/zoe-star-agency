@@ -42,6 +42,8 @@ function fixture({ deny = false, fault = "", empty = false } = {}) {
   const modules = {
     "@/lib/push/time":require("jiti")(__filename)(path.join(admin,"../../../lib/push/time.ts")),
     "react/jsx-runtime":require("react/jsx-runtime"),
+    // B3: gemeinsamer Seitenkopf "Admin › Bereich"
+    "@/components/admin/PageHead":{PageHead:({section})=>require("react").createElement("nav",{"aria-label":"Pfad"},"Admin › "+section)},
     "@/lib/supabase/auth-helpers":{requireAdmin:async()=>{
       if (deny) throw Error("redirect");
       return {supabase,profile:{id:"admin"}};
@@ -136,6 +138,8 @@ async function standard(mode="ok", stamp="2026-12-25T23:15:00Z"){
   const modules={
     "@/lib/push/time":require("jiti")(__filename)(path.join(admin,"../../../lib/push/time.ts")),
     "react/jsx-runtime":require("react/jsx-runtime"),
+    // B3: gemeinsamer Seitenkopf "Admin › Bereich"
+    "@/components/admin/PageHead":{PageHead:({section})=>require("react").createElement("nav",{"aria-label":"Pfad"},"Admin › "+section)},
     "@/lib/supabase/auth-helpers":{requireAdmin:async()=>({supabase,profile:{id:"admin"}})},
     "@/components/PortalNav":{PortalNav:()=>null},
     "./RowActions":{RowActions:({status,showcase})=>{shown.push([status,showcase]);return null}},
@@ -157,7 +161,7 @@ test("Showcase bleibt beim Laden und Aktualisieren wartend, nur Hinweis und manu
     assert.doesNotMatch(html,/Uebersprungen/);
     assert.equal(current.status,"queued");
     assert.equal(counts.filter(c=>c.status==="queued").length,1);
-    assert.match(html,/In Queue<\/p><p[^>]*>1<\/p>/);
+    assert.match(html,/Wartend<\/p><p[^>]*>1<\/p>/);  // B3: deutsche Beschriftung
   }
 });
 test("Lesefehler führen zu keinem Abgleich und keinem vorgetäuschten Nullstand",async()=>{

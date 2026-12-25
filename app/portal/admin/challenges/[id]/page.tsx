@@ -3,6 +3,7 @@ import { notFound } from "next/navigation";
 import { requireAdmin } from "@/lib/supabase/auth-helpers";
 import { PortalNav } from "@/components/PortalNav";
 import { ToggleActive, ExtendButton, ReviewButtons } from "./AdminActions";
+import { PageHead } from "@/components/admin/PageHead";
 
 export const dynamic = "force-dynamic";
 
@@ -70,7 +71,7 @@ export default async function ChallengeDetailPage({ params }: Props) {
         </div>
 
         <div className="flex items-baseline justify-between gap-3 mb-3 flex-wrap">
-          <p className="eyebrow">Admin · Challenge</p>
+          <PageHead section="Challenge" />
           <span className={`px-2.5 py-0.5 text-[10px] uppercase tracking-[0.25em] ${
             c.is_active && !ended ? "bg-champagne text-ink"
             : ended ? "border border-cream/20 text-cream/55"

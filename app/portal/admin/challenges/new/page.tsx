@@ -2,6 +2,7 @@ import Link from "next/link";
 import { requireAdmin } from "@/lib/supabase/auth-helpers";
 import { PortalNav } from "@/components/PortalNav";
 import { ChallengeForm } from "./ChallengeForm";
+import { PageHead } from "@/components/admin/PageHead";
 
 export const dynamic = "force-dynamic";
 
@@ -22,7 +23,7 @@ export default async function NewChallengePage() {
             ← Challenges
           </Link>
         </div>
-        <p className="eyebrow mb-3">Admin · Academy</p>
+        <PageHead section="Akademie" className="mb-3" />
         <h1 className="font-display italic text-cream text-4xl md:text-5xl leading-[1.05] tracking-[-0.02em] mb-4">
           Neue <span className="text-champagne">Challenge.</span>
         </h1>
