@@ -241,6 +241,25 @@ class Befund(Basis):
                 self.assertEqual(D.warte_ende(self.p), 0)
         self.assertEqual(self.alarme(), ["pause_fehler", "zeitplan_unlesbar"])
 
+    def test_abschluss_nennt_grund_ohne_alarm(self):
+        """RAUMLISTE-0559 (Pruefung 02): keine_zuteilung mit Grund zuteilung_geaendert (Raster schrieb zwischen
+        Vorpruefung und Laufsperre) endet bewusst ohne Alarm; der feste Grund steht aber in der Ausgabe. Nur feste
+        Kurzcodes, nie Rohtext; ohne offene Buendel Rueckgabe 0, mit offenem Buendel nur lesende Meldung (3)."""
+        self.p.kontroll.mkdir(parents=True)
+        for grund, sichtbar in (("zuteilung_geaendert", "zuteilung_geaendert"), ("<roh text>", None), (None, None)):
+            with self.subTest(grund=grund):
+                erg = {"zustand": "keine_zuteilung", **({"grund": grund} if grund is not None else {})}
+                with contextlib.redirect_stdout(io.StringIO()) as out, contextlib.redirect_stderr(io.StringIO()):
+                    self.assertEqual(D.abschluss(self.p, erg), 0)
+                zeile = json.loads(out.getvalue().strip().splitlines()[-1])
+                self.assertEqual((zeile["euler_dienst"], zeile.get("grund")), ("keine_zuteilung", sichtbar))
+        self.assertEqual(self.alarme(), [])
+        (self.p.spool / "offen").mkdir(parents=True)
+        (self.p.spool / "offen" / ("0" * 20 + "_" + "f" * 32 + ".json")).write_text("{}", encoding="ascii")
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(D.abschluss(self.p, {"zustand": "keine_zuteilung", "grund": "zuteilung_geaendert"}), 3)
+        self.assertEqual(self.alarme(), ["versand_offen_wartet"])
+
     def test_risiko_bleibt_halt(self):
         """401/403/429 unveraendert: Risiko/Halt -> 3 (Befund zusaetzlich gemeldet)."""
         self.p.kontroll.mkdir(parents=True)

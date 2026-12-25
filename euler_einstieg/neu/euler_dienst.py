@@ -584,9 +584,12 @@ def abschluss(p: Pfade, erg) -> int:
     if befund:
         alarm_fn(p)(befund)
     auswertung = versand_auswertung(erg)              # EULERBELEG: nur Zaehler
+    grund = erg.get("grund") if isinstance(erg, dict) else None
+    grund = grund if isinstance(grund, str) and re.fullmatch(r"[a-z0-9_]{1,40}", grund) else None
     print(json.dumps({"euler_dienst": zustand, "halt": bool(erg.get("halt")) if isinstance(erg, dict) else None,
                       "versand": befund, "abgleich": auswertung,
-                      "hinweis": versand_hinweis(auswertung)}))                  # EULERNULL: kein Alarm
+                      "hinweis": versand_hinweis(auswertung),                    # EULERNULL: kein Alarm
+                      "grund": grund}))                                          # RAUMLISTE: fester Kurzcode
     if befund:
         return 3
     return 0 if erfolg(erg) or zustand in ("pause", "keine_zuteilung") else 3
