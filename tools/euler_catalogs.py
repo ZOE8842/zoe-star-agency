@@ -70,9 +70,13 @@ def gift_listed(result, room, gift_id):
     return gift_id in value[1]
 
 
-def agencies(get, query, *, success_code):
+def agencies(get, query, *, success_code, zaehler=None):
     """Catalog: GET /webcast/agencies/catalog/search (Seite 1, hoechstens 25).
-    Rueckgabe (zustand, (((agency_id, name), ...), has_more) | None). Keine Kontakte, URLs oder Anker-IDs."""
+    Rueckgabe (zustand, (((agency_id, name), ...), has_more) | None). Keine Kontakte, URLs oder Anker-IDs.
+    00 (25.12.): Ein Name ohne sichtbares Zeichen oder mit nicht druckbarem Zeichen (Cc, Cf, Zs ausser Leerzeichen,
+    Zl, Zp) verwirft NUR diesen Eintrag (gezaehlt in zaehler["verworfen"]); die uebrigen gelten weiter. Die ganze
+    Antwort bleibt invalid bei Strukturfehlern (Form, Typen, Ziffern-ID, Laenge). Namen werden nie umgeschrieben.
+    has_more kommt unveraendert von der Quelle."""
     if type(query) is not str or not 3 <= len(query.strip()) <= 128 or not query.isprintable():
         return "invalid_query", None
     state, doc = _body(get, "/webcast/agencies/catalog/search",
@@ -83,17 +87,23 @@ def agencies(get, query, *, success_code):
     # Pruefer B P3: has_more ist Pflicht (bool), sonst koennte die Anzeige "keine weiteren" falsch zeigen
     if type(rows) is not list or len(rows) > 25 or type(more) is not bool:
         return "invalid", None
-    out = {}
+    out, verworfen = {}, 0
     for row in rows:
         if type(row) is not dict:
             return "invalid", None
         key, name = row.get("agency_id"), row.get("name")
-        if (type(key) is not int or not _id(str(key)) or type(name) is not str
-                or not name.strip() or not name.isprintable() or len(name) > 256):
+        # Struktur: Fehler hier machen die ganze Antwort ungueltig
+        if type(key) is not int or not _id(str(key)) or type(name) is not str or len(name) > 256:
             return "invalid", None
-        if key in out and out[key] != name.strip():
+        # Inhalt: unbrauchbarer Name -> nur diesen Eintrag verwerfen, nichts ersetzen
+        if not name.strip() or not name.isprintable():
+            verworfen += 1
+            continue
+        if key in out and out[key] != name:
             return "conflict", None
-        out[key] = name.strip()
+        out[key] = name
+    if type(zaehler) is dict:
+        zaehler["verworfen"] = verworfen
     # Der Katalog beschreibt Agenturen, nie eine Mitgliedschaft.
     return ("ok" if out else "empty"), (tuple((str(k), v) for k, v in out.items()), more)
 

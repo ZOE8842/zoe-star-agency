@@ -49,6 +49,30 @@ class Catalogs(unittest.TestCase):
             self.assertEqual(agencies(response(agencies=[dict(A, agency_id=v)], has_more=False), "Test",
                                       success_code=200)[0], "invalid")
 
+    def test_einzelner_unsichtbarer_name_verwirft_nur_den_eintrag(self):
+        # 00: "ZOE\u00a0Agency" o. ae. darf nicht die ganze Antwort ungueltig machen
+        rows = [dict(A, agency_id=1, name="Gut Eins"), dict(A, agency_id=2, name="ZOE\u00a0Agency"),
+                dict(A, agency_id=3, name="A\u200dB"), dict(A, agency_id=4, name="Steuer\x07"),
+                dict(A, agency_id=5, name="\u200b"), dict(A, agency_id=6, name="   "), dict(A, agency_id=7, name="Gut Zwei")]
+        zaehler = {}
+        erg = agencies(response(agencies=rows, has_more=False), "Test", success_code=200, zaehler=zaehler)
+        self.assertEqual(erg, ("ok", ((("1", "Gut Eins"), ("7", "Gut Zwei")), False)))
+        self.assertEqual(zaehler, {"verworfen": 5})
+
+    def test_alle_namen_unbrauchbar_ergibt_leer_has_more_bleibt(self):
+        rows = [dict(A, agency_id=1, name="\ufeff"), dict(A, agency_id=2, name="X\u2028Y")]
+        self.assertEqual(agencies(response(agencies=rows, has_more=True), "Test", success_code=200), ("empty", ((), True)))
+
+    def test_namen_werden_nicht_umgeschrieben(self):
+        erg = agencies(response(agencies=[dict(A, name=" Test Agency ")], has_more=False), "Test", success_code=200)
+        self.assertEqual(erg, ("ok", (((R, " Test Agency "),), False)))
+
+    def test_struktur_bleibt_streng(self):
+        for row in ([1], [dict(A, agency_id="9")], [dict(A, name=5)], [dict(A, name="x" * 257)]):
+            self.assertEqual(agencies(response(agencies=row, has_more=False), "Test", success_code=200)[0], "invalid")
+        gut_und_kaputt = [dict(A, agency_id=1, name="ZOE\u00a0Agency"), dict(A, agency_id=True, name="X")]
+        self.assertEqual(agencies(response(agencies=gut_und_kaputt, has_more=False), "Test", success_code=200)[0], "invalid")
+
     def test_no_retry(self):
         for fn, arg in [(room_gifts, R), (agencies, "Test")]:
             for answer, reason in [((403, {}), "denied"), ((401, {}), "denied"), ((429, {}), "limited"),

@@ -55,7 +55,7 @@ Es gibt kein öffentliches `get`. Auch ein direkter Aufruf von `_get` prüft die
 ## Fachliche Grenzen
 
 - **room_gifts (Premium):** nur für einen Raum, den der Aufrufer schon zugelassen hat und der aktiv ist (`zugelassen_aktiv(room) is True`). Das Ergebnis gilt nur im selben Lauf und in derselben Sitzung (`RaumKatalog`), bei einem Wechsel wird es verworfen. Es ist reine Kataloginformation: Daraus werden keine Ereignisse abgeleitet und keine echten Ereignisse gefiltert, kein Hochrechnen. `gift_listed` gibt ohne erfolgreichen Katalog `None` zurück (keine Aussage).
-- **agencies (Catalog):** gezielte Suche, nur Seite 1 mit höchstens 25 Treffern. `has_more` ist Pflicht (bool), fehlt es, gilt die Antwort als `invalid`. Es wird mitgeliefert und muss angezeigt werden. Ausgabe nur `agency_id` und Name, keine Kontakte, URLs oder Anker-IDs. Ein Treffer ist **keine** Creator-Mitgliedschaft und ändert keine Freigabe oder Agenturprüfung. Maßgeblich bleibt Backstage.
+- **agencies (Catalog):** gezielte Suche, nur Seite 1 mit höchstens 25 Treffern. Ein einzelner Name ohne sichtbares Zeichen oder mit nicht druckbarem Zeichen (Cc, Cf, Zs außer Leerzeichen, Zl, Zp) verwirft nur diesen Eintrag (gezählt), die übrigen gelten weiter; Namen werden nie umgeschrieben. Strukturfehler (Form, Typen, Ziffern-ID, Länge über 256) machen weiter die ganze Antwort `invalid`. `has_more` ist Pflicht (bool), fehlt es, gilt die Antwort als `invalid`. Es wird mitgeliefert und muss angezeigt werden. Ausgabe nur `agency_id` und Name, keine Kontakte, URLs oder Anker-IDs. Ein Treffer ist **keine** Creator-Mitgliedschaft und ändert keine Freigabe oder Agenturprüfung. Maßgeblich bleibt Backstage.
 
 ## Weg bis zur App (Beschreibung, nichts angelegt)
 
