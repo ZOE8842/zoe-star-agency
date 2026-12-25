@@ -1,38 +1,41 @@
+import { berlinDate } from "../push/time";
+import { berlinInstants } from "./berlin-slot";
+
 // Wochen-Helper fuer TikTok Push.
 // Wir nehmen IMMER die naechste komplette Woche
 // (Mo 00:00 - So 23:59), Slot-Range Mo 00:00 - So 18:00.
 
 export function nextMonday(now: Date = new Date()): Date {
-  const d = new Date(now);
-  d.setHours(0, 0, 0, 0);
+  // Kalenderdaten ohne Uhrzeit durchgängig mit UTC-Methoden rechnen.
+  const d = new Date(berlinDate(now) + "T00:00:00Z");
   // 0=So, 1=Mo, ... 6=Sa
-  const dow = d.getDay();
+  const dow = d.getUTCDay();
   // Tage bis zum naechsten Montag (immer >0, keine "diese Woche")
   const daysToNextMon = ((8 - dow) % 7) || 7;
-  d.setDate(d.getDate() + daysToNextMon);
+  d.setUTCDate(d.getUTCDate() + daysToNextMon);
   return d;
 }
 
 export function weekKey(monday: Date): string {
   // YYYY-MM-DD
-  const y = monday.getFullYear();
-  const m = String(monday.getMonth() + 1).padStart(2, "0");
-  const d = String(monday.getDate()).padStart(2, "0");
+  const y = monday.getUTCFullYear();
+  const m = String(monday.getUTCMonth() + 1).padStart(2, "0");
+  const d = String(monday.getUTCDate()).padStart(2, "0");
   return `${y}-${m}-${d}`;
 }
 
 export function weekRangeLabel(monday: Date): string {
   const sun = new Date(monday);
-  sun.setDate(sun.getDate() + 6);
+  sun.setUTCDate(sun.getUTCDate() + 6);
   const fmt = (d: Date) =>
-    d.toLocaleDateString("de-DE", { day: "2-digit", month: "2-digit" });
+    d.toLocaleDateString("de-DE", { timeZone: "UTC", day: "2-digit", month: "2-digit" });
   return `${fmt(monday)} – ${fmt(sun)}`;
 }
 
 export function dayLabel(monday: Date, offset: number): string {
   const d = new Date(monday);
-  d.setDate(d.getDate() + offset);
-  return d.toLocaleDateString("de-DE", {
+  d.setUTCDate(d.getUTCDate() + offset);
+  return d.toLocaleDateString("de-DE", { timeZone: "UTC",
     weekday: "long",
     day: "2-digit",
     month: "2-digit",
@@ -50,40 +53,36 @@ export function validateSlots(
   slots: SlotInput[],
   weekMonday: Date,
 ): { ok: boolean; error?: string } {
-  if (slots.length === 0) {
+  if (!Array.isArray(slots) || slots.length === 0) {
     return { ok: false, error: "Mindestens eine Wunschzeit angeben." };
   }
   if (slots.length > 3) {
     return { ok: false, error: "Maximal drei Wunschzeiten." };
   }
   const sun = new Date(weekMonday);
-  sun.setDate(sun.getDate() + 6);
+  sun.setUTCDate(sun.getUTCDate() + 6);
   for (const s of slots) {
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(s.date)) {
+    if (!s || typeof s.date !== "string" || typeof s.time !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(s.date)) {
       return { ok: false, error: "Datum ungueltig." };
     }
     if (!/^\d{2}:\d{2}$/.test(s.time)) {
       return { ok: false, error: "Uhrzeit ungueltig." };
     }
     if (
-      typeof s.duration_min !== "number" ||
+      !Number.isInteger(s.duration_min) ||
       s.duration_min < 30 ||
       s.duration_min > 240
     ) {
       return { ok: false, error: "Dauer 30-240 Minuten." };
     }
-    const dt = new Date(`${s.date}T${s.time}:00`);
-    if (Number.isNaN(dt.getTime())) {
-      return { ok: false, error: "Datum/Uhrzeit-Kombination ungueltig." };
+    const times = berlinInstants(`${s.date}T${s.time}`);
+    if (times.length !== 1) {
+      return { ok: false, error: "Bitte eine gültige und eindeutige Berliner Uhrzeit wählen." };
     }
-    if (dt < weekMonday) {
-      return { ok: false, error: "Wunschzeit muss in der naechsten Woche liegen." };
+    if (s.date < weekKey(weekMonday)) {
+      return { ok: false, error: "Wunschzeit muss in der nächsten Woche liegen." };
     }
-    // So 18:00 = monday + 6 Tage 18:00
-    const sunCutoff = new Date(weekMonday);
-    sunCutoff.setDate(sunCutoff.getDate() + 6);
-    sunCutoff.setHours(18, 0, 0, 0);
-    if (dt > sunCutoff) {
+    if (s.date > weekKey(sun) || (s.date === weekKey(sun) && s.time > "18:00")) {
       return { ok: false, error: "Wunschzeit nur bis Sonntag 18:00 erlaubt." };
     }
   }

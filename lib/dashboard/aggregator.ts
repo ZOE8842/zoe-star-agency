@@ -217,7 +217,7 @@ export async function loadDashboardData(
 
   // QUEUE 4 — Push-Anfrage fehlt fuer naechste Woche
   const pushStatus = pushNextRes.error ? undefined : pushNextRes.data?.status ?? null;
-  if (pushStatus === null || pushStatus === "cancelled") {
+  if (pushStatus === null) {
     queue.push({
       id: "push-missing",
       eyebrow: "Push",

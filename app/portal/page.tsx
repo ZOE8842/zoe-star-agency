@@ -252,6 +252,7 @@ export default async function DashboardPage() {
                 eyebrow="TikTok Push"
                 label={
                   pushStatus === undefined ? "Status nicht verfügbar"
+                    : pushStatus === "cancelled" ? "Storniert"
                     : pushStatus === "not_selected" ? "Nicht ausgewählt"
                     : pushStatus === "selected"
                     ? "Bestätigt"

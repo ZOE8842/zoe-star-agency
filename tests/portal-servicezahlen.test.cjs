@@ -40,9 +40,9 @@ test("Drei Servicezähler über die alte Grenze hinaus, Match nach Migration 001
   assert.equal(queue["match-open"], "8 Match-Anfragen offen");
   assert.equal((await services("submitted", 1))["match-open"], "Match · In Pruefung");
 });
-test("Nur fehlende oder stornierte Push-Anfrage führt zur Aufforderung", async () => {
+test("Nur fehlende Push-Anfrage führt zur Aufforderung", async () => {
   for (const status of [null, "cancelled", "selected", "submitted", "not_selected", undefined]) {
     const queue = await services(status);
-    assert.equal("push-missing" in queue, status === null || status === "cancelled");
+    assert.equal("push-missing" in queue, status === null);
   }
 });

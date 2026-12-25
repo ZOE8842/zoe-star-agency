@@ -103,39 +103,35 @@ export function PushForm({ weekRange, weekKey, weekDays, existing, history }: Pr
   const removeRow = (id: string) =>
     setRows((rs) => (rs.length === 1 ? rs : rs.filter((r) => r.id !== id)));
 
-  const submit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (submitting) return;
+  const previous = existing && {
+    id: existing.id, status: existing.status, requested_slots: existing.requested_slots,
+  };
+
+  const save = async (cancel: boolean) => {
+    if (submitting || !editable) return;
+    if (cancel && (!previous || !confirm("Wunsch für nächste Woche stornieren?"))) return;
     setError(null);
     setInfo(null);
     setSubmitting(true);
-    const r = await submitPushRequest({
-      slots: rows.map((row) => ({
-        date: row.date,
-        time: row.time,
-        duration_min: row.duration_min,
-      })),
-      note: note || undefined,
-    });
-    setSubmitting(false);
-    if (!r.ok) {
-      setError(r.error || "Konnte nicht speichern.");
-      return;
+    try {
+      const result = cancel && previous
+        ? await cancelPushRequest(previous, weekKey)
+        : await submitPushRequest({
+            week: weekKey, previous,
+            slots: rows.map(({ date, time, duration_min }) => ({ date, time, duration_min })),
+            note: note || undefined,
+          });
+      if (!result.ok) {
+        setError(result.error || "Speichern fehlgeschlagen.");
+        return;
+      }
+      setInfo(cancel ? "Storniert." : "Wunschzeiten eingereicht.");
+      router.refresh();
+    } catch {
+      setError("Speicherstand unklar. Bitte vor einem neuen Versuch aktualisieren.");
+    } finally {
+      setSubmitting(false);
     }
-    setInfo("Wunschzeiten eingereicht. Du bekommst Bescheid sobald wir geprueft haben.");
-    router.refresh();
-  };
-
-  const cancel = async () => {
-    if (!existing) return;
-    if (!confirm("Wunsch fuer diese Woche stornieren?")) return;
-    const r = await cancelPushRequest(existing.id);
-    if (!r.ok) {
-      setError(r.error || "Konnte nicht stornieren.");
-      return;
-    }
-    setInfo("Storniert.");
-    router.refresh();
   };
 
   return (
@@ -157,7 +153,8 @@ export function PushForm({ weekRange, weekKey, weekDays, existing, history }: Pr
           </div>
         )}
 
-        <form onSubmit={submit} className="space-y-5">
+        <form onSubmit={e => { e.preventDefault(); void save(false); }}>
+          <fieldset disabled={submitting} className="space-y-5 min-w-0">
           {rows.map((row, i) => (
             <div key={row.id} className="grid grid-cols-1 md:grid-cols-[1fr_120px_120px_auto] gap-3 md:gap-4 items-end">
               <div>
@@ -235,7 +232,7 @@ export function PushForm({ weekRange, weekKey, weekDays, existing, history }: Pr
           </div>
 
           <p className="text-cream/35 text-xs leading-relaxed">
-            Maximal drei Wunschzeiten. Mo 00:00 – So 18:00. Keine Garantie —
+            Maximal drei Wunschzeiten. Mo 00:00 – So 18:00 (Berliner Zeit). Keine Garantie —
             meist werden zwei ausgewaehlt, mit Glueck drei. Du musst mindestens
             15 Minuten vorher LIVE sein.
           </p>
@@ -261,13 +258,14 @@ export function PushForm({ weekRange, weekKey, weekDays, existing, history }: Pr
             {existing && editable && (
               <button
                 type="button"
-                onClick={cancel}
+                onClick={() => void save(true)}
                 className="text-cream/55 hover:text-champagne text-[10px] uppercase tracking-[0.25em] px-3 py-2"
               >
                 Stornieren
               </button>
             )}
           </div>
+          </fieldset>
         </form>
       </section>
 

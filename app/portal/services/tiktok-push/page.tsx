@@ -13,21 +13,21 @@ export default async function TikTokPushPage() {
 
   const weekDays = Array.from({ length: 7 }, (_, i) => {
     const d = new Date(monday);
-    d.setDate(d.getDate() + i);
+    d.setUTCDate(d.getUTCDate() + i);
     return {
       date: weekKey(d),
       label: dayLabel(monday, i),
     };
   });
 
-  const { data: existingRow } = await supabase
+  const { data: existingRow, error: loadError } = await supabase
     .from("tiktok_push_requests")
     .select("id, status, requested_slots, note, created_at")
     .eq("profile_id", profile.id)
     .eq("week_start_monday", wKey)
     .maybeSingle();
 
-  const { data: historyRows } = await supabase
+  const { data: historyRows, error: historyError } = await supabase
     .from("tiktok_push_requests")
     .select("id, week_start_monday, status, requested_slots, created_at")
     .eq("profile_id", profile.id)
@@ -86,13 +86,16 @@ export default async function TikTokPushPage() {
           schauen sie durch und melden uns mit der Auswahl.
         </p>
 
+        {loadError ? <p role="alert">Die Anfrage konnte nicht geladen werden. Bitte aktualisieren.</p> :
         <PushForm
+          key={wKey}
           weekRange={weekRangeLabel(monday)}
           weekKey={wKey}
           weekDays={weekDays}
           existing={existing}
           history={history}
-        />
+        />}
+        {historyError && <p role="alert">Frühere Anfragen sind zurzeit nicht verfügbar.</p>}
       </main>
     </>
   );
