@@ -11,8 +11,8 @@ const Postgres = req("embedded-postgres").default;
 const {Client} = req("pg");
 const read = f => readFileSync(join(__dirname,"../supabase",f),"utf8").replaceAll("\r","");
 const base = read("migrations/0019_big_match_align.sql");
-const up = read("entwurf/match_zwei_anfragen_ENTWURF.sql");
-const down = read("entwurf/match_zwei_anfragen_rueckweg_ENTWURF.sql");
+const up = read("entwurf/0097_match_zwei_anfragen_ENTWURF.sql");
+const down = read("entwurf/0097_match_zwei_anfragen_rueckweg_ENTWURF.sql");
 const a=randomUUID(), b=randomUUID();
 const insert = (db,owner=a,state="requested") => db.query(
   "insert into match_requests(profile_id,status,own_level,match_type) values ($1,$2,'Newcomer','Battle') returning id",

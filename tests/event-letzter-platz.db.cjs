@@ -12,8 +12,8 @@ const EmbeddedPostgres = req("embedded-postgres").default;
 const {Client} = req("pg");
 const read = f => readFileSync(join(__dirname,"../supabase",f),"utf8").replaceAll("\r","");
 const base = read("migrations/0001_initial_schema.sql");
-const up = read("entwurf/event_letzter_platz_ENTWURF.sql");
-const down = read("entwurf/event_letzter_platz_rueckweg_ENTWURF.sql");
+const up = read("entwurf/0093_event_letzter_platz_ENTWURF.sql");
+const down = read("entwurf/0093_event_letzter_platz_rueckweg_ENTWURF.sql");
 const uuid = n => "00000000-0000-4000-8000-" + String(n).padStart(12,"0");
 const [a,b,c,one,two] = [1,2,3,10,20].map(uuid);
 

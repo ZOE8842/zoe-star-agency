@@ -1,3 +1,4 @@
+-- ENTWURF 0096 (Nummer vergeben durch 00 am 25.12.). NICHT EINGESPIELT, Einspielen nur nach Nesips direktem Ja.
 -- Lokaler Entwurf. 0001, 0002, 0008 und vorhandene Live-Trigger vorab abgleichen.
 -- Erst den validierten serverseitigen Onboarding-Abschluss bereitstellen.
 begin;
