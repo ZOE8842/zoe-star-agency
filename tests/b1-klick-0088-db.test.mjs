@@ -15,8 +15,8 @@ const M = process.env.ZOE_0088_SQL ? readFileSync(process.env.ZOE_0088_SQL, 'utf
 const BACK = read('supabase/entwurf/0088_rueckweg_ENTWURF.sql')
 const FIX = read('tests/fixtures/0088_eingespielt_2026-12-23.sql')
 // REGEL-0646: 0089 (Scout-Zugang, gemeinsame Kandidatenregel live_ist_kandidat) wird NICHT ins Repo kopiert,
-// sondern per git show aus dem 0089-Stand geladen (ZOE_0089_REF, Standard 3222120).
-const REF89 = process.env.ZOE_0089_REF || '3222120'
+// sondern per git show aus dem 0089-Stand geladen (ZOE_0089_REF, Standard 834a472).
+const REF89 = process.env.ZOE_0089_REF || '834a472'
 const ausGit = (p) => execFileSync('git', ['show', REF89 + ':' + p], {cwd: new URL('..', import.meta.url), encoding: 'utf8'}).replace(/\r\n/g, '\n')
 let M89, BACK89
 const lade89 = () => {
@@ -99,9 +99,11 @@ const FIX_GRANTS = `
   grant execute on function public.live_request_check(text,text) to authenticated, service_role;
 `
 
-async function db({rule = 'streng', protokoll = true, kette = null} = {}) {
+async function db({rule = 'streng', protokoll = true, kette = ['89', '88'], fixture = false} = {}) {
   const pg = new PGlite()
-  if (kette) {
+  // Entscheidung 00 (nach Codex zu a006e62): 0088 nur NACH 0089 - Standard ist die Produktionskette mit 0089, dann 0088.
+  // fixture: eingespielte Produktionsfassungen 23.12. (ohne 0089), danach die Schritte der Kette (Abbruchtests)
+  if (!fixture) {
     // REGEL-0646: Produktionskette statt Fixture, danach die Schritte in der angegebenen Reihenfolge
     await pg.exec(KETTE_VOR)
     await pg.exec(read('supabase/migrations/0068_live_scouting.sql'))
@@ -112,9 +114,9 @@ async function db({rule = 'streng', protokoll = true, kette = null} = {}) {
     await pg.exec(BASE)
     await pg.exec(FIX)
     await pg.exec(FIX_GRANTS)
-    await pg.exec(M)
+    for (const s of kette) await pg.exec(schritt(s))
   }
-  if (rule !== 'streng') await pg.exec(`create or replace function public.live_take_live_rule() returns text language sql immutable as $$ select '${rule}'::text $$`)
+  if (rule !== 'streng' && kette.includes('88')) await pg.exec(`create or replace function public.live_take_live_rule() returns text language sql immutable as $$ select '${rule}'::text $$`)
   await pg.query(`select set_config('test.admins', $1, false)`, [A + ',' + B])
   // Versuchsprotokoll laeuft laenger als eine Stunde (Raster: vollStunde), anderer Markt/Raum
   if (protokoll) await pg.query(`insert into public.live_check_attempts (market, room_id, creator_id, kind, attempted_at) values ('FR','9999','sec_alt','neu', now() - interval '2 hours')`)
@@ -335,8 +337,8 @@ test('Budget: fremde Anforderungen werden abgezogen; Uebergang ohne volles Proto
     await room()
     await pg.query(`insert into public.live_check_attempts (market, room_id, creator_id, kind, attempted_at)
       select 'DE', (8000 + g)::text, 'c' || g, 'neu', now() - interval '30 minutes' from generate_series(1,179) g`)
-    await pg.query(`insert into public.live_rooms (market, room_id, creator_id, handle, first_seen_at, status, status_at, in_master, check_requested_at)
-      values ('DE','7100','sec_bert','bert', now(), 'live', now(), true, now() - interval '20 minutes')`)
+    await pg.query(`insert into public.live_rooms (market, room_id, creator_id, handle, handle_seen_at, source, first_seen_at, status, status_at, in_master, check_requested_at)
+      values ('DE','7100','sec_bert','bert', now(), 'scout_feed', now(), 'live', now(), true, now() - interval '20 minutes')`)
     const c = await click()
     assert.equal((await order(c.order)).request_at, null)
   }
@@ -663,8 +665,8 @@ test('v6.2 P3: Blockbudget zieht fremde Anforderungen der letzten 9 Min. ab', as
   await h.room()
   await h.pg.query(`insert into public.live_check_attempts (market, room_id, creator_id, kind, attempted_at)
     select 'DE', (8000 + g)::text, 'c' || g, 'neu', now() - interval '5 minutes' from generate_series(1,29) g`)
-  await h.pg.query(`insert into public.live_rooms (market, room_id, creator_id, handle, first_seen_at, status, status_at, in_master, check_requested_at)
-    values ('DE','7100','sec_bert','bert', now(), 'live', now(), true, now() - interval '2 minutes')`)
+  await h.pg.query(`insert into public.live_rooms (market, room_id, creator_id, handle, handle_seen_at, source, first_seen_at, status, status_at, in_master, check_requested_at)
+    values ('DE','7100','sec_bert','bert', now(), 'scout_feed', now(), 'live', now(), true, now() - interval '2 minutes')`)
   const c = await h.click()
   assert.deepEqual([c.ok, c.waiting], [true, 'kein_pruefbudget'])
   assert.equal(await h.attempts(), 29)
@@ -830,8 +832,8 @@ test('v6.4 Pruefer B P3-1: Sperrwartezeit verschiebt die 60-Min.-Grenze nicht (S
       select 'DE', (8000 + g)::text, 'c' || g, 'neu', now() - interval '30 minutes' from generate_series(1,179) g`)
     await h.pg.exec('begin')
     try {
-      await h.pg.query(`insert into public.live_rooms (market, room_id, creator_id, handle, first_seen_at, status, status_at, in_master, check_requested_at)
-        values ('DE','7100','sec_bert','bert', now(), 'live', now(), true, now() - interval '59 minutes 59 seconds')`)
+      await h.pg.query(`insert into public.live_rooms (market, room_id, creator_id, handle, handle_seen_at, source, first_seen_at, status, status_at, in_master, check_requested_at)
+        values ('DE','7100','sec_bert','bert', now(), 'scout_feed', now(), 'live', now(), true, now() - interval '59 minutes 59 seconds')`)
       await h.seen()
       await h.pg.query(`select pg_sleep(2)`)
       const c = await h.click()
@@ -848,8 +850,8 @@ test('v6.4 Pruefer A P3-1: Blockfenster zaehlt eine fremde Anforderung genau an 
   try {
     await h.pg.query(`insert into public.live_check_attempts (market, room_id, creator_id, kind, attempted_at)
       select 'DE', (8000 + g)::text, 'c' || g, 'neu', now() - interval '5 minutes' from generate_series(1,29) g`)
-    await h.pg.query(`insert into public.live_rooms (market, room_id, creator_id, handle, first_seen_at, status, status_at, in_master, check_requested_at)
-      values ('DE','7100','sec_bert','bert', now(), 'live', now(), true, now() - interval '9 minutes')`)
+    await h.pg.query(`insert into public.live_rooms (market, room_id, creator_id, handle, handle_seen_at, source, first_seen_at, status, status_at, in_master, check_requested_at)
+      values ('DE','7100','sec_bert','bert', now(), 'scout_feed', now(), 'live', now(), true, now() - interval '9 minutes')`)
     await h.seen()
     const c = await h.click()
     assert.deepEqual([c.ok, c.waiting], [true, 'kein_pruefbudget'], JSON.stringify(c))
@@ -922,8 +924,8 @@ test('v6.5 Codex P2: fremde Anforderung aus der Sperrwartezeit (nach now()) zaeh
   await h.pg.exec('begin')
   try {
     await h.pg.query(`select pg_sleep(0.3)`)
-    await h.pg.query(`insert into public.live_rooms (market, room_id, creator_id, handle, first_seen_at, status, status_at, in_master, check_requested_at)
-      values ('DE','7100','sec_bert','bert', now(), 'live', now(), true, clock_timestamp())`)
+    await h.pg.query(`insert into public.live_rooms (market, room_id, creator_id, handle, handle_seen_at, source, first_seen_at, status, status_at, in_master, check_requested_at)
+      values ('DE','7100','sec_bert','bert', now(), 'scout_feed', now(), 'live', now(), true, clock_timestamp())`)
     await h.seen()
     const c = await h.click()
     assert.deepEqual([c.ok, c.waiting], [true, 'kein_pruefbudget'], JSON.stringify(c))
@@ -1167,7 +1169,7 @@ test('v6.7 Pruefer A P3-2: Folge-finish nach dem Anhaengen in Fall c - positiv r
 // "neu" wird von live_decide('green') (0089) nach derselben Kandidatenregel behandelt wie im Klick und Abschluss
 // (live_ist_kandidat). Gleichheit heisst auch: dieselben echten Abweisungen. Gepruefte Reihenfolgen: 0089 vor 0088
 // und 0088 vor 0089 (Produktionskette 0068/0071/0076-0087, 0089 per git show aus REF89).
-const REIHEN = [['89', '88'], ['88', '89']]
+const REIHEN = [['89', '88']]   // feste Reihenfolge: 0089, dann 0088
 const NEU = {inMaster: false, labels: ['neu']}
 const X = '00000000-0000-4000-8000-0000000000ff'   // angemeldet, kein Admin, kein Scout-Zugang
 const masterZahl = (h) => h.pg.query(`select count(*)::int n from public.live_rooms where in_master`).then((r) => r.rows[0].n)
@@ -1226,7 +1228,7 @@ const ABWEISUNG = [
     await belegFrisch(h); await h.pg.query(`update public.live_rooms set check_requested_at = null`) }, {}, 'check_not_requested', ['offen', 'anforderung_unklar']],
 ]
 
-test('REGEL-0646 Abweisungen: Klick und Abschluss lehnen ab, wo live_decide (0089) ablehnt - beide Reihenfolgen', async () => {
+test('REGEL-0646 Abweisungen: Klick und Abschluss lehnen ab, wo live_decide (0089) ablehnt - 0089 vor 0088', async () => {
   for (const kette of REIHEN) {
     for (const [name, vor, klickOpt, klickSoll, nach, decOpt, decSoll, finSoll] of ABWEISUNG) {
       const h = await db({kette})
@@ -1271,81 +1273,9 @@ test('REGEL-0646 fehlende Berechtigung: Nicht-Admin und anon - Klick, Abschluss 
   }
 })
 
-test('REGEL-0646 Reihenfolge: solange live_decide die gemeinsame Regel nicht nutzt, bleibt "neu" auch im Klick/Abschluss not_candidate', async () => {
-  // Produktion (Fixture) + 0088 allein, Kette + 0088 allein, und 0089 wieder zurueckgerollt (beide Reihenfolgen)
-  for (const opt of [{}, {kette: ['88']}, {kette: ['89', '88', 'r89']}, {kette: ['88', '89', 'r89']}]) {
-    const tag = JSON.stringify(opt)
-    {
-      const h = await db(opt)
-      await h.room(NEU)
-      assert.equal((await h.click()).reason, 'not_candidate', tag + ' Klick')
-      await belegFrisch(h)
-      assert.equal((await h.decide()).reason, 'not_candidate', tag + ' live_decide')
-    }
-    {
-      // Abschluss: Klick noch mit Master, danach faellt der Raum aus der Masterliste (nur "neu")
-      const h = await db(opt)
-      await h.room({inMaster: true, labels: ['neu']})
-      const c = await h.click()
-      assert.equal(c.ok, true, tag)
-      await h.pg.query(`update public.live_rooms set in_master = false`)
-      await belegFrisch(h)
-      assert.equal((await h.decide()).reason, 'not_candidate', tag + ' live_decide')
-      assert.deepEqual(await h.finish(c.order).then((f) => [f.state, f.reason]), ['abgelehnt', 'not_candidate'], tag + ' Abschluss')
-      assert.equal(await h.decision(), undefined, tag)
-    }
-  }
-})
-
-test('REGEL-0646 Rechte: live_ist_kandidat und live_take_regel_aktiv fuer anon/authenticated gesperrt', async () => {
-  for (const opt of [{}, {kette: ['89', '88']}, {kette: ['88', '89']}]) {
-    const h = await db(opt)
-    for (const f of [`public.live_ist_kandidat('sec_anna', true, '{}')`, `public.live_take_regel_aktiv()`])
-      for (const role of ['anon', 'authenticated'])
-        assert.equal(await fehler(h.as(role, A, `select ${f}`)), 'permission_denied', JSON.stringify(opt) + ' ' + f + ' ' + role)
-    assert.equal((await h.pg.query(`select public.live_take_regel_aktiv() a`)).rows[0].a, !!opt.kette, JSON.stringify(opt))
-  }
-})
-
-const kandBlock = (sql) => {
-  const a = sql.indexOf('create or replace function public.live_ist_kandidat(')
-  const e = sql.indexOf('from public, anon, authenticated;', sql.indexOf('revoke execute on function public.live_ist_kandidat', a))
-  assert.ok(a >= 0 && e > a)
-  return sql.slice(a, e + 'from public, anon, authenticated;'.length)
-}
+// ── Entscheidung 00 nach Codex zu a006e62: feste Reihenfolge 0089 vor 0088, Einspielpruefung, keine Laufzeitweiche ──
 lade89()
-
-test('REGEL-0646 live_ist_kandidat in 0088 wortgleich zu 0089 (inkl. revoke und Kommentarzeilen, 0089 @ ZOE_0089_REF)', async () => {
-  assert.equal(kandBlock(M), kandBlock(M89))
-  // Codex P2 zu 7f09680: Fassung mit coalesce (nie NULL)
-  assert.match(kandBlock(M), /select coalesce\(/)
-  // erste Nutzung erst nach der Definition
-  assert.ok(M.indexOf('public.live_ist_kandidat(p_creator_id') > M.indexOf('create or replace function public.live_ist_kandidat('))
-})
-
-test('REGEL-0646 Rueckwege in allen vier Kombinationen: Ausgangsstand normiert, live_ist_kandidat bleibt gesperrt', async () => {
-  const basis = (await (await db({kette: []})).pg.query(NORM)).rows
-  assert.equal(basis.find((r) => r.proname === 'live_decide').h, 'f00809b75e5f2d41d1495134bf394c41')
-  for (const ein of REIHEN) {
-    for (const zur of [['r88', 'r89'], ['r89', 'r88']]) {
-      const tag = ein.join('>') + ' / ' + zur.join('>')
-      const h = await db({kette: [...ein, ...zur]})
-      assert.deepEqual((await h.pg.query(NORM)).rows, basis, tag)
-      assert.deepEqual((await h.pg.query(`select proname from pg_proc where proname like 'live_take%'`)).rows, [], tag)
-      const r = (await h.pg.query(`select to_regclass('public.live_take_orders') o, to_regclass('public.portal_scout_access') s,
-        to_regprocedure('public.live_ist_kandidat(text,boolean,text[])')::text k`)).rows[0]
-      assert.deepEqual(r, {o: null, s: null, k: 'live_ist_kandidat(text,boolean,text[])'}, tag)
-      for (const role of ['anon', 'authenticated'])
-        assert.equal(await fehler(h.as(role, A, `select public.live_ist_kandidat('x', true, '{}')`)), 'permission_denied', tag + ' ' + role)
-    }
-  }
-})
-
-// ── Codex P1 zu 7f09680/6d28f7f: live_take_regel_aktiv erkennt nur bekannte 0089-Fassungen (exakt, fail-closed) ──
 const DEF = `select pg_get_functiondef('public.live_decide(text,text,text,text,integer)'::regprocedure) d`
-const AUFRUF = `if not public.live_ist_kandidat(p_creator_id, r.in_master, r.labels) then return jsonb_build_object('ok', false, 'reason', 'not_candidate'); end if;`
-const aktiv = (h) => h.pg.query(`select public.live_take_regel_aktiv() a`).then((r) => r.rows[0].a)
-// live_decide umschreiben (nur Testdatenbank): Text nach dem ersten "begin" der Funktion einfuegen bzw. ersetzen
 const umschreiben = async (h, f) => {
   const d = (await h.pg.query(DEF)).rows[0].d
   const neu = f(d)
@@ -1353,100 +1283,79 @@ const umschreiben = async (h, f) => {
   await h.pg.exec(neu)
 }
 const nachBegin = (zusatz) => (d) => d.replace(/\nbegin\n/, '\nbegin\n' + zusatz + '\n')
-// "neu" im Abschluss: Klick noch mit Master, dann nur "neu" (Codex-Reproduktion)
-const neuImAbschluss = async (h, tag) => {
-  await h.room({inMaster: true, labels: ['neu']})
-  const c = await h.click()
-  assert.equal(c.ok, true, tag)
-  await h.pg.query(`update public.live_rooms set in_master = false`)
-  await h.seen(); await h.befund('eligible')
-  return c
+const abbruch = async (h, tag) => {
+  await assert.rejects(h.pg.exec(M), /0088 abgebrochen: 0089/, tag)
+  await h.pg.exec('rollback')
+  const r = (await h.pg.query(`select to_regclass('public.live_take_orders')::text o,
+    (select count(*)::int from pg_proc where proname like 'live_take%') f`)).rows[0]
+  assert.deepEqual(r, {o: null, f: 0}, tag + ': nichts angelegt')
 }
 
-test('Codex P1: alte live_decide, auch mit Aufruf in Blockkommentar, Zeichenkette oder totem Code -> regel_aktiv false, kein "neu"', async () => {
-  const VARIANTEN = {
-    ohne: null,
-    blockkommentar: nachBegin('  /* ' + AUFRUF + ' */'),
-    zeichenkette: nachBegin(`  perform '${AUFRUF.replace(/'/g, "''")}';`),
-    toter_code: nachBegin('  if false then ' + AUFRUF + ' end if;'),
-  }
-  for (const opt of [{}, {kette: ['88']}]) {
-    for (const [name, f] of Object.entries(VARIANTEN)) {
-      const tag = JSON.stringify(opt) + ' ' + name
-      const h = await db(opt)
-      if (f) await umschreiben(h, f)
-      assert.equal(await aktiv(h), false, tag)
-      const c = await neuImAbschluss(h, tag)
-      assert.equal((await h.decide()).reason, 'not_candidate', tag + ' live_decide')
-      assert.deepEqual(await h.finish(c.order).then((x) => [x.state, x.reason]), ['abgelehnt', 'not_candidate'], tag + ' Abschluss')
-      assert.equal(await h.decision(), undefined, tag)
-    }
-  }
+test('Einspielpruefung: 0088 ohne 0089 bricht ab, nichts angelegt (Produktion 23.12., Kette ohne 0089, 0089 zurueckgerollt)', async () => {
+  for (const opt of [{fixture: true, kette: []}, {kette: []}, {kette: ['89', 'r89']}]) await abbruch(await db(opt), JSON.stringify(opt))
 })
 
-// Codex P1 zu 6d28f7f: KEINE Kommentar-Normierung mehr. Verglichen wird md5(prosrc ohne CR) gegen eine feste Liste,
-// dazu exakt security definer, search_path, Sprache, Rueckgabetyp und Eigentuemer. Jede Textaenderung -> false.
-const LDSIG = 'public.live_decide(text,text,text,text,integer)'
-const LD = `'public.live_decide(text,text,text,text,integer)'::regprocedure`
-test('Codex P1 (6d28f7f): 0089-live_decide unveraendert -> true (beide Reihenfolgen), nur CR -> true', async () => {
-  for (const kette of REIHEN) assert.equal(await aktiv(await db({kette})), true, String(kette))
-  const h = await db({kette: ['89', '88']})
-  await umschreiben(h, (d) => d.replace(/\n/g, '\r\n'))
-  assert.equal(await aktiv(h), true, 'nur CR (Einspielen aus CRLF-Datei)')
-})
-
-test('Codex P1 (6d28f7f): jede Textaenderung an live_decide -> false und kein "neu" (Gegenbeispiel gr/* Hinweis */een)', async () => {
-  const GEAENDERT = {
-    // Codex-Gegenbeispiel: Zeichenkette mit "Kommentar" - live_decide('green') lehnt dann mit bad_request ab
-    gegenbeispiel_green: (d) => d.replaceAll(`'green'`, `'gr/* Hinweis */een'`),
-    nur_blockkommentar: nachBegin('  /* nur Hinweis */'),
-    nur_zeilenkommentar: nachBegin('  -- nur Hinweis'),
+test('Einspielpruefung: 0089 in anderer Fassung (Kommentar, Leerraum, CR, Gegenbeispiel, live_ist_kandidat geaendert) -> Abbruch', async () => {
+  const LIVE_DECIDE = {
+    nur_kommentar: nachBegin('  /* Hinweis */'),
     nur_leerraum: nachBegin('  '),
-    token_ohne_trennung: (d) => d.replace('if not public.live_ist_kandidat(', 'if/*x*/not public.live_ist_kandidat('),
-    master_fest: (d) => d.replace('public.live_ist_kandidat(p_creator_id, r.in_master, r.labels)', 'public.live_ist_kandidat(p_creator_id, true, r.labels)'),
-    zeile_tot: (d) => d.replace('if not public.live_ist_kandidat(p_creator_id, r.in_master, r.labels) then', 'if false and not public.live_ist_kandidat(p_creator_id, r.in_master, r.labels) then'),
-    zeile_kommentiert: (d) => d.replace('if not public.live_ist_kandidat(p_creator_id, r.in_master, r.labels) then', 'if not r.in_master then /* public.live_ist_kandidat(p_creator_id, r.in_master, r.labels) */'),
+    nur_cr: (d) => d.replace(/\n/g, '\r\n'),
+    gegenbeispiel_gr_cr_een: (d) => d.replaceAll(`'green'`, `'gr\reen'`),
   }
-  for (const [name, f] of Object.entries(GEAENDERT)) {
-    const h = await db({kette: ['89', '88']})
+  for (const [name, f] of Object.entries(LIVE_DECIDE)) {
+    const h = await db({kette: ['89']})
     await umschreiben(h, f)
-    assert.equal(await aktiv(h), false, name)
-    const c = await neuImAbschluss(h, name)
-    // Ob die geaenderte live_decide "neu" annimmt, haengt von der Aenderung ab (Kommentar/Leerraum, Master fest, tote
-    // Zeile: ja; Gegenbeispiel und Master-Zeile: nein). 0088 lehnt in JEDEM Fall ab (strenger, nie schwaecher).
-    const nimmtAn = !['gegenbeispiel_green', 'zeile_kommentiert'].includes(name)
-    const d = await h.decide()
-    assert.equal(d.ok, nimmtAn, name + ' live_decide ' + JSON.stringify(d))
-    if (name === 'gegenbeispiel_green') assert.equal(d.reason, 'bad_request', name)
-    assert.deepEqual(await h.finish(c.order).then((x) => [x.state, x.reason]), ['abgelehnt', 'not_candidate'], name + ' Abschluss')
-    assert.equal(await h.decision(), undefined, name + ': keine Reservierung')
+    await abbruch(h, name)
   }
+  const h = await db({kette: ['89']})
+  await h.pg.exec(`create or replace function public.live_ist_kandidat(p_creator_id text, p_in_master boolean, p_labels text[])
+    returns boolean language sql stable security invoker set search_path = pg_catalog, public as $$ select true $$`)
+  await abbruch(h, 'live_ist_kandidat geaendert')
 })
 
-test('Codex P1 (6d28f7f): gleicher Rumpf, aber security invoker, anderer search_path, anderer Eigentuemer oder volatile -> false', async () => {
-  const AENDERUNG = {
-    invoker: `alter function ${LDSIG} security invoker`,
-    search_path_umgedreht: `alter function ${LDSIG} set search_path = public, pg_catalog`,
-    search_path_weg: `alter function ${LDSIG} reset search_path`,
-    eigentuemer: `create role fremd_owner; alter function ${LDSIG} owner to fremd_owner`,
-    stable: `alter function ${LDSIG} stable`,
-  }
-  for (const [name, sql] of Object.entries(AENDERUNG)) {
-    const h = await db({kette: ['89', '88']})
-    const vor = (await h.pg.query(`select md5(prosrc) m from pg_proc where oid = ${LD}`)).rows[0].m
-    await h.pg.exec(sql)
-    assert.equal((await h.pg.query(`select md5(prosrc) m from pg_proc where oid = ${LD}`)).rows[0].m, vor, name + ': Rumpf gleich')
-    assert.equal(await aktiv(h), false, name)
-  }
+test('Einspielpruefung: Werte im Entwurf = md5(prosrc) der 0089-Fassung (PGlite, CR-frei); 0089 dann 0088 laeuft durch', async () => {
+  const h = await db({kette: ['89']})
+  const r = (await h.pg.query(`select proname, md5(prosrc) m, position(chr(13) in prosrc) cr from pg_proc
+    where oid in ('public.live_decide(text,text,text,text,integer)'::regprocedure, 'public.live_ist_kandidat(text,boolean,text[])'::regprocedure)`)).rows
+  assert.equal(r.length, 2)
+  for (const x of r) { assert.equal(x.cr, 0, x.proname); assert.ok(M.includes(`'${x.m}'`), x.proname + ' ' + x.m) }
+  await h.pg.exec(M)
+  assert.notEqual((await h.pg.query(`select to_regprocedure('public.live_take_click(text,text,text,bigint,integer)') f`)).rows[0].f, null)
 })
 
-test('Codex P1 (6d28f7f): zurueckgerollt -> false; live_take_norm_md5 gibt es nicht mehr; Liste enthaelt den PGlite-Wert', async () => {
-  for (const kette of [['89', '88', 'r89'], ['88', '89', 'r89']]) assert.equal(await aktiv(await db({kette})), false, String(kette))
-  const h = await db({kette: ['89', '88']})
-  assert.equal((await h.pg.query(`select to_regprocedure('public.live_take_norm_md5(text)') f`)).rows[0].f, null)
-  assert.doesNotMatch(M, /live_take_norm_md5|regexp_replace\(p\.prosrc/)
-  const n = (await h.pg.query(`select md5(replace(prosrc, chr(13), '')) n from pg_proc where oid = ${LD}`)).rows[0].n
-  assert.ok(M.includes(`'${n}'`), 'md5(prosrc) der 0089-live_decide (PGlite) fehlt in der Liste: ' + n)
+test('Keine Laufzeitweiche mehr; 0088 legt live_ist_kandidat nicht an und nutzt sie unbedingt', async () => {
+  assert.doesNotMatch(M, /live_take_regel_aktiv|live_take_norm_md5/)
+  assert.doesNotMatch(M, /create or replace function public\.live_ist_kandidat/)
+  assert.equal(M.match(/if not public\.live_ist_kandidat\((p_creator_id|o\.creator_id), r\.in_master, r\.labels\) then/g)?.length, 2)
+  assert.doesNotMatch(BACK, /drop function[^;]*live_ist_kandidat/)
+})
+
+test('REGEL-0646 Rechte: live_ist_kandidat fuer anon/authenticated gesperrt', async () => {
+  const h = await db()
+  for (const role of ['anon', 'authenticated'])
+    assert.equal(await fehler(h.as(role, A, `select public.live_ist_kandidat('sec_anna', true, '{}')`)), 'permission_denied', role)
+})
+
+test('Rueckweg 0088 dann 0089: Ausgangsstand normiert, live_ist_kandidat bleibt gesperrt', async () => {
+  const basis = (await (await db({kette: []})).pg.query(NORM)).rows
+  assert.equal(basis.find((r) => r.proname === 'live_decide').h, 'f00809b75e5f2d41d1495134bf394c41')
+  const h = await db({kette: ['89', '88', 'r88', 'r89']})
+  assert.deepEqual((await h.pg.query(NORM)).rows, basis)
+  assert.deepEqual((await h.pg.query(`select proname from pg_proc where proname like 'live_take%'`)).rows, [])
+  const r = (await h.pg.query(`select to_regclass('public.live_take_orders') o, to_regclass('public.portal_scout_access') s,
+    to_regprocedure('public.live_ist_kandidat(text,boolean,text[])')::text k`)).rows[0]
+  assert.deepEqual(r, {o: null, s: null, k: 'live_ist_kandidat(text,boolean,text[])'})
+  for (const role of ['anon', 'authenticated'])
+    assert.equal(await fehler(h.as(role, A, `select public.live_ist_kandidat('x', true, '{}')`)), 'permission_denied', role)
+})
+
+test('0089-Rueckweg bei bestehendem 0088 bricht ab (Sperre im 0089-Rueckweg, 03+21)',
+  {todo: !BACK89.includes('live_take_click') && `0089 @ ${REF89}: Rueckweg noch ohne Sperre gegen bestehendes 0088 (03+21)`}, async () => {
+  const h = await db()
+  const vor = (await h.pg.query(NORM)).rows
+  await assert.rejects(h.pg.exec(BACK89), /0088/)
+  await h.pg.exec('rollback')
+  assert.deepEqual((await h.pg.query(NORM)).rows, vor)
 })
 
 // ── Codex P2 zu 7f09680: labels mit NULL-Element / NULL ───────────────────────────────────────────────

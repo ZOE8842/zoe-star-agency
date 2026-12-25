@@ -1,11 +1,12 @@
 // Paralleltest ENTWURF 0088 v6.8 gegen eine LOKALE Wegwerf-Postgres (embedded-postgres, nur 127.0.0.1, eigener Port,
 // kein Dienst). Nur Testdaten. Keine Produktionsverbindung, keine Zugangsdaten.
 // Aufruf (nur in einem Wegwerf-Ordner C:\Projects\_pgtest mit embedded-postgres@17.12.0-beta.19 und pg@8.13.1,
-// nicht im Repo): node par.mjs <Worktree> [basis|89vor88|88vor89]
-//   basis    eingespielte Funktionen aus der Fixture (Produktion 23.12.), danach 0088 (wie bisher)
+// nicht im Repo): node par.mjs <Worktree> [basis|89vor88]
+//   basis    eingespielte Funktionen aus der Fixture (Produktion 23.12., ohne 0089): 0088 muss beim Einspielen
+//            abbrechen, nichts angelegt (Entscheidung 00: feste Reihenfolge 0089 vor 0088)
 //   89vor88  REGEL-0646: Produktionskette (0068, 0071 v1.2, 0076-0087), dann 0089 (git show ZOE_0089_REF, Standard
 //            3222120), dann 0088; zusaetzlich Fall 12 ("neu" gegen live_decide) und Rueckwege in beiden Reihenfolgen
-//   88vor89  wie 89vor88, aber 0088 vor 0089
+//   (88vor89 entfaellt: 0088 bricht ohne 0089 ab)
 // v6.8: Datenordner frisch unter dem Temp-Ordner (mkdtemp), nach bestaetigtem Stopp entfernt.
 import EmbeddedPostgres from 'embedded-postgres'
 import pg from 'pg'
@@ -28,8 +29,8 @@ const part = (name) => { const a = T.indexOf(`const ${name} = \``), b = T.indexO
 const BASE = part('BASE'), FIX_GRANTS = part('FIX_GRANTS'), KETTE_VOR = part('KETTE_VOR'), NORM = part('NORM')
 assert.match(BASE, /create table public\.live_check_attempts/)
 const MODUS = process.argv[3] || 'basis'
-assert.ok(['basis', '89vor88', '88vor89'].includes(MODUS), 'Modus basis|89vor88|88vor89')
-const REF89 = process.env.ZOE_0089_REF || '3222120'
+assert.ok(['basis', '89vor88'].includes(MODUS), 'Modus basis|89vor88')
+const REF89 = process.env.ZOE_0089_REF || '834a472'
 assert.match(REF89, /^[0-9a-f]{7,40}$/, 'ZOE_0089_REF muss ein Commit sein')
 const ausGit = (p) => execFileSync('git', ['-C', WT, 'show', REF89 + ':' + p], {encoding: 'utf8'}).replace(/\r\n/g, '\n')
 const SPAETER = JSON.parse(T.match(/const SPAETER = (\[[^\]]*\])/)[1].replace(/'/g, '"').replace(/\s+/g, ' '))
@@ -38,7 +39,7 @@ const M89 = MODUS === 'basis' ? null : ausGit('supabase/drafts/0089_scout_rollen
 const BACK89 = MODUS === 'basis' ? null : ausGit('supabase/drafts/0089_scout_rollen_neu_bestaetigen_rueckweg_ENTWURF.sql')
 const KETTE = MODUS === 'basis' ? [] : [rd('supabase/migrations/0068_live_scouting.sql'),
   rd('supabase/drafts/0071_zoe11_reservierung_ausblenden_ENTWURF.sql'), ...SPAETER.map((f) => rd('supabase/migrations/' + f))]
-const EIN = {'89vor88': [M89, M], '88vor89': [M, M89]}[MODUS]
+const EIN = [M89, M]
 const A = '00000000-0000-4000-8000-00000000000a', B = '00000000-0000-4000-8000-00000000000b'
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 const HERE = dirname(fileURLToPath(import.meta.url))
@@ -111,15 +112,24 @@ try {
     await c.query(rollen ? KETTE_VOR : ohneRollen(KETTE_VOR))
     for (const sql of [...KETTE, ...schritte]) await c.query(sql)
   }
+  // Einspielpruefung: 0088 ohne 0089 bricht ab, die Transaktion ist zurueckgerollt, nichts angelegt
+  const abbruch = async (c, name) => {
+    let fehler = null
+    try { await c.query(M) } catch (e) { fehler = e.message }
+    await c.query('rollback')
+    const r = (await c.query(`select to_regclass('public.live_take_orders')::text o, (select count(*)::int from pg_proc where proname like 'live_take%') f`)).rows[0]
+    ok(name, /0088 abgebrochen: 0089/.test(fehler ?? '') && r.o === null && r.f === 0, JSON.stringify({fehler: (fehler ?? '').slice(0, 120), r}))
+  }
+  console.log('Modus ' + MODUS + (MODUS === 'basis' ? '' : ', 0089 @ ' + REF89) + ', Postgres ' + (await admin.query('show server_version')).rows[0].server_version)
+  lauf: {
   if (MODUS === 'basis') {
     await admin.query(BASE)
     await admin.query(FIX)
     await admin.query(FIX_GRANTS)
-    await admin.query(M)
-  } else {
-    await kette(admin, EIN)
+    await abbruch(admin, 'B0 Produktion 23.12. ohne 0089: 0088 bricht beim Einspielen ab, nichts angelegt')
+    break lauf
   }
-  console.log('Modus ' + MODUS + (MODUS === 'basis' ? '' : ', 0089 @ ' + REF89) + ', Postgres ' + (await admin.query('show server_version')).rows[0].server_version)
+  await kette(admin, EIN)
   const start = '2026-12-23T08:00:00Z'
   const reset = async () => {
     await admin.query(`truncate public.live_take_orders, public.live_decisions, public.live_decision_log, public.live_eligibility_checks, public.live_rooms, public.live_check_attempts restart identity cascade`)
@@ -391,12 +401,12 @@ try {
       k.waiting === 'kein_pruefbudget' && wartet && f.state === 'abgelaufen' && d === 0, JSON.stringify({wartet, f, d}))
     await ck.end(); await cr.end(); await cf.end()
   }
-  if (MODUS !== 'basis') {
-    // 14) Codex P1 (6d28f7f): md5(prosrc ohne CR) der eingespielten 0089-live_decide steht in der Liste von live_take_regel_aktiv
+  {
+    // 14) Einspielpruefung: md5(prosrc) von live_ist_kandidat und live_decide (Postgres 17, CR-frei) = Werte im Entwurf
     {
-      const r = (await admin.query(`select md5(replace(prosrc, chr(13), '')) n, position(chr(13) in prosrc) cr, public.live_take_regel_aktiv() a
-        from pg_proc where oid = 'public.live_decide(text,text,text,text,integer)'::regprocedure`)).rows[0]
-      ok('14 Codex P1: live_take_regel_aktiv erkennt die 0089-live_decide (Postgres 17)', r.a === true && M.includes(`'${r.n}'`), JSON.stringify(r))
+      const r = (await admin.query(`select proname, md5(prosrc) n, position(chr(13) in prosrc) cr from pg_proc
+        where oid in ('public.live_decide(text,text,text,text,integer)'::regprocedure, 'public.live_ist_kandidat(text,boolean,text[])'::regprocedure)`)).rows
+      ok('14 Einspielpruefung: Werte im Entwurf = md5(prosrc) der 0089-Fassung (Postgres 17)', r.length === 2 && r.every((x) => x.cr === 0 && M.includes(`'${x.n}'`)), JSON.stringify(r))
     }
     // 12) REGEL-0646: "neu" ohne Master. Klick/Abschluss und live_decide nach derselben Regel; gleichzeitig auf
     // denselben Creator genau eine Reservierung; "backstage" allein und eigener Creator lehnen beide Wege ab.
@@ -444,13 +454,29 @@ try {
         [k1.reason, k2.reason, d1.reason, d2.reason].every((x) => x === 'not_candidate') && n === 0, JSON.stringify({k1, k2, d1, d2, n}))
       await ca.end()
     }
-    // 13) Rueckwege in beiden Reihenfolgen gegen den Ausgangsstand (Produktionskette ohne 0088/0089), normierte md5
+    // 13) Rueckweg 0088 dann 0089 gegen den Ausgangsstand (Produktionskette ohne 0088/0089), normierte md5
     {
       const cBasis = await conn(null, 'rw_basis')
       await kette(cBasis, [], false)
       const basis = (await cBasis.query(NORM)).rows
+      // 13a) Kette ohne 0089: 0088 bricht ab
+      await abbruch(cBasis, '13a Produktionskette ohne 0089: 0088 bricht beim Einspielen ab, nichts angelegt')
       await cBasis.end()
-      for (const [db, zur, name] of [['rw_a', [BACK, BACK89], 'Rueckweg 0088 dann 0089'], ['rw_b', [BACK89, BACK], 'Rueckweg 0089 dann 0088']]) {
+      // 15) 0089-Rueckweg bei bestehendem 0088: Abbruch, nichts geaendert (Sperre im 0089-Rueckweg, 03+21)
+      {
+        const c = await conn(null, 'rw_b')
+        await kette(c, EIN, false)
+        const vor = (await c.query(NORM)).rows
+        let fehler = null
+        try { await c.query(BACK89) } catch (e) { fehler = e.message }
+        await c.query('rollback')
+        const nach = (await c.query(NORM)).rows
+        const klick = (await c.query(`select to_regprocedure('public.live_take_click(text,text,text,bigint,integer)')::text k`)).rows[0].k
+        ok('15 0089-Rueckweg bei bestehendem 0088: Abbruch, nichts geaendert', fehler !== null && JSON.stringify(vor) === JSON.stringify(nach) && klick !== null,
+          JSON.stringify({fehler: (fehler ?? '').slice(0, 140), klick}))
+        await c.end()
+      }
+      for (const [db, zur, name] of [['rw_a', [BACK, BACK89], 'Rueckweg 0088 dann 0089']]) {
         const c = await conn(null, db)
         await kette(c, [...EIN, ...zur], false)
         const ist = (await c.query(NORM)).rows
@@ -467,6 +493,7 @@ try {
         await c.end()
       }
     }
+  }
   }
   await admin.end()
 } catch (e) {

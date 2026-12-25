@@ -1,5 +1,5 @@
 -- Rückweg zu 0088 ENTWURF v6.8 (live_take_orders, einheitlicher Weg). NUR ENTWURF.
--- v6.8: live_ist_kandidat wird NICHT gelöscht (gemeinsame Regel mit 0089, Reihenfolge der Rückwege beliebig).
+-- v6.8: Reihenfolge der Rückwege fest: ERST dieser Rückweg (0088), DANN der 0089-Rückweg. live_ist_kandidat bleibt.
 -- 0088 ändert keine bestehende Funktion oder Tabelle (live_decide, live_request_check, live_check_attempt,
 -- live_eligibility_checks, live_rooms bleiben unverändert), deshalb genügt das Entfernen der neuen Objekte.
 -- Bereits über live_take_finish gesetzte Reservierungen (live_decisions state='green') bleiben bestehen und sind
@@ -13,8 +13,7 @@ drop function if exists public.live_take_click(text, text, text, bigint, integer
 drop function if exists public.live_take_anfordern(text, text, text);
 drop function if exists public.live_take_halten(text, text, text, timestamptz, timestamptz);
 drop function if exists public.live_take_erneuern_ab();
-drop function if exists public.live_take_regel_aktiv();
--- v6.8 (REGEL-0646): public.live_ist_kandidat bleibt bewusst bestehen (gemeinsam mit 0089, gesperrt), kein drop.
+-- v6.8 (REGEL-0646): public.live_ist_kandidat gehoert 0089 und bleibt bestehen, kein drop.
 drop function if exists public.live_take_tot_ab();
 drop function if exists public.live_take_belege(text, text, text, timestamptz);
 drop function if exists public.live_take_beantwortet(text, text, text, timestamptz, timestamptz);

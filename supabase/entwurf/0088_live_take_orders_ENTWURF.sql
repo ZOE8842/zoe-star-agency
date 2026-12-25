@@ -4,15 +4,20 @@
 --   eigener Creator mit irgendeiner is_team-Zeile nie). live_take_* reserviert weiterhin in KEINEM Fall, in dem die
 --   eingespielte live_decide('green') bei denselben Daten ablehnt; alle uebrigen Pruefungen (Berechtigung
 --   portal_is_allowed_admin, Markt, Frische, Raumbeleg, Sitzung, Version) unveraendert. Kein Weg mit schwaecheren Regeln.
---   Reihenfolge („erst zusammen mit oder nach 0089“) zur LAUFZEIT erzwungen, nicht ueber die Einspielreihenfolge:
---   live_take_regel_aktiv() prueft, ob die EINGESPIELTE live_decide EXAKT eine bekannte 0089-Fassung ist (md5 von
---   prosrc ohne CR gegen eine feste Liste plus Attribute, Codex P1 zu 7f09680/6d28f7f; keine Normierung, jede
---   Textaenderung an live_decide braucht einen neuen Listeneintrag). Nur dann gilt "neu" ohne
---   Master auch im Klick/Abschluss; sonst (0088 allein, oder 0089 zurueckgerollt) wie vor 0089 nur die Masterliste.
---   Begruendung: haelt die Gleichheit in JEDEM Zustand (0088 vor 0089, 0089 vor 0088, 0089-Rueckweg bei bestehendem
---   0088, jede Rueckweg-Reihenfolge), ohne dass ein Einspielfehler noetig ist; ein Abbruch beim Einspielen haette den
---   spaeteren 0089-Rueckweg nicht abgedeckt. Empfohlen bleibt: 0089 vor oder mit 0088, Rueckweg 0088 vor 0089.
---   live_ist_kandidat wortgleich zu 0089 (security invoker, fuer public/anon/authenticated gesperrt), kein Rueckweg loescht sie.
+--   Reihenfolge FEST (Entscheidung 00 nach Codex zu a006e62): 0088 erst NACH 0089. Laufzeit-Erkennung entfaellt (sie kann
+--   beliebige DDL an live_decide und seinen Abhaengigkeiten grundsaetzlich nicht absichern). Klick und Abschluss nutzen
+--   live_ist_kandidat unbedingt, ohne Weiche.
+--   EINSPIELPRUEFUNG (Anfang dieser Transaktion, einmalig durch die Migrationsrolle, KEINE Sicherheitsgrenze zur
+--   Laufzeit): Abbruch mit Meldung, wenn 0089 nicht eingespielt ist. Kriterium: md5(pg_proc.prosrc) exakt (ohne
+--   CR-Umbau) fuer live_ist_kandidat(text,boolean,text[]) = Fassung 0089 @ 3222120/834a472 und fuer
+--   live_decide(text,text,text,text,integer) = Fassung 0089 @ 3222120/834a472 (ruft live_ist_kandidat auf). Andere Fassung
+--   (auch nur Kommentar, Leerraum oder CR, etwa Einspielen aus einer CRLF-Datei) -> Abbruch, neue Fassung = neuer Wert.
+--   live_ist_kandidat gehoert 0089 (wird hier NICHT angelegt oder geaendert); kein Rueckweg loescht sie.
+--   Rueckweg-Reihenfolge: 0088 VOR 0089. Der 0089-Rueckweg darf nicht laufen, solange 0088 eingespielt ist (Abbruch am
+--   Anfang des 0089-Rueckwegs, wenn public.live_take_click existiert; Entwurf 03+21).
+--   ANNAHME: Nach dem Einspielen aendert niemand live_decide oder seine Abhaengigkeiten (live_ist_kandidat,
+--   portal_scout_*, live_lock_creator, Tabellen) ohne neue Migration, die 0088 mitprueft. Gegenbeispiele mit beliebiger
+--   DDL der Migrationsrolle (STRICT, Ueberladung, geaenderte Abhaengigkeit) liegen ausserhalb dieses Modells.
 --   Abweichende Gruende gegenueber live_decide (Pruefreihenfolge von 0088 unveraendert): fehlender/fremder Beleg ->
 --   Auftrag wartet ('wartet'), veralteter -> 'beleg_ungueltig', negativer -> 'nicht_einladbar', LIVE alt im Abschluss ->
 --   'wartet_sichtung_fehlt', keine Anforderung im Abschluss -> 'anforderung_unklar'; der Klick selbst reserviert nie.
@@ -100,50 +105,26 @@
 
 begin;
 
--- v6.8 (REGEL-0646): gemeinsame Kandidatenregel. GLEICHE Definition wie 0089 (wortgleich aus 0089 @ 3222120 inkl.
--- Kommentarzeilen und revoke, Codex P2: nie NULL; ein Test vergleicht beide Bloecke). create or replace: die Reihenfolge 0088/0089 ist fuer die Funktion
--- egal, wer zuletzt einspielt, setzt denselben Inhalt. KEIN Rueckweg (weder 0088 noch 0089) loescht sie.
-create or replace function public.live_ist_kandidat(p_creator_id text, p_in_master boolean, p_labels text[])
-returns boolean
-language sql stable security invoker
-set search_path = pg_catalog, public
-as $$
-  -- Codex P2 (00, 25.12.): nie NULL. 'neu' = any(ARRAY['backstage', NULL]) ergibt NULL; ohne coalesce
-  -- wuerde `if not live_ist_kandidat(...)` dann NICHT ablehnen.
-  select coalesce(
-    (coalesce(p_in_master, false) or coalesce('neu' = any(coalesce(p_labels, '{}'::text[])), false))
-    and not exists (select 1 from public.live_rooms t where t.creator_id = p_creator_id and t.is_team),
-    false)
-$$;
-revoke execute on function public.live_ist_kandidat(text, boolean, text[]) from public, anon, authenticated;
+-- v6.8 (REGEL-0646, Entscheidung 00): Einspielpruefung - 0089 muss eingespielt sein (siehe Kopf). Einmalig, durch die
+-- Migrationsrolle, keine Laufzeit-Sicherheitsgrenze. Bricht die ganze Transaktion ab, nichts wird angelegt.
+do $pruef$
+declare
+  v_kand text;
+  v_dec  text;
+begin
+  select md5(p.prosrc) into v_kand from pg_catalog.pg_proc p
+   where p.oid = to_regprocedure('public.live_ist_kandidat(text,boolean,text[])');
+  select md5(p.prosrc) into v_dec from pg_catalog.pg_proc p
+   where p.oid = to_regprocedure('public.live_decide(text,text,text,text,integer)');
+  if v_kand is distinct from 'f90da7b920a6b85d6d554a9ff6c5744e'      -- live_ist_kandidat, 0089 @ 3222120
+     or v_dec is distinct from 'dbc91b875f6fbab68ec33cc1e15c9281' then -- live_decide, 0089 @ 3222120
+    raise exception '0088 abgebrochen: 0089 (Scout-Zugang, gemeinsame Kandidatenregel) ist nicht in der erwarteten Fassung eingespielt (live_ist_kandidat %, live_decide %). Erst 0089 einspielen, dann 0088.',
+      coalesce(v_kand, 'fehlt'), coalesce(v_dec, 'fehlt')
+      using errcode = 'P0001';
+  end if;
+end
+$pruef$;
 
--- v6.8 (REGEL-0646, Reihenfolge; Codex P1 zu 7f09680 und 6d28f7f): "neu" gilt im Klick/Abschluss nur, solange die
--- EINGESPIELTE live_decide EXAKT eine bekannte 0089-Fassung ist. Keine Normierung von Kommentaren oder Leerraum (SQL
--- ohne Parser zu normieren war der Fehler). Verglichen wird:
---   md5(pg_proc.prosrc ohne CR) gegen die feste Liste unten (prosrc = Rumpf genau wie gespeichert; nur CR wird
---   entfernt, damit das Einspielen aus einer CRLF-Datei dieselbe Fassung ergibt), dazu exakt:
---   prosecdef = true, proconfig = {search_path=pg_catalog, public}, Sprache plpgsql, Rueckgabe jsonb (keine Menge),
---   prokind 'f', provolatile 'v', Eigentuemer = Eigentuemer von live_take_regel_aktiv (dieselbe Migrationsrolle wie
---   bei 0089, in Supabase postgres). Signatur exakt live_decide(text,text,text,text,integer).
--- JEDE Textaenderung an live_decide, auch an Kommentaren oder Leerraum, ergibt false (fail-closed: wie vor 0089 nur
--- Masterliste, strenger, nie schwaecher als live_decide) und braucht einen NEUEN Listeneintrag in dieser Funktion.
--- Das ist gewollte Strenge.
-create or replace function public.live_take_regel_aktiv() returns boolean
-  language sql stable security definer set search_path to 'pg_catalog', 'public' as $$
-  select coalesce((
-    select md5(replace(p.prosrc, chr(13), '')) = any (array[
-             'dbc91b875f6fbab68ec33cc1e15c9281'   -- 0089 @ 3222120 (live_decide unveraendert seit d0e8c5d)
-           ]::text[])
-       and p.prosecdef
-       and p.proconfig = array['search_path=pg_catalog, public']::text[]
-       and p.prolang = (select l.oid from pg_catalog.pg_language l where l.lanname = 'plpgsql')
-       and p.prorettype = 'jsonb'::regtype and not p.proretset
-       and p.prokind = 'f' and p.provolatile = 'v'
-       and p.proowner = (select q.proowner from pg_catalog.pg_proc q
-                          where q.oid = to_regprocedure('public.live_take_regel_aktiv()'))
-      from pg_catalog.pg_proc p
-     where p.oid = to_regprocedure('public.live_decide(text,text,text,text,integer)')), false)
-$$;
 
 create table if not exists public.live_take_orders (
   id bigint generated always as identity primary key,
@@ -424,10 +405,8 @@ begin
   if date_trunc('milliseconds', coalesce(r.started_at, r.first_seen_at)) <> date_trunc('milliseconds', v_session) then
     return jsonb_build_object('ok', false, 'reason', 'session_changed');
   end if;
-  -- v6.8 (REGEL-0646): gemeinsame Kandidatenregel wie live_decide (0089); "neu" ohne Master nur, wenn die
-  -- eingespielte live_decide dieselbe Regel nutzt (live_take_regel_aktiv), sonst wie vor 0089 nur Masterliste
-  if not public.live_ist_kandidat(p_creator_id, r.in_master, r.labels)
-     or not (r.in_master or public.live_take_regel_aktiv()) then
+  -- v6.8 (REGEL-0646): gemeinsame Kandidatenregel wie live_decide (0089), unbedingt
+  if not public.live_ist_kandidat(p_creator_id, r.in_master, r.labels) then
     return jsonb_build_object('ok', false, 'reason', 'not_candidate');
   end if;
   if r.status <> 'live' or r.status_at > v_now or r.status_at < v_now - public.live_take_klick_frist() then
@@ -575,8 +554,7 @@ begin
     perform public.live_take_close(o.id, 'abgelehnt', 'ended');
     return jsonb_build_object('ok', false, 'state', 'abgelehnt', 'reason', 'ended'); end if;
   -- v6.8 (REGEL-0646): dieselbe Kandidatenregel wie im Klick und in live_decide (0089), gegen die AKTUELLE Raumzeile
-  if not public.live_ist_kandidat(o.creator_id, r.in_master, r.labels)
-     or not (r.in_master or public.live_take_regel_aktiv()) then
+  if not public.live_ist_kandidat(o.creator_id, r.in_master, r.labels) then
     perform public.live_take_close(o.id, 'abgelehnt', 'not_candidate');
     return jsonb_build_object('ok', false, 'state', 'abgelehnt', 'reason', 'not_candidate'); end if;
   if exists (select 1 from public.live_rooms x where x.creator_id = o.creator_id and x.room_id <> o.room_id
@@ -775,7 +753,6 @@ revoke all on function public.live_take_anfordern(text, text, text) from public,
 revoke all on function public.live_take_halten(text, text, text, timestamptz, timestamptz) from public, anon, authenticated, service_role;
 revoke all on function public.live_take_tot_ab() from public, anon, authenticated;
 revoke all on function public.live_take_erneuern_ab() from public, anon, authenticated;
-revoke all on function public.live_take_regel_aktiv() from public, anon, authenticated, service_role;
 revoke all on function public.live_take_click(text, text, text, bigint, integer) from public, anon;
 revoke all on function public.live_take_finish(bigint) from public, anon;
 revoke all on function public.live_take_cancel(bigint) from public, anon;
