@@ -34,6 +34,7 @@ function fixture({event={},profile={},allowed=true,existing=null,count=0,fault="
         assert.equal(table,"event_signups");
         if(op==="insert"){
           assert.deepEqual(payload,{event_id:"e",creator_id:"u",status:"signed"});
+          if(fault==="lastSeat")return {error:{code:"ZEC01",message:"event_full"}};
           if(signup||fault==="conflict")return {error:{message:"internal"}};
           signup="signed";writes.push(op);return {data:{id:"row"}};
         }
@@ -78,6 +79,11 @@ test("Kein Erfolg bei fehlendem Platznachweis, vollem Event oder Schreibkonflikt
     const f=fixture(input);const r=await f.join();
     assert.equal(r.ok,false);assert.doesNotMatch(r.error,/internal/);assert.deepEqual(f.writes,[]);
   }
+});
+test("Letzter Platz nach Vorabzählung belegt: klare Absage ohne Erfolgsmeldung",async()=>{
+  const f=fixture({count:1,fault:"lastSeat"});
+  assert.deepEqual(await f.join(),{ok:false,error:"Event ist voll."});
+  assert.deepEqual(f.writes,[]);
 });
 test("Vorhandener Status bleibt bei erneuter Anmeldung erhalten",async()=>{
   for(const status of ["signed","confirmed","rejected","no_show"]){
