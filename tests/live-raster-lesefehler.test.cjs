@@ -34,6 +34,10 @@ function db(failure) {
           if(failure==="watch-empty") return resolve({data:[],error:null,count:0});
           return resolve({data:null,error:{code:failure==="watch-missing"?"42P01":"TEST",message:"synthetic_detail"},count:null});
         }
+        if(failure?.startsWith("count-")){
+          if(name==="live_alert_settings") return resolve({data:{armed_at:"2026-12-20T08:00:00Z"},error:null});
+          if(name==="live_alerts") return resolve({data:null,error:null,count:failure==="count-missing"?null:Number(failure.slice(6))});
+        }
         if(name===failure) return resolve({data:null,error:{code:"TEST"},count:null});
         if(name==="live_team_backstage" && failure==="reject") return reject(Error("synthetic_detail"));
         if(name==="live_rooms" && ["missing","error"].includes(failure)){
@@ -92,5 +96,17 @@ test("Raster bleibt bei fehlgeschlagenen Alarm- und Ereignisabfragen streng",asy
   for (const table of ["live_alert_settings","live_alerts","live_room_events"]) {
     const view=await live.loadLiveBoard(db(table),Date.now());
     assert.equal(view.problem,"read_failed",table);
+  }
+});
+
+test("Aktive Raumalarme: fehlende Anzahl ist keine Null, der Zeitraum gilt marktübergreifend",async()=>{
+  const html=await page("count-missing");
+  assert.doesNotMatch(html,/0 offen/);
+  assert.match(html,/Anzahl unbekannt/);
+  assert.match(html,/Scouting 0/);
+  for (const n of [0,4]) {
+    const counted=await page("count-"+n);
+    assert.ok(counted.includes(n+" offen"));
+    assert.match(counted,/DE und FR · letzte 24 Stunden/);
   }
 });

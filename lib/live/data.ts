@@ -212,7 +212,7 @@ export interface LiveData {
   health: HealthRow[];
   healthNotes: { service: string; market: string; roomsSeen: number | null; note: string | null }[];
   events: EventRow[];
-  // Nur in der ZOE-Anzeige. Fehlende Quellen nie als bestaetigte Null ausgeben.
+  // Nur fuer Anzeigen. Fehlende Quellen nie als bestaetigte Null ausgeben.
   readGaps?: { events: boolean; settings: boolean; alertCount: boolean };
   armedAt: number | null;
   alertsOpen: number;
@@ -464,6 +464,11 @@ export async function loadLiveData(sb: SupabaseClient, now: number, zoe?: { team
       alertCount: !!alerts.error || (!zoe && alerts.count == null),
     };
     if (gaps.events || gaps.settings || gaps.alertCount) data.readGaps = gaps;
+  } else if (mode === "board-display" &&
+      (alerts.count == null || !Number.isSafeInteger(alerts.count) || alerts.count < 0)) {
+    // Ein erfolgreicher HEAD ohne verwertbare Gesamtzahl ist keine bestaetigte Null.
+    // Echte Abfragefehler werden fuer das Raster bereits oben abgefangen.
+    data.readGaps = { events: false, settings: false, alertCount: true };
   }
   data.armedAt = data.readGaps?.settings ? null : ms((settings.data as { armed_at: string | null } | null)?.armed_at ?? null);
   data.alertsOpen = data.readGaps?.alertCount ? 0 : (alerts.count ?? 0);
@@ -655,7 +660,7 @@ export interface BoardView {
   out: DecisionView[];
   markets: Record<Market, MarketStatus>;
   alertsArmed: boolean;
-  alertsOpen: number;
+  alertsOpen: number | null;
 }
 
 function supporterLabel(ref: string): string {
@@ -918,6 +923,6 @@ export function buildBoard(data: LiveData, now: number): BoardView {
     out: data.decisions.filter((d) => d.state === "red").map(decisionView).sort(byTime),
     markets,
     alertsArmed: data.armedAt !== null,
-    alertsOpen: data.alertsOpen,
+    alertsOpen: data.readGaps?.alertCount ? null : data.alertsOpen,
   };
 }

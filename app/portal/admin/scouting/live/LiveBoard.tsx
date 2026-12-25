@@ -253,7 +253,9 @@ function StatusBar({
         <span>Offene Prüfungen: {pending}</span>
         {unclear > 0 && <span className="text-amber-300">Status unklar: {unclear}</span>}
         <span>
-          Alarme: {board.alertsArmed ? `aktiv · ${board.alertsOpen} offen` : "aus (nicht aktiviert)"}
+          Raumalarme · DE und FR · letzte 24 Stunden · {board.alertsArmed
+            ? board.alertsOpen === null ? "aktiv · Anzahl unbekannt" : `aktiv · ${board.alertsOpen} offen`
+            : "aus (nicht aktiviert)"}
         </span>
       </div>
     </div>
