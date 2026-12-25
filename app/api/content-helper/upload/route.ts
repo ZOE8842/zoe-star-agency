@@ -4,6 +4,7 @@
 import { createClient } from "@supabase/supabase-js";
 import { NextRequest, NextResponse } from "next/server";
 import { contentFormats, uploadProblem } from "@/lib/services/content-file";
+import { contentAccess } from "@/lib/services/content-access";
 import { randomUUID } from "crypto";
 import { createClient as createServerClient } from "@/lib/supabase/server";
 
@@ -15,6 +16,9 @@ export async function POST(req: NextRequest) {
   const { data: { user } } = await supabase.auth.getUser();
   if (!user) {
     return NextResponse.json({ error: "Nicht eingeloggt." }, { status: 401 });
+  }
+  if (!(await contentAccess(supabase, user.id))) {
+    return NextResponse.json({ error: "Kein Zugriff auf den Content-Helfer." }, { status: 403 });
   }
 
   const fd = await req.formData().catch(() => null);

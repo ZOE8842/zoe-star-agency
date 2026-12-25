@@ -19,6 +19,7 @@ function fixture(count, mode = "") {
   });
   db.auth.getUser = async () => ({ data: { user: { id: "me" } } });
   const deps = {
+    "@/lib/services/content-access": { contentAccess: async () => true },
     "./open": open,
     "next/cache": { revalidatePath: () => {} },
     "@/lib/supabase/server": { createClient: async () => db },
