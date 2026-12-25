@@ -95,7 +95,7 @@ export default async function BigMatchPage() {
                   </p>
                   {r.scheduled_for && r.status === "scheduled" && (
                     <p className="text-champagne text-sm mb-2">
-                      Geplant fuer {new Date(r.scheduled_for).toLocaleString("de-DE", { dateStyle: "medium", timeStyle: "short" })}
+                      Geplant für {new Date(r.scheduled_for).toLocaleString("de-DE", { dateStyle: "medium", timeStyle: "long", timeZone: "Europe/Berlin" })} (Berlin)
                     </p>
                   )}
                   {r.message && (

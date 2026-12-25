@@ -111,9 +111,10 @@ export default async function AdminBigMatchPage() {
                 Eingereicht {new Date(r.created_at).toLocaleString("de-DE", { dateStyle: "medium", timeStyle: "short" })}
               </p>
 
-              <AdminControls
+              <AdminControls key={r.updated_at}
                 row={{
                   id: r.id,
+                  updated_at: r.updated_at,
                   status: r.status,
                   admin_note: r.admin_note,
                   scheduled_for: r.scheduled_for,

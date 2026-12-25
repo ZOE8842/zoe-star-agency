@@ -2,10 +2,12 @@
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
+import { berlinInput, berlinInstants } from "@/lib/services/berlin-slot";
 import { updateBigMatch } from "./actions";
 
 interface Row {
   id: string;
+  updated_at: string;
   status: string;
   admin_note: string | null;
   scheduled_for: string | null;
@@ -24,25 +26,38 @@ export function AdminControls({ row }: { row: Row }) {
   const router = useRouter();
   const [status, setStatus] = useState(row.status);
   const [note, setNote] = useState(row.admin_note ?? "");
-  const [scheduled, setScheduled] = useState(
-    row.scheduled_for ? new Date(row.scheduled_for).toISOString().slice(0, 16) : "",
-  );
+  const original = row.scheduled_for ? berlinInput(row.scheduled_for) : "";
+  const [scheduled, setScheduled] = useState(original);
+  const [choice, setChoice] = useState("");
+  const options = berlinInstants(scheduled);
+  const changedTime = scheduled !== original || !!choice;
   const [saving, setSaving] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
 
   async function save() {
+    if (saving) return;
+    if (status === "scheduled" && !scheduled) return setMsg("Bitte einen Termin angeben.");
+    if (scheduled && !options.length) return setMsg("Diese Uhrzeit gibt es in Berlin nicht.");
+    if (changedTime && options.length > 1 && !choice) return setMsg("Bitte die Zeitumstellung beachten und eine Uhrzeit auswählen.");
     setSaving(true);
     setMsg(null);
-    const r = await updateBigMatch({
-      id: row.id,
-      status: status as "requested" | "in_review" | "partner_found" | "scheduled" | "done" | "rejected",
-      admin_note: note,
-      scheduled_for: scheduled ? new Date(scheduled).toISOString() : null,
-    });
-    setSaving(false);
-    if (!r.ok) return setMsg(r.error || "Fehler.");
-    setMsg("Gespeichert.");
-    router.refresh();
+    try {
+      const r = await updateBigMatch({
+        id: row.id,
+        expectedUpdatedAt: row.updated_at,
+        status: status as "requested" | "in_review" | "partner_found" | "scheduled" | "done" | "rejected",
+        admin_note: note,
+        // Auch Sekunden und die genaue Uhrzeit bei der Zeitumstellung bewahren.
+        ...(changedTime ? { scheduled_for: scheduled ? choice || options[0] : null } : {}),
+      });
+      if (!r.ok) return setMsg(r.error || "Speichern fehlgeschlagen.");
+      setMsg("Gespeichert.");
+      router.refresh();
+    } catch {
+      setMsg("Speicherstand unklar. Bitte vor einem neuen Versuch aktualisieren.");
+    } finally {
+      setSaving(false);
+    }
   }
 
   return (
@@ -51,6 +66,7 @@ export function AdminControls({ row }: { row: Row }) {
         <div>
           <p className="text-cream/45 text-[10px] uppercase tracking-[0.25em] mb-1">Status</p>
           <select
+            disabled={saving}
             value={status}
             onChange={(e) => setStatus(e.target.value)}
             className="w-full bg-transparent border border-champagne/20 text-cream py-1.5 px-2 text-sm"
@@ -62,13 +78,21 @@ export function AdminControls({ row }: { row: Row }) {
         </div>
         <div>
           <p className="text-cream/45 text-[10px] uppercase tracking-[0.25em] mb-1">
-            Geplant fuer (optional)
+            Termin · Berliner Zeit
           </p>
           <input
-            type="datetime-local" value={scheduled}
-            onChange={(e) => setScheduled(e.target.value)}
+            type="datetime-local" disabled={saving} value={scheduled}
+            onChange={(e) => { setScheduled(e.target.value); setChoice(""); }}
             className="w-full bg-transparent border border-champagne/20 text-cream py-1.5 px-2 text-sm"
           />
+          {options.length > 1 && (
+            <select aria-label="Zeitumstellung" disabled={saving} value={choice}
+              onChange={e => setChoice(e.target.value)} className="bg-ink text-cream mt-2">
+              <option value="">{scheduled === original ? "Gespeicherten Zeitpunkt behalten" : "Zeit auswählen"}</option>
+              <option value={options[0]}>Erste Uhrzeit (Sommerzeit)</option>
+              <option value={options[1]}>Zweite Uhrzeit (Winterzeit)</option>
+            </select>
+          )}
         </div>
       </div>
       <div>
@@ -76,6 +100,7 @@ export function AdminControls({ row }: { row: Row }) {
           Interne Notiz
         </p>
         <textarea
+          disabled={saving}
           value={note}
           rows={2}
           maxLength={1000}

@@ -36,6 +36,7 @@ function notificationFor(status: Status): { title: string; body: string } | null
 
 export async function updateBigMatch(input: {
   id: string;
+  expectedUpdatedAt: string;
   status?: Status;
   admin_note?: string;
   scheduled_for?: string | null;
@@ -43,12 +44,24 @@ export async function updateBigMatch(input: {
   const { supabase, profile } = await requireAdmin();
 
   // Vorher-Status lesen damit wir Wechsel detecten
-  const { data: prev } = await supabase
+  const { data: prev, error: loadError } = await supabase
     .from("match_requests")
-    .select("id, profile_id, status, scheduled_for")
+    .select("id, profile_id, status, scheduled_for, updated_at")
     .eq("id", input.id)
     .single();
-  if (!prev) return { ok: false, error: "Anfrage nicht gefunden." };
+  if (loadError || !prev) return { ok: false, error: "Anfrage nicht verfügbar." };
+  const conflict = { ok: false, error: "Anfrage inzwischen geändert. Bitte neu laden." };
+  if (!input.expectedUpdatedAt || prev.updated_at !== input.expectedUpdatedAt) return conflict;
+  if (input.scheduled_for != null) {
+    const time = Date.parse(input.scheduled_for);
+    if (!Number.isFinite(time) || new Date(time).toISOString() !== input.scheduled_for) {
+      return { ok: false, error: "Ungültiger Termin." };
+    }
+  }
+  const scheduledFor = input.scheduled_for === undefined ? prev.scheduled_for : input.scheduled_for;
+  if ((input.status ?? prev.status) === "scheduled" && !scheduledFor) {
+    return { ok: false, error: "Für den Status Geplant ist ein Termin erforderlich." };
+  }
 
   const update: Record<string, unknown> = {
     reviewed_by: profile.id,
@@ -70,12 +83,19 @@ export async function updateBigMatch(input: {
     update.scheduled_for = input.scheduled_for;
   }
 
-  const { error } = await supabase
+  const { data: saved, error } = await supabase
     .from("match_requests")
     .update(update)
-    .eq("id", input.id);
+    .eq("id", input.id)
+    .eq("updated_at", prev.updated_at)
+    .select("id, status, scheduled_for")
+    .maybeSingle();
 
-  if (error) return { ok: false, error: error.message };
+  if (error) return { ok: false, error: "Speichern nicht bestätigt. Bitte neu laden." };
+  if (!saved || saved.id !== input.id || saved.status !== (input.status ?? prev.status)) return conflict;
+
+  if (saved.status === "scheduled" &&
+      (!saved.scheduled_for || Date.parse(saved.scheduled_for) !== Date.parse(scheduledFor))) return conflict;
 
   // Notification + Activity-Feed nur bei echtem Status-Wechsel
   const statusChanged = input.status && input.status !== prev.status;
@@ -98,7 +118,7 @@ export async function updateBigMatch(input: {
         type: "match_scheduled",
         actor_id: prev.profile_id,
         headline: "Big Match geplant",
-        extra: { scheduled_for: input.scheduled_for ?? prev.scheduled_for ?? null },
+        extra: { scheduled_for: saved.scheduled_for },
       });
     }
 
