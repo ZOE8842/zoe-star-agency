@@ -141,8 +141,6 @@ class Tests(unittest.TestCase):
             pv.FoldGeraet(r"C:\gibt\es\nicht", "ja bitte")
 
 
-if __name__ == "__main__":
-    unittest.main()
 
 
 # ---------------------------------------------------------------- Worker (0086, Regel F)
@@ -311,3 +309,98 @@ class VorbereitungTests(unittest.TestCase):
             self.assertFalse(pv.kopierdienst_bereit(starten=False))
         finally:
             pv.KOPIERDIENST = alt
+
+
+# ---------------------------------------------------------------- Codex-P2 (00, 25.12.): Sperrfreigabe, Weiterleitung
+class SperrAttrappe:
+    def __init__(self):
+        self.closed, self.freigaben = False, 0
+
+    def seek(self, n): pass
+    def fileno(self): raise OSError("keine echte Datei")
+
+    def close(self):
+        self.freigaben += 1; self.closed = True
+
+
+class FreigabeTests(unittest.TestCase):
+    def test_freigabe_bei_normalem_ende(self):
+        sp = SperrAttrappe()
+        pv.worker(FakeAuftragApi([dict(AUFTRAG)]), {"skripte": "x"}, "zoelandoo", vorbereitung=lambda k: sp,
+                  kopier_pruefung=lambda: True, geraet_fabrik=lambda a, s: WorkerGeraet(), schlafen=lambda s: None)
+        self.assertEqual(sp.freigaben, 1)
+
+    def test_freigabe_bei_ausnahme_im_lauf(self):
+        sp = SperrAttrappe()
+        api = FakeAuftragApi([])
+        def kaputt():
+            raise RuntimeError("DB weg")
+        api.auftrag_holen = kaputt
+        with self.assertRaises(RuntimeError):
+            pv.worker(api, {"skripte": "x"}, "zoelandoo", vorbereitung=lambda k: sp, kopier_pruefung=lambda: True,
+                      geraet_fabrik=lambda a, s: WorkerGeraet(), schlafen=lambda s: None)
+        self.assertEqual(sp.freigaben, 1)
+
+    def test_freigabe_wenn_kopierdienst_fehlt(self):
+        import types
+        sp = SperrAttrappe()
+        mod = types.ModuleType("fold_sperre"); mod.holen = lambda wer: sp
+        alt_mod, alt_k = sys.modules.get("fold_sperre"), pv.kopierdienst_bereit
+        sys.modules["fold_sperre"] = mod; pv.kopierdienst_bereit = lambda: False
+        try:
+            with self.assertRaises(pv.Stopp):
+                pv.vorbereiten({"skripte": "x"})
+            self.assertEqual(sp.freigaben, 1)
+            sp2 = SperrAttrappe(); mod.holen = lambda wer: sp2
+            def platzt():
+                raise OSError("Popen fehlgeschlagen")
+            pv.kopierdienst_bereit = platzt                     # Codex P2: Prüfung wirft -> trotzdem frei
+            with self.assertRaises(OSError):
+                pv.vorbereiten({"skripte": "x"})
+            self.assertEqual(sp2.freigaben, 1)
+        finally:
+            pv.kopierdienst_bereit = alt_k
+            if alt_mod is None:
+                sys.modules.pop("fold_sperre", None)
+            else:
+                sys.modules["fold_sperre"] = alt_mod
+
+
+class WeiterleitungTest(unittest.TestCase):
+    def _server(self, handler):
+        import http.server, threading
+        srv = http.server.HTTPServer(("127.0.0.1", 0), handler)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        self.addCleanup(srv.shutdown)
+        return srv.server_address
+
+    def test_weiterleitung_wird_nicht_gefolgt(self):
+        import http.server
+        class Umleitung(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                self.send_response(302); self.send_header("Location", "http://example.org/k.html"); self.end_headers()
+            def log_message(self, *a): pass
+        alt = pv.KOPIERDIENST
+        try:
+            pv.KOPIERDIENST = self._server(Umleitung)
+            self.assertFalse(pv.kopierdienst_bereit(starten=False))
+        finally:
+            pv.KOPIERDIENST = alt
+
+    def test_echte_kopierseite_ist_bereit(self):
+        import http.server
+        class Seite(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                b = b"<button>KOPIEREN</button>"
+                self.send_response(200); self.send_header("Content-Length", str(len(b))); self.end_headers(); self.wfile.write(b)
+            def log_message(self, *a): pass
+        alt = pv.KOPIERDIENST
+        try:
+            pv.KOPIERDIENST = self._server(Seite)
+            self.assertTrue(pv.kopierdienst_bereit(starten=False))
+        finally:
+            pv.KOPIERDIENST = alt
+
+
+if __name__ == "__main__":
+    unittest.main()
