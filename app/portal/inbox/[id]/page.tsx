@@ -1,3 +1,4 @@
+import { allRows } from "@/lib/inbox/rows";
 import { messagePage, type MessageQuery } from "@/lib/inbox/message-pages";
 import { inboxReturn } from "@/lib/inbox/admin-return";
 import Link from "next/link";
@@ -36,7 +37,7 @@ export default async function MessageDetailPage({
   searchParams,
 }: {
   params: Promise<{ id: string }>;
-  searchParams?: Promise<MessageQuery & { sent?: string; adminFilter?: string | string[] }>;
+  searchParams?: Promise<MessageQuery & { abschnitt?: string | string[]; sent?: string; adminFilter?: string | string[] }>;
 }) {
   const { id } = await params;
   const sp = searchParams ? await searchParams : {};
@@ -48,7 +49,7 @@ export default async function MessageDetailPage({
   const returnHref = base === "/portal/inbox" ? base + search(page) : base;
 
   // Versuch mit attachments-Spalte; Fallback ohne (falls Migration noch fehlt)
-  let { data: msg } = await supabase
+  let { data: msg, error: detailError } = await supabase
     .from("messages")
     .select("id, subject, body, category, sent_at, requires_ack, sender_id, recipient_id, recipient_group, attachments")
     .eq("id", id)
@@ -59,9 +60,16 @@ export default async function MessageDetailPage({
       .select("id, subject, body, category, sent_at, requires_ack, sender_id, recipient_id, recipient_group")
       .eq("id", id)
       .maybeSingle();
+    detailError = fallback.error;
     msg = fallback.data ? { ...fallback.data, attachments: [] } : null;
   }
 
+  if (detailError) return (
+    <main className="container-luxe py-12">
+      <p role="alert">Nachricht konnte nicht geladen werden. Bitte erneut versuchen.</p>
+      <Link href={returnHref}>Zur Nachrichtenliste</Link>
+    </main>
+  );
   if (!msg) notFound();
 
   const isRecipient =
@@ -91,19 +99,48 @@ export default async function MessageDetailPage({
     category: string;
   };
   let correspondence: ChainItem[] = [];
+  const size = 50;
+  let section = 1;
+  let sections = 1;
+  let chainCount = 1;
+  let historyFailed = false;
+  function historyLink(n: number) {
+    const params = new URLSearchParams(search(page));
+    if (typeof sp.adminFilter === "string" && base !== "/portal/inbox") params.set("adminFilter", sp.adminFilter);
+    if (n > 0) params.set("abschnitt", String(n));
+    return "/portal/inbox/" + encodeURIComponent(id) + (params.size ? "?" + params.toString() : "");
+  }
   let canReply = false;
   let replyTargetId: string | null = null;
 
   if (msg.sender_id && msg.recipient_id && baseSubject) {
     const a = msg.sender_id;
     const b = msg.recipient_id;
-    const { data: chain } = await supabase
-      .from("messages")
-      .select("id, subject, body, sent_at, sender_id, recipient_id, category")
-      .or(`and(sender_id.eq.${a},recipient_id.eq.${b}),and(sender_id.eq.${b},recipient_id.eq.${a})`)
-      .order("sent_at", { ascending: true });
-
-    correspondence = (chain || []).filter((c) => stripRePrefix(c.subject || "") === baseSubject);
+    const partners = `and(sender_id.eq.${a},recipient_id.eq.${b}),and(sender_id.eq.${b},recipient_id.eq.${a})`;
+    // Erst die Betreffe über alle Seiten abgleichen, dann nur die benötigten Texte laden.
+    const headers = await allRows((first, last) => supabase.from("messages")
+      .select("id, subject", { count: "exact" }).or(partners)
+      .order("sent_at", { ascending: true }).order("id").range(first, last), m => m.id);
+    const matches = (headers ?? []).filter(m => stripRePrefix(m.subject || "") === baseSubject);
+    const selected = matches.findIndex(m => m.id === msg.id);
+    if (selected < 0) {
+      historyFailed = true;
+    } else {
+      chainCount = matches.length;
+      sections = Math.ceil(chainCount / size);
+      const n = typeof sp.abschnitt === "string" && /^[1-9]\d{0,6}$/.test(sp.abschnitt) ? Number(sp.abschnitt) : 0;
+      section = n && n <= sections ? n : Math.floor(selected / size) + 1;
+      const ids = matches.slice((section - 1) * size, section * size).map(m => m.id);
+      const chain = await supabase.from("messages")
+        .select("id, subject, body, sent_at, sender_id, recipient_id, category")
+        .or(partners).in("id", ids).order("sent_at").order("id");
+      if (chain.error || !chain.data || chain.data.length !== ids.length ||
+          chain.data.some((m, i) => m.id !== ids[i] || stripRePrefix(m.subject || "") !== baseSubject)) {
+        historyFailed = true;
+      } else {
+        correspondence = chain.data;
+      }
+    }
     canReply = true;
     replyTargetId = msg.sender_id === profile.id ? msg.recipient_id : msg.sender_id;
   } else if (msg.sender_id && msg.recipient_group === "all_creators" && msg.sender_id !== profile.id) {
@@ -160,6 +197,7 @@ export default async function MessageDetailPage({
     recipient_id: msg.recipient_id,
     category: msg.category,
   }];
+  const selectedVisible = items.some(item => item.id === msg.id);
   const replySubject = `Re: ${baseSubject}`;
 
   const displayed = items.filter(item =>
@@ -218,23 +256,25 @@ export default async function MessageDetailPage({
             {headerLabel}
           </p>
           <div className="flex items-center gap-3 flex-wrap text-[10px] uppercase tracking-[0.25em]">
-            {msg.sender_id === profile.id ? (
+            {!selectedVisible ? null : msg.sender_id === profile.id ? (
               readByPartnerAt ? (
                 <span className="text-champagne">Gelesen · {formatLongDate(readByPartnerAt)}</span>
               ) : (
                 <span className="text-cream/55">Gesendet</span>
               )
+            ) : readError || !readSaved ? (
+              <span>Lesestand unklar</span>
             ) : readInfo?.acknowledged_at ? (
               <span className="text-champagne">Bestaetigt</span>
             ) : msg.requires_ack && addressed && !readError ? (
               <span className="text-champagne">Bestaetigung offen</span>
-            ) : readInfo?.read_at ? (
+            ) : readInfo?.read_at || displayed.includes(msg.id) ? (
               <span className="text-cream/45">Gelesen</span>
             ) : (
               <span className="text-cream/55">Neu</span>
             )}
-            {correspondence.length > 1 && (
-              <span className="text-cream/35">{correspondence.length} Nachrichten</span>
+            {!historyFailed && chainCount > 1 && (
+              <span className="text-cream/35">{chainCount} Nachrichten</span>
             )}
           </div>
         </div>
@@ -246,6 +286,15 @@ export default async function MessageDetailPage({
           </p>
         )}
 
+        {historyFailed ? <p role="status">Der Verlauf konnte nicht vollständig geladen werden. Nur die gewählte Nachricht ist sichtbar.</p>
+          : sections > 1 && (
+            <nav aria-label="Gesprächsverlauf" className="flex flex-wrap gap-4 mb-6 text-champagne">
+              {section > 1 && <Link prefetch={false} href={historyLink(section - 1)}>Ältere Nachrichten</Link>}
+              <span>Abschnitt {section} von {sections}</span>
+              {section < sections && <Link prefetch={false} href={historyLink(section + 1)}>Neuere Nachrichten</Link>}
+              {!selectedVisible && <Link prefetch={false} href={historyLink(0)}>Zur gewählten Nachricht</Link>}
+            </nav>
+          )}
         {/* Chat-Timeline mit Bubbles */}
         <article className="space-y-4 mb-12">
           {items.map((item) => {
@@ -296,7 +345,7 @@ export default async function MessageDetailPage({
         </article>
 
         {/* Acknowledge falls noetig */}
-        {msg.requires_ack && addressed && !readError && (
+        {selectedVisible && msg.requires_ack && addressed && !readError && (
           <div className="mt-32 pt-12 border-t border-cream/[0.05]">
             {readInfo?.acknowledged_at ? (
               <p className="text-cream/35 text-[11px] uppercase tracking-[0.3em]">
@@ -329,7 +378,7 @@ export default async function MessageDetailPage({
         {/* Footer */}
         <div className="mt-32 pt-10 border-t border-cream/[0.04] flex items-center justify-between text-[10px] uppercase tracking-[0.3em]">
           <p className="text-cream/25">
-            {readInfo?.read_at
+            {selectedVisible && readInfo?.read_at
               ? `Gelesen · ${formatLongDate(readInfo.read_at)}`
               : ""}
           </p>

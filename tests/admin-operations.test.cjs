@@ -65,7 +65,7 @@ test("Lesefehler ergeben weder eine leere Inbox noch ungelesene Nachrichten",asy
   assert.match(await render("waiting","reads"),/\/portal\/inbox\/older/);
 });
 
-test("Beide Links kehren nur als Admin in einen zugelassenen Nachrichtenfilter zurueck",()=>{
+test("Alle drei Rückwege führen nur als Admin in einen zugelassenen Nachrichtenfilter zurueck",()=>{
   const {inboxReturn}=navigation;
   for(const key of ["all","waiting","direct","broadcast","unread"]){
     assert.equal(inboxReturn("admin",key),"/portal/admin/messages"+(key==="all"?"":"?f="+key));
@@ -76,5 +76,5 @@ test("Beide Links kehren nur als Admin in einen zugelassenen Nachrichtenfilter z
   }
   const src=fs.readFileSync(path.join(admin,"../inbox/[id]/page.tsx"),"utf8");
   assert.ok(src.includes("inboxReturn(profile.role, sp.adminFilter)"));
-  assert.equal(src.split("href={returnHref}").length,3);
+  assert.equal(src.split("href={returnHref}").length,4);
 });
