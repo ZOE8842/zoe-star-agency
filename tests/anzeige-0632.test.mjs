@@ -330,7 +330,7 @@ test('STUDIO-0652/2: Frei-Alarme nur nach istFreiKandidat, needs fuer die Planun
 
 test('STUDIO-0652/2: alarmSichtbar blendet nur nachweislich nicht-freie Kandidatenraeume aus', async () => {
   const src = read('lib/live/data.ts')
-  const m = /export function alarmSichtbar[\s\S]*?\n\}\n/.exec(src)
+  const m = /export function alarmSichtbar[\s\S]*?\r?\n\}\r?\n/.exec(src) // CRLF-fest (Windows-Checkout)
   assert.ok(m)
   const code = stripTypeScriptTypes(m[0]).replace('export function', 'function')
   const fn = new Function('istFreiKandidat', code + '; return alarmSichtbar')(S.istFreiKandidat)
