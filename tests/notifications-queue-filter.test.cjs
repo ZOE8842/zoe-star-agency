@@ -39,6 +39,7 @@ function fixture({ deny = false, fault = "", empty = false } = {}) {
     };
   }};
   const modules = {
+    "@/lib/push/time":require("jiti")(__filename)(path.join(admin,"../../../lib/push/time.ts")),
     "react/jsx-runtime":require("react/jsx-runtime"),
     "@/lib/supabase/auth-helpers":{requireAdmin:async()=>{
       if (deny) throw Error("redirect");
@@ -99,4 +100,91 @@ test("DM-Standardansicht behält 24-Stunden-Fenster und 200er-Limit",async()=>{
   const f=fixture();
   assert.match(await f.render({}),/Keine Events in den letzten 24 h/);
   assert.deepEqual(f.calls.slice(0,5),["platform_notifications",["since","created_at"],["priority",true],["created_at",false],["limit",200]]);
+});
+
+// Abruf, Statuswechsel durch Worker und bedingtes Update nur im Arbeitsspeicher.
+async function standard(mode="ok", stamp="2026-12-25T23:15:00Z"){
+  const row={id:"one",profile_id:"owner",type:"showcase_approved",status:"queued",sent_at:null,created_at:stamp,body:"Test"};
+  const current={...row};
+  const calls=[],counts=[],shown=[];
+  const supabase={from(table){
+    if (table==="profiles")return {select:()=>({in:async()=>({data:[]})})};
+    if (table==="showcase_creators")return {select:()=>({in:async()=>({
+      data:[{profile_id:"owner",is_approved:true,is_featured:true}],
+      error:mode==="showcase"?{message:"internal"}:null,
+    })})};
+    assert.equal(table,"platform_notifications");
+    let patch,head=false;
+    const where={};
+    return {
+      select(fields,opts){head=!!opts?.head;return this},
+      order(){return this},limit(){return this},
+      in(k,v){where[k]=v;return this},is(k,v){where[k]=v;return this},
+      eq(k,v){where[k]=v;return this},gte(k,v){where[k]=v;return this},
+      update(p){patch=p;return this},
+      then(done){
+        if(patch){
+          calls.push(where);
+          if(mode==="race")current.status="sending";
+          if(mode==="error")return done({error:{message:"internal"},data:null});
+          const matches=Object.entries(where).every(([k,v])=>Array.isArray(v)?v.includes(current[k]):current[k]===v);
+          if(matches)Object.assign(current,patch);
+          return done({data:matches?[{id:current.id,status:current.status}]:[],error:null});
+        }
+        if(head){
+          counts.push(where);
+          return done(mode==="read"?{count:0,error:{message:"internal"}}:
+            {count:where.status==="queued"?Number(current.status==="queued"):0,error:null});
+        }
+        return done(mode==="read"?{error:{message:"internal"},data:[row]}:{data:[row],error:null});
+      },
+    };
+  }};
+  const modules={
+    "@/lib/push/time":require("jiti")(__filename)(path.join(admin,"../../../lib/push/time.ts")),
+    "react/jsx-runtime":require("react/jsx-runtime"),
+    "@/lib/supabase/auth-helpers":{requireAdmin:async()=>({supabase,profile:{id:"admin"}})},
+    "@/components/PortalNav":{PortalNav:()=>null},
+    "./RowActions":{RowActions:({status})=>{shown.push(status);return null}},
+  };
+  const page={};
+  new Function("exports","require","Date",outputText)(page,k=>modules[k],class extends Date {
+    constructor(...args){super(...(args.length?args:[stamp]))}
+  });
+  const html=renderToStaticMarkup(await page.default({searchParams:Promise.resolve({})}));
+  return {html,calls,counts,shown,current};
+}
+test("Showcase: nur bestätigter Übergang bei noch wartender unversandter Nachricht",async()=>{
+  const {html,calls,counts,shown}=await standard();
+  assert.deepEqual(calls,[{id:["one"],type:"showcase_approved",status:"queued",sent_at:null}]);
+  assert.deepEqual(shown,["skipped"]);
+  assert.match(html,/Uebersprungen/);
+  assert.equal(counts.filter(c=>c.status==="queued").length,2);
+  assert.match(html,/In Queue<\/p><p[^>]*>0<\/p>/);
+});
+test("Showcase: Übernahme durch Worker oder Schreibfehler wird nicht als Überspringen angezeigt",async()=>{
+  for(const mode of ["race","error"]){
+    const {html,shown,current}=await standard(mode);
+    assert.equal(current.status,mode==="race"?"sending":"queued");
+    assert.deepEqual(shown,[]);
+    assert.match(html,/Status unbestätigt/);
+    assert.doesNotMatch(html,/Uebersprungen|internal/);
+  }
+});
+test("Lesefehler führen zu keinem Abgleich und keinem vorgetäuschten Nullstand",async()=>{
+  const failed=await standard("read");
+  assert.deepEqual(failed.calls,[]);
+  assert.doesNotMatch(failed.html,/Keine Events|internal/);
+  assert.match(failed.html,/Nachrichten konnten nicht geladen/);
+  assert.equal((failed.html.match(/Anzahl unbekannt/g)||[]).length,4);
+  const partial=await standard("showcase");
+  assert.deepEqual(partial.calls,[]);
+  assert.match(partial.html,/Showcase-Status konnte nicht geprüft/);
+});
+test("Heute gesendet zählt nach Versandzeit, Tagesgrenze Berlin im Sommer und Winter",async()=>{
+  for(const [stamp,midnight] of [["2026-12-25T23:15:00Z","2026-12-25T23:00:00.000Z"],["2026-07-25T22:15:00Z","2026-07-25T22:00:00.000Z"]]){
+    const {counts}=await standard("ok",stamp);
+    assert.deepEqual(counts.find(q=>q.status==="sent"),{status:"sent",sent_at:midnight});
+    assert.deepEqual(counts[0],{created_at:midnight});
+  }
 });

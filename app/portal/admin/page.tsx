@@ -1047,6 +1047,7 @@ function AdminTile({ href, title, hint }: { href: string; title: string; hint: s
   return (
     <Link
       href={href}
+      prefetch={href === "/portal/admin/notifications-queue" ? false : undefined}
       className="group card-lift border border-champagne/15 p-6 md:p-7 hover:border-champagne hover:bg-champagne/5"
     >
       <h3 className="font-display italic font-black text-xl md:text-2xl text-cream mb-2 group-hover:text-champagne transition-colors">

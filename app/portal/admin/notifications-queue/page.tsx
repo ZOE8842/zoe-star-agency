@@ -1,3 +1,4 @@
+import { berlinDate, berlinMidnight } from "@/lib/push/time";
 import { requireAdmin } from "@/lib/supabase/auth-helpers";
 import { PortalNav } from "@/components/PortalNav";
 import { RowActions } from "./RowActions";
@@ -45,11 +46,11 @@ export default async function AdminNotificationsQueuePage({ searchParams }: {
   if (params.status !== undefined || params.seite !== undefined) return queueHistory(session, params);
   const { supabase, profile } = session;
 
-  const todayStart = new Date();
-  todayStart.setHours(0, 0, 0, 0);
-  const since24h = new Date(Date.now() - 24 * 3600_000).toISOString();
+  const now = new Date();
+  const todayStart = berlinMidnight(berlinDate(now));
+  const since24h = new Date(now.getTime() - 24 * 3600_000).toISOString();
 
-  const [{ data: rows }, { count: totalToday }, { count: queuedAll }, { count: failedAll }, { count: sentAll }] = await Promise.all([
+  const [list, created, queued, failed, sent] = await Promise.all([
     supabase
       .from("platform_notifications")
       .select("id, profile_id, type, priority, title, body, context_url, status, attempts, last_attempt_at, error_message, sent_at, cooldown_until, created_at")
@@ -73,9 +74,14 @@ export default async function AdminNotificationsQueuePage({ searchParams }: {
       .from("platform_notifications")
       .select("id", { head: true, count: "exact" })
       .eq("status", "sent")
-      .gte("created_at", todayStart.toISOString()),
+      .gte("sent_at", todayStart.toISOString()),
   ]);
 
+  const rows = list.error ? null : list.data;
+  const totalToday = created.error ? null : created.count;
+  let queuedAll = queued.error ? null : queued.count;
+  const failedAll = failed.error ? null : failed.count;
+  const sentAll = sent.error ? null : sent.count;
   const ids = Array.from(new Set((rows ?? []).map((r) => r.profile_id)));
   const { data: profs } = ids.length
     ? await supabase.from("profiles").select("id, display_name, tiktok_username").in("id", ids)
@@ -91,12 +97,14 @@ export default async function AdminNotificationsQueuePage({ searchParams }: {
       .map((r) => r.profile_id),
   ));
   const showcaseLiveSet = new Set<string>();
+  let showcaseUnavailable = false;
   if (showcaseProfileIds.length > 0) {
-    const { data: showcases } = await supabase
+    const { data: showcases, error: showcaseError } = await supabase
       .from("showcase_creators")
       .select("profile_id, is_approved, is_featured")
       .in("profile_id", showcaseProfileIds);
-    for (const s of showcases ?? []) {
+    showcaseUnavailable = !!showcaseError || !showcases;
+    for (const s of showcaseUnavailable ? [] : showcases ?? []) {
       if (s.is_approved && s.is_featured) showcaseLiveSet.add(s.profile_id);
     }
   }
@@ -106,25 +114,36 @@ export default async function AdminNotificationsQueuePage({ searchParams }: {
   // Damit verschwindet das widerspruechliche "Wartet" auf LIVE-Cards.
   const autoSkipIds: string[] = [];
   for (const r of rows ?? []) {
-    if (r.type === "showcase_approved" && r.status === "queued" && showcaseLiveSet.has(r.profile_id)) {
+    if (r.type === "showcase_approved" && r.status === "queued" && !r.sent_at && showcaseLiveSet.has(r.profile_id)) {
       autoSkipIds.push(r.id);
     }
   }
+  const uncertain = new Set(autoSkipIds);
   if (autoSkipIds.length > 0) {
-    await supabase
+    // Der Worker kann die Nachricht seit dem Lesen übernommen haben.
+    const { data: changed, error } = await supabase
       .from("platform_notifications")
-      .update({
-        status: "skipped",
-        error_message: "auto: showcase bereits live",
-      })
-      .in("id", autoSkipIds);
-    // Lokale rows-Liste synchron halten — Render zeigt direkt "Uebersprungen"
+      .update({ status: "skipped", error_message: "auto: showcase bereits live" })
+      .in("id", autoSkipIds)
+      .eq("type", "showcase_approved")
+      .eq("status", "queued")
+      .is("sent_at", null)
+      .select("id, status");
+    if (!error) {
+      for (const item of changed ?? []) {
+        if (item.status === "skipped") uncertain.delete(item.id);
+      }
+    }
     for (const r of rows ?? []) {
-      if (autoSkipIds.includes(r.id)) {
+      if (autoSkipIds.includes(r.id) && !uncertain.has(r.id)) {
         r.status = "skipped";
         r.error_message = "auto: showcase bereits live";
       }
     }
+    // Die erste Zählung stammt von vor dem Abgleich.
+    const updated = await supabase.from("platform_notifications")
+      .select("id", { head: true, count: "exact" }).eq("status", "queued");
+    queuedAll = updated.error ? null : updated.count;
   }
 
   return (
@@ -149,13 +168,15 @@ export default async function AdminNotificationsQueuePage({ searchParams }: {
         </p>
 
         <div className="grid grid-cols-2 md:grid-cols-4 gap-3 md:gap-4 mb-10 md:mb-14">
-          <Count label="Heute gesamt" value={totalToday ?? 0} />
-          <Count label="In Queue" value={queuedAll ?? 0} highlight={(queuedAll ?? 0) > 0} />
-          <Count label="Heute gesendet" value={sentAll ?? 0} />
-          <Count label="Fehler" value={failedAll ?? 0} highlight={(failedAll ?? 0) > 0 && "warn"} />
+          <Count label="Heute gesamt" value={totalToday} />
+          <Count label="In Queue" value={queuedAll} highlight={(queuedAll ?? 0) > 0} />
+          <Count label="Heute gesendet" value={sentAll} />
+          <Count label="Fehler" value={failedAll} highlight={(failedAll ?? 0) > 0 && "warn"} />
         </div>
 
-        {(rows ?? []).length === 0 && (
+        {showcaseUnavailable && <p role="status">Showcase-Status konnte nicht geprüft werden.</p>}
+        {uncertain.size > 0 && <p role="status">Einige Einträge haben sich geändert oder konnten nicht bestätigt werden. Bitte neu laden.</p>}
+        {!rows ? <p role="status">Nachrichten konnten nicht geladen werden.</p> : rows.length === 0 && (
           <p className="text-cream/45 italic font-display text-lg">Keine Events in den letzten 24 h.</p>
         )}
 
@@ -171,8 +192,8 @@ export default async function AdminNotificationsQueuePage({ searchParams }: {
                       <span className="text-cream/45 text-sm">@{creator.tiktok_username}</span>
                     )}
                   </p>
-                  <span className={`shrink-0 px-2.5 py-0.5 text-[10px] uppercase tracking-[0.25em] ${STATUS_TONE[r.status] ?? ""}`}>
-                    {STATUS_LABEL[r.status] ?? r.status}
+                  <span className={`shrink-0 px-2.5 py-0.5 text-[10px] uppercase tracking-[0.25em] ${uncertain.has(r.id) ? "" : STATUS_TONE[r.status] ?? ""}`}>
+                    {uncertain.has(r.id) ? "Status unbestätigt" : STATUS_LABEL[r.status] ?? r.status}
                   </span>
                 </div>
 
@@ -198,11 +219,11 @@ export default async function AdminNotificationsQueuePage({ searchParams }: {
 
                 <div className="flex items-center justify-between gap-3 flex-wrap">
                   <span className="text-cream/35 text-[10px] uppercase tracking-[0.25em]">
-                    {new Date(r.created_at).toLocaleString("de-DE", { dateStyle: "short", timeStyle: "short" })}
-                    {r.sent_at && <> · sent {new Date(r.sent_at).toLocaleTimeString("de-DE")}</>}
-                    {r.cooldown_until && <> · cooldown bis {new Date(r.cooldown_until).toLocaleTimeString("de-DE")}</>}
+                    {new Date(r.created_at).toLocaleString("de-DE", { dateStyle: "short", timeStyle: "short", timeZone: "Europe/Berlin" })}
+                    {r.sent_at && <> · sent {new Date(r.sent_at).toLocaleTimeString("de-DE", { timeZone: "Europe/Berlin" })}</>}
+                    {r.cooldown_until && <> · cooldown bis {new Date(r.cooldown_until).toLocaleTimeString("de-DE", { timeZone: "Europe/Berlin" })}</>}
                   </span>
-                  {!r.sent_at && <RowActions key={r.status} id={r.id} status={r.status} />}
+                  {!r.sent_at && !uncertain.has(r.id) && <RowActions key={r.status} id={r.id} status={r.status} />}
                 </div>
               </li>
             );
@@ -213,7 +234,7 @@ export default async function AdminNotificationsQueuePage({ searchParams }: {
   );
 }
 
-function Count({ label, value, highlight }: { label: string; value: number; highlight?: boolean | "warn" }) {
+function Count({ label, value, highlight }: { label: string; value: number | null; highlight?: boolean | "warn" }) {
   const tone = highlight === "warn"
     ? "border-red-400/40 bg-red-400/5"
     : highlight
@@ -227,7 +248,7 @@ function Count({ label, value, highlight }: { label: string; value: number; high
   return (
     <div className={`border p-5 md:p-6 ${tone}`}>
       <p className="text-cream/45 text-[10px] uppercase tracking-[0.25em] mb-3">{label}</p>
-      <p className={`font-display italic font-black text-3xl md:text-4xl leading-none ${text}`}>{value}</p>
+      <p className={`font-display italic font-black text-3xl md:text-4xl leading-none ${text}`}>{value ?? <span aria-label="Anzahl unbekannt">–</span>}</p>
     </div>
   );
 }
