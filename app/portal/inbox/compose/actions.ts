@@ -49,7 +49,7 @@ export async function sendAdminNotice(input: AdminNotice) {
   let recipientId: string;
   try {
     const result = await supabase.from("profiles").select("id")
-      .eq("email", email).eq("role", "creator").eq("status", "active").maybeSingle();
+      .eq("email", email).in("role", ["creator", "manager", "admin"]).eq("status", "active").maybeSingle();
     if (result.error || !result.data?.id) return denied;
     recipientId = result.data.id;
   } catch {
@@ -114,12 +114,12 @@ async function deliver({ recipientId, recipientGroup, subject, body, attachments
       const target = await admin.from("profiles").select("id, role, status")
         .eq("id", recipientId).maybeSingle();
       if (target.error || target.data?.id !== recipientId || target.data.status !== "active") return denied;
-      if (notice && target.data.role !== "creator") return denied;
       if (target.data.role === "creator") {
         if (!staff) return denied;
       } else {
         if (target.data.role !== "manager" && target.data.role !== "admin") return denied;
-        let allowed = !staff && profile.manager_id === recipientId;
+        // BETRIEB-0040: Adminformular erreicht aktive Teamkonten wie live (Absender nur aktiver Admin).
+        let allowed = notice !== undefined || (!staff && profile.manager_id === recipientId);
         if (!staff && profile.manager_id === null && target.data.role === "admin") {
           allowed = (await defaultRecipient(null, admin))?.id === recipientId;
         }
@@ -129,7 +129,14 @@ async function deliver({ recipientId, recipientGroup, subject, body, attachments
           const received = await supabase.from("messages").select("id")
             .eq("sender_id", recipientId).is("conversation_id", null)
             .or(`recipient_id.eq.${user.id},recipient_group.eq.all_creators`).limit(1).maybeSingle();
-          if (received.error || !received.data?.id) return denied;
+          if (received.error) return denied;
+          if (!received.data?.id) {
+            // Nach einem Betreuungswechsel: bestehender Verlauf, den das Konto selbst begonnen hat
+            const sent = await supabase.from("messages").select("id")
+              .eq("sender_id", user.id).eq("recipient_id", recipientId).is("conversation_id", null)
+              .limit(1).maybeSingle();
+            if (sent.error || !sent.data?.id) return denied;
+          }
         }
       }
     } catch {

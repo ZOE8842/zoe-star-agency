@@ -23,7 +23,7 @@ function fixture(changes = {}, fault = "", inbox = []) {
     { id: creator, role: "creator", email: "person@example.org" }, { id: manager, role: "manager", display_name: "Betreuung", email: "team@example.org" },
     { id: "00000000-0000-0000-0000-000000000001", role: "admin", joined_at: 2 },
     { id: secondAdmin, role: "admin", display_name: "Zweiter", joined_at: 1 },
-    { id: admin, role: "admin", display_name: "Erster", joined_at: 1 },
+    { id: admin, role: "admin", display_name: "Erster", joined_at: 1, email: "chef@example.org" },
     { id: randomUUID(), role: "admin", joined_at: 0, status: "inactive" },
   ].map(p => ({ status: fault === "inactive" && p.id === manager ? "inactive" : "active", ...p }));
   if (fault === "inactive") profiles.find(p => p.id === creator).status = "inactive";
@@ -64,11 +64,13 @@ function fixture(changes = {}, fault = "", inbox = []) {
     return {
       select(_, config) { countMode = config?.count; return this; },
       eq(key, value) { filters[key] = value; return this; },
+      in(key, values) { filters[key] = values; return this; },
       async maybeSingle() {
-        assert.deepEqual(filters, { email: filters.email, role: "creator", status: "active" });
+        assert.deepEqual(filters, { email: filters.email, role: ["creator", "manager", "admin"], status: "active" });
         if (fault === "ambiguous") return { error: { message: "private" }, data: null };
-        if (fault === "stale") return { data: { id: manager } };
-        return query(profiles).eq("email", filters.email).eq("role", filters.role).eq("status", filters.status).maybeSingle();
+        // Inzwischen nicht mehr vorhandenes Profil (aktive Teamkonten sind seit BETRIEB-0040 erlaubte Ziele)
+        if (fault === "stale") return { data: { id: "00000000-0000-4000-8000-0000000000ff" } };
+        return query(profiles).eq("email", filters.email).in("role", filters.role).eq("status", filters.status).maybeSingle();
       },
       order(key, { ascending }) { sort.push([key, ascending]); return this; },
       gt(field, value) { assert.equal(field, "id"); after = value; return this; },
@@ -152,7 +154,7 @@ test("Adminformular respektiert Portalpause, Sitzung und aktive Adminrolle", asy
 test("Adminformular lehnt widersprüchliche Ziele und ungültige Felder ab", async () => {
   const f = fixture({ role: "admin" });
   for (const input of [null, { ...circular, confirmed: false }, { ...circular, email: notice.email },
-    ...[{ target: "other" }, { email: "" }, { email: "team@example.org" }, { email: "unknown@example.org" },
+    ...[{ target: "other" }, { email: "" }, { email: "unknown@example.org" },
       { subject: " " }, { subject: "x".repeat(201) }, { body: " " }, { body: "y".repeat(5001) },
       { category: "admin" }, { requiresAck: 1 }, { confirmed: true }].map(p => ({ ...notice, ...p }))]) {
     assert.ok((await f.notice(input)).error);
@@ -312,4 +314,28 @@ test("Eine Seite genügt bei genau 500 Einträgen, alphabetische Auswahl erfolgt
   const f = fixture({ role: "admin" }, "alphabet");
   await f.render();
   assert.equal(f.options[0].recipientOptions[0].id, "p1000");
+});
+test("BETRIEB-0040: Adminformular erreicht aktive Admins und Manager wie live, nur aktive Konten", async () => {
+  const f = fixture({ role: "admin" });
+  assert.ok((await f.notice({ ...notice, email: "team@example.org" })).success);
+  assert.deepEqual(f.writes.map(r => [r.sender_id, r.recipient_id]), [[me, manager]]);
+  // inaktive Teamkonten und Manager als Absender bleiben ausgeschlossen
+  await assert.ok((await fixture({ role: "admin" }, "inactive").notice({ ...notice, email: "team@example.org" })).error);
+  assert.ok((await fixture({ role: "manager" }).notice({ ...notice, email: "team@example.org" })).error);
+  // aktiver Admin als Ziel ebenso erreichbar
+  const zweiter = fixture({ role: "admin" });
+  assert.ok((await zweiter.notice({ ...notice, email: "chef@example.org" })).success);
+  assert.deepEqual(zweiter.writes.map(r => r.recipient_id), [admin]);
+});
+test("Folgenachricht nach Betreuungswechsel: eigener bestehender Verlauf genügt, fremder nicht", async () => {
+  const neu = { manager_id: randomUUID() };
+  const eigen = { id: "sent", sender_id: me, recipient_id: manager, conversation_id: null };
+  assert.ok((await fixture(neu, "", [eigen]).send(direct)).success);
+  await denied(fixture(neu, "", []), direct);
+  await denied(fixture(neu, "", [{ ...eigen, conversation_id: "group" }]), direct);
+  await denied(fixture(neu, "", [{ ...eigen, recipient_id: admin }]), direct);
+  // fremder Absender im Verlauf zählt nicht
+  await denied(fixture(neu, "", [{ ...eigen, sender_id: creator }]), direct);
+  // inzwischen inaktives Ziel trotz eigenem Verlauf
+  await denied(fixture(neu, "inactive", [eigen]), direct);
 });
