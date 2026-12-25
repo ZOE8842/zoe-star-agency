@@ -9,12 +9,14 @@
 
 import { createClient } from "@supabase/supabase-js";
 import { NextRequest, NextResponse } from "next/server";
+import { ownContentFile } from "@/lib/services/content-file";
 import { checkCronAuth } from "@/lib/security/cron-auth";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
 
+const FINISHED = ["done", "reviewed", "failed"];
 const EXPIRY_DAYS = 5;
 const BUCKET = "creator-content";
 
@@ -33,10 +35,11 @@ export async function GET(request: NextRequest) {
   // Reviews finden, deren created_at aelter als 5 Tage ist UND noch ein Storage-Path hat
   const { data: rows, error: fetchErr } = await supabase
     .from("content_reviews")
-    .select("id, video_storage_path, created_at")
+    .select("id, profile_id, kind, status, video_storage_path, created_at")
+    .in("status", FINISHED)
     .lt("created_at", cutoff)
     .not("video_storage_path", "is", null)
-    .limit(500);
+    .order("created_at").order("id").limit(500);
 
   if (fetchErr) {
     // CDX-1: Auch der Early-Fail-Pfad MUSS data_source_health-Row schreiben,
@@ -61,27 +64,45 @@ export async function GET(request: NextRequest) {
   // Batches von 8 gleichzeitigen Deletes haelt die Function unter Timeout.
   const CONCURRENCY = 8;
 
-  async function processOne(row: { id: string; video_storage_path: string | null }) {
-    const path = row.video_storage_path as string;
+  async function processOne(row: (typeof candidates)[number]) {
+    const path = row.video_storage_path;
+    const skip = (error: string) => ({ id: row.id, ok: false, error });
+    if (!FINISHED.includes(row.status) || !ownContentFile(row.profile_id, row.kind, path)) {
+      return skip("Dateizuordnung nicht bestätigt");
+    }
+    // Eine erneut eingereichte Datei kann noch für einen anderen Auftrag nötig sein.
+    // Unmittelbar vor dem Entfernen auch zwischenzeitliche Statuswechsel prüfen.
+    const { data: refs, error, count } = await supabase.from("content_reviews")
+      .select("id, profile_id, kind, status, created_at", { count: "exact" })
+      .eq("video_storage_path", path);
+    if (error || count !== refs?.length || !refs?.some(r => r.id === row.id && r.status === row.status) ||
+        refs.some(r => r.profile_id !== row.profile_id || r.kind !== row.kind ||
+          !FINISHED.includes(r.status) || !(Date.parse(r.created_at) < Date.parse(cutoff)))) {
+      return skip("Datei weiterhin benötigt oder Zuordnung geändert");
+    }
     const { error: rmErr } = await supabase.storage.from(BUCKET).remove([path]);
     if (rmErr && !rmErr.message.toLowerCase().includes("not found")) {
-      return { id: row.id, path, ok: false, error: rmErr.message };
+      return skip("Datei konnte nicht entfernt werden");
     }
-    const { error: upErr } = await supabase
+    const { data: saved, error: upErr } = await supabase
       .from("content_reviews")
       .update({ video_storage_path: null })
-      .eq("id", row.id);
-    if (upErr) {
-      return { id: row.id, path, ok: false, error: upErr.message };
+      .eq("id", row.id)
+      .eq("profile_id", row.profile_id)
+      .eq("status", row.status)
+      .eq("video_storage_path", path)
+      .select("id").maybeSingle();
+    if (upErr || saved?.id !== row.id) {
+      return skip("Entfernen der Referenz nicht bestätigt");
     }
-    return { id: row.id, path, ok: true };
+    return { id: row.id, ok: true };
   }
 
   // 100ms Backoff zwischen Batches verhindert Storage-Rate-Limits bei
   // grossen Cleanup-Runs.
   const BATCH_DELAY_MS = 100;
 
-  const results: Array<{ id: string; path: string; ok: boolean; error?: string }> = [];
+  const results: Array<{ id: string; ok: boolean; error?: string }> = [];
   for (let i = 0; i < candidates.length; i += CONCURRENCY) {
     if (i > 0) {
       await new Promise((resolve) => setTimeout(resolve, BATCH_DELAY_MS));
@@ -96,9 +117,8 @@ export async function GET(request: NextRequest) {
         const r = batch[j];
         results.push({
           id: r.id,
-          path: (r.video_storage_path as string) ?? "",
           ok: false,
-          error: s.reason instanceof Error ? s.reason.message : String(s.reason),
+          error: "Bereinigung fehlgeschlagen",
         });
       }
     }
@@ -145,7 +165,7 @@ export async function GET(request: NextRequest) {
     .then(() => undefined, () => undefined);
 
   return NextResponse.json({
-    success: true,
+    success: isOk,
     cutoff,
     cleaned,
     failed,

@@ -1,3 +1,4 @@
+import { ownContentFile } from "@/lib/services/content-file";
 // V2 Worker · Orchestrator fuer Account-Analyse + LIVE-Performance-Report.
 //
 // Ablauf pro Analyse:
@@ -424,6 +425,9 @@ export async function processContentReview(
       let imageUrls: string[] | undefined;
 
       if (locked.video_storage_path) {
+        if (!ownContentFile(locked.profile_id, kind, locked.video_storage_path)) {
+          throw new Error("Bildzuordnung nicht bestätigt.");
+        }
         const { data: blob, error: dlErr } = await supabase.storage
           .from("creator-content")
           .download(locked.video_storage_path as string);

@@ -1,3 +1,4 @@
+import { ownContentFile } from "@/lib/services/content-file";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { createClient as createSrClient } from "@supabase/supabase-js";
@@ -65,7 +66,7 @@ export default async function ContentHelperDetailPage({ params }: Props) {
   // Hero-Image (nur kind=image): signed URL fuer 1h aus private Bucket holen.
   // Service-Role-Client noetig, weil creator-content private ist.
   let previewUrl: string | null = null;
-  if (job.kind === "image" && job.video_storage_path && process.env.SUPABASE_SERVICE_ROLE_KEY) {
+  if (job.kind === "image" && ownContentFile(job.profile_id, job.kind, job.video_storage_path) && process.env.SUPABASE_SERVICE_ROLE_KEY) {
     const sr = createSrClient(
       process.env.NEXT_PUBLIC_SUPABASE_URL!,
       process.env.SUPABASE_SERVICE_ROLE_KEY,
@@ -171,6 +172,10 @@ export default async function ContentHelperDetailPage({ params }: Props) {
               })()}
             </div>
           </div>
+        )}
+
+        {job.kind === "image" && !previewUrl && job.video_storage_path && (
+          <p role="alert" className="text-cream/60 mb-6">Bildvorschau nicht verfügbar.</p>
         )}
 
         {/* Original wurde nach 5 Tagen aus Storage entfernt — nur fuer image. */}
