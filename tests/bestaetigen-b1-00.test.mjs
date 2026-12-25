@@ -43,7 +43,8 @@ test('ui.js: nicht gefunden = warten; gefunden aber anderer Stand = Abbruch; Mar
   // Codex-P2: nicht gelistet -> abwechselnd warten und Server fragen (Fremdreservierung -> Abbruch mit Grund)
   assert.match(ui, /if\(!p\)\{job\.misses=\(job\.misses\|\|0\)\+1;if\(job\.misses%2\)\{showWait\('Warte auf aktuelle LIVE- und Agenturprüfung\. Noch nicht reserviert\.'\);return later\(\)\}\}/)
   // Codex-P2: Ansichtswechsel beendet das Warten
-  assert.match(ui, /if\(autoTake&&v!==view\)\{stopAuto\(\);toast\('Ansicht gewechselt\. Automatische Bestätigung beendet\.'\)\}/)
+  assert.match(ui, /if\(v!==view\)stopAuto\(\);/)
+  assert.match(ui, /if\(waiting\)toast\('Ansicht gewechselt\. Automatische Bestätigung beendet\.'\)/)
   // Nicht-Master-Kandidat: sofort klarer Grund, keine Pruefanforderung (zoeDecide)
   const a = read('app/portal/admin/zoe/actions.ts')
   assert.ok(a.indexOf('if (room.row.in_master !== true)') < a.indexOf('live_request_check'))
