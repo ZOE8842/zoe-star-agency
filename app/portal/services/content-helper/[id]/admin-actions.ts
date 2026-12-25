@@ -66,6 +66,9 @@ async function transition(
       query = query.or("video_storage_path.not.is.null,video_url.not.is.null");
     }
     const { data: saved, error } = await query.select("id, status").maybeSingle();
+    if (error?.code === "ZCR01") {
+      return { ok: false, error: "Für dieses Profil sind bereits fünf Anfragen offen." };
+    }
     if (error || saved?.id !== id || saved.status !== target) return conflict;
 
     if (worker) {

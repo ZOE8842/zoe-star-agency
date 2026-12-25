@@ -10,6 +10,7 @@ function fixture(count, mode = "") {
     if (init.method === "HEAD") return new Response(null, {
       status: count === null ? 403 : 200, headers: { "Content-Range": "*/" + count },
     });
+    if (init.method === "POST" && mode === "full") return Response.json({ code:"ZCR01", message:"private" }, { status:400 });
     if (init.method === "POST") return mode === "fail" ? Response.json({ message: "private" }, { status: 409 }) : Response.json({ id: "job" });
     if (mode === "load") return Response.json({ message: "private" }, { status: 403 });
     const first = Number(q.get("offset"));
@@ -60,6 +61,12 @@ test("Bei falscher Zuordnung, fünf offenen Prüfungen oder unklarem Zählstand 
   }
   const f = fixture(0, "fail");
   assert.doesNotMatch((await f.submit({ kind: "image", video_storage_path: image })).error, /private/);
+});
+test("Parallele Einreichung erhält dieselbe Absage wie bei bereits fünf offenen Anfragen", async () => {
+  const input = { kind:"image", video_storage_path:image };
+  const result = await fixture(4,"full").submit(input);
+  assert.deepEqual(result,await fixture(5).submit(input));
+  assert.match(result.error,/5 offene/);
 });
 test("Seite zwei, exakte Gesamtzahl und offene manuelle Prüfung", async () => {
   const html = await fixture(5).render("2");
