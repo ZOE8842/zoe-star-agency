@@ -89,7 +89,7 @@ export default async function AkademiePage({ searchParams }: { searchParams: Pro
   const tagDe = (at?: string) => (at ? `${at.slice(8, 10)}.${at.slice(5, 7)}.` : null);
   const sDe = tagDe(state.starSource.DE?.at), sFr = tagDe(state.starSource.FR?.at);
   const starStand = sDe && sFr ? (sDe === sFr ? sDe : `DE ${sDe}, FR ${sFr}`) : sDe ? `DE ${sDe}` : sFr ? `FR ${sFr}` : null;
-  const stand = `Quelle ${meta.source === "datenbank" ? `Datenbank, geliefert ${when(meta.receivedAt ?? null)}` : meta.source === "datei" ? "lokale Datei" : "–"} · Gruppen ${when(meta.rosterAt)}${meta.stale ? " (älter als 48 Std., Fälligkeit nicht berechnet)" : ""} · Versandliste ${when(meta.listAt)} · Star ${state.starSource.DE?.at ?? "–"} · LIVE PRO ohne Quelle je Person`;
+  const stand = `Quelle ${meta.source === "datenbank" ? `Datenbank, geliefert ${when(meta.receivedAt ?? null)}` : meta.source === "datei" ? "lokale Datei" : "–"} · Gruppen ${when(meta.rosterAt)}${meta.stale ? " (kein gültiger Abgleich der letzten 48 Std., Fälligkeit nicht berechnet)" : ""} · Versandliste ${when(meta.listAt)} · Star ${state.starSource.DE?.at ?? "–"} · LIVE PRO ohne Quelle je Person`;
 
   return (
     <main data-zoe-surface="">
@@ -125,7 +125,7 @@ export default async function AkademiePage({ searchParams }: { searchParams: Pro
             <p>Backstage-Abgleich: – (nicht im Datenstand)</p>
           )}
           {meta.stale ? (
-            <p><strong>Gruppenabgleich älter als 48 Stunden oder unvollständig.</strong> Vor einem Auftrag die Gruppen neu lesen.</p>
+            <p><strong>Kein vollständiger Gruppenabgleich aus den letzten 48 Stunden.</strong> Vor einem Auftrag die Gruppen neu lesen.</p>
           ) : (
             <div className={styles.grid}>
               {orders.map(({ m, order }) => (

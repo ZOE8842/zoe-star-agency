@@ -63,7 +63,7 @@ export function AkademieTabelle({ rows, stand, starStand, versand, sendenMoeglic
   const [ergebnis, setErgebnis] = useState<SendenErgebnis | null>(null);
   const [storno, setStorno] = useState<string>("");
   const sendenGrund = !versand.verbunden ? "Sendeweg nicht verbunden (0082 nicht eingespielt)."
-    : !sendenMoeglich ? "Gruppenabgleich älter als 48 Stunden. Erst die Gruppen neu lesen."
+    : !sendenMoeglich ? "Kein gültiger Gruppenabgleich aus den letzten 48 Stunden. Erst die Gruppen neu lesen."
     : plan.zuViele ? `Höchstens ${MAX_SENDEN} Streamer auf einmal.`
     : plan.items.length === 0 ? "Keiner der ausgewählten Streamer kann gerade eine Schulung bekommen." : "";
   const oeffnen = () => { setGeprueft(false); setErgebnis(null); dialog.current?.showModal(); };

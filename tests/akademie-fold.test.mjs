@@ -110,6 +110,20 @@ test('FR: eigene Gruppe, Schulung unabhängig von der Push-Sperre, nur Simulatio
   assert.equal(o.dispatched, false)
 })
 
+for (const [label, age, stale] of [
+  ['Zukunft', -1, true],
+  ['jetzt', 0, false],
+  ['48 Stunden', 48 * 3600000, false],
+  ['älter als 48 Stunden', 48 * 3600000 + 1, true],
+  ['Zeit fehlt', null, true],
+]) test('Gruppenabgleich · ' + label, () => {
+  const s = snap()
+  s.rosterAt = age === null ? null : new Date(NOW - age).toISOString()
+  const st = parseAkademie(s, NOW)
+  assert.equal(st.kind, 'ok')
+  assert.equal(st.meta.stale, stale)
+})
+
 test('Veralteter oder unvollständiger Gruppenabgleich wird erkannt', () => {
   const s = snap()
   s.rosterAt = '2026-12-17T23:55:55+01:00'

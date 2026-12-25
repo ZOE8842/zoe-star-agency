@@ -49,7 +49,7 @@ export function trainingTask(
   const base = { key: "schulung" as const, title: "Schulungen fällig", href: "/portal/admin/akademie", action: "Zur Akademie" };
   if (input.kind !== "ok") return { ...base, value: null, why: input.message, detail: "Z Fold gesperrt, kein Versand" };
   const roster = input.rosterAt ? `Gruppen ${dt(Date.parse(input.rosterAt))}` : "Gruppen –";
-  if (input.stale) return { ...base, value: null, why: "Gruppenabgleich älter als 48 Std. oder unvollständig", detail: roster };
+  if (input.stale) return { ...base, value: null, why: "Gruppenabgleich älter als 48 Std., unvollständig oder mit ungültiger Zeitangabe", detail: roster };
   // Codex P2: scheitert die DE-Vorschau (z. B. kein Lehrplan), ist die Zahl nicht belegt
   if (input.blockedDE) return { ...base, value: null, why: input.blockedDE, detail: roster };
   const notes = input.notes?.length ? " · " + input.notes.join(" · ") : "";

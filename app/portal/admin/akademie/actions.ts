@@ -40,7 +40,7 @@ export async function schulungSendenAction(keys: string[], bestaetigung: string,
   }
   const { state, tabRows } = await ladeAkademieZeilen(supabase);
   if (state.kind !== "ok") return { ok: false, message: "Schulungsstand nicht lesbar. Seite neu laden." };
-  if (state.meta.stale) return { ok: false, message: "Gruppenabgleich älter als 48 Stunden. Erst die Gruppen neu lesen, dann senden." };
+  if (state.meta.stale) return { ok: false, message: "Kein gültiger Gruppenabgleich aus den letzten 48 Stunden. Erst die Gruppen neu lesen, dann senden." };
   const versand = await ladeVersand(supabase);
   if (!versand.verbunden) return { ok: false, message: "Sendeweg nicht verbunden (0082 nicht eingespielt)." };
 

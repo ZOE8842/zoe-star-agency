@@ -69,7 +69,7 @@ const Snapshot = z.object({
 export interface AkademieMeta {
   rosterAt: string | null;
   listAt: string;
-  stale: boolean; // Gruppenabgleich älter als 48 h oder unvollständig -> keine Aufträge
+  stale: boolean; // Gruppenabgleich außerhalb der letzten 48 h oder unvollständig -> keine Aufträge
   blocked: number;
   unresolved: number;
   /** Codex-P2 Update 7: ungeklaerte Faelle je Markt (fuer das Dashboard je Markt) */
@@ -134,7 +134,7 @@ export function parseAkademie(raw: unknown, now = Date.now()): AkademieState {
   const meta: AkademieMeta = {
     rosterAt: s.rosterAt,
     listAt: s.listAt,
-    stale: !s.rosterComplete || !(age <= ROSTER_MAX_AGE_MS),
+    stale: !s.rosterComplete || !(age >= 0 && age <= ROSTER_MAX_AGE_MS),
     blocked: s.people.filter((p) => p.blocked).length,
     unresolved: s.unresolved.length,
     unresolvedByMarket: {
