@@ -318,3 +318,28 @@ test('Status offen/in_arbeit: wartet auf den Haupt-PC, keine Treffer', async () 
   assert.ok(t.includes('Wartet auf den Haupt-PC'))
   assert.ok(t.includes('keine gültige Messzeit') || !t.includes('Messzeit 2'))
 })
+
+// 04 @ ee98b02: echte RPC euler_agentursuche_zugang_ansicht(); ohne Admin-Recht FEHLER 42501 -> nie "nie gemeldet"
+test('ee98b02: Zugangs-RPC 42501 (forbidden) -> "Zugangsstand nicht abrufbar", nicht "Kein Zugangsstand gemeldet"', async () => {
+  const html = await seite(start({data: null, error: {code: '42501', message: 'forbidden'}}))
+  const t = text(html)
+  assert.ok(t.includes('Zugangsstand nicht abrufbar'))
+  assert.ok(!t.includes('Kein Zugangsstand gemeldet'))
+  assert.ok(!html.includes('42501') && !html.includes('forbidden'))
+})
+
+test('ee98b02: Seite ruft genau die RPC-Namen aus dem 0090-Entwurf, Hinweistext gleich dem Pflichttext', async () => {
+  const sql = readFileSync(resolve(root, 'supabase/entwurf/0090_euler_agentursuche_ENTWURF.sql'), 'utf8')
+  const page = readFileSync(resolve(root, 'app/portal/admin/agentursuche/page.tsx'), 'utf8')
+  for (const n of ['euler_agentursuche_zugang_ansicht', 'euler_agentursuche_loeschlauf_ueberfaellig', 'euler_agentursuche_ansicht']) {
+    assert.ok(page.includes(`"${n}"`), n)
+    assert.ok(sql.includes(`create or replace function public.${n}(`), n)
+  }
+  const PFLICHT = 'Katalogtreffer (Euler), kein Beleg für eine Mitgliedschaft. Maßgeblich bleibt Backstage. Daraus folgt keine Freigabe und keine Aktivierung.'
+  const lib = umgebung({rpc: () => ({data: null, error: null})}).lib
+  assert.equal(lib.TEXT.katalog, PFLICHT)
+  const m = sql.match(/'hinweis', '([^']*)'\s*\|\|\s*'([^']*)'/)
+  assert.equal(m[1] + m[2], PFLICHT)
+  // in der Trefferansicht steht der Pflichttext genau so
+  assert.ok(text(await seite(mitAnsicht(antwort()), {id: ID})).includes(PFLICHT))
+})
