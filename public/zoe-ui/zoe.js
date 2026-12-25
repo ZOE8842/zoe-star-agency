@@ -212,8 +212,14 @@ function mount(el,api,opts={}){
  /* Codex-P2: autoGen macht auch einen noch ausstehenden Start ungueltig (Abbruch waehrend des ersten Aufrufs) */
  function stopAuto(){autoGen++;if(autoTake){clearTimeout(autoTake.timer);autoTake.cancelRead?.();autoTake=null;$('#take-status').hidden=true}}
  let view=Object.hasOwn(modes,opts.start)?NO_MASTER(opts.start):'live',market=opts.market==='FR'?'FR':'DE',order='diamonds',only=false,offset=0,search='',layout='grid',result,token=0,undo,notice,throttle,month=false,pending=false,slotMap={},cleanVideo,lastOk=0,stale=false,bgFailed=false,support='all';/* ZOE-Patch P6, S1 */
+ // Nr. 59: Der Anzeigestandard ist keine bestaetigte Wahl fuer die Akademie.
+ let chosenMarket=null;
  if(!api.demo){
-   try{const saved=/(?:^|; *)zoe_admin_region=(DE|FR)(?:;|$)/.exec(document.cookie)?.[1];if(saved)market=saved}catch{}
+   try{
+     const regions=document.cookie.split(';').map(c=>c.trim()).filter(c=>c.startsWith('zoe_admin_region='));
+     const saved=regions.length===1&&/^zoe_admin_region=(DE|FR)$/.exec(regions[0])?.[1];
+     if(saved)market=chosenMarket=saved;
+   }catch{}
  }
  // Only view names in the fragment. No IDs, search terms or personal links.
  const entryView=view,navURL=!api.demo&&/^\/portal\/admin\/zoe(?:\/|$)/.test(window.location?.pathname||'')&&!!window.history?.pushState;
@@ -658,7 +664,7 @@ function mount(el,api,opts={}){
  // ZOE-Patch: Nur das bekannte Akademieziel um die aktive Marktflagge ergänzen.
  if(t.action==='/portal/admin/akademie'){
   if(market!=='DE'&&market!=='FR')return '';
-  return `<a class="u7-act" href="/portal/admin/akademie?markt=${market}">${esc(t.actionLabel)}</a>`;
+  return `<a class="u7-act" href="/portal/admin/akademie${chosenMarket===market?'?markt='+market:''}">${esc(t.actionLabel)}</a>`;
  }
  if(/^\/portal\/admin\/[a-z\/-]+$/.test(t.action))return `<a class="u7-act" href="${esc(t.action)}">${esc(t.actionLabel)}</a>`;
  if(/^(go-(live|own|mine|today)|leads|notices|abnormal|alerts|month|anreize)$/.test(t.action))return `<button type="button" data-a="${esc(t.action)}" class="u7-act">${esc(t.actionLabel)}</button>`;
@@ -916,13 +922,17 @@ function mount(el,api,opts={}){
  }
  }
  // Die offenen Hinweise müssen denselben Stand wie die Glocke zeigen. Keine eigene Abfrage.
+ // Browser serialisieren z. B. &#39; als Apostroph. Gleicher Inhalt behält den Tastaturfokus.
+ const supporterMarkup=new WeakMap();
  function paintSupporterHints(){
    if(!dialog.open||dialog.className!=='u7-supporter'||!result)return;
    const box=dialog.querySelector('[data-supporter-body]');
    if(!box)return;
    const html=api.demo?'<p>'+fmt(result.counts.watch)+' freie LIVE-Profile mit markierten Supportern in '+market+'.</p>'+btn('showwatch','Treffer ansehen','primary'):
     supporterPanel(result.alerts,market,liveUnavailable(),result.alertState);
-   if(box.innerHTML!==html)box.innerHTML=html;
+   if(supporterMarkup.get(box)===html)return;
+   box.innerHTML=html;
+   supporterMarkup.set(box,html);
  }
  function paint(quiet){
  if(disposed||!result)return;
@@ -1067,9 +1077,11 @@ function mount(el,api,opts={}){
  if(a==='reload'){if(!busy)refresh(true);return}/* 2212: sofort aktualisieren */
  if(a.startsWith('go-'))return go(a.slice(3));
  if(a==='market-DE'||a==='market-FR'){
-   if(market===a.slice(-2))return;
-   if(autoTake){stopAuto();toast('Markt gewechselt. Automatische Bestätigung beendet.')}
-   market=a.slice(-2);
+   if(market===a.slice(-2)&&chosenMarket===market)return;
+   if(market!==a.slice(-2)){
+     if(autoTake){stopAuto();toast('Markt gewechselt. Automatische Bestätigung beendet.')}
+   }
+   market=chosenMarket=a.slice(-2);
    if(!api.demo){try{window.sessionStorage.setItem('zoe:market',market)}catch{}}
    try{opts.onMarket?.(market)}catch{};
    return go(view)
