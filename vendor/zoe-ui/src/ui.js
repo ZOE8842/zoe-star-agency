@@ -492,8 +492,10 @@ function mount(el,api,opts={}){
  }
  function focusItem(t,big){
  const event=t.key==='events';
+ const prefix=event||t.key==='anreiz'?'':'Frist: ';
+ const due=t.key==='push-ruecklauf'?String(t.due||'').replace(/^Frist +/,''):t.due;
  const value=t.value!=null?`<b class="num">${fmt(t.value)}</b> ${esc(t.unit)}`:event?'Anzahl unbekannt':'Erinnerung';
- return `<div class="u7-task${big?' big':''}"><div class="u7-taskmain"><strong>${esc(t.title)}</strong><span class="u7-val">${value}</span><small class="why">${event?'':'Frist: '}${esc(t.due)}</small></div><div class="u7-taskbtns">${focusAction(t)}<button type="button" data-a="fokus-done" data-k="${esc(t.key)}" class="u7-done" aria-label="${esc(t.title)} als erledigt markieren">Erledigt</button></div></div>`;
+ return `<div class="u7-task${big?' big':''}"><div class="u7-taskmain"><strong>${esc(t.title)}</strong><span class="u7-val">${value}</span><small class="why">${prefix}${esc(due)}</small></div><div class="u7-taskbtns">${focusAction(t)}<button type="button" data-a="fokus-done" data-k="${esc(t.key)}" class="u7-done" aria-label="${esc(t.title)} als erledigt markieren">Erledigt</button></div></div>`;
  }
  function fokus(h){
  if(!h)return '<p class="u7-off">Aufgaben nicht verbunden.</p>';

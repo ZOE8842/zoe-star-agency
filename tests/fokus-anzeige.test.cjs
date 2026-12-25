@@ -33,3 +33,18 @@ test("Fokus: nur die Akademie erhält den ausgewählten Markt", () => {
     assert.doesNotMatch(render({ ...academy, action: "/portal/admin/akademie?markt=XX" }, market), /href=/);
   }
 });
+
+const load = require("jiti")(__filename, { alias: { "@": path.resolve(__dirname, "..") } });
+const { focusTasks } = load(path.resolve(__dirname, "../lib/heute/fokus.ts"));
+test("Fokus: Sonntagsfrist erscheint nur einmal", () => {
+  const tasks = focusTasks({ market: "DE", now: Date.parse("2026-12-27T09:00:00Z") });
+  const html = render(tasks.find(t => t.key === "push-ruecklauf"));
+  assert.match(html, /Frist: heute 24:00/);
+});
+test("Fokus: Anreiznamen sind keine Frist", () => {
+  const tasks = focusTasks({ market: "FR", now: Date.parse("2026-12-22T09:00:00Z"),
+    incentive: [{rest: 2, label: "Team <Test>", unit: "Minuten"}] });
+  const html = render(tasks.find(t => t.key === "anreiz"));
+  assert.match(html, /Team &lt;Test>/);
+  assert.doesNotMatch(html, /Frist:|<Test>/);
+});
