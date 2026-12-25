@@ -169,7 +169,7 @@ test('Tageskennzahlen: nur bekannte Kennungen, Quote ≤ 1 als Anteil, > 1 als P
   assert.deepEqual(D.dayIndicators(null), [])
 })
 
-// ── Oberfläche: Escaping aller Fremdtexte, Reihenfolge, "Erledigt" ─────────
+// ── Oberfläche: Escaping aller Fremdtexte, Reihenfolge, Ausblenden ─────────
 const read = (p) => readFileSync(new URL('../' + p, import.meta.url), 'utf8').replace(/\r\n/g, '\n')
 const settle = () => new Promise((r) => setImmediate(r))
 const EVIL = '<img src=x onerror=alert(1)>'
@@ -202,8 +202,8 @@ async function mountUI(h, leadsImpl, timers = {}) {
   const query = async (args) => { calls.push(args); return {total: 0, items: [], counts: {own: 0, live: 2, mine: 0, watch: 0}, summary: {asOf: 'Test'}, heute: h} }
   window.ZoeUI.mount({shadowRoot: root}, {query, decide() {}, ...(leadsImpl ? {leads: leadsImpl} : {})}, {start: 'today', market: 'DE'})
   await settle()
-  const click = async (a, k) => {
-    const button = {dataset: {a, ...(k !== undefined ? {k} : {})}, closest() { return null }, setAttribute() {}}
+  const click = async (a, k, i) => {
+    const button = {dataset: {a, ...(k !== undefined ? {k} : {}), ...(i !== undefined ? {i:String(i)} : {})}, closest() { return null }, setAttribute() {}}
     handlers.click({target: {closest: () => button}})
     await settle(); await settle()
   }
@@ -289,13 +289,16 @@ test('UI: "Profil öffnen" nur auf https://www.tiktok.com/@handle, extern', asyn
   assert.match(ui.dialog.innerHTML, /href="https:\/\/www\.tiktok\.com\/@anna" target="_blank" rel="noopener noreferrer"/)
 })
 
-test('UI: "Erledigt" je Nutzer, Markt und Berliner Tag, am selben Tag nicht wieder', async () => {
+test('UI: Eventstand nur ausblenden und wieder einblenden, nie als erledigt speichern', async () => {
   const ui = await mountUI(heute())
   assert.match(ui.body(), /Event&lt;img/)
-  await ui.click('fokus-done', 'events')
-  assert.equal(ui.storage.get('zoe.fokus.done.v1:testviewer:DE:2026-12-22:events'), '1')
-  assert.doesNotMatch(ui.body(), /Event&lt;img/)
+  await ui.click('fokus-hide', 'events', 0)
+  assert.equal(ui.storage.has('zoe.fokus.done.v1:testviewer:DE:2026-12-22:events'), false)
+  assert.doesNotMatch(ui.body(), /data-a="fokus-hide" data-k="events"|als erledigt markieren/)
+  assert.match(ui.body(), /Event&lt;img[^<]* wieder einblenden/)
   assert.match(ui.body(), /Bewerbungen prüfen/)
+  await ui.click('fokus-restore', 'events', 0)
+  assert.match(ui.body(), /data-a="fokus-hide" data-k="events"/)
 })
 
 test('UI: fehlende Quellen zeigen "nicht verbunden", nie 0', async () => {
