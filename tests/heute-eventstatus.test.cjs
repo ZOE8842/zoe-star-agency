@@ -61,6 +61,8 @@ test("Heute: nächstes offenes Event ab jetzt, Berliner Startzeit und keine erfu
   const event = await mod.eventCard(query, now);
   assert.deepEqual(steps, ["events", "title,start_at", ["status","open"], ["start_at",now.toISOString()], ["start_at",true], 1]);
   assert.match(event.detail, /Winterabend.*18:00/);
+  assert.match(event.detail, /Berliner Zeit/);
+  assert.match(event.title, /alle Märkte/i);
   assert.doesNotMatch(event.title, /Frist/i);
   assert.equal(event.href, "/portal/admin/events");
   const exact = eventQuery([...rows, { title: "Jetzt", status: "open", start_at: now.toISOString() }]);
@@ -70,6 +72,7 @@ test("Heute: keine Daten sind kein erfolgreich gelesener Leerstand", async () =>
   const empty = await mod.eventCard(eventQuery([]).query, now);
   const missing = await syntheticResponse(null);
   const failed = await syntheticResponse(null, { code: "TEST" });
+  for (const card of [empty, missing, failed]) assert.match(card.title, /alle Märkte/i);
   assert.notEqual(missing.detail, empty.detail);
   assert.equal(missing.detail, failed.detail);
 });

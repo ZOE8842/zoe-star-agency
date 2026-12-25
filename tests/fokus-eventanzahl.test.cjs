@@ -31,6 +31,8 @@ test("Fokus zählt alle offenen Events in den nächsten 48 Stunden und zeigt das
   rows.push(event(0, "Jetzt"), event(0.5, "Entwurf", "draft"), event(48, "Grenze"), event(49, "Später"));
   const result = await task(rows);
   assert.equal(result.value, 15);
+  assert.match(result.title, /alle Märkte/i);
+  assert.match(result.due, /Berliner Zeit/);
   assert.equal(result.dueAt, now + 3600000);
   assert.match(result.due, /Termin 1$/);
   assert.equal(result.unit, "Events");

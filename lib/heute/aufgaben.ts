@@ -73,12 +73,12 @@ export function supporterTask(
 
 // ---- 4. Eventbeginn (events enthält start_at, keinen Anmeldeschluss) ----
 export function eventTask(next: { title: string; startAt: string | null } | null, readable: boolean): TaskCard {
-  const base = { key: "event" as const, title: "Nächstes offenes Event", href: "/portal/admin/events", action: "Zu den Events" };
+  const base = { key: "event" as const, title: "Nächstes offenes Event · alle Märkte", href: "/portal/admin/events", action: "Zu den Events" };
   const start = next?.startAt ? Date.parse(next.startAt) : NaN;
   let detail = "Events konnten nicht geladen werden.";
   if (readable) {
     detail = next
-      ? `${next.title.slice(0, 60)}, ${Number.isFinite(start) ? "Start " + dt(start) : "Startzeit unbekannt"}`
+      ? `${next.title.slice(0, 60)}, ${Number.isFinite(start) ? "Start " + dt(start) + " (Berliner Zeit)" : "Startzeit unbekannt"}`
       : "Kein bevorstehendes offenes Event.";
   }
   return { ...base, value: null, why: "Keine Angabe zum Anmeldeschluss", detail };

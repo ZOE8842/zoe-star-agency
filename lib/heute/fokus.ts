@@ -108,7 +108,12 @@ export function focusTasks(f: FocusInput): FocusTask[] {
   if (f.events) {
     const soon = f.events.filter((e) => e.startAt > f.now && e.startAt - f.now <= 48 * 3600_000).sort((a, b) => a.startAt - b.startAt);
     const total = f.eventCount === undefined ? soon.length : f.eventCount;
-    if (soon.length) add({ key: "events", title: "Event in 48 Std.", value: total, unit: total === null ? "" : total === 1 ? "Event" : "Events", due: "Start " + hm(soon[0].startAt) + " · " + soon[0].title.slice(0, 60), dueAt: soon[0].startAt, prio: 30, action: "/portal/admin/events", actionLabel: "Zu den Events" });
+    if (soon.length) add({
+      key: "events", title: "Events der nächsten 48 Std. · alle Märkte", value: total,
+      unit: total === null ? "" : total === 1 ? "Event" : "Events",
+      due: "Start " + hm(soon[0].startAt) + " (Berliner Zeit) · " + soon[0].title.slice(0, 60),
+      dueAt: soon[0].startAt, prio: 30, action: "/portal/admin/events", actionLabel: "Zu den Events",
+    });
   }
   if (f.review && pos(f.review.count) && f.now - f.review.at <= FRESH) add({ key: "bewerbungen", title: "Bewerbungen prüfen", value: f.review.count, unit: "zur Überprüfung", due: "heute", dueAt: null, prio: 40, action: "leads", actionLabel: "Alle ansehen" });
   if (f.abnormal && pos(f.abnormal.total) && f.now - f.abnormal.at <= FRESH) add({ key: "achtung", title: "Achtung Creator", value: f.abnormal.total, unit: "auffällig", due: "heute", dueAt: null, prio: 45, action: "abnormal", actionLabel: "Details" });
