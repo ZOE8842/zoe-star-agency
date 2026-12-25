@@ -103,3 +103,18 @@ for (const why of ["Zeitablauf", "Lesefehler", "Quelle"]) test("LIVE-Zähler nac
   assert.match(ui.nodes["#top"].innerHTML, /4 für dich noch ungeprüft/);
   assert.match(ui.nodes['[data-a="watch"]'].innerHTML, /<b>1/);
 });
+
+const own = { id: "own1", handle: "team_probe", market: "DE", own: true, live: true, minutes: 25, diamonds: 30 };
+for (const why of ["Zeitablauf", "Lesefehler", "Teamquelle"]) test("Jetzt LIVE: kein positives Team-Signal nach " + why, async () => {
+  const ui = await mount({ items: [own], total: 1, counts: { own: 1 }, teamOK: true }, "today");
+  const live = () => ui.nodes["#body"].innerHTML.split('id="u7-live"')[1].split('</section>')[0];
+  assert.match(live(), /@team_probe/);
+  assert.match(live(), /<i class="red"><\/i>LIVE/);
+  assert.doesNotMatch(live(), /Agentur ·/);
+  if (why === "Zeitablauf") ui.expire();
+  else await ui.update(why === "Lesefehler" ? null : {teamOK:false});
+  assert.match(live(), /LIVE unklar/);
+  assert.doesNotMatch(live(), /<i class="red">| · seit /);
+  await ui.update({feedOK:false, teamOK:true});
+  assert.match(live(), /<i class="red"><\/i>LIVE/);
+});

@@ -52,7 +52,7 @@ test('Detail kompakt: leere Felder weg, Fusstext passt zu "Ablehnen"/"Bestätige
 })
 
 test('Jetzt LIVE: eigene Creator ohne "Agentur · –"', () => {
-  assert.match(ui, /p\.own&&p\.live\?\(stale\?'LIVE unklar':'<i class="red"><\/i>LIVE'\)/)
+  assert.match(ui, /p\.own&&p\.live\?\(unclear\?'LIVE unklar':'<i class="red"><\/i>LIVE'\)/)
 })
 
 test('Bundle enthaelt die Aenderungen', () => {
