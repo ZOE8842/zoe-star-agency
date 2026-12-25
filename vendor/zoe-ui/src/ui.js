@@ -509,7 +509,15 @@ function mount(el,api,opts={}){
  }
  function backstage(h){
  const X=h&&h.extras;
- if(!X||X.state!=='ok')return '<p class="u7-off">'+(X?xstate(X)+(X.reason?' · '+esc(X.reason):''):'Nicht verbunden')+'</p>';
+ if(!X||X.state!=='ok'||!X.data){
+  const reason=X?xstate(X)+(X.reason?' · '+esc(X.reason):''):'Nicht verbunden';
+  const notice='<p class="u7-off">Backstage-Zusatzdaten · '+reason+'</p>';
+  // Die Lead-Liste hat eine eigene Quelle und bleibt unabhängig erreichbar.
+  const leads=h?.leads;
+  if(!leads||!api.leads)return notice;
+  const summary=leads.total!=null?fmt(leads.total)+(leads.total===1?' Lead':' Leads'):esc(leads.reason||'Anzahl unbekannt');
+  return notice+'<div class="rows">'+line('leads','UsersRound','Lead-Liste öffnen',summary)+'</div>';
+ }
  const x=X.data,names=x.applicants.slice(0,3).map(a=>'@'+esc(a.handle)).join(', ');
  const n=x.notices,unread=n&&Number.isFinite(n.unread)?n.unread:null;
  const ab=x.abnormal,L=h.leads;
