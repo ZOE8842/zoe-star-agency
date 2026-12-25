@@ -53,3 +53,22 @@ test('Anzeige schützt Text, meldet keine falsche Null und verlinkt nur TikTok-H
  assert.match(panel([],'DE',false),/keine bestätigten/)
  assert.doesNotMatch(panel(rows,'DE',true),/creator_a/)
 })
+
+const focusSource=stripTypeScriptTypes(read('lib/heute/fokus.ts'))
+const {focusTasks}=await import('data:text/javascript;base64,'+Buffer.from(focusSource).toString('base64'))
+const supporterTask=rows=>focusTasks({now,market:'DE',supporter:rows?.length??null}).find(t=>t.key==='supporter')
+test('Fokus zählt Hinweise, eine Dreierserie ist ein Hinweis',()=>{
+ const single=supporterTask(alerts([gift,{...gift}]))
+ assert.equal(single.value,1)
+ assert.equal(single.unit,'Hinweis')
+ assert.equal(single.action,'alerts')
+})
+test('Fokus unterscheidet zwei Hinweise von fünf einzelnen Geschenken',()=>{
+ const two=supporterTask(alerts([gift,{...gift,event_id:'2',gift_count:2}]))
+ assert.equal(two.value,2)
+ assert.equal(two.unit,'Hinweise')
+})
+test('Fokus ohne bestätigte Hinweise hat keine Alarmaufgabe',()=>{
+ assert.equal(supporterTask(null),undefined)
+ assert.equal(supporterTask(alerts([])),undefined)
+})

@@ -12,7 +12,7 @@
 //   nachrichten   backstage_extras.notices.unread                           > 0, Stand <= 24 Std.
 //   scouting      ZoeResponse.counts.live (geprueft freie LIVEs)            > 0 (null = Quelle unklar)
 //   achtung       backstage_extras.abnormal (Summe der drei Anzahlen)       > 0, Stand <= 24 Std.
-//   supporter     Supporter-Zuordnung (lib/supporter/events.ts, 6 Std.)     markierte Geschenke > 0
+//   supporter     bestätigte Hinweise der Glocke (lib/zoe-ui/supporter.ts) > 0
 //   pushes        push_admin_week (0070), Slots des heutigen Tages          nur DE, nur Mi–So, > 0
 //   akademie      lib/akademie (academyPreview + buildFoldOrder)            heute faellig > 0
 //   events        events.start_at (offene Events)                           Start in <= 48 Std.
@@ -45,6 +45,7 @@ export interface FocusInput {
   notices: { unread: number | null; at: number } | null;
   scoutLive: number | null;
   abnormal: { total: number | null; at: number } | null;
+  /** Anzahl der aktuellen Hinweise. Ein Hinweis kann mehrere Geschenke enthalten. */
   supporter: number | null;
   /** Anzahl eingetragener Push-Zeiten heute (DE, Mi–So); null = Quelle fehlt */
   pushesToday: number | null;
@@ -100,7 +101,7 @@ export function focusTasks(f: FocusInput): FocusTask[] {
   const de = f.market === "DE";
   const add = (x: FocusTask) => t.push(x);
 
-  if (pos(f.supporter)) add({ key: "supporter", title: "Supporter-Alarm", value: f.supporter, unit: "Geschenke", due: "jetzt, solange LIVE", dueAt: null, prio: 10, action: "alerts", actionLabel: "Hinweise ansehen" });
+  if (pos(f.supporter)) add({ key: "supporter", title: "Supporter-Alarm", value: f.supporter, unit: f.supporter === 1 ? "Hinweis" : "Hinweise", due: "jetzt, solange LIVE", dueAt: null, prio: 10, action: "alerts", actionLabel: "Hinweise ansehen" });
   if (pos(f.scoutLive)) add({ key: "scouting", title: "Scouting entscheiden", value: f.scoutLive, unit: "freie LIVEs", due: "jetzt, solange LIVE", dueAt: null, prio: 15, action: "go-live", actionLabel: "Zum Scouting" });
   if (de && (cal.weekday >= 3 || cal.weekday === 0)) {
     // Die Planung springt samstags zur nächsten Runde, die Tageszahl bleibt bei der laufenden.
