@@ -40,7 +40,7 @@ function fixture({ recipients = rows, current = week, access = true, reject = fa
 }
 test("Neu ausstellen betrifft ausschließlich den gewünschten Eintrag", async () => {
   const f = fixture();
-  const r = await f.mod.createLinksAction([a]);
+  const r = await f.mod.createLinksAction([a], week);
   assert.equal(r.ok, true);
   assert.deepEqual(f.writes, [[a,3]]);
   assert.deepEqual(r.links.map(l => l.creatorId), [a]);
@@ -48,7 +48,7 @@ test("Neu ausstellen betrifft ausschließlich den gewünschten Eintrag", async (
 test("Kein Ersatz für nicht mehr berechtigte oder bereits erledigte Auswahl", async () => {
   for (const patch of [{eligible:false},{status:"gemeldet"}]) {
     const f = fixture({recipients:[row(a,"aktiv",patch),row(b,"keiner")]});
-    const r = await f.mod.createLinksAction([a]);
+    const r = await f.mod.createLinksAction([a], week);
     assert.deepEqual(f.writes, []);
     assert.equal(r.ok, false);
   }
@@ -56,26 +56,53 @@ test("Kein Ersatz für nicht mehr berechtigte oder bereits erledigte Auswahl", a
 test("Ungültige Einzelauswahl fällt nicht auf die Sammelaktion zurück", async () => {
   for (const bad of [null, a, {}, [null], [""], [a, false], ["12345"]]) {
     const f = fixture();
-    const r = await f.mod.createLinksAction(bad);
+    const r = await f.mod.createLinksAction(bad, week);
     assert.deepEqual(f.writes, []);
     assert.equal(r.ok, false);
   }
 });
 test("Abgelehnter Ersatz liefert eine Fehlermeldung statt leerem Erfolg", async () => {
   const f = fixture({reject:true});
-  const r = await f.mod.createLinksAction([a]);
+  const r = await f.mod.createLinksAction([a], week);
   assert.equal(r.ok, false);
   assert.ok(r.message);
   assert.deepEqual(f.writes, [[a,3]]);
 });
 test("Die explizite Sammelaktion lässt aktive Links unverändert", async () => {
   const f = fixture();
-  const r = await f.mod.createLinksAction([]);
+  const r = await f.mod.createLinksAction([], week);
   assert.equal(r.ok, true);
   assert.deepEqual(f.writes, [[b,null],[c,3]]);
 });
 test("Ohne Adminzugriff keine Abfrage", async () => {
   const f = fixture({ access: false });
-  assert.equal((await f.mod.createLinksAction([a])).ok, false);
+  assert.equal((await f.mod.createLinksAction([a], week)).ok, false);
   assert.deepEqual(f.calls, []);
+});
+test("Alte oder fehlende Woche kann keine Links der neuen Runde ändern", async () => {
+  for (const displayed of [week, undefined, null]) {
+    const f = fixture({ current: "2026-12-30" });
+    for (const result of [
+      await f.mod.createLinksAction([a], displayed),
+      await f.mod.createLinksAction([], displayed),
+      await f.mod.revokeLinkAction(a, displayed)
+    ]) {
+      assert.equal(result.ok, false);
+      assert.match(result.message, /neu laden/i);
+    }
+    assert.deepEqual(f.calls, []);
+  }
+});
+test("Widerruf der angezeigten aktuellen Woche bleibt möglich", async () => {
+  const f = fixture();
+  assert.equal((await f.mod.revokeLinkAction(a, week)).ok, true);
+  assert.deepEqual(f.calls, ["push_admin_week", "push_admin_revoke"]);
+  assert.deepEqual(f.writes, [[a, undefined]]);
+});
+test("Alle drei Schaltflächen übergeben die angezeigte Woche", () => {
+  const ui = read("app/portal/admin/planung/PushRunde.tsx");
+  assert.ok(read("app/portal/admin/planung/page.tsx").includes("<PushRunde key={week} week={week}"));
+  for (const call of ["createLinksAction([], week)", "createLinksAction([l.creatorId], week)", "revokeLinkAction(l.creatorId, week)"]) {
+    assert.ok(ui.includes(call), call);
+  }
 });

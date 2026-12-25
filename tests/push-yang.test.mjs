@@ -103,5 +103,5 @@ test('Codex P2: Sperre einer Zeile bleibt bei späterer aktiver Zeile derselben 
   assert.equal(rows.length, 1); assert.equal(rows[0].eligible, false); assert.equal(rows[0].blocked_reason, 'gesperrt')
   const a = read('app/portal/admin/planung/push-actions.ts')
   assert.match(a, /markSentAction\(campaignId: unknown, items: unknown\)/)
-  assert.match(a, /createLinksAction\(reissue: unknown = \[\]\)/)
+  assert.match(a, /createLinksAction\(reissue: unknown, expectedWeek: unknown\)/)
 })

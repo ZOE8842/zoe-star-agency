@@ -56,7 +56,7 @@ export async function syncWeekRosterAction(): Promise<Fail | { ok: true; rows: n
 
 // Persönliche Links für alle berechtigten Empfänger ohne aktiven Link. Nur Anzeige, kein Versand.
 // reissue: Liste von Backstage-IDs, deren Link neu ausgestellt wird (alter Link wird ungültig)
-export async function createLinksAction(reissue: unknown = []): Promise<Fail | { ok: true; links: { creatorId: string; handle: string; language: string; message: string }[] }> {
+export async function createLinksAction(reissue: unknown, expectedWeek: unknown): Promise<Fail | { ok: true; links: { creatorId: string; handle: string; language: string; message: string }[] }> {
   const sb = await guard();
   if (!sb) return { ok: false, message: "Kein Zugriff." };
   if (!Array.isArray(reissue) || !reissue.every(x => typeof x === "string" && /^[0-9]{5,25}$/.test(x))) {
@@ -64,6 +64,7 @@ export async function createLinksAction(reissue: unknown = []): Promise<Fail | {
   }
   const again = new Set<string>(reissue);
   const week = testWeek(new Date());
+  if (expectedWeek !== week) return { ok: false, message: "Die Planungswoche stimmt nicht mehr. Bitte neu laden." };
   const { data, error } = await sb.rpc("push_admin_week", { p_market: "DE", p_week_start: week });
   if (error) return isMissingRelation(error) ? NOT_CONNECTED : { ok: false, message: "Übersicht nicht lesbar." };
   const d = data as { ok?: boolean; campaign_id?: string; campaign?: { roster_complete?: boolean }; rows?: { creator_id: string; handle: string; language: string; eligible: boolean; link: string; link_revision: number; status: string }[] };
@@ -93,11 +94,12 @@ export async function createLinksAction(reissue: unknown = []): Promise<Fail | {
   return { ok: true, links };
 }
 
-export async function revokeLinkAction(creatorId: unknown): Promise<Fail | { ok: true }> {
+export async function revokeLinkAction(creatorId: unknown, expectedWeek: unknown): Promise<Fail | { ok: true }> {
   const sb = await guard();
   if (!sb) return { ok: false, message: "Kein Zugriff." };
   if (typeof creatorId !== "string" || !/^[0-9]{5,25}$/.test(creatorId)) return { ok: false, message: "ID ungültig." };
   const week = testWeek(new Date());
+  if (expectedWeek !== week) return { ok: false, message: "Die Planungswoche stimmt nicht mehr. Bitte neu laden." };
   const ov = await sb.rpc("push_admin_week", { p_market: "DE", p_week_start: week });
   const id = (ov.data as { campaign_id?: string })?.campaign_id;
   if (ov.error || !id) return NOT_CONNECTED;

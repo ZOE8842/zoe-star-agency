@@ -9,7 +9,7 @@ import { createLinksAction, deviceKlaerenAction, deviceResolveAction, foldVersan
 type Item = { creatorId: string; handle: string; version: number; slots: number; alreadySent: boolean };
 type Link = { creatorId: string; handle: string; language: string; message: string };
 
-export function PushRunde({ connected, canSync, storageReady, listStatus }: { storageReady?: boolean; listStatus?: string; connected: boolean; canSync: boolean }) {
+export function PushRunde({ week, connected, canSync, storageReady, listStatus }: { week: string; storageReady?: boolean; listStatus?: string; connected: boolean; canSync: boolean }) {
   const [msg, setMsg] = useState("");
   const [busy, setBusy] = useState(false);
   const [links, setLinks] = useState<Link[]>([]);
@@ -51,7 +51,7 @@ export function PushRunde({ connected, canSync, storageReady, listStatus }: { st
           Wochenliste übernehmen
         </button>
         <button type="button" style={btn} disabled={busy || !connected}
-          onClick={() => run(() => createLinksAction([]), (r) => { if (r.ok) { addLinks(r.links); setMsg(`${r.links.length} neue persönliche Links (nur hier sichtbar, nicht gespeichert)`); } else setMsg(r.message); })}>
+          onClick={() => run(() => createLinksAction([], week), (r) => { if (r.ok) { addLinks(r.links); setMsg(`${r.links.length} neue persönliche Links (nur hier sichtbar, nicht gespeichert)`); } else setMsg(r.message); })}>
           Persönliche Links erstellen
         </button>
         <button type="button" style={btn} disabled={busy || !connected}
@@ -131,9 +131,9 @@ Zum Bestätigen genau eingeben: ${soll}`);
               <span style={{ flex: 1, fontWeight: 700 }}>@{l.handle} · {l.language}</span>
               <button type="button" style={btn} onClick={() => copy("l:" + l.handle, l.message)}>{copied === "l:" + l.handle ? "Kopiert" : "Nachricht kopieren"}</button>
               <button type="button" style={btn} disabled={busy}
-                onClick={() => { if (confirm(`Link für @${l.handle} neu ausstellen? Der bisherige Link wird ungültig.`)) run(() => createLinksAction([l.creatorId]), (r) => { if (r.ok) addLinks(r.links); else setMsg(r.message); }); }}>Neu ausstellen</button>
+                onClick={() => { if (confirm(`Link für @${l.handle} neu ausstellen? Der bisherige Link wird ungültig.`)) run(() => createLinksAction([l.creatorId], week), (r) => { if (r.ok) addLinks(r.links); else setMsg(r.message); }); }}>Neu ausstellen</button>
               <button type="button" style={btn} disabled={busy}
-                onClick={() => { if (confirm(`Link für @${l.handle} widerrufen?`)) run(() => revokeLinkAction(l.creatorId), (r) => { setMsg(r.ok ? `Link für @${l.handle} widerrufen` : r.message); if (r.ok) setLinks((o) => o.filter((x) => x.creatorId !== l.creatorId)); }); }}>Widerrufen</button>
+                onClick={() => { if (confirm(`Link für @${l.handle} widerrufen?`)) run(() => revokeLinkAction(l.creatorId, week), (r) => { setMsg(r.ok ? `Link für @${l.handle} widerrufen` : r.message); if (r.ok) setLinks((o) => o.filter((x) => x.creatorId !== l.creatorId)); }); }}>Widerrufen</button>
             </div>
           ))}
         </div>
