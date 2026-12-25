@@ -84,7 +84,9 @@ class SyncServer:
         if type(bearer) is not str or not bearer or any(c in bearer for c in "\r\n"):
             raise SyncFehler("sync_bearer_fehlt")
         url = basis + pfad + ("?" + urllib.parse.urlencode(query) if query else "")
-        daten = json.dumps(koerper).encode("utf-8") if koerper is not None else None
+        # Als UTF-8 senden. ASCII-Escapes fuer 25 x 256 Zeichen koennten sonst das
+        # 40.000-Byte-Limit der Ergebnisroute sprengen und die Meldung als 413 verlieren.
+        daten = json.dumps(koerper, ensure_ascii=False).encode("utf-8") if koerper is not None else None
         req = urllib.request.Request(url, data=daten, method=methode, headers={
             "Authorization": "Bearer " + bearer, "Accept": "application/json",
             **({"Content-Type": "application/json"} if daten is not None else {})})

@@ -77,6 +77,19 @@ class Routen(Basis):
         server(o).zustand({"zugang": "halt", "grund": "zugang_abgelehnt", "zeit": "z", "x": 1})
         self.assertEqual(json.loads(o.anfragen[-1]["daten"]), {"zugang": "halt", "grund": "zugang_abgelehnt", "zeit": "z"})
 
+    def test_maximale_unicode_treffer_passen_in_die_route(self):
+        # 25 x 256 druckbare Zeichen, jeweils vier UTF-8-Bytes. Route nimmt bis 40 000 Bytes an.
+        o = Opener()
+        treffer = [{"agency_id": str(10**19 + i), "name": chr(0x1F600 + i) * 256} for i in range(25)]
+        payload = {"status": "ok", "treffer": treffer, "has_more": True,
+                   "messzeit": "2026-12-25T06:00:00.123456+00:00"}
+        ident = "12345678-1234-4234-8234-123456789012"
+        token = "12345678-1234-4234-8234-123456789013"
+        server(o).ergebnis(ident, token, payload)
+        daten = o.anfragen[-1]["daten"]
+        self.assertLessEqual(len(daten), 40_000)
+        self.assertEqual(json.loads(daten.decode("utf-8")), {"id": ident, "token": token, **payload})
+
     def test_statuscodes(self):
         for status, erwartet in ((409, {"code": 409}), (400, {"code": 409}), (413, {"code": 409})):
             with self.subTest(status=status):
