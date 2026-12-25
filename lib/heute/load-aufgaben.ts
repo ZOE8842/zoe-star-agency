@@ -48,7 +48,8 @@ export async function trainingCard(sb: SupabaseClient, now: Date, only?: "DE" | 
 
 async function supporterCard(sb: SupabaseClient, now: number, market: "DE" | "FR"): Promise<TaskCard> {
   try {
-    const data = await loadLiveData(sb, now);
+    // Wie im LIVE-Raster muss ein Lesefehler der Watchlist von einer leeren Liste unterscheidbar bleiben.
+    const data = await loadLiveData(sb, now, undefined, "board-display");
     if (!data.connected || data.problem) return supporterTask(null);
     const att = attributeEvents(
       data.events,
