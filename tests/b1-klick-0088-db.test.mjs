@@ -6,6 +6,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {readFileSync} from 'node:fs'
+import {execFileSync} from 'node:child_process'
 import {PGlite} from '@electric-sql/pglite'
 
 const read = (p) => readFileSync(new URL('../' + p, import.meta.url), 'utf8').replace(/\r\n/g, '\n')
@@ -13,6 +14,39 @@ const M = process.env.ZOE_0088_SQL ? readFileSync(process.env.ZOE_0088_SQL, 'utf
   : read('supabase/entwurf/0088_live_take_orders_ENTWURF.sql')
 const BACK = read('supabase/entwurf/0088_rueckweg_ENTWURF.sql')
 const FIX = read('tests/fixtures/0088_eingespielt_2026-12-23.sql')
+// REGEL-0646: 0089 (Scout-Zugang, gemeinsame Kandidatenregel live_ist_kandidat) wird NICHT ins Repo kopiert,
+// sondern per git show aus dem 0089-Stand geladen (ZOE_0089_REF, Standard ff02c7e).
+const REF89 = process.env.ZOE_0089_REF || 'ff02c7e'
+const ausGit = (p) => execFileSync('git', ['show', REF89 + ':' + p], {cwd: new URL('..', import.meta.url), encoding: 'utf8'}).replace(/\r\n/g, '\n')
+let M89, BACK89
+const lade89 = () => {
+  M89 ??= ausGit('supabase/drafts/0089_scout_rollen_neu_bestaetigen_ENTWURF.sql')
+  BACK89 ??= ausGit('supabase/drafts/0089_scout_rollen_neu_bestaetigen_rueckweg_ENTWURF.sql')
+}
+// Migrationskette wie Produktion 25.12. (wie tests/scout-zugang-0089-db.test.mjs): 0068, 0071 v1.2, 0076-0087
+const SPAETER = ['0076_live_refresh_requests.sql', '0078_scout_profiles.sql', '0079_live_day_values.sql',
+  '0081_backstage_extras.sql', '0084_live_refresh_laeuft_3min.sql', '0085_live_check_attempts.sql', '0087_live_check_block_9min.sql']
+const KETTE_VOR = `
+  create role anon; create role authenticated; create role service_role bypassrls;
+  create schema auth;
+  create function auth.uid() returns uuid language sql stable as $$ select nullif(current_setting('test.uid', true), '')::uuid $$;
+  create function auth.jwt() returns jsonb language sql stable as $$ select jsonb_build_object('aal', 'aal2') $$;
+  create function public.portal_is_allowed_admin() returns boolean language sql stable as
+    $$ select coalesce(auth.uid()::text = any(string_to_array(coalesce(current_setting('test.admins', true), ''), ',')), false) $$;
+  create function public.portal_access_ok() returns boolean language sql stable as $$ select true $$;
+  grant usage on schema auth to anon, authenticated; grant usage on schema public to anon, authenticated, service_role;
+  grant execute on function auth.uid() to anon, authenticated; grant execute on function auth.jwt() to anon, authenticated;
+  grant execute on function public.portal_is_allowed_admin() to anon, authenticated;
+  grant execute on function public.portal_access_ok() to anon, authenticated;
+`
+// Schritte einer Kette: '88' = Entwurf 0088, '89' = Entwurf 0089, 'r88'/'r89' = Rueckwege
+const schritt = (s) => { lade89(); return {'88': M, '89': M89, 'r88': BACK, 'r89': BACK89}[s] }
+// normierte md5 wie im 0089-Test (CR, Zeilenkommentare, Leerraum entfernt)
+const NORM = `select p.proname, md5(regexp_replace(regexp_replace(replace(p.prosrc, chr(13), ''), '[ ]*--[^'||chr(10)||']*'||chr(10), '', 'g'), '[[:space:]]+', ' ', 'g')) h,
+    pg_get_function_arguments(p.oid) args, p.prosecdef, p.proconfig, p.proacl::text acl
+  from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+  where n.nspname = 'public' and p.proname in ('live_decide', 'live_hide_for_me', 'live_unhide_for_me', 'live_request_check',
+    'live_check_attempt', 'live_lock_creator') order by 1`
 const A = '00000000-0000-4000-8000-00000000000a'   // Admin Nesip
 const B = '00000000-0000-4000-8000-00000000000b'   // zweiter Admin
 const SEC = 'sec_anna', ROOM = '7001'
@@ -65,12 +99,21 @@ const FIX_GRANTS = `
   grant execute on function public.live_request_check(text,text) to authenticated, service_role;
 `
 
-async function db({rule = 'streng', protokoll = true} = {}) {
+async function db({rule = 'streng', protokoll = true, kette = null} = {}) {
   const pg = new PGlite()
-  await pg.exec(BASE)
-  await pg.exec(FIX)
-  await pg.exec(FIX_GRANTS)
-  await pg.exec(M)
+  if (kette) {
+    // REGEL-0646: Produktionskette statt Fixture, danach die Schritte in der angegebenen Reihenfolge
+    await pg.exec(KETTE_VOR)
+    await pg.exec(read('supabase/migrations/0068_live_scouting.sql'))
+    await pg.exec(read('supabase/drafts/0071_zoe11_reservierung_ausblenden_ENTWURF.sql'))
+    for (const f of SPAETER) await pg.exec(read('supabase/migrations/' + f))
+    for (const s of kette) await pg.exec(schritt(s))
+  } else {
+    await pg.exec(BASE)
+    await pg.exec(FIX)
+    await pg.exec(FIX_GRANTS)
+    await pg.exec(M)
+  }
   if (rule !== 'streng') await pg.exec(`create or replace function public.live_take_live_rule() returns text language sql immutable as $$ select '${rule}'::text $$`)
   await pg.query(`select set_config('test.admins', $1, false)`, [A + ',' + B])
   // Versuchsprotokoll laeuft laenger als eine Stunde (Raster: vollStunde), anderer Markt/Raum
@@ -82,18 +125,18 @@ async function db({rule = 'streng', protokoll = true} = {}) {
     finally { await pg.exec('reset role') }
   }
   const start = Date.parse('2026-12-23T08:00:00Z')
-  const room = (over = {}) => pg.query(`insert into public.live_rooms (market, room_id, creator_id, handle, started_at, first_seen_at, status, status_at, in_master, is_team, check_requested_at)
-    values ($1,$2,$3,$4,$5,$5,$6,now() - $9::interval,$7,$8,$10)`,
+  const room = (over = {}) => pg.query(`insert into public.live_rooms (market, room_id, creator_id, handle, handle_seen_at, started_at, first_seen_at, status, status_at, in_master, is_team, check_requested_at, labels, source)
+    values ($1,$2,$3,$4,now(),$5,$5,$6,now() - $9::interval,$7,$8,$10,$11,'scout_feed')`,
     [over.market ?? 'DE', over.room ?? ROOM, over.creator === undefined ? SEC : over.creator, over.handle ?? 'anna', new Date(over.start ?? start).toISOString(),
-     over.status ?? 'live', over.inMaster ?? true, over.isTeam ?? false, over.ago ?? '30 seconds', over.req ?? null])
+     over.status ?? 'live', over.inMaster ?? true, over.isTeam ?? false, over.ago ?? '30 seconds', over.req ?? null, over.labels ?? []])
   const click = (uid = A, o = {}) => as('authenticated', uid, `select public.live_take_click($1,$2,$3,$4,$5) r`,
     [o.creator ?? SEC, o.market ?? 'DE', o.room ?? ROOM, o.session ?? start, o.version ?? 0]).then((r) => r[0].r)
   const finish = (id, uid = A) => as('authenticated', uid, `select public.live_take_finish($1) r`, [id]).then((r) => r[0].r)
   // eingespielte live_decide('green') auf denselben Daten, ohne Wirkung (Transaktion zurueckgerollt)
-  const decide = async (o = {}) => {
+  const decide = async (o = {}, uid = A, role = 'authenticated') => {
     await pg.exec('begin')
     try {
-      return (await as('authenticated', A, `select public.live_decide($1,$2,$3,'green',$4) r`,
+      return (await as(role, uid, `select public.live_decide($1,$2,$3,'green',$4) r`,
         [o.creator ?? SEC, o.market ?? 'DE', o.room ?? ROOM, o.version ?? 0]))[0].r
     } finally { await pg.exec('rollback') }
   }
@@ -421,6 +464,8 @@ test('Rueckweg entfernt nur die neuen Objekte; eingespielte Funktionen bleiben b
   assert.deepEqual(await defs(), vor)
   assert.deepEqual((await pg.query(`select proname from pg_proc where proname like 'live_take%'`)).rows, [])
   assert.equal((await pg.query(`select to_regclass('public.live_take_orders') t`)).rows[0].t, null)
+  // REGEL-0646: die gemeinsame Kandidatenregel bleibt (kein Rueckweg loescht sie)
+  assert.notEqual((await pg.query(`select to_regprocedure('public.live_ist_kandidat(text,boolean,text[])') f`)).rows[0].f, null)
   await pg.exec(BACK)
 })
 
@@ -1115,5 +1160,180 @@ test('v6.7 Pruefer A P3-2: Folge-finish nach dem Anhaengen in Fall c - positiv r
     assert.deepEqual(await h.decision(), d0, ergebnis)
     assert.equal(await h.attempts(), 0, ergebnis)
     assert.equal((await h.req()).toISOString(), r0, ergebnis)
+  }
+})
+
+// ── REGEL-0646 (Bauleitung 25.12., Variante A) ─────────────────────────────────────────────────────────
+// "neu" wird von live_decide('green') (0089) nach derselben Kandidatenregel behandelt wie im Klick und Abschluss
+// (live_ist_kandidat). Gleichheit heisst auch: dieselben echten Abweisungen. Gepruefte Reihenfolgen: 0089 vor 0088
+// und 0088 vor 0089 (Produktionskette 0068/0071/0076-0087, 0089 per git show aus REF89).
+const REIHEN = [['89', '88'], ['88', '89']]
+const NEU = {inMaster: false, labels: ['neu']}
+const X = '00000000-0000-4000-8000-0000000000ff'   // angemeldet, kein Admin, kein Scout-Zugang
+const masterZahl = (h) => h.pg.query(`select count(*)::int n from public.live_rooms where in_master`).then((r) => r.rows[0].n)
+const fehler = async (p) => { try { await p; return 'kein_fehler' } catch (e) { return /permission denied/.test(e.message) ? 'permission_denied' : /not_allowed/.test(e.message) ? 'not_allowed' : e.message } }
+
+test('REGEL-0646 Positivkontrolle: "neu" ohne Master, frische positive Pruefung, Markt -> Klick und Abschluss reservieren wie live_decide', async () => {
+  for (const kette of REIHEN) {
+    const h = await db({kette})
+    await h.room(NEU)
+    const c = await h.click()
+    assert.equal(c.ok, true, kette + ' ' + JSON.stringify(c))
+    await h.seen(); await h.befund('eligible')
+    const d = await h.decide()
+    assert.equal(d.ok, true, kette + ' live_decide ' + JSON.stringify(d))
+    const f = await h.finish(c.order)
+    assert.deepEqual([f.ok, f.state], [true, 'erledigt'], kette + ' ' + JSON.stringify(f))
+    assert.equal((await h.decision()).state, 'green')
+    assert.equal(await masterZahl(h), 0, kette + ': Masterliste unveraendert')
+  }
+})
+
+// Abweisungen: [Fall, Vorbereitung vor dem Klick, Klick-Optionen, erwarteter Klickgrund (null = Klick ok),
+//               Vorbereitung nach dem Klick (Abschluss), live_decide-Optionen, erwarteter live_decide-Grund,
+//               erwarteter Abschluss [state, reason]]
+const neuerRaum = (h) => h.room(NEU)
+const belegFrisch = async (h) => { await h.seen(); await h.befund('eligible') }
+const ABWEISUNG = [
+  ['backstage_allein_klick', (h) => h.room({inMaster: false, labels: ['backstage'], req: new Date(Date.now() - 30_000).toISOString()}), {}, 'not_candidate',
+    belegFrisch, {}, 'not_candidate', null],
+  ['backstage_allein_abschluss', neuerRaum, {}, null,
+    async (h) => { await h.pg.query(`update public.live_rooms set labels = '{backstage}'`); await belegFrisch(h) }, {}, 'not_candidate', ['abgelehnt', 'not_candidate']],
+  ['eigener_creator_anderer_raum_klick', async (h) => { await h.room(NEU); await h.room({room: '7009', isTeam: true, inMaster: false, ago: '1 hour'}) }, {}, 'not_candidate',
+    belegFrisch, {}, 'not_candidate', null],
+  ['eigener_creator_fr_klick', async (h) => { await h.room(NEU); await h.room({market: 'FR', room: '4002', isTeam: true, inMaster: false, ago: '1 hour'}) }, {}, 'not_candidate',
+    belegFrisch, {}, 'not_candidate', null],
+  ['eigener_creator_fr_abschluss', neuerRaum, {}, null,
+    async (h) => { await h.room({market: 'FR', room: '4002', isTeam: true, inMaster: false, ago: '1 hour'}); await belegFrisch(h) }, {}, 'not_candidate', ['abgelehnt', 'not_candidate']],
+  ['falscher_markt_klick', neuerRaum, {market: 'FR'}, 'room_unknown', belegFrisch, {market: 'FR'}, 'room_unknown', null],
+  ['falscher_markt_abschluss', neuerRaum, {}, null,
+    async (h) => { await belegFrisch(h); await h.pg.query(`update public.live_rooms set market = 'FR'`) }, {}, 'room_unknown', ['abgelehnt', 'room_unknown']],
+  ['beleg_fehlt', neuerRaum, {}, null, (h) => h.seen(), {}, 'check_not_fresh', ['offen', 'wartet']],
+  ['beleg_veraltet', neuerRaum, {}, null, async (h) => {
+    await belegFrisch(h)
+    await h.pg.query(`update public.live_eligibility_checks set checked_at = checked_at - interval '4 minutes'`)
+    await h.pg.query(`update public.live_rooms set check_requested_at = check_requested_at - interval '5 minutes'`)
+    await h.pg.query(`update public.live_take_orders set request_at = request_at - interval '5 minutes'`) }, {}, 'check_not_fresh', ['abgelehnt', 'beleg_ungueltig']],
+  ['beleg_fremd', neuerRaum, {}, null, async (h) => {
+    await h.seen(); await h.befund('eligible', {ago: '2 seconds'}); await h.befund('eligible', {roomId: '7002', source: 'pruefdienst_auto'}) },
+    {}, 'check_not_fresh', ['offen', 'wartet']],
+  ['beleg_negativ', neuerRaum, {}, null, async (h) => { await h.seen(); await h.befund('not_eligible') }, {}, 'check_not_fresh', ['abgelehnt', 'nicht_einladbar']],
+  ['live_alt_klick', (h) => h.room({...NEU, ago: '4 minutes', req: new Date(Date.now() - 30_000).toISOString()}), {}, 'live_not_fresh',
+    (h) => h.befund('eligible'), {}, 'live_not_fresh', null],
+  ['live_alt_abschluss', neuerRaum, {}, null, async (h) => {
+    await belegFrisch(h); await h.pg.query(`update public.live_rooms set status_at = now() - interval '4 minutes'`) }, {}, 'live_not_fresh', ['offen', 'wartet_sichtung_fehlt']],
+  ['keine_anforderung', neuerRaum, {}, null, async (h) => {
+    await belegFrisch(h); await h.pg.query(`update public.live_rooms set check_requested_at = null`) }, {}, 'check_not_requested', ['offen', 'anforderung_unklar']],
+]
+
+test('REGEL-0646 Abweisungen: Klick und Abschluss lehnen ab, wo live_decide (0089) ablehnt - beide Reihenfolgen', async () => {
+  for (const kette of REIHEN) {
+    for (const [name, vor, klickOpt, klickSoll, nach, decOpt, decSoll, finSoll] of ABWEISUNG) {
+      const h = await db({kette})
+      await vor(h)
+      const c = await h.click(A, klickOpt)
+      const tag = kette + ' ' + name
+      if (klickSoll) assert.deepEqual([c.ok, c.reason], [false, klickSoll], tag + ' Klick ' + JSON.stringify(c))
+      else assert.equal(c.ok, true, tag + ' Klick ' + JSON.stringify(c))
+      await nach(h)
+      const d = await h.decide(decOpt)
+      assert.deepEqual([d.ok, d.reason], [false, decSoll], tag + ' live_decide ' + JSON.stringify(d))
+      if (finSoll) {
+        const f = await h.finish(c.order)
+        assert.deepEqual([f.state, f.reason], finSoll, tag + ' Abschluss ' + JSON.stringify(f))
+        assert.equal((await h.finish(c.order)).state === 'erledigt', false, tag)
+      }
+      assert.equal(await h.decision(), undefined, tag + ': keine Reservierung')
+      assert.equal(await masterZahl(h), 0, tag + ': Masterliste unveraendert')
+    }
+  }
+})
+
+test('REGEL-0646 fehlende Berechtigung: Nicht-Admin und anon - Klick, Abschluss und live_decide abgewiesen', async () => {
+  for (const kette of REIHEN) {
+    const h = await db({kette})
+    await h.room(NEU)
+    assert.equal(await fehler(h.click(X)), 'not_allowed', kette + ' Klick X')
+    assert.equal(await fehler(h.as('anon', null, `select public.live_take_click($1,'DE',$2,$3,0)`, [SEC, ROOM, h.start])), 'permission_denied', kette + ' Klick anon')
+    const c = await h.click()
+    assert.equal(c.ok, true)
+    await h.seen(); await h.befund('eligible')
+    assert.equal(await fehler(h.finish(c.order, X)), 'not_allowed', kette + ' Abschluss X')
+    assert.equal(await fehler(h.as('anon', null, `select public.live_take_finish($1)`, [c.order])), 'permission_denied', kette + ' Abschluss anon')
+    assert.equal((await h.finish(c.order, B)).reason, 'not_owner', kette + ' Abschluss fremder Admin')
+    // ohne Testtransaktion (decide rollt zurueck; ein Fehler darin wuerde das reset role verdecken), Aufruf wirkt nicht
+    const dec = (role, uid) => h.as(role, uid, `select public.live_decide($1,'DE',$2,'green',0)`, [SEC, ROOM])
+    assert.equal(await fehler(dec('authenticated', X)), 'not_allowed', kette + ' live_decide X')
+    assert.equal(await fehler(dec('anon', null)), 'permission_denied', kette + ' live_decide anon')
+    assert.equal(await h.decision(), undefined)
+    // Gegenprobe: derselbe Auftrag reserviert fuer den berechtigten Admin
+    assert.equal((await h.finish(c.order)).state, 'erledigt', kette)
+  }
+})
+
+test('REGEL-0646 Reihenfolge: solange live_decide die gemeinsame Regel nicht nutzt, bleibt "neu" auch im Klick/Abschluss not_candidate', async () => {
+  // Produktion (Fixture) + 0088 allein, Kette + 0088 allein, und 0089 wieder zurueckgerollt (beide Reihenfolgen)
+  for (const opt of [{}, {kette: ['88']}, {kette: ['89', '88', 'r89']}, {kette: ['88', '89', 'r89']}]) {
+    const tag = JSON.stringify(opt)
+    {
+      const h = await db(opt)
+      await h.room(NEU)
+      assert.equal((await h.click()).reason, 'not_candidate', tag + ' Klick')
+      await belegFrisch(h)
+      assert.equal((await h.decide()).reason, 'not_candidate', tag + ' live_decide')
+    }
+    {
+      // Abschluss: Klick noch mit Master, danach faellt der Raum aus der Masterliste (nur "neu")
+      const h = await db(opt)
+      await h.room({inMaster: true, labels: ['neu']})
+      const c = await h.click()
+      assert.equal(c.ok, true, tag)
+      await h.pg.query(`update public.live_rooms set in_master = false`)
+      await belegFrisch(h)
+      assert.equal((await h.decide()).reason, 'not_candidate', tag + ' live_decide')
+      assert.deepEqual(await h.finish(c.order).then((f) => [f.state, f.reason]), ['abgelehnt', 'not_candidate'], tag + ' Abschluss')
+      assert.equal(await h.decision(), undefined, tag)
+    }
+  }
+})
+
+test('REGEL-0646 Rechte: live_ist_kandidat und live_take_regel_aktiv fuer anon/authenticated gesperrt', async () => {
+  for (const opt of [{}, {kette: ['89', '88']}, {kette: ['88', '89']}]) {
+    const h = await db(opt)
+    for (const f of [`public.live_ist_kandidat('sec_anna', true, '{}')`, `public.live_take_regel_aktiv()`])
+      for (const role of ['anon', 'authenticated'])
+        assert.equal(await fehler(h.as(role, A, `select ${f}`)), 'permission_denied', JSON.stringify(opt) + ' ' + f + ' ' + role)
+    assert.equal((await h.pg.query(`select public.live_take_regel_aktiv() a`)).rows[0].a, !!opt.kette, JSON.stringify(opt))
+  }
+})
+
+test('REGEL-0646 live_ist_kandidat in 0088 wortgleich zu 0089 (inkl. revoke)', async () => {
+  lade89()
+  const block = (sql) => {
+    const a = sql.indexOf('create or replace function public.live_ist_kandidat(')
+    const e = sql.indexOf('from public, anon, authenticated;', sql.indexOf('revoke execute on function public.live_ist_kandidat', a))
+    assert.ok(a >= 0 && e > a)
+    return sql.slice(a, e + 'from public, anon, authenticated;'.length)
+  }
+  assert.equal(block(M), block(M89))
+  // erste Nutzung erst nach der Definition
+  assert.ok(M.indexOf('public.live_ist_kandidat(p_creator_id') > M.indexOf('create or replace function public.live_ist_kandidat('))
+})
+
+test('REGEL-0646 Rueckwege in allen vier Kombinationen: Ausgangsstand normiert, live_ist_kandidat bleibt gesperrt', async () => {
+  const basis = (await (await db({kette: []})).pg.query(NORM)).rows
+  assert.equal(basis.find((r) => r.proname === 'live_decide').h, 'f00809b75e5f2d41d1495134bf394c41')
+  for (const ein of REIHEN) {
+    for (const zur of [['r88', 'r89'], ['r89', 'r88']]) {
+      const tag = ein.join('>') + ' / ' + zur.join('>')
+      const h = await db({kette: [...ein, ...zur]})
+      assert.deepEqual((await h.pg.query(NORM)).rows, basis, tag)
+      assert.deepEqual((await h.pg.query(`select proname from pg_proc where proname like 'live_take%'`)).rows, [], tag)
+      const r = (await h.pg.query(`select to_regclass('public.live_take_orders') o, to_regclass('public.portal_scout_access') s,
+        to_regprocedure('public.live_ist_kandidat(text,boolean,text[])')::text k`)).rows[0]
+      assert.deepEqual(r, {o: null, s: null, k: 'live_ist_kandidat(text,boolean,text[])'}, tag)
+      for (const role of ['anon', 'authenticated'])
+        assert.equal(await fehler(h.as(role, A, `select public.live_ist_kandidat('x', true, '{}')`)), 'permission_denied', tag + ' ' + role)
+    }
   }
 })

@@ -1,4 +1,19 @@
--- 0088 ENTWURF v6.7 · B1 „Bestätigen“: manueller Klick als eigener, gebundener Auftrag (einheitlicher Weg)
+-- 0088 ENTWURF v6.8 · B1 „Bestätigen“: manueller Klick als eigener, gebundener Auftrag (einheitlicher Weg)
+-- v6.8 (REGEL-0646, Bauleitung 25.12., Variante A): GRUNDSATZ NEU. Klick und Abschluss nutzen dieselbe Kandidatenregel
+--   wie live_decide('green') nach 0089: public.live_ist_kandidat (Masterliste ODER Label "neu"; "backstage" allein nie;
+--   eigener Creator mit irgendeiner is_team-Zeile nie). live_take_* reserviert weiterhin in KEINEM Fall, in dem die
+--   eingespielte live_decide('green') bei denselben Daten ablehnt; alle uebrigen Pruefungen (Berechtigung
+--   portal_is_allowed_admin, Markt, Frische, Raumbeleg, Sitzung, Version) unveraendert. Kein Weg mit schwaecheren Regeln.
+--   Reihenfolge („erst zusammen mit oder nach 0089“) zur LAUFZEIT erzwungen, nicht ueber die Einspielreihenfolge:
+--   live_take_regel_aktiv() prueft, ob die EINGESPIELTE live_decide die gemeinsame Regel aufruft. Nur dann gilt "neu" ohne
+--   Master auch im Klick/Abschluss; sonst (0088 allein, oder 0089 zurueckgerollt) wie vor 0089 nur die Masterliste.
+--   Begruendung: haelt die Gleichheit in JEDEM Zustand (0088 vor 0089, 0089 vor 0088, 0089-Rueckweg bei bestehendem
+--   0088, jede Rueckweg-Reihenfolge), ohne dass ein Einspielfehler noetig ist; ein Abbruch beim Einspielen haette den
+--   spaeteren 0089-Rueckweg nicht abgedeckt. Empfohlen bleibt: 0089 vor oder mit 0088, Rueckweg 0088 vor 0089.
+--   live_ist_kandidat wortgleich zu 0089 (security invoker, fuer public/anon/authenticated gesperrt), kein Rueckweg loescht sie.
+--   Abweichende Gruende gegenueber live_decide (Pruefreihenfolge von 0088 unveraendert): fehlender/fremder Beleg ->
+--   Auftrag wartet ('wartet'), veralteter -> 'beleg_ungueltig', negativer -> 'nicht_einladbar', LIVE alt im Abschluss ->
+--   'wartet_sichtung_fehlt', keine Anforderung im Abschluss -> 'anforderung_unklar'; der Klick selbst reserviert nie.
 -- v6.7 (Codex P3, Pruefer B P3-1/P3-2 zu 4333a0d): Nachholweg prueft das Sichtungsalter gegen die Uhrzeit;
 -- eigene Anforderung mit verbrauchter Wiederholung bis 21 Min. gehalten; neue Antwort aus der Sperrwartezeit -> anhaengen.
 -- v6.6 (Codex P2/P3 zu 9685996): Antwort aus der Sperrwartezeit schuetzt die Anforderung (Schutzregel und Totpruefung
@@ -82,6 +97,32 @@
 -- Nicht geändert: live_decide, live_request_check, live_check_attempt, live_eligibility_checks, live_rooms.
 
 begin;
+
+-- v6.8 (REGEL-0646): gemeinsame Kandidatenregel. GLEICHE Definition wie 0089 (wortgleich aus 0089 @ d0e8c5d/ff02c7e,
+-- inkl. revoke; ein Test vergleicht beide Bloecke). create or replace: die Reihenfolge 0088/0089 ist fuer die Funktion
+-- egal, wer zuletzt einspielt, setzt denselben Inhalt. KEIN Rueckweg (weder 0088 noch 0089) loescht sie.
+create or replace function public.live_ist_kandidat(p_creator_id text, p_in_master boolean, p_labels text[])
+returns boolean
+language sql stable security invoker
+set search_path = pg_catalog, public
+as $$
+  select (coalesce(p_in_master, false) or 'neu' = any(coalesce(p_labels, '{}'::text[])))
+     and not exists (select 1 from public.live_rooms t where t.creator_id = p_creator_id and t.is_team)
+$$;
+revoke execute on function public.live_ist_kandidat(text, boolean, text[]) from public, anon, authenticated;
+
+-- v6.8 (REGEL-0646, Reihenfolge): "neu" gilt im Klick/Abschluss nur, solange die EINGESPIELTE live_decide dieselbe
+-- Regel nutzt (0089 eingespielt, nicht zurueckgerollt). Sonst gilt wie in der Produktion vor 0089 nur die Masterliste.
+-- Geprueft am Funktionstext ohne Zeilenkommentare (genau der Aufruf aus 0089). Fehlt live_decide oder der Aufruf:
+-- false (fail-closed, strenger, nie schwaecher als live_decide).
+create or replace function public.live_take_regel_aktiv() returns boolean
+  language sql stable security definer set search_path to 'pg_catalog', 'public' as $$
+  select coalesce((
+    select regexp_replace(p.prosrc, '--[^\n]*', '', 'g')
+           ~ 'if\s+not\s+public\.live_ist_kandidat\(\s*p_creator_id\s*,\s*r\.in_master\s*,\s*r\.labels\s*\)\s+then\s+return\s+jsonb_build_object\(\s*''ok''\s*,\s*false\s*,\s*''reason''\s*,\s*''not_candidate''\s*\)'
+      from pg_catalog.pg_proc p
+     where p.oid = to_regprocedure('public.live_decide(text,text,text,text,integer)')), false)
+$$;
 
 create table if not exists public.live_take_orders (
   id bigint generated always as identity primary key,
@@ -362,7 +403,10 @@ begin
   if date_trunc('milliseconds', coalesce(r.started_at, r.first_seen_at)) <> date_trunc('milliseconds', v_session) then
     return jsonb_build_object('ok', false, 'reason', 'session_changed');
   end if;
-  if not r.in_master or exists (select 1 from public.live_rooms t where t.creator_id = p_creator_id and t.is_team) then
+  -- v6.8 (REGEL-0646): gemeinsame Kandidatenregel wie live_decide (0089); "neu" ohne Master nur, wenn die
+  -- eingespielte live_decide dieselbe Regel nutzt (live_take_regel_aktiv), sonst wie vor 0089 nur Masterliste
+  if not public.live_ist_kandidat(p_creator_id, r.in_master, r.labels)
+     or not (r.in_master or public.live_take_regel_aktiv()) then
     return jsonb_build_object('ok', false, 'reason', 'not_candidate');
   end if;
   if r.status <> 'live' or r.status_at > v_now or r.status_at < v_now - public.live_take_klick_frist() then
@@ -509,7 +553,9 @@ begin
   if r.status = 'ended' then
     perform public.live_take_close(o.id, 'abgelehnt', 'ended');
     return jsonb_build_object('ok', false, 'state', 'abgelehnt', 'reason', 'ended'); end if;
-  if exists (select 1 from public.live_rooms t where t.creator_id = o.creator_id and t.is_team) or not r.in_master then
+  -- v6.8 (REGEL-0646): dieselbe Kandidatenregel wie im Klick und in live_decide (0089), gegen die AKTUELLE Raumzeile
+  if not public.live_ist_kandidat(o.creator_id, r.in_master, r.labels)
+     or not (r.in_master or public.live_take_regel_aktiv()) then
     perform public.live_take_close(o.id, 'abgelehnt', 'not_candidate');
     return jsonb_build_object('ok', false, 'state', 'abgelehnt', 'reason', 'not_candidate'); end if;
   if exists (select 1 from public.live_rooms x where x.creator_id = o.creator_id and x.room_id <> o.room_id
@@ -708,6 +754,7 @@ revoke all on function public.live_take_anfordern(text, text, text) from public,
 revoke all on function public.live_take_halten(text, text, text, timestamptz, timestamptz) from public, anon, authenticated, service_role;
 revoke all on function public.live_take_tot_ab() from public, anon, authenticated;
 revoke all on function public.live_take_erneuern_ab() from public, anon, authenticated;
+revoke all on function public.live_take_regel_aktiv() from public, anon, authenticated, service_role;
 revoke all on function public.live_take_click(text, text, text, bigint, integer) from public, anon;
 revoke all on function public.live_take_finish(bigint) from public, anon;
 revoke all on function public.live_take_cancel(bigint) from public, anon;
