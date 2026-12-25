@@ -27,6 +27,27 @@ test('ohne Euler-Meldung: unveraendert room_ws (heute: gesperrt)', () => {
   }
 })
 
+test('room_ws: neuer Markterfolg ersetzt eine aeltere ALL-Sperranzeige nur im bestaetigten Markt', () => {
+  const ok = {...altLeser[1], lastSuccessAt: min(2), reportedAt: min(1)}
+  const rows = [altLeser[0], ok, altLeser[2]]
+  assert.equal(V.captureState(rows, 'DE', NOW), 'ok')
+  assert.equal(V.captureState(rows, 'FR', NOW), 'blocked')
+  assert.equal(V.captureState(rows, 'DE', NOW + 20 * 60_000), 'stale')
+  assert.equal(V.captureState([...rows, euler('DE', 'blocked', {err: 1})], 'DE', NOW), 'blocked')
+})
+
+test('room_ws: kein Aufheben durch Zeitablauf, Gleichstand, alten Erfolg oder unplausible Zeit', () => {
+  const block = {...altLeser[0], reportedAt: min(3)}
+  const ok = {...altLeser[1], lastSuccessAt: min(2), reportedAt: min(1)}
+  for (const patch of [{lastSuccessAt: min(3)}, {lastSuccessAt: min(10)}, {lastSuccessAt: min(-1)},
+    {reportedAt: min(-1)}, {lastSuccessAt: null}, {state: 'degraded'}, {state: 'error'}]) {
+    assert.equal(V.captureState([block, {...ok, ...patch}], 'DE', NOW), 'blocked')
+  }
+  for (const patch of [{reportedAt: null, lastErrorAt: null}, {lastErrorAt: min(1)}, {market: 'DE'}]) {
+    assert.equal(V.captureState([{...block, ...patch}, ok], 'DE', NOW), 'blocked')
+  }
+})
+
 test('frische eigene Euler-Meldung "ok" ueberlagert die alte Sperre des alten Lesers', () => {
   const rows = [...altLeser, euler('DE', 'ok', {ok: 1})]
   assert.equal(V.captureState(rows, 'DE', NOW), 'ok')

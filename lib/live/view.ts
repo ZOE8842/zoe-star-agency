@@ -181,8 +181,23 @@ export function sourceState(
   now: number,
   staleMs = 12 * 60_000,
 ): SourceState {
-  const own = rows.filter((r) => r.service === service && (r.market === market || r.market === "ALL"));
+  let own = rows.filter((r) => r.service === service && (r.market === market || r.market === "ALL"));
   if (own.length === 0) return "not_connected";
+  // Ein neuer erfolgreicher Raum im Markt widerlegt die frühere globale
+  // Sperranzeige nur dort. Weder Zeitablauf noch ein neuer Bericht allein
+  // sind ein Erfolg. Verbindungssteuerung und Euler bleiben unabhängig.
+  if (service === "room_ws" && market !== "ALL") {
+    const success = own.find((r) => r.market === market && r.state === "ok");
+    const at = success?.lastSuccessAt;
+    const report = success?.reportedAt;
+    if (at != null && report != null && at <= now && report <= now) {
+      own = own.filter((r) => {
+        if (r.market !== "ALL" || r.state !== "blocked") return true;
+        const blockedAt = Math.max(r.lastErrorAt ?? -Infinity, r.reportedAt ?? -Infinity);
+        return !(Number.isFinite(blockedAt) && at > blockedAt && report > blockedAt);
+      });
+    }
+  }
   if (own.some((r) => r.state === "blocked")) return "blocked";
   const base = healthBase(own, now, staleMs);
   // Scout-Feed ausserhalb des Fensters (oder in der Anlaufzeit): planmaessig
