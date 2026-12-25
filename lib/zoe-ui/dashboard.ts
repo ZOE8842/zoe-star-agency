@@ -44,6 +44,8 @@ export interface DashMetric {
   step?: number;
   /** Grund bei "–" oder Hinweis zur Genauigkeit */
   note?: string;
+  /** Messzeit in Millisekunden, wenn die Team-Liste die LIVE-Kachel liefert. */
+  teamMeasuredAt?: number;
   /** Bezugszeitraum in Worten, z. B. "gestern, ganzer Tag" */
   period: string;
   source: string;

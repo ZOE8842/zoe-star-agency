@@ -632,12 +632,13 @@ function fillPartialOverview(info: OwnInfo, overview: SnapRow | null, latest: Li
 
 // Quellenangabe der Kachel "Jetzt LIVE", wenn teamNow die Liste ersetzt oder ergaenzt hat.
 // R2 (Codex/Pruefer P2): ergaenzte Liste nicht als "vollstaendige Team-Liste, Stand unbekannt" ausgeben.
-function teamTileSource(t: OwnInfo): { note: string; source: string } {
+function teamTileSource(t: OwnInfo): { note: string; source: string; teamMeasuredAt?: number } {
   const at = (ms?: number) => ms ? formatLocal(new Date(ms).toISOString(), TZ) : "unbekannt";
-  return t.pageOneAt
+  const label = t.pageOneAt
     ? { note: `Übersicht ${at(t.pageOneAt)} (Seite 1) ergänzt aus Team-Liste, Stand ${at(t.teamAt)}`,
         source: "Backstage Jetzt LIVE (Übersicht Seite 1 + Team)" }
     : { note: `vollständige Team-Liste, Stand ${at(t.teamAt)}`, source: "Backstage Jetzt LIVE (Team, alle Seiten)" };
+  return { ...label, teamMeasuredAt: t.teamAt };
 }
 
 // Team-Felder je Profil aus dem Team-Stand ergaenzen (gleicher oder aelterer Stand als die
