@@ -20,7 +20,7 @@ function fixture({ recipients = rows, current = week, access = true, reject = fa
   const calls = [], writes = [], mod = {};
   const sb = { async rpc(name, data) {
     calls.push(name);
-    if (name === "push_admin_week") return { data: { ok: true, campaign_id: "runde", campaign: {roster_complete:true}, rows: recipients } };
+    if (name === "push_admin_week") return { data: { ok: true, campaign_id: "runde", campaign: {roster_complete:true,roster_synced_at:new Date().toISOString()}, rows: recipients } };
     if (name === "push_admin_link" || name === "push_admin_revoke") {
       writes.push([data.p_creator_id, data.p_expected_revision]);
       return { data: reject ? {ok:false,reason:"stale_revision"} : {ok:true,revision:4} };
@@ -28,6 +28,7 @@ function fixture({ recipients = rows, current = week, access = true, reject = fa
     throw Error("Unerwartete Aktion");
   }};
   const deps = {
+    "@/lib/push/admin": require("jiti")(__filename,{alias:{"@":root}})(path.join(root,"lib/push/admin.ts")),
     "node:crypto": { randomBytes: () => ({ toString: () => "synthetisch" }) },
     "@/lib/supabase/auth-helpers": { requireAdmin: async () => ({ supabase: sb }) },
     "@/lib/live/access-once": { hasLiveAccess: async () => access },

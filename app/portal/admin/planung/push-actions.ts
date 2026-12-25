@@ -84,9 +84,9 @@ export async function createLinksAction(reissue: unknown, expectedWeek: unknown)
   if (expectedWeek !== week) return WRONG_WEEK;
   const { data, error } = await sb.rpc("push_admin_week", { p_market: "DE", p_week_start: week });
   if (error) return isMissingRelation(error) ? NOT_CONNECTED : { ok: false, message: "Übersicht nicht lesbar." };
-  const d = data as { ok?: boolean; campaign_id?: string; campaign?: { roster_complete?: boolean }; rows?: { creator_id: string; handle: string; language: string; eligible: boolean; link: string; link_revision: number; status: string }[] };
+  const d = data as { ok?: boolean; campaign_id?: string; campaign?: RosterStamp; rows?: { creator_id: string; handle: string; language: string; eligible: boolean; link: string; link_revision: number; status: string }[] };
   if (!d?.ok || !d.campaign_id) return { ok: false, message: "Erst die Wochenliste übernehmen." };
-  if (!d.campaign?.roster_complete) return { ok: false, message: "Wochenliste unvollständig, keine Links." };
+  if (!rosterReady(d.campaign, d.rows)) return STALE_ROSTER;
   // 1.5: fester Ursprung statt Host-Header (kein Einschleusen fremder Domains in persönliche Links)
   const origin = process.env.ZOE_PUSH_ORIGIN ?? "";
   let okOrigin = false;
@@ -178,7 +178,7 @@ async function foldPlan(sr: NonNullable<ReturnType<typeof foldClient>>, week: st
     reviewOnly ? { data: {}, error: null } : sr.rpc("push_send_stand", { p_week_start: week }),
   ]);
   if (plan.error || stand.error) return null;
-  const p = plan.data as { ok?: boolean; roster_complete?: boolean; rows?: FoldPlanRow[] };
+  const p = plan.data as RosterStamp & { ok?: boolean; rows?: FoldPlanRow[] };
   // Bei der Nachsicht weder eine fehlende Runde noch eine alte RPC ohne Auftragsstatus als leere Liste ausgeben.
   if (reviewOnly && (!p?.ok || !Array.isArray(p.rows) || p.rows.some(r => typeof r.order_offen !== "boolean"))) return null;
   if (!p?.ok) return { offen: [] as { creatorId: string; handle: string }[], klaeren: [] as Klaeren[], stand: {}, vollstaendig: false };
@@ -195,7 +195,7 @@ async function foldPlan(sr: NonNullable<ReturnType<typeof foldClient>>, week: st
     .filter((r) => r.origin !== "test" && r.device_status !== null && KLAEREN.has(r.device_status) && r.order_offen === false)
     .map((r) => ({ creatorId: r.creator_id, handle: r.handle, status: r.device_status as string }))
     .sort((a, b) => a.creatorId.localeCompare(b.creatorId));
-  return { offen, klaeren, stand: (stand.data ?? {}) as Record<string, number>, vollstaendig: !!p.roster_complete };
+  return { offen, klaeren, stand: (stand.data ?? {}) as Record<string, number>, vollstaendig: rosterReady(p, p.rows) };
 }
 
 export async function foldVersandPlanAction(expectedWeek: unknown): Promise<Fail | { ok: true; week: string; offen: { creatorId: string; handle: string }[]; klaeren: Klaeren[]; stand: Record<string, number> }> {
@@ -207,7 +207,7 @@ export async function foldVersandPlanAction(expectedWeek: unknown): Promise<Fail
   if (!sr) return { ok: false, message: "Sendeweg nicht verbunden (Server-Schlüssel fehlt)." };
   const p = await foldPlan(sr, week);
   if (!p) return { ok: false, message: "Sendeweg nicht verbunden (0077/0086 nicht eingespielt)." };
-  if (!p.vollstaendig) return { ok: false, message: "Wochenliste unvollständig. Erst die Wochenliste übernehmen." };
+  if (!p.vollstaendig) return STALE_ROSTER;
   return { ok: true, week, offen: p.offen, klaeren: p.klaeren, stand: p.stand };
 }
 

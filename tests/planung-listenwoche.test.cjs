@@ -31,11 +31,11 @@ function fixture(snapshot = {}, access = true, roster = recent) {
     "@supabase/supabase-js": { createClient: () => sb },
     "@/lib/push/yang": { buildYang: () => { calls.push({name:"buildYang"}); return {items:[],text:""}; } },
   };
-  for (const key of ["push/roster","push/time","push/admin","planung/core"]) {
+  for (const key of ["push/roster","push/time","push/admin","planung/core","push/dates","push/rules"]) {
     deps["@/lib/"+key] = load(path.join(root,"lib",key+".ts"));
   }
   new Function("exports","require","process","Date",outputText)(mod,k => deps[k] ?? {},
-    {env:{NEXT_PUBLIC_SUPABASE_URL:"https://example.invalid",SUPABASE_SERVICE_ROLE_KEY:"test"}}, Clock);
+    {env:{ZOE_PUSH_ORIGIN:"https://example.invalid",NEXT_PUBLIC_SUPABASE_URL:"https://example.invalid",SUPABASE_SERVICE_ROLE_KEY:"test"}}, Clock);
   return { mod, calls };
 }
 for (const name of ["syncWeekRosterAction","yangExportAction","foldVersandPlanAction"]) {
@@ -90,4 +90,28 @@ test("Yang erzeugt bei lückenhaftem oder veraltetem Stand keine Liste", async (
   const f = fixture({},true,{...recent,roster_synced_at:new Date(now-48*3600000).toISOString()});
   assert.equal((await f.mod.yangExportAction(week)).ok,true);
   assert.equal(f.calls.at(-1).name,"buildYang");
+});
+
+test("Linkfolge und Fold-Vorschau stoppen bei ungültigem Abgleich vor jeder Änderung", async () => {
+  for (const roster of unsafeRosters) {
+    for (const invoke of [
+      m => m.createLinksAction([],week),
+      m => m.createLinksAction(["11111"],week),
+      m => m.foldVersandPlanAction(week),
+      m => m.foldVersandAction(["11111"],"SENDEN 1",week),
+    ]) {
+      const f=fixture({},true,roster);
+      const result=await invoke(f.mod);
+      assert.equal(result.ok,false);
+      assert.match(result.message,/Wochenliste/);
+      assert.ok(f.calls.every(c=>["push_admin_week","push_device_plan","push_send_stand"].includes(c.name)));
+    }
+  }
+});
+test("Bei genau 48 Stunden bleibt die Vorschau erreichbar und nach Ablauf die Nachsicht", async () => {
+  const valid=fixture({},true,{...recent,roster_synced_at:new Date(now-48*3600000).toISOString()});
+  assert.equal((await valid.mod.foldVersandPlanAction(week)).ok,true);
+  const old=fixture({},true,unsafeRosters.at(-1));
+  assert.equal((await old.mod.deviceKlaerenAction(true)).ok,true);
+  assert.deepEqual(old.calls.map(c=>c.name),["push_device_plan"]);
 });
