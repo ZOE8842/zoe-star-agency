@@ -52,17 +52,21 @@ export function CreateGroupForm({ members }: { members: MemberOption[] }) {
       return;
     }
     startTransition(async () => {
-      const r = await createGroupConversation({
-        title: title.trim(),
-        type,
-        memberIds: [...selected],
-      });
-      if (!r.ok) {
-        setError(r.error ?? "Fehler.");
-        return;
+      try {
+        const r = await createGroupConversation({
+          title: title.trim(),
+          type,
+          memberIds: [...selected],
+        });
+        if (!r.ok) {
+          setError(r.error ?? "Fehler.");
+          return;
+        }
+        router.push(r.id ? `/portal/admin/inbox/groups/${r.id}` : "/portal/admin/inbox/groups");
+        router.refresh();
+      } catch {
+        setError("Keine Bestätigung erhalten. Bitte vor einem neuen Versuch die Gruppe prüfen.");
       }
-      router.push(r.id ? `/portal/admin/inbox/groups/${r.id}` : "/portal/admin/inbox/groups");
-      router.refresh();
     });
   }
 

@@ -63,6 +63,32 @@ async function requireConversationMember(conversationId: string) {
   return { user, role: member.role, profileRole };
 }
 
+const invalidSelection = { ok: false, error: "Mitgliederauswahl nicht mehr verfügbar. Bitte neu laden." };
+const memberChangeFailed = { ok: false, error: "Änderung nicht bestätigt. Bitte die Mitgliederliste neu laden." };
+const profileKey = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+
+async function activeProfiles(sb: ReturnType<typeof admin>, ids: string[]) {
+  if (!ids.length || ids.some(id => typeof id !== "string" || !profileKey.test(id))) return false;
+  for (let i = 0; i < ids.length; i += 60) {
+    const group = ids.slice(i, i + 60);
+    const result = await sb.from("profiles").select("id", { count: "exact", head: true })
+      .in("role", ["creator", "manager", "admin"]).eq("status", "active").in("id", group);
+    if (result.error || result.count !== group.length) return false;
+  }
+  return true;
+}
+
+async function isGroup(sb: ReturnType<typeof admin>, id: string) {
+  const result = await sb.from("conversations").select("type").eq("id", id).maybeSingle();
+  return !result.error && result.data && ["group", "channel", "event"].includes(result.data.type);
+}
+
+function refreshMembers(id: string) {
+  revalidatePath(`/portal/admin/inbox/groups/${id}`);
+  revalidatePath(`/portal/inbox/group/${id}`);
+  revalidatePath("/portal/inbox");
+}
+
 export async function createGroupConversation(input: {
   title: string;
   type: ConvType;
@@ -84,13 +110,15 @@ export async function createGroupConversation(input: {
       : typeof input.memberIds === "string"
       ? [input.memberIds]
       : [];
-    const memberIds = Array.from(new Set([...rawIds.filter((id) => typeof id === "string" && id.length > 0), user.id]));
+    if (rawIds.some(id => typeof id !== "string" || !profileKey.test(id))) return invalidSelection;
+    const memberIds = [...new Set([...rawIds.map(id => id.toLowerCase()), user.id])];
 
     if (memberIds.length < 2) {
       return { ok: false, error: `Mindestens ein weiteres Mitglied noetig (erhalten: ${rawIds.length} input ids).` };
     }
 
     const sb = admin();
+    if (!await activeProfiles(sb, memberIds)) return invalidSelection;
     const { data: conv, error: cErr } = await sb
       .from("conversations")
       .insert({
@@ -100,7 +128,7 @@ export async function createGroupConversation(input: {
       })
       .select("id")
       .single();
-    if (cErr || !conv) {
+    if (cErr || !conv?.id) {
       console.error(TAG, "conversation insert failed:", cErr);
       return { ok: false, error: cErr?.message ?? "Insert fehlgeschlagen." };
     }
@@ -111,23 +139,21 @@ export async function createGroupConversation(input: {
       role: pid === user.id ? "owner" : "member",
     }));
 
-    const { data: insertedRows, error: mErr } = await sb
-      .from("conversation_members")
-      .insert(memberRows)
-      .select("id, profile_id, role");
-    if (mErr) {
-      console.error(TAG, "member insert failed:", mErr);
-      await sb.from("conversations").delete().eq("id", conv.id);
-      return { ok: false, error: `Member-Insert fehlgeschlagen: ${mErr.message}` };
-    }
-    const insertedCount = insertedRows?.length ?? 0;
-
-    if (insertedCount !== memberRows.length) {
-      console.error(TAG, "incomplete member insert:", insertedCount, "/", memberRows.length);
-      return {
-        ok: false,
-        error: `Member-Insert unvollstaendig: ${insertedCount}/${memberRows.length}`,
-      };
+    const inserted = await sb.from("conversation_members").insert(memberRows, { count: "exact" });
+    if (inserted.error || inserted.count !== memberRows.length) {
+      // Bei einem Transportfehler kann die gesamte Anlage schon gespeichert sein.
+      // Nur eine nachweislich leere neue Gruppe zurücknehmen.
+      const current = await sb.from("conversation_members").select("id", { count: "exact", head: true })
+        .eq("conversation_id", conv.id);
+      if (!current.error && current.count === 0) {
+        const removed = await sb.from("conversations").delete({ count: "exact" })
+          .eq("id", conv.id).eq("created_by", user.id).is("last_message_at", null);
+        if (!removed.error && removed.count === 1) {
+          return { ok: false, error: "Mitglieder konnten nicht gespeichert werden. Anlage zurückgenommen." };
+        }
+      }
+      revalidatePath("/portal/admin/inbox/groups");
+      return { ok: false, error: "Anlage unbestätigt. Bitte vor einem neuen Versuch die Gruppenliste prüfen." };
     }
 
     revalidatePath("/portal/admin/inbox/groups");
@@ -154,14 +180,14 @@ export async function addConversationMember(
   try {
     const { user, role } = await requireAdminOrManager();
     const sb = admin();
-    const { error } = await sb
-      .from("conversation_members")
-      .insert({ conversation_id: conversationId, profile_id: profileId, role: "member" });
-    if (error && !error.message.includes("duplicate")) {
-      return { ok: false, error: error.message };
+    if (!await isGroup(sb, conversationId) || !await activeProfiles(sb, [profileId])) return invalidSelection;
+    const result = await sb.from("conversation_members")
+      .insert({ conversation_id: conversationId, profile_id: profileId, role: "member" }, { count: "exact" });
+    if (result.error?.code === "23505") {
+      return { ok: false, error: "Profil ist bereits Mitglied. Bitte die Liste neu laden." };
     }
-    revalidatePath(`/portal/admin/inbox/groups/${conversationId}`);
-    revalidatePath("/portal/inbox");
+    if (result.error || result.count !== 1) return memberChangeFailed;
+    refreshMembers(conversationId);
     await writeAudit({
       actorId: user.id,
       actorRole: role,
@@ -183,14 +209,14 @@ export async function removeConversationMember(
   try {
     const { user, role } = await requireAdminOrManager();
     const sb = admin();
-    const { error } = await sb
-      .from("conversation_members")
-      .delete()
+    if (!await isGroup(sb, conversationId)) return memberChangeFailed;
+    const result = await sb.from("conversation_members")
+      .delete({ count: "exact" })
       .eq("conversation_id", conversationId)
-      .eq("profile_id", profileId);
-    if (error) return { ok: false, error: error.message };
-    revalidatePath(`/portal/admin/inbox/groups/${conversationId}`);
-    revalidatePath("/portal/inbox");
+      .eq("profile_id", profileId)
+      .neq("role", "owner");
+    if (result.error || result.count !== 1) return memberChangeFailed;
+    refreshMembers(conversationId);
     await writeAudit({
       actorId: user.id,
       actorRole: role,

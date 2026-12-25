@@ -34,12 +34,16 @@ export function AddMemberButton({
   function add(id: string) {
     setError(null);
     startTransition(async () => {
-      const r = await addConversationMember(conversationId, id);
-      if (!r.ok) setError(r.error ?? "Fehler.");
-      else {
-        setOpen(false);
-        setQuery("");
-        router.refresh();
+      try {
+        const r = await addConversationMember(conversationId, id);
+        if (!r.ok) setError(r.error ?? "Fehler.");
+        else {
+          setOpen(false);
+          setQuery("");
+          router.refresh();
+        }
+      } catch {
+        setError("Keine Bestätigung erhalten. Bitte vor einem neuen Versuch die Gruppe prüfen.");
       }
     });
   }
@@ -106,9 +110,13 @@ export function RemoveMemberButton({
   function remove() {
     setError(null);
     startTransition(async () => {
-      const r = await removeConversationMember(conversationId, profileId);
-      if (!r.ok) setError(r.error ?? "Fehler.");
-      router.refresh();
+      try {
+        const r = await removeConversationMember(conversationId, profileId);
+        if (!r.ok) setError(r.error ?? "Fehler.");
+        router.refresh();
+      } catch {
+        setError("Keine Bestätigung erhalten. Bitte vor einem neuen Versuch die Gruppe prüfen.");
+      }
     });
   }
 
