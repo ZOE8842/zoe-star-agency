@@ -7,7 +7,11 @@ import { useEffect } from "react";
 
 export function RegionMemory({ region }: { region: "DE" | "FR" }) {
   useEffect(() => {
-    document.cookie = `zoe_admin_region=${region}; path=/portal/admin; max-age=31536000; samesite=lax; secure`;
+    try {
+      document.cookie = `zoe_admin_region=${region}; path=/portal/admin; max-age=31536000; samesite=lax; secure`;
+    } catch {
+      // Nur eine Merkhilfe. Die angezeigte Region bleibt auch ohne Cookie gueltig.
+    }
   }, [region]);
   return null;
 }
