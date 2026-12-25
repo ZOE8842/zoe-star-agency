@@ -39,7 +39,7 @@ type View =
   | { kind: "cooldown"; market: string }
   | { kind: "done"; at: string | null; market: string }
   | { kind: "local"; market: string } // nur Datenbank neu geladen, Auftrag nicht moeglich
-  | { kind: "fail"; why: string; market: string };
+  | { kind: "fail"; why: string; market: string | null };
 
 function hhmm(iso: string | null | undefined): string | null {
   if (!iso) return null;
@@ -48,15 +48,20 @@ function hhmm(iso: string | null | undefined): string | null {
   return new Intl.DateTimeFormat("de-DE", { timeZone: "Europe/Berlin", hour: "2-digit", minute: "2-digit" }).format(t);
 }
 
-function currentMarket(): "DE" | "FR" {
+function currentMarket(): "DE" | "FR" | null {
   // Das Cookie teilen alle Tabs. Im eingeblendeten Dashboard bestimmt die
   // Auswahl dieses Tabs den Markt fuer Auftrag, Wartezeit und Quittung.
   const overlay = document.querySelector("[data-zoe-overlay]")?.shadowRoot;
   const selected = overlay?.querySelector<HTMLElement>('header [data-a^="market-"][aria-pressed="true"]')?.dataset.a;
   if (selected === "market-DE") return "DE";
   if (selected === "market-FR") return "FR";
-  const m = /(?:^|; )zoe_admin_region=(DE|FR)/.exec(document.cookie)?.[1];
-  return m === "FR" ? "FR" : "DE";
+  try {
+    const m = /(?:^|;\s*)zoe_admin_region=(DE|FR)(?:;|$)/.exec(document.cookie)?.[1];
+    return m === "FR" ? "FR" : "DE";
+  } catch {
+    // Ohne lesbare Auswahl keinen Auftrag fuer einen geratenen Markt senden.
+    return null;
+  }
 }
 
 export function RefreshButton() {
@@ -119,11 +124,27 @@ export function RefreshButton() {
 
   const start = useCallback(async () => {
     if (busyRef.current) return;
+    const market = currentMarket();
+    if (market === null) {
+      setView({ kind: "fail", why: "Land nicht lesbar", market });
+      return;
+    }
     busyRef.current = true;
     const my = ++run.current;
+    // Ein Wechsel kann schon waehrend des POST eintreten. In diesem Fall
+    // sofort freigeben, ohne auf den naechsten Anzeige-Timer zu warten.
+    const stillCurrent = () => {
+      if (my !== run.current) return false;
+      if (currentMarket() !== market) {
+        run.current++;
+        busyRef.current = false;
+        setView({ kind: "idle" });
+        return false;
+      }
+      return true;
+    };
     const started = Date.now();
     const until = started + WAIT_MS;
-    const market = currentMarket();
     const key = LAST_KEY + "." + market + "." + bereich;
     starts.current.set(key, started);
     setView({ kind: "busy", market });
@@ -140,7 +161,7 @@ export function RefreshButton() {
         cache: "no-store", signal: AbortSignal.timeout(15_000),
       });
       const j = await r.json().catch(() => null);
-      if (my !== run.current || currentMarket() !== market) return;
+      if (!stillCurrent()) return;
       if (!r.ok || !j?.ok || !j.id) {
         // z. B. 0076 noch nicht eingespielt: Datenbank ist trotzdem neu geladen
         setView(j?.reason === "nicht_verfuegbar" ? { kind: "local", market } : { kind: "fail", why: "Auftrag nicht angenommen", market });
@@ -148,30 +169,21 @@ export function RefreshButton() {
       }
       id = j.id as string;
     } catch {
-      if (my === run.current) setView({ kind: "fail", why: "keine Verbindung", market });
+      if (stillCurrent()) setView({ kind: "fail", why: "keine Verbindung", market });
       return;
     }
     const rid: string = id;
     while (Date.now() < until) {
-      await new Promise((ok) => window.setTimeout(ok, POLL_MS));
-      if (my !== run.current) return;
+      await new Promise((ok) => window.setTimeout(ok, Math.min(POLL_MS, Math.max(0, until - Date.now()))));
+      if (!stillCurrent()) return;
+      const remaining = until - Date.now();
+      if (remaining <= 0) break;
       try {
-        // Codex-P2: Kontextwechsel (anderer Markt) beendet die Runde, keine fremde "Stand"-Zeit
-        if (currentMarket() !== market) {
-          run.current++;
-          setView({ kind: "idle" });
-          return;
-        }
-        const r: Response = await fetch(`/api/live/refresh?market=${market}&bereich=${bereich}&id=${encodeURIComponent(rid)}`, { cache: "no-store", signal: AbortSignal.timeout(10_000) });
+        const r: Response = await fetch(`/api/live/refresh?market=${market}&bereich=${bereich}&id=${encodeURIComponent(rid)}`, { cache: "no-store", signal: AbortSignal.timeout(Math.min(10_000, remaining)) });
         const s: { ok?: boolean; id?: string; status?: string; reason?: string; finished_at?: string | null } | null =
           await r.json().catch(() => null);
-        // nach jeder asynchronen Antwort erneut: gleiche Runde, gleicher Markt
-        if (my !== run.current) return;
-        if (currentMarket() !== market) {
-          run.current++;
-          setView({ kind: "idle" });
-          return;
-        }
+        if (!stillCurrent()) return;
+        if (Date.now() >= until) break;
         if (!r.ok || !s?.ok || s.id !== rid) continue;
         if (s.status === "erledigt") {
           reload();
@@ -189,7 +201,7 @@ export function RefreshButton() {
         // einzelner Abruf fehlgeschlagen: weiter warten bis zur 2-Min.-Grenze
       }
     }
-    if (my === run.current) setView({ kind: "fail", why: "keine Antwort vom Haupt-PC", market });
+    if (stillCurrent()) setView({ kind: "fail", why: "keine Antwort vom Haupt-PC", market });
   }, [bereich, reload]);
 
   // Bereichswechsel (Events <-> LIVE) beendet die alte Runde. Steht VOR dem Auto-Effekt,
@@ -213,7 +225,9 @@ export function RefreshButton() {
     // Codex-P2: haeufige Tab-Wechsel nicht als Anfrageflut - laeuft schon eine Runde oder liegt
     // der letzte Start unter 30 s zurueck, nichts neu anstossen
     const lastStart = () => {
-      const key = LAST_KEY + "." + currentMarket() + "." + bereich;
+      const market = currentMarket();
+      if (market === null) return null;
+      const key = LAST_KEY + "." + market + "." + bereich;
       const now = Date.now();
       const local = starts.current.get(key) ?? 0;
       let shared = 0;
@@ -223,12 +237,14 @@ export function RefreshButton() {
     const onShow = () => {
       if (!visible() || busyRef.current) return;
       const last = lastStart();
+      if (last === null) return;
       if (Date.now() - last >= SHOW_GAP_MS) void start();
     };
     const tick = () => {
       if (!visible()) return;
       if (busyRef.current) return;
       const last = lastStart();
+      if (last === null) return;
       if (Date.now() - last >= AUTO_GAP_MS) void start();
     };
     // Bei sofortigem Abbau (u.a. Strict Mode) keine verwaiste Runde starten.
@@ -251,6 +267,7 @@ export function RefreshButton() {
     const t = window.setInterval(() => {
       if (currentMarket() !== view.market) {
         run.current++;
+        busyRef.current = false;
         setView({ kind: "idle" });
       }
     }, 1000);

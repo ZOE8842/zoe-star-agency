@@ -1,0 +1,85 @@
+// Nur lokale Attrappen der React-Hooks, Uhr und HTTP-Antworten.
+const {test} = require("node:test");
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const vm = require("node:vm");
+const ts = require("typescript");
+const source = fs.readFileSync("components/zoe-ui/RefreshButton.tsx", "utf8");
+const {outputText} = ts.transpileModule(source, {fileName: "RefreshButton.tsx", compilerOptions: {
+  jsx: ts.JsxEmit.ReactJSX, target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS,
+}});
+
+function mount(reply) {
+  const calls = [], views = [], exports = {};
+  let time = 0, start, cookie = "zoe_admin_region=DE";
+  const modules = {
+    react: {
+      useRef: current => ({current}), useEffect() {}, useLayoutEffect() {},
+      useState: initial => [initial, v => views.push(v)],
+      useCallback(fn) { if (fn.constructor.name === "AsyncFunction") start = fn; return fn },
+    },
+    "react/jsx-runtime": {jsx() {}, jsxs() {}},
+    "next/navigation": {useRouter: () => ({refresh() {}}), usePathname: () => "/portal/admin/events"},
+  };
+  const ctx = {
+    setCookie(value){ cookie = value }, advance(ms){ time += ms }, calls, views,
+  };
+  vm.runInNewContext(outputText, {
+    exports, require: key => modules[key], Event,
+    AbortSignal: {timeout: () => ({})},
+    Date: class extends Date { static now(){return time} },
+    document: {querySelector: () => null, get cookie(){
+      if (cookie == null) throw Error("gesperrt");
+      return cookie;
+    }},
+    window: {dispatchEvent() {}, setTimeout(fn, ms){time += ms; fn()}},
+    fetch: async (url, opts) => { calls.push({url, opts}); return reply(ctx) },
+  });
+  exports.RefreshButton();
+  return {...ctx, start};
+}
+const ok = body => ({ok:true,json:async()=>body});
+
+for (const failed of [false,true]) test("Marktwechsel beim ersten Auftrag, Fehler=" + failed, async () => {
+  const ui = mount(ctx => {
+    if (ctx.calls.length > 1) return ok({ok:false});
+    ctx.setCookie("zoe_admin_region=FR");
+    if (failed) throw Error("offline");
+    return ok({ok:true,id:"alt"});
+  });
+  await ui.start();
+  assert.equal(ui.views.at(-1).kind,"idle");
+  assert.equal(ui.calls.length,1);
+  // Auch ohne den Ein-Sekunden-Timer ist der neue Markt sofort bedienbar.
+  await ui.start();
+  assert.equal(JSON.parse(ui.calls[1].opts.body).market,"FR");
+});
+
+test("Gesperrtes Regionscookie startet keinen Auftrag im falschen Markt", async () => {
+  const ui = mount(() => ok({ok:false}));
+  ui.setCookie(null);
+  await ui.start();
+  assert.equal(ui.calls.length,0);
+  assert.equal(ui.views.at(-1).kind,"fail");
+  ui.setCookie("zoe_admin_region=FR");
+  await ui.start();
+  assert.equal(JSON.parse(ui.calls[0].opts.body).market,"FR");
+});
+
+test("Spaete Quittung nach zwei Minuten ergibt keinen aktuellen Stand",async()=>{
+  const ui = mount(ctx => {
+    if(ctx.calls.length===1)return ok({ok:true,id:"a"});
+    ctx.advance(120000);
+    return ok({ok:true,id:"a",status:"erledigt",finished_at:"2026-12-25T06:00:00Z"});
+  });
+  await ui.start();
+  assert.equal(ui.views.at(-1).kind,"fail");
+  assert.equal(ui.calls.length,2);
+});
+
+test("Rechtzeitige Quittung im selben Markt bleibt sichtbar",async()=>{
+  const ui = mount(() => ok({ok:true,id:"a",status:"erledigt",finished_at:"2026-12-25T06:00:00Z"}));
+  await ui.start();
+  assert.equal(ui.views.at(-1).kind,"done");
+  assert.equal(ui.views.at(-1).market,"DE");
+});

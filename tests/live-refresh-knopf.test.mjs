@@ -72,7 +72,8 @@ test('Codex-P2 Runde 2: Bereichswechsel vor Auto-Start, Anzeige je Markt', () =>
   assert.ok(b.indexOf('if (lastBereich.current === bereich) return;') < b.indexOf('if (Date.now() - last >= AUTO_GAP_MS) void start();'))
   assert.match(b, /\{ kind: "done"; at: string \| null; market: string \}/)
   assert.match(b, /if \(currentMarket\(\) !== view\.market\)/)
-  assert.match(b, /if \(my !== run\.current \|\| currentMarket\(\) !== market\) return;/)
+  assert.match(b, /if \(my !== run\.current\) return false;/)
+  assert.match(b, /if \(!stillCurrent\(\)\) return;/)
 })
 
 test('Update 6: sofort beim Oeffnen/Zurueckkehren, alle 2 Min. nur bei sichtbarer App', () => {
