@@ -8,6 +8,10 @@ import { EventForm, type EventInitial } from "../EventForm";
 import { StatusActions } from "./StatusActions";
 import { DeleteEventButton } from "./DeleteEventButton";
 import { EventChatActions } from "./EventChatActions";
+import { SignupConfirmList, type SignupRow } from "./SignupConfirmList";
+
+// A2: höchstens so viele Anmeldungen je Seitenaufruf anzeigen; mehr wird ausdrücklich gemeldet, nie still gekürzt.
+const ANMELDUNGEN_MAX = 200;
 
 export const dynamic = "force-dynamic";
 
@@ -37,7 +41,7 @@ export default async function AdminEventEditPage({ params, searchParams }: Props
   );
   if (!event) notFound();
 
-  const [signups, allowedRows, audience, membership] = await Promise.all([
+  const [signups, allowedRows, audience, membership, signupList] = await Promise.all([
     supabase
       .from("event_signups")
       .select("id", { count: "exact", head: true })
@@ -48,8 +52,26 @@ export default async function AdminEventEditPage({ params, searchParams }: Props
     !isAdmin && event.chat_conversation_id ? supabase.from("conversation_members")
       .select("id").eq("conversation_id", event.chat_conversation_id)
       .eq("profile_id", profile.id).maybeSingle() : null,
+    // A2: Teilnehmerliste zur Bestätigung, nur für Admins (nur Admins dürfen laut RLS den Status ändern).
+    isAdmin ? supabase.from("event_signups")
+      .select("id, status, signed_at, profiles(display_name, tiktok_username)", { count: "exact" })
+      .eq("event_id", id).in("status", ["signed", "confirmed"])
+      .order("signed_at", { ascending: true }).order("id", { ascending: true })
+      .range(0, ANMELDUNGEN_MAX - 1) : null,
   ]);
   const signupCount = signups.error ? null : signups.count;
+  const signupRows: SignupRow[] | null = !signupList || signupList.error || !Array.isArray(signupList.data) ? null
+    : signupList.data.map((s) => {
+      const p = (Array.isArray(s.profiles) ? s.profiles[0] : s.profiles) as
+        { display_name?: string | null; tiktok_username?: string | null } | null;
+      return {
+        id: s.id as string,
+        status: s.status === "confirmed" ? "confirmed" : "signed",
+        signedAt: (s.signed_at as string | null) ?? null,
+        name: p?.display_name || (p?.tiktok_username ? "@" + p.tiktok_username : "Unbekanntes Profil"),
+      };
+    });
+  const signupListTotal = signupList && !signupList.error ? signupList.count : null;
 
   const initial: EventInitial = {
     id: event.id,
@@ -126,8 +148,32 @@ export default async function AdminEventEditPage({ params, searchParams }: Props
             <span className="text-cream/70"> Geschlossen</span> · sichtbar, keine Anmeldung mehr ·
             <span className="text-cream/70"> Beendet</span> · Archiv-Anzeige
           </p>
-          <StatusActions eventId={event.id} current={event.status} />
+          <StatusActions eventId={event.id} current={event.status} title={event.title} />
         </section>
+
+        {isAdmin && (
+          <section className="border border-champagne/15 p-6 md:p-7 mb-8" aria-labelledby="teilnehmer-titel">
+            <h2 id="teilnehmer-titel" className="eyebrow mb-2">Teilnehmer</h2>
+            <p className="text-cream/45 text-xs leading-relaxed mb-4 max-w-xl">
+              Anmeldungen sind zunächst offen. Bestätige Teilnehmer einzeln. Die Bestätigung belegt keinen
+              weiteren Platz und fügt niemanden automatisch dem Chat hinzu; bestätigte Teilnehmer ergänzt erst
+              der Abgleich im Event-Chat.
+            </p>
+            {signupRows == null ? (
+              <p role="status">Die Anmeldungen konnten nicht geladen werden. Bitte neu laden.</p>
+            ) : (
+              <>
+                <SignupConfirmList eventId={event.id} rows={signupRows} />
+                {signupListTotal != null && signupListTotal > signupRows.length && (
+                  <p role="status" className="text-cream/55 text-xs mt-3">
+                    Angezeigt: {signupRows.length} von {signupListTotal} Anmeldungen (älteste zuerst).
+                    Weitere sind hier nicht aufgeführt.
+                  </p>
+                )}
+              </>
+            )}
+          </section>
+        )}
 
         <section className="border border-champagne/15 p-6 md:p-7 mb-8">
           <p className="eyebrow mb-2">Event-Chat</p>

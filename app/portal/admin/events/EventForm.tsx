@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState, useEffect, useId } from "react";
 import { useRouter } from "next/navigation";
 import { adminCreateEvent, adminUpdateEvent } from "./actions";
 import { compressImageIfNeeded } from "@/lib/imageCompress";
@@ -66,6 +66,8 @@ export function EventForm({
   const router = useRouter();
   const isEdit = !!initial;
 
+  // B2: eindeutige Kennungen für die Zuordnung Beschriftung -> Feld (auch bei mehreren Formularen je Seite)
+  const fid = useId();
   const [title, setTitle] = useState(initial?.title ?? "");
   const [description, setDescription] = useState(initial?.description ?? "");
   const [category, setCategory] = useState<string>(initial?.category ?? "live");
@@ -254,58 +256,63 @@ export function EventForm({
       <p className="eyebrow mb-2">{isEdit ? "Event bearbeiten" : "Event anlegen"}</p>
 
       <fieldset disabled={loading} className="grid min-w-0 md:grid-cols-2 gap-4">
-        <Field label="Titel" required full>
+        <Field label="Titel" required full id={`${fid}-titel`}>
           <input
+            id={`${fid}-titel`}
             type="text" required value={title} maxLength={200}
             onChange={(e) => setTitle(e.target.value)}
             className={inputCls}
           />
         </Field>
 
-        <Field label="Beschreibung (kurz)" full>
+        <Field label="Beschreibung (kurz)" full id={`${fid}-beschreibung`}>
           <textarea
+            id={`${fid}-beschreibung`}
             rows={3} value={description ?? ""}
             onChange={(e) => setDescription(e.target.value)}
             className={inputCls + " resize-none"}
           />
         </Field>
 
-        <Field label="Source">
-          <select value={source} onChange={(e) => setSource(e.target.value)} className={selectCls}>
+        <Field label="Quelle" id={`${fid}-quelle`}>
+          <select id={`${fid}-quelle`} value={source} onChange={(e) => setSource(e.target.value)} className={selectCls}>
             {SOURCES.map((s) => <option key={s} value={s}>{s}</option>)}
           </select>
         </Field>
 
-        <Field label="Kategorie">
-          <select value={category} onChange={(e) => setCategory(e.target.value)} className={selectCls}>
+        <Field label="Kategorie" id={`${fid}-kategorie`}>
+          <select id={`${fid}-kategorie`} value={category} onChange={(e) => setCategory(e.target.value)} className={selectCls}>
             {CATEGORIES.map((c) => <option key={c} value={c}>{c}</option>)}
           </select>
         </Field>
 
-        <Field label="Start" required>
+        <Field label="Start" required id={`${fid}-start`}>
           <input
+            id={`${fid}-start`}
             type="datetime-local" required value={startLocal}
             onChange={(e) => setStartLocal(e.target.value)}
             className={inputCls}
           />
         </Field>
 
-        <Field label="Ende (optional)">
+        <Field label="Ende (optional)" id={`${fid}-ende`}>
           <input
+            id={`${fid}-ende`}
             type="datetime-local" value={endLocal}
             onChange={(e) => setEndLocal(e.target.value)}
             className={inputCls}
           />
         </Field>
 
-        <Field label="Status">
-          <select value={status} onChange={(e) => setStatus(e.target.value)} className={selectCls}>
+        <Field label="Status" id={`${fid}-status`}>
+          <select id={`${fid}-status`} value={status} onChange={(e) => setStatus(e.target.value)} className={selectCls}>
             {STATUSES.map((s) => <option key={s} value={s}>{s}</option>)}
           </select>
         </Field>
 
-        <Field label="Max Participants (optional)">
+        <Field label="Max Participants (optional)" id={`${fid}-plaetze`}>
           <input
+            id={`${fid}-plaetze`}
             type="number" min={1} max={10000} value={maxParticipants}
             onChange={(e) => setMaxParticipants(e.target.value)}
             placeholder="leer = unbegrenzt"
@@ -313,7 +320,7 @@ export function EventForm({
           />
         </Field>
 
-        <Field label="Cover-Bild (optional)" full>
+        <Field label="Cover-Bild (optional)" full group id={`${fid}-cover`}>
           <div className="space-y-3">
             {coverUrl && (
               // eslint-disable-next-line @next/next/no-img-element
@@ -354,6 +361,7 @@ export function EventForm({
             )}
             <input
               type="url"
+              aria-label="Cover-Bild als Link"
               value={coverUrl ?? ""}
               onChange={(e) => setCoverUrl(e.target.value)}
               placeholder="oder URL einfuegen: https://..."
@@ -365,8 +373,9 @@ export function EventForm({
           </div>
         </Field>
 
-        <Field label="Gewinn / Prize (optional)" full>
+        <Field label="Gewinn / Prize (optional)" full id={`${fid}-gewinn`}>
           <textarea
+            id={`${fid}-gewinn`}
             rows={2} value={prize ?? ""}
             onChange={(e) => setPrize(e.target.value)}
             className={inputCls + " resize-none"}
@@ -374,11 +383,12 @@ export function EventForm({
         </Field>
 
         {source === "tiktok" && (
-          <Field label="Registration-URL (optional)" full>
+          <Field label="Registration-URL (optional)" full id={`${fid}-registrierung`}>
             {/* type=text statt url · Browser-URL-Validation würde sonst
                 Submit blockieren wenn Wert vorhanden aber kein valider URL-String.
                 Server-Action prüft URL-Format selbst (http(s)-Regex). */}
             <input
+              id={`${fid}-registrierung`}
               type="text" inputMode="url" value={registrationUrl ?? ""}
               onChange={(e) => setRegistrationUrl(e.target.value)}
               placeholder="https://... (optional)"
@@ -390,12 +400,13 @@ export function EventForm({
           </Field>
         )}
 
-        <Field label="Anmeldung" full>
+        <Field label="Anmeldung" full group id={`${fid}-anmeldung`}>
           <div className="flex flex-wrap gap-2">
             {([true, false] as const).map((v) => (
               <button
                 key={String(v)}
                 type="button"
+                aria-pressed={requiresRegistration === v}
                 onClick={() => toggleRequiresRegistration(v)}
                 className={`px-3 py-1.5 text-[10px] uppercase tracking-[0.25em] border transition-colors ${
                   requiresRegistration === v
@@ -416,12 +427,13 @@ export function EventForm({
           </p>
         </Field>
 
-        <Field label="Sichtbarkeit" full>
+        <Field label="Sichtbarkeit" full group id={`${fid}-sichtbarkeit`}>
           <div className="flex flex-wrap gap-2 mb-3">
             {(["all", "selected"] as const).map((m) => (
               <button
                 key={m}
                 type="button"
+                aria-pressed={visibilityMode === m}
                 onClick={() => setVisibilityMode(m)}
                 className={`px-3 py-1.5 text-[10px] uppercase tracking-[0.25em] border transition-colors ${
                   visibilityMode === m
@@ -451,6 +463,7 @@ export function EventForm({
                 type="search"
                 value={creatorQuery}
                 onChange={(e) => { setCreatorQuery(e.target.value); setCreatorLimit(30); }}
+                aria-label="Creator für die Auswahl suchen"
                 placeholder="Creator suchen…"
                 className="w-full bg-transparent border-b border-cream/[0.08] focus:border-champagne/60 px-0 py-2 text-cream text-sm focus:outline-none placeholder-cream/30"
               />
@@ -498,23 +511,24 @@ export function EventForm({
           )}
         </Field>
 
-        <Field label="Zielgruppen-Filter (optional)" full>
+        <Field label="Zielgruppen-Filter (optional)" full group id={`${fid}-zielgruppe`}>
           <p className="text-cream/45 text-xs leading-relaxed mb-3 max-w-xl">
             Optional: Event nur fuer Creator deren Kategorie ODER Sprache matcht.
             Beide gesetzt → AND-Logik. Leer → kein Filter. Staff sieht immer alles.
           </p>
           {availableCategories.length > 0 && (
             <div className="mb-4">
-              <p className="text-cream/55 text-[10px] uppercase tracking-[0.22em] mb-2">
+              <p id={`${fid}-zielgruppe-kategorien`} className="text-cream/55 text-[10px] uppercase tracking-[0.22em] mb-2">
                 Kategorien · {targetCategories.length} ausgewählt
               </p>
-              <div className="flex flex-wrap gap-2">
+              <div role="group" aria-labelledby={`${fid}-zielgruppe-kategorien`} className="flex flex-wrap gap-2">
                 {availableCategories.map((cat) => {
                   const on = targetCategories.includes(cat);
                   return (
                     <button
                       key={cat}
                       type="button"
+                      aria-pressed={on}
                       onClick={() => setTargetCategories(toggleInArray(targetCategories, cat))}
                       className={`px-3 py-1.5 text-[10px] uppercase tracking-[0.22em] border transition-colors ${
                         on
@@ -531,16 +545,17 @@ export function EventForm({
           )}
           {availableLanguages.length > 0 && (
             <div>
-              <p className="text-cream/55 text-[10px] uppercase tracking-[0.22em] mb-2">
+              <p id={`${fid}-zielgruppe-sprachen`} className="text-cream/55 text-[10px] uppercase tracking-[0.22em] mb-2">
                 Sprachen · {targetLanguages.length} ausgewählt
               </p>
-              <div className="flex flex-wrap gap-2">
+              <div role="group" aria-labelledby={`${fid}-zielgruppe-sprachen`} className="flex flex-wrap gap-2">
                 {availableLanguages.map((lang) => {
                   const on = targetLanguages.includes(lang);
                   return (
                     <button
                       key={lang}
                       type="button"
+                      aria-pressed={on}
                       onClick={() => setTargetLanguages(toggleInArray(targetLanguages, lang))}
                       className={`px-3 py-1.5 text-[10px] uppercase tracking-[0.22em] border transition-colors ${
                         on
@@ -557,8 +572,9 @@ export function EventForm({
           )}
         </Field>
 
-        <Field label="Regeln (lang, optional)" full>
+        <Field label="Regeln (lang, optional)" full id={`${fid}-regeln`}>
           <textarea
+            id={`${fid}-regeln`}
             rows={5} value={rules ?? ""}
             onChange={(e) => setRules(e.target.value)}
             className={inputCls + " resize-none"}
@@ -566,8 +582,8 @@ export function EventForm({
         </Field>
       </fieldset>
 
-      {error && <div className="border border-red-500/40 bg-red-500/10 px-4 py-2 text-red-300 text-sm">{error}</div>}
-      {success && <div className="border border-green-500/40 bg-green-500/10 px-4 py-2 text-green-300 text-sm">{success}</div>}
+      {error && <div role="alert" className="border border-red-500/40 bg-red-500/10 px-4 py-2 text-red-300 text-sm">{error}</div>}
+      {success && <div role="status" className="border border-green-500/40 bg-green-500/10 px-4 py-2 text-green-300 text-sm">{success}</div>}
 
       {/* Sticky Save-Bar — bleibt auf Mobile + Desktop am unteren Rand sichtbar.
           Bei langer Form muss der Admin nicht scrollen um zu speichern. */}
@@ -589,12 +605,24 @@ export function EventForm({
 const inputCls = "w-full bg-transparent border border-champagne/30 px-3 py-2 text-cream focus:border-champagne focus:outline-none text-base";
 const selectCls = "w-full bg-ink border border-champagne/30 px-3 py-2 text-cream focus:border-champagne focus:outline-none text-base";
 
-function Field({ label, required, full, children }: { label: string; required?: boolean; full?: boolean; children: React.ReactNode }) {
+// B2: Einzelfeld -> <label htmlFor> zeigt auf das Eingabefeld mit derselben Kennung.
+// Gruppe (mehrere Knöpfe/Felder) -> role="group", benannt über aria-labelledby.
+function Field({ label, required, full, id, group, children }: {
+  label: string; required?: boolean; full?: boolean; id: string; group?: boolean; children: React.ReactNode;
+}) {
+  const text = <>{label}{required && <span className="text-red-300 ml-1" aria-hidden="true">*</span>}</>;
+  const cls = "text-cream/60 text-[10px] uppercase tracking-[0.2em] block mb-2";
+  if (group) {
+    return (
+      <div role="group" aria-labelledby={`${id}-name`} className={full ? "md:col-span-2" : ""}>
+        <p id={`${id}-name`} className={cls}>{text}</p>
+        {children}
+      </div>
+    );
+  }
   return (
     <div className={full ? "md:col-span-2" : ""}>
-      <label className="text-cream/60 text-[10px] uppercase tracking-[0.2em] block mb-2">
-        {label}{required && <span className="text-red-300 ml-1">*</span>}
-      </label>
+      <label htmlFor={id} className={cls}>{text}</label>
       {children}
     </div>
   );

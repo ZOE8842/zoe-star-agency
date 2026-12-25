@@ -30,6 +30,8 @@ function fixture({profile={},allowed=true,fault="",status="open",n=1,chat=null,m
       gte(){return this},lt(){return this},limit(){return this},
       async range(a,b){
         if(table==="events")return {data:[item],count:1,error:null};
+        // A2: Teilnehmerliste der Admin-Eventseite (eigener Test in event-bestaetigung*); hier ohne Einträge
+        if(table==="event_signups")return {data:[],count:0,error:null};
         calls.push([table,a,b]);
         if(table==="profiles")assert.deepEqual(select,{role:"creator",status:"active"});
         else {assert.equal(table,"event_allowed_profiles");assert.equal(select.event_id,"e")}
@@ -71,6 +73,7 @@ function fixture({profile={},allowed=true,fault="",status="open",n=1,chat=null,m
     "./filter":filters,"../filter":filters,"./audience":audience,"../audience":audience,"./EventForm":form,"../EventForm":form,
     "./SignupButtons":{SignupButtons:()=>null},"@/components/events/EventCoverLightbox":{EventCoverLightbox:()=>null},
     "./EventChatActions":{EventChatActions:()=>"CHATADMIN"},"./DeleteEventButton":{DeleteEventButton:p=>p.returnTo},"./StatusActions":{StatusActions:()=>null},
+    "./SignupConfirmList":{SignupConfirmList:()=>"TEILNEHMER"},
   };
   async function render(admin=false,detail=false){
     const fileName=path.join(root,"app/portal",admin?"admin":"","events",detail?"[id]":"","page.tsx");
@@ -241,6 +244,7 @@ test("Manager sehen nur ihren Anmeldeumfang und keine unbenutzbaren Adminaktione
   const html=await fixture({profile,status:"draft"}).render(true,true);
   assert.match(html,/für dich sichtbare Anmeldungen/);
   assert.doesNotMatch(html,/Vorschau|CHATADMIN|Anmeldungen insgesamt/);
+  assert.doesNotMatch(html,/TEILNEHMER|Teilnahme/);        // A2: Bestätigung nur für Admins
   const open=await fixture({profile,chat:"gruppe",member:true}).render(true,true);
   assert.match(open,/Vorschau/);
   assert.match(open,/href="\/portal\/inbox\/group\/gruppe"/);
@@ -260,6 +264,8 @@ test("Event-Links für Manager nur mit bestätigter Mitgliedschaft in beiden Ans
 test("Admins behalten Vorschau und Chat, Rückweg nach Löschen behält Filter",async()=>{
   const html=await fixture({profile:{role:"admin"},status:"draft",params:{status:"offen",seite:"3"}}).render(true,true);
   assert.match(html,/0 Anmeldungen insgesamt/);
+  assert.match(html,/TEILNEHMER/);                         // A2: Teilnehmerliste mit Bestätigung für Admins
+  assert.match(html,/fügt niemanden automatisch dem Chat hinzu/);
   assert.match(html,/CHATADMIN/);
   assert.match(html,/Vorschau/);
   assert.match(html,/\/portal\/admin\/events\?status=offen&amp;seite=3/);

@@ -15,9 +15,12 @@ const STATUS_LABEL: Record<string, string> = {
 export function StatusActions({
   eventId,
   current,
+  title,
 }: {
   eventId: string;
   current: string;
+  // B2: benennt die Gruppe nach dem Event, damit die Auswahl dem Eintrag zugeordnet ist
+  title?: string;
 }) {
   const router = useRouter();
   const [isPending, startTransition] = useTransition();
@@ -38,11 +41,12 @@ export function StatusActions({
 
   return (
     <div className="space-y-2">
-      <div className="flex flex-wrap gap-2">
+      <div role="group" aria-label={title ? `Status von „${title}“` : "Eventstatus"} className="flex flex-wrap gap-2">
         {STATUSES.map((s) => (
           <button
             key={s}
             type="button"
+            aria-pressed={s === current}
             disabled={isPending || s === current}
             onClick={() => switchTo(s)}
             className={`px-3 py-1.5 text-[10px] uppercase tracking-[0.25em] border transition-colors ${
@@ -55,7 +59,7 @@ export function StatusActions({
           </button>
         ))}
       </div>
-      {error && <p className="text-red-300/85 text-xs">{error}</p>}
+      {error && <p role="alert" className="text-red-300/85 text-xs">{error}</p>}
     </div>
   );
 }
