@@ -48,7 +48,7 @@ function fake(market,fail,mode='error',snapshot,atTime=at,seen=atTime,extra={}){
        resolve({error,data:error?null:rows,count:error?null:rows.length??1})
      }
      if(['insert','update','delete','upsert','rpc'].includes(key)) throw Error('Schreiben verboten')
-     return (...args)=>{if(key==='select')cols=args[0];if(key==='eq'&&args[0]==='is_team')rows=[];return obj}
+     return (...args)=>{if(key==='select')cols=args[0];if(key==='eq'&&args[0]==='is_team')rows=rows.filter(r=>r.is_team===args[1]);return obj}
    }})
    return obj
  }}
