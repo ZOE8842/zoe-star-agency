@@ -122,8 +122,8 @@ class Aufrufer(unittest.TestCase):
                 self.zuteilen(raeume)
                 ze = FakeZE()
                 erg = self.lauf(ze, erwartete_raeume=[], max_alter_ms=180000)
-                self.assertEqual((erg["zustand"], erg["grund"]), ("keine_zuteilung", "zuteilung_geaendert"))
-                self.assertEqual((ze.aufrufe, self.health), (0, []))
+                self.assertEqual((erg["zustand"], erg.get("grund")), ("keine_zuteilung", "zuteilung_geaendert"))
+                self.assertEqual((ze.aufrufe, self.health, self.alarme), (0, [], []))   # bewusst ohne Alarm
 
     def test_standard_aus_ohne_dateizugriff(self):
         for aktiv in (False, None, "true", 1):

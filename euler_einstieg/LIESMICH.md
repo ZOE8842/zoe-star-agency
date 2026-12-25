@@ -18,7 +18,7 @@ Isolierter Entwurfszweig `prep/euler-einstieg-entwurf`, Basis `prep/euler-anschl
 **Voller Lauf (alle 95):** zusätzlich `tools/` und die Produktionskopien neben `neu/` legen. Sobald `tools/` neben `neu/` liegt, gilt der Ordner als Arbeitsordner: Dann wird nichts mehr übersprungen, eine fehlende Kopie lässt die Tests scheitern (kein stilles Grün). Aufbau wie im Arbeitsordner (bei 02: `C:\Projects\_zoe_euler_einstieg`). Die Produktionskopien liegen bewusst nicht im Repo (große Produktionsdateien bzw. lokaler Export der Aufgabe):
 
 ```
-<ordner>\tools\   = tools/ dieses Repos (12f7f07)
+<ordner>\tools\   = tools/ dieses Repos (aktueller Zweigstand)
 <ordner>\basis\   = live_raster_sync.py 1e40397c7705 (aus 03_Skripte), _schedule.py (bereinigte Kopie aus dem Repo),
                     supporter_gifts.py 5883100b9c65 (Produktionskopien, nicht im Repo)
 <ordner>\entwurf\ = _export_ZOE-Pruefdienst-DE.xml (lesender Export der Prüfdienst-Aufgabe, nicht im Repo)

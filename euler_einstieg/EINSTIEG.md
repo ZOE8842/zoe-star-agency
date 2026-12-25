@@ -63,7 +63,7 @@ Basis `prep/euler-anschluss @ 12f7f07`, exportiert nach `tools\` (unverändert).
 
 ## Tests
 
-`neu\test_euler_dienst.py`, 68 Tests (Stand 9b72bd7; die neuen Tests je Runde rot gegen die Vorrunde nachgewiesen), Netz gesperrt (socket.connect wirft), die Euler-Verbindung nachgebildet:
+`neu\test_euler_dienst.py`, 68 Tests im Stand 9b72bd7, heute 69 (siehe unten; die neuen Tests je Runde rot gegen die Vorrunde nachgewiesen), Netz gesperrt (socket.connect wirft), die Euler-Verbindung nachgebildet:
 - **Schalter AUS:** ohne `--aktiv` kein Dateizugriff; ohne bzw. mit falscher Schalterdatei kein Modul, kein Ordner.
 - **Konfiguration und Kontingent:** Fehlt Konfiguration oder Kontingent, gibt es keinen Lauf.
 - **Verdrahtung:** URL-Regel, Fehlerabbildung, keine Weiterleitung, Watchlist roh, Kontingentbuchung, Freigaben exakt, Alarm wirft nie, PAUSE streng.
@@ -83,7 +83,7 @@ Basis `prep/euler-anschluss @ 12f7f07`, exportiert nach `tools\` (unverändert).
 
 Dazu `neu\test_euler_dienst_versand.py` mit 17 Tests (VERTRAG-0100, STUFE0-P2/P2b, RAUMLISTE). Zusammen **95 Tests** (69 + 17 + 9), jeder läuft genau einmal.
 
-Aufruf: `cd neu && python -B -m unittest test_euler_dienst test_euler_dienst_versand test_euler_dienst_beleg`. Aus einem frischen Checkout laufen 47 Tests, 48 werden mit Grund übersprungen, weil Produktionskopien fehlen, darunter alle Integrationstests einschließlich der EULERNULL-Nachstellung; vollständig nur im Arbeitsordner (siehe `LIESMICH.md`, „Tests ausführen“). Die vorhandene Suite in `tools\` ist unverändert.
+Aufruf: `cd neu && python -B -m unittest test_euler_dienst test_euler_dienst_versand test_euler_dienst_beleg`. Aus einem frischen Checkout laufen 47 Tests, 48 werden mit Grund übersprungen, weil Produktionskopien fehlen, darunter alle Integrationstests einschließlich der EULERNULL-Nachstellung; vollständig nur im Arbeitsordner (siehe `LIESMICH.md`, „Tests ausführen“). `tools\` ist seit baa3de5 um die RAUMLISTE-Prüfung und ihre Tests ergänzt.
 
 ## Nachweis (EULERBELEG-1006, Büro 24.12.)
 
