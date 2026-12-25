@@ -5,7 +5,7 @@
 // eingespielt -> "Noch nicht verbunden", nie eine erfundene Null.
 
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { alarmSichtbar, isMissingRelation, loadLiveData, selectInput, type LiveData } from "@/lib/live/data";
+import { isMissingRelation, loadLiveData, selectInput, type LiveData } from "@/lib/live/data";
 import { CHECK_TTL_MS, MARKETS, select, type Market } from "@/lib/live/selection";
 import { sourceState, type SourceState } from "@/lib/live/view";
 import { buildSessions, windowStats, latestHandle, latestValue, DAY_MS, type RoomInput, type Session, type WindowStats } from "./activity";
@@ -233,10 +233,7 @@ export async function loadCentral(sb: SupabaseClient, now: number, status: Recru
             created_at: string;
             checked_at: string | null;
             seen_at: string | null;
-          }[])
-            // STUDIO-0652/2: dieselben sichtbaren Alarme wie der Zaehler (alertsUnseen); gespeichert bleibt alles
-            .filter((a) => alarmSichtbar(a, live.rooms))
-            .map((a) => ({
+          }[]).map((a) => ({
             id: Number(a.id),
             market: a.market,
             creatorId: a.creator_id,

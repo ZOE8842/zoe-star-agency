@@ -15,7 +15,6 @@ import {
   CHECK_TTL_MS,
   MARKETS,
   inviteAusReason,
-  istFreiKandidat,
   select,
   signals,
   type CheckRecord,
@@ -372,13 +371,11 @@ export async function loadLiveData(sb: SupabaseClient, now: number, zoe?: { team
       .order("creator_id").range(lo,hi), ["creator_id"]),
     sb.from("live_source_health").select("service,market,state,last_success_at,last_error_at,last_error_kind,rooms_seen,coverage_note,reported_at"),
     optionalRead(sb.from("live_alert_settings").select("armed_at").maybeSingle()),
-    optionalRead(zoe ? sb.from("live_alerts").select("market,creator_id,room_id", { head: true }).limit(0) : sb
+    optionalRead(zoe ? sb.from("live_alerts").select("id", { head: true }).limit(0) : sb
       .from("live_alerts")
-      // STUDIO-0652/2: Raumschluessel mitlesen, damit der Zaehler dieselben sichtbaren Alarme wie die Liste zaehlt
-      .select("market,creator_id,room_id", { count: "exact" })
+      .select("id", { count: "exact", head: true })
       .is("seen_at", null)
-      .gte("created_at", iso(now - 24 * 3600_000))
-      .limit(1000)),
+      .gte("created_at", iso(now - 24 * 3600_000))),
     optionalRead(readMarkedEvents(sb, since, iso(now), undefined, isolated ? "error" : "empty")),
     !zoe ? teamQuery : zoe.teamMarket ? teamQuery.eq("market", zoe.teamMarket) : teamQuery.limit(0),
     // GELB 1 (Codex P2): Team-Identitaeten getrennt und ohne Quellenfilter laden, damit
@@ -467,10 +464,7 @@ export async function loadLiveData(sb: SupabaseClient, now: number, zoe?: { team
     if (gaps.events || gaps.settings || gaps.alertCount) data.readGaps = gaps;
   }
   data.armedAt = data.readGaps?.settings ? null : ms((settings.data as { armed_at: string | null } | null)?.armed_at ?? null);
-  // STUDIO-0652/2: gespeicherte Alarme bleiben; nicht gezaehlt werden nur nachweislich nicht-freie Kandidatenraeume
-  const alertRows: { market: string; creator_id: string; room_id: string }[] = Array.isArray(alerts.data) ? alerts.data : [];
-  const hiddenAlerts = alertRows.filter((a) => !alarmSichtbar(a, data.rooms)).length;
-  data.alertsOpen = data.readGaps?.alertCount ? 0 : Math.max(0, (alerts.count ?? 0) - hiddenAlerts);
+  data.alertsOpen = data.readGaps?.alertCount ? 0 : (alerts.count ?? 0);
   data.events = data.readGaps?.events ? [] : (events.data ?? []) as EventRow[];
   const teamCount = (n: unknown) => typeof n === "number" && Number.isSafeInteger(n) && n >= 0 ? n : null;
   for (const t of (teamBs.data ?? []) as { market: Market; scraped_at: string; live_count: number | null; live_total: number | null; live_now: unknown }[]) {
@@ -521,13 +515,6 @@ export async function loadLiveData(sb: SupabaseClient, now: number, zoe?: { team
  * was handelt: Pruefauftraege, Alarme, Glocke, Uebernahme. Hotfix 7.1.4 (Codex-P2): nur die
  * Anzeige (Scouting-Liste, Zaehler) nutzt mode "board" mit den Anzeige-Fristen.
  */
-/** STUDIO-0652/2: Ist ein gespeicherter Frei-Alarm sichtbar? Unsichtbar nur, wenn sein Raum geladen ist und
- *  nachweislich kein Frei-Kandidat ist (reiner Backstage-Vorschlag). Unbekannte Raeume werden nicht unterdrueckt. */
-export function alarmSichtbar(a: { market: string; creator_id: string; room_id: string }, rooms: readonly { market: string; room: string; row: { creator_id: string | null } }[]): boolean {
-  const r = rooms.find((x) => x.market === a.market && x.room === a.room_id && x.row.creator_id === a.creator_id);
-  return !r || istFreiKandidat(r);
-}
-
 export function selectInput(data: LiveData, market: Market, now: number, mode: "strict" | "board" = "strict"): SelectInput<LiveRoom> {
   return {
     market,

@@ -319,34 +319,8 @@ test('STUDIO-0652/1: Masterlisten-Sicht ohne Backstage-Vorschlaege, Kennzeichnun
   assert.match(ui, /function quelleText\(p\)\{return p\.quelle==='backstage'\?'Backstage-Vorschlag':/)
 })
 
-test('STUDIO-0652/2: Frei-Alarme nur nach istFreiKandidat, needs fuer die Planung unveraendert', () => {
-  const sync = read('lib/sync/live-rooms.ts')
-  assert.match(sync, /if \(sig\.alertKey\) \{\s*\/\/[^\n]*\n\s*if \(!istFreiKandidat\(s\)\) continue;/)
-  assert.match(sync, /needs\.add\(`\$\{s\.market\}\|\$\{s\.row\.creator_id\}\|\$\{s\.room\}`\);/)
-  // gespeicherte Alarme: sichtbar nur, wenn der Raum nicht nachweislich ein reiner Backstage-Vorschlag ist
-  const D = read('lib/live/data.ts')
-  assert.match(D, /export function alarmSichtbar\(/)
-})
-
-test('STUDIO-0652/2: alarmSichtbar blendet nur nachweislich nicht-freie Kandidatenraeume aus', async () => {
-  const src = read('lib/live/data.ts')
-  const m = /export function alarmSichtbar[\s\S]*?\r?\n\}\r?\n/.exec(src) // CRLF-fest (Windows-Checkout)
-  assert.ok(m)
-  const code = stripTypeScriptTypes(m[0]).replace('export function', 'function')
-  const fn = new Function('istFreiKandidat', code + '; return alarmSichtbar')(S.istFreiKandidat)
-  const rows = [raum('b1', '102', ['backstage']), raum('m1', '101', [], true), raum('n1', '103', ['neu'])]
-  assert.equal(fn({market: 'DE', creator_id: 'b1', room_id: '102'}, rows), false)
-  assert.equal(fn({market: 'DE', creator_id: 'm1', room_id: '101'}, rows), true)
-  assert.equal(fn({market: 'DE', creator_id: 'n1', room_id: '103'}, rows), true)
-  assert.equal(fn({market: 'DE', creator_id: 'zz', room_id: '999'}, rows), true) // unbekannt: nicht unterdruecken
-})
-
-test('STUDIO-0652/2: ZOE-Ansicht zaehlt offene Alarme wie die Glocke, Recruiting-Liste und Zaehler gleich gefiltert', () => {
-  const server = read('lib/zoe-ui/server.ts')
-  assert.match(server, /alertsOpen: data\.connected && !data\.problem && !gaps\?\.alertCount && currentAlerts \? currentAlerts\.length : null,/)
-  const rec = read('lib/recruiting/data.ts')
-  assert.match(rec, /alarmSichtbar\(/)
-})
+// STUDIO-0652/2 (Codex zu 9be44e3): gespeicherte Alarme werden nicht mehr nachtraeglich ausgeblendet,
+// siehe tests/anzeige-0632-alarme.test.cjs (alter Backstage-Alarm bleibt gezaehlt, neuer entsteht nicht)
 
 test('STUDIO-0652/3: validateTake verlangt in_master der aktuellen Raumzeile', () => {
   const row = (inMaster, labels) => ({creator_id: 'a', in_master: inMaster, labels, market: 'DE'})
