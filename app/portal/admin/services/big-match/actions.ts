@@ -93,6 +93,7 @@ export async function updateBigMatch(input: {
     .select("id, status, scheduled_for")
     .maybeSingle();
 
+  if (error?.code === "ZMR01") return { ok: false, error: "Für dieses Profil sind bereits zwei Anfragen offen." };
   if (error) return { ok: false, error: "Speichern nicht bestätigt. Bitte neu laden." };
   if (!saved || saved.id !== input.id || saved.status !== (input.status ?? prev.status)) return conflict;
 

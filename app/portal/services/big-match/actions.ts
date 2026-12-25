@@ -58,9 +58,8 @@ export async function submitBigMatch(
   // Rate-Limit: max 2 offene Anfragen pro Creator
   const openCount = await openMatches(supabase, user.id);
   if (openCount === null) return { ok: false, error: "Offene Anfragen konnten nicht geprüft werden." };
-  if (openCount >= 2) {
-    return { ok: false, error: "Du hast bereits 2 offene Big-Match-Anfragen. Warte bis ZOE eine geplant hat." };
-  }
+  const limit = { ok: false, error: "Du hast bereits 2 offene Big-Match-Anfragen. Warte, bis ZOE eine geplant hat." };
+  if (openCount >= 2) return limit;
 
   const { data, error } = await supabase
     .from("match_requests")
@@ -79,6 +78,7 @@ export async function submitBigMatch(
     })
     .select("id")
     .single();
+  if (error?.code === "ZMR01") return limit;
   if (error || !data?.id) return { ok: false, error: "Speichern nicht bestätigt. Bitte zuerst den Verlauf prüfen." };
 
   revalidatePath("/portal");
