@@ -24,8 +24,9 @@ export function useMessageSend() {
     setError(null);
     try {
       const result = await sendMessage(input);
-      if (result?.success && result.id) return result.id;
-      setError(result?.error || unknown);
+      // Ergebnis ist entweder { success, id } oder { error } (seit A9 ohne gemeinsame Felder)
+      if (result && "success" in result && result.success && result.id) return result.id;
+      setError((result && "error" in result ? result.error : null) || unknown);
     } catch {
       setError(unknown);
     }
