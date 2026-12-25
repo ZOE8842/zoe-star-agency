@@ -59,7 +59,7 @@ test("Eventauswahl über 30, fehlende Profile, Abbruch, erneutes Speichern und S
   const submit=page.locator('button[type="submit"]');
   await title.fill("Bearbeiteter Titel");
   await button(/Inaktive aus/).click();
-  assert.equal(await page.locator("button[aria-pressed]").count(),30);
+  assert.equal(await page.locator("li > button[aria-pressed]").count(),30);
   await button(/Mehr anzeigen/).click();
   await button(/Mehr anzeigen/).click();
   await button(/Person 60/).click();
