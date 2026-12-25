@@ -27,6 +27,18 @@ async function dashboard(t,focus){
   return page
 }
 
+test('Tag/Monat melden den aktiven Zeitraum und behalten Fokus',async t=>{
+  const page=await dashboard(t,[])
+  for(const a of ['day','month','day']){
+    const b=page.locator('[data-a='+a+']').first()
+    await b.focus()
+    await page.keyboard.press('Enter')
+    assert.equal(await page.locator('.switch [aria-pressed=true]').getAttribute('data-a'),a)
+    assert.equal(await page.locator('.switch [aria-pressed=false]').count(),1)
+    assert.ok(await b.evaluate(el=>el.matches(':focus')))
+  }
+})
+
 test('Dialogname folgt auch dem Wechsel Liste, Detail, Liste und Menü',async t=>{
   const page=await dashboard(t,[])
   const named=name=>page.getByRole('dialog',{name,exact:true}).waitFor()

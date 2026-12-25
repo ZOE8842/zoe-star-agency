@@ -582,7 +582,8 @@ function mount(el,api,opts={}){
  const left=b||h?(month&&b?monthBoard(b):dayBoard(b,h)):`<div class="hero"><span>${stone()} Diamanten ${month?'im Monat':'heute'}</span><strong>${fmt(month?s.month:s.today)}</strong><span>${month?'Bonus bisher · '+(s.bonus==null?'–':fmt(s.bonus)+' $'):'Letzte Stunde · '+(s.growth==null?'–':'+'+fmt(s.growth))}</span></div>
  <div class="kpis"><div><small>${month?'Prognose':'Gestern'}</small><strong>${month?(s.forecast==null?'–':fmt(s.forecast)+' $'):fmt(s.yesterday)}</strong></div><div><small>Aktiv</small><strong>${fmt(s.active)}</strong></div><div><small>Gültig live</small><strong>${s.rate==null?'–':fmt(s.rate)+' %'}</strong></div><div><small>Jetzt live</small><strong>${fmt(stale||bgFailed||result.teamOK===false?null:result.counts.own)}</strong></div></div>`;
  const live=`<section class="u7-sec" id="u7-live" style="order:3"><div class="section"><h2><button type="button" data-a="go-own">Jetzt LIVE</button></h2>${btn('go-own','Alle ansehen','link')}</div>${liveHint(b)}<div class="rows">${result.items.slice(0,3).map(p=>row(p,true)).join('')||'<p>'+ownStatus()+'</p>'}</div></section>`;
- return head('<div class="switch">'+btn('day','Tag',month?'':'on')+btn('month','Monat',month?'on':'')+'</div>')+`<div class="sub">${esc(market)} · ${esc(month&&b?.month?.measuredAt?berlin(b.month.measuredAt):s.asOf)}</div>
+ const period=(a,label,selected)=>`<button type="button" data-a="${a}" class="${selected?'on':''}" aria-pressed="${selected}">${label}</button>`;
+ return head('<div class="switch">'+period('day','Tag',!month)+period('month','Monat',month)+'</div>')+`<div class="sub">${esc(market)} · ${esc(month&&b?.month?.measuredAt?berlin(b.month.measuredAt):s.asOf)}</div>
  <div class="day u7">
  <div class="daycol">${sec('metrics',1,'Metriken','',left)}${sec('anreize',2,'Anreize','',anreize(h))}${sec('fokus',4,'Heute im Fokus','',fokus(h))}</div>
  <div class="daycol">${live}${sec('backstage',5,'Backstage','',backstage(h))}${sec('scout',6,'Scouting','',scoutShort())}</div>
@@ -989,7 +990,7 @@ function mount(el,api,opts={}){
  if(a==='own-now'||a==='own-all'){liveOnly=a==='own-now';offset=0}
  if(a==='watch'){if(api.demo){only=!only;offset=0}else return show(bar('Supporter · Markierungen und Filter')+supportSheet(result,only?'gift':support))}
  if(a.startsWith('sup-')){support=a.slice(4);only=false;offset=0;close()}
- if((a==='day'||a==='month')&&result){month=a==='month';$('#body').innerHTML=today();return}
+ if((a==='day'||a==='month')&&result){month=a==='month';$('#body').innerHTML=today();$('#body .switch [data-a="'+a+'"]')?.focus?.();return}
  /* Update 7: Dashboard-Aktionen (nur lesen, kein Versand) */
  if(a==='fokus-done'&&result?.heute&&b.dataset.k){try{window.localStorage.setItem(doneKey(result.heute,b.dataset.k),'1')}catch{return toast('Nicht gespeichert (Browser-Speicher gesperrt).')}const m=$('#u7-more');if(m)moreOpen=m.open;$('#body').innerHTML=today();return toast('Für heute erledigt')}
  if(a==='anreize'){root.querySelector('#u7-anreize')?.scrollIntoView?.({behavior:'smooth',block:'start'});return}
