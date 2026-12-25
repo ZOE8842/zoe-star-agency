@@ -31,7 +31,7 @@ export async function queueInboxNotification(
   // Wenn bundle_key gesetzt: bestehenden unread-Eintrag aktualisieren statt neu
   if (input.bundle_key) {
     const since = new Date(Date.now() - BUNDLE_WINDOW_HOURS * 3600_000).toISOString();
-    const { data: existing } = await supabase
+    const { data: existing, error: loadError } = await supabase
       .from("notifications")
       .select("id, bundle_count, bundle_data, title, body")
       .eq("user_id", input.user_id)
@@ -42,6 +42,7 @@ export async function queueInboxNotification(
       .limit(1)
       .maybeSingle();
 
+    if (loadError) return { ok: false };
     if (existing) {
       const newCount = (existing.bundle_count ?? 1) + 1;
       // Title bekommt Count-Marker, Body zeigt das Neueste
@@ -55,7 +56,7 @@ export async function queueInboxNotification(
         latest_title: input.title,
         last_added_at: new Date().toISOString(),
       };
-      await supabase
+      const { data: saved, error } = await supabase
         .from("notifications")
         .update({
           title: newTitle,
@@ -65,7 +66,14 @@ export async function queueInboxNotification(
           link: input.link ?? null,
           read_at: null,
         })
-        .eq("id", existing.id);
+        .eq("id", existing.id)
+        .eq("user_id", input.user_id)
+        .eq("bundle_key", input.bundle_key)
+        .eq("status", "unread")
+        .eq("bundle_count", existing.bundle_count)
+        .select("id")
+        .maybeSingle();
+      if (error || !saved || saved.id !== existing.id) return { ok: false };
       return { ok: true, id: existing.id, bundled: true };
     }
   }
@@ -88,7 +96,7 @@ export async function queueInboxNotification(
     })
     .select("id")
     .single();
-  if (error) return { ok: false };
+  if (error || !data?.id) return { ok: false };
   return { ok: true, id: data.id, bundled: false };
 }
 

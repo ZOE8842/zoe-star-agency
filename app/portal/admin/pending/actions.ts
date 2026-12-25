@@ -2,13 +2,14 @@
 
 import { revalidatePath } from "next/cache";
 import { requireAdmin } from "@/lib/supabase/auth-helpers";
-import { queueInboxNotification, pushActivityFeed } from "@/lib/notifications/inbox";
+import { pushActivityFeed } from "@/lib/notifications/inbox";
+import { adminInbox } from "@/lib/notifications/admin-inbox";
 
 type Result = { ok: boolean; error?: string; warning?: string };
 
 // Nur der erfolgreiche Übergang darf die bestehenden Folgeaktionen auslösen.
 async function decide(profileId: string, status: "active" | "inactive"): Promise<Result> {
-  const { supabase } = await requireAdmin();
+  const { supabase, profile } = await requireAdmin();
   const { data: updated, error } = await supabase
     .from("profiles")
     .update({ status })
@@ -25,8 +26,8 @@ async function decide(profileId: string, status: "active" | "inactive"): Promise
   const missing: string[] = [];
   if (status === "active") {
     // Inbox-Notification fuer Creator
-    const inbox = await queueInboxNotification(supabase, {
-      user_id: profileId,
+    const inbox = await adminInbox(profile)({
+      user_id: updated.id,
       type: "badge",
       title: "Du bist drin · Aufnahme bestaetigt",
       body: "Dein Profil ist von ZOE freigegeben. Ab jetzt voller Zugang.",

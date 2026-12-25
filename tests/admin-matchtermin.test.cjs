@@ -37,8 +37,14 @@ async function fixture(changes, fault) {
     "next/cache": { revalidatePath: () => {} },
     "@/lib/supabase/auth-helpers": { requireAdmin: async () => ({ supabase: db, profile: { id: "staff" } }) },
     "@/lib/notifications/platform": { queuePlatformNotification: async () => effects.push("mock-platform") },
+    "@/lib/notifications/admin-inbox": {
+      adminInbox: actor => async notice => {
+        assert.equal(actor.id,"staff");assert.equal(notice.user_id,"creator");
+        effects.push("mock-inbox");return {ok:fault!=="inbox"};
+      },
+      inboxWarning:"Postfach offen",
+    },
     "@/lib/notifications/inbox": {
-      queueInboxNotification: async () => effects.push("mock-inbox"),
       pushActivityFeed: async (db, data) => effects.push(data.extra.scheduled_for),
     },
   };
@@ -72,4 +78,7 @@ test("Notiz verändert bestehenden Zeitpunkt nicht, nur bestätigter Übergang e
   const saved = await fixture({ scheduled_for: when });
   assert.equal(saved.result.ok, true);
   assert.deepEqual(saved.effects, ["mock-inbox", when, "mock-platform"]);
+  const partial = await fixture({ scheduled_for: when }, "inbox");
+  assert.equal(partial.result.ok,true);
+  assert.equal(partial.result.warning,"Postfach offen");
 });

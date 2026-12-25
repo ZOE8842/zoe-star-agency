@@ -3,7 +3,8 @@
 import { revalidatePath } from "next/cache";
 import { requireAdmin } from "@/lib/supabase/auth-helpers";
 import { queuePlatformNotification } from "@/lib/notifications/platform";
-import { queueInboxNotification, pushActivityFeed } from "@/lib/notifications/inbox";
+import { pushActivityFeed } from "@/lib/notifications/inbox";
+import { adminInbox, inboxWarning } from "@/lib/notifications/admin-inbox";
 
 const ALLOWED_STATUSES = [
   "requested", "in_review", "partner_found", "scheduled", "done", "rejected",
@@ -40,7 +41,7 @@ export async function updateBigMatch(input: {
   status?: Status;
   admin_note?: string;
   scheduled_for?: string | null;
-}): Promise<{ ok: boolean; error?: string }> {
+}): Promise<{ ok: boolean; error?: string; warning?: string }> {
   const { supabase, profile } = await requireAdmin();
 
   // Vorher-Status lesen damit wir Wechsel detecten
@@ -88,6 +89,7 @@ export async function updateBigMatch(input: {
     .update(update)
     .eq("id", input.id)
     .eq("updated_at", prev.updated_at)
+    .eq("profile_id", prev.profile_id)
     .select("id, status, scheduled_for")
     .maybeSingle();
 
@@ -99,11 +101,12 @@ export async function updateBigMatch(input: {
 
   // Notification + Activity-Feed nur bei echtem Status-Wechsel
   const statusChanged = input.status && input.status !== prev.status;
+  let warning: string | undefined;
   if (statusChanged) {
     const notif = notificationFor(input.status!);
     if (notif) {
       // Bundle-Key 'match' — mehrere Big-Match-Updates in 24h kollabieren
-      await queueInboxNotification(supabase, {
+      const inbox = await adminInbox(profile)({
         user_id: prev.profile_id,
         type: "match",
         title: notif.title,
@@ -111,6 +114,7 @@ export async function updateBigMatch(input: {
         link: "/portal/services/big-match",
         bundle_key: "match",
       });
+      if (!inbox.ok) warning = inboxWarning;
     }
     // activity_feed nur bei scheduled (positive Public-Info, ohne Personen-Detail)
     if (input.status === "scheduled") {
@@ -147,5 +151,5 @@ export async function updateBigMatch(input: {
   revalidatePath(`/portal/admin/services/big-match/${input.id}`);
   revalidatePath("/portal/services/big-match");
   revalidatePath("/portal/inbox");
-  return { ok: true };
+  return { ok: true, warning };
 }

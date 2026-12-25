@@ -51,7 +51,7 @@ export function AdminControls({ row }: { row: Row }) {
         ...(changedTime ? { scheduled_for: scheduled ? choice || options[0] : null } : {}),
       });
       if (!r.ok) return setMsg(r.error || "Speichern fehlgeschlagen.");
-      setMsg("Gespeichert.");
+      setMsg(r.warning ?? "Gespeichert.");
       router.refresh();
     } catch {
       setMsg("Speicherstand unklar. Bitte vor einem neuen Versuch aktualisieren.");
