@@ -186,7 +186,8 @@ for(const market of ['DE','FR'])for(const filter of ['gift','visit'])for(const v
 
 function delayed(){
  const timers=new Map()
- const a=mount('zoe.js',false,{setTimeout(fn,ms){timers.set(fn,ms);return fn},clearTimeout(fn){timers.delete(fn)}})
+ // Nr. 29: Promise aus demselben Realm wie die Abfragen (sonst verschiebt ein Thenable-Schritt die Reihenfolge in Promise.race)
+ const a=mount('zoe.js',false,{Promise,setTimeout(fn,ms){timers.set(fn,ms);return fn},clearTimeout(fn){timers.delete(fn)}})
  return {...a,advance(){for(const [fn,ms] of [...timers])if(ms===12000){timers.delete(fn);fn()}},
   // Nr. 29: alle Zeitgeber mit dieser Frist bzw. nur den zuerst gesetzten auslösen
   fire(ms){for(const [fn,m] of [...timers])if(m===ms){timers.delete(fn);fn()}},
@@ -351,5 +352,29 @@ test('Nr. 29: nach Abbruch keine automatische Folgeabfrage aus vorgemerkten Sign
  assert.equal(loads.length,1,'Signale während der Anfrage werden vorgemerkt')
  fire(30000);await tick()
  assert.equal(loads.length,1,'kein automatischer neuer Abruf nach dem Abbruch')
+ app.destroy()
+})
+// Nr. 29 (Codex-P2 von 00): reagiert api.query sofort auf das Signal, darf dessen AbortError den
+// Störungshinweis nicht verdrängen und keine vorgemerkte Folgeabfrage auslösen.
+test('Nr. 29: api.query bricht auf das Signal sofort ab: genau ein Aufruf, Störungstext bleibt',async()=>{
+ const {app,fire,nodes,loads}=delayed()
+ loads[0].signal.addEventListener('abort',()=>loads[0].reject(Object.assign(new Error('The operation was aborted.'),{name:'AbortError'})))
+ app.refresh()
+ fire(30000);await tick();await tick()
+ assert.equal(loads.length,1,'keine zweite Abfrage aus der Warteschlange')
+ assert.match(nodes['#body'].innerHTML,/Keine Antwort nach 30 Sekunden/)
+ assert.match(nodes['#body'].innerHTML,/Quelle gilt als gestört/)
+ app.destroy()
+})
+test('Nr. 29: stiller Abruf mit sofortigem AbortError: Daten bleiben, keine Folgeabfrage',async()=>{
+ const {app,fire,nodes,loads,resolve}=delayed()
+ await resolve()
+ app.refresh()
+ loads[1].signal.addEventListener('abort',()=>loads[1].reject(Object.assign(new Error('aborted'),{name:'AbortError'})))
+ app.refresh()
+ fire(30000);await tick();await tick()
+ assert.equal(loads.length,2)
+ const all=Object.values(nodes).map(n=>n&&n.innerHTML||'').join(' ')
+ assert.match(all,/Aktuelle LIVE-Daten fehlen|Stand veraltet|LIVE-Stand unklar/)
  app.destroy()
 })
