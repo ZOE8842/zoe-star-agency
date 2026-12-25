@@ -176,7 +176,7 @@ function heute(over = {}) {
     ...over,
   }
 }
-async function mountUI(h, leadsImpl) {
+async function mountUI(h, leadsImpl, timers = {}) {
   const nodes = {}, handlers = {}, storage = new Map()
   const lookup = (key) => nodes[key] ??= {after() {}, dataset: {}, innerHTML: '', addEventListener() {}, querySelectorAll() { return [] }, querySelector() { return null }, classList: {toggle() {}, remove() {}, add() {}}}
   nodes.dialog = {open: false, className: '', innerHTML: '', dataset: {}, scrollTop: 0, addEventListener() {}, showModal() { this.open = true }, close() { this.open = false },
@@ -184,7 +184,7 @@ async function mountUI(h, leadsImpl) {
   const root = {querySelector: lookup, addEventListener: (k, fn) => handlers[k] = fn}
   const store = {getItem: (k) => storage.get(k), setItem: (k, v) => storage.set(k, v)}
   const window = {sessionStorage: store, localStorage: store, location: {assign() {}}, scrollTo() {}, addEventListener() {}, removeEventListener() {}, dispatchEvent() {}}
-  const ctx = vm.createContext({window, AbortController, Event, setInterval() {}, clearInterval() {}, setTimeout: (f, ms) => { /* Nr. 29: die 30-s-Abfragefrist nicht sofort auslösen */ if (!(ms >= 30000)) f(); return 0 }, clearTimeout() {}})
+  const ctx = vm.createContext({window, AbortController, Event, setInterval() {}, clearInterval() {}, setTimeout: (f, ms) => { /* Nr. 29: die 30-s-Abfragefrist nicht sofort auslösen */ if (!(ms >= 30000)) f(); return 0 }, clearTimeout() {}, ...timers})
   vm.runInContext(read('public/zoe-ui/zoe.js'), ctx)
   const calls = []
   const query = async (args) => { calls.push(args); return {total: 0, items: [], counts: {own: 0, live: 2, mine: 0, watch: 0}, summary: {asOf: 'Test'}, heute: h} }
@@ -195,8 +195,48 @@ async function mountUI(h, leadsImpl) {
     handlers.click({target: {closest: () => button}})
     await settle(); await settle()
   }
-  return {body: () => lookup('#body').innerHTML, dialog: nodes.dialog, nodes, click, storage, calls}
+  return {body: () => lookup('#body').innerHTML, dialog: nodes.dialog, nodes, click, storage, calls, input: handlers.input}
 }
+
+test('Lead-Frist: Zeitablauf, manueller Neuversuch, Suchwechsel und Schliessen', async () => {
+  const timers = new Map(), requests = []
+  const ui = await mountUI(heute(), input => new Promise(resolve => requests.push({input, resolve})), {
+    setTimeout(fn, ms) { timers.set(fn, ms); return fn },
+    clearTimeout(fn) { timers.delete(fn) },
+  })
+  const expire = async ms => {
+    const found = [...timers].filter(([,delay]) => delay === ms)
+    assert.equal(found.length, 1)
+    const fn = found[0][0]
+    timers.delete(fn)
+    fn()
+    await settle()
+  }
+  await ui.click('leads')
+  await expire(30000)
+  assert.equal(requests.length, 1)
+  assert.equal(requests[0].input.signal.aborted, true)
+  assert.match(ui.nodes.leadlist.innerHTML, /leads-retry/)
+  assert.doesNotMatch(ui.nodes.leadlist.innerHTML, /Keine Treffer|Keine Leads/)
+  await ui.click('leads-retry')
+  assert.equal(requests.length, 2)
+  const result = handle => ({page: 0, pageSize: 50, total: 1, items: [{handle}]})
+  requests[1].resolve(result('neu'))
+  await settle()
+  requests[0].resolve(result('alt'))
+  await settle()
+  assert.match(ui.nodes.leadlist.innerHTML, /@neu/)
+  assert.ok(![...timers.values()].includes(30000))
+  ui.input({target: {id: 'leadfind', value: 'a'}})
+  await expire(250)
+  ui.input({target: {id: 'leadfind', value: 'ab'}})
+  assert.equal(requests[2].input.signal.aborted, true)
+  await expire(250)
+  assert.equal(requests[3].input.search, 'ab')
+  await ui.click('close')
+  assert.equal(requests[3].input.signal.aborted, true)
+  assert.ok(![...timers.values()].includes(30000))
+})
 
 test('UI: Reihenfolge der sechs Bereiche und dash-Abfrage nur für das Dashboard', async () => {
   const ui = await mountUI(heute())

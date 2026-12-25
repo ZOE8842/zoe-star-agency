@@ -30,7 +30,7 @@ export type ZoeAdapter = {
   readSlots?(id: string): Promise<string[]>;
   saveSlots?(id: string, slots: string[]): Promise<void>;
   // Update 7: vollstaendige Lead-Liste "Zur Überprüfung" (seitenweise, nur lesen)
-  leads?(input: { market: ZoeMarket; search: string; page: number }): Promise<ZoeLeadsPage>;
+  leads?(input: { market: ZoeMarket; search: string; page: number; signal?: AbortSignal }): Promise<ZoeLeadsPage>;
 };
 export type ZoeLeadsPage = { ok: true; total: number; page: number; pageSize: number; fullAt: number | null; items: LeadView[] };
 

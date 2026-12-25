@@ -91,9 +91,9 @@ export function ZoeAdmin({ start, market, initial = null }: { start: ZoeView; ma
         return { revision: res.revision, previous: res.previous };
       },
       // Update 7: vollstaendige Lead-Liste (nur lesen, Admin-Route mit Sitzung + Freigabe)
-      async leads({ market: m, search, page }) {
+      async leads({ market: m, search, page, signal }) {
         const q = new URLSearchParams({ market: m, q: search ?? "", page: String(page ?? 0) });
-        const r = await fetch("/api/zoe/leads?" + q.toString(), { cache: "no-store", credentials: "same-origin" });
+        const r = await fetch("/api/zoe/leads?" + q.toString(), { signal, cache: "no-store", credentials: "same-origin" });
         const body = await r.json().catch(() => null);
         if (!r.ok || !body || body.ok !== true) throw fail(body && typeof body.message === "string" ? body.message : "Lead-Liste nicht lesbar.");
         return body;

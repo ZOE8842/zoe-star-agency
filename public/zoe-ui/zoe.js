@@ -254,7 +254,7 @@ function mount(el,api,opts={}){
    return fmt(count)+' gerade live';
  }
  function toast(msg,allow=false){if(disposed)return;clearTimeout(notice);let t=$('.toast');t.hidden=false;t.innerHTML=esc(msg)+(allow?btn('undo','Rückgängig'):'');notice=setTimeout(()=>t.hidden=true,5200)}
- function close(){if(dialog.className==='u7-leads'){clearTimeout(leadTimer);++leadToken}if(dialog.open)dialog.close();cleanVideo?.();cleanVideo=null;dialog.innerHTML=''}
+ function close(){if(dialog.className==='u7-leads')stopLeadRead();if(dialog.open)dialog.close();cleanVideo?.();cleanVideo=null;dialog.innerHTML=''}
  function show(html,cl=''){
  close();dialog.className=cl;dialog.innerHTML=html;dialog.showModal();dialog.scrollTop=0;
  }
@@ -626,7 +626,11 @@ function mount(el,api,opts={}){
     Desktop zwei Spalten (ca. 60/40: 1, 2, 4 links; 3, 5, 6 rechts), mobil eine Spalte in genau
     dieser Reihenfolge (CSS order). Jeder Bereich hat einen eigenen Zustand; fehlt eine Quelle,
     steht "nicht verbunden" mit Grund, nie eine 0. Nichts wird gesendet. */
- let moreOpen=false,leadQ=null,leadToken=0,leadTimer;
+ let moreOpen=false,leadQ=null,leadToken=0,leadTimer,leadLimit,leadCtl;
+ function stopLeadRead(){
+   ++leadToken;clearTimeout(leadTimer);clearTimeout(leadLimit);
+   leadCtl?.abort();leadCtl=null
+ }
  const TT=/^https:\/\/www\.tiktok\.com\/@[a-z0-9._]{1,64}$/;
  const doneKey=(h,k)=>'zoe.fokus.done.v1:'+h.viewer+':'+market+':'+h.day+':'+k;
  function isDone(h,k){try{return window.localStorage.getItem(doneKey(h,k))==='1'}catch{return false}}
@@ -685,7 +689,7 @@ function mount(el,api,opts={}){
  // Update 7: Lead-Liste "Zur Überprüfung" (vollständig, durchsuchbar, seitenweise à 50, neueste zuerst)
  function leadList(){
  const q=leadQ,d=q.data;
- const list=q.err?`<p class="u7-off">${esc(q.err)}</p>`:!d?'<p role="status">Lead-Liste wird geladen …</p>':!d.items.length?`<p class="u7-off">${q.search?'Keine Treffer.':'Keine Leads gespeichert.'}</p>`:
+ const list=q.err?`<p role="alert" class="u7-off">${esc(q.err)}</p>`+(api.leads?btn('leads-retry','Erneut versuchen','filter'):''):!d?'<p role="status">Lead-Liste wird geladen …</p>':!d.items.length?`<p class="u7-off">${q.search?'Keine Treffer.':'Keine Leads gespeichert.'}</p>`:
   '<div class="rows">'+d.items.map((l,i)=>`<button type="button" class="line" data-a="lead" data-k="${i}"><div><strong>@${esc(l.handle)}</strong><small>${l.appliedAt?'beworben '+esc(berlin(new Date(l.appliedAt).toISOString())):'Bewerbungszeit unbekannt'}${l.gone?' · <b class="u7-gone">nicht mehr in Backstage</b>':''}</small></div>${ic('ChevronRight',18)}</button>`).join('')+'</div>';
  const pager=d&&d.total>d.pageSize?`<div class="pages">${d.page>0?icon('leads-prev','ChevronLeft','Zurück','square'):''}${fmt(d.page*d.pageSize+1)}–${fmt(d.page*d.pageSize+d.items.length)} von ${fmt(d.total)}${(d.page+1)*d.pageSize<d.total?icon('leads-next','ChevronRight','Weiter','square'):''}</div>`:d?`<small class="why">${fmt(d.total)} Leads</small>`:'';
  return list+pager+(d&&d.fullAt?`<small class="why">Letzter vollständiger Abgleich ${esc(berlin(new Date(d.fullAt).toISOString()))}</small>`:d?'<small class="why">Noch kein vollständiger Abgleich: „nicht mehr in Backstage“ ist noch nicht bestimmbar.</small>':'');
@@ -695,12 +699,19 @@ function mount(el,api,opts={}){
  }
  function openLeads(){leadQ=leadQ&&leadQ.market===market?{...leadQ,data:null,err:null}:{market,search:'',page:0,data:null,err:null};show(leadsSheet(),'u7-leads');loadLeads()}
  async function loadLeads(){
- clearTimeout(leadTimer);
+ stopLeadRead();
  if(disposed||!dialog.open||dialog.className!=='u7-leads'||!leadQ||leadQ.market!==market)return;
  if(!api.leads){leadQ={...leadQ,err:'Lead-Liste ist noch nicht angebunden.',data:null};return paintLeads()}
- const my=++leadToken,{search,page}=leadQ,m=market;
+ const my=leadToken,{search,page}=leadQ,m=market;
+ leadCtl=typeof AbortController==='function'?new AbortController():null;
+ leadLimit=setTimeout(()=>{
+   if(my!==leadToken||m!==market)return;
+   stopLeadRead();
+   leadQ={...leadQ,data:null,err:'Die Lead-Liste hat nach '+QUERY_LIMIT_MS/1000+' Sekunden nicht geantwortet.'};
+   paintLeads()
+ },QUERY_LIMIT_MS);
  try{
-   const r=await api.leads({market:m,search,page});
+   const r=await api.leads({market:m,search,page,signal:leadCtl?.signal});
    if(my!==leadToken||m!==market)return;
    if(page>0&&!r.items.length&&page*r.pageSize>=r.total){
      leadQ={...leadQ,page:0,data:null,err:null};return loadLeads()
@@ -708,6 +719,7 @@ function mount(el,api,opts={}){
    leadQ={...leadQ,data:r,err:null}
  }
  catch(e){if(my!==leadToken||m!==market)return;leadQ={...leadQ,data:null,err:typeof e?.zoe==='string'?e.zoe:'Lead-Liste nicht lesbar.'}}
+ finally{if(my===leadToken){clearTimeout(leadLimit);leadCtl=null}}
  paintLeads();
  }
  function paintLeads(){
@@ -995,6 +1007,9 @@ function mount(el,api,opts={}){
  if(a==='fokus-done'&&result?.heute&&b.dataset.k){try{window.localStorage.setItem(doneKey(result.heute,b.dataset.k),'1')}catch{return toast('Nicht gespeichert (Browser-Speicher gesperrt).')}const m=$('#u7-more');if(m)moreOpen=m.open;$('#body').innerHTML=today();return toast('Für heute erledigt')}
  if(a==='anreize'){root.querySelector('#u7-anreize')?.scrollIntoView?.({behavior:'smooth',block:'start'});return}
  if(a==='leads'&&result)return openLeads();
+ if(a==='leads-retry'&&leadQ?.err&&api.leads){
+   leadQ={...leadQ,data:null,err:null};paintLeads();return loadLeads()
+ }
  if((a==='leads-prev'||a==='leads-next')&&leadQ){leadQ={...leadQ,page:Math.max(0,leadQ.page+(a==='leads-next'?1:-1)),data:null,err:null};paintLeads();return loadLeads()}
  if(a==='lead'&&leadQ?.data){const l=leadQ.data.items[Number(b.dataset.k)];if(l){dialog.innerHTML=leadDetail(l);dialog.scrollTop=0}return}
  if(a==='leads-back'&&leadQ){dialog.innerHTML=leadsSheet();return}
@@ -1029,7 +1044,7 @@ function mount(el,api,opts={}){
  },{signal:bindings.signal});
  const listen=(name,fn)=>root.addEventListener(name,fn,{signal:bindings.signal});
  listen('click',click);
- listen('input',e=>{if(e.target.id==='leadfind'&&leadQ){++leadToken;leadQ={...leadQ,search:e.target.value,page:0,data:null,err:null};paintLeads();clearTimeout(leadTimer);leadTimer=setTimeout(loadLeads,250);return}if(e.target.id==='find'){++token;search=e.target.value;offset=0;clearTimeout(throttle);throttle=setTimeout(()=>refresh(true),160)}});
+ listen('input',e=>{if(e.target.id==='leadfind'&&leadQ){stopLeadRead();leadQ={...leadQ,search:e.target.value,page:0,data:null,err:null};paintLeads();clearTimeout(leadTimer);leadTimer=setTimeout(loadLeads,250);return}if(e.target.id==='find'){++token;search=e.target.value;offset=0;clearTimeout(throttle);throttle=setTimeout(()=>refresh(true),160)}});
  listen('change',e=>{if(e.target.tagName==='SELECT'){order=e.target.value;offset=0;refresh()}});
  listen('submit',async e=>{e.preventDefault();
  /* ZOE 1.4: globales Deaktivieren (eigene Admin-Aktion), Fehlertext vom Server anzeigen */
