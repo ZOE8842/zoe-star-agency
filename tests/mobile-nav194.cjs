@@ -90,7 +90,15 @@ async function check(browser,width,height,pwa){
  await tap(hamburger)
  assert.equal(await page.locator('dialog button[data-a=go-push]').count(),0)
  await tap('dialog [data-a=go-own]')
- await page.locator('[data-a=own-now]').waitFor()
+ for(const tab of ['own-all','own-now']){
+   const selector='.tabs button[data-a='+tab+']'
+   await page.locator(selector).waitFor()
+   assert.equal(await page.locator('.tabs button:visible').count(),2)
+   await expectTargets('.tabs button')
+   await tap(selector)
+   await page.locator(selector+'.on').waitFor()
+   assert.equal(await page.locator('.tabs button.on').count(),1)
+ }
  assert.deepEqual(errs,[])
  await page.close()
  console.log('OK',width,height,pwa?'standalone geometry':'browser')
