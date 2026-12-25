@@ -141,7 +141,7 @@ for (const m of ['DE', 'FR']) {
 
 test('Pruefdienst-Uebertragung: reason der Pruefzeile wird gelesen', () => {
   const src = readFileSync(new URL('../lib/live/data.ts', import.meta.url), 'utf8')
-  assert.match(src, /select\("market,creator_id,room_id,result,checked_at,source,reason"/)
+  assert.match(src, /select\("id,market,creator_id,room_id,result,checked_at,source,reason"/)
   // Marke nur aus der Quelle des Pruefdiensts (Pruefer P2-2)
   assert.match(src, /const invite = c\.result === "eligible" && c\.source === PRUEFDIENST_QUELLE \? inviteAusReason\(c\.reason\) : null;/)
   assert.match(src, /export const PRUEFDIENST_QUELLE = "backstage_pruefdienst";/)

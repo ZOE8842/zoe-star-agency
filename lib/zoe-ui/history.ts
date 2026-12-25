@@ -1,10 +1,12 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { readPages } from "../live/paged";
+import { hoechstens, nachSchluessel, readKeyset } from "../live/paged";
 import { agencyEvidence, completeWatchBatch, EVENT_READ_PARALLEL, EVENT_ROOM_GROUP, ROOM_COLUMNS, ROOM_GROUP, readMarkedEvents, toRoom, type LiveData, type LiveRoom, type RoomRow } from "../live/data";
 import { attributeEvents, markingsFor } from "../supporter/events";
 import type { ZoeBeobachtet, ZoeMarket, ZoeProfile } from "./model";
 
 const iso = (ms: number) => new Date(ms).toISOString();
+// A1-Folge: Obergrenze je Gruppe der Kartenraeume (vorher unbegrenzt); darueber kein Stand
+const HISTORY_ROOM_MAX = 20_000;
 const month = 30 * 86400000;
 
 async function roomsFor(sb: SupabaseClient, market: ZoeMarket, field: "room_id" | "creator_id" | "handle",
@@ -12,14 +14,19 @@ async function roomsFor(sb: SupabaseClient, market: ZoeMarket, field: "room_id" 
   const rooms: LiveRoom[] = [];
   for (let i = 0; i < keys.length; i += ROOM_GROUP) {
     const part = keys.slice(i, i + ROOM_GROUP);
-    const result = await readPages((lo, hi) => {
-      const q = sb.from("live_rooms").select(ROOM_COLUMNS, {count:"exact"})
+    // A1-Folge: Keyset nach id (keine Luecke bei Verschiebungen). Ohne zweiten Vergleich: ein Raum, der
+    // erst waehrend des Lesens ins 30-Tage-Fenster kommt, folgt mit dem naechsten Abruf (Leistungsgrenze:
+    // je Gruppe 2 statt 4 Abfragen).
+    const abfrage = (cols: string) => {
+      const q = sb.from("live_rooms").select(cols)
         .eq("market", market).in("source", ["room_ws", "scout_feed"]).in(field, part);
       if (field !== "room_id") q.gte("status_at", iso(now - windowMs)).lte("status_at", iso(now));
       // Wie bei der Profilzuordnung: fruehere Teamraeume gehoeren nicht zur Scout-Karte.
       if (field !== "room_id") q.eq("is_team", field === "handle");
-      return q.order("room_id").range(lo, hi);
-    }, ["market", "room_id"]);
+      return q;
+    };
+    const result = hoechstens(await readKeyset((a, n) => nachSchluessel(abfrage("id," + ROOM_COLUMNS), "id", a, n),
+      "id", { max: HISTORY_ROOM_MAX }), HISTORY_ROOM_MAX);
     if (!result.data) throw new Error("room_history_incomplete");
     for (const row of result.data as RoomRow[]) {
       const r = toRoom(row);
@@ -48,13 +55,14 @@ export async function loadBeobachtet(sb: SupabaseClient, market: ZoeMarket, prof
   let rows = 0, requests = 0;
   for (let i = 0; i < ids.length; i += ROOM_GROUP) {
     const group = ids.slice(i, i + ROOM_GROUP);
-    const result = await readPages((lo, hi) => {
-      // Bei zu grossen oder unvollstaendigen Ergebnissen keine Teilstatistik anzeigen.
-      if (++requests > 10 || rows + lo >= 5000) throw new Error("history_read_limit");
-      return sb.from("live_rooms").select("market,creator_id,room_id,viewers_now,first_seen_at,measured_at", { count: "exact" })
+    // A1-Folge: Keyset nach id. Grenzen wie bisher: hoechstens 10 Anfragen und 5000 Zeilen insgesamt,
+    // darueber keine Teilstatistik. first_seen_at aendert sich nicht -> keine zweite Lesung noetig.
+    const result = hoechstens(await readKeyset((after, size) => {
+      if (++requests > 10) throw new Error("history_read_limit");
+      return nachSchluessel(sb.from("live_rooms").select("id,market,creator_id,room_id,viewers_now,first_seen_at,measured_at")
         .eq("market", market).in("source", ["scout_feed", "room_ws"]).in("creator_id", group)
-        .lte("first_seen_at", iso(now)).order("room_id").range(lo, Math.min(hi, 4999 - rows));
-    }, ["market", "room_id"]);
+        .lte("first_seen_at", iso(now)), "id", after, size);
+    }, "id", { max: 5000 - rows }), 5000 - rows);
     if (!result.data) throw new Error("history_read_failed");
     rows += result.data.length;
     for (const r of result.data as RoomRow[]) {
@@ -92,8 +100,10 @@ export const CARD_HISTORY_MAX_GROUPS = 12;
 export const CARD_HISTORY_MAX_ROOMS = CARD_HISTORY_MAX_GROUPS * EVENT_ROOM_GROUP;
 /** Lesebudget im Kartenweg (durchgesetzt in readMarkedEvents): je Gruppe eine Seite plus hoechstens
  * ceil(3.000 / 1.000) Folgeseiten; kuerzere PostgREST-Seiten ueber dem Budget -> unvollstaendig. */
-export const cardReadBudget = (groups: number) => groups + Math.ceil(HISTORY_MAX_EVENTS / 1000);
-/** Ereignis-Abfragen im Kartenweg hoechstens: Zaehlungen + Lesebudget (12 + 15 = 27). Watchlist-Pruefung
+// A1-Folge (Keyset): je Gruppe zusaetzlich eine leere Endseite (Ende erst bei leerer Seite, PostgREST
+// kann kuerzer als angefragt liefern) -> 2 je Gruppe + volle Seiten fuer hoechstens 3.000 Ereignisse
+export const cardReadBudget = (groups: number) => 2 * groups + Math.ceil(HISTORY_MAX_EVENTS / 1000);
+/** Ereignis-Abfragen im Kartenweg hoechstens: Zaehlungen + Lesebudget (12 + 27 = 39, seit Keyset). Watchlist-Pruefung
  * (activeWatch, je 100 Supporter eine Abfrage, hoechstens 30) und Raumabfragen (pageRooms) kommen hinzu. */
 export const CARD_HISTORY_MAX_QUERIES = CARD_HISTORY_MAX_GROUPS + cardReadBudget(CARD_HISTORY_MAX_GROUPS);
 /** Raumfenster des Kartenwegs (Pruefer A P3-1/P3-2, Codex P1): 30 Tage + 1 Tag, damit ein Raum, dessen letzte

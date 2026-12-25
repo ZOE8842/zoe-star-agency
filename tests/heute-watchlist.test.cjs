@@ -1,5 +1,7 @@
 // Nur die Supporter-Karte und ihre Lesepfade. Andere Aufgabenkarten sind hier nicht beteiligt.
 const {test} = require("node:test");
+// A1-Folge: Keyset-Abfragen in Fakes nachbilden
+const {keyset}=require('./helpers/keyset-emul.cjs')
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
@@ -29,15 +31,16 @@ function db(mode) {
     recruit_watchlist:[{id:"27",active:mode!=="inactive",activated_at:iso(10)}],
   };
   return {from(name) {
+    const ops=[];
     const query=new Proxy({}, {get(_,key){
       if(key==="then") return (resolve,reject)=>{
         if(name==="recruit_watchlist" && mode==="reject") return reject(Error("synthetic"));
         if((name==="recruit_watchlist" && ["missing","error"].includes(mode)) || name===mode)
           return resolve({data:null,error:{code:mode==="missing"?"42P01":"TEST"},count:null});
-        const data=rows[name]??[];
+        const data=keyset(rows[name]??[],ops);
         resolve({data,error:null,count:data.length});
       };
-      return ()=>query;
+      return (...a)=>{ops.push([key,a]);return query};
     }});
     return query;
   }};

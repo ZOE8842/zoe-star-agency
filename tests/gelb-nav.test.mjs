@@ -1,4 +1,6 @@
 // GELB 1 · statische Pruefungen fuer Leiste und Bundle-Trennung (19.12.2026)
+import {createRequire} from 'node:module'
+const {keyset} = createRequire(import.meta.url)('./helpers/keyset-emul.cjs')
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {readFileSync} from 'node:fs'
@@ -97,6 +99,8 @@ test('Teamzeile aus Backstage (anderer Markt) bleibt im Roster', async () => {
             if (table === 'live_rooms') data = q.filters.some(([f, c]) => f === 'eq' && c === 'is_team') ? [team] : [feed]
             if (table === 'live_alert_settings') data = null
             // P0-1133: seitenweises Lesen verlangt die exakte Gesamtzahl (count) passend zu den Zeilen
+            // A1-Folge: Keyset-Abfragen (order/gt/limit) wie in der Datenbank nachbilden
+            data = keyset(data, q.filters.map(([f, ...a]) => [f, a]))
             return (ok) => ok({data, error: null, count: Array.isArray(data) ? data.length : 0})
           }
           return (...args) => { q.filters.push([k, ...args]); return chain }

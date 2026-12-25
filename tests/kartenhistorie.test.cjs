@@ -45,15 +45,21 @@ const stamp=h=>new Date(now-h*3600000).toISOString()
 function db(tables,opt={}){
   const log=[]
   return {log,from(table){
-    const f=[];let head=false,lo=0,hi=Infinity
+    const f=[];let head=false,lo=0,hi=Infinity,order=null,limit=null,ranged=false
     const entry={table,in:[],head:false}
     const q=new Proxy({},{get(_,key){
       if(key==='then')return (resolve)=>{
         log.push(entry)
-        let rows=(tables[table]??[]).filter(r=>f.every(fn=>fn(r)))
+        // A1-Folge: feste Test-ID je Zeile (Position in der Tabelle) fuer Keyset-Abfragen
+        let rows=(tables[table]??[]).map((r,i)=>r.id==null?{...r,id:'t'+String(i).padStart(8,'0')}:r).filter(r=>f.every(fn=>fn(r)))
         const count=rows.length
         entry.count=count
         if(head)return resolve({error:null,count:opt.headCount??count,data:null})
+        if(order&&!ranged){
+          rows=[...rows].sort((a,b)=>String(a[order])<String(b[order])?-1:String(a[order])>String(b[order])?1:0)
+          const n=Math.min(limit??Infinity,opt.pageSize??Infinity)
+          return resolve({error:null,data:rows.slice(0,n)})
+        }
         rows=rows.slice(lo,opt.pageSize?Math.min(hi+1,lo+opt.pageSize):hi+1)
         resolve({error:null,count,data:rows})
       }
@@ -65,7 +71,10 @@ function db(tables,opt={}){
         if(key==='gte')f.push(r=>r[a[0]]>=a[1])
         if(key==='lt')f.push(r=>r[a[0]]<a[1])
         if(key==='lte')f.push(r=>r[a[0]]<=a[1])
-        if(key==='range'){lo=a[0];hi=a[1]}
+        if(key==='range'){lo=a[0];hi=a[1];ranged=true}
+        if(key==='gt')f.push(r=>String(r[a[0]])>String(a[1]))
+        if(key==='order')order=order??a[0]
+        if(key==='limit')limit=a[0]
         return q
       }
     }})
@@ -304,8 +313,9 @@ for(const market of ['DE','FR'])test(market+' Beobachtung nur je sichtbarem frei
   assert.equal(history.size,2)
   assert.deepEqual(history.get('a'),{lives:2,seit:Date.parse(stamp(25)),avgZuschauer:10})
   assert.deepEqual(history.get('b'),{lives:1,seit:Date.parse(stamp(3)),avgZuschauer:null})
-  assert.equal(sb.log.length,2)
-  assert.ok(sb.log.every(q=>q.count===3 && q.in[1]===2))
+  // A1-Folge (Keyset): Seiten 2 + 1 und die leere Endseite, je Gruppe mit 2 IDs
+  assert.equal(sb.log.length,3)
+  assert.ok(sb.log.every(q=>q.in[1]===2))
 })
 
 test('Kartenweg liest nur den Randtag, auch wenn die ersten 30 Tage leer sind',async()=>{
@@ -316,7 +326,8 @@ test('Kartenweg liest nur den Randtag, auch wenn die ersten 30 Tage leer sind',a
   const recent=await H.pageRooms(sb,'DE',prof,now)
   const scope=await H.cardScopeRooms(sb,'DE',prof,now,recent)
   assert.deepEqual(scope.map(r=>r.room).sort(),['1','2','3','4'])
-  assert.deepEqual(sb.log.map(q=>q.count),[2,3])
+  // A1-Folge (Keyset): je Abfrage eine Datenseite und die leere Endseite
+  assert.deepEqual(sb.log.map(q=>q.count),[2,0,3,0])
   const empty=db({live_rooms:[row('3',30.5)]})
   assert.deepEqual((await H.cardScopeRooms(empty,'DE',prof,now,[])).map(r=>r.room),['3'])
 })
@@ -370,6 +381,7 @@ test('Kartenräume: fremder Markt löst keine Abfrage aus, gleiche Schlüssel we
   await H.pageRooms(sb,'DE',prof,now)
   assert.equal(sb.log.length,0)
   await H.pageRooms(sb,'FR',Array.from({length:40},()=>prof).flat(),now)
+  // A1-Folge (Keyset): zwei Schluessel-Gruppen, je eine (leere) Seite
   assert.equal(sb.log.length,2)
   assert.ok(sb.log.every(q=>q.in[1]===1))
 })
