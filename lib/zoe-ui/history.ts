@@ -51,7 +51,7 @@ export async function loadBeobachtet(sb: SupabaseClient, market: ZoeMarket, prof
     const result = await readPages((lo, hi) => {
       // Bei zu grossen oder unvollstaendigen Ergebnissen keine Teilstatistik anzeigen.
       if (++requests > 10 || rows + lo >= 5000) throw new Error("history_read_limit");
-      return sb.from("live_rooms").select("market,creator_id,room_id,viewers_now,first_seen_at", { count: "exact" })
+      return sb.from("live_rooms").select("market,creator_id,room_id,viewers_now,first_seen_at,measured_at", { count: "exact" })
         .eq("market", market).in("source", ["scout_feed", "room_ws"]).in("creator_id", group)
         .lte("first_seen_at", iso(now)).order("room_id").range(lo, Math.min(hi, 4999 - rows));
     }, ["market", "room_id"]);
@@ -64,8 +64,14 @@ export async function loadBeobachtet(sb: SupabaseClient, market: ZoeMarket, prof
       const t = stats.get(r.creator_id) ?? { seit: at, lives: 0, sum: 0, samples: 0 };
       t.seit = Math.min(t.seit, at);
       t.lives++;
+      // Die Erstsichtung bleibt bestehen, auch wenn die Messuhr vorgeht.
+      // Bei alten Raumzeilen ohne eigene Messzeit bleibt die Erstsichtung der Bezug.
+      const measured = r.measured_at == null ? at : Date.parse(r.measured_at);
       const v = r.viewers_now;
-      if (typeof v === "number" && Number.isFinite(v) && v >= 0) { t.sum += v; t.samples++; }
+      if (measured <= now && typeof v === "number" && Number.isFinite(v) && v >= 0) {
+        t.sum += v;
+        t.samples++;
+      }
       stats.set(r.creator_id, t);
     }
   }

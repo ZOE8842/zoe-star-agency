@@ -41,7 +41,7 @@ function fake(market,fail,mode='error',snapshot,atTime=at,seen=atTime,extra={}){
    let rows=data[name]??[],cols=''
    const obj=new Proxy({}, {get:(_,key)=>{
      if(key==='then')return (resolve,reject)=>{
-       const fails=name===fail || (fail==='history'&&cols==='market,creator_id,room_id,viewers_now,first_seen_at') ||
+       const fails=name===fail || (fail==='history'&&cols==='market,creator_id,room_id,viewers_now,first_seen_at,measured_at') ||
          (fail==='optional'&&['live_room_events','live_alert_settings','live_alerts','scout_profiles'].includes(name))
        if(fails && mode==='reject')return reject(Error('test interruption'))
        const error=fails?{code:'TEST',message:'fixture error'}:null

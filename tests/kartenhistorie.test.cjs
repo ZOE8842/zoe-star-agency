@@ -373,3 +373,17 @@ test('Kartenräume: fremder Markt löst keine Abfrage aus, gleiche Schlüssel we
   assert.equal(sb.log.length,2)
   assert.ok(sb.log.every(q=>q.in[1]===1))
 })
+
+for(const market of ['DE','FR'])test(market+' Zuschauerstichprobe lässt künftige Messungen aus und behält bekannte LIVEs',async()=>{
+  const visible=[{market,id:'a',own:false},{market,id:'b',own:false}]
+  const row=(room_id,creator_id,viewers_now,ms)=>({market,room_id,creator_id,viewers_now,source:'scout_feed',
+    first_seen_at:stamp(1),measured_at:new Date(now+ms).toISOString()})
+  const rooms=[row('100','a',10,-60000),row('101','a',90,60000),row('102','b',42,1)]
+  const get=async time=>H.loadBeobachtet(db({live_rooms:rooms},{pageSize:1}),market,visible,new Set(['a','b']),time)
+  const current=await get(now)
+  assert.deepEqual(current.get('a'),{lives:2,seit:now-3600000,avgZuschauer:10})
+  assert.deepEqual(current.get('b'),{lives:1,seit:now-3600000,avgZuschauer:null})
+  const later=await get(now+60000)
+  assert.equal(later.get('a').avgZuschauer,50)
+  assert.equal(later.get('b').avgZuschauer,42)
+})
