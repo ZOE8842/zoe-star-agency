@@ -126,7 +126,7 @@ Zum Bestätigen genau eingeben: ${soll}`);
               <strong style={{ fontSize: 13 }}>{klaer.range} · {klaer.klaeren.length} offen · am Fold prüfen</strong>
               {klaer.klaeren.map((k) => (
                 <div key={k.creatorId} style={{ display: "flex", flexWrap: "wrap", gap: 6, alignItems: "center", marginTop: 6, fontSize: 13 }}>
-                  <span>@{k.handle} · {k.status}</span>
+                  <span style={{ minWidth: 0, overflowWrap: "anywhere" }}>@{k.handle} · {k.status}</span>
                   {(["zugestellt", "fehlgeschlagen"] as const).map((st) => (
                     <button key={st} type="button" style={btn} disabled={busy}
                       onClick={() => {
@@ -154,8 +154,8 @@ Zum Bestätigen genau eingeben: ${soll}`);
         <div style={{ marginTop: 12 }}>
           <p style={{ fontSize: 13, color: "#9a3412", margin: "0 0 6px" }}>Diese Links nur einzeln im privaten Chat weitergeben. Neu erstellen macht den alten Link ungültig.</p>
           {links.map((l) => (
-            <div key={l.creatorId} style={{ display: "flex", gap: 8, alignItems: "center", padding: "6px 0", borderTop: "1px solid var(--zoe-line, #e4e6ed)" }}>
-              <span style={{ flex: 1, fontWeight: 700 }}>@{l.handle} · {l.language}</span>
+            <div key={l.creatorId} style={{ display: "flex", flexWrap: "wrap", gap: 8, alignItems: "center", padding: "6px 0", borderTop: "1px solid var(--zoe-line, #e4e6ed)" }}>
+              <span style={{ flex: "1 1 16rem", minWidth: 0, overflowWrap: "anywhere", fontWeight: 700 }}>@{l.handle} · {l.language}</span>
               <button type="button" style={btn} disabled={busy || !connected} onClick={() => copy(l, l.message)}>{copied === l ? "Kopiert" : "Nachricht kopieren"}</button>
               <button type="button" style={btn} disabled={busy}
                 onClick={() => { if (confirm(`Link für @${l.handle} neu ausstellen? Der bisherige Link wird ungültig.`)) run(() => createLinksAction([l.creatorId], week), (r) => { if (r.ok) addLinks(r.links); else setMsg(r.message); }); }}>Neu ausstellen</button>
