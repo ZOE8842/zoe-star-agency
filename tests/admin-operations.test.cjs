@@ -28,6 +28,32 @@ test("Cockpit zählt die Inbox mit, ohne eine Teilzahl als Gesamtstand auszugebe
   assert.match(src,/operationTotal\(\[\.\.\.Object.values\(ops\), inboxWaiting\]\)/);
   assert.match(src,/order\("sent_at", \{ ascending: false \}\)\s*\.order\("id", \{ ascending: false \}\)\s*\.limit\(INBOX_WINDOW\)/);
 });
+test("Cockpit fragt dasselbe persönliche Fenster wie die Nachrichtenübersicht ab",async()=>{
+  const src=fs.readFileSync(path.join(admin,"page.tsx"),"utf8");
+  const start=src.indexOf('supabase.from("messages")');
+  const end=src.indexOf('.limit(INBOX_WINDOW)',start);
+  assert.ok(start>0 && end>start);
+  const read=new Function("supabase","profile","INBOX_WINDOW",
+    "return "+src.slice(start,end+'.limit(INBOX_WINDOW)'.length));
+  const calls=[];
+  const db=require("@supabase/supabase-js").createClient("https://local.invalid","fixture",{
+    auth:{persistSession:false,autoRefreshToken:false,detectSessionInUrl:false},
+    global:{fetch:async(url,init)=>{
+      calls.push([new URL(url),init.method]);
+      return Response.json([]);
+    }},
+  });
+  for(const id of ["admin-a","admin-b"]){
+    const result=await read(db,{id},INBOX_WINDOW);
+    assert.equal(result.error,null);
+    const [url,method]=calls.shift();
+    assert.equal(method,"GET");
+    assert.equal(url.pathname,"/rest/v1/messages");
+    assert.equal(url.searchParams.get("or"),`(sender_id.eq.${id},recipient_id.eq.${id},recipient_group.eq.all_creators)`);
+    assert.equal(url.searchParams.get("order"),"sent_at.desc,id.desc");
+    assert.equal(url.searchParams.get("limit"),"150");
+  }
+});
 async function render(f, fault) {
   const fileName=path.join(admin,"messages/page.tsx");
   const {outputText}=ts.transpileModule(fs.readFileSync(fileName,"utf8"),{fileName,compilerOptions:{

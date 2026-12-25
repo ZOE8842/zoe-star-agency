@@ -249,6 +249,7 @@ export default async function AdminPage({
     ] = await Promise.all([
       supabase.from("messages")
         .select("id, sender_id, recipient_id, recipient_group, subject")
+        .or(`sender_id.eq.${profile.id},recipient_id.eq.${profile.id},recipient_group.eq.all_creators`)
         .order("sent_at", { ascending: false })
         .order("id", { ascending: false })
         .limit(INBOX_WINDOW),
