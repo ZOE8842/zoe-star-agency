@@ -10,6 +10,7 @@ import { requireAdmin } from "@/lib/supabase/auth-helpers";
 import { isMissingRelation } from "@/lib/live/data";
 import { hasLiveAccess } from "@/lib/live/access-once";
 import { readSnapshotFile } from "@/lib/planung/snapshot";
+import { snapshotSyncIssue } from "@/lib/push/admin";
 import { rosterRows } from "@/lib/push/roster";
 import { hashToken } from "@/lib/push/store";
 import { buildYang, type OverviewRow, type YangExport } from "@/lib/push/yang";
@@ -20,6 +21,8 @@ import { createClient as createServiceClient } from "@supabase/supabase-js";
 
 type Fail = { ok: false; message: string };
 const NOT_CONNECTED: Fail = { ok: false, message: "Push-Speicher nicht verbunden (Migration 0070 nicht eingespielt)." };
+
+const WRONG_WEEK: Fail = { ok: false, message: "Die Planungswoche stimmt nicht mehr. Bitte neu laden." };
 
 async function guard() {
   const { supabase } = await requireAdmin();
@@ -36,13 +39,17 @@ async function campaignId(sb: NonNullable<Awaited<ReturnType<typeof guard>>>, we
 }
 
 // Wochenliste aus Gruppen + bestätigten Einzelpersonen an 0070 übergeben
-export async function syncWeekRosterAction(): Promise<Fail | { ok: true; rows: number; removed: number; problems: string[] }> {
+export async function syncWeekRosterAction(expectedWeek: unknown): Promise<Fail | { ok: true; rows: number; removed: number; problems: string[] }> {
   const sb = await guard();
   if (!sb) return { ok: false, message: "Kein Zugriff." };
   const snap = await readSnapshotFile();
   if (snap.kind !== "ok" || !snap.rosterAt) return { ok: false, message: "Creator-Liste noch nicht verbunden." };
+  const now = new Date();
+  const week = testWeek(now);
+  if (expectedWeek !== week) return WRONG_WEEK;
+  const issue = snapshotSyncIssue(snap.data.today, snap.rosterAt, week, now.getTime());
+  if (issue) return { ok: false, message: issue };
   const { rows, problems } = rosterRows(snap.data);
-  const week = testWeek(new Date());
   const c = await campaignId(sb, week);
   if ("error" in c) return c.error!;
   const { data, error } = await sb.rpc("push_admin_roster", {
@@ -64,7 +71,7 @@ export async function createLinksAction(reissue: unknown, expectedWeek: unknown)
   }
   const again = new Set<string>(reissue);
   const week = testWeek(new Date());
-  if (expectedWeek !== week) return { ok: false, message: "Die Planungswoche stimmt nicht mehr. Bitte neu laden." };
+  if (expectedWeek !== week) return WRONG_WEEK;
   const { data, error } = await sb.rpc("push_admin_week", { p_market: "DE", p_week_start: week });
   if (error) return isMissingRelation(error) ? NOT_CONNECTED : { ok: false, message: "Übersicht nicht lesbar." };
   const d = data as { ok?: boolean; campaign_id?: string; campaign?: { roster_complete?: boolean }; rows?: { creator_id: string; handle: string; language: string; eligible: boolean; link: string; link_revision: number; status: string }[] };
@@ -99,7 +106,7 @@ export async function revokeLinkAction(creatorId: unknown, expectedWeek: unknown
   if (!sb) return { ok: false, message: "Kein Zugriff." };
   if (typeof creatorId !== "string" || !/^[0-9]{5,25}$/.test(creatorId)) return { ok: false, message: "ID ungültig." };
   const week = testWeek(new Date());
-  if (expectedWeek !== week) return { ok: false, message: "Die Planungswoche stimmt nicht mehr. Bitte neu laden." };
+  if (expectedWeek !== week) return WRONG_WEEK;
   const ov = await sb.rpc("push_admin_week", { p_market: "DE", p_week_start: week });
   const id = (ov.data as { campaign_id?: string })?.campaign_id;
   if (ov.error || !id) return NOT_CONNECTED;
@@ -108,10 +115,11 @@ export async function revokeLinkAction(creatorId: unknown, expectedWeek: unknown
 }
 
 // 06 · Yang-Export (nur lesen, setzt keinen Status)
-export async function yangExportAction(): Promise<Fail | ({ ok: true; campaignId: string; weekStart: string } & YangExport)> {
+export async function yangExportAction(expectedWeek: unknown): Promise<Fail | ({ ok: true; campaignId: string; weekStart: string } & YangExport)> {
   const sb = await guard();
   if (!sb) return { ok: false, message: "Kein Zugriff." };
   const week = testWeek(new Date());
+  if (expectedWeek !== week) return WRONG_WEEK;
   const { data, error } = await sb.rpc("push_admin_week", { p_market: "DE", p_week_start: week });
   if (error) return isMissingRelation(error) ? NOT_CONNECTED : { ok: false, message: "Übersicht nicht lesbar." };
   const d = data as { ok?: boolean; campaign_id?: string; rows?: OverviewRow[] };
@@ -179,12 +187,13 @@ async function foldPlan(sr: NonNullable<ReturnType<typeof foldClient>>, week: st
   return { offen, klaeren, stand: (stand.data ?? {}) as Record<string, number>, vollstaendig: !!p.roster_complete };
 }
 
-export async function foldVersandPlanAction(): Promise<Fail | { ok: true; week: string; offen: { creatorId: string; handle: string }[]; klaeren: Klaeren[]; stand: Record<string, number> }> {
+export async function foldVersandPlanAction(expectedWeek: unknown): Promise<Fail | { ok: true; week: string; offen: { creatorId: string; handle: string }[]; klaeren: Klaeren[]; stand: Record<string, number> }> {
   const sb = await guard();
   if (!sb) return { ok: false, message: "Kein Zugriff." };
+  const week = testWeek(new Date());
+  if (expectedWeek !== week) return WRONG_WEEK;
   const sr = foldClient();
   if (!sr) return { ok: false, message: "Sendeweg nicht verbunden (Server-Schlüssel fehlt)." };
-  const week = testWeek(new Date());
   const p = await foldPlan(sr, week);
   if (!p) return { ok: false, message: "Sendeweg nicht verbunden (0077/0086 nicht eingespielt)." };
   if (!p.vollstaendig) return { ok: false, message: "Wochenliste unvollständig. Erst die Wochenliste übernehmen." };

@@ -20,7 +20,8 @@ import { campaign, FR_ENABLED, pushWeek, textsDE, type PlanInput } from "@/lib/p
 import { PlanungStart } from "@/components/planung/PlanungStart";
 import { loadSnapshot, readSnapshotFile } from "@/lib/planung/snapshot";
 import { testProfilesEnabled, testSnapshot } from "@/lib/planung/testprofiles";
-import { loadWeekOverview, pushStoreConnected, rosterState, type RosterState } from "@/lib/push/admin";
+import { loadWeekOverview, pushStoreConnected, rosterState, snapshotSyncIssue, type RosterState } from "@/lib/push/admin";
+import { rosterRows } from "@/lib/push/roster";
 import { PushRunde } from "./PushRunde";
 import { berlinDate, pushDeadline, testWeek } from "@/lib/push/time";
 import { pushDates, personalMessage } from "@/lib/push/dates";
@@ -73,15 +74,15 @@ export default async function PlanungPage() {
   let otherWeek = false; // Datenstand gehört zu einer anderen Push-Woche
 
   const db = await loadWeekOverview(supabase, week);
+  const snap = db ? await readSnapshotFile() : await loadSnapshot(supabase);
   if (db) {
     data = { ...data, asOf: (db.rosterSource === "backstage-teamliste" ? "Gruppenstand aus Backstage (ohne Fold) · " : db.rosterSource === "haupt-pc" ? "Gruppen-Lesung · " : "") + "Empfängerabgleich " + (db.rosterSyncedAt ? new Date(db.rosterSyncedAt).toLocaleString("de-DE", { timeZone: "Europe/Berlin", dateStyle: "short", timeStyle: "short" }) : "–"), people: db.people, plans: db.plans };
     state = db.state; source = "Datenbank";
   } else {
-    const snap = await loadSnapshot(supabase);
     if (snap.kind === "ok") {
       data = snap.data;
-      const n = data.people.filter((p) => p.market === "DE").length;
-      state = rosterState(snap.rosterAt, true, n, now.getTime());
+      const { rows, problems } = rosterRows(data);
+      state = rosterState(snap.rosterAt, problems.length === 0, rows.filter(r => r.eligible).length, now.getTime());
       otherWeek = pushWeek(data.today) !== week;
       if (otherWeek) state = "veraltet";
       source = "Datenstand-Datei (lokal)";
@@ -122,7 +123,8 @@ export default async function PlanungPage() {
     texts: { DE: textsDE(week) },
   };
   const storeConnected = db ? true : await pushStoreConnected(supabase, week);
-  const canSync = storeConnected && (await readSnapshotFile()).kind === "ok";
+  const syncIssue = snap.kind === "ok" ? snapshotSyncIssue(snap.data.today, snap.rosterAt, week, now.getTime()) : null;
+  const canSync = storeConnected && snap.kind === "ok" && !syncIssue;
   // 1.3: gemeinsame Formularvorschau (PushFields, DE/FR/TR, Berliner Frist, LIVE-Startfenster)
   const issue = state === "vollstaendig" ? "ready" : state === "leer" ? "empty" : closed ? "closed" : state === "veraltet" ? "stale" : "not_connected";
   return (
@@ -130,6 +132,7 @@ export default async function PlanungPage() {
       <PlanungClient snapshot={data} options={options} status={status} />
       {/* 05/06: Wochenrunde (0070) mit Links und Yang-Export */}
       <PushRunde key={week} week={week} connected={storeConnected && state === "vollstaendig"} canSync={canSync} storageReady={storeConnected} listStatus={status.title} />
+      {storeConnected && syncIssue && <p role="status">Wochenliste nicht importierbar. {syncIssue}</p>}
       <details open={locked}>
         <summary style={{ padding: 14, cursor: "pointer", fontWeight: 700 }}>Platinum Push · Creator-Vorschau DE / FR / TR</summary>
         {otherWeek ? <PlanungStart week={campaign(now)} issue="outdated" /> : <PlanungStart week={campaign(now)} issue={issue} />}

@@ -49,7 +49,7 @@ export function PushRunde({ week, connected, canSync, storageReady, listStatus }
       </p>
       <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
         <button type="button" style={btn} disabled={busy || !canSync}
-          onClick={() => run(syncWeekRosterAction, (r) => setMsg(r.ok ? `Wochenliste übernommen: ${r.rows} Empfänger, ${r.removed} entfernt${r.problems.length ? " · Hinweise: " + r.problems.join(", ") : ""}` : r.message))}>
+          onClick={() => run(() => syncWeekRosterAction(week), (r) => setMsg(r.ok ? `Wochenliste übernommen: ${r.rows} Empfänger, ${r.removed} entfernt${r.problems.length ? " · Hinweise: " + r.problems.join(", ") : ""}` : r.message))}>
           Wochenliste übernehmen
         </button>
         <button type="button" style={btn} disabled={busy || !connected}
@@ -57,11 +57,11 @@ export function PushRunde({ week, connected, canSync, storageReady, listStatus }
           Persönliche Links erstellen
         </button>
         <button type="button" style={btn} disabled={busy || !connected}
-          onClick={() => run(yangExportAction, (r) => { if (r.ok) setYang({ campaignId: r.campaignId, text: r.text, items: r.items, skipped: r.skipped }); else setMsg(r.message); })}>
+          onClick={() => run(() => yangExportAction(week), (r) => { if (r.ok) setYang({ campaignId: r.campaignId, text: r.text, items: r.items, skipped: r.skipped }); else setMsg(r.message); })}>
           Liste für Yang
         </button>
         <button type="button" style={btn} disabled={busy || !connected}
-          onClick={() => { setKlaer(null); return run(foldVersandPlanAction, (r) => { if (r.ok) setFold({ week: r.week, offen: r.offen, stand: r.stand }); else setMsg(r.message); }); }}>
+          onClick={() => { setKlaer(null); return run(() => foldVersandPlanAction(week), (r) => { if (r.ok) setFold({ week: r.week, offen: r.offen, stand: r.stand }); else setMsg(r.message); }); }}>
           Persönliche Links per Fold senden …
         </button>
         <button type="button" style={btn} disabled={busy || !storageReady}

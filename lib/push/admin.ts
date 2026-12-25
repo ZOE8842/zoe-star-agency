@@ -4,7 +4,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { isMissingRelation } from "@/lib/live/data";
 import type { PlanInput, SlotRow } from "@/lib/planung/core";
-import { planKey } from "@/lib/planung/core";
+import { planKey, pushWeek } from "@/lib/planung/core";
 
 export type RosterState = "fehlt" | "veraltet" | "leer" | "vollstaendig";
 export const ROSTER_MAX_AGE_MS = 48 * 3600 * 1000; // wie push_roster_max_age() in 0070
@@ -27,6 +27,15 @@ export function rosterState(syncedAt: string | null, complete: boolean, count: n
   if (!Number.isFinite(age) || age < 0) return "fehlt";
   if (!complete || age > ROSTER_MAX_AGE_MS) return "veraltet";
   return count ? "vollstaendig" : "leer";
+}
+
+// Gleiche Freigabe für die Schaltfläche und die erneute Prüfung vor dem Abgleich.
+export function snapshotSyncIssue(today: string, rosterAt: string | null, week: string, now: number): string | null {
+  if (pushWeek(today) !== week) return "Die Datei gehört zu einer anderen Planungswoche.";
+  const state = rosterState(rosterAt, true, 0, now);
+  if (state === "fehlt") return "Zeitpunkt des Gruppenabgleichs fehlt oder ist ungültig.";
+  if (state === "veraltet") return "Der Gruppenabgleich ist älter als 48 Stunden.";
+  return null;
 }
 
 // Ist der Push-Speicher (Migration 0070) erreichbar? Unabhängig davon, ob schon eine Runde existiert.
