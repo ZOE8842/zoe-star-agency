@@ -36,11 +36,13 @@ export function suchtextSql(v: unknown): string | null {
 // gespeicherter Suchtext wie die Tabellenpruefung der Spalte query (bereits gekuerzt)
 export const suchtextGespeichertOk = (v: unknown): v is string => typeof v === "string" && suchtextSql(v) === v;
 
-// Mindestens ein sichtbares Zeichen: weder Unicode-Leerzeichen (\s) noch unsichtbares Formatzeichen (Cf).
+// Sichtbar nur, wenn mindestens ein Buchstabe, eine Ziffer, ein Satzzeichen oder ein Symbol vorkommt
+// (\p{L}, \p{N}, \p{P}, \p{S}). Leerzeichen, Steuer- und Formatzeichen (Cf) sowie rein kombinierende Zeichen
+// (Mn/Mc/Me, z. B. U+034F, U+FE0F) zaehlen nie als sichtbar (Positivdefinition, Codex P2 zu 364ea32).
 // BEWUSST STRENGER ALS 0090 (Ansage 00, 25.12.): 0090 nimmt z. B. einen Namen nur aus NBSP an; Admin und Sync
 // lehnen ihn ab, damit nie ein leerer Treffer angezeigt wird.
-const UNSICHTBAR = /^[\s\p{Cf}]*$/u;
-export const hatSichtbaresZeichen = (s: string): boolean => !UNSICHTBAR.test(s);
+const SICHTBAR = /[\p{L}\p{N}\p{P}\p{S}]/u;
+export const hatSichtbaresZeichen = (s: string): boolean => SICHTBAR.test(s);
 
 // Katalogname: wie euler__treffer_ok (btrim nicht leer, 1..256 Codepoints, keine Steuerzeichen)
 // plus hatSichtbaresZeichen (bewusst strenger als 0090, siehe oben)

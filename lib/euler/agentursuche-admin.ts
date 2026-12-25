@@ -11,6 +11,7 @@
 // * Datenbankfehler werden nie roh angezeigt, nur als fester Zustand.
 
 import { katalognameOk, suchtextSql } from "./agentursuche-zeichen";
+import { isoZeitMitZone } from "./agentursuche-zeit";
 
 export const BEREICHE = ["DE", "FR"] as const;
 export type Bereich = (typeof BEREICHE)[number];
@@ -106,7 +107,9 @@ export function fehltFunktion(err: { code?: string; message?: string } | null | 
     /does not exist|could not find the function/i.test(err.message ?? "");
 }
 
-const zeitOk = (v: unknown): v is string => typeof v === "string" && v.length <= 64 && !Number.isNaN(Date.parse(v));
+// streng: Kalender, Uhrzeit, Pflicht zur Zeitzone (gemeinsam mit dem Sync, lib/euler/agentursuche-zeit.ts).
+// Ungueltig -> null, kein Ersatzwert (Date.parse wuerde z. B. den 30. Februar still normalisieren).
+const zeitOk = (v: unknown): v is string => isoZeitMitZone(v);
 // Katalogname: gemeinsame Regel mit dem Sync (katalognameOk), inkl. hatSichtbaresZeichen -> bewusst strenger als 0090
 const nameOk = katalognameOk;
 

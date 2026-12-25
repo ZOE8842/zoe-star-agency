@@ -435,3 +435,51 @@ test('Zugang zwischen beiden Abfragen gewechselt: juengste Meldung zaehlt, bei Z
     assert.equal(env.aufrufe.length,3)
   }
 })
+
+// Codex P2 zu 364ea32: Treffer nur aus unsichtbaren Zeichen (U+034F, U+FE0F) erscheint nie als "Katalogtreffer vorhanden"
+test('Codex P2 364ea32: Treffer nur U+034F bzw. U+FE0F wird nicht als Treffer angezeigt', async () => {
+  for (const name of ['͏', '️', '͏️']) {
+    const html = await seite(mitAnsicht(antwort({auftrag: {treffer: [{agency_id: '41', name}]}})), {id: ID})
+    assert.ok(!html.includes('data-status="ok"'), JSON.stringify(name))
+    assert.ok(!text(html).includes('Katalogtreffer vorhanden'), JSON.stringify(name))
+    assert.ok(text(html).includes('Keine lesbaren Treffer'), JSON.stringify(name))
+  }
+  // sichtbarer Name mit Variationsselektor bleibt ein Treffer
+  const ok = await seite(mitAnsicht(antwort({auftrag: {treffer: [{agency_id: '42', name: '❤️ Agentur'}]}})), {id: ID})
+  assert.ok(ok.includes('data-status="ok"'))
+})
+
+// Codex P2 zu 364ea32: Zeiten streng (Kalender, Uhrzeit, Zone Pflicht); ungueltiges "bereit" verdraengt keinen Halt
+const zugangPaar = (zaZugang, ansichtZugang) => rpcs({euler_agentursuche_ansicht: {data: antwort({zugang: ansichtZugang}), error: null},
+  euler_agentursuche_loeschlauf_ueberfaellig: LL(false), euler_agentursuche_zugang_ansicht: {data: zaZugang, error: null}})
+const HALT = {zugang: 'halt', grund: 'halt', zeit: '2026-12-25T08:00:00+00:00', eingang_at: '2026-12-25T08:00:01+00:00'}
+test('Codex P2 364ea32: ungueltige Zeit (30. Februar, ohne Zone, 25 Uhr) laesst "bereit" keinen Halt verdraengen', async () => {
+  for (const zeit of ['2027-02-30T08:00:00Z', '2027-02-29T08:00:00Z', '2027-12-25T09:00:00', '2026-12-25T25:00:00Z', '2026-12-25T08:60:00Z', '2026-13-01T08:00:00Z']) {
+    for (const [a, b] of [[HALT, {...Z, zeit}], [{...Z, zeit}, HALT]]) {
+      const html = await seite(zugangPaar(a, b), {id: ID})
+      assert.ok(text(html).includes('Störung'), zeit)
+      assert.ok(/<button[^>]*disabled/.test(html), zeit)
+    }
+  }
+  const vm = mitAnsicht(antwort()).lib.deuteZugang({...Z, zeit: '2026-02-30T08:00:00Z', eingang_at: '2026-12-25T08:00:00'})
+  assert.equal(vm.zeit, null)
+  assert.equal(vm.eingang_at, null)
+})
+test('Codex P3 364ea32: Mikrosekunden zaehlen (Beobachtungszeit und Eingang)', async () => {
+  const bereit = {...Z, zeit: '2026-12-25T08:00:00.456200Z', eingang_at: '2026-12-25T08:00:05+00:00'}
+  const halt = {...HALT, zeit: '2026-12-25T08:00:00.456100Z', eingang_at: '2026-12-25T08:00:05+00:00'}
+  // bereit ist 100 us juenger -> bereit gilt, Knopf aktiv (beide Reihenfolgen)
+  for (const [a, b] of [[halt, bereit], [bereit, halt]]) {
+    const html = await seite(zugangPaar(a, b), {id: ID})
+    assert.ok(text(html).includes('Euler-Zugang bereit'))
+    assert.ok(!/<button[^>]*disabled/.test(html))
+  }
+  // gleiche Beobachtungszeit, Eingang entscheidet auf die Mikrosekunde (auch mit anderem Offset)
+  const t = '2026-12-25T09:00:00.000001+01:00'                          // = 08:00:00.000001Z
+  const b2 = {...Z, zeit: t, eingang_at: '2026-12-25T08:00:07.000002Z'}
+  const h2 = {...HALT, zeit: '2026-12-25T08:00:00.000001Z', eingang_at: '2026-12-25T08:00:07.000001Z'}
+  for (const [a, b] of [[h2, b2], [b2, h2]]) assert.ok(!/<button[^>]*disabled/.test(await seite(zugangPaar(a, b), {id: ID})))
+  // Halt mikrosekunden-juenger -> Halt
+  const h3 = {...h2, eingang_at: '2026-12-25T08:00:07.000003Z'}
+  for (const [a, b] of [[h3, b2], [b2, h3]]) assert.ok(/<button[^>]*disabled/.test(await seite(zugangPaar(a, b), {id: ID})))
+})

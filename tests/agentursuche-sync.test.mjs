@@ -26,8 +26,9 @@ process.env.SUPABASE_SERVICE_ROLE_KEY = 'attrappe-service-key'
 const fakeSupabase = url(`export function createClient() { return globalThis.__agsyncSb() }`)
 // gemeinsame Zeichenregel (lib/euler/agentursuche-zeichen.ts) als eigenes Modul einhaengen
 const zeichen = url(stripTypeScriptTypes(read('lib/euler/agentursuche-zeichen.ts')))
+const zeit = url(stripTypeScriptTypes(read('lib/euler/agentursuche-zeit.ts')))
 const lib = url(stripTypeScriptTypes(read('lib/euler/agentursuche-sync.ts')).replace('"zod"', href('zod'))
-  .replace('"./agentursuche-zeichen"', JSON.stringify(zeichen)))
+  .replace('"./agentursuche-zeichen"', JSON.stringify(zeichen)).replace('"./agentursuche-zeit"', JSON.stringify(zeit)))
 const auth = url(stripTypeScriptTypes(read('lib/security/sync-auth.ts')).replace('"next/server"', href('next/server.js')))
 const route = async (p) => import(url(stripTypeScriptTypes(read(p))
   .replace('"next/server"', href('next/server.js'))

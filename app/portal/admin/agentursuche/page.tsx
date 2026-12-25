@@ -15,6 +15,7 @@ import type { Metadata } from "next";
 import { requireAdmin } from "@/lib/supabase/auth-helpers";
 import { hasLiveAccess } from "@/lib/live/access-once";
 import { deuteAntwort, deuteLoeschlauf, deuteZugangAnsicht, fehltFunktion, istMeldung, istUuid, type Bereich, type Meldung, type Zugang } from "@/lib/euler/agentursuche-admin";
+import { zeitMikros } from "@/lib/euler/agentursuche-zeit";
 import { AgentursucheAnsicht, type AnsichtProps } from "./AgentursucheAnsicht";
 import { anfragenAction } from "./actions";
 
@@ -28,14 +29,19 @@ const eins = (v: string | string[] | undefined) => (typeof v === "string" ? v : 
 // Aufrufen kann der Haupt-PC eine neue Meldung abgegeben haben.
 function aktuellerZugang(erster: Zugang | null, zweiter: Zugang): Zugang {
   if (!erster) return zweiter;
-  if (erster.zeit && zweiter.zeit) {
-    const delta = Date.parse(zweiter.zeit) - Date.parse(erster.zeit);
-    if (delta !== 0) return delta > 0 ? zweiter : erster;
-    // 0090 akzeptiert auch neue Meldungen mit derselben Beobachtungszeit.
-    if (erster.eingang_at && zweiter.eingang_at) {
-      const eingang = Date.parse(zweiter.eingang_at) - Date.parse(erster.eingang_at);
-      if (eingang !== 0) return eingang > 0 ? zweiter : erster;
-    }
+  // exakt auf die Mikrosekunde (BigInt, UTC); ungueltige Zeiten sind schon beim Deuten null (strenge Pruefung)
+  const vergleich = (a: string | null, b: string | null): number | null => {
+    const x = zeitMikros(a);
+    const y = zeitMikros(b);
+    if (x === null || y === null) return null;
+    return x === y ? 0 : y > x ? 1 : -1;
+  };
+  const zeit = vergleich(erster.zeit, zweiter.zeit);
+  if (zeit !== null && zeit !== 0) return zeit > 0 ? zweiter : erster;
+  if (zeit === 0) {
+    // 0090 akzeptiert auch neue Meldungen mit derselben Beobachtungszeit: dann entscheidet der Eingang.
+    const eingang = vergleich(erster.eingang_at, zweiter.eingang_at);
+    if (eingang !== null && eingang !== 0) return eingang > 0 ? zweiter : erster;
   }
   // Ohne klare Reihenfolge darf "bereit" keine bekannte Stoerung verdecken.
   return erster.zugang === "bereit" ? zweiter : erster;

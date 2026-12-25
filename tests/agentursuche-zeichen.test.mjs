@@ -18,7 +18,8 @@ const url = (js) => 'data:text/javascript;base64,' + Buffer.from(js).toString('b
 const href = (m) => JSON.stringify(pathToFileURL(req.resolve(m)).href)
 const zeichenUrl = url(stripTypeScriptTypes(read('lib/euler/agentursuche-zeichen.ts')))
 const lade = (p) => import(url(stripTypeScriptTypes(read(p)).replace('"zod"', href('zod'))
-  .replace('"./agentursuche-zeichen"', JSON.stringify(zeichenUrl))))
+  .replace('"./agentursuche-zeichen"', JSON.stringify(zeichenUrl))
+  .replace('"./agentursuche-zeit"', JSON.stringify(url(stripTypeScriptTypes(read('lib/euler/agentursuche-zeit.ts')))))))
 const SYNC = await lade('lib/euler/agentursuche-sync.ts')
 const ADMIN = await lade('lib/euler/agentursuche-admin.ts')
 
@@ -47,6 +48,13 @@ const NAMEN = [
   ['nur NBSP', NBSP, true, false],            // gewollte Abweichung: bewusst strenger als 0090
   ['nur ZWJ', '‍', true, false],
   ['nur BOM', '﻿', true, false],
+  // Codex P2 zu 364ea32: kombinierende Zeichen (Mn) allein sind nicht sichtbar
+  ['nur CGJ U+034F', '͏', true, false],
+  ['nur VS16 U+FE0F', '️', true, false],
+  ['nur kombinierender Akut', '́́', true, false],
+  ['Emoji mit VS16', '❤️', true, true],
+  ['Ziffer', '7', true, true],
+  ['Satzzeichen', '!', true, true],
   ['nur Leerzeichen', ' ', false, false],
   ['leer', '', false, false],
   [' X', ' X', true, true],
@@ -133,7 +141,8 @@ test('Hilfsfunktionen: trimSql kuerzt nur U+0020, hatSichtbaresZeichen', async (
   assert.equal(Z.trimSql('\ta\t'), '\ta\t')
   for (const s of [NBSP, '  ', '​', '　', '‍', '﻿', ' ', ''])
     assert.equal(Z.hatSichtbaresZeichen(s), false, JSON.stringify(s))
-  for (const s of [' X', NBSP + 'X', A]) assert.equal(Z.hatSichtbaresZeichen(s), true, JSON.stringify(s))
+  for (const s of ['͏', '️', '́', '͏️‍']) assert.equal(Z.hatSichtbaresZeichen(s), false, JSON.stringify(s))
+  for (const s of [' X', NBSP + 'X', A, '7', '!', '€', '❤️', 'é']) assert.equal(Z.hatSichtbaresZeichen(s), true, JSON.stringify(s))
   // keine zweite Kuerzungsregel: kein .trim() fuer Suchtext/Namen in Admin- und Sync-Logik
   // (ausgenommen die Kopfzeile Content-Length im Sync, kein Text der Agentursuche)
   for (const p of ['lib/euler/agentursuche-admin.ts', 'lib/euler/agentursuche-sync.ts'])

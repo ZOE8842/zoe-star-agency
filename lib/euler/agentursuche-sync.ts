@@ -8,6 +8,7 @@
 // damit nichts Unzulaessiges die Datenbank erreicht.
 import { z } from "zod";
 import { katalognameOk, suchtextGespeichertOk } from "./agentursuche-zeichen";
+import { isoZeitGueltig } from "./agentursuche-zeit";
 
 // SCOUTDATUM-0552: hoechstens drei Auftraege je Abruf, serverseitig, egal welches Limit kommt
 export const OFFEN_MAX = 3;
@@ -151,21 +152,9 @@ const Treffer = z.object({
 }).strict(); // genau zwei Felder, alles andere (contact, URLs, tiktok_user_id ...) -> 409
 
 // messzeit = Uhrzeit des Haupt-PC direkt nach der Euler-Antwort (keine Euler-Zeit). ISO 8601 mit Datum und Uhrzeit.
-const ISO = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2})(\.\d{1,9})?)?(Z|[+-](\d{2}):(\d{2}))?$/;
-
-// Codex-P2: kalendarisch pruefen (Rueckrechnung von Jahr, Monat, Tag), damit z. B. der 31. Februar nicht erst in
-// PostgreSQL scheitert (22008 -> 500). Jahr ab 1, Stunde 0..23, Minute/Sekunde 0..59, Offset bis 15:59.
-export function messzeitGueltig(s: string): boolean {
-  const m = ISO.exec(s);
-  if (!m) return false;
-  const [j, mo, t, h, mi] = [m[1], m[2], m[3], m[4], m[5]].map(Number);
-  const se = m[6] === undefined ? 0 : Number(m[6]);
-  if (j < 1 || mo < 1 || mo > 12 || t < 1 || h > 23 || mi > 59 || se > 59) return false;
-  if (m[9] !== undefined && (Number(m[9]) > 15 || Number(m[10]) > 59)) return false;
-  const d = new Date(Date.UTC(2000, mo - 1, t));
-  d.setUTCFullYear(j);
-  return d.getUTCFullYear() === j && d.getUTCMonth() === mo - 1 && d.getUTCDate() === t;
-}
+// Codex-P2: kalendarisch pruefen, damit z. B. der 31. Februar nicht erst in PostgreSQL scheitert (22008 -> 500).
+// Gemeinsame strenge Pruefung mit der Admin-Ansicht: lib/euler/agentursuche-zeit.ts (Zone hier optional).
+export const messzeitGueltig = (s: string): boolean => isoZeitGueltig(s);
 const MIT_ZONE = /(Z|[+-]\d{2}:\d{2})$/;
 
 const ErgebnisBody = z.object({
