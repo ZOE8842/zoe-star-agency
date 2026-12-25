@@ -66,13 +66,13 @@ test('C1: keine Masterliste in Menue, Seitenleiste, Tabs; Einstieg und Server le
   assert.match(read('app/portal/admin/zoe/actions.ts'), /parsed\.data\.view === "master" \? \{ \.\.\.parsed\.data, view: "live" \}/)
 })
 
-test('Dashboard: Tageswert, Kennzahlen und Overview-Kacheln aelter als 20 Min. klar als veraltet', () => {
+test('Dashboard: 12 Minuten für Tageswert und Kennzahlen, 90 Minuten für stündliche Kacheln', () => {
   const ui = read('vendor/zoe-ui/src/ui.js')
   // 7.1.9 (A3): Schwelle 12 Min., bei laufendem Auftrag "wird aktualisiert"
   assert.match(ui, /const DAY_OLD_MS=12\*60000,REFRESHING=!!\(result&&result\.refreshing\),/)
   assert.match(ui, /diaOld\?\(REFRESHING\?'<em class="kind">wird aktualisiert …<\/em>':'<em class="kind k-old">veraltet<\/em>'\):''/)
   assert.match(ui, /iOld\?\(REFRESHING\?' · wird aktualisiert …':' · <b>veraltet, letzter verlässlicher Stand<\/b>'\):''/)
-  assert.equal((ui.match(/stale:d\.stale\|\|Number\.isFinite\(tAt\(d\.measuredAt\)\)&&Date\.now\(\)-tAt\(d\.measuredAt\)>DAY_OLD_MS/g) ?? []).length, 2)
+  assert.equal((ui.match(/stale:overviewStale/g) ?? []).length, 2)
   const b = read('public/zoe-ui/zoe.js')
   assert.ok(b.includes('k-old') && b.includes('NO_MASTER'))
 })
@@ -87,4 +87,25 @@ test('Codex-P1: Alarm-Nachpruefung ueber denselben Planer (ohne 10-Min.-Sperre, 
   assert.equal(S.planCheckRequests([{...base, alarm: true}], S.CHECK_HOUR_CAP, {now}).length, 0) // Budget gilt
   assert.match(sync, /const pool = \[\.\.\.res\.pending, \.\.\.res\.scout\]\.filter\(\(s\) => needs\.has\(alarmKey\(s\)\) \|\| \(feedOk && res\.pending\.includes\(s\)\)\);/)
   assert.match(sync, /const autoRequested = await autoRequestChecks\(sb, now, alerts\.needs\);/)
+})
+
+test('Stündliche Tageskarte bleibt bis 90 Minuten aktuell, Kennzahlen bis 12 Minuten', () => {
+  const ui=read('public/zoe-ui/zoe.js')
+  const board=new Function('result','Date',`
+    const pick=(m,k)=>m.find(x=>x.key===k), bhm=String, dayLabel=()=>'', stone=()=>'', esc=String,
+      mval=()=>'', mtile=()=>'<span/>', uval=String, vsYesterday=()=>'', srcLine=d=>d.stale?'OLD_OV':'FRESH_OV';
+    ${ui.slice(ui.indexOf('const OV_KEYS='),ui.indexOf('function monthBoard('))}
+    return dayBoard;
+  `)({}, {parse:Date.parse,now:()=>now})
+  const at=min=>new Date(now-min*60000).toISOString()
+  const render=(age,indicatorAge,stale=false)=>board({market:'DE',day:{metrics:[{key:'total',value:1}],measuredAt:at(age),diamondsAt:at(1),stale}},
+    indicatorAge==null?null:{indicators:{state:'ok',items:[{label:'Aktiv',value:1}],at:now-indicatorAge*60000}})
+  for(const k of [null,11,12,13]){
+    for (const age of [13,60,89,90,91]){
+      const html=render(age,k)
+      assert.match(html,age>90?/OLD_OV/:/FRESH_OV/)
+      assert.equal(html.includes('u7-kpis old'),k===13)
+    }
+    assert.match(render(2,k,true),/OLD_OV/)
+  }
 })

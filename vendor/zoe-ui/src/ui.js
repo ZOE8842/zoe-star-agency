@@ -312,7 +312,7 @@ function mount(el,api,opts={}){
    return `<small class="stand">${esc(t)}</small>`;
  }
  function profile(p){
- let stats=[['Diamanten'/* Folgeauftrag P5: "berechnet" (7.1.9, Geschenke × Katalogpreis) steht in der Unterzeile */,p.live?diaVal(p):'–'/* Karten-Korrektur P2-1: gerundet "ca." */,'diamonds'],[p.measuredDuration?'Dauer bei Messung':'Dauer',p.live?time(p.minutes):'–','minutes'],['Zuschauer',p.live&&p.eyes!=null?fmt(p.eyes):'–'/* Folgeauftrag P4: Grund in der Unterzeile */,'eyes'],['Zuschauer gesamt',p.live&&p.views!=null?fmt(p.views):p.live&&Number.isFinite(p.viewsEst)?'ca. '+fmt(Math.round(p.viewsEst))+' (Schätzung laut Backstage)'/* 7.1.9: nie Messwert */:'–','views'],['Ø Zuschauer',p.live&&p.average!=null?fmt(p.average):p.live&&Number.isFinite(p.averageEst)?'ca. Ø '+fmt(Math.round(p.averageEst))+' (Schätzung laut Backstage)':'–'],['Aufrufe',fmt(p.live?p.plays:null)],['Likes',fmt(p.live?p.likes:null)],['Liga',esc(p.league||p.detail?.official?.league||'–')]];
+ let stats=[['Diamanten'/* Folgeauftrag P5: "berechnet" (7.1.9, Geschenke × Katalogpreis) steht in der Unterzeile */,p.live?diaVal(p):'–'/* Karten-Korrektur P2-1: gerundet "ca." */,'diamonds'],[p.measuredDuration?'Dauer bei Messung':'Dauer',p.live?time(p.minutes):'–','minutes'],['Zuschauer',p.live&&p.eyes!=null?fmt(p.eyes):'–'/* Folgeauftrag P4: Grund in der Unterzeile */,'eyes'],['Zuschauer gesamt',p.live&&p.views!=null?fmt(p.views):p.live&&Number.isFinite(p.viewsEst)?'ca. '+fmt(Math.round(p.viewsEst))+' (Schätzung laut Backstage)'/* 7.1.9: nie Messwert */:'–','views'],['Ø Zuschauer',p.live&&p.average!=null?fmt(p.average):p.live&&Number.isFinite(p.averageEst)?'ca. Ø '+fmt(Math.round(p.averageEst))+' (Schätzung laut Backstage)':'–'],['Aufrufe',fmt(p.live?p.plays:null)],['Liga',esc(p.league||p.detail?.official?.league||'–')]];
  show(`<div data-id="${esc(p.id)}">${bar('Creator-Profil')}<div class="bigperson">${avatar(p)}<div><h2>@${esc(p.handle)}</h2><small>${p.market==='FR'?'Frankreich':'Deutschland'} · ${label(p)} ${p.live?'· LIVE':''}</small></div></div>
  ${p.live?`${p.own?'<div id="preview"></div>':''/* 22.12.: kein Video-Platzhalter fuer fremde LIVEs */}${api.demo?'<small>Beispielprofil · simulierte LIVE-Daten</small>':(liveURL(p)?`<a href="${esc(liveURL(p))}" target="_blank" rel="noopener noreferrer" title="Externe Seite (TikTok)">LIVE öffnen · extern ${ic('ExternalLink',16)}</a>`:'<small>Kein gültiger TikTok-Link (Handle ungeprüft oder Stand unklar).</small>')+(testURL(p)?btn('room-test','LIVE ansehen','restore'):'')}`:''}
  ${/* Hotfix 7.1.5: Felder ohne Wert ausblenden (kompakt). Karten-Korrektur P2-3: Diamanten, Dauer,
@@ -381,7 +381,7 @@ function mount(el,api,opts={}){
  const d=b?b.day:null,M=d?d.metrics:[],dia=pick(M,'diamonds'),wk=pick(M,'dayVsLastWeek');
  const I=h&&h.indicators,items=I&&I.state==='ok'?I.items||[]:[],inc=items.find(i=>i.heroOnly);
  const stand=d&&d.diamondsAt?'Stand '+bhm(Date.parse(d.diamondsAt)):/* Hotfix U6: eigene Messzeit des Tageswerts */dia&&typeof dia.note==='string'&&/^Stand \d\d:\d\d/.test(dia.note)?dia.note.slice(0,11):d&&d.measuredAt?'Stand '+bhm(Date.parse(d.measuredAt)):'Stand unbekannt';
- /* Hotfix 7.1.6: alte Werte klar als veraltet zeigen (Tageswert/Kennzahlen aelter als 20 Min.) */
+ /* Tageswert und Kennzahlen alle zehn Minuten, Overview-Kacheln stündlich. */
  /* Hotfix 7.1.9 (A3, Oberchat): Hintergrundtakt 10 Min. -> "veraltet" erst nach 12 Min. ohne neuen Wert;
     laeuft ein Aktualisierungsauftrag, "wird aktualisiert" statt "veraltet" */
  const DAY_OLD_MS=12*60000,REFRESHING=!!(result&&result.refreshing),diaAt=d&&d.diamondsAt?Date.parse(d.diamondsAt):d&&d.measuredAt?Date.parse(d.measuredAt):NaN,diaOld=Number.isFinite(diaAt)&&Date.now()-diaAt>DAY_OLD_MS;
@@ -392,13 +392,14 @@ function mount(el,api,opts={}){
     die die Kennzahlen doppeln (aktive/neue Creator, Quoten), entfallen, sobald Kennzahlen da sind.
     "Letzte Stunde" nur mit Wert. Zeit = juengste Messung; aeltere Kennzahlen werden extra genannt. */
  const tAt=x=>x?Date.parse(x):NaN,iT=I&&Number.isFinite(I.at)?I.at:NaN;
+ const overviewAt=tAt(d&&d.measuredAt);
+ const overviewStale=d&&(d.stale||!Number.isFinite(overviewAt)||Date.now()-overviewAt>90*60000);
  const keep=m=>m&&!(m.key==='hour'&&m.value==null);
  const tilesFor=keys=>keys.map(k=>pick(M,k)).filter(keep).map(mtile).join('');
  if(I&&I.state!=='ok'||!ind.length){
    const indHtml=I&&I.state!=='ok'?`<div class="srcline">Tageskennzahlen: ${I.state==='not_connected'?'nicht verbunden':I.state==='none'?'noch kein Stand':'nicht lesbar'} · ${esc(I.reason||'')}</div>`:I&&I.reason?`<div class="srcline">Tageskennzahlen: ${esc(I.reason)}</div>`:'';
    if(!d)return hero+indHtml;
-   /* Codex-P2: auch ohne Kennzahlen gilt die 20-Min.-Regel fuer die Overview-Kacheln */
-   return hero+indHtml+srcLine({...d,stale:d.stale||Number.isFinite(tAt(d.measuredAt))&&Date.now()-tAt(d.measuredAt)>DAY_OLD_MS},'Backstage Tageskarte '+b.market)+`<div class="tiles">${tilesFor(OV_KEYS)}</div>`;
+   return hero+indHtml+srcLine({...d,stale:overviewStale},'Backstage Tageskarte '+b.market)+`<div class="tiles">${tilesFor(OV_KEYS)}</div>`;
  }
  const kpis=ind.map(i=>`<div class="tile" role="listitem"><small>${esc(i.label)}</small><strong>${esc(uval(i.value,i.unit))}</strong><small class="why" title="${esc(vsYesterday(i))}">${/* Hotfix 7.1.4: nur der Wert von gestern, keine Prozent-Veraenderung */i.same!=null?'gestern '+esc(uval(i.same,i.unit)):i.value==null?'kein Wert in der Messung':'gestern: –'}</small></div>`).join('');
  /* Codex-P2: eine Overview-Kachel entfaellt nur, wenn die Kennzahl sie mit Wert ersetzt; uebrige Kacheln
@@ -409,7 +410,7 @@ function mount(el,api,opts={}){
  const kT=Math.max(...[tAt(d&&d.diamondsAt),iT].filter(Number.isFinite),-Infinity);
  const older=Number.isFinite(iT)&&Number.isFinite(kT)&&kT-iT>2*60000?' · Kennzahlen Stand '+esc(bhm(iT)):'';
  const iOld=Number.isFinite(iT)&&Date.now()-iT>DAY_OLD_MS;
- return hero+`<div class="u7-kpis${iOld?' old':''}" role="list">${kpis}</div><div class="srcline${iOld?' old':''}">Stand ${esc(bhm(kT))}${older}${iOld?(REFRESHING?' · wird aktualisiert …':' · <b>veraltet, letzter verlässlicher Stand</b>'):''} · Backstage · Vergleich = Wert von gestern laut Backstage</div>`+(rest?srcLine({...d,stale:d.stale||Number.isFinite(tAt(d.measuredAt))&&Date.now()-tAt(d.measuredAt)>DAY_OLD_MS},'Backstage Tageskarte '+b.market+' (übrige Kacheln)')+`<div class="tiles">${rest}</div>`:'');
+ return hero+`<div class="u7-kpis${iOld?' old':''}" role="list">${kpis}</div><div class="srcline${iOld?' old':''}">Stand ${esc(bhm(kT))}${older}${iOld?(REFRESHING?' · wird aktualisiert …':' · <b>veraltet, letzter verlässlicher Stand</b>'):''} · Backstage · Vergleich = Wert von gestern laut Backstage</div>`+(rest?srcLine({...d,stale:overviewStale},'Backstage Tageskarte '+b.market+' (übrige Kacheln)')+`<div class="tiles">${rest}</div>`:'');
  }
  function monthBoard(b){
  const m=b.month,M=m.metrics,cur=pick(M,'monthDiamonds'),vs=pick(M,'monthVsPrev');
@@ -551,7 +552,7 @@ function mount(el,api,opts={}){
  // Erstantwort bleibt aus. Nur Hilfe anzeigen, keinen zweiten Aufruf starten.
  const slow=result?null:setTimeout(()=>{
    if(!disposed&&token===now&&!result){
-     $('#body').innerHTML='<p role="status">Die Antwort dauert länger. Du kannst warten oder die Daten erneut abrufen.</p>'+btn('retry','Erneut versuchen','primary');
+     $('#body').innerHTML='<p role="status">Das Laden dauert länger. Der Abruf läuft weiter. Du kannst warten oder ihn neu starten.</p>'+btn('retry','Erneut versuchen','primary');
    }
  },12000);
  try{

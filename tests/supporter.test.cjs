@@ -246,8 +246,8 @@ test("1.7: Supporter auch ausserhalb der Masterliste, unbekannter Host nur als H
   const m = S.markingsFor(att, "DE")[0];
   assert.deepEqual(m.recipients.map((r) => [r.handle, r.known, r.gifts]), [["@fremd_host", null, 1], ["@test_host_a", "master", 1]]);
   const html = UI.supportSheet({ markings: S.markingsFor(att, "DE"), supportState: "ok" }, "all");
-  assert.match(html, /@fremd_host · 1× · .* · in unseren Listen nicht gefunden · nur Hinweis/);   // Oberchat 24.12.
-  assert.match(html, /@test_host_a · 1× · .* · Masterliste/);
+  assert.match(html, /@fremd_host · 1 Ereignis · 1 Geschenk · .* · in unseren Listen nicht gefunden · nur Hinweis/);   // Oberchat 24.12.
+  assert.match(html, /@test_host_a · 1 Ereignis · 5 Geschenke · .* · Masterliste/);
   // ins freie Raster erst mit Bestand + frischer positiver Pruefung: unbekannter Host -> kein Kandidat
   const support = new Map([[UNKNOWN, S.supportFor(UNKNOWN, "DE", att, ["7009"], now)]]);
   const out = M.buildCandidates({
@@ -464,4 +464,20 @@ test("BESUCHE-1201: Hinweiszeile abgesetzt, Gleichstand ueber attributeEvents fe
   const r1 = S.markingsFor(S.attributeEvents([e("va", "7001"), e("vb", "7002")], sites, now), "DE")[0].visitHistory;
   const r2 = S.markingsFor(S.attributeEvents([e("vb", "7002"), e("va", "7001")], sites, now), "DE")[0].visitHistory;
   assert.deepEqual(r1, r2);
+});
+
+test("Raumübersicht trennt Ereignisse und Stückzahlen auch bei Serien, Dubletten und Altdaten", () => {
+  const gift = (id, gift_count) => ev(id, { recipient_role: "unknown", gift_count });
+  const a = gift("serie1", 5);
+  const single = S.markingsFor(S.attributeEvents([a, a], rooms, now), "DE")[0];
+  const html = m => UI.supportSheet({ markings: [m], supportState: "ok" }, "all");
+  assert.match(html(single), /1 Ereignis · 5 Geschenke/);
+  const both = S.markingsFor(S.attributeEvents([a, a, gift("serie2", 3)], rooms, now), "DE")[0];
+  assert.deepEqual([both.roomGifts,both.gifts,both.inRooms[0].units,both.recipients.length], [2,0,8,0]);
+  assert.match(html(both), /2 Ereignisse · 8 Geschenke/);
+  delete both.inRooms[0].units;
+  assert.match(html(both), /2 Ereignisse · Stückzahl unbekannt/);
+  const big = S.markingsFor(S.attributeEvents([gift("max", Number.MAX_SAFE_INTEGER), a, gift("last", 1)], rooms, now), "DE")[0];
+  assert.equal(big.inRooms[0].units, null);
+  assert.match(html(big), /Stückzahl unbekannt/);
 });

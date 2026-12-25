@@ -112,3 +112,16 @@ test('Update 7: leads einzeln geprueft (Teile <= 1000), Raster-Sync bleibt guelt
   assert.match(r, /items: z\.array\(LeadSchema\)\.max\(1000\)/)
   assert.match(read('lib/sync/live-rooms.ts'), /rpc\("backstage_leads_ingest", \{ p: payload\.leads \}\)/)
 })
+
+test('Nur eine bestätigte Zweiminuten-Drossel erscheint neutral, echte Fehler bleiben sichtbar', () => {
+  const b=read('components/zoe-ui/RefreshButton.tsx')
+  const reply=Function('s','market','REASONS','setView',b.slice(b.indexOf('if (s.status === "abgelehnt")'),b.indexOf('if (s.status === "verfallen")')))
+  const label=Function('view',b.slice(b.indexOf('const label ='),b.indexOf('const busy = view.kind'))+'return label')
+  for(const reason of ['drossel_2min','sperre_aktiv','unvollstaendig',undefined]){
+    let view
+    reply({status:'abgelehnt',reason},'FR',{},v=>{view=v})
+    assert.equal(view.market,'FR')
+    assert.equal(view.kind, reason==='drossel_2min'?'cooldown':'fail')
+    assert.match(label(view),reason==='drossel_2min'?/Bitte kurz warten/:/fehlgeschlagen/)
+  }
+})

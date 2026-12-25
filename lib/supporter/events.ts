@@ -493,7 +493,7 @@ export function tileHint(s: ZoeSupport | null | undefined): string | null {
 
 export interface ZoeMarkingRecipient {
   diamonds?: number | null;
-  units?: number;
+  units?: number | null;
   handle: string; // @handle des Empfaengers (Host)
   known: "master" | "team" | null; // null = unbekannter Host: nur Hinweis
   gifts: number;
@@ -517,7 +517,14 @@ export interface ZoeMarking {
 }
 
 export function markingsFor(att: Attribution, market: SupportMarket, agencies = new Map<string, string>()): ZoeMarking[] {
-  type Rec = { diamonds?: number | null; units?: number; handle: string; known: "master" | "team" | null; gifts: number; last: number };
+  type Rec = { diamonds?: number | null; units?: number | null; handle: string; known: "master" | "team" | null; gifts: number; last: number };
+  // Ereignisse und Stückzahlen getrennt zählen. Eine unsichere Summe bleibt unbekannt.
+  const addGift = (r: Rec, count: number, at: number) => {
+    r.gifts++;
+    const units = (r.units ?? 0) + count;
+    r.units = r.units === null || !Number.isSafeInteger(units) ? null : units;
+    r.last = Math.max(r.last, at);
+  };
   const seen = new Map<string, { handle: string | null; at: number }[]>();
   const by = new Map<string, { label: string; hosts: Set<string>; gifts: number; visits: number; last: number; rec: Map<string, Rec>; inr: Map<string, Rec>; rg: number }>();
   const get = (ref: string, label: string) => {
@@ -535,9 +542,7 @@ export function markingsFor(att: Attribution, market: SupportMarket, agencies = 
     m.gifts++;
     m.last = Math.max(m.last, g.at);
     const r = m.rec.get(g.recipientId) ?? { handle: "@" + g.recipientHandle, known: g.recipientKnown, gifts: 0, last: -Infinity };
-    r.gifts++;
-    r.last = Math.max(r.last, g.at);
-    r.units = (r.units ?? 0) + g.count;
+    addGift(r, g.count, g.at);
     const total = (r.diamonds ?? 0) + (g.catalogDiamonds ?? 0);
     r.diamonds = r.diamonds === null || g.catalogDiamonds === null || !Number.isSafeInteger(total) ? null : total;
     m.rec.set(g.recipientId, r);
@@ -549,8 +554,7 @@ export function markingsFor(att: Attribution, market: SupportMarket, agencies = 
     m.last = Math.max(m.last, g.at);
     const key = g.roomCreatorId ?? "raum:" + g.room;
     const r = m.inr.get(key) ?? { handle: "@" + g.roomHandle, known: g.roomKnown, gifts: 0, last: -Infinity };
-    r.gifts++;
-    r.last = Math.max(r.last, g.at);
+    addGift(r, g.count, g.at);
     m.inr.set(key, r);
   }
   for (const v of att.visits) {
@@ -580,7 +584,7 @@ export function markingsFor(att: Attribution, market: SupportMarket, agencies = 
       inRooms: [...m.inr.values()]
         .sort((a, b) => b.last - a.last || (a.handle < b.handle ? -1 : 1))
         .slice(0, 20)
-        .map((r) => ({ handle: r.handle, known: r.known, gifts: r.gifts, lastAt: new Date(r.last).toISOString() })),
+        .map((r) => ({ units: r.units, handle: r.handle, known: r.known, gifts: r.gifts, lastAt: new Date(r.last).toISOString() })),
       recipients: [...m.rec.values()]
         .sort((a, b) => b.last - a.last || (a.handle < b.handle ? -1 : 1))
         .map((r) => ({ diamonds: r.diamonds, units: r.units, handle: r.handle, known: r.known, gifts: r.gifts, lastAt: new Date(r.last).toISOString() })),

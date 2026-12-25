@@ -25,7 +25,6 @@ const LAST_KEY = "zoe.refresh.auto.v1";
 
 // Gruende des Haupt-PCs (Quittung "abgelehnt") in Klartext
 const REASONS: Record<string, string> = {
-  drossel_2min: "Haupt-PC misst höchstens alle 2 Min.",
   sperre_aktiv: "Haupt-PC ist gesperrt",
   anderer_backstage_lauf: "anderer Backstage-Lauf aktiv",
   charlie: "Haupt-PC ist belegt",
@@ -37,6 +36,7 @@ const REASONS: Record<string, string> = {
 type View =
   | { kind: "idle" }
   | { kind: "busy"; market: string }
+  | { kind: "cooldown"; market: string }
   | { kind: "done"; at: string | null; market: string }
   | { kind: "local"; market: string } // nur Datenbank neu geladen, Auftrag nicht moeglich
   | { kind: "fail"; why: string; market: string };
@@ -145,7 +145,9 @@ export function RefreshButton() {
           return;
         }
         if (s.status === "abgelehnt") {
-          setView({ kind: "fail", why: REASONS[s.reason ?? ""] ?? "vom Haupt-PC abgelehnt", market });
+          setView(s.reason === "drossel_2min"
+            ? { kind: "cooldown", market }
+            : { kind: "fail", why: REASONS[s.reason ?? ""] ?? "vom Haupt-PC abgelehnt", market });
           return;
         }
         if (s.status === "verfallen") break;
@@ -226,7 +228,9 @@ export function RefreshButton() {
           ? "Nur gespeicherte Daten · Haupt-PC nicht verbunden"
           : view.kind === "fail"
             ? `Aktualisierung fehlgeschlagen (${view.why})`
-            : "Aktualisieren";
+            : view.kind === "cooldown"
+              ? "Der Haupt-PC misst höchstens alle zwei Minuten. Bitte kurz warten."
+              : "Aktualisieren";
 
   const busy = view.kind === "busy";
   const [showInfo, setShowInfo] = useState(false);

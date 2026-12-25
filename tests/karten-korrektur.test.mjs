@@ -299,8 +299,8 @@ test('P2-3 Profil: Zuschauer, Gesamt, Diamanten, Dauer immer sichtbar; fehlend "
   assert.match(o, /<small>Zuschauer gesamt<\/small><strong>–<\/strong><small class="stand">nicht LIVE<\/small>/)
 })
 
-test('Cache-Kennung 76-agentur in ZoeOverlay', () => {
-  assert.match(read('components/zoe-ui/ZoeOverlay.tsx'), /src="\/zoe-ui\/zoe\.js\?v=76-agentur"/)
+test('Cache-Kennung 77-betrieb in ZoeOverlay', () => {
+  assert.match(read('components/zoe-ui/ZoeOverlay.tsx'), /src="\/zoe-ui\/zoe\.js\?v=77-betrieb"/)
 })
 
 test('Folgecommit b0c0a43 (Codex P2): geschaetzte Gesamtzuschauer tragen die Messzeit des Team-Stands', () => {
@@ -324,4 +324,12 @@ test('Folgecommit f7fce46 (Pruefer A/B P2): Schaetzung aus aelterem Team-Stand t
   const SRV = readFileSync(new URL('../lib/zoe-ui/server.ts', import.meta.url), 'utf8')
   assert.match(SRV, /const estFromTeam = older && b\?\.totalEst != null && a!\.totalEst == null;/)
   assert.match(SRV, /\.\.\.\(estFromTeam \? \{ teamEstAt: at \} : \{\}\)/)
+})
+
+test('Profil im Bundle zeigt Aufrufe und blendet Likes auch mit Messwert aus', async () => {
+  const item=ownItem({likes:56789,plays:42})
+  const ui=await mountOwn([item])
+  const html=await ui.open(item.id)
+  assert.match(html,/Aufrufe/)
+  assert.doesNotMatch(html,/Likes|56\.789/)
 })
