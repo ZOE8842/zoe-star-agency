@@ -254,7 +254,8 @@ function mount(el,api,opts={}){
    return fmt(count)+' gerade live';
  }
  function toast(msg,allow=false){if(disposed)return;clearTimeout(notice);let t=$('.toast');t.hidden=false;t.innerHTML=esc(msg)+(allow?btn('undo','Rückgängig'):'');notice=setTimeout(()=>t.hidden=true,5200)}
- function close(){if(dialog.className==='u7-leads')stopLeadRead();if(dialog.open)dialog.close();cleanVideo?.();cleanVideo=null;dialog.innerHTML=''}
+ let backstageMarkup='';
+ function close(){backstageMarkup='';if(dialog.className==='u7-leads')stopLeadRead();if(dialog.open)dialog.close();cleanVideo?.();cleanVideo=null;dialog.innerHTML=''}
  function show(html,cl=''){
  close();dialog.className=cl;dialog.innerHTML=html;dialog.showModal();dialog.scrollTop=0;
  }
@@ -264,10 +265,12 @@ function mount(el,api,opts={}){
  const unreadSeen={};
  const liveUnavailable=()=>stale||bgFailed||result?.feedOK===false||result?.sourceOK===false;
  function bellButton(c){
-   const X=result?.heute?.extras,n=X&&X.state==='ok'?X.data.notices:null;
+   const X=result?.heute?.extras,n=X?.state==='ok'?X.data?.notices:null;
    if(n&&Number.isFinite(n.unread))unreadSeen[market]=n.unread;
    const u=unreadSeen[market];
-   const bell=`<button data-a="bell" class="bell u7-bell" title="Benachrichtigungen von Backstage" aria-label="${u?esc(fmt(u)+' ungelesene Benachrichtigungen von Backstage'):'Benachrichtigungen von Backstage'}">${ic('Bell',21)}${u?`<b class="u7-bellnum">${fmt(u)}</b>`:''}</button>`;
+   const older=u&&(!Number.isFinite(n?.unread)||X?.data?.stale||bgFailed);
+   const title=(older?'Letzter bekannter Stand · ':'')+'Benachrichtigungen von Backstage';
+   const bell=`<button data-a="bell" class="bell u7-bell" title="${title}" aria-label="${u?esc((older?'Letzter bekannter Stand · ':'')+fmt(u)+' ungelesene Benachrichtigungen von Backstage'):title}">${ic('Bell',21)}${u?`<b class="u7-bellnum">${fmt(u)}</b>`:''}</button>`;
    // watch zählt markierte Profile. Nur alerts enthält die bestätigten Hinweise der Glocke.
    const hasHints=api.demo?c.watch:!liveUnavailable()&&Array.isArray(result?.alerts)&&result.alerts.length>0;
    return (hasHints?icon('alerts','HeartHandshake','Supporter-Hinweise','bell dot',21):'')+bell;
@@ -783,17 +786,47 @@ function mount(el,api,opts={}){
   (TT.test(l.profileUrl||'')?`<a class="u7-act" href="${esc(l.profileUrl)}" target="_blank" rel="noopener noreferrer" title="Externe Seite (TikTok)">Profil öffnen · extern ${ic('ExternalLink',14)}</a>`:'<small>Kein gültiger Profil-Link.</small>')+
   btn('leads-back',ic('ChevronLeft',16)+'Zur Liste','restore');
  }
- function noticesSheet(){
- const X=result?.heute?.extras,n=X&&X.state==='ok'?X.data.notices:null;
- if(!n)return bar('Benachrichtigungen von Backstage')+'<p class="u7-off">'+(X&&X.state!=='ok'?xstate(X)+(X.reason?' · '+esc(X.reason):''):'Keine Benachrichtigungen im Backstage-Stand.')+'</p>';
- return bar('Benachrichtigungen von Backstage')+`<p>${n.unread==null?'Ungelesen: –':fmt(n.unread)+' ungelesen'}${n.total!=null?' · '+fmt(n.total)+' gesamt':''} · Stand ${esc(bhm(X.data.at))}</p>`+
+ async function openBell(){
+   if(!result)return;
+   if(view!=='today'&&!result.heute?.extras){
+     const navigation=go('today'),request=token;
+     await navigation;
+     if(disposed||request!==token||view!=='today'||!result||dialog.open)return;
+   }
+   openBackstage('u7-notices');
+ }
+ function backstageSheet(kind){
+   const X=result?.heute?.extras;
+   const hint=X?.state==='ok'&&(bgFailed||X.data?.stale)?'<p class="u7-off">Letzter bekannter Stand · Daten nicht aktuell.</p>':'';
+   return kind==='u7-notices'?noticesSheet(hint):abnormalSheet(hint);
+ }
+ function openBackstage(kind){
+   const html=backstageSheet(kind);
+   show(html,kind);
+   backstageMarkup=html;
+ }
+ function paintBackstage(){
+   if(!dialog.open||!['u7-notices','u7-abnormal'].includes(dialog.className))return;
+   const html=backstageSheet(dialog.className);
+   if(html===backstageMarkup)return;
+   const y=dialog.scrollTop,focusClose=dialog.querySelector('[data-a="close"]:focus');
+   dialog.innerHTML=backstageMarkup=html;
+   if(focusClose)dialog.querySelector('[data-a="close"]')?.focus?.({preventScroll:true});
+   dialog.scrollTop=y;
+ }
+ function noticesSheet(hint=''){
+ const X=result?.heute?.extras,n=X?.state==='ok'?X.data?.notices:null;
+ if(!X||(X.state==='ok'&&!X.data))return bar('Benachrichtigungen von Backstage')+'<p class="u7-off">Backstage-Daten nicht verfügbar.</p>';
+ if(!n)return bar('Benachrichtigungen von Backstage')+hint+'<p class="u7-off">'+(X&&X.state!=='ok'?xstate(X)+(X.reason?' · '+esc(X.reason):''):'Keine Benachrichtigungen im Backstage-Stand.')+'</p>';
+ return bar('Benachrichtigungen von Backstage')+hint+`<p>${n.unread==null?'Ungelesen: –':fmt(n.unread)+' ungelesen'}${n.total!=null?' · '+fmt(n.total)+' gesamt':''} · Stand ${esc(bhm(X.data.at))}</p>`+
   (n.items.length?'<div class="rows">'+n.items.map(i=>`<div class="u7-notice"><strong>${esc(i.text)}</strong>${i.translated?(i.original?`<small>Original: ${esc(i.original)}</small>`:''):'<small class="why">nicht übersetzt</small>'}${i.linkText?`<small>${esc(i.linkText)}</small>`:''}<small>${i.at?esc(berlin(new Date(i.at).toISOString())):'Zeit unbekannt'}</small></div>`).join('')+'</div>':'<p class="u7-off">Keine Einträge im Stand.</p>')+
   '<small class="why">Feste deutsche Texte je Nachrichtentyp, sonst Original. Keine automatische Übersetzung.</small>';
  }
- function abnormalSheet(){
- const X=result?.heute?.extras,a=X&&X.state==='ok'?X.data.abnormal:null;
- if(!a)return bar('Achtung Creator')+'<p class="u7-off">Nicht im Backstage-Stand.</p>';
- return bar('Achtung Creator')+`<div class="stats">${[['Beziehung läuft ab',a.expiring],['Ungewöhnlicher Rückgang',a.decrease],['Publikum und Umsatz',a.audience]].map(([k,v])=>`<div><small>${k}</small><strong>${fmt(v)}</strong></div>`).join('')}</div><small class="why">Anzahlen laut Backstage, Stand ${esc(bhm(X.data.at))}. Details nur in Backstage.</small>`;
+ function abnormalSheet(hint=''){
+ const X=result?.heute?.extras,a=X?.state==='ok'?X.data?.abnormal:null;
+ if(!X||X.state!=='ok'||!X.data)return bar('Achtung Creator')+'<p class="u7-off">'+(X&&X.state!=='ok'?xstate(X)+(X.reason?' · '+esc(X.reason):''):'Backstage-Daten nicht verfügbar.')+'</p>';
+ if(!a)return bar('Achtung Creator')+hint+'<p class="u7-off">Nicht im Backstage-Stand.</p>';
+ return bar('Achtung Creator')+hint+`<div class="stats">${[['Beziehung läuft ab',a.expiring],['Ungewöhnlicher Rückgang',a.decrease],['Publikum und Umsatz',a.audience]].map(([k,v])=>`<div><small>${k}</small><strong>${fmt(v)}</strong></div>`).join('')}</div><small class="why">Anzahlen laut Backstage, Stand ${esc(bhm(X.data.at))}. Details nur in Backstage.</small>`;
  }
  function push(){
  if(!api.readSlots||!api.saveSlots)return head()+'<p>Die Push-Planung ist noch nicht angebunden.</p>';
@@ -893,7 +926,7 @@ function mount(el,api,opts={}){
  }
  function paint(quiet){
  if(disposed||!result)return;
- removeTiles();header();paintSupporterHints();
+ removeTiles();header();paintSupporterHints();paintBackstage();
  const expanded=$('#notice details')?.open;
  $('#notice').innerHTML=(typeof result.notice==='string'?esc(result.notice):'')+(typeof result.noticeMore==='string'&&result.noticeMore?`<details class="more-notice"><summary>Diagnose anzeigen</summary>${esc(result.noticeMore)}</details>`:'');/* ZOE-Patch P3; B3: lange Diagnose einklappbar */
  if(expanded&&$('#notice details'))$('#notice details').open=true;
@@ -1070,10 +1103,10 @@ function mount(el,api,opts={}){
  if((a==='leads-prev'||a==='leads-next')&&leadQ){leadQ={...leadQ,page:Math.max(0,leadQ.page+(a==='leads-next'?1:-1)),data:null,err:null};paintLeads();return loadLeads()}
  if(a==='lead'&&leadQ?.data){const l=leadQ.data.items[Number(b.dataset.k)];if(l){dialog.innerHTML=leadDetail(l);dialog.scrollTop=0}return}
  if(a==='leads-back'&&leadQ){dialog.innerHTML=leadsSheet();return}
- if(a==='notices'&&result)return show(noticesSheet());
+ if(a==='notices'&&result)return openBackstage('u7-notices');
  /* Hotfix 7.1.5: Kopf-Glocke oeffnet die Nachrichten (Daten aus dem Dashboard, sonst erst dorthin) */
- if(a==='bell'){if(result?.heute?.extras?.state==='ok')return show(noticesSheet());return go('today')}
- if(a==='abnormal'&&result)return show(abnormalSheet());
+ if(a==='bell')return openBell();
+ if(a==='abnormal'&&result)return openBackstage('u7-abnormal');
  if(a==='clear')return go(view);
  if(a==='prev'||a==='next'){offset+=a==='next'?limit:-limit;window.scrollTo(0,0)}
  if(a==='help')return show(bar('Design-Test')+`<p>Alle Profile, Bilder und LIVE-Werte sind Beispiele. Entscheidungen bleiben in diesem Browser.</p><p>Rot deaktiviert, Grün ordnet dir ein Profil zu. Prüfe den Ausschluss unter Masterliste mit „Import testen“.</p><p>50.000 simulierte Profile einschließlich der eigenen Creator, auf DE und FR verteilt. Kein Versand und keine Verbindung zu TikTok.</p>`);
