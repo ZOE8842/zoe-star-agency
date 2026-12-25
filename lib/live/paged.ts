@@ -38,3 +38,78 @@ export async function readPages(
     return fail();
   }
 }
+
+// A1-Nacharbeit (Codex, Befund Mittel): Offset-Seiten haben keinen gemeinsamen Datenstand. Faellt
+// zwischen zwei Seiten ein Eintrag weg und kommt einer dazu, bleibt die Gesamtzahl gleich und ein
+// Eintrag fehlt still; aendert sich die Gesamtzahl, bricht readPages ab ("Stand unvollstaendig").
+//
+// readKeyset liest nach einem UNVERAENDERLICHEN, eindeutigen Schluessel (z. B. id) in aufsteigender
+// Reihenfolge: jede Seite holt die Zeilen mit Schluessel > letzter Schluessel. Garantie (belegt in
+// tests/paged-keyset.test.mjs):
+//   * jede Zeile, die waehrend des GANZEN Lesens die Bedingung erfuellt, kommt genau einmal vor
+//     (auch wenn sich andere Spalten wie status_at aendern oder andere Zeilen wegfallen/dazukommen);
+//   * wechselnde Gesamtzahl ist kein Fehler mehr; Lesefehler auf irgendeiner Seite -> kein Stand.
+// Nicht abgedeckt (kein gemeinsamer Datenstand): eine Zeile, die WAEHREND des Lesens dazukommt oder
+// wegfaellt, kann enthalten sein oder fehlen, und verschiedene Zeilen koennen aus leicht
+// verschiedenen Momenten stammen (je Seite ein eigener Stand). Das entspricht einem Stand irgendwann
+// zwischen Beginn und Ende des Lesens, nie einer Luecke bei durchgehend vorhandenen Zeilen.
+// Ende nur bei einer LEEREN Seite (PostgREST kann kuerzer als angefragt liefern).
+export async function readKeyset(
+  page: (after: string | null, size: number) => PromiseLike<{ data: unknown; error: ReadError | null }>,
+  key: string,
+  opts: { max: number },
+): Promise<Rows> {
+  const fail = (): Rows => ({ data: null, error: { code: "incomplete_read" } });
+  const rows: unknown[] = [];
+  const seen = new Set<string>();
+  let after: string | null = null;
+  try {
+    // Obergrenze der Seitenzahl: max Zeilen plus Reserve fuer kurze Seiten
+    for (let n = 0; n <= opts.max + 2; n++) {
+      const { data, error } = await page(after, CHUNK);
+      if (error) return { data: null, error };
+      if (!Array.isArray(data) || data.length > CHUNK) return fail();
+      if (data.length === 0) return { data: rows, error: null };
+      for (const row of data) {
+        const v = (row as Record<string, unknown> | null)?.[key];
+        const k = typeof v === "string" && v ? v : typeof v === "number" && Number.isSafeInteger(v) ? String(v) : null;
+        if (k === null || seen.has(k)) return fail();   // fehlender Schluessel oder Dublette: kein Stand
+        seen.add(k);
+        rows.push(row);
+      }
+      after = String((data.at(-1) as Record<string, unknown>)[key]);
+      if (rows.length > opts.max) return { data: rows, error: null };   // Aufrufer meldet "unvollstaendig"
+    }
+    return fail();
+  } catch {
+    return fail();
+  }
+}
+
+// A1-Nacharbeit (Abnahme 2240): gleich viele Ein- und Austritte waehrend des Lesens. readKeyset allein
+// garantiert nur die durchgehend vorhandenen Zeilen. readKeysetStabil liest danach die SCHLUESSEL erneut
+// (gleiche Bedingung, nur die Schluesselspalte) und vergleicht die Mengen. Gleich = die Zeilenmenge
+// hat sich zwischen Beginn des ersten und Ende des zweiten Lesens nicht veraendert (ein Ein-/Austritt
+// dazwischen faellt auf). Abweichend: erneut lesen, hoechstens `versuche` Mal, sonst kein Stand
+// ("incomplete_read"). Keine atomare Momentaufnahme: Werte veraenderlicher Spalten koennen aus
+// verschiedenen Momenten stammen; ein Austritt und Wiedereintritt DERSELBEN Zeile zwischen den beiden
+// Lesungen faellt nicht auf (die Zeile ist dann aber vorhanden).
+export async function readKeysetStabil(
+  page: (after: string | null, size: number) => PromiseLike<{ data: unknown; error: ReadError | null }>,
+  keys: (after: string | null, size: number) => PromiseLike<{ data: unknown; error: ReadError | null }>,
+  key: string,
+  opts: { max: number; versuche?: number },
+): Promise<Rows> {
+  const versuche = Math.max(1, Math.min(opts.versuche ?? 2, 5));
+  for (let v = 0; v < versuche; v++) {
+    const voll = await readKeyset(page, key, opts);
+    if (voll.error || !voll.data) return voll;
+    if (voll.data.length > opts.max) return voll;                    // Aufrufer meldet "unvollstaendig"
+    const nur = await readKeyset(keys, key, opts);
+    if (nur.error || !nur.data) return nur;
+    const a = new Set(voll.data.map((r) => String((r as Record<string, unknown>)[key])));
+    const b = nur.data.map((r) => String((r as Record<string, unknown>)[key]));
+    if (a.size === b.length && b.every((k) => a.has(k))) return voll;
+  }
+  return { data: null, error: { code: "incomplete_read" } };
+}

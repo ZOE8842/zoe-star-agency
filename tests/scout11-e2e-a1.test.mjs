@@ -53,12 +53,18 @@ function fakeSb({ tables = {}, allowed = true, rpcError = false, countDelta = {}
   const chain = (name, resolve) => {
     let select = "";
     let range = null;
+    let gt = null, order = null, limit = null;   // A1-Nacharbeit: Keyset (gt + order + limit)
+    let team = false;
     const b = new Proxy(function () {}, {
       get(_t, p) {
-        if (p === "then") return (res, rej) => Promise.resolve(resolve(select, range)).then(res, rej);
+        if (p === "then") return (res, rej) => Promise.resolve(resolve(select, range, { gt, order, limit, team })).then(res, rej);
         return (...args) => {
           if (p === "select") select = args[0];
           if (p === "range") range = args;
+          if (p === "gt") gt = args;
+          if (p === "eq" && args[0] === "is_team" && args[1] === true) team = true;
+          if (p === "order") order = order ?? args[0];
+          if (p === "limit") limit = args[0];
           calls.push(`${name}.${String(p)}(${args.map((a) => JSON.stringify(a)).join(",")})`);
           return b;
         };
@@ -70,11 +76,19 @@ function fakeSb({ tables = {}, allowed = true, rpcError = false, countDelta = {}
     calls,
     from(name) {
       calls.push("from:" + name);
-      return chain(name, (select, range) => {
-        const key = name === "live_rooms" && select.startsWith("creator_id,handle,market") ? "live_rooms#team" : name;
+      return chain(name, (select, range, ks) => {
+        const key = name === "live_rooms" && (ks.team || /^(id,)?creator_id,handle,market/.test(select)) ? "live_rooms#team" : name;
         const t = tables[key];
         if (t?.error) return { data: null, error: t.error, count: null };
-        const all = t ?? [];
+        // fehlende id ergaenzen (fortlaufend, gleich lange Zeichenketten = Sortierung wie in der DB)
+        let all = (t ?? []).map((r, i) => (r.id == null ? { ...r, id: "id" + String(i).padStart(8, "0") } : r));
+        if (ks.order && !range) {
+          const col = ks.order;
+          all = [...all].sort((a, b) => (String(a[col]) < String(b[col]) ? -1 : String(a[col]) > String(b[col]) ? 1 : 0));
+          if (ks.gt) all = all.filter((r) => String(r[ks.gt[0]]) > ks.gt[1]);
+          const data = all.slice(0, Math.min(ks.limit ?? MAX_ROWS, MAX_ROWS));
+          return { data, error: null, count: null };
+        }
         const from = range ? range[0] : 0, to = range ? range[1] : all.length - 1;
         const data = all.slice(from, Math.min(to + 1, from + MAX_ROWS));
         return { data, error: null, count: all.length + (countDelta[key] ?? 0) };

@@ -29,7 +29,7 @@ import {
 } from "./db-snapshot";
 import { LIVE_MS } from "./config";
 import { todayOnly } from "@/lib/zoe-ui/model";
-import { readPages } from "@/lib/live/paged";
+import { readKeyset, readKeysetStabil } from "@/lib/live/paged";
 
 // Beschriftung des Masterlisten-Umfangs (Codex-Gate P2): nur im Raumfenster gesichtete Profile
 export const SCOPE_LABEL = "gesichtet in den letzten 6 h";
@@ -88,40 +88,52 @@ export async function loadScoutSnapshot({ actor, market }: { actor: string; mark
 
   const now = Date.now();
   const since = (w: number) => new Date(now - w).toISOString();
-  // A1: seitenweise mit Totalordnung (eindeutiger Schluessel als letzter Sortierwert)
+  // A1-Nacharbeit (Codex): Keyset nach dem unveraenderlichen Primaerschluessel statt Offset-Seiten.
+  // Keine stille Luecke bei Wegfall+Zugang mit gleicher Summe, kein Abbruch bei laufendem Schreiben
+  // (Garantien und Grenzen: lib/live/paged.ts readKeyset). Obergrenzen und Lesefehler wie bisher.
+  const roomsSince = since(ROOMS_WINDOW_MS);
+  const after = <Q extends { gt(c: string, v: string): Q }>(q: Q, col: string, a: string | null) => (a === null ? q : q.gt(col, a));
   const [teamIds, rooms, metrics, checks, decisions, team, health] = await Promise.all([
     // Team-Zuordnung ohne Zeitfenster, beide Maerkte (Vorrang eigener Creator ueberall)
-    readPages((lo, hi) => supabase
+    readKeysetStabil((a, n) => after(supabase
       .from("live_rooms")
-      .select("creator_id,handle,market,room_id", EXACT)
+      .select("id,creator_id,handle,market,room_id")
       .eq("is_team", true)
-      .neq("source", "test")
-      .order("market").order("room_id")
-      .range(lo, hi), ["market", "room_id"]),
-    // beide Maerkte: eigene Creator haben Vorrang in allen Maerkten
-    readPages((lo, hi) => supabase
+      .neq("source", "test"), "id", a)
+      .order("id").limit(n), (a, n) => after(supabase
       .from("live_rooms")
-      .select(ROOM_COLUMNS, EXACT)
-      .gte("status_at", since(ROOMS_WINDOW_MS))
-      .order("status_at", { ascending: false }).order("market").order("room_id")
-      .range(lo, hi), ["market", "room_id"]),
-    readPages((lo, hi) => supabase
+      .select("id")
+      .eq("is_team", true)
+      .neq("source", "test"), "id", a)
+      .order("id").limit(n), "id", { max: LIMIT.rooms }),
+    // beide Maerkte: eigene Creator haben Vorrang in allen Maerkten
+    // Abnahme 2240: zweiter Vergleich der Schluesselmenge (gleiche Grenze since, einmal berechnet)
+    readKeysetStabil((a, n) => after(supabase
+      .from("live_rooms")
+      .select("id," + ROOM_COLUMNS)
+      .gte("status_at", roomsSince), "id", a)
+      .order("id").limit(n), (a, n) => after(supabase
+      .from("live_rooms")
+      .select("id")
+      .gte("status_at", roomsSince), "id", a)
+      .order("id").limit(n), "id", { max: LIMIT.rooms }),
+    readKeyset((a, n) => after(supabase
       .from("live_room_metrics")
-      .select("market,room_id,measured_at,source,viewers_now,viewers_total,likes_total,diamonds_session", EXACT)
+      .select("id,market,room_id,measured_at,source,viewers_now,viewers_total,likes_total,diamonds_session")
       .eq("market", market)
-      .gte("measured_at", since(METRICS_WINDOW_MS))
-      .order("measured_at", { ascending: false }).order("room_id").order("source")
-      .range(lo, hi), ["market", "room_id", "source", "measured_at"]),
-    readPages((lo, hi) => supabase
+      .gte("measured_at", since(METRICS_WINDOW_MS)), "id", a)
+      .order("id").limit(n), "id", { max: LIMIT.metrics }),
+    readKeyset((a, n) => after(supabase
       .from("live_eligibility_checks")
-      .select("market,creator_id,room_id,result,checked_at,source", EXACT)
+      .select("id,market,creator_id,room_id,result,checked_at,source")
       .eq("market", market)
-      .gte("checked_at", since(CHECKS_WINDOW_MS))
-      .order("checked_at", { ascending: false }).order("creator_id").order("source")
-      .range(lo, hi), ["market", "creator_id", "source", "checked_at"]),
-    // Entscheidungen gelten marktuebergreifend
-    readPages((lo, hi) => supabase.from("live_decisions").select("creator_id,state,version,handle,market", EXACT)
-      .order("creator_id").range(lo, hi), ["creator_id"]),
+      .gte("checked_at", since(CHECKS_WINDOW_MS)), "id", a)
+      .order("id").limit(n), "id", { max: LIMIT.checks }),
+    // Entscheidungen gelten marktuebergreifend (Schluessel creator_id ist der Primaerschluessel)
+    // zweiter Vergleich auch hier: eine waehrend des Lesens neu angelegte Reservierung darf nicht fehlen
+    readKeysetStabil((a, n) => after(supabase.from("live_decisions").select("creator_id,state,version,handle,market"), "creator_id", a)
+      .order("creator_id").limit(n), (a, n) => after(supabase.from("live_decisions").select("creator_id"), "creator_id", a)
+      .order("creator_id").limit(n), "creator_id", { max: LIMIT.decisions }),
     supabase.from("live_team_backstage").select("market,scraped_at,live_now", EXACT),
     supabase
       .from("live_source_health")

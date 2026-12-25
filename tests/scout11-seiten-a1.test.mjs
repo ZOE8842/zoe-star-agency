@@ -45,16 +45,18 @@ test('Vollstaendigkeitspruefung bleibt: Luecke, Dublette oder wechselnde Gesamtz
   assert.equal((await P.readPages(wechsel, ['market', 'room_id'])).error.code, 'incomplete_read')
 })
 
-test('project-bindings: grosse Lesungen seitenweise mit Totalordnung, Obergrenzen und Pruefung bleiben', () => {
+test('project-bindings: grosse Lesungen per Keyset nach Primaerschluessel, Obergrenzen und Pruefung bleiben', () => {
   const s = src('lib/scout/project-bindings.ts')
-  assert.match(s, /import \{ readPages \} from "@\/lib\/live\/paged";/)
-  for (const [tab, keys] of [['live_rooms', '\\["market", "room_id"\\]'], ['live_room_metrics', '\\["market", "room_id", "source", "measured_at"\\]'],
-    ['live_eligibility_checks', '\\["market", "creator_id", "source", "checked_at"\\]'], ['live_decisions', '\\["creator_id"\\]']])
-    assert.match(s, new RegExp(`\\.from\\("${tab}"\\)[\\s\\S]*?\\.range\\(lo, hi\\), ${keys}\\)`), tab)
-  assert.doesNotMatch(s, /\.limit\(LIMIT\./)                      // keine Einzelanfrage mit Limit mehr
+  assert.match(s, /import \{ readKeyset, readKeysetStabil \} from "@\/lib\/live\/paged";/)
+  // Abnahme 2240: Raeume, Team-IDs und Entscheidungen mit zweitem Vergleich der Schluesselmenge
+  assert.equal((s.match(/readKeysetStabil\(/g) || []).length, 3)
+  for (const [tab, key] of [['live_rooms', 'id'], ['live_room_metrics', 'id'], ['live_eligibility_checks', 'id'], ['live_decisions', 'creator_id']])
+    assert.match(s, new RegExp(`\\.from\\("${tab}"\\)[\\s\\S]*?\\.order\\("${key}"\\)\\.limit\\(n\\), "${key}", \\{ max: LIMIT\\.`), tab)
+  assert.doesNotMatch(s, /\.limit\(LIMIT\./)
+  assert.doesNotMatch(s, /\.range\(lo, hi\)/)
   assert.match(s, /const LIMIT = \{ rooms: 4000, metrics: 8000, checks: 4000, decisions: 5000 \} as const;/)
   assert.match(s, /throw new Error\(`Stand unvollständig: \$\{name\}`\)/)
-  assert.match(s, /const \{ supabase, user \} = await requireAdmin\(\);/)   // Rechte unveraendert
+  assert.match(s, /const \{ supabase, user \} = await requireAdmin\(\);/)
 })
 
 test('Alter Lesemodus Scout 1.1 bleibt ohne Schreibweg (kein decisionAction)', () => {

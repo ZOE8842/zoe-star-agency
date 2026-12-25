@@ -53,12 +53,18 @@ function fakeSb({ tables = {}, allowed = true, rpcError = false, countDelta = {}
   const chain = (name, resolve) => {
     let select = "";
     let range = null;
+    let gt = null, order = null, limit = null;   // A1-Nacharbeit: Keyset (gt + order + limit)
+    let team = false;
     const b = new Proxy(function () {}, {
       get(_t, p) {
-        if (p === "then") return (res, rej) => Promise.resolve(resolve(select, range)).then(res, rej);
+        if (p === "then") return (res, rej) => Promise.resolve(resolve(select, range, { gt, order, limit, team })).then(res, rej);
         return (...args) => {
           if (p === "select") select = args[0];
           if (p === "range") range = args;
+          if (p === "gt") gt = args;
+          if (p === "eq" && args[0] === "is_team" && args[1] === true) team = true;
+          if (p === "order") order = order ?? args[0];
+          if (p === "limit") limit = args[0];
           calls.push(`${name}.${String(p)}(${args.map((a) => JSON.stringify(a)).join(",")})`);
           return b;
         };
@@ -70,11 +76,19 @@ function fakeSb({ tables = {}, allowed = true, rpcError = false, countDelta = {}
     calls,
     from(name) {
       calls.push("from:" + name);
-      return chain(name, (select, range) => {
-        const key = name === "live_rooms" && select.startsWith("creator_id,handle,market") ? "live_rooms#team" : name;
+      return chain(name, (select, range, ks) => {
+        const key = name === "live_rooms" && (ks.team || /^(id,)?creator_id,handle,market/.test(select)) ? "live_rooms#team" : name;
         const t = tables[key];
         if (t?.error) return { data: null, error: t.error, count: null };
-        const all = t ?? [];
+        // fehlende id ergaenzen (fortlaufend, gleich lange Zeichenketten = Sortierung wie in der DB)
+        let all = (t ?? []).map((r, i) => (r.id == null ? { ...r, id: "id" + String(i).padStart(8, "0") } : r));
+        if (ks.order && !range) {
+          const col = ks.order;
+          all = [...all].sort((a, b) => (String(a[col]) < String(b[col]) ? -1 : String(a[col]) > String(b[col]) ? 1 : 0));
+          if (ks.gt) all = all.filter((r) => String(r[ks.gt[0]]) > ks.gt[1]);
+          const data = all.slice(0, Math.min(ks.limit ?? MAX_ROWS, MAX_ROWS));
+          return { data, error: null, count: null };
+        }
         const from = range ? range[0] : 0, to = range ? range[1] : all.length - 1;
         const data = all.slice(from, Math.min(to + 1, from + MAX_ROWS));
         return { data, error: null, count: all.length + (countDelta[key] ?? 0) };
@@ -146,14 +160,17 @@ test("loadScoutSnapshot: liest nur 0068-Tabellen mit Sitzung, Markt gefiltert, G
   assert.equal(s.complete, true);
   assert.equal(s.profiles.length, 1);
   assert.equal(s.rooms[0].likes, 120); // bigint als String
-  const tables = sb.calls.filter((c) => c.startsWith("from:")).map((c) => c.slice(5)).sort();
-  assert.deepEqual(tables, ["live_decisions", "live_eligibility_checks", "live_room_metrics", "live_rooms", "live_rooms", "live_source_health", "live_team_backstage"]);
+  // A1-Nacharbeit: Keyset liest je Tabelle bis zur ersten leeren Seite (mehrere from-Aufrufe)
+  const tables = [...new Set(sb.calls.filter((c) => c.startsWith("from:")).map((c) => c.slice(5)))].sort();
+  assert.deepEqual(tables, ["live_decisions", "live_eligibility_checks", "live_room_metrics", "live_rooms", "live_source_health", "live_team_backstage"]);
   assert(sb.calls.some((c) => c === 'live_rooms.eq("is_team",true)'));
-  // jede Abfrage mit exakter Gesamtzahl (Vollstaendigkeitspruefung)
-  assert.equal(sb.calls.filter((c) => /\.select\(.*\{"count":"exact"\}\)$/.test(c)).length, 7);
+  // exakte Gesamtzahl nur noch fuer die kleinen Einzelabfragen; Keyset prueft Schluessel statt Zahl
+  assert.equal(sb.calls.filter((c) => /\.select\(.*\{"count":"exact"\}\)$/.test(c)).length, 2);
+  for (const t of ["live_rooms", "live_room_metrics", "live_eligibility_checks"]) assert(sb.calls.some((c) => c === `${t}.order("id")`), t);
   assert(sb.calls.some((c) => c === 'live_room_metrics.eq("market","DE")'));
-  // A1: seitenweise statt Einzelanfrage mit Limit
-  assert(sb.calls.some((c) => c === 'live_decisions.range(0,999)'));
+  // A1-Nacharbeit: Keyset nach dem Primaerschluessel statt Offset-Seiten
+  assert(sb.calls.some((c) => c === 'live_decisions.order("creator_id")'));
+  assert(sb.calls.some((c) => c === 'live_decisions.limit(1000)'));
   // nur Lesen: keine insert/update/upsert/delete/rpc ausser Admin-Pruefung
   assert.equal(sb.calls.some((c) => /\.(insert|update|upsert|delete)\(/.test(c)), false);
   assert.deepEqual(sb.calls.filter((c) => c.startsWith("rpc:")), ["rpc:portal_is_allowed_admin"]);
@@ -174,10 +191,10 @@ test("loadScoutSnapshot: Fehler, fehlende Tabelle, abgeschnittener Stand, fremde
   }
   session(fakeSb({ tables: { ...goodTables(), live_decisions: Array.from({ length: 5001 }, (_, i) => ({ creator_id: "c" + i, state: "red", version: 1 })) } }));
   await assert.rejects(loadScoutSnapshot({ actor: "admin-uuid", market: "DE" }), /unvollständig/);
-  // PostgREST liefert weniger Zeilen als die exakte Gesamtzahl → Abbruch statt fehlender Entscheidungen
-  session(fakeSb({ tables: { ...goodTables(), live_decisions: [{ creator_id: "c1", state: "red", version: 1 }] }, countDelta: { live_decisions: 1 } }));
+  // A1-Nacharbeit (Keyset): doppelter oder fehlender Schluessel -> kein Stand (statt Zaehlvergleich)
+  session(fakeSb({ tables: { ...goodTables(), live_decisions: [{ creator_id: "c1", state: "red", version: 1 }, { creator_id: "c1", state: "red", version: 1 }] } }));
   await assert.rejects(loadScoutSnapshot({ actor: "admin-uuid", market: "DE" }), /unvollständig/);
-  session(fakeSb({ tables: goodTables(), countDelta: { "live_rooms#team": 3 } }));
+  session(fakeSb({ tables: { ...goodTables(), "live_rooms#team": [{ id: "x1", creator_id: "a", handle: "a", market: "DE", room_id: "1" }, { id: "x1", creator_id: "b", handle: "b", market: "DE", room_id: "2" }] } }));
   await assert.rejects(loadScoutSnapshot({ actor: "admin-uuid", market: "DE" }), /unvollständig/);
   session(fakeSb({ tables: goodTables() }), { id: "jemand-anders" });
   await assert.rejects(loadScoutSnapshot({ actor: "admin-uuid", market: "DE" }), /Kein Zugriff/);
