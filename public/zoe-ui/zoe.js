@@ -599,10 +599,15 @@ function mount(el,api,opts={}){
  const overviewAt=tAt(d&&d.measuredAt);
  const overviewStale=d&&(d.stale||!Number.isFinite(overviewAt)||Date.now()-overviewAt>90*60000);
  const keep=m=>m&&!(m.key==='hour'&&m.value==null);
- /* FEHLERABSCHLUSS-0559: "Jetzt LIVE" ist eine Momentaufnahme der stündlichen Overview. Ab 15 Min. Alter wird sie als
-    veraltet gekennzeichnet (nur Anzeige, Abruf- und Auswahlregeln unverändert; ab 90 Min. entfällt der Wert wie bisher). */
- const LIVE_OLD_MS=15*60000,liveOld=Number.isFinite(overviewAt)&&Date.now()-overviewAt>=LIVE_OLD_MS;
- const mark=m=>m.key==='liveNow'&&liveOld&&m.state!=='missing'?{...m,old:true,note:'Stand '+bhm(overviewAt)+' · älter als 15 Min.'}:m;
+ // Die Team-Liste hat eine eigene Messzeit. Bei Ergänzungen bleibt der Hinweis auf beide Quellen erhalten.
+ const LIVE_OLD_MS=15*60000;
+ const mark=m=>{
+   if(m.key!=='liveNow'||m.state==='missing')return m;
+   const team=Number.isFinite(m.teamMeasuredAt),at=team?m.teamMeasuredAt:overviewAt;
+   if(!Number.isFinite(at)||Date.now()-at<LIVE_OLD_MS)return m;
+   const stand=team&&m.note?m.note:'Stand '+bhm(at);
+   return {...m,old:true,note:stand+' · älter als 15 Min.'};
+ };
  const tilesFor=keys=>keys.map(k=>pick(M,k)).filter(keep).map(mark).map(mtile).join('');
  if(I&&I.state!=='ok'||!ind.length){
    const indHtml=I&&I.state!=='ok'?`<div class="srcline">Tageskennzahlen: ${I.state==='not_connected'?'nicht verbunden':I.state==='none'?'noch kein Stand':'nicht lesbar'} · ${esc(I.reason||'')}</div>`:I&&I.reason?`<div class="srcline">Tageskennzahlen: ${esc(I.reason)}</div>`:'';
