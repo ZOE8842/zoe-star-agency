@@ -343,11 +343,11 @@ function emptyData(problem: string | null, connected = false): LiveData {
 // Quelle der raumgenauen Prüfzeilen (Prüfdienst DE/FR am Haupt-PC); nur sie darf die Einladungsart setzen
 export const PRUEFDIENST_QUELLE = "backstage_pruefdienst";
 
-export async function loadLiveData(sb: SupabaseClient, now: number, zoe?: { teamMarket: Market | null }, mode: "strict" | "zoe-display" | "board-display" = "strict"): Promise<LiveData> {
-  // Nur die ZOE-Anzeige isoliert Fehler optionaler Quellen. Das klassische
+export async function loadLiveData(sb: SupabaseClient, now: number, zoe?: { teamMarket: Market | null }, mode: "strict" | "zoe-display" | "board-display" | "recruiting-display" = "strict"): Promise<LiveData> {
+  // ZOE und Recruiting isolieren Fehler optionaler Quellen. Das klassische
   // Raster zeigt Lesefehler auch bei der Watchlist. Sync und Entscheidungen
   // arbeiten wie bisher ohne Markierungen weiter, wenn die Watchlist ausfaellt.
-  const isolated = mode === "zoe-display";
+  const isolated = mode === "zoe-display" || mode === "recruiting-display";
   const onWatchFail = mode === "strict" ? "empty" : "error";
   async function optionalRead<T>(request: PromiseLike<T>) {
     try {
@@ -373,6 +373,8 @@ export async function loadLiveData(sb: SupabaseClient, now: number, zoe?: { team
       .order("creator_id").range(lo,hi), ["creator_id"]),
     sb.from("live_source_health").select("service,market,state,last_success_at,last_error_at,last_error_kind,rooms_seen,coverage_note,reported_at"),
     optionalRead(sb.from("live_alert_settings").select("armed_at").maybeSingle()),
+    // Recruiting ermittelt die genaue Anzahl zusammen mit seiner Trefferliste.
+    mode === "recruiting-display" ? { count: null, error: null } :
     optionalRead(zoe ? sb.from("live_alerts").select("id", { head: true }).limit(0) : sb
       .from("live_alerts")
       .select("id", { count: "exact", head: true })

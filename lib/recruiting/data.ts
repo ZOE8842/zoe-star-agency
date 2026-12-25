@@ -149,7 +149,7 @@ async function readSection<T>(query: PromiseLike<T>) {
 
 export async function loadCentral(sb: SupabaseClient, now: number, status: RecruitStatus | null): Promise<CentralView> {
   // Ereignisse und der fruehere Alarmzaehler sind keine Voraussetzung fuer die Zentrale.
-  const live: LiveData | null = await loadLiveData(sb, now, undefined, "zoe-display").catch(() => null);
+  const live: LiveData | null = await loadLiveData(sb, now, undefined, "recruiting-display").catch(() => null);
   const profileQuery = sb
     .from("recruit_profiles")
     .select("creator_id,status,note,handle_hint,version,updated_at")
