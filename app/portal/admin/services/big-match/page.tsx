@@ -1,3 +1,4 @@
+import { servicePage, ServicePage, type ServiceProps } from "../ServicePage";
 import { requireAdmin } from "@/lib/supabase/auth-helpers";
 import { PortalNav } from "@/components/PortalNav";
 import { AdminControls } from "./AdminRow";
@@ -22,24 +23,22 @@ const STATUS_TONE: Record<string, string> = {
   rejected: "border border-red-400/40 text-red-300/85",
 };
 
-export default async function AdminBigMatchPage() {
+export default async function AdminBigMatchPage({ searchParams }: ServiceProps) {
   const { supabase, profile } = await requireAdmin();
 
-  const { data: rows } = await supabase
-    .from("match_requests")
-    .select(
-      "id, profile_id, status, admin_note, desired_date, desired_time, own_level, match_type, desired_opponent_level, goal, language, country, message, scheduled_for, created_at, updated_at",
-    )
-    .order("created_at", { ascending: false })
-    .limit(200);
+  const { rows, labels: map, meta } = await servicePage(
+    supabase, "match_requests", "big-match", ["requested", "in_review", "partner_found"], await searchParams,
+    (first, last, statuses) => {
+      let query = supabase.from("match_requests")
+        .select("id, profile_id, status, admin_note, desired_date, desired_time, own_level, match_type, desired_opponent_level, goal, language, country, message, scheduled_for, created_at, updated_at", { count: "exact" });
+      if (statuses) query = query.in("status", statuses);
+      return query
+        .order("created_at", { ascending: false }).order("id", { ascending: false })
+        .range(first, last);
+    },
+  );
 
-  const ids = Array.from(new Set((rows ?? []).map((r) => r.profile_id)));
-  const { data: profs } = ids.length
-    ? await supabase.from("profiles").select("id, display_name, tiktok_username").in("id", ids)
-    : { data: [] };
-  const map = new Map((profs ?? []).map((p) => [p.id, p]));
-
-  const enriched = (rows ?? []).map((r) => ({
+  const enriched = rows.map((r) => ({
     ...r,
     creator_name: map.get(r.profile_id)?.display_name ?? null,
     creator_tiktok: map.get(r.profile_id)?.tiktok_username ?? null,
@@ -69,60 +68,62 @@ export default async function AdminBigMatchPage() {
           Keine automatische Zuweisung — du entscheidest.
         </p>
 
-        <div className="grid grid-cols-3 gap-3 md:gap-4 mb-10 md:mb-14">
-          <Count label="Offen" value={open.toString()} highlight={open > 0} />
-          <Count label="Geplant" value={scheduled.toString()} />
-          <Count label="Abgeschlossen" value={done.toString()} />
-        </div>
+        <ServicePage meta={meta}>
+          <div className="grid grid-cols-3 gap-3 md:gap-4 mb-10 md:mb-14">
+            <Count label="Offen" value={open.toString()} highlight={open > 0} />
+            <Count label="Geplant" value={scheduled.toString()} />
+            <Count label="Abgeschlossen" value={done.toString()} />
+          </div>
 
-        {enriched.length === 0 && (
-          <p className="text-cream/45 italic font-display text-lg">Noch keine Anfragen.</p>
-        )}
+          {enriched.length === 0 && (
+            <p className="text-cream/45 italic font-display text-lg">Noch keine Anfragen.</p>
+          )}
 
-        <ul className="space-y-3">
-          {enriched.map((r) => (
-            <li key={r.id} className="border border-champagne/15 p-4 md:p-5">
-              <div className="flex items-baseline justify-between gap-3 mb-2 flex-wrap">
-                <p className="font-display italic text-cream text-lg md:text-xl">
-                  {r.creator_name || r.creator_tiktok || "—"}{" "}
-                  {r.creator_tiktok && (
-                    <span className="text-cream/45 text-sm">@{r.creator_tiktok}</span>
-                  )}
+          <ul className="space-y-3">
+            {enriched.map((r) => (
+              <li key={r.id} className="border border-champagne/15 p-4 md:p-5">
+                <div className="flex items-baseline justify-between gap-3 mb-2 flex-wrap">
+                  <p className="font-display italic text-cream text-lg md:text-xl">
+                    {r.creator_name || r.creator_tiktok || "—"}{" "}
+                    {r.creator_tiktok && (
+                      <span className="text-cream/45 text-sm">@{r.creator_tiktok}</span>
+                    )}
+                  </p>
+                  <span className={`shrink-0 px-2.5 py-0.5 text-[10px] uppercase tracking-[0.25em] ${STATUS_TONE[r.status] ?? ""}`}>
+                    {STATUS_LABEL[r.status] ?? r.status}
+                  </span>
+                </div>
+                <p className="text-cream/55 text-[11px] uppercase tracking-[0.22em] mb-2">
+                  {r.match_type} · {r.own_level}
+                  {r.desired_opponent_level && <> · Gegner: {r.desired_opponent_level}</>}
+                  {r.goal && <> · Ziel: {r.goal}</>}
+                  {r.language && <> · {r.language}</>}
+                  {r.country && <> · {r.country}</>}
                 </p>
-                <span className={`shrink-0 px-2.5 py-0.5 text-[10px] uppercase tracking-[0.25em] ${STATUS_TONE[r.status] ?? ""}`}>
-                  {STATUS_LABEL[r.status] ?? r.status}
-                </span>
-              </div>
-              <p className="text-cream/55 text-[11px] uppercase tracking-[0.22em] mb-2">
-                {r.match_type} · {r.own_level}
-                {r.desired_opponent_level && <> · Gegner: {r.desired_opponent_level}</>}
-                {r.goal && <> · Ziel: {r.goal}</>}
-                {r.language && <> · {r.language}</>}
-                {r.country && <> · {r.country}</>}
-              </p>
-              <p className="text-cream/65 text-sm mb-2">
-                {r.desired_date ? new Date(r.desired_date).toLocaleDateString("de-DE") : "Datum offen"}
-                {r.desired_time && <> · {r.desired_time}</>}
-              </p>
-              {r.message && (
-                <p className="text-cream/55 text-sm italic mb-2">„{r.message}"</p>
-              )}
-              <p className="text-cream/35 text-[10px] uppercase tracking-[0.25em]">
-                Eingereicht {new Date(r.created_at).toLocaleString("de-DE", { dateStyle: "medium", timeStyle: "short" })}
-              </p>
+                <p className="text-cream/65 text-sm mb-2">
+                  {r.desired_date ? new Date(r.desired_date).toLocaleDateString("de-DE") : "Datum offen"}
+                  {r.desired_time && <> · {r.desired_time}</>}
+                </p>
+                {r.message && (
+                  <p className="text-cream/55 text-sm italic mb-2">„{r.message}"</p>
+                )}
+                <p className="text-cream/35 text-[10px] uppercase tracking-[0.25em]">
+                  Eingereicht {new Date(r.created_at).toLocaleString("de-DE", { dateStyle: "medium", timeStyle: "short" })}
+                </p>
 
-              <AdminControls key={r.updated_at}
-                row={{
-                  id: r.id,
-                  updated_at: r.updated_at,
-                  status: r.status,
-                  admin_note: r.admin_note,
-                  scheduled_for: r.scheduled_for,
-                }}
-              />
-            </li>
-          ))}
-        </ul>
+                <AdminControls key={r.updated_at}
+                  row={{
+                    id: r.id,
+                    updated_at: r.updated_at,
+                    status: r.status,
+                    admin_note: r.admin_note,
+                    scheduled_for: r.scheduled_for,
+                  }}
+                />
+              </li>
+            ))}
+          </ul>
+        </ServicePage>
       </main>
     </>
   );

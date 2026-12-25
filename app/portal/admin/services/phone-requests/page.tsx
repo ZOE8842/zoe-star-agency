@@ -1,25 +1,26 @@
+import { servicePage, ServicePage, type ServiceProps } from "../ServicePage";
 import { requireAdmin } from "@/lib/supabase/auth-helpers";
 import { PortalNav } from "@/components/PortalNav";
 import { AdminPhoneTable } from "./AdminTable";
 
 export const dynamic = "force-dynamic";
 
-export default async function AdminPhoneRequestsPage() {
+export default async function AdminPhoneRequestsPage({ searchParams }: ServiceProps) {
   const { supabase, profile } = await requireAdmin();
 
-  const { data: rows } = await supabase
-    .from("phone_call_requests")
-    .select("id, profile_id, channel, contact_value, earliest_at, latest_at, status, note, created_at")
-    .order("created_at", { ascending: false })
-    .limit(200);
+  const { rows, labels: map, meta } = await servicePage(
+    supabase, "phone_call_requests", "phone-requests", ["open", "planned"], await searchParams,
+    (first, last, statuses) => {
+      let query = supabase.from("phone_call_requests")
+        .select("id, profile_id, channel, contact_value, earliest_at, latest_at, status, note, created_at", { count: "exact" });
+      if (statuses) query = query.in("status", statuses);
+      return query
+        .order("created_at", { ascending: false }).order("id", { ascending: false })
+        .range(first, last);
+    },
+  );
 
-  const ids = Array.from(new Set((rows ?? []).map((r) => r.profile_id)));
-  const { data: profiles } = ids.length
-    ? await supabase.from("profiles").select("id, display_name, tiktok_username").in("id", ids)
-    : { data: [] };
-  const map = new Map((profiles ?? []).map((p) => [p.id, p]));
-
-  const enriched = (rows ?? []).map((r) => ({
+  const enriched = rows.map((r) => ({
     ...r,
     display_name: map.get(r.profile_id)?.display_name ?? null,
     tiktok_username: map.get(r.profile_id)?.tiktok_username ?? null,
@@ -48,23 +49,25 @@ export default async function AdminPhoneRequestsPage() {
           oder erledigt.
         </p>
 
-        {open.length > 0 && (
-          <section className="mb-12 md:mb-16">
-            <p className="eyebrow text-champagne mb-5">Offen / Geplant · {open.length}</p>
-            <AdminPhoneTable rows={open} />
-          </section>
-        )}
+        <ServicePage meta={meta}>
+          {open.length > 0 && (
+            <section className="mb-12 md:mb-16">
+              <p className="eyebrow text-champagne mb-5">Offen / Geplant · {open.length}</p>
+              <AdminPhoneTable rows={open} />
+            </section>
+          )}
 
-        {closed.length > 0 && (
-          <section className="mb-12 md:mb-16">
-            <p className="eyebrow mb-5">Erledigt · {closed.length}</p>
-            <AdminPhoneTable rows={closed} />
-          </section>
-        )}
+          {closed.length > 0 && (
+            <section className="mb-12 md:mb-16">
+              <p className="eyebrow mb-5">Erledigt · {closed.length}</p>
+              <AdminPhoneTable rows={closed} />
+            </section>
+          )}
 
-        {enriched.length === 0 && (
-          <p className="text-cream/45 italic font-display text-lg">Keine Termin-Anfragen.</p>
-        )}
+          {enriched.length === 0 && (
+            <p className="text-cream/45 italic font-display text-lg">Keine Termin-Anfragen.</p>
+          )}
+        </ServicePage>
       </main>
     </>
   );

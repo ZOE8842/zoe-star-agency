@@ -1,25 +1,26 @@
+import { servicePage, ServicePage, type ServiceProps } from "../ServicePage";
 import { requireAdmin } from "@/lib/supabase/auth-helpers";
 import { PortalNav } from "@/components/PortalNav";
 import { AdminAbsenceTable } from "./AdminTable";
 
 export const dynamic = "force-dynamic";
 
-export default async function AdminLiveAbsencesPage() {
+export default async function AdminLiveAbsencesPage({ searchParams }: ServiceProps) {
   const { supabase, profile } = await requireAdmin();
 
-  const { data: rows } = await supabase
-    .from("live_absences")
-    .select("id, profile_id, reason, period_start, period_end, status, note, created_at")
-    .order("created_at", { ascending: false })
-    .limit(200);
+  const { rows, labels: map, meta } = await servicePage(
+    supabase, "live_absences", "live-absences", ["submitted", "seen"], await searchParams,
+    (first, last, statuses) => {
+      let query = supabase.from("live_absences")
+        .select("id, profile_id, reason, period_start, period_end, status, note, created_at", { count: "exact" });
+      if (statuses) query = query.in("status", statuses);
+      return query
+        .order("created_at", { ascending: false }).order("id", { ascending: false })
+        .range(first, last);
+    },
+  );
 
-  const ids = Array.from(new Set((rows ?? []).map((r) => r.profile_id)));
-  const { data: profiles } = ids.length
-    ? await supabase.from("profiles").select("id, display_name, tiktok_username").in("id", ids)
-    : { data: [] };
-  const map = new Map((profiles ?? []).map((p) => [p.id, p]));
-
-  const enriched = (rows ?? []).map((r) => ({
+  const enriched = rows.map((r) => ({
     ...r,
     display_name: map.get(r.profile_id)?.display_name ?? null,
     tiktok_username: map.get(r.profile_id)?.tiktok_username ?? null,
@@ -48,23 +49,25 @@ export default async function AdminLiveAbsencesPage() {
           gesehen oder geklaert.
         </p>
 
-        {open.length > 0 && (
-          <section className="mb-12 md:mb-16">
-            <p className="eyebrow text-champagne mb-5">Offen · {open.length}</p>
-            <AdminAbsenceTable rows={open} />
-          </section>
-        )}
+        <ServicePage meta={meta}>
+          {open.length > 0 && (
+            <section className="mb-12 md:mb-16">
+              <p className="eyebrow text-champagne mb-5">Offen · {open.length}</p>
+              <AdminAbsenceTable rows={open} />
+            </section>
+          )}
 
-        {closed.length > 0 && (
-          <section className="mb-12 md:mb-16">
-            <p className="eyebrow mb-5">Geklaert · {closed.length}</p>
-            <AdminAbsenceTable rows={closed} />
-          </section>
-        )}
+          {closed.length > 0 && (
+            <section className="mb-12 md:mb-16">
+              <p className="eyebrow mb-5">Geklaert · {closed.length}</p>
+              <AdminAbsenceTable rows={closed} />
+            </section>
+          )}
 
-        {enriched.length === 0 && (
-          <p className="text-cream/45 italic font-display text-lg">Keine LIVE-Abmeldungen.</p>
-        )}
+          {enriched.length === 0 && (
+            <p className="text-cream/45 italic font-display text-lg">Keine LIVE-Abmeldungen.</p>
+          )}
+        </ServicePage>
       </main>
     </>
   );
