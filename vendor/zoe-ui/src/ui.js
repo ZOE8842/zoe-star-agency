@@ -95,10 +95,29 @@ function mount(el,api,opts={}){
    return fmt(count)+' gerade live';
  }
  function toast(msg,allow=false){if(disposed)return;clearTimeout(notice);let t=$('.toast');t.hidden=false;t.innerHTML=esc(msg)+(allow?btn('undo','Rückgängig'):'');notice=setTimeout(()=>t.hidden=true,5200)}
+ // Eine Listenposition ist keine Identitaet. Nach einem Austausch nur dieselbe
+ // Aktion desselben Profils im selben Bereich wieder fokussieren.
+ function rememberFocus(){
+   const el=root.activeElement;
+   if(!el)return;
+   const area=el.closest('dialog,header,aside,nav,#body,#notice,#take-status');
+   if(!area)return;
+   const signature=n=>JSON.stringify([n.tagName,n.dataset.a,n.dataset.k,n.closest('[data-id]')?.dataset.id,
+     n.getAttribute('href'),n.getAttribute('aria-label'),n.hasAttribute('data-appearance')]);
+   const key=signature(el),where=area.tagName==='DIALOG',wasMarket=market,wasView=view;
+   return ()=>{
+     if(disposed||el.isConnected||market!==wasMarket||view!==wasView||where!==dialog.open)return;
+     const target=[...area.querySelectorAll('button:not(:disabled),a[href],summary,input,select,textarea')].find(n=>signature(n)===key);
+     const fallback=where?dialog.querySelector('[data-a="close"]'):$('#find')||$('#body h1');
+     if(!target&&fallback?.tagName==='H1')fallback.tabIndex=-1;
+     (target||fallback)?.focus({preventScroll:true});
+   }
+ }
+ let returnFocus;
  let backstageMarkup='';
- function close(){backstageMarkup='';if(dialog.className==='u7-leads')stopLeadRead();if(dialog.open)dialog.close();cleanVideo?.();cleanVideo=null;dialog.innerHTML=''}
+ function close(){backstageMarkup='';if(dialog.className==='u7-leads')stopLeadRead();if(dialog.open){dialog.close();returnFocus?.();returnFocus=null}cleanVideo?.();cleanVideo=null;dialog.innerHTML=''}
  function show(html,cl=''){
- close();dialog.className=cl;dialog.innerHTML=html;dialog.showModal();dialog.scrollTop=0;
+ close();returnFocus=rememberFocus();dialog.className=cl;dialog.innerHTML=html;dialog.showModal();dialog.scrollTop=0;
  }
  const bar=t=>`<div class="modalbar"><h2>${t}</h2>${icon('close','X','Schließen','square')}</div>`;
  /* Hotfix 7.1.5 (A8): Kopf-Glocke = Backstage-Benachrichtigungen, rot mit Anzahl ungelesen (letzter
@@ -124,7 +143,7 @@ function mount(el,api,opts={}){
  const c=result?.counts||{};
  const nav=(v,k,t,n)=>btn('go-'+v,ic(k,20)+t+(n?'<b class="num">'+fmt(n)+'</b>':''),'navitem '+on(view,v));
  /* ZOE-1.1 U1/U5: Seitenleiste mit Originalmarke, Rückwege statt zweiter Leiste */
- $('aside').innerHTML=brand()+`<div class="navset">${nav('today','LayoutDashboard','Dashboard')}${nav('own','UsersRound','Meine Creator')}${(pushVisible()?nav('push','CalendarClock','Push-Planung'):'')}</div><small>RECRUITING</small><div class="navset">${nav('live','Radar','LIVE-Scouting',liveUnavailable()?null:c.live)}${nav('mine','Bookmark','Meine Auswahl',c.mine)}${nav('off','UserRoundMinus','Deaktiviert',c.off)}${nav('hidden','Eye','Ausgeblendet',c.hidden)}${btn('more',ic('Menu',20)+'Menü','navitem')}</div>${links.length?'<small>WEITERE</small><div class="navset">'+links.map(l=>`<a class="navitem" href="${esc(l.href)}">${ic(l.icon||'ChevronLeft',20)}${esc(l.label)}</a>`).join('')+'</div>':''}<div class="account"><b>N</b><div><strong>Nesip</strong><small>Administrator</small></div></div>`;
+ $('aside').innerHTML=brand()+`<div class="navset">${nav('today','LayoutDashboard','Dashboard')}${nav('own','UsersRound','Meine Creator')}${(pushVisible()?nav('push','CalendarClock','Push-Planung'):'')}</div><small>RECRUITING</small><div class="navset">${nav('live','Radar','LIVE-Scouting',liveUnavailable()?null:c.live)}${nav('mine','Bookmark','Meine Auswahl',c.mine)}${nav('off','UserRoundMinus','Deaktiviert',c.off)}${nav('hidden','Eye','Ausgeblendet',c.hidden)}${btn('more',ic('Menu',20)+'Menü','navitem')}</div>${links.length?'<small>WEITERE</small><div class="navset">'+links.map(l=>`<a class="navitem" href="${esc(l.href)}">${ic(l.icon||'ChevronLeft',20)}${esc(l.label)}</a>`).join('')+'</div>':''}<div class="account"><strong>Administration</strong></div>`;
  /* ZOE-1.1: EINE kompakte Kopfzeile (Marke, Land, Glocke). Die Marke steht mobil hier, am Desktop in der Seitenleiste. */
  const refreshHost=$('header [data-refresh-slot]')||document.createElement('span');
  refreshHost.dataset.refreshSlot='';
@@ -314,9 +333,9 @@ function mount(el,api,opts={}){
  }
  function scoutRow(p){
    const f=typeof zoeFlags==='object'&&zoeFlags[p.market]?zoeFlags[p.market].svg:esc(p.market);
-   return `<button class="scout-row" role="listitem" data-a="profile" data-id="${esc(p.id)}" aria-label="Details @${esc(p.handle)}">`+
+   return `<div role="listitem"><button type="button" class="scout-row" data-a="profile" data-id="${esc(p.id)}" aria-label="Details @${esc(p.handle)}">`+
     `<span class="sr-flag" aria-label="${esc(p.market)}">${f}</span><strong>@${esc(p.handle)}</strong>`+
-    `<span class="sr-meta"><span class="chip q-${esc(p.quelle||'master')}">${quelleText(p)}</span><span class="chip">${typText(p)}</span><span>${esc(liveSeit(p))}</span></span>${ic('ChevronRight',18)}</button>`;
+    `<span class="sr-meta"><span class="chip q-${esc(p.quelle||'master')}">${quelleText(p)}</span><span class="chip">${typText(p)}</span><span>${esc(liveSeit(p))}</span></span>${ic('ChevronRight',18)}</button></div>`;
  }
  function scoutCard(p){
    const [k,txt]=pruefStatus(p);
@@ -750,7 +769,7 @@ function mount(el,api,opts={}){
    }else if(dialog.className==='room-test-dialog'){
      if(!testURL(next)||next.backstageRoomId!==prior.backstageRoomId)close();
    }else if(dialog.querySelector('.bigperson')&&!api.demo){
-     const y=dialog.scrollTop;profile(next);dialog.scrollTop=y
+     const restore=rememberFocus(),y=dialog.scrollTop;profile(next);dialog.scrollTop=y;restore?.()
    }
  }
  busy=false;paint(quiet);
@@ -762,7 +781,7 @@ function mount(el,api,opts={}){
  if(quiet&&result){if(dialog.className==='room-test-dialog')close();bgFailed=true;
    /* Codex P2 (Abgleich 1.7): offenes Profil ohne veralteten LIVE-Link neu zeichnen */
    const oid=dialog.open&&dialog.querySelector('.bigperson')&&!api.demo&&dialog.querySelector('[data-id]')?.dataset.id;
-   const op=oid&&result.items.find(i=>i.id===oid);if(op){const y=dialog.scrollTop;profile(op);dialog.scrollTop=y}
+   const op=oid&&result.items.find(i=>i.id===oid);if(op){const restore=rememberFocus(),y=dialog.scrollTop;profile(op);dialog.scrollTop=y;restore?.()}
    checkStale(true);return}
  resetView();$('#body').innerHTML='<p>'+(typeof e?.zoe==='string'?esc(e.zoe):'Daten konnten nicht geladen werden.')+'</p>'+btn('retry','Erneut versuchen','primary')}/* ZOE-Patch P4 */
  finally{
@@ -787,6 +806,7 @@ function mount(el,api,opts={}){
  }
  function paint(quiet){
  if(disposed||!result)return;
+ const restore=quiet?rememberFocus():null;
  removeTiles();header();paintSupporterHints();paintBackstage();
  const expanded=$('#notice details')?.open;
  $('#notice').innerHTML=(typeof result.notice==='string'?esc(result.notice):'')+(typeof result.noticeMore==='string'&&result.noticeMore?`<details class="more-notice"><summary>Diagnose anzeigen</summary>${esc(result.noticeMore)}</details>`:'');/* ZOE-Patch P3; B3: lange Diagnose einklappbar */
@@ -802,6 +822,7 @@ function mount(el,api,opts={}){
  if(!quiet||!$('#results')||!$('#top'))body.innerHTML=page();
  else{$('#top').innerHTML=top();const w=$('[data-a="watch"]');if(w)w.innerHTML=watchInner()}
  $('#results').innerHTML=listing();bindTiles()}
+ restore?.();
  }
  /* ZOE-Patch P6: Alter des letzten erfolgreichen Abrufs regelmaessig pruefen */
  function checkStale(force=false){
