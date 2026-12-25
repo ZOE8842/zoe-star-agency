@@ -1,3 +1,4 @@
+import { eventAudience } from "./audience";
 import Link from "next/link";
 import { requireManagerOrAdmin } from "@/lib/supabase/auth-helpers";
 import { PortalNav } from "@/components/PortalNav";
@@ -14,25 +15,7 @@ export default async function AdminEventsPage() {
     .order("start_at", { ascending: false })
     .limit(80);
 
-  const { data: creators } = await supabase
-    .from("profiles")
-    .select("id, display_name, tiktok_username, category, language")
-    .eq("role", "creator")
-    .eq("status", "active")
-    .order("display_name", { ascending: true });
-
-  const creatorOptions = (creators ?? []).map((c) => ({
-    id: c.id,
-    label: c.display_name,
-    hint: c.tiktok_username ? `@${c.tiktok_username}` : undefined,
-  }));
-
-  const availableCategories = Array.from(
-    new Set((creators ?? []).map((c) => c.category).filter((s): s is string => !!s)),
-  ).sort();
-  const availableLanguages = Array.from(
-    new Set((creators ?? []).map((c) => c.language).filter((s): s is string => !!s)),
-  ).sort();
+  const audience = await eventAudience(supabase);
 
   return (
     <>
@@ -47,11 +30,9 @@ export default async function AdminEventsPage() {
           Event <span className="text-champagne">Management.</span>
         </h1>
 
-        <EventForm
-          creators={creatorOptions}
-          availableCategories={availableCategories}
-          availableLanguages={availableLanguages}
-        />
+        {audience ? <EventForm {...audience} /> : (
+          <p role="status">Die Zielgruppen konnten nicht vollständig geladen werden. Bitte erneut laden.</p>
+        )}
 
         <div className="mt-16 mb-6 flex items-baseline justify-between">
           <p className="eyebrow">Alle Events</p>

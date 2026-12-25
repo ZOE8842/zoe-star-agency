@@ -1,3 +1,4 @@
+import { eventAudience, selectedProfiles } from "../audience";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { requireManagerOrAdmin } from "@/lib/supabase/auth-helpers";
@@ -27,37 +28,16 @@ export default async function AdminEventEditPage({ params }: Props) {
     .maybeSingle();
   if (!event) notFound();
 
-  const [{ count: signupCount }, { data: allowedRows }, { data: creators }] = await Promise.all([
+  const [signups, allowedRows, audience] = await Promise.all([
     supabase
       .from("event_signups")
       .select("id", { count: "exact", head: true })
       .eq("event_id", id)
       .in("status", ["signed", "confirmed"]),
-    supabase
-      .from("event_allowed_profiles")
-      .select("profile_id")
-      .eq("event_id", id),
-    supabase
-      .from("profiles")
-      .select("id, display_name, tiktok_username, category, language")
-      .eq("role", "creator")
-      .eq("status", "active")
-      .order("display_name", { ascending: true }),
+    selectedProfiles(supabase, id),
+    eventAudience(supabase, event),
   ]);
-
-  const availableCategories = Array.from(
-    new Set((creators ?? []).map((c) => c.category).filter((s): s is string => !!s)),
-  ).sort();
-  const availableLanguages = Array.from(
-    new Set((creators ?? []).map((c) => c.language).filter((s): s is string => !!s)),
-  ).sort();
-
-  const allowedIds = (allowedRows ?? []).map((r) => r.profile_id);
-  const creatorOptions = (creators ?? []).map((c) => ({
-    id: c.id,
-    label: c.display_name,
-    hint: c.tiktok_username ? `@${c.tiktok_username}` : undefined,
-  }));
+  const signupCount = signups.error ? null : signups.count;
 
   const initial: EventInitial = {
     id: event.id,
@@ -74,7 +54,7 @@ export default async function AdminEventEditPage({ params }: Props) {
     cover_image_url: event.cover_image_url ?? null,
     status: event.status,
     visibility_mode: (event.visibility_mode as "all" | "selected" | null) ?? "all",
-    allowed_profile_ids: allowedIds,
+    allowed_profile_ids: (allowedRows ?? []).map(row => row.profile_id),
     requires_registration: event.requires_registration ?? true,
     target_categories: event.target_categories ?? [],
     target_languages: event.target_languages ?? [],
@@ -118,7 +98,7 @@ export default async function AdminEventEditPage({ params }: Props) {
           {event.title}
         </h1>
         <p className="text-cream/45 text-sm mb-12">
-          {signupCount ?? 0} Anmeldungen
+          {signupCount ?? "–"} Anmeldungen
           {event.max_participants ? ` · ${event.max_participants} Plaetze` : ""}
         </p>
 
@@ -145,12 +125,9 @@ export default async function AdminEventEditPage({ params }: Props) {
           />
         </section>
 
-        <EventForm
-          initial={initial}
-          creators={creatorOptions}
-          availableCategories={availableCategories}
-          availableLanguages={availableLanguages}
-        />
+        {audience && allowedRows ? <EventForm initial={initial} {...audience} /> : (
+          <p role="status">Die gespeicherte Zielgruppe konnte nicht vollständig geladen werden. Bitte vor dem Bearbeiten erneut laden.</p>
+        )}
 
         {isAdmin && (
           <section id="gefahrenzone" className="border-2 border-red-500/40 bg-red-500/[0.03] p-6 md:p-7 mt-12 scroll-mt-24">

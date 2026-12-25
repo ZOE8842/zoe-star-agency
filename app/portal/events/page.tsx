@@ -1,3 +1,4 @@
+import { matchesAudience } from "@/lib/event-audience";
 import Link from "next/link";
 import { getAuthedProfile } from "@/lib/supabase/auth-helpers";
 import { PortalNav } from "@/components/PortalNav";
@@ -73,23 +74,8 @@ export default async function EventsPage({ searchParams }: SearchProps) {
       : { data: [] };
     allowedEventIds = new Set((allowedFor ?? []).map((r) => r.event_id));
   }
-  // V2-5 · Zielgruppen-Filter (Category + Language). Staff sieht immer alles.
-  // Wenn target_categories/target_languages gesetzt sind, muss profile.category
-  // bzw. profile.language matchen (AND-Logik wenn beide gesetzt).
-  const myCategory = (profile as { category?: string | null }).category ?? null;
-  const myLanguage = (profile as { language?: string | null }).language ?? null;
-
-  const rows = allRows.filter((e) => {
-    if (isStaff) return true;
-    if (e.visibility_mode === "selected" && !allowedEventIds.has(e.id)) return false;
-    if (Array.isArray(e.target_categories) && e.target_categories.length > 0) {
-      if (!myCategory || !e.target_categories.includes(myCategory)) return false;
-    }
-    if (Array.isArray(e.target_languages) && e.target_languages.length > 0) {
-      if (!myLanguage || !e.target_languages.includes(myLanguage)) return false;
-    }
-    return true;
-  });
+  const rows = allRows.filter(e => isStaff ||
+    ((e.visibility_mode !== "selected" || allowedEventIds.has(e.id)) && matchesAudience(e, profile)));
 
   const { data: signups } = await supabase
     .from("event_signups")

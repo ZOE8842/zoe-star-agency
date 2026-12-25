@@ -1,3 +1,4 @@
+import { matchesAudience } from "@/lib/event-audience";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { getAuthedProfile } from "@/lib/supabase/auth-helpers";
@@ -32,17 +33,9 @@ export default async function EventDetailPage({ params }: Props) {
     .maybeSingle();
   if (!event) notFound();
 
-  // V2-5 · Zielgruppen-Filter auch auf Detail-Page. Wenn Creator nicht
-  // matcht und auch nicht "selected"-allowed → notFound (versteckt URL).
-  if (!isAdmin) {
-    const myCategory = (profile as { category?: string | null }).category ?? null;
-    const myLanguage = (profile as { language?: string | null }).language ?? null;
-    if (Array.isArray(event.target_categories) && event.target_categories.length > 0) {
-      if (!myCategory || !event.target_categories.includes(myCategory)) notFound();
-    }
-    if (Array.isArray(event.target_languages) && event.target_languages.length > 0) {
-      if (!myLanguage || !event.target_languages.includes(myLanguage)) notFound();
-    }
+  // Gleiche Zielgruppenlogik wie in der Liste. Entwürfe bleiben Admins vorbehalten.
+  if (!isAdmin && profile.role !== "manager") {
+    if (!matchesAudience(event, profile)) notFound();
     if (event.visibility_mode === "selected") {
       const { data: allowed } = await supabase
         .from("event_allowed_profiles")
