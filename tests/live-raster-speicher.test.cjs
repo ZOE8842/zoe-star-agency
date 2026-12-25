@@ -24,7 +24,7 @@ function mount(browser) {
   };
   new Function("exports","require","window","document",outputText)(mod, k => modules[k],
     Object.assign(Object.create(browser), {setInterval() {}}), {addEventListener() {}});
-  mod.default({board:{scout:[],team:[],mine:[],out:[],markets:{DE:{},FR:{}},generatedAt:0,connected:false}});
+  mod.default({board:{scout:[],team:[],mine:[],out:[],markets:{DE:{},FR:{}},generatedAt:0,connected:true,problem:null}});
   for (const effect of effects) effect();
   return { buttons, market: () => market };
 }

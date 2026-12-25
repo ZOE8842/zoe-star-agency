@@ -833,6 +833,13 @@ export function feedStatus(
   };
 }
 
+// Nur das klassische Raster wandelt auch einen abgebrochenen Lesevorgang
+// in einen sichtbaren Fehlerzustand um. Kein Einfluss auf Entscheidungswege.
+export async function loadLiveBoard(sb: SupabaseClient, now: number): Promise<BoardView> {
+  const data = await loadLiveData(sb, now).catch(() => emptyData("read_failed", true));
+  return buildBoard(data, now);
+}
+
 export function buildBoard(data: LiveData, now: number): BoardView {
   const markets = {} as Record<Market, MarketStatus>;
   const scout: CardView[] = [];

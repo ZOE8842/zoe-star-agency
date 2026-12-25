@@ -101,9 +101,26 @@ export default function LiveBoard({ board }: { board: BoardView }) {
   const mine = useMemo(() => board.mine.filter((d) => inMarket([d.market])), [board.mine, inMarket]);
   const out = useMemo(() => board.out.filter((d) => inMarket([d.market])), [board.out, inMarket]);
 
+  // Ein Lesefehler kann auch bei bestehender Verbindung auftreten. Die
+  // leeren Ersatzlisten sind dann keine belastbaren Zahlen oder Alarmdaten.
+  if (!board.connected || board.problem) {
+    return (
+      <div role="alert" className="rounded-2xl border border-champagne/25 bg-white/[0.03] p-5 text-cream/80 text-sm">
+        {board.problem === "read_failed" ? (
+          <p>Die Daten konnten nicht gelesen werden.</p>
+        ) : (
+          <p><strong>Noch nicht verbunden.</strong> Die Tabellen für das LIVE-Raster fehlen.</p>
+        )}
+        <button type="button" className="mt-2 min-h-11 underline" onClick={() => router.refresh()}>
+          Erneut laden
+        </button>
+      </div>
+    );
+  }
+
   const statuses: MarketStatus[] = market === "ALL" ? [board.markets.DE, board.markets.FR] : [board.markets[market]];
-  const feedState = board.connected ? worst(statuses.map((s) => s.feed)) : "not_connected";
-  const teamState = board.connected ? worst(statuses.map((s) => s.team)) : "not_connected";
+  const feedState = worst(statuses.map((s) => s.feed));
+  const teamState = worst(statuses.map((s) => s.team));
 
   const act = (key: string, input: { market: string; creatorKey: string; roomId: string; action: "green" | "red" | "undo"; expectedVersion: number }) => {
     startTransition(async () => {
@@ -173,12 +190,9 @@ export default function LiveBoard({ board }: { board: BoardView }) {
           empty={
             tab === "team"
               ? emptyText(teamState, "team")
-              : !board.connected
-                ? emptyText(feedState, "scout")
-                : // ZOE 1.6: derselbe Leertext wie in der ZOE-Ansicht (lib/zoe-ui/model.ts scoutEmptyText)
-                  market === "ALL"
-                  ? `DE: ${board.markets.DE.scoutEmpty} FR: ${board.markets.FR.scoutEmpty}`
-                  : board.markets[market].scoutEmpty
+              : market === "ALL"
+                ? `DE: ${board.markets.DE.scoutEmpty} FR: ${board.markets.FR.scoutEmpty}`
+                : board.markets[market].scoutEmpty
           }
           open={open}
           setOpen={setOpen}
@@ -210,16 +224,6 @@ function StatusBar({
   market: MarketFilter;
   feedState: SourceState;
 }) {
-  if (!board.connected) {
-    return (
-      <div className="rounded-2xl border border-champagne/25 bg-white/[0.03] p-4 text-sm">
-        <strong className="text-champagne">Noch nicht verbunden.</strong>{" "}
-        {board.problem === "read_failed"
-          ? "Die Daten konnten nicht gelesen werden."
-          : "Die Datenbank-Tabellen (Migration 0068) fehlen oder sind leer."}
-      </div>
-    );
-  }
   const markets = market === "ALL" ? (["DE", "FR"] as const) : ([market] as const);
   const pending = statuses.reduce((s, m) => s + m.pending, 0);
   const unclear = statuses.reduce((s, m) => s + m.unclear, 0);

@@ -11,7 +11,7 @@
 import { requireAdmin } from "@/lib/supabase/auth-helpers";
 import { PortalNav } from "@/components/PortalNav";
 import { MobileBackWrapper } from "@/components/mobile/MobileBackWrapper";
-import { buildBoard, loadLiveData } from "@/lib/live/data";
+import { loadLiveBoard } from "@/lib/live/data";
 import { hasLiveAccess } from "@/lib/live/access-once";
 import LiveBoard from "./LiveBoard";
 import { redirect } from "next/navigation";
@@ -29,7 +29,7 @@ export default async function LiveScoutingPage({
   if (legacyScoutRedirect(process.env.ZOE_LEGACY_SCOUT_REDIRECT, (await searchParams).ansicht, process.env.VERCEL_ENV)) redirect(ZOE_SCOUTING);
   const allowed = await hasLiveAccess(supabase);
   const now = Date.now();
-  const board = allowed ? buildBoard(await loadLiveData(supabase, now), now) : null;
+  const board = allowed ? await loadLiveBoard(supabase, now) : null;
 
   return (
     <>
