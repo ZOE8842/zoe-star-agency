@@ -14,7 +14,6 @@ drop function if exists public.live_take_anfordern(text, text, text);
 drop function if exists public.live_take_halten(text, text, text, timestamptz, timestamptz);
 drop function if exists public.live_take_erneuern_ab();
 drop function if exists public.live_take_regel_aktiv();
-drop function if exists public.live_take_norm_md5(text);
 -- v6.8 (REGEL-0646): public.live_ist_kandidat bleibt bewusst bestehen (gemeinsam mit 0089, gesperrt), kein drop.
 drop function if exists public.live_take_tot_ab();
 drop function if exists public.live_take_belege(text, text, text, timestamptz);

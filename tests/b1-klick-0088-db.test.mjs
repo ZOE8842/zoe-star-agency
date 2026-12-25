@@ -1341,7 +1341,7 @@ test('REGEL-0646 Rueckwege in allen vier Kombinationen: Ausgangsstand normiert, 
   }
 })
 
-// ── Codex P1 zu 7f09680: live_take_regel_aktiv erkennt nur bekannte 0089-Fassungen (normierte md5, fail-closed) ──
+// ── Codex P1 zu 7f09680/6d28f7f: live_take_regel_aktiv erkennt nur bekannte 0089-Fassungen (exakt, fail-closed) ──
 const DEF = `select pg_get_functiondef('public.live_decide(text,text,text,text,integer)'::regprocedure) d`
 const AUFRUF = `if not public.live_ist_kandidat(p_creator_id, r.in_master, r.labels) then return jsonb_build_object('ok', false, 'reason', 'not_candidate'); end if;`
 const aktiv = (h) => h.pg.query(`select public.live_take_regel_aktiv() a`).then((r) => r.rows[0].a)
@@ -1384,14 +1384,25 @@ test('Codex P1: alte live_decide, auch mit Aufruf in Blockkommentar, Zeichenkett
   }
 })
 
-test('Codex P1: 0089-live_decide -> true (beide Reihenfolgen); nur Kommentare geaendert -> true; Kandidatenzeile geaendert oder zurueckgerollt -> false', async () => {
+// Codex P1 zu 6d28f7f: KEINE Kommentar-Normierung mehr. Verglichen wird md5(prosrc ohne CR) gegen eine feste Liste,
+// dazu exakt security definer, search_path, Sprache, Rueckgabetyp und Eigentuemer. Jede Textaenderung -> false.
+const LDSIG = 'public.live_decide(text,text,text,text,integer)'
+const LD = `'public.live_decide(text,text,text,text,integer)'::regprocedure`
+test('Codex P1 (6d28f7f): 0089-live_decide unveraendert -> true (beide Reihenfolgen), nur CR -> true', async () => {
   for (const kette of REIHEN) assert.equal(await aktiv(await db({kette})), true, String(kette))
-  {
-    const h = await db({kette: ['89', '88']})
-    await umschreiben(h, (d) => nachBegin('  /* nur Hinweis */ -- Zeilenkommentar')(d).replace(/\n/g, '\r\n'))
-    assert.equal(await aktiv(h), true, 'nur Kommentare und CR')
-  }
+  const h = await db({kette: ['89', '88']})
+  await umschreiben(h, (d) => d.replace(/\n/g, '\r\n'))
+  assert.equal(await aktiv(h), true, 'nur CR (Einspielen aus CRLF-Datei)')
+})
+
+test('Codex P1 (6d28f7f): jede Textaenderung an live_decide -> false und kein "neu" (Gegenbeispiel gr/* Hinweis */een)', async () => {
   const GEAENDERT = {
+    // Codex-Gegenbeispiel: Zeichenkette mit "Kommentar" - live_decide('green') lehnt dann mit bad_request ab
+    gegenbeispiel_green: (d) => d.replaceAll(`'green'`, `'gr/* Hinweis */een'`),
+    nur_blockkommentar: nachBegin('  /* nur Hinweis */'),
+    nur_zeilenkommentar: nachBegin('  -- nur Hinweis'),
+    nur_leerraum: nachBegin('  '),
+    token_ohne_trennung: (d) => d.replace('if not public.live_ist_kandidat(', 'if/*x*/not public.live_ist_kandidat('),
     master_fest: (d) => d.replace('public.live_ist_kandidat(p_creator_id, r.in_master, r.labels)', 'public.live_ist_kandidat(p_creator_id, true, r.labels)'),
     zeile_tot: (d) => d.replace('if not public.live_ist_kandidat(p_creator_id, r.in_master, r.labels) then', 'if false and not public.live_ist_kandidat(p_creator_id, r.in_master, r.labels) then'),
     zeile_kommentiert: (d) => d.replace('if not public.live_ist_kandidat(p_creator_id, r.in_master, r.labels) then', 'if not r.in_master then /* public.live_ist_kandidat(p_creator_id, r.in_master, r.labels) */'),
@@ -1401,22 +1412,41 @@ test('Codex P1: 0089-live_decide -> true (beide Reihenfolgen); nur Kommentare ge
     await umschreiben(h, f)
     assert.equal(await aktiv(h), false, name)
     const c = await neuImAbschluss(h, name)
-    assert.equal((await h.finish(c.order)).reason, 'not_candidate', name)
+    // Ob die geaenderte live_decide "neu" annimmt, haengt von der Aenderung ab (Kommentar/Leerraum, Master fest, tote
+    // Zeile: ja; Gegenbeispiel und Master-Zeile: nein). 0088 lehnt in JEDEM Fall ab (strenger, nie schwaecher).
+    const nimmtAn = !['gegenbeispiel_green', 'zeile_kommentiert'].includes(name)
+    const d = await h.decide()
+    assert.equal(d.ok, nimmtAn, name + ' live_decide ' + JSON.stringify(d))
+    if (name === 'gegenbeispiel_green') assert.equal(d.reason, 'bad_request', name)
+    assert.deepEqual(await h.finish(c.order).then((x) => [x.state, x.reason]), ['abgelehnt', 'not_candidate'], name + ' Abschluss')
+    assert.equal(await h.decision(), undefined, name + ': keine Reservierung')
   }
-  for (const kette of [['89', '88', 'r89'], ['88', '89', 'r89']]) assert.equal(await aktiv(await db({kette})), false, String(kette))
 })
 
-test('Codex P1: Normierung live_take_norm_md5 (CR, Block- und Zeilenkommentare, Leerraum) dokumentiert und gesperrt', async () => {
-  const h = await db()
-  const r = (await h.pg.query(`select public.live_take_norm_md5(e'a /* x\n y */ b -- z\r\n  c\n') n, md5('a b c') s`)).rows[0]
-  assert.equal(r.n, r.s)
-  assert.match(M, /-- Normierung \(live_take_norm_md5\)/)
-  for (const role of ['anon', 'authenticated'])
-    assert.equal(await fehler(h.as(role, A, `select public.live_take_norm_md5('x')`)), 'permission_denied', role)
-  // die Liste nennt die 0089-Fassung; PGlite-Wert liegt in der Liste
-  const k = await db({kette: ['89', '88']})
-  const n = (await k.pg.query(`select public.live_take_norm_md5(pg_get_functiondef('public.live_decide(text,text,text,text,integer)'::regprocedure)) n`)).rows[0].n
-  assert.ok(M.includes(`'${n}'`), 'normierte md5 der 0089-live_decide (PGlite) fehlt in der Liste: ' + n)
+test('Codex P1 (6d28f7f): gleicher Rumpf, aber security invoker, anderer search_path, anderer Eigentuemer oder volatile -> false', async () => {
+  const AENDERUNG = {
+    invoker: `alter function ${LDSIG} security invoker`,
+    search_path_umgedreht: `alter function ${LDSIG} set search_path = public, pg_catalog`,
+    search_path_weg: `alter function ${LDSIG} reset search_path`,
+    eigentuemer: `create role fremd_owner; alter function ${LDSIG} owner to fremd_owner`,
+    stable: `alter function ${LDSIG} stable`,
+  }
+  for (const [name, sql] of Object.entries(AENDERUNG)) {
+    const h = await db({kette: ['89', '88']})
+    const vor = (await h.pg.query(`select md5(prosrc) m from pg_proc where oid = ${LD}`)).rows[0].m
+    await h.pg.exec(sql)
+    assert.equal((await h.pg.query(`select md5(prosrc) m from pg_proc where oid = ${LD}`)).rows[0].m, vor, name + ': Rumpf gleich')
+    assert.equal(await aktiv(h), false, name)
+  }
+})
+
+test('Codex P1 (6d28f7f): zurueckgerollt -> false; live_take_norm_md5 gibt es nicht mehr; Liste enthaelt den PGlite-Wert', async () => {
+  for (const kette of [['89', '88', 'r89'], ['88', '89', 'r89']]) assert.equal(await aktiv(await db({kette})), false, String(kette))
+  const h = await db({kette: ['89', '88']})
+  assert.equal((await h.pg.query(`select to_regprocedure('public.live_take_norm_md5(text)') f`)).rows[0].f, null)
+  assert.doesNotMatch(M, /live_take_norm_md5|regexp_replace\(p\.prosrc/)
+  const n = (await h.pg.query(`select md5(replace(prosrc, chr(13), '')) n from pg_proc where oid = ${LD}`)).rows[0].n
+  assert.ok(M.includes(`'${n}'`), 'md5(prosrc) der 0089-live_decide (PGlite) fehlt in der Liste: ' + n)
 })
 
 // ── Codex P2 zu 7f09680: labels mit NULL-Element / NULL ───────────────────────────────────────────────

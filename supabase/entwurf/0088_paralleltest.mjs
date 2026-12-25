@@ -392,10 +392,10 @@ try {
     await ck.end(); await cr.end(); await cf.end()
   }
   if (MODUS !== 'basis') {
-    // 14) Codex P1: normierte md5 der eingespielten 0089-live_decide steht in der Liste von live_take_regel_aktiv
+    // 14) Codex P1 (6d28f7f): md5(prosrc ohne CR) der eingespielten 0089-live_decide steht in der Liste von live_take_regel_aktiv
     {
-      const r = (await admin.query(`select public.live_take_norm_md5(pg_get_functiondef('public.live_decide(text,text,text,text,integer)'::regprocedure)) n,
-        md5(pg_get_functiondef('public.live_decide(text,text,text,text,integer)'::regprocedure)) roh, public.live_take_regel_aktiv() a`)).rows[0]
+      const r = (await admin.query(`select md5(replace(prosrc, chr(13), '')) n, position(chr(13) in prosrc) cr, public.live_take_regel_aktiv() a
+        from pg_proc where oid = 'public.live_decide(text,text,text,text,integer)'::regprocedure`)).rows[0]
       ok('14 Codex P1: live_take_regel_aktiv erkennt die 0089-live_decide (Postgres 17)', r.a === true && M.includes(`'${r.n}'`), JSON.stringify(r))
     }
     // 12) REGEL-0646: "neu" ohne Master. Klick/Abschluss und live_decide nach derselben Regel; gleichzeitig auf

@@ -5,8 +5,9 @@
 --   eingespielte live_decide('green') bei denselben Daten ablehnt; alle uebrigen Pruefungen (Berechtigung
 --   portal_is_allowed_admin, Markt, Frische, Raumbeleg, Sitzung, Version) unveraendert. Kein Weg mit schwaecheren Regeln.
 --   Reihenfolge („erst zusammen mit oder nach 0089“) zur LAUFZEIT erzwungen, nicht ueber die Einspielreihenfolge:
---   live_take_regel_aktiv() prueft, ob die EINGESPIELTE live_decide eine bekannte 0089-Fassung ist (normierte md5 der
---   ganzen Definition gegen eine feste Liste, Codex P1 zu 7f09680; kein Textmuster). Nur dann gilt "neu" ohne
+--   live_take_regel_aktiv() prueft, ob die EINGESPIELTE live_decide EXAKT eine bekannte 0089-Fassung ist (md5 von
+--   prosrc ohne CR gegen eine feste Liste plus Attribute, Codex P1 zu 7f09680/6d28f7f; keine Normierung, jede
+--   Textaenderung an live_decide braucht einen neuen Listeneintrag). Nur dann gilt "neu" ohne
 --   Master auch im Klick/Abschluss; sonst (0088 allein, oder 0089 zurueckgerollt) wie vor 0089 nur die Masterliste.
 --   Begruendung: haelt die Gleichheit in JEDEM Zustand (0088 vor 0089, 0089 vor 0088, 0089-Rueckweg bei bestehendem
 --   0088, jede Rueckweg-Reihenfolge), ohne dass ein Einspielfehler noetig ist; ein Abbruch beim Einspielen haette den
@@ -116,35 +117,30 @@ as $$
 $$;
 revoke execute on function public.live_ist_kandidat(text, boolean, text[]) from public, anon, authenticated;
 
--- v6.8 (REGEL-0646, Reihenfolge; Codex P1 zu 7f09680): "neu" gilt im Klick/Abschluss nur, solange die EINGESPIELTE
--- live_decide eine BEKANNTE 0089-Fassung ist (gleiche Kandidatenregel). Kein Textmuster: die ganze Definition
--- (pg_get_functiondef, exakte Signatur, inkl. Kopf mit SECURITY DEFINER und search_path) wird normiert und ihre md5
--- mit einer festen Liste verglichen. Nur bei exakter Uebereinstimmung true, sonst false (fail-closed: wie vor 0089 nur
--- Masterliste, strenger, nie schwaecher als live_decide). Jede andere Fassung (alte live_decide, Aufruf nur in
--- Kommentar/Zeichenkette/totem Code, geaenderte Kandidatenzeile, 0089 zurueckgerollt) ergibt false.
--- Normierung (live_take_norm_md5), in dieser Reihenfolge:
---   1. CR (chr(13)) entfernen
---   2. Blockkommentare /* ... */ entfernen (nicht gierig, nicht verschachtelt)
---   3. Zeilenkommentare von -- bis Zeilenende entfernen
---   4. jeden Leerraum ([[:space:]]+) durch ein Leerzeichen ersetzen, Rand abschneiden (btrim)
---   5. md5 des Ergebnisses
--- Die Normierung parst kein SQL: trifft sie in einer fremden Fassung "Kommentare" in Zeichenketten, aendert sich nur
--- deren md5 (Vergleich faellt aus, false). Reine Kommentar-, CR- und Leerraumaenderungen bleiben erkannt.
-create or replace function public.live_take_norm_md5(p_def text) returns text
-  language sql immutable set search_path to 'pg_catalog' as $$
-  select md5(btrim(regexp_replace(regexp_replace(regexp_replace(replace(p_def, chr(13), ''),
-           '/\*.*?\*/', '', 'g'),
-           '--[^' || chr(10) || ']*', '', 'g'),
-           '[[:space:]]+', ' ', 'g')))
-$$;
-
--- Bekannte Fassungen der 0089-live_decide (normierte md5 nach live_take_norm_md5). Neue 0089-Fassung = neuer Eintrag.
+-- v6.8 (REGEL-0646, Reihenfolge; Codex P1 zu 7f09680 und 6d28f7f): "neu" gilt im Klick/Abschluss nur, solange die
+-- EINGESPIELTE live_decide EXAKT eine bekannte 0089-Fassung ist. Keine Normierung von Kommentaren oder Leerraum (SQL
+-- ohne Parser zu normieren war der Fehler). Verglichen wird:
+--   md5(pg_proc.prosrc ohne CR) gegen die feste Liste unten (prosrc = Rumpf genau wie gespeichert; nur CR wird
+--   entfernt, damit das Einspielen aus einer CRLF-Datei dieselbe Fassung ergibt), dazu exakt:
+--   prosecdef = true, proconfig = {search_path=pg_catalog, public}, Sprache plpgsql, Rueckgabe jsonb (keine Menge),
+--   prokind 'f', provolatile 'v', Eigentuemer = Eigentuemer von live_take_regel_aktiv (dieselbe Migrationsrolle wie
+--   bei 0089, in Supabase postgres). Signatur exakt live_decide(text,text,text,text,integer).
+-- JEDE Textaenderung an live_decide, auch an Kommentaren oder Leerraum, ergibt false (fail-closed: wie vor 0089 nur
+-- Masterliste, strenger, nie schwaecher als live_decide) und braucht einen NEUEN Listeneintrag in dieser Funktion.
+-- Das ist gewollte Strenge.
 create or replace function public.live_take_regel_aktiv() returns boolean
   language sql stable security definer set search_path to 'pg_catalog', 'public' as $$
   select coalesce((
-    select public.live_take_norm_md5(pg_catalog.pg_get_functiondef(p.oid)) = any (array[
-             'd11c885fc40a2210fd9bc54d3cb5a6f7'   -- 0089 @ 3222120 (live_decide unveraendert seit d0e8c5d); PGlite (PG 19) und Postgres 17.12 gleich
+    select md5(replace(p.prosrc, chr(13), '')) = any (array[
+             'dbc91b875f6fbab68ec33cc1e15c9281'   -- 0089 @ 3222120 (live_decide unveraendert seit d0e8c5d)
            ]::text[])
+       and p.prosecdef
+       and p.proconfig = array['search_path=pg_catalog, public']::text[]
+       and p.prolang = (select l.oid from pg_catalog.pg_language l where l.lanname = 'plpgsql')
+       and p.prorettype = 'jsonb'::regtype and not p.proretset
+       and p.prokind = 'f' and p.provolatile = 'v'
+       and p.proowner = (select q.proowner from pg_catalog.pg_proc q
+                          where q.oid = to_regprocedure('public.live_take_regel_aktiv()'))
       from pg_catalog.pg_proc p
      where p.oid = to_regprocedure('public.live_decide(text,text,text,text,integer)')), false)
 $$;
@@ -780,7 +776,6 @@ revoke all on function public.live_take_halten(text, text, text, timestamptz, ti
 revoke all on function public.live_take_tot_ab() from public, anon, authenticated;
 revoke all on function public.live_take_erneuern_ab() from public, anon, authenticated;
 revoke all on function public.live_take_regel_aktiv() from public, anon, authenticated, service_role;
-revoke all on function public.live_take_norm_md5(text) from public, anon, authenticated, service_role;
 revoke all on function public.live_take_click(text, text, text, bigint, integer) from public, anon;
 revoke all on function public.live_take_finish(bigint) from public, anon;
 revoke all on function public.live_take_cancel(bigint) from public, anon;
