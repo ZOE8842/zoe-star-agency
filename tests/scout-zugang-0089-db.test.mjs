@@ -363,3 +363,53 @@ test('Pruefer-Runde 3: ohne zweiten Faktor (aal1) kein Scout-Zugriff, Admin unbe
   assert.ok(!(await d.rows(S2, `select * from public.scout_decision_states('DE')`)).some((r) => r.creator_id === 'secT'))
   assert.ok(!(await d.rows(S2, `select * from public.live_reserved_ids('DE')`)).some((r) => Object.values(r)[0] === 'secT'))
 })
+
+// REGEL-0646 (Bauleitung 25.12., Variante A): live_decide('green') behandelt "neu" nach derselben
+// Kandidatenregel wie Klick und Abschluss (0088). Jede Abweisung einzeln, fuer einen "neu"-Raum.
+test('REGEL-0646: jede Abweisung einzeln fuer neue Kandidaten (Scout und Admin)', async () => {
+  const d = await db()
+  const neu = (id, room, over = {}) => seed(d.pg, id, room, {master: false, labels: ['neu'], ...over})
+  // Positivkontrolle
+  await neu('secOK', '3000')
+  assert.equal((await green(d, S2, 'secOK', '3000')).ok, true)
+  // Backstage allein
+  await seed(d.pg, 'secBS', '3001', {master: false, labels: ['backstage']})
+  for (const u of [S2, A]) assert.equal((await green(d, u, 'secBS', '3001')).reason, 'not_candidate', u)
+  // eigener Creator (auch wenn die Teamzeile in einem anderen Raum/Markt steht)
+  await neu('secTM', '3002')
+  await seed(d.pg, 'secTM', '4002', {market: 'FR', master: false, team: true, check: null})
+  for (const u of [S2, A]) assert.equal((await green(d, u, 'secTM', '3002')).reason, 'not_candidate', u)
+  // falscher Markt: Scout ohne Markt FR; Raum gibt es im angefragten Markt nicht
+  await neu('secFR', '4003', {market: 'FR'})
+  await d.nein(S1, `select public.live_decide('secFR', 'FR', '4003', 'green', 0)`)
+  assert.equal((await green(d, S2, 'secFR', '4003', 0, 'DE')).reason, 'room_unknown')
+  // fehlende Berechtigung: ohne Zugang, widerrufen, Pause, ohne zweiten Faktor
+  await neu('secRE', '3004')
+  await d.nein(X, `select public.live_decide('secRE', 'DE', '3004', 'green', 0)`)
+  await d.pause(true); await d.nein(S2, `select public.live_decide('secRE', 'DE', '3004', 'green', 0)`); await d.pause(false)
+  await d.pg.query(`select set_config('test.aal', 'aal1', false)`)
+  await d.nein(S2, `select public.live_decide('secRE', 'DE', '3004', 'green', 0)`)
+  await d.pg.query(`select set_config('test.aal', '', false)`)
+  // fehlender Raumbeleg (keine Pruefung)
+  await neu('secNO', '3005', {check: null})
+  for (const u of [S2, A]) assert.equal((await green(d, u, 'secNO', '3005')).reason, 'check_not_fresh', u)
+  // veralteter Raumbeleg (Pruefung > 3 Min.)
+  await neu('secOLD', '3006', {checkAgeS: 200})
+  for (const u of [S2, A]) assert.equal((await green(d, u, 'secOLD', '3006')).reason, 'check_not_fresh', u)
+  // fremder Raumbeleg (juengste Pruefung fuer einen anderen Raum)
+  await neu('secFX', '3007')
+  await d.pg.query(`insert into public.live_eligibility_checks (market, creator_id, room_id, result, checked_at, source)
+    values ('DE', 'secFX', '3999', 'eligible', now() - interval '1 second', 'backstage_pruefdienst')`)
+  for (const u of [S2, A]) assert.equal((await green(d, u, 'secFX', '3007')).reason, 'check_not_fresh', u)
+  // negativer Befund
+  await neu('secNEG', '3008', {check: 'not_eligible'})
+  assert.equal((await green(d, S2, 'secNEG', '3008')).reason, 'check_not_fresh')
+  // Raum endet bzw. Sichtung alt
+  await neu('secEND', '3009')
+  await d.pg.query(`update public.live_rooms set status_at = now() - interval '4 minutes' where room_id = '3009'`)
+  assert.equal((await green(d, S2, 'secEND', '3009')).reason, 'live_not_fresh')
+  // keine Pruefanforderung
+  await neu('secRQ', '3010')
+  await d.pg.query(`update public.live_rooms set check_requested_at = null where room_id = '3010'`)
+  assert.equal((await green(d, S2, 'secRQ', '3010')).reason, 'check_not_requested')
+})
