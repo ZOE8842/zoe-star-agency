@@ -18,10 +18,12 @@ export default async function AdminInvitesPage({ searchParams }: {
   const query = supabase.from("invites")
     .select("id, code, intended_role, created_at, expires_at, used_at", { count: "exact" });
   const filtered = open ? query.is("used_at", null).or(inviteWindow(now)) : query;
-  const { data: invites, error, count } = await filtered
+  const { data: invites, error, count, status: httpStatus } = await filtered
     .order("created_at", { ascending: false })
     .order("id", { ascending: true })
     .range(start, start + size - 1);
+  // Beim Blättern kann die letzte Seite z.B. durch abgelaufene Einladungen entfallen.
+  const pastEnd = page > 1 && httpStatus === 416 && error?.code === "PGRST103";
   const failed = !!error || !invites || count == null ||
     invites.length !== Math.max(0, Math.min(size, count - start));
 
@@ -49,8 +51,11 @@ export default async function AdminInvitesPage({ searchParams }: {
           <a href="/portal/admin/invites?status=offen" aria-current={open ? "page" : undefined} className="aria-[current=page]:underline">Offen</a>
           {!failed && <span>{count} insgesamt</span>}
         </nav>
-        {failed ? <p role="status">Die Einladungen konnten nicht vollständig geladen werden.</p>
-          : !invites.length ? <p>Keine Einladungen auf dieser Seite.</p>
+        {pastEnd || (!failed && !invites.length) ? (
+          <p role="status">Keine Einladungen auf dieser Seite.{" "}
+            {page > 1 && <a className="text-champagne" href={href(1)}>Zur ersten Seite</a>}
+          </p>
+        ) : failed ? <p role="status">Die Einladungen konnten nicht vollständig geladen werden.</p>
           : <div className="border border-champagne/15 overflow-x-auto">
           <table className="w-full">
             <thead className="bg-champagne/5">

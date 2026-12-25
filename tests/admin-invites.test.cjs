@@ -31,6 +31,10 @@ function page(rows,{deny=false, fault=false,count=rows.length}={}) {
       const q = new URL(url);
       assert.equal(q.pathname,"/rest/v1/invites");
       calls.push(q.searchParams);
+      if (fault==="range" || fault==="other") {
+        return Response.json({code:fault==="range"?"PGRST103":"unknown",message:"internal"},
+          {status:416,headers:{"content-range":"*/3"}});
+      }
       return fault ? Response.json({message:"internal"},{status:400}) :
         Response.json(rows,{headers:{"content-range":"*/"+count}});
     }},
@@ -91,4 +95,23 @@ test("Vorprüfung lehnt den exakten Ablaufzeitpunkt bereits ab",async()=>{
     const res=await POST({json:async()=>({invite_code:"sample"})});
     assert.equal((await res.json()).ok,expected);
   }
+});
+
+test("Nicht mehr vorhandene Folgeseite zeigt einen Ausweg, echte Fehler bleiben sichtbar",async()=>{
+  for(const status of ["offen","alle"]){
+    const f=page([],{fault:"range"});
+    const html=await f.render({status,seite:"4"});
+    assert.match(html,/Keine Einladungen auf dieser Seite/);
+    assert.doesNotMatch(html,/nicht vollständig|internal|insgesamt|Weiter/);
+    assert.ok(html.includes('href="/portal/admin/invites?'+(status==="offen"?"status=offen&amp;":"")+'seite=1"'));
+    assert.equal(f.calls.length,1);
+  }
+  for(const [fault,seite] of [["range","1"],["other","4"],[true,"4"]]){
+    const html=await page([],{fault}).render({status:"offen",seite});
+    assert.match(html,/nicht vollständig/);
+    assert.doesNotMatch(html,/Keine Einladungen|internal/);
+  }
+  const empty=await page([],{count:3}).render({status:"offen",seite:"4"});
+  assert.match(empty,/Keine Einladungen auf dieser Seite/);
+  assert.match(empty,/3 insgesamt/);
 });
