@@ -22,7 +22,10 @@ export interface WeekOverview {
 
 export function rosterState(syncedAt: string | null, complete: boolean, count: number, now = Date.now()): RosterState {
   if (!syncedAt) return "fehlt";
-  if (!complete || now - Date.parse(syncedAt) > ROSTER_MAX_AGE_MS) return "veraltet";
+  // Wie 0070: Ohne plausiblen Zeitpunkt ist auch eine abgeschlossene Runde nicht belegt.
+  const age = now - Date.parse(syncedAt);
+  if (!Number.isFinite(age) || age < 0) return "fehlt";
+  if (!complete || age > ROSTER_MAX_AGE_MS) return "veraltet";
   return count ? "vollstaendig" : "leer";
 }
 
@@ -55,12 +58,13 @@ export async function loadWeekOverview(sb: SupabaseClient, weekStart: string): P
       if (r.slots) plans[planKey("DE", weekStart, r.creator_id)] = r.slots as SlotRow;
       statuses[r.creator_id] = r.status;
     }
+    const state = rosterState(d.campaign.roster_synced_at, d.campaign.roster_complete, rows.length);
     return {
       campaignId: d.campaign_id,
-      rosterSyncedAt: d.campaign.roster_synced_at,
+      rosterSyncedAt: state === "fehlt" ? null : d.campaign.roster_synced_at,
       rosterComplete: d.campaign.roster_complete,
       rosterSource: d.campaign.roster_source ?? null,
-      state: rosterState(d.campaign.roster_synced_at, d.campaign.roster_complete, rows.length),
+      state,
       people: rows.map((r) => ({ market: "DE" as const, id: r.creator_id, handle: r.handle, active: true, extra: true,
         tier: "Creator", days: null, minutes: null, diamonds: null, agency: null, sent: null })),
       plans, statuses,
