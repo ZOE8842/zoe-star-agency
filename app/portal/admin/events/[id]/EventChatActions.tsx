@@ -26,7 +26,8 @@ export function EventChatActions({ eventId, chatConversationId }: Props) {
           if (!r.ok) setErr(r.error ?? "Anlegen nicht bestätigt.");
           else setMsg("Chat angelegt.");
         } else {
-          const r = await syncEventChatMembers(eventId);
+          if (!chatConversationId) return setErr("Chat nicht verfügbar. Bitte neu laden.");
+          const r = await syncEventChatMembers(eventId, chatConversationId);
           if (!r.ok) setErr(r.error ?? "Abgleich nicht bestätigt.");
           else setMsg(`Abgleich abgeschlossen. Neue Mitglieder: ${r.added ?? 0}.`);
         }
@@ -54,7 +55,7 @@ export function EventChatActions({ eventId, chatConversationId }: Props) {
             disabled={isPending}
             className="text-cream/55 hover:text-champagne text-[10px] uppercase tracking-[0.25em] px-3 py-2 border border-champagne/20 disabled:opacity-50"
           >
-            {isPending ? "Sync…" : "Members synchronisieren"}
+            {isPending ? "Abgleich läuft…" : "Fehlende Mitglieder ergänzen"}
           </button>
         </div>
       ) : (
