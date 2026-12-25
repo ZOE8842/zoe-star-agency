@@ -379,7 +379,7 @@ def zuteilung_verbraucht(p: Pfade, A, jetzt: int) -> bool:
 
 def zuteilung_alt(p: Pfade, jetzt: int) -> bool:
     """Pruefer-2 R2 P3-1: eine Zuteilung aelter als ZUTEILUNG_MAX_ALTER_S wird nicht mehr gelesen (Raster-Takt
-    ausgefallen, Raum womoeglich zu Ende). Fehlt die Datei, entscheidet lauf() ('keine_zuteilung')."""
+    ausgefallen, Raum womoeglich zu Ende). Fehlt die Datei, endet main() schon vorher (STUFE0-P2, keine_zuteilung)."""
     try:
         d = json.loads(p.zuteilung.read_text(encoding="ascii"))
         e = d.get("erzeugt_ms") if isinstance(d, dict) else None
@@ -641,6 +641,12 @@ def main(argv=None) -> int:
         alarm_fn(p)("zeitplan_unlesbar")              # Pruefer R0 P3-10: keine stille Dauerpause
         print("euler_dienst: pause (Zeitplan nicht lesbar)")
         return 0
+    # STUFE0-P2 (00, 25.12.): ohne zuteilung.json liefert zuteilung_lesen [] und lauf() liefe mit 0 Raeumen weiter,
+    # sende_offene verschickte dann offene Buendel aus frueheren Laeufen. Deshalb hier Ende OHNE Lauf und OHNE
+    # Versand; offene Buendel werden nur lesend gemeldet (warte_ende). zuteilung_lesen bleibt unveraendert.
+    if not os.path.lexists(p.zuteilung):
+        print(json.dumps({"euler_dienst": "keine_zuteilung", "grund": "datei_fehlt"}))
+        return warte_ende(p, sched)
     if zuteilung_alt(p, jetzt_ms()):
         print("euler_dienst: zuteilung_alt (aelter als 3 Min., kein Lauf)")
         return warte_ende(p)

@@ -93,6 +93,12 @@ class Basis(unittest.TestCase):
         self.p.kontingent.write_text(json.dumps({"v": 1, "raeume_je_stunde": stunde, "raeume_je_tag": tag}),
                                      encoding="utf-8")
 
+    def zuteilung_leer(self):
+        """STUFE0-P2: main() laeuft nur noch mit vorhandener zuteilung.json; Tests, die lauf() ueber main() pruefen,
+        legen eine frische, leere Zuteilung an (wie sie der Raster-Haken schreibt)."""
+        self.p.kontroll.mkdir(parents=True, exist_ok=True)
+        A.zuteilung_schreiben(self.p.zuteilung, [], D.jetzt_ms())
+
 
 class Schalter(Basis):
     def test_ohne_aktiv_aus_ohne_dateizugriff(self):
@@ -134,6 +140,7 @@ class Schalter(Basis):
         """Mutationen M18/M26: Rueckgabecode je Ergebnis; lauf() bekommt max_raeume=1, frist_s=60."""
         self.an(self.p.schalter)
         self.kontingent()
+        self.zuteilung_leer()
         gesehen = {}
 
         def lauf_spion(**kw):
@@ -248,6 +255,7 @@ class Schalter(Basis):
         """Pruefer-1 und -2 R2: ohne sender=... waere risiko_festhalten im Betrieb wirkungslos."""
         self.an(self.p.schalter)
         self.kontingent()
+        self.zuteilung_leer()
         gesehen = {}
 
         def spion(p, **kw):

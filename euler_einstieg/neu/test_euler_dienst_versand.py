@@ -49,6 +49,7 @@ class Befund(Basis):
         )
         self.an(self.p.schalter)
         self.kontingent()
+        self.zuteilung_leer()
         for versand, rc, grund in faelle:
             with self.subTest(versand=versand):
                 if self.p.alarme.exists():
@@ -108,6 +109,33 @@ class Befund(Basis):
                 patch.object(D, "zuteilung_verbraucht", return_value=True), \
                 contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
             self.assertEqual(self.main(["--aktiv"]), 3)
+        self.assertEqual(self.alarme(), ["versand_offen_wartet"])
+
+    def _main_ohne_zuteilung(self, buendel: bool):
+        """STUFE0-P2 (00, 25.12.): fehlt zuteilung.json, endet main() VOR lauf() (kein Versand offener Buendel)."""
+        self.an(self.p.schalter)
+        self.kontingent()
+        if buendel:
+            (self.p.spool / "offen").mkdir(parents=True)
+            (self.p.spool / "offen" / ("0" * 20 + "_" + "d" * 32 + ".json")).write_text("{}", encoding="ascii")
+        self.assertFalse(self.p.zuteilung.exists())
+        fake_a = types.SimpleNamespace(lauf=MagicMock(side_effect=AssertionError("kein Lauf, kein Versand")),
+                                       zuteilung_lesen=A.zuteilung_lesen)
+        puffer = io.StringIO()
+        with patch.dict(os.environ, self.voll(), clear=True),                 patch.object(D, "module_laden", return_value=(E, fake_a, S)),                 patch.object(D, "sched_laden", return_value=self.sched),                 contextlib.redirect_stdout(puffer), contextlib.redirect_stderr(io.StringIO()):
+            rc = self.main(["--aktiv"])
+        fake_a.lauf.assert_not_called()
+        zeilen = [json.loads(z) for z in puffer.getvalue().splitlines() if z.startswith("{")]
+        self.assertIn({"euler_dienst": "keine_zuteilung", "grund": "datei_fehlt"}, zeilen)
+        return rc
+
+    def test_main_ohne_zuteilung_kein_lauf_kein_versand(self):
+        self.assertEqual(self._main_ohne_zuteilung(buendel=False), 0)
+        self.assertEqual(self.alarme(), [])
+
+    def test_main_ohne_zuteilung_offenes_buendel_nur_meldung(self):
+        """Offene Buendel werden nicht gesendet, nur lesend gemeldet (warte_ende), Rueckgabe 3."""
+        self.assertEqual(self._main_ohne_zuteilung(buendel=True), 3)
         self.assertEqual(self.alarme(), ["versand_offen_wartet"])
 
     def _main_frueh(self, pfad):
