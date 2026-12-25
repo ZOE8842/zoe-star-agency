@@ -11,10 +11,15 @@ const COOKIE_NAME = "zoe_public_lang";
 // → keine UI-Theater anzeigen.
 const SWITCHER_ACTIVE = AVAILABLE_LOCALES.length > 1;
 
+// Nr. 37: Lesefehler (gesperrter Cookie-Speicher) gilt als "kein Cookie", dann greift html lang
 function readCookie(name: string): string | null {
   if (typeof document === "undefined") return null;
-  const m = document.cookie.match(new RegExp(`(?:^|;\\s*)${name}=([^;]+)`));
-  return m ? m[1] : null;
+  try {
+    const m = document.cookie.match(new RegExp(`(?:^|;\\s*)${name}=([^;]+)`));
+    return m ? m[1] : null;
+  } catch {
+    return null;
+  }
 }
 
 export function LanguageSwitch({ className = "" }: { className?: string }) {

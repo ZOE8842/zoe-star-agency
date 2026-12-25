@@ -30,22 +30,37 @@ function shouldSkip(pathname: string): boolean {
   return false;
 }
 
+// Nr. 37: Lesefehler (gesperrter Cookie-Speicher) gilt als "kein Cookie"
 function readCookie(name: string): string | null {
   if (typeof document === "undefined") return null;
-  const m = document.cookie.match(new RegExp(`(?:^|;\\s*)${name}=([^;]+)`));
-  return m ? decodeURIComponent(m[1]) : null;
+  try {
+    const m = document.cookie.match(new RegExp(`(?:^|;\\s*)${name}=([^;]+)`));
+    return m ? decodeURIComponent(m[1]) : null;
+  } catch {
+    return null;
+  }
 }
 
-function getOrCreateSessionId(): string {
-  if (typeof document === "undefined") return "";
+// Nr. 37: Ohne lesbares und speicherbares Cookie gibt es keine Sitzungs-ID (null) und damit kein Tracking.
+// Eine bei jedem Aufruf neu erfundene ID wuerde Sitzungen und Aufrufe aufblaehen (lieber keine Zahlen als falsche).
+function getOrCreateSessionId(): string | null {
+  if (typeof document === "undefined") return null;
+  let readable = true;
+  try { void document.cookie; } catch { readable = false; }
+  if (!readable) return null;
   const existing = readCookie(SESSION_COOKIE);
   if (existing) return existing;
   const id = (typeof crypto !== "undefined" && "randomUUID" in crypto)
     ? crypto.randomUUID()
     : Math.random().toString(36).slice(2) + Date.now().toString(36);
   const exp = new Date(Date.now() + SESSION_TTL_DAYS * 24 * 60 * 60 * 1000).toUTCString();
-  document.cookie = `${SESSION_COOKIE}=${id}; expires=${exp}; path=/; SameSite=Lax`;
-  return id;
+  try {
+    document.cookie = `${SESSION_COOKIE}=${id}; expires=${exp}; path=/; SameSite=Lax`;
+  } catch {
+    return null;
+  }
+  // nur verwenden, wenn das Cookie wirklich gespeichert wurde
+  return readCookie(SESSION_COOKIE) === id ? id : null;
 }
 
 interface FirePayload {
@@ -79,6 +94,7 @@ export function PublicAnalyticsTracker() {
   useEffect(() => {
     if (!pathname || shouldSkip(pathname)) return;
     const session_id = getOrCreateSessionId();
+    if (!session_id) return;
     const locale     = readCookie(LOCALE_COOKIE);
     const referrer   = typeof document !== "undefined" ? (document.referrer || null) : null;
 

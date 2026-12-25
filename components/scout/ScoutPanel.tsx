@@ -19,7 +19,12 @@ const LINKS: ScoutLink[] = [
   { href: ZOE_CLASSIC_ADMIN, label: "Klassischer Admin", sub: "Bisherige Übersicht", icon: "ChevronLeft" },
 ];
 function rememberMarket(m: "DE" | "FR") {
-  document.cookie = regionCookie(m, window.location.protocol === "https:");
+  try {
+    document.cookie = regionCookie(m, window.location.protocol === "https:");
+  } catch {
+    // Nr. 37: gesperrter Cookie-Speicher (Sandbox, Richtlinie). Nur eine Merkhilfe, die Login-Seite
+    // bekommt das Land trotzdem ueber rememberRegion.
+  }
   // ZOE 1.4: auch fuer die Login-Seite merken (Land vor der Anmeldung)
   rememberRegion(m);
 }

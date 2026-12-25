@@ -10,16 +10,34 @@ import { usePathname } from "next/navigation";
 const SESSION_COOKIE = "zoe_session_id";
 const SESSION_TTL_DAYS = 365;
 
-function getOrCreateSessionId(): string {
-  if (typeof document === "undefined") return "";
-  const m = document.cookie.match(new RegExp(`(?:^|;\\s*)${SESSION_COOKIE}=([^;]+)`));
-  if (m) return m[1];
+// Nr. 37: Ohne lesbares und speicherbares Cookie gibt es keine Sitzungs-ID (null) und damit kein Tracking.
+// Eine bei jedem Aufruf neu erfundene ID wuerde Sitzungen und Aufrufe aufblaehen (lieber keine Zahlen als falsche).
+function readSession(): string | null {
+  try {
+    const m = document.cookie.match(new RegExp(`(?:^|;\\s*)${SESSION_COOKIE}=([^;]+)`));
+    return m ? m[1] : null;
+  } catch {
+    return null;
+  }
+}
+function getOrCreateSessionId(): string | null {
+  if (typeof document === "undefined") return null;
+  let readable = true;
+  try { void document.cookie; } catch { readable = false; }
+  if (!readable) return null;
+  const existing = readSession();
+  if (existing) return existing;
   const id = (typeof crypto !== "undefined" && "randomUUID" in crypto)
     ? crypto.randomUUID()
     : Math.random().toString(36).slice(2) + Date.now().toString(36);
   const exp = new Date(Date.now() + SESSION_TTL_DAYS * 24 * 60 * 60 * 1000).toUTCString();
-  document.cookie = `${SESSION_COOKIE}=${id}; expires=${exp}; path=/; SameSite=Lax`;
-  return id;
+  try {
+    document.cookie = `${SESSION_COOKIE}=${id}; expires=${exp}; path=/; SameSite=Lax`;
+  } catch {
+    return null;
+  }
+  // nur verwenden, wenn das Cookie wirklich gespeichert wurde
+  return readSession() === id ? id : null;
 }
 
 interface Props {
@@ -33,6 +51,7 @@ export function PortalAnalyticsTracker({ eventType = "page_view", fireOnce = fal
   useEffect(() => {
     if (!pathname) return;
     const session_id = getOrCreateSessionId();
+    if (!session_id) return;
     const payload = { event_type: eventType, path: pathname, session_id };
     // beacon-style (fire-and-forget, kein await)
     fetch("/api/analytics/track", {

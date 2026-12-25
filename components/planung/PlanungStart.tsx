@@ -31,7 +31,9 @@ export function PlanungStart({ week, issue }: Props) {
       try { setDark(localStorage.getItem("zoe.color.v1") === "black"); } catch {}
     };
     sync();
-    setFr(/(?:^|; )zoe_admin_region=FR/.test(document.cookie));
+    // Nr. 37: gesperrtes Cookie wirft nicht mehr (sonst fehlte der zoe-color-Listener). Nicht lesbar heisst
+    // "Land unbekannt" (null, keine Marke), nie eine geratene Wahl (MARKT-0806).
+    try { setFr(/(?:^|; )zoe_admin_region=FR/.test(document.cookie)); } catch {}
     window.addEventListener("zoe-color", sync);
     return () => window.removeEventListener("zoe-color", sync);
   }, []);

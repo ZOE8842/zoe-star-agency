@@ -34,7 +34,12 @@ const LINKS: ZoeLink[] = [
 ];
 // Land merken (gleiches Cookie wie RegionMemory); der Modus liegt getrennt in zoe.color.v1
 function rememberMarket(m: ZoeMarket) {
-  document.cookie = regionCookie(m, window.location.protocol === "https:");
+  try {
+    document.cookie = regionCookie(m, window.location.protocol === "https:");
+  } catch {
+    // Nr. 37: gesperrter Cookie-Speicher (Sandbox, Richtlinie). Nur eine Merkhilfe, die Login-Seite
+    // bekommt das Land trotzdem ueber rememberRegion.
+  }
   // ZOE 1.4: auch fuer die Login-Seite merken (Land vor der Anmeldung)
   rememberRegion(m);
 }
