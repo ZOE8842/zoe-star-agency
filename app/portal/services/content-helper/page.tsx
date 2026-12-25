@@ -117,7 +117,7 @@ export default async function ContentHelperHub({ searchParams }: { searchParams:
           {rows.map((j) => (
             <li key={j.id}>
               <Link
-                href={`/portal/services/content-helper/${j.id}`}
+                href={`/portal/services/content-helper/${j.id}${page > 1 ? `?seite=${page}` : ""}`}
                 className="border border-champagne/15 hover:border-champagne/40 hover:bg-champagne/5 p-4 md:p-5 transition-colors block"
               >
                 <div className="flex items-baseline justify-between gap-3 mb-2 flex-wrap">

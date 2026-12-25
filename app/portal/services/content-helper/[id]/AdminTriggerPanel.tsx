@@ -19,6 +19,9 @@ interface Props {
   errorMessage: string | null;
   aiProvider: string | null;
   aiModel: string | null;
+  // A6: Eigentuemer und Quelle; ohne gueltige Quelle sind quellenabhaengige Aktionen deaktiviert
+  owner?: string;
+  source?: { ok: true; path?: string; url?: string } | { ok: false; reason: string };
 }
 
 export function AdminTriggerPanel({
@@ -31,9 +34,16 @@ export function AdminTriggerPanel({
   errorMessage,
   aiProvider,
   aiModel,
+  owner,
+  source,
 }: Props) {
   const router = useRouter();
-  const previous = { id, status, processingStartedAt, reviewedAt };
+  const sourceOk = source?.ok === true;
+  const previous = {
+    id, status, processingStartedAt, reviewedAt, kind, owner,
+    path: source?.ok ? source.path ?? null : null, url: source?.ok ? source.url ?? null : null,
+  };
+  const noSource = !sourceOk ? (source && !source.ok ? source.reason : "Keine Quelle bekannt.") : null;
   const [isPending, startTransition] = useTransition();
   const [feedback, setFeedback] = useState<string | null>(null);
   const [feedbackTone, setFeedbackTone] = useState<"ok" | "err">("ok");
@@ -113,7 +123,8 @@ export function AdminTriggerPanel({
                 adminTriggerContentReview(previous),
               )
             }
-            disabled={isPending || isRunning}
+            disabled={isPending || isRunning || !sourceOk}
+            title={noSource ?? undefined}
             className="btn-cta btn-shimmer disabled:opacity-40"
           >
             {isRunning
@@ -127,7 +138,8 @@ export function AdminTriggerPanel({
           <button
             type="button"
             onClick={() => run("Set in_review", () => adminSetInReview(previous))}
-            disabled={isPending || isRunning || status === "in_review"}
+            disabled={isPending || isRunning || status === "in_review" || !sourceOk}
+            title={noSource ?? undefined}
             className="btn-cta-secondary disabled:opacity-40"
           >
             Manuelle Prüfung starten
@@ -137,12 +149,19 @@ export function AdminTriggerPanel({
         {status === "failed" && <button
           type="button"
           onClick={() => run("Reset", () => adminResetContentReview(previous))}
-          disabled={isPending}
+          disabled={isPending || !sourceOk}
+          title={noSource ?? undefined}
           className="px-3 py-1.5 border border-cream/25 text-cream/65 text-[10px] uppercase tracking-[0.25em] hover:border-champagne/40 hover:text-cream disabled:opacity-40"
         >
           Fehler zurücksetzen
         </button>}
       </div>
+
+      {noSource && (
+        <p className="text-cream/60 text-xs mb-4" role="status">
+          Analyse und Zurücksetzen nicht möglich: {noSource}
+        </p>
+      )}
 
       {/* Manual Review · für Video/Profile */}
       {!isImage && status === "in_review" && (

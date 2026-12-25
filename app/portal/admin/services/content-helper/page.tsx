@@ -40,6 +40,11 @@ export default async function AdminContentHelper({ searchParams }: ServiceProps)
     },
   );
 
+  // A6: Seite und Offen-Filter an die Detailseite geben, damit der Rueckweg sie erhaelt
+  const detailQuery = (meta.page > 1 || meta.filtered)
+    ? "?" + [...(meta.page > 1 ? ["seite=" + meta.page] : []), ...(meta.filtered ? ["filter=offen"] : [])].join("&")
+    : "";
+
   const enriched = rows.map((r) => ({
     ...r,
     creator_name: map.get(r.profile_id)?.display_name ?? null,
@@ -108,7 +113,7 @@ export default async function AdminContentHelper({ searchParams }: ServiceProps)
                   </span>
                   <Link
                     prefetch={false}
-                    href={`/portal/services/content-helper/${r.id}`}
+                    href={`/portal/services/content-helper/${r.id}${detailQuery}`}
                     className="text-champagne hover:text-champagne-300"
                   >
                     Oeffnen →

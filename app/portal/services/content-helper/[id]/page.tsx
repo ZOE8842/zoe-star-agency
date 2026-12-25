@@ -1,4 +1,4 @@
-import { ownContentFile } from "@/lib/services/content-file";
+import { contentBackQuery, contentSource, ownContentFile, SOURCE_MISSING } from "@/lib/services/content-file";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { getAuthedProfile } from "@/lib/supabase/auth-helpers";
@@ -40,10 +40,12 @@ const KIND_LABEL: Record<string, string> = {
 
 interface Props {
   params: Promise<{ id: string }>;
+  searchParams?: Promise<{ seite?: string | string[]; filter?: string | string[] }>;
 }
 
-export default async function ContentHelperDetailPage({ params }: Props) {
+export default async function ContentHelperDetailPage({ params, searchParams }: Props) {
   const { id } = await params;
+  const listParams = searchParams ? await searchParams : undefined;
   const { supabase, profile } = await getAuthedProfile();
   // Keine UUID: gar nicht abfragen (sonst Formatfehler der Datenbank als "nicht geladen"), sondern 404.
   if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)) notFound();
@@ -59,7 +61,9 @@ export default async function ContentHelperDetailPage({ params }: Props) {
   if (!isAdmin) q = q.eq("profile_id", profile.id);
 
   const { data: job, error: loadError } = await q.maybeSingle();
-  const back = isAdmin ? "/portal/admin/services/content-helper" : "/portal/services/content-helper";
+  // A6: Rueckweg erhaelt Seite und (Administration) Offen-Filter der Liste
+  const back = (isAdmin ? "/portal/admin/services/content-helper" : "/portal/services/content-helper") +
+    contentBackQuery(listParams, isAdmin);
   if (loadError) return (
     <main className="container-luxe py-12">
       <p role="alert">Die Prüfung konnte nicht geladen werden.</p>
@@ -84,6 +88,12 @@ export default async function ContentHelperDetailPage({ params }: Props) {
       // Das Ergebnis bleibt auch bei vorübergehendem Speicherausfall lesbar.
     }
   }
+
+  // A6: Quelle fuer die Admin-Aktionen. Datei nur, wenn sie im Speicher gefunden wurde (Vorschau-Link erzeugt).
+  const baseSource = contentSource(job);
+  const source = baseSource.ok && baseSource.path && previewUrl === null
+    ? { ok: false as const, reason: SOURCE_MISSING } : baseSource;
+  const linkUrl = (job.kind === "video_link" || job.kind === "profile") && baseSource.ok ? baseSource.url ?? null : null;
 
   // Kurzfazit aus ai_score extrahieren (siehe content-prompts.ts Schema)
   const hookScore = aiScore && typeof aiScore.hook_score === "number"
@@ -201,14 +211,19 @@ export default async function ContentHelperDetailPage({ params }: Props) {
         {(job.kind === "video_link" || job.kind === "profile") && (job.source_url || job.video_url) && (
           <div className="border border-champagne/15 p-4 md:p-5 mb-6">
             <p className="eyebrow mb-2">Quelle</p>
-            <a
-              href={job.source_url || job.video_url || "#"}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="text-champagne hover:text-champagne-300 text-sm break-all"
-            >
-              {job.source_url || job.video_url}
-            </a>
+            {/* A6: nur gueltige https-Links verlinken, sonst nur als Text */}
+            {linkUrl ? (
+              <a
+                href={linkUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="text-champagne hover:text-champagne-300 text-sm break-all"
+              >
+                {linkUrl}
+              </a>
+            ) : (
+              <p className="text-cream/60 text-sm break-all">{job.source_url || job.video_url} (kein gültiger Link)</p>
+            )}
           </div>
         )}
 
@@ -392,6 +407,8 @@ export default async function ContentHelperDetailPage({ params }: Props) {
                 errorMessage={job.error_message}
                 aiProvider={job.ai_provider}
                 aiModel={job.ai_model}
+                owner={job.profile_id}
+                source={source}
               />
             </div>
           </details>

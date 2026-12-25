@@ -1,10 +1,12 @@
-const { test, assert, localModule, fakeDb } = require("./content-fixtures.cjs");
-const base = { id: "job", status: "submitted", reviewedAt: null, processingStartedAt: null };
+const { test, assert, localModule, fakeDb, image } = require("./content-fixtures.cjs");
+// A6: Aktionen brauchen die gesehene Quelle (reale Datei des Eigentuemers)
+const base = { id: "job", status: "submitted", reviewedAt: null, processingStartedAt: null, kind: "image", owner: "me", path: image };
 async function run(action, previous, mode = "", text = "Test") {
   const calls = [], scheduled = [];
   const db = fakeDb(async (url, init) => {
     const u = new URL(url);
     if (u.pathname.endsWith("/profiles")) return Response.json({ role: mode === "role" ? "creator" : "admin" });
+    if (u.pathname.includes("/storage/")) return Response.json([{ name: image.split("/")[1], id: "x" }]);
     const body = JSON.parse(init.body);
     calls.push({ body, q: u.searchParams, method: init.method });
     if (mode === "full") return Response.json({ code: "ZCR01", message: "private" }, { status: 400 });
