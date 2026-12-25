@@ -128,6 +128,8 @@ function mount(el,api,opts={}){
  }
  /* ANZEIGE-0632: Server setzt bestaetigung, wenn der aktuelle Raum nicht in der Masterliste steht */
  function nichtBestaetigbar(p){return p?.bestaetigung==='nicht_freigeschaltet'}
+ /* Codex P2-3: vor jedem state "mine" (auch Rueckgaengig) zusaetzlich der aktuell geladene Profilzustand */
+ function mineGesperrt(p){const cur=result?.items?.find(i=>i.id===p?.id&&i.market===p?.market);return nichtBestaetigbar(p)||nichtBestaetigbar(cur)}
  function decisions(p,wide=false){
  if(p.own||!p.id)return '';
  const off=p.status==='off',mine=p.status==='mine',id=esc(p.id);
@@ -664,7 +666,7 @@ function mount(el,api,opts={}){
  async function decide(p,state,reverse=false,confirm){
  if(pending||!p)return;
  /* ANZEIGE-0632: kein Bestaetigungsweg (auch keine automatische Wiederholung) ohne Freischaltung */
- if(state==='mine'&&nichtBestaetigbar(p))return toast('Bestätigung noch nicht freigeschaltet.');
+ if(state==='mine'&&mineGesperrt(p))return toast('Bestätigung noch nicht freigeschaltet.');
  stopAuto();/* Hotfix 7.1.5: jede neue Entscheidung beendet ein laufendes automatisches Bestaetigen */
  const gen=autoGen;
  if(stale||bgFailed)return toast('Stand veraltet. Bitte zuerst aktualisieren.');
@@ -674,7 +676,7 @@ function mount(el,api,opts={}){
  /* B1 (Codex-P2 0731): jedes "mine" (Erstklick und Rückgängig) bindet sich an Raum und Sitzung des Profils; fehlt sie, lehnt der Server ab */
  const bind=state==='mine'?{expectRoom:p.takeRoom,expectSession:p.session}:{};
  const rc=await api.decide(confirm?{id:p.id,state,version:p.version,confirm}:{id:p.id,state,version:p.version,...bind});
- undo={id:p.id,version:rc.revision,previous:rc.previous,takeRoom:p.takeRoom,session:p.session,handle:p.handle,market:p.market};/* Codex-P2: Warten nach Rueckgaengig braucht den Handle */
+ undo={id:p.id,version:rc.revision,previous:rc.previous,takeRoom:p.takeRoom,session:p.session,handle:p.handle,market:p.market,...(p.bestaetigung?{bestaetigung:p.bestaetigung}:{})};/* Codex-P2: Warten nach Rueckgaengig braucht den Handle */
  /* ZOE-1.1 U4: globales Aktivieren ohne Rückgängig-Knopf (Rückgängig wäre sonst nur persönliches Ausblenden) */
  const global=state==='active'&&p.status==='off'&&!p.hidden;
  close();await refresh();toast(reverse?'Änderung rückgängig gemacht':global?'Global wieder aktiv':({off:'Für dich ausgeblendet',mine:'Dir zugeordnet',active:p.hidden?'Wieder eingeblendet':'Wieder aktiv'})[state],!reverse&&!global);
@@ -719,6 +721,8 @@ function mount(el,api,opts={}){
       Grund, sonst weiter warten. Bestaetigt wird nur, wenn der Server die frische Pruefung belegt. */
    if(!p){job.misses=(job.misses||0)+1;if(job.misses%2){showWait('Warte auf aktuelle LIVE- und Agenturprüfung. Noch nicht reserviert.');return later()}}
    else{
+   /* ANZEIGE-0632 (Codex P2-2): neu geladenes Profil nicht freigeschaltet -> Wiederholung endet */
+   if(nichtBestaetigbar(p))return finish('Bestätigung noch nicht freigeschaltet. Nichts bestätigt.');
    if(p.status!=='active'||p.hidden||p.own||p.live!==true||p.eligible!=='free')return finish('Nicht mehr verfügbar. Nichts bestätigt.');
    if(p.version!==version||p.takeRoom!==original.takeRoom||p.session!==original.session||p.handle!==original.handle)
      return finish('Status hat sich geändert. Nichts bestätigt, bitte neu entscheiden.');

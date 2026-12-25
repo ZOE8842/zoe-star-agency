@@ -81,8 +81,10 @@ export interface SelectInput<R extends RoomRecord = RoomRecord> {
   now: number;
   roomTTL?: number;
   checkTTL?: number;
-  // ANZEIGE-0632: true = Anzeige-Sicht "geprueft frei" (nur Masterliste oder Label "neu", siehe
-  // istFreiKandidat). Fehlt/false = bisherige Auswahl der Pruefplanung (istNeu: "neu" oder "backstage").
+  // ANZEIGE-0632: true = Anzeige-Sicht. "geprueft frei" (scout) nur fuer Raeume mit in_master an der
+  // AKTUELLEN Raumzeile oder Label "neu" (istFreiKandidat). Alle uebrigen Kandidaten (reine Backstage-
+  // Vorschlaege) bleiben wie bisher in pending/unclear; mit positivem Befund landen sie in keinKandidat.
+  // Fehlt/false = bisherige Auswahl der Pruefplanung und von validateTake, Ergebnis unveraendert.
   nurFreiKandidaten?: boolean;
 }
 
@@ -93,6 +95,8 @@ export interface SelectResult<R extends RoomRecord = RoomRecord> {
   team: R[]; // eigene Creator in diesem Markt, ohne Verfuegbarkeitsfilter
   pending: R[]; // Masterliste, Pruefung offen/alt/unklar
   unclear: R[]; // Status unbekannt oder Abfrage fehlgeschlagen
+  // ANZEIGE-0632 (nur mit nurFreiKandidaten): positiv geprueft, aber kein Kandidat fuer "geprueft frei"
+  keinKandidat?: ScoutRow<R>[];
 }
 
 const key = (...parts: unknown[]) => JSON.stringify(parts);
@@ -129,6 +133,8 @@ export function select<R extends RoomRecord>(input: SelectInput<R>): SelectResul
   const free = latest(checks.filter((c) => c.market === market), (c) => c.id);
   const active = latest(rooms.filter((s) => s.market === market), (r) => r.id);
   const result: SelectResult<R> = { scout: [], team: [], pending: [], unclear: [] };
+  const anzeige = input.nurFreiKandidaten === true;
+  if (anzeige) result.keinKandidat = [];
   for (const s of active.values()) {
     if (s.ambiguous || !required(s.id) || !required(s.room) || !recent(s.at, now, raumFrist(s, roomTTL))) continue;
     if (!Number.isSafeInteger(s.start) || s.start > s.at) continue;
@@ -143,9 +149,7 @@ export function select<R extends RoomRecord>(input: SelectInput<R>): SelectResul
       continue; // eigene Creator nie im Scouting, auch nicht im anderen Markt
     }
     // (b) 22.12.: neue Feed-Kandidaten ohne Masterliste (Label "neu" vom Raster-Sync)
-    // ANZEIGE-0632: die Anzeige laesst reine Backstage-Vorschlaege weg, die Pruefplanung nicht
-    const kandidat = input.nurFreiKandidaten === true ? istFreiKandidat(s, master) : master.has(s.id) || istNeu(s);
-    if (!kandidat || decided.has(s.id) || blocked.has(s.id)) continue;
+    if ((!master.has(s.id) && !istNeu(s)) || decided.has(s.id) || blocked.has(s.id)) continue;
     const c = free.get(s.id);
     if (
       !c ||
@@ -158,9 +162,13 @@ export function select<R extends RoomRecord>(input: SelectInput<R>): SelectResul
       result.pending.push(s);
       continue;
     }
-    if (c.eligible) result.scout.push({ ...s, checked: c.at });
+    if (c.eligible) {
+      // ANZEIGE-0632: "geprueft frei" nur Masterlisten-Raum (aktuelle Zeile) oder "neu"
+      if (anzeige && !istFreiKandidat(s)) result.keinKandidat!.push({ ...s, checked: c.at });
+      else result.scout.push({ ...s, checked: c.at });
+    }
   }
-  for (const list of [result.scout, result.team, result.pending, result.unclear] as RoomRecord[][]) {
+  for (const list of [result.scout, result.team, result.pending, result.unclear, result.keinKandidat ?? []] as RoomRecord[][]) {
     // fehlende Diamanten ans Ende, echte 0 davor
     list.sort((x, y) => (y.diamonds ?? -1) - (x.diamonds ?? -1));
   }
@@ -350,11 +358,12 @@ export function istNeuLabel(r: unknown): boolean {
   return Array.isArray(l) && l.includes("neu");
 }
 
-/** ANZEIGE-0632: Kandidat fuer die Anzeige "geprueft frei": Masterliste oder Label "neu".
- *  Reine Backstage-Vorschlaege (nur "backstage") zaehlen hier nicht; die Pruefplanung nutzt istNeu. */
-export function istFreiKandidat(r: unknown, master: ReadonlySet<string>): boolean {
-  const id = (r as { id?: unknown } | null)?.id;
-  return (typeof id === "string" && master.has(id)) || istNeuLabel(r);
+/** ANZEIGE-0632: Kandidat fuer die Anzeige "geprueft frei": in_master an DIESER Raumzeile oder Label "neu".
+ *  Bewusst nicht die Creator-Menge (master): ein frueherer Masterraum macht einen aktuellen Backstage-Raum
+ *  nicht frei. Reine Backstage-Vorschlaege zaehlen hier nicht; die Pruefplanung nutzt istNeu. */
+export function istFreiKandidat(r: unknown): boolean {
+  const o = (r ?? {}) as { in_master?: unknown; row?: { in_master?: unknown } };
+  return (o.row?.in_master ?? o.in_master) === true || istNeuLabel(r);
 }
 
 /** FR-Suche 22.12.: Sichtung aus fr_live_search (Label "fr_suche"), Such-Takt 15 min. */

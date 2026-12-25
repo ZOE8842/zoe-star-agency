@@ -341,6 +341,8 @@ function mount(el,api,opts={}){
  }catch(e){close();await refresh();toast('Änderung nicht bestätigt. Bitte Status prüfen.')}
  finally{pending=false}
  }
+ /* ANZEIGE-0632: gesperrt, wenn das Profil selbst oder sein aktuell geladener Stand nicht freigeschaltet ist */
+ function gesperrt(p){const cur=result?.items?.find(i=>i.id===p?.id);return p?.bestaetigung==='nicht_freigeschaltet'||cur?.bestaetigung==='nicht_freigeschaltet'}
  function click(e){
  const b=e.target.closest('[data-a]');if(!b||pending)return;
  const a=b.dataset.a,id=b.closest('[data-id]')?.dataset.id,p=result?.items.find(i=>i.id===id);
@@ -351,9 +353,10 @@ function mount(el,api,opts={}){
    return show(bar('LIVE-Ansicht')+roomTestMarkup(p,testURL(p),liveURL(p)),'room-test-dialog');
  }
  if(a==='profile'&&p)return profile(p);
- if(a==='mine'&&p?.bestaetigung==='nicht_freigeschaltet')return;/* ANZEIGE-0632 */
+ if(a==='mine'&&gesperrt(p))return;/* ANZEIGE-0632 */
  if(['off','mine','active'].includes(a))return decide(p,a);
- if(a==='undo'&&undo)return decide(undo,undo.previous,true);
+ /* ANZEIGE-0632 (Codex P2-3): Rueckgaengig zu "mine" prueft den aktuell geladenen Profilzustand */
+ if(a==='undo'&&undo){if(undo.previous==='mine'&&gesperrt(undo))return;return decide(undo,undo.previous,true)}
  if(a==='close')return close();
  if(a==='grid'||a==='list')layout=a;
  if(a==='watch'){only=!only;offset=0}

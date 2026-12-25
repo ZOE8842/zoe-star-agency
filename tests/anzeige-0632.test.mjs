@@ -32,13 +32,17 @@ const eingabe = (extra = {}) => ({market: 'DE', rooms, checks, master: new Set([
   decided: new Set(), blocked: new Set(), now, roomTTL: S.BOARD_ROOM_TTL_MS, checkTTL: S.CHECK_TTL_MS, ...extra})
 const ids = (l) => l.map((s) => s.id).sort()
 
-test('Anzeige: Backstage-only mit positivem Befund nicht frei und nicht offen, neu+backstage zaehlt als neu', () => {
+test('Anzeige: Backstage-only mit positivem Befund nicht frei (keinKandidat), ohne Befund offen; neu+backstage zaehlt als neu', () => {
   const r = S.select(eingabe({nurFreiKandidaten: true}))
   assert.deepEqual(ids(r.scout), ['m1', 'n1', 'nb'])
-  assert.deepEqual(ids(r.pending), ['n2'])
-  assert.equal(S.istFreiKandidat({labels: ['backstage']}, new Set()), false)
-  assert.equal(S.istFreiKandidat({row: {labels: ['neu', 'backstage']}}, new Set()), true)
-  assert.equal(S.istFreiKandidat({id: 'm1', labels: []}, new Set(['m1'])), true)
+  // Codex P3: Backstage-only ohne Pruefung bleibt offen (pending), mit positivem Befund "geprueft, kein Kandidat"
+  assert.deepEqual(ids(r.pending), ['b2', 'n2'])
+  assert.deepEqual(ids(r.keinKandidat), ['b1'])
+  assert.equal(S.istFreiKandidat({labels: ['backstage']}), false)
+  assert.equal(S.istFreiKandidat({row: {labels: ['neu', 'backstage']}}), true)
+  assert.equal(S.istFreiKandidat({id: 'm1', row: {in_master: true, labels: []}}), true)
+  // Codex P2-1: Masterkennung der AKTUELLEN Raumzeile, nicht der Creator-Menge
+  assert.equal(S.istFreiKandidat({id: 'm1', row: {in_master: false, labels: ['backstage']}}), false)
 })
 
 test('Pruefplanung unveraendert (Vorher/Nachher fuer gemischte Eingaben)', () => {
@@ -70,7 +74,8 @@ test('Anzeige-Aufrufer nutzen die Frei-Sicht', () => {
 })
 
 test('Raumkennung: neu, backstage und neu+backstage', () => {
-  assert.deepEqual(M.raumKennung({in_master: false, labels: ['backstage']}), {neu: false, backstage: true})
+  // Codex P3: Kandidatenkennung (neu) bleibt fuer Backstage-Vorschlaege erhalten, Quelle "backstage"
+  assert.deepEqual(M.raumKennung({in_master: false, labels: ['backstage']}), {neu: true, backstage: true})
   assert.deepEqual(M.raumKennung({in_master: false, labels: ['neu', 'backstage']}), {neu: true, backstage: false})
   assert.deepEqual(M.raumKennung({in_master: false, labels: ['neu']}), {neu: true, backstage: false})
   assert.deepEqual(M.raumKennung({in_master: true, labels: ['neu', 'backstage']}), {neu: false, backstage: false})
@@ -88,15 +93,17 @@ function profile() {
   return list
 }
 
-test('Summen und Filter: Backstage-only nicht frei, nicht in Pruefung; neu frei aber nicht bestaetigbar', () => {
+test('Summen und Filter: Backstage-only sichtbar in Pruefung, nie frei; neu frei aber nicht bestaetigbar', () => {
   const list = profile()
   const by = Object.fromEntries(list.map((p) => [p.id, p]))
-  assert.equal(by.b1, undefined)
-  assert.equal(by.b2, undefined)
+  // Codex P3: Backstage-only bleibt sichtbar (in Pruefung), aber nie frei
+  assert.equal(by.b1.eligible, 'unknown')
+  assert.equal(by.b1.quelle, 'backstage')
+  assert.equal(by.b2.eligible, 'unknown')
   assert.deepEqual(list.filter(M.istFreiLive).map((p) => p.id).sort(), ['m1', 'n1', 'nb'])
   const c = M.countsFor(list, 'DE')
   assert.equal(c.live, 3)
-  assert.equal(c.pruefung, 1) // nur n2
+  assert.equal(c.pruefung, 3) // n2, b1, b2
   assert.equal(by.nb.quelle, 'neu')
   assert.equal(by.n1.bestaetigung, 'nicht_freigeschaltet')
   assert.equal(by.nb.bestaetigung, 'nicht_freigeschaltet')
@@ -161,4 +168,84 @@ test('Scout 1.1: kein "Zu mir" bei nicht freigeschalteter Bestaetigung', () => {
   const src = read('vendor/scout-1.1/src/ui.js')
   assert.match(src, /bestaetigung==='nicht_freigeschaltet'/)
   assert.match(read('public/zoe-ui/scout-1.1.js'), /Bestätigung noch nicht freigeschaltet/)
+})
+
+test('Codex P2-1: frueherer Masterraum macht aktuellen Backstage-Raum nicht frei; Planung unveraendert', () => {
+  const alt = {...raum('c1', '301', [], true), at: now - 3 * 3600_000, start: now - 4 * 3600_000, live: false}
+  const neuRaum = raum('c1', '302', ['backstage'])
+  const e = eingabe({rooms: [alt, neuRaum], checks: [pos('c1', '302')], master: new Set(['c1'])})
+  const anzeige = S.select({...e, nurFreiKandidaten: true})
+  assert.deepEqual(ids(anzeige.scout), [])
+  assert.deepEqual(ids(anzeige.keinKandidat), ['c1'])
+  // Vorher (611825e) wie nachher: Planungssicht ohne Option fuehrt den Raum als geprueft frei
+  assert.deepEqual(ids(S.select(e).scout), ['c1'])
+  // Karte: Quelle nach der Raumzeile, nicht frei, kein Frei-Zaehler
+  const [p] = M.buildCandidates({now, rooms: [cand('c1', '302', {inMaster: true, roomInMaster: false, ...M.raumKennung(neuRaum.row)})],
+    checks: [pos('c1', '302')], freeIds: {DE: new Set(anzeige.scout.map((s) => s.id)), FR: new Set()}, decisions: [], watch: new Map(),
+    own: [], ownStale: {DE: false, FR: false}, roomTTL: S.BOARD_SEEN_TTL_MS, checkTTL: S.BOARD_CHECK_TTL_MS})
+  assert.equal(p.eligible, 'unknown')
+  assert.equal(p.quelle, 'backstage')
+  assert.equal(M.countsFor([p], 'DE').live, 0)
+  // Server: Anzeige-Auswahl ohne Creator-Menge
+  assert.doesNotMatch(read('lib/live/selection.ts'), /istFreiKandidat\(s, master\)/)
+})
+
+// Mount mit Zeitgebern (wie tests/bestaetigen-u715.test.mjs), Profil und Entscheidung je Aufruf steuerbar
+async function mountT(itemFn, decideImpl) {
+  const nodes = {}, handlers = {}, storage = new Map(), timers = []
+  const lookup = (key) => nodes[key] ??= {after() {}, dataset: {}, innerHTML: '', hidden: true, addEventListener() {}, querySelectorAll() { return [] }, querySelector() { return null }, classList: {toggle() {}, remove() {}, add() {}}}
+  nodes.dialog = {open: false, innerHTML: '', dataset: {}, addEventListener() {}, showModal() { this.open = true }, close() { this.open = false }, querySelector() { return null }}
+  const root = {querySelector: lookup, addEventListener: (k, fn) => handlers[k] = fn}
+  const store = {getItem: (k) => storage.get(k), setItem: (k, v) => storage.set(k, v)}
+  const window = {sessionStorage: store, localStorage: store, location: {assign() {}}, scrollTo() {}, addEventListener() {}, removeEventListener() {}, dispatchEvent() {}}
+  const ctx = vm.createContext({window, AbortController, Event, setInterval() {}, clearInterval() {},
+    setTimeout: (f, ms) => { timers.push({f, ms}); return timers.length }, clearTimeout: (i) => { if (timers[i - 1]) timers[i - 1].f = null }})
+  vm.runInContext(read('public/zoe-ui/zoe.js'), ctx)
+  const calls = []
+  const query = async () => ({total: 1, items: [itemFn()], counts: {own: 0, live: 1, mine: 0, watch: 0}, summary: {asOf: 'Test'}})
+  window.ZoeUI.mount({shadowRoot: root}, {query, decide: async (a) => { calls.push(a); return decideImpl(calls.length, a) }}, {start: 'live', market: 'DE'})
+  const settle = () => new Promise((r) => setImmediate(r))
+  for (let i = 0; i < 4; i++) await settle()
+  const click = async (a) => {
+    const button = {dataset: {a}, closest: (s) => s === '[data-id]' ? {dataset: {id: 'sec1'}} : null, setAttribute() {}}
+    handlers.click({target: {closest: () => button}})
+    for (let i = 0; i < 6; i++) await settle()
+  }
+  const tick = async () => {
+    const t = timers.filter((x) => x.f && x.ms === 30000).shift()
+    if (!t) return false
+    const f = t.f; t.f = null; f()
+    for (let i = 0; i < 6; i++) await settle()
+    return true
+  }
+  return {click, tick, calls}
+}
+const retryErr = () => Object.assign(new Error('Frische Prüfung angefordert.'), {zoe: 'Frische Prüfung angefordert.', retry: 'pruefung'})
+
+test('Codex P2-2: automatische Wiederholung endet, sobald das neu geladene Profil nicht freigeschaltet ist', async () => {
+  let gesperrt = false
+  const ui = await mountT(() => item({quelle: 'master', version: 3, ...(gesperrt ? {bestaetigung: 'nicht_freigeschaltet'} : {})}),
+    (n) => { if (n === 1) throw retryErr(); return {revision: 4, previous: 'active'} })
+  await ui.click('mine')
+  assert.equal(ui.calls.length, 1)
+  gesperrt = true
+  await ui.tick()
+  assert.equal(ui.calls.length, 1) // kein zweites api.decide(state:"mine")
+  assert.equal(await ui.tick(), false) // Wiederholung beendet
+})
+
+test('Codex P2-3: Rueckgaengig zu "mine" prueft den aktuellen Profilzustand', async () => {
+  let phase = 'mine'
+  const ui = await mountT(() => phase === 'mine' ? item({quelle: 'master', status: 'mine', version: 3})
+    : item({quelle: 'neu', status: 'active', version: 4, bestaetigung: 'nicht_freigeschaltet'}),
+  () => { phase = 'frei'; return {revision: 4, previous: 'mine'} })
+  await ui.click('active') // Freigeben
+  assert.equal(ui.calls.length, 1)
+  await ui.click('undo')
+  assert.equal(ui.calls.length, 1) // kein state:"mine" ueber Rueckgaengig
+})
+
+test('Codex P2-3: Scout 1.1 Rueckgaengig-Weg ebenfalls gesperrt', () => {
+  const src = read('vendor/scout-1.1/src/ui.js')
+  assert.match(src, /a==='undo'&&undo\)\{if\(undo\.previous==='mine'&&gesperrt\(undo\)\)return;/)
 })

@@ -484,7 +484,7 @@ function candRooms(data: LiveData): CandRoom[] {
     startKnown: r.row.started_at !== null,
     inMaster: r.row.in_master || master.has(r.market + ":" + r.row.creator_id),
     isTeam: r.row.is_team,
-    // ANZEIGE-0632: "neu" nur mit Label "neu" (auch neu+backstage); reiner Backstage-Vorschlag ist kein Anzeige-Kandidat
+    // ANZEIGE-0632: Kandidat wie bisher ("neu" oder "backstage"); Quelle "backstage" nur ohne Label "neu". Frei nur ueber freeIds
     ...raumKennung(r.row),
     // ANZEIGE-0632: Bestaetigung (live_decide) verlangt in_master genau an DIESER Raumzeile
     roomInMaster: r.row.in_master === true,

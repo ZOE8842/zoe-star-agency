@@ -717,13 +717,13 @@ export interface CandRoom {
   lateObserve?: boolean;
 }
 
-/** ANZEIGE-0632: Kennung einer Raumzeile fuer die Anzeige. "neu" nur mit Label "neu" (bei "neu" + "backstage"
- *  gilt "neu"); backstage nur fuer reine Backstage-Vorschlaege. Masterlisten-Zeilen tragen keine der beiden. */
+/** ANZEIGE-0632: Kennung einer Raumzeile fuer die Anzeige. neu = Kandidat ausserhalb der Masterliste (Label
+ *  "neu" oder "backstage", wie bisher); backstage nur fuer reine Backstage-Vorschlaege (bei "neu" + "backstage"
+ *  gilt "neu"). Masterlisten-Zeilen tragen keine der beiden. */
 export function raumKennung(row: { in_master?: boolean | null; labels?: unknown }): { neu: boolean; backstage: boolean } {
   const l = Array.isArray(row.labels) ? row.labels : [];
   const ausserhalb = row.in_master !== true;
-  const neu = ausserhalb && l.includes("neu");
-  return { neu, backstage: ausserhalb && !neu && l.includes("backstage") };
+  return { neu: ausserhalb && (l.includes("neu") || l.includes("backstage")), backstage: ausserhalb && !l.includes("neu") && l.includes("backstage") };
 }
 
 export interface CandCheck {
@@ -1088,7 +1088,8 @@ export function buildCandidates(input: CandInput): ZoeProfile[] {
         ...(eligible === "free" && proof?.eligible === true && proof.room === r.room && proof.at >= r.start && proof.invite
           ? { invitation: proof.invite } : {}),
         // Update 7: Quelle klein auf der Karte (Masterliste / neu aus dem Feed / Backstage-Vorschlag)
-        quelle: r.inMaster ? "master" : r.backstage ? "backstage" : "neu",
+        // ANZEIGE-0632 (Codex P2-1): Quelle nach der aktuellen Raumzeile, nicht nach frueheren Masterraeumen
+        quelle: (r.roomInMaster ?? r.inMaster) ? "master" : r.backstage ? "backstage" : "neu",
         ...(input.profiles?.get(id) ? { masterProfile: input.profiles.get(id) } : {}),
         ...(input.beobachtet?.get(id) ? { beobachtet: input.beobachtet.get(id) } : {}),
         market,
