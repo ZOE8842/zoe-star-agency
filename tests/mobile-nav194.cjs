@@ -103,8 +103,39 @@ async function check(browser,width,height,pwa){
  await page.close()
  console.log('OK',width,height,pwa?'standalone geometry':'browser')
 }
+async function checkHeader(browser){
+ const page=await browser.newPage()
+ try{
+   await page.route('**/*',r=>r.abort())
+   await page.setContent('<!doctype html><style>body{margin:0;height:200vh}html{overflow-y:scroll}::-webkit-scrollbar{width:15px}</style><div id="mount"></div>')
+   await page.addScriptTag({path:'public/zoe-ui/zoe.js'})
+   await page.evaluate(mount)
+   await page.locator('.tools').waitFor({timeout:3000})
+   for(const width of [320,359,375,390,430,768]){
+     await page.setViewportSize({width,height:640})
+     for(const dock of [false,true]){
+       await page.locator('[data-refresh-slot]').evaluate((slot,dock)=>{
+         slot.innerHTML=dock?'<button data-zoe-refresh style="flex:none;width:44px;height:44px"></button>':''
+       },dock)
+       const boxes=await page.locator('header button:visible').evaluateAll(nodes=>({
+         available:document.documentElement.clientWidth,
+         controls:nodes.map(n=>[n.className,n.getBoundingClientRect().toJSON()])
+       }))
+       assert.equal(boxes.available,width-15)
+       assert.ok(boxes.controls.some(([name])=>name.includes('bell')))
+       for(const [name,box] of boxes.controls){
+         assert.ok(box.left>=0 && box.right<=boxes.available && box.width>=44 && box.height>=44,
+           JSON.stringify({width,dock,name,box}))
+       }
+     }
+   }
+   console.log('OK header with scrollbar, local and docked refresh')
+ }finally{await page.close()}
+}
 ;(async()=>{
- const b=await chromium.launch({executablePath:process.env.CHROMIUM||undefined})
- try{for(const pwa of [false,true])await Promise.all([[320,568],[375,667],[390,844],[430,932],[768,1024],[844,390],[1024,768]].map(([w,h])=>check(b,w,h,pwa)))}
+ const b=await chromium.launch({executablePath:process.env.CHROMIUM||undefined,ignoreDefaultArgs:['--hide-scrollbars']})
+ try{
+   await checkHeader(b)
+   for(const pwa of [false,true])await Promise.all([[320,568],[375,667],[390,844],[430,932],[768,1024],[844,390],[1024,768]].map(([w,h])=>check(b,w,h,pwa)))}
  finally{await b.close()}
 })().catch(err=>{console.error(err);process.exitCode=1})

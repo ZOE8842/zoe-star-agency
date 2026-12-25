@@ -53,7 +53,9 @@ test('Tempo 2: erste Daten mit der Seite, nur nach Rolle und Freigabe, einmal ve
 })
 
 test('Klassischer Admin: geschlossenes Mobil-Menue erzeugt keine Ueberbreite', () => {
-  assert.match(read('components/MobileNavDrawer.tsx'), /<div className="fixed top-0 left-0 z-\[9999\] h-\[100dvh\] w-screen overflow-hidden pointer-events-none">/)
+  const drawer = read('components/MobileNavDrawer.tsx')
+  assert.match(drawer, /<div className="fixed top-0 left-0 z-\[9999\] h-\[100dvh\] w-full overflow-hidden pointer-events-none">/)
+  assert.match(drawer, /fixed top-0 left-0 w-full h-\[100dvh\] z-\[9998\]/)
 })
 
 test('1.6.3: Leiste von Admin/Planung/Akademie/Finanzen mit Länderlogo -> Dashboard und Mond/Sonne', () => {

@@ -45,7 +45,6 @@
  .shell header .market .flag{width:44px;min-width:44px;padding:0}
  .shell header .bell{width:44px}
 }
-@media(max-width:319px){.shell header{flex-wrap:wrap}}
 @media(min-width:359px) and (max-width:429px){
  .shell header .brand.zoe span{display:flex;padding-right:6px}
  .shell header .brand.zoe strong{font-size:14px}
@@ -115,7 +114,10 @@
 .shell header [data-zoe-refresh]{background:var(--surface);color:var(--ink);border-color:var(--line)}
 .shell header [data-zoe-refresh]:hover{background:var(--tint)}
 @media(max-width:550px){
- .shell .main header{gap:4px;padding-inline:calc(6px + var(--safe-l)) calc(6px + var(--safe-r))}
+ /* Bei fester Scrollleiste kann die nutzbare Breite kleiner als der Media Query sein.
+    Nur bei Platzmangel rutscht die Bediengruppe geschlossen in eine zweite Zeile. */
+ .shell .main header{flex-wrap:wrap;height:auto;gap:4px;padding-inline:calc(6px + var(--safe-l)) calc(6px + var(--safe-r))}
+ .shell .main header .right{flex-shrink:0}
  .shell header .brand.zoe span{display:none}
  .shell header .brand.zoe{padding:0;min-width:44px;min-height:44px}
  .shell header .right{gap:2px}
