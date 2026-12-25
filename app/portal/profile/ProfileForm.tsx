@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useId, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
 
@@ -17,6 +17,8 @@ interface ProfileShape {
   birthday_day?: number | null;
   birthday_month?: number | null;
 }
+
+type ErrorField = "displayName" | "tiktok" | "whatsapp" | "bday" | "bmonth";
 
 const MONTHS = [
   { v: 1, l: "Januar" }, { v: 2, l: "Februar" }, { v: 3, l: "Maerz" },
@@ -42,9 +44,17 @@ export function ProfileForm({ profile }: { profile: ProfileShape }) {
   const [bday, setBday] = useState<string>(profile.birthday_day ? String(profile.birthday_day) : "");
   const [bmonth, setBmonth] = useState<string>(profile.birthday_month ? String(profile.birthday_month) : "");
   const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<{ message: string; field?: ErrorField } | null>(null);
   const [success, setSuccess] = useState(false);
   const saving = useRef(false);
+
+  function fieldError(field: ErrorField) {
+    return error?.field === field ? error.message : undefined;
+  }
+
+  function fail(message: string, field?: ErrorField) {
+    setError({ message, field });
+  }
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
@@ -53,19 +63,19 @@ export function ProfileForm({ profile }: { profile: ProfileShape }) {
     setSuccess(false);
     const name = displayName.trim();
     const handle = tiktok.trim().replace(/^@/, "").trim();
-    if (!name || !handle) return setError("Bitte gib deinen Anzeigenamen und deinen TikTok-Namen an.");
+    if (!name || !handle) return fail("Bitte gib deinen Anzeigenamen und deinen TikTok-Namen an.", !name ? "displayName" : "tiktok");
 
     const day = bday ? Number(bday) : null;
     const month = bmonth ? Number(bmonth) : null;
     if ((day === null) !== (month === null)) {
-      return setError("Bitte wähle Tag und Monat zusammen oder lass beide leer.");
+      return fail("Bitte wähle Tag und Monat zusammen oder lass beide leer.", day === null ? "bday" : "bmonth");
     }
     if (day !== null && month !== null && (!Number.isInteger(month) || month < 1 || month > 12 ||
         !Number.isInteger(day) || day < 1 || day > DAYS[month - 1])) {
-      return setError("Diesen Geburtstag gibt es nicht. Bitte prüfe Tag und Monat.");
+      return fail("Diesen Geburtstag gibt es nicht. Bitte prüfe Tag und Monat.", "bday");
     }
     if (whatsapp.trim() && !/^\+?[0-9 ()-]{4,32}$/.test(whatsapp.trim())) {
-      return setError("Bitte prüfe das Format deiner WhatsApp-Nummer.");
+      return fail("Bitte prüfe deine WhatsApp-Nummer. Erlaubt sind Ziffern, Leerzeichen, Klammern, Bindestriche und ein Plus am Anfang.", "whatsapp");
     }
 
     saving.current = true;
@@ -74,7 +84,7 @@ export function ProfileForm({ profile }: { profile: ProfileShape }) {
       const supabase = createClient();
       const { data: session, error: authError } = await supabase.auth.getUser();
       if (authError || !session.user || session.user.id !== profile.id) {
-        return setError("Deine Sitzung konnte nicht bestätigt werden. Bitte lade die Seite neu.");
+        return fail("Deine Sitzung konnte nicht bestätigt werden. Bitte lade die Seite neu.");
       }
       const { data, error: err } = await supabase.from("profiles").update({
         display_name: name,
@@ -89,12 +99,13 @@ export function ProfileForm({ profile }: { profile: ProfileShape }) {
         birthday_month: month,
       }).eq("id", session.user.id).select("id").single();
       if (err || data?.id !== profile.id) {
-        return setError(err?.code === "23505" ? "Bitte prüfe deinen TikTok-Namen. Er ist bereits vergeben." : UNCONFIRMED);
+        if (err?.code === "23505") return fail("Bitte prüfe deinen TikTok-Namen. Er ist bereits vergeben.", "tiktok");
+        return fail(UNCONFIRMED);
       }
       setDisplayName(name);
       setTiktok(handle);
     } catch {
-      return setError(UNCONFIRMED);
+      return fail(UNCONFIRMED);
     } finally {
       saving.current = false;
       setLoading(false);
@@ -105,142 +116,177 @@ export function ProfileForm({ profile }: { profile: ProfileShape }) {
 
   return (
     <form onSubmit={submit} onChange={() => { setSuccess(false); setError(null); }}
-      aria-busy={loading} className="border border-champagne/15 p-6 md:p-8 space-y-7">
+      aria-label="Profil bearbeiten" aria-busy={loading}
+      className="border border-champagne/15 p-6 md:p-8 space-y-7 [&_:focus-visible]:outline [&_:focus-visible]:outline-2 [&_:focus-visible]:outline-offset-4 [&_:focus-visible]:outline-cream">
       <fieldset disabled={loading} className="min-w-0 space-y-7">
       <p className="eyebrow mb-2">Profil bearbeiten</p>
 
       {/* CORE */}
-      <Field label="Display Name">
-        <input
-          type="text" required value={displayName}
-          onChange={(e) => setDisplayName(e.target.value)}
-          className={inputCls}
-        />
-      </Field>
-
-      <Field label="TikTok Username">
-        <div className="flex items-center border border-champagne/30 focus-within:border-champagne">
-          <span className="px-3 text-champagne">@</span>
-          <input
-            type="text" required value={tiktok}
-            onChange={(e) => setTiktok(e.target.value.replace(/^@/, ""))}
-            className="flex-1 bg-transparent py-3 pr-4 text-cream focus:outline-none text-base"
+      <Field label="Anzeigename (Pflichtfeld)" error={fieldError("displayName")}>
+        {(control) => (
+          <input {...control}
+            type="text" required value={displayName}
+            onChange={(e) => setDisplayName(e.target.value)}
+            className={inputCls}
           />
-        </div>
+        )}
       </Field>
 
-      <div className="grid grid-cols-2 gap-4">
+      <Field label="TikTok-Name (Pflichtfeld)" error={fieldError("tiktok")}>
+        {(control) => (
+          <div className="flex items-center border border-champagne/30 focus-within:border-champagne">
+            <span className="px-3 text-champagne">@</span>
+            <input {...control}
+              type="text" required value={tiktok}
+              onChange={(e) => setTiktok(e.target.value.replace(/^@/, ""))}
+              className="min-w-0 flex-1 bg-transparent py-3 pr-4 text-cream text-base"
+            />
+          </div>
+        )}
+      </Field>
+
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
         <Field label="Land">
-          <select value={country} onChange={(e) => setCountry(e.target.value)} className={selectCls}>
-            <option value="DE">Deutschland</option>
-            <option value="AT">Oesterreich</option>
-            <option value="CH">Schweiz</option>
-            <option value="FR">Frankreich</option>
-            <option value="TR">Tuerkei</option>
-            <option value="IT">Italien</option>
-            <option value="ES">Spanien</option>
-            <option value="OTHER">Andere</option>
-          </select>
+          {(control) => (
+            <select {...control} value={country} onChange={(e) => setCountry(e.target.value)} className={selectCls}>
+              <option value="DE">Deutschland</option>
+              <option value="AT">Oesterreich</option>
+              <option value="CH">Schweiz</option>
+              <option value="FR">Frankreich</option>
+              <option value="TR">Tuerkei</option>
+              <option value="IT">Italien</option>
+              <option value="ES">Spanien</option>
+              <option value="OTHER">Andere</option>
+            </select>
+          )}
         </Field>
         <Field label="Sprache">
-          <select value={language} onChange={(e) => setLanguage(e.target.value)} className={selectCls}>
-            <option value="de">Deutsch</option>
-            <option value="en">English</option>
-            <option value="tr">Tuerkce</option>
-            <option value="fr">Francais</option>
-          </select>
+          {(control) => (
+            <select {...control} value={language} onChange={(e) => setLanguage(e.target.value)} className={selectCls}>
+              <option value="de">Deutsch</option>
+              <option value="en">English</option>
+              <option value="tr">Tuerkce</option>
+              <option value="fr">Francais</option>
+            </select>
+          )}
         </Field>
       </div>
 
       <Field label="Bio (optional, max 300 Zeichen)">
-        <textarea
-          rows={3} value={bio} maxLength={300}
-          onChange={(e) => setBio(e.target.value)}
-          className={inputCls + " resize-none"}
-        />
+        {(control) => (
+          <textarea {...control}
+            rows={3} value={bio} maxLength={300}
+            onChange={(e) => setBio(e.target.value)}
+            className={inputCls + " resize-none"}
+          />
+        )}
       </Field>
 
       {/* CONTACTS · neu */}
       <div className="pt-3 border-t border-champagne/10">
         <p className="eyebrow mb-3">Kontakte (optional)</p>
-        <p className="text-cream/45 text-xs mb-4 leading-relaxed">
-          Wenn du etwas hinterlegst, ist es fuer das ZOE-Team intern sichtbar.
-          Nichts davon wird oeffentlich auf der Webseite gezeigt.
+        <p className="text-cream/80 text-sm mb-4 leading-relaxed">
+          Wenn du etwas hinterlegst, ist es für das ZOE-Team intern sichtbar.
+          Nichts davon wird öffentlich auf der Webseite gezeigt.
         </p>
 
         <div className="space-y-5">
           <Field label="Telegram-Username">
-            <div className="flex items-center border border-champagne/30 focus-within:border-champagne">
-              <span className="px-3 text-champagne">@</span>
-              <input
-                type="text" value={telegram} maxLength={64}
-                onChange={(e) => setTelegram(e.target.value)}
-                placeholder="dein_handle"
-                className="flex-1 bg-transparent py-3 pr-4 text-cream focus:outline-none placeholder-cream/30 text-base"
-              />
-            </div>
+            {(control) => (
+              <div className="flex items-center border border-champagne/30 focus-within:border-champagne">
+                <span className="px-3 text-champagne">@</span>
+                <input {...control}
+                  type="text" value={telegram} maxLength={64}
+                  onChange={(e) => setTelegram(e.target.value)}
+                  placeholder="dein_handle"
+                  className="min-w-0 flex-1 bg-transparent py-3 pr-4 text-cream placeholder-cream/30 text-base"
+                />
+              </div>
+            )}
           </Field>
 
-          <Field label="WhatsApp-Nummer">
-            <input
-              type="tel" value={whatsapp} maxLength={32}
-              onChange={(e) => setWhatsapp(e.target.value)}
-              placeholder="+49 ..."
-              className={inputCls + " placeholder-cream/30"}
-            />
+          <Field label="WhatsApp-Nummer" error={fieldError("whatsapp")}>
+            {(control) => (
+              <input {...control}
+                type="tel" value={whatsapp} maxLength={32}
+                onChange={(e) => setWhatsapp(e.target.value)}
+                placeholder="+49 ..."
+                className={inputCls + " placeholder-cream/30"}
+              />
+            )}
           </Field>
 
           <Field label="Instagram-Username">
-            <div className="flex items-center border border-champagne/30 focus-within:border-champagne">
-              <span className="px-3 text-champagne">@</span>
-              <input
-                type="text" value={instagram} maxLength={64}
-                onChange={(e) => setInstagram(e.target.value.replace(/^@/, ""))}
-                placeholder="dein_handle"
-                className="flex-1 bg-transparent py-3 pr-4 text-cream focus:outline-none placeholder-cream/30 text-base"
-              />
-            </div>
+            {(control) => (
+              <div className="flex items-center border border-champagne/30 focus-within:border-champagne">
+                <span className="px-3 text-champagne">@</span>
+                <input {...control}
+                  type="text" value={instagram} maxLength={64}
+                  onChange={(e) => setInstagram(e.target.value.replace(/^@/, ""))}
+                  placeholder="dein_handle"
+                  className="min-w-0 flex-1 bg-transparent py-3 pr-4 text-cream placeholder-cream/30 text-base"
+                />
+              </div>
+            )}
           </Field>
         </div>
       </div>
 
       {/* BIRTHDAY · DSGVO: nur Tag + Monat */}
       <div className="pt-3 border-t border-champagne/10">
-        <p className="eyebrow mb-3">Geburtstag <span className="text-cream/35 normal-case tracking-normal">— Damit wir dir gratulieren können</span></p>
-        <p className="text-cream/45 text-xs mb-4">Tag + Monat reichen, kein Jahr. Bleibt intern.</p>
-        <div className="grid grid-cols-2 gap-3">
-          <select aria-label="Geburtstag – Tag" value={bday} onChange={(e) => setBday(e.target.value)} className={selectCls}>
-            <option value="">— Tag —</option>
-            {Array.from({ length: 31 }, (_, i) => i + 1).map((d) => (
-              <option key={d} value={d}>{d}</option>
-            ))}
-          </select>
-          <select aria-label="Geburtstag – Monat" value={bmonth} onChange={(e) => setBmonth(e.target.value)} className={selectCls}>
-            <option value="">— Monat —</option>
-            {MONTHS.map((m) => <option key={m.v} value={m.v}>{m.l}</option>)}
-          </select>
+        <p className="eyebrow mb-3">Geburtstag (optional)</p>
+        <p className="text-cream/80 text-sm mb-4">Bitte Tag und Monat zusammen auswählen oder beide leer lassen. Dein Geburtstag bleibt intern.</p>
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <Field label="Geburtstag – Tag" error={fieldError("bday")}>
+            {(control) => (
+              <select {...control} value={bday} onChange={(e) => setBday(e.target.value)} className={selectCls}>
+                <option value="">— Tag —</option>
+                {Array.from({ length: 31 }, (_, i) => i + 1).map((d) => (
+                  <option key={d} value={d}>{d}</option>
+                ))}
+              </select>
+            )}
+          </Field>
+          <Field label="Geburtstag – Monat" error={fieldError("bmonth")}>
+            {(control) => (
+              <select {...control} value={bmonth} onChange={(e) => setBmonth(e.target.value)} className={selectCls}>
+                <option value="">— Monat —</option>
+                {MONTHS.map((m) => <option key={m.v} value={m.v}>{m.l}</option>)}
+              </select>
+            )}
+          </Field>
         </div>
       </div>
 
       </fieldset>
-      {error && <div role="alert" className="border border-red-500/40 bg-red-500/10 px-4 py-3 text-red-300 text-sm">{error}</div>}
-      {success && <div role="status" className="border border-champagne/40 bg-champagne/5 px-4 py-3 text-champagne text-sm">Gespeichert.</div>}
+      {error && <div role="alert" tabIndex={-1} ref={(node) => {
+        if (node) (node.closest("form")?.querySelector<HTMLElement>('[aria-invalid="true"]') ?? node).focus();
+      }} className={error.field ? "sr-only" : errorCls}>{error.message}</div>}
+      {success && <div role="status" className="border border-champagne/40 bg-champagne/5 px-4 py-3 text-cream text-sm">Gespeichert.</div>}
 
-      <button type="submit" disabled={loading} className="btn-primary text-[10px] py-3 px-7 disabled:opacity-50">
+      <button type="submit" disabled={loading} className="btn-primary transition-colors text-sm py-3 px-4 disabled:opacity-50">
         {loading ? "Speichere…" : "Profil speichern"}
       </button>
     </form>
   );
 }
 
-const inputCls = "w-full bg-transparent border border-champagne/30 px-4 py-3 text-cream focus:border-champagne focus:outline-none text-base";
-const selectCls = "w-full bg-ink border border-champagne/30 px-4 py-3 text-cream focus:border-champagne focus:outline-none";
+const inputCls = "w-full bg-transparent border border-champagne/30 px-4 py-3 text-cream focus:border-champagne text-base";
+const selectCls = "w-full bg-ink border border-champagne/30 px-4 py-3 text-cream focus:border-champagne text-base";
 
-function Field({ label, children }: { label: string; children: React.ReactNode }) {
+const errorCls = "border border-red-500 bg-red-500/10 px-4 py-3 text-cream font-medium text-sm";
+
+function Field({ label, children, error }: {
+  label: string;
+  children: (control: { id: string; "aria-invalid"?: boolean; "aria-describedby"?: string }) => React.ReactNode;
+  error?: string;
+}) {
+  const id = useId();
   return (
-    <div>
-      <label className="text-cream/60 text-[10px] uppercase tracking-[0.2em] block mb-2">{label}</label>
-      {children}
+    <div className="min-w-0">
+      <label htmlFor={id} className="text-cream/90 text-sm font-medium block mb-2">{label}</label>
+      {children({ id, "aria-invalid": error ? true : undefined, "aria-describedby": error ? id + "-error" : undefined })}
+      {error && <p id={id + "-error"} className={errorCls + " mt-2"}>{error}</p>}
     </div>
   );
 }
