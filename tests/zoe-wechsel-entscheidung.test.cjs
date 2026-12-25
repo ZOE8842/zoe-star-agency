@@ -51,7 +51,7 @@ async function setup(t, start='live') {
     });
     return controls;
   };
-  return {click,back,pending,edits,calls,next,nodes,capture,app};
+  return {click,back,pending,edits,calls,next,nodes,capture,app,root,data};
 }
 
 test('Browser zurück während der ersten Bestätigung verhindert späteren Autostart',async t=>{
@@ -80,7 +80,11 @@ for (const action of ['market-FR','cancel-take','back']) {
     await tick();
     assert.equal(ui.edits.length,1);
     assert.equal(ui.nodes['#take-status'].hidden,true);
-    if(action==='market-FR')assert.equal(ui.calls.at(-1).market,'FR');
+    if(action==='market-FR'){
+      assert.equal(ui.calls.at(-1).market,'FR');
+      assert.equal(ui.nodes['.toast'].hidden,false);
+      assert.match(ui.nodes['.toast'].innerHTML,/Markt gewechselt/);
+    }
     if(action==='back')assert.match(ui.nodes['.toast'].innerHTML,/Ansicht gewechselt/);
   });
 }
@@ -102,4 +106,17 @@ test('Meine Creator: gewählte Darstellung sofort visuell und für Screenreader 
   check('grid');
   assert.match(ui.nodes['#results'].innerHTML,/class="grid"/);
   assert.equal(ui.calls.length,1);
+});
+
+for (const [state,teamOK,expected] of [
+  ['unclear',true,/LIVE-Stand unklar/],['complete',false,/LIVE-Stand unklar/],
+  ['incomplete',true,/Keine Treffer im geladenen Teil/],['complete',true,/Keine Treffer<\/strong>/],
+]) test('Eigene LIVE-Suche ohne Treffer: '+state+', Teamquelle '+teamOK, async t=>{
+  const ui=await setup(t,'own');
+  Object.assign(ui.data,{total:0,items:[],teamOK,ownList:{state,shown:1,total:2,note:'Test'}});
+  ui.root.events.input({target:{id:'find',value:'beispiel'}});
+  ui.app.refresh();
+  await tick();
+  assert.match(ui.nodes['#results'].innerHTML,expected);
+  assert.match(ui.nodes['#results'].innerHTML,/data-a="clear"/);
 });

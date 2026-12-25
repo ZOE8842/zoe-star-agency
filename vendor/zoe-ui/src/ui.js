@@ -258,9 +258,15 @@ function mount(el,api,opts={}){
  /* ZOE-Patch MC1: Meine Creator → Jetzt LIVE als Tabelle mit Listenzustand */
  if(view==='live'&&(result.feedOK===false||result.sourceOK===false||stale||bgFailed))return '<div class="empty"><strong>Aktuelle LIVE-Daten fehlen</strong><p>'+esc(result.emptyText||'Die Quelle hat keinen aktuellen Stand geliefert.')+'</p>'+btn('retry','Erneut laden','primary')+'</div>';
  if(support!=='all'&&result.supportState==='missing')return '<div class="empty"><strong>Supporter-Daten nicht verfügbar</strong>'+btn('clear','Filter löschen','primary')+'</div>';
+ if(view==='own'&&liveOnly&&!api.demo){
+   const filtered=!!search||support!=='all';
+   const clear=filtered?btn('clear','Filter löschen','primary'):'';
+   if(stale||bgFailed||result.teamOK===false||result.ownList?.state==='unclear')
+     return '<div class="empty"><strong>LIVE-Stand unklar</strong><p>Die aktuelle Liste lässt sich gerade nicht bestätigen.</p>'+btn('retry','Erneut laden','primary')+btn('own-all','Alle Creator','restore')+clear+'</div>';
+   if(filtered&&!total&&result.ownList?.state==='incomplete')
+     return ownBanner(result.ownList)+'<div class="empty"><strong>Keine Treffer im geladenen Teil</strong>'+clear+'</div>';
+ }
  if(view==='own'&&liveOnly&&!api.demo&&result.ownList&&(!search&&support==='all'||total>0)){
-   if(stale||bgFailed||result.teamOK===false||result.ownList.state==='unclear')
-     return '<div class="empty"><strong>LIVE-Stand unklar</strong><p>Die aktuelle Liste lässt sich gerade nicht bestätigen.</p>'+btn('retry','Erneut laden','primary')+btn('own-all','Alle Creator','restore')+'</div>';
    const available=items.filter(p=>p.own&&p.market===market&&p.live===true);
    return ownBanner(result.ownList)+(available.length?'<div class="ownrows '+(layout==='grid'?'room-grid':'')+'">'+available.map(p=>ownRow(p,testURL(p),liveURL(p))).join('')+'</div>':'');
  }
@@ -927,13 +933,14 @@ function mount(el,api,opts={}){
  if(a.startsWith('go-'))return go(a.slice(3));
  if(a==='market-DE'||a==='market-FR'){
    if(market===a.slice(-2)&&chosenMarket===market)return;
-   if(market!==a.slice(-2)){
-     if(autoTake){stopAuto();toast('Markt gewechselt. Automatische Bestätigung beendet.')}
-   }
+   const stopped=!!autoTake&&market!==a.slice(-2);
+   if(stopped)stopAuto();
    market=chosenMarket=a.slice(-2);
    if(!api.demo){try{window.sessionStorage.setItem('zoe:market',market)}catch{}}
    try{opts.onMarket?.(market)}catch{};
-   return go(view)
+   const navigation=go(view);
+   if(stopped)toast('Markt gewechselt. Automatische Bestätigung beendet.');
+   return navigation
  }/* ZOE-1.1 U6 + 1.3: veraltete Anfragen verwirft token in refresh() */
  if((a==='profile'||a==='mine')&&p&&p.scoutUntil!=null&&Date.now()>=p.scoutUntil){close();refresh(true);return toast('Prüfung abgelaufen. Daten werden neu geladen.')}
  if(a==='profile'&&p&&(stale||bgFailed))return toast('Stand veraltet. Bitte zuerst aktualisieren.');
