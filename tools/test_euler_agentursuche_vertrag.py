@@ -99,7 +99,10 @@ class Neuanfrage(unittest.TestCase):
 
     def test_ungueltige_suche_und_limit(self):
         w = V.Warteschlange()
-        self.assertEqual(w.anfragen(A1, "ab", T0).status, "ungueltig")
+        # wie SQL 0090: ungueltiger Suchtext wird ohne Auftrag abgelehnt
+        with self.assertRaises(ValueError):
+            w.anfragen(A1, "ab", T0)
+        self.assertEqual(w.auftraege, {})
         for i in range(V.MAX_OFFEN_JE_ADMIN):
             w.anfragen(A1, f"suche{i}", T0)
         with self.assertRaises(ValueError):

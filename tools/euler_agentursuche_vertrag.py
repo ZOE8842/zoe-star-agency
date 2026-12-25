@@ -134,9 +134,8 @@ class Warteschlange:
         self.fristen(jetzt)
         q = query.strip()
         if not (3 <= len(q) <= 128) or not q.isprintable():
-            a = self._neu(wer, q, jetzt, bereich)
-            self._setze(a, "ungueltig", "parameter_ungueltig")
-            return a
+            # wie SQL 0090: ablehnen OHNE Auftrag (kein Abruf, nichts gespeichert)
+            raise ValueError("parameter_ungueltig")
         for a in self.auftraege.values():
             if a.query_norm == norm(q) and a.bereich == bereich and a.status in ("offen", "in_arbeit"):
                 return a  # alter Auftrag ist noch nicht im Endzustand -> keine Neuanfrage

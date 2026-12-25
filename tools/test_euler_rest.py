@@ -1371,6 +1371,86 @@ class Codex9820f03(Codexd587e82):
         self.assertTrue((self.ordner / E.HALT_DATEI).exists() or (self.ordner / E.SPERR_LOCK).exists())
 
 
+class Restliste(Basis):
+    """Restliste P3 (Codex 9cd0c2d) und KATALOGSITZUNG-1136."""
+
+    def _ohne_schluessel(self, exc):
+        import traceback
+        self.assertIsNone(exc.__context__)
+        self.assertIsNone(exc.__cause__)
+        self.assertNotIn(KEY, "".join(traceback.format_exception(exc)))
+        tb = exc.__traceback__
+        while tb is not None:
+            if os.path.basename(tb.tb_frame.f_code.co_filename) == "euler_rest.py":
+                for name, wert in tb.tb_frame.f_locals.items():
+                    self.assertNotIn(KEY, repr(wert), f"Frame {tb.tb_frame.f_code.co_name}: {name}")
+            tb = tb.tb_next
+
+    def _uhr(self, ausnahme, ab):
+        n = {"i": 0}
+
+        def uhr():
+            n["i"] += 1
+            if n["i"] >= ab:
+                raise ausnahme
+            return UHR()
+        return uhr
+
+    def test_abbruch_aus_uhr_beim_tageszaehler(self):
+        for abbruch in (KeyboardInterrupt("uhr " + KEY), SystemExit("uhr " + KEY)):
+            with self.subTest(abbruch=type(abbruch).__name__):
+                for f in self.ordner.iterdir():
+                    f.unlink()
+                E._HALT_IM_PROZESS = None
+                v, st = attrappe()
+                c = E.EulerRest(lambda: KEY, self.ordner, lauf_id="l1", sitzung_id="s1", verbindung=v,
+                                uhr=self._uhr(abbruch, ab=1))  # erster Uhrzugriff: Tageszaehler
+                try:
+                    c._get("/webcast/agencies/catalog/search", {"query": "ZOE STAR", "page": 1})
+                    self.fail("keine Ausnahme")
+                except BaseException as exc:
+                    self.assertIsInstance(exc, type(abbruch))
+                    self._ohne_schluessel(exc)
+                self.assertEqual(st["anfragen"], 0)  # vor dem Senden abgebrochen
+                self.assertIsNone(E._HALT_IM_PROZESS)  # nichts gesendet -> kein Halt
+                self.assertFalse((self.ordner / E.SPERR_LOCK).exists())
+
+    def test_abbruch_aus_uhr_beim_halt_schreiben(self):
+        for abbruch in (KeyboardInterrupt("uhr " + KEY), SystemExit("uhr " + KEY)):
+            with self.subTest(abbruch=type(abbruch).__name__):
+                for f in self.ordner.iterdir():
+                    f.unlink()
+                E._HALT_IM_PROZESS = None
+                v, st = attrappe(status=403, body={"code": 403})
+                # Uhr: 1 = Tageszaehler, danach (Haltdatei) Abbruch
+                c = E.EulerRest(lambda: KEY, self.ordner, lauf_id="l1", sitzung_id="s1", verbindung=v,
+                                uhr=self._uhr(abbruch, ab=2))
+                try:
+                    c._get("/webcast/agencies/catalog/search", {"query": "ZOE STAR", "page": 1})
+                    self.fail("keine Ausnahme")
+                except BaseException as exc:
+                    self.assertIsInstance(exc, type(abbruch))
+                    self._ohne_schluessel(exc)
+                self.assertEqual(st["anfragen"], 1)
+                self.assertIsNotNone(E._HALT_IM_PROZESS)
+                # Sperre bleibt, weil die Haltdatei nicht belegt ist -> auch andere Prozesse gestoppt
+                self.assertTrue((self.ordner / E.SPERR_LOCK).exists() or (self.ordner / E.HALT_DATEI).exists())
+
+    def test_katalogsitzung_1136_ungueltiger_katalog(self):
+        body = {"code": 200, "response": {"room_id": R, "page_gifts": [1], "gift_overrides": {}}}
+        with mock.patch.dict(E.ERFOLGSCODE, {"room_gifts": 200}):
+            c, st = self.client(body=body)
+            k = RaumKatalog("l1", "s1")
+            ok = lambda r: True
+            self.assertEqual(E.raum_geschenke(c, R, zugelassen_aktiv=ok, katalog=k, lauf_id="l1", sitzung_id="s1")[0], "ok")
+            self.assertEqual(E.raum_geschenke(c, R, zugelassen_aktiv=ok, katalog=k, lauf_id="l1", sitzung_id="s1")[0], "ok")
+            self.assertEqual(st["anfragen"], 1)  # zweite gleiche Anfrage: ein Abruf
+            self.assertIsNone(k.gelistet("l1", "s2", R, "1"))  # Abfrage mit s2 macht den Katalog dauerhaft ungueltig
+            self.assertEqual(E.raum_geschenke(c, R, zugelassen_aktiv=ok, katalog=k, lauf_id="l1", sitzung_id="s1"),
+                             ("katalog_falsch", None))
+            self.assertEqual(st["anfragen"], 1)
+
+
 class DedupKontingent(Basis):
     def test_dedup_im_lauf(self):
         c, st = self.client(body={"code": 200, "agencies": [], "has_more": False})

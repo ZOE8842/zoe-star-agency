@@ -66,7 +66,9 @@ Es gibt **keine automatischen Mehrfachabrufe**. Der Server setzt `in_arbeit` nie
 
 Ein anderer Grund wird abgelehnt (409).
 
-Erlaubte Übergänge: `offen → in_arbeit | abgelaufen | ungueltig`, `in_arbeit → <ein Endzustand>` und **einmalig `unklar → <Endzustand>`**, wenn ein verspätetes Ergebnis mit dem gültigen Übernahme-Token eintrifft, nachdem der Server die Übernahme nach 3 min auf `unklar` gesetzt hat. Dann ist der Abruf schon verbraucht, und das Ergebnis soll nicht verloren gehen. Danach ist die Zeile endgültig. Alles andere lehnt der Server ab.
+Ein **ungültiger Suchtext** wird schon beim Admin-Aufruf ohne Auftrag abgelehnt (`reason = parameter_ungueltig`), es wird nichts gespeichert. Der Status `ungueltig` bleibt nur für eine Meldung des Haupt-PC (`invalid_query`).
+
+Erlaubte Übergänge: `offen → in_arbeit | abgelaufen`, `in_arbeit → <ein Endzustand>` und **einmalig `unklar → <Endzustand>`**, wenn ein verspätetes Ergebnis mit dem gültigen Übernahme-Token eintrifft, nachdem der Server die Übernahme nach 3 min auf `unklar` gesetzt hat. Dann ist der Abruf schon verbraucht, und das Ergebnis soll nicht verloren gehen. Danach ist die Zeile endgültig. Alles andere lehnt der Server ab.
 
 **Zuordnung `client_error` → `unklar`:** Sie ist bewusst vorsichtig. `client_error` entsteht auch, wenn schon das Senden scheiterte. Weil der Haupt-PC das nach außen nicht sicher unterscheiden kann, gilt der vorsichtigere Endzustand.
 

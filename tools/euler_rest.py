@@ -447,10 +447,11 @@ class EulerRest:
                 # Chunked (Codex 9820f03 Punkt 1): RFC 9112 Abschnitt 8: "incomplete if the zero-sized chunk that
                 # terminates the encoding has not been received". Fehlt der Nullchunk, wirft http.client
                 # IncompleteRead -> unklar mit Halt. Fehlen nach dem Nullchunk nur Trailer bzw. abschliessende
-                # Leerzeile (EOF), gilt der Body nach Abschnitt 8 als vollstaendig (kein Umbau an http.client).
-                # Hinweis: Abschnitt 7.1 (ABNF und "finally terminated by an empty line") verlangt die
-                # abschliessende Leerzeile formal; diese Abweichung ist bewusst so entschieden. Beides ist in
-                # Codex9820f03 getestet.
+                # Leerzeile (EOF), wird der Body als vollstaendig behandelt (kein Umbau an http.client).
+                # BEWUSSTE CLIENT-TOLERANZ (ROOMINFO-1848): Abschnitt 7.1 (ABNF, "finally terminated by an
+                # empty line") verlangt das abschliessende CRLF auch ohne Trailer; die Kodierung ist dann formal
+                # NICHT vollstaendig. Akzeptiert wird es nur, weil der Nullchunk das Ende der Daten belegt und das
+                # JSON zusaetzlich vollstaendig und eindeutig sein muss. Beides ist in Codex9820f03 getestet.
                 laenge = getattr(r, "length", None)
                 vollstaendig = getattr(r, "chunked", False) is True or (type(laenge) is int and laenge == 0)
         except BaseException as exc:  # Pruefer A R4: auch KeyboardInterrupt/SystemExit nach dem Senden halten
@@ -674,7 +675,8 @@ def raum_geschenke(client: EulerRest, room: str, *, zugelassen_aktiv, katalog: R
     if client.bindung != (lauf_id, sitzung_id):
         client._log("room_gifts", "ohne_anfrage", None, None, 0, "sitzung_wechsel")
         return "sitzung_wechsel", None  # Pruefer B P2: alter Client darf nicht in neuer Sitzung antworten
-    if getattr(katalog, "_schluessel", None) != client.bindung:
+    # KATALOGSITZUNG-1136: auch ein nach Sitzungswechsel dauerhaft ungueltiger Katalog wird abgewiesen
+    if getattr(katalog, "_schluessel", None) != client.bindung or getattr(katalog, "_ungueltig", True) is not False:
         client._log("room_gifts", "ohne_anfrage", None, None, 0, "katalog_falsch")
         return "katalog_falsch", None  # Pruefer B P3: Katalog muss zu Lauf und Sitzung des Clients passen
     try:
