@@ -1073,6 +1073,10 @@ function mount(el,api,opts={}){
  },{signal:bindings.signal});
  const listen=(name,fn)=>root.addEventListener(name,fn,{signal:bindings.signal});
  listen('click',click);
+ /* POSTFACHDESIGN-2224: Tastaturfokus mobil nie hinter der festen Fußleiste. Liegt das fokussierte Element (teilweise)
+    unter der Leiste, um den fehlenden Betrag nach oben scrollen. Am Desktop ist die Leiste ausgeblendet (top 0). */
+ listen('focusin',e=>{const t=e.target,bar=$('nav');if(!t||!t.getBoundingClientRect||!bar||!bar.getBoundingClientRect||t.closest&&t.closest('nav'))return;
+   const top=bar.getBoundingClientRect().top,r=t.getBoundingClientRect();if(top>0&&top<innerHeight&&r.bottom>top&&window.scrollBy)window.scrollBy(0,r.bottom-top+8)});
  // Klickschutz: Drücken auf dem Aktualisieren-Platzhalter merken, nach dem Loslassen (nach click) nachzeichnen
  // Nur der drückende Zeiger gibt frei; höchstens 1,5 s Aufschub, auch bei Fokusverlust oder verborgenem Tab.
  const releaseSlot=()=>{clearTimeout(slotLimit);if(!slotHeld)return;slotHeld=false;slotPointer=null;if(headerDue){headerDue=false;setTimeout(()=>{if(!disposed)header()},0)}};

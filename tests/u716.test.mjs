@@ -226,3 +226,9 @@ test('POSTFACHDESIGN-2224: Sammelzeile nur bei Warnung oder Quellenunterschied, 
   const alt=board(day({},20,1),ind(1))
   assert.match(alt,/u7-liverow[^]*k-old">veraltet[^]*Stand T20 · älter als 15 Min\./)
 })
+
+test('POSTFACHDESIGN-2224: Tastaturfokus mobil wird über die feste Fußleiste gescrollt', () => {
+  const ui = read('vendor/zoe-ui/src/ui.js')
+  assert.match(ui, /listen\('focusin',e=>\{const t=e\.target,bar=\$\('nav'\);/)
+  assert.match(ui, /if\(top>0&&top<innerHeight&&r\.bottom>top&&window\.scrollBy\)window\.scrollBy\(0,r\.bottom-top\+8\)/)
+})
