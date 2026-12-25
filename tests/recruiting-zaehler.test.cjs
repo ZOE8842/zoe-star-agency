@@ -8,12 +8,17 @@ const { loadCentral } = load(path.join(root, "lib/recruiting/data.ts"));
 const now = Date.parse("2026-12-25T10:00:00Z");
 const stamp = new Date(now - 60000).toISOString();
 
-function central({ count, rows = 1, previous = 0 }) {
+function central({ count, rows = 1, previous = 0, rejectTable, failedCount = false, overlap = false }) {
   const sb = { from(table) {
     let opts, seen, status;
     const query = new Proxy({}, { get(_, key) {
-      if (key === "then") return resolve => {
+      if (key === "then") return (resolve, reject) => {
+        if (table === rejectTable) return reject(new Error("synthetic read failure"));
+        if (failedCount && table === "recruit_profiles" && opts?.head && status === "review")
+          return resolve({ data: null, count: null, error: { code: "TEST" } });
         let data = [], total = 0;
+        if (table === "live_alerts" && seen && overlap)
+          data = [0, 7].map(id => ({ id, seen_at: stamp, created_at: stamp }));
         if (table === "live_alert_settings") data = { armed_at: stamp };
         if (table === "live_alerts" && !seen) {
           if (opts?.head) total = previous;
@@ -43,6 +48,29 @@ function central({ count, rows = 1, previous = 0 }) {
   } };
   return loadCentral(sb, now, null);
 }
+
+for (const [rejectTable, affected] of [
+  ["recruit_profiles", ["profiles"]],
+  ["recruit_watchlist", ["watchlist"]],
+  ["live_rooms", ["alerts", "openChecks"]],
+  ["live_alerts", ["alerts"]],
+]) test("Scouting: Teilabruf abgebrochen bei " + rejectTable, async () => {
+  const view = await central({ count: 1, rejectTable });
+  for (const name of ["profiles", "watchlist", "alerts", "openChecks"])
+    assert.equal(view[name].state, affected.includes(name) ? "error" : "ok", name);
+});
+test("Scouting: lesbare Akte trotz ausgefallenem Statuszaehler", async () => {
+  const v = await central({ count: 1, failedCount: true });
+  assert.equal(v.profiles.state, "ok");
+  assert.equal(v.profiles.data.list.length, 1);
+  assert.equal(v.profiles.data.counts.review, null);
+  assert.equal(v.profiles.data.total, null);
+});
+test("Scouting: beim Wechsel nach gesehen erscheint jeder Alarm nur einmal", async () => {
+  const v = await central({ count: 1, overlap: true });
+  assert.deepEqual(v.alerts.data.map(a => a.id), [0, 7]);
+  assert.equal(v.alertsUnseen, 1);
+});
 
 test("Scouting: neue Treffer zwischen den Abrufen und mehr als 200 Treffer", async () => {
   const v = await central({ count: 217, rows: 200 });

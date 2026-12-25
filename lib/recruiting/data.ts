@@ -138,8 +138,18 @@ function exactCount(count: number | null, listed: number): number | null {
 // werden gezaehlt und als "nicht angezeigt" gemeldet, nie still verschluckt.
 export const WATCH_LIMIT = 1000;
 
+// Bei einem abgebrochenen Einzelabruf bleiben die anderen Abschnitte lesbar.
+async function readSection<T>(query: PromiseLike<T>) {
+  try {
+    return await query;
+  } catch {
+    return { data: null, count: null, error: { message: "read_failed" } };
+  }
+}
+
 export async function loadCentral(sb: SupabaseClient, now: number, status: RecruitStatus | null): Promise<CentralView> {
-  const live: LiveData = await loadLiveData(sb, now);
+  // Ereignisse und der fruehere Alarmzaehler sind keine Voraussetzung fuer die Zentrale.
+  const live: LiveData | null = await loadLiveData(sb, now, undefined, "zoe-display").catch(() => null);
   const profileQuery = sb
     .from("recruit_profiles")
     .select("creator_id,status,note,handle_hint,version,updated_at")
@@ -147,44 +157,44 @@ export async function loadCentral(sb: SupabaseClient, now: number, status: Recru
     .limit(300);
   const alertCols = "id,market,creator_id,handle,room_id,created_at,checked_at,seen_at";
   const [unseenAlerts, seenAlerts, rawChecks, profiles, counts, watch] = await Promise.all([
-    sb
+    readSection(sb
       .from("live_alerts")
       .select(alertCols, { count: "exact" })
       .is("seen_at", null)
       .gte("created_at", iso(now - 24 * 3600_000))
       .order("created_at", { ascending: false })
-      .limit(200),
-    sb
+      .limit(200)),
+    readSection(sb
       .from("live_alerts")
       .select(alertCols)
       .not("seen_at", "is", null)
       .gte("created_at", iso(now - 24 * 3600_000))
       .order("created_at", { ascending: false })
-      .limit(20),
-    sb
+      .limit(20)),
+    readSection(sb
       .from("live_eligibility_checks")
       .select("market,creator_id,room_id,result,checked_at")
       .gte("checked_at", iso(now - 2 * 3600_000))
       .order("checked_at", { ascending: false })
-      .limit(3000),
-    status ? profileQuery.eq("status", status) : profileQuery,
+      .limit(3000)),
+    readSection(status ? profileQuery.eq("status", status) : profileQuery),
     // exakte Zaehler je Status (count, nicht aus einer begrenzten Zeilenliste)
     Promise.all(
-      RECRUIT_STATUSES.map((s) => sb.from("recruit_profiles").select("creator_id", { count: "exact", head: true }).eq("status", s)),
+      RECRUIT_STATUSES.map((s) => readSection(sb.from("recruit_profiles").select("creator_id", { count: "exact", head: true }).eq("status", s))),
     ),
-    sb
+    readSection(sb
       .from("recruit_watchlist")
       .select("id,supporter_id,label,source,active,activated_at,deactivated_at,version", { count: "exact" })
       .order("active", { ascending: false })
       .order("activated_at", { ascending: false })
-      .limit(WATCH_LIMIT),
+      .limit(WATCH_LIMIT)),
   ]);
 
   // offene Pruefungen aus derselben Auswahl-Logik wie das LIVE-Raster
   // Lesefehler (0068 vorhanden, Abruf gescheitert) ist nie "nichts offen"
-  const liveReadFailed = live.problem === "read_failed";
+  const liveReadFailed = !live || live.problem === "read_failed";
   const openChecks: OpenCheck[] = [];
-  if (live.connected && !liveReadFailed && !rawChecks.error) {
+  if (live?.connected && !liveReadFailed && !rawChecks.error) {
     const checksByCreator = new Map<string, CheckInput[]>();
     for (const c of (rawChecks.data ?? []) as { market: string; creator_id: string; room_id: string | null; result: string; checked_at: string }[]) {
       const at = ms(c.checked_at);
@@ -211,25 +221,29 @@ export async function loadCentral(sb: SupabaseClient, now: number, status: Recru
     }
   }
 
-  const feedRows = live.health.filter((h) => h.service === "scout_feed");
+  const health = live?.health ?? [];
+  const feedRows = health.filter((h) => h.service === "scout_feed");
   const lastFeed = Math.max(...feedRows.map((h) => h.lastSuccessAt ?? -Infinity));
-  const countErr = profiles.error ?? counts.find((x) => x.error)?.error ?? null;
+  // Beim Wechsel zu "gesehen" kann derselbe Alarm in beiden parallelen Abrufen stehen.
+  // Der erste Abruf ist massgeblich fuer die Liste und ihren exakten Zaehler.
+  const unseenIds = new Set((unseenAlerts.data ?? []).map((a) => a.id));
+  const onlySeen = (seenAlerts.data ?? []).filter((a) => !unseenIds.has(a.id));
 
   return {
     generatedAt: now,
     live: {
-      connected: live.connected,
-      feed: { DE: sourceState(live.health, "scout_feed", "DE", now), FR: sourceState(live.health, "scout_feed", "FR", now) },
+      connected: live?.connected ?? false,
+      feed: { DE: sourceState(health, "scout_feed", "DE", now), FR: sourceState(health, "scout_feed", "FR", now) },
       lastFeedSuccessAt: Number.isFinite(lastFeed) ? lastFeed : null,
-      alertsArmed: live.armedAt !== null,
+      alertsArmed: live?.armedAt != null,
     },
     alertsUnseen: unseenAlerts.error ? null : exactCount(unseenAlerts.count, unseenAlerts.data?.length ?? 0),
-    alerts: !live.connected
+    alerts: live && !live.connected
       ? { state: "not_connected" }
-      : liveReadFailed
+      : liveReadFailed || live?.readGaps?.settings
         ? { state: "error" }
         : section(unseenAlerts.error ?? seenAlerts.error, () =>
-          ([...(unseenAlerts.data ?? []), ...(seenAlerts.data ?? [])] as {
+          ([...(unseenAlerts.data ?? []), ...onlySeen] as {
             id: number;
             market: Market;
             creator_id: string;
@@ -249,17 +263,17 @@ export async function loadCentral(sb: SupabaseClient, now: number, status: Recru
             seen: a.seen_at !== null,
           })),
         ),
-    openChecks: !live.connected
+    openChecks: live && !live.connected
       ? { state: "not_connected" }
       : liveReadFailed
         ? { state: "error" }
         : section(rawChecks.error, () => openChecks),
-    profiles: section(countErr, () => {
+    profiles: section(profiles.error, () => {
       const list = ((profiles.data ?? []) as ProfileRowDb[]).map(toProfile).filter((p): p is ProfileEntry => p !== null);
       const byStatus = {} as Record<RecruitStatus, number | null>;
       let total: number | null = 0;
       for (const [i, s] of RECRUIT_STATUSES.entries()) {
-        const n = exactCount(counts[i].count, list.filter((p) => p.status === s).length);
+        const n = counts[i].error ? null : exactCount(counts[i].count, list.filter((p) => p.status === s).length);
         byStatus[s] = n;
         total = total === null || n === null ? null : total + n;
       }
