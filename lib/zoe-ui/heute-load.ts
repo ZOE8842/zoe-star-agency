@@ -66,15 +66,18 @@ async function loadLeadSummary(sb: SupabaseClient, market: ZoeMarket): Promise<Z
 async function pushSources(sb: SupabaseClient, now: Date): Promise<{ today: number | null; open: FocusInput["pushOpen"] }> {
   const day = berlinDate(now);
   const dow = new Date(day + "T12:00Z").getUTCDay();
-  let today: number | null = null;
-  if (dow === 0 || dow >= 3) {
-    const idx = (dow + 7 - 3) % 7; // 0 = Mi … 4 = So
-    const ov = await loadWeekOverview(sb, addDays(day, -idx)).catch(() => null);
-    if (ov) today = Object.values(ov.plans).filter((s) => typeof s[idx] === "string" && /^\d\d:\d\d$/.test(s[idx])).length;
-  }
-  // offene Rueckmeldungen der naechsten Runde (So/Mo: gleiche Runde wie testWeek bzw. die anstehende)
-  const ov2 = await loadWeekOverview(sb, testWeek(now)).catch(() => null);
-  const open = ov2 && ov2.state !== "fehlt" ? { open: Object.values(ov2.statuses).filter((s) => s === "offen").length, deadlineAt: null } : null;
+  // Nur Sonntag braucht beide Runden: heutige Zeiten und Rücklauf für den nächsten Mittwoch.
+  const idx = (dow + 7 - 3) % 7; // 0 = Mi … 4 = So
+  const [slots, replies] = await Promise.all([
+    idx <= 4 ? loadWeekOverview(sb, addDays(day, -idx)).catch(() => null) : null,
+    dow === 0 || dow === 1 ? loadWeekOverview(sb, testWeek(now)).catch(() => null) : null,
+  ]);
+  const today = slots
+    ? Object.values(slots.plans).filter((s) => typeof s[idx] === "string" && /^\d\d:\d\d$/.test(s[idx])).length
+    : null;
+  const open = replies && replies.state !== "fehlt"
+    ? { open: Object.values(replies.statuses).filter((s) => s === "offen").length, deadlineAt: null }
+    : null;
   return { today, open };
 }
 

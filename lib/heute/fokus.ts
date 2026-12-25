@@ -103,7 +103,11 @@ export function focusTasks(f: FocusInput): FocusTask[] {
   if (pos(f.supporter)) add({ key: "supporter", title: "Supporter-Alarm", value: f.supporter, unit: "Geschenke", due: "jetzt, solange LIVE", dueAt: null, prio: 10, action: "alerts", actionLabel: "Hinweise ansehen" });
   if (pos(f.scoutLive)) add({ key: "scouting", title: "Scouting entscheiden", value: f.scoutLive, unit: "freie LIVEs", due: "jetzt, solange LIVE", dueAt: null, prio: 15, action: "go-live", actionLabel: "Zum Scouting" });
   if (de && (cal.weekday >= 3 || cal.weekday === 0)) {
-    if (pos(f.pushesToday)) add({ key: "pushes", title: "Pushes heute", value: f.pushesToday, unit: "Zeiten", due: "heute", dueAt: end, prio: 20, action: "/portal/admin/planung", actionLabel: "Zur Planung" });
+    // Die Planung springt samstags zur nächsten Runde, die Tageszahl bleibt bei der laufenden.
+    if (pos(f.pushesToday)) add({
+      key: "pushes", title: "Pushes heute", value: f.pushesToday, unit: "Zeiten", due: "heute", dueAt: end, prio: 20,
+      action: "/portal/admin/planung", actionLabel: cal.weekday === 6 || cal.weekday === 0 ? "Zur Planung der nächsten Runde" : "Zur Planung",
+    });
   }
   if (f.events) {
     const soon = f.events.filter((e) => e.startAt > f.now && e.startAt - f.now <= 48 * 3600_000).sort((a, b) => a.startAt - b.startAt);
