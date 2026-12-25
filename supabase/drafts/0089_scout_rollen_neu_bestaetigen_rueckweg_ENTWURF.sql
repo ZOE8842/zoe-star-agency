@@ -227,8 +227,9 @@ drop function if exists public.live_reserved_ids(text);
 drop function if exists public.scout_profile_values(text);
 drop function if exists public.scout_checks(text);
 drop function if exists public.scout_rooms(text);
--- live_ist_kandidat bleibt bestehen: dieselbe Definition steht auch in 0088 (live_take_*), ein Drop
--- wuerde die andere Migration brechen. Fuer Nutzer gesperrt (revoke), ohne Wirkung.
+-- live_ist_kandidat gehoert allein zu 0089 (0088 ab v6.8 legt sie nicht an und setzt 0089 voraus;
+-- dieser Rueckweg bricht oben ab, solange 0088 eingespielt ist). Deshalb hier entfernen.
+drop function if exists public.live_ist_kandidat(text, boolean, text[]);
 drop function if exists public.portal_scout_max();
 drop function if exists public.portal_scout_markt_ok(text);
 drop function if exists public.portal_is_scout();
