@@ -45,7 +45,7 @@ function mount(el,api,opts={}){
     alle Regeln prueft weiter der Server (live_decide). Ein zweiter Druck oder Ablehnen bricht ab. */
  const AUTO_GAP_MS_U715=30000,AUTO_MAX_MS_U715=25*60000;let autoTake=null,autoGen=0;
  /* Codex-P2: autoGen macht auch einen noch ausstehenden Start ungueltig (Abbruch waehrend des ersten Aufrufs) */
- function stopAuto(){autoGen++;if(autoTake){clearTimeout(autoTake.timer);autoTake=null;$('#take-status').hidden=true}}
+ function stopAuto(){autoGen++;if(autoTake){clearTimeout(autoTake.timer);autoTake.cancelRead?.();autoTake=null;$('#take-status').hidden=true}}
  let view=Object.hasOwn(modes,opts.start)?NO_MASTER(opts.start):'live',market=opts.market==='FR'?'FR':'DE',order='diamonds',only=false,offset=0,search='',layout='grid',result,token=0,undo,notice,throttle,month=false,pending=false,slotMap={},cleanVideo,lastOk=0,stale=false,bgFailed=false,support='all';/* ZOE-Patch P6, S1 */
  if(!api.demo){
    try{const saved=/(?:^|; *)zoe_admin_region=(DE|FR)(?:;|$)/.exec(document.cookie)?.[1];if(saved)market=saved}catch{}
@@ -736,18 +736,33 @@ function mount(el,api,opts={}){
  toast('Wird geprüft … Noch nicht reserviert.');
  const expired=()=>Date.now()-t0>=AUTO_MAX_MS_U715;
  const finish=msg=>{stopAuto();toast(msg)};
- const later=()=>{if(current())job.timer=setTimeout(step,AUTO_GAP_MS_U715)};
+ const remaining=()=>Math.max(0,AUTO_MAX_MS_U715-(Date.now()-t0));
+ const later=()=>{if(current())job.timer=setTimeout(step,Math.min(AUTO_GAP_MS_U715,remaining()))};
  const step=async()=>{
    if(!current())return;
    if(expired())return finish('Prüfung kam nicht rechtzeitig. Bitte erneut bestätigen.');
    if(pending)return later();
    // Only the requested profile, independent of the current list, page and filters.
-   let page;
+   // Nur das Lesen begrenzen. Eine spaete Antwort darf niemals eine Entscheidung ausloesen.
+   // Die Server-Action kann weiterlaufen, daher bei Zeitablauf nicht automatisch erneut anfragen.
+   const waitMs=Math.min(remaining(),QUERY_LIMIT_MS),end=Date.now()+waitMs;
+   const elapsed=Symbol('elapsed');
+   const readLimit=new Promise(resolve=>{
+     job.cancelRead=()=>resolve(elapsed);
+     job.timer=setTimeout(job.cancelRead,waitMs);
+   });
+   let page,failed=false;
    try{
-     page=await api.query({view:'live',market:target,search:original.handle,order:'name',only:false,support:'all',offset:0,limit:48});
-   }catch{if(current())showWait('Abruf fehlgeschlagen. Noch nicht reserviert. Neuer Versuch in 30 Sekunden.');return later()}
+     page=await Promise.race([api.query({view:'live',market:target,search:original.handle,order:'name',only:false,support:'all',offset:0,limit:48}),readLimit]);
+   }catch{failed=true}
    if(!current())return;
+   clearTimeout(job.timer);job.cancelRead=null;
    if(expired())return finish('Prüfung kam nicht rechtzeitig. Bitte erneut bestätigen.');
+   if(page===elapsed||Date.now()>=end)return finish('Profilabruf dauerte zu lange. Bitte erneut bestätigen.');
+   if(failed){
+     if(remaining()<=AUTO_GAP_MS_U715)return finish('Abruf fehlgeschlagen. Bitte erneut bestätigen.');
+     showWait('Abruf fehlgeschlagen. Noch nicht reserviert. Neuer Versuch in 30 Sekunden.');return later()
+   }
    if(pending||page.feedOK===false||page.sourceOK===false)return later();
    const p=page.items.find(i=>i.id===id&&i.market===target);
    /* 00 (Codex-P2 B1): nicht gelistet heisst Pruefung abgelaufen ODER von jemand anderem reserviert. Jeden

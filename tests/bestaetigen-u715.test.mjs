@@ -8,14 +8,14 @@ import vm from 'node:vm'
 const read = (p) => readFileSync(new URL('../' + p, import.meta.url), 'utf8')
 const settle = () => new Promise((r) => setImmediate(r))
 
-async function mountScout(decideImpl, lookupTarget) {
+async function mountScout(decideImpl, lookupTarget, clock = Date) {
   const nodes = {}, handlers = {}, storage = new Map(), timers = []
   const lookup = (key) => nodes[key] ??= {after() {}, dataset: {}, innerHTML: '', hidden: true, addEventListener() {}, querySelectorAll() { return [] }, querySelector() { return null }, classList: {toggle() {}, remove() {}, add() {}}}
   nodes.dialog = {open: false, innerHTML: '', dataset: {}, addEventListener() {}, showModal() { this.open = true }, close() { this.open = false }, querySelector() { return null }}
   const root = {querySelector: lookup, addEventListener: (k, fn) => handlers[k] = fn}
   const store = {getItem: (k) => storage.get(k), setItem: (k, v) => storage.set(k, v)}
   const window = {sessionStorage: store, localStorage: store, location: {assign() {}}, scrollTo() {}, addEventListener() {}, removeEventListener() {}, dispatchEvent() {}}
-  const ctx = vm.createContext({window, AbortController, Event, setInterval() {}, clearInterval() {},
+  const ctx = vm.createContext({window, Date: clock, AbortController, Event, setInterval() {}, clearInterval() {},
     setTimeout: (f, ms) => { timers.push({f, ms}); return timers.length }, clearTimeout: (i) => { if (timers[i - 1]) timers[i - 1].f = null }})
   vm.runInContext(read('public/zoe-ui/zoe.js'), ctx)
   let version = 3
@@ -33,8 +33,8 @@ async function mountScout(decideImpl, lookupTarget) {
     for (let i = 0; i < 6; i++) await settle()
   }
   // naechsten 30-s-Timer ausfuehren
-  const tick = async () => {
-    const t = timers.filter((x) => x.f && x.ms === 30000).shift()
+  const tick = async (ms = 30000) => {
+    const t = timers.filter((x) => x.f && x.ms === ms).shift()
     if (!t) return false
     const f = t.f; t.f = null; f()
     for (let i = 0; i < 6; i++) await settle()
@@ -66,6 +66,50 @@ test('Bestaetigen bei aelterer Pruefung: "wird geprueft", dann automatisch besta
   assert.ok('expectRoom' in ui.calls[2] && 'expectSession' in ui.calls[2]); void expectRoom; void expectSession
   assert.match(ui.toast(), /Dir zugeordnet/)
   assert.equal(ui.pending30(), 0)       // kein weiterer Versuch
+})
+
+test('Wartefrist: haengender Profilabruf endet ohne neues Bestaetigen, auch bei spaeter Antwort', async () => {
+  let late
+  const ui = await mountScout(() => { throw retryErr() }, (_query, item) =>
+    new Promise(resolve => { late = () => resolve({items: [item]}) }))
+  await ui.click('mine')
+  await ui.tick()
+  assert.equal(typeof late, 'function')
+  assert.equal(await ui.tick(), true, 'Frist des laufenden Profilabrufs fehlt')
+  assert.equal(ui.status().hidden, true)
+  assert.match(ui.toast(), /Profilabruf.*erneut/i)
+  late()
+  await settle()
+  assert.equal(ui.calls.length, 1)
+  assert.equal(ui.pending30(), 0)
+})
+
+test('Wartefrist: Abbrechen waehrend des Profilabrufs entfernt auch seine Frist', async () => {
+  let late
+  const ui = await mountScout(() => { throw retryErr() }, (_query, item) =>
+    new Promise(resolve => { late = () => resolve({items: [item]}) }))
+  await ui.click('mine')
+  await ui.tick()
+  await ui.click('cancel-take')
+  assert.equal(ui.pending30(), 0)
+  late()
+  await settle()
+  assert.equal(ui.calls.length, 1)
+  assert.match(ui.toast(), /abgebrochen/)
+})
+
+test('Wartefrist: ein spaeter Abruf erhaelt nur die verbleibende Zeit der 25 Minuten',async()=>{
+  let t = Date.now()
+  class Clock extends Date { static now(){return t} }
+  const ui = await mountScout(() => { throw retryErr() }, () => new Promise(()=>{}), Clock)
+  await ui.click('mine')
+  t += 25*60000 - 750
+  await ui.tick()
+  t += 750
+  assert.equal(await ui.tick(750),true)
+  assert.match(ui.toast(), /nicht rechtzeitig/)
+  assert.equal(ui.calls.length,1)
+  assert.equal(ui.pending30(),0)
 })
 
 test('Ablehnung aus anderem Grund (z. B. schon vergeben) beendet sofort, keine Wiederholung', async () => {
