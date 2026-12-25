@@ -61,6 +61,14 @@ def digits(value, size=32):
 # wie supporter_gifts.SEC_UID_RE/watch_from_items: Format und mindestens ein Grossbuchstabe
 SEC_UID_RE = re.compile(r"^[A-Za-z0-9_-]{20,128}\Z")
 WATCH_MAX_AGE_MS = 300000
+# Toleranz fuer eine leicht NACHGEHENDE lokale Uhr (Oberchat 23.12.2026, Entwurf 02): generated_at setzt der App-Server
+# mit seiner Uhr, jetzt - generated_at = Antwortlaufzeit + Abweichung der lokalen Uhr. Der Windows-Zeitdienst gleicht
+# nur etwa alle 9 Std. ab; schon wenige Zehntelsekunden Nachgehen machten den Wert negativ und endeten mit
+# empty_watchlist und Halt. Bis 30 s "Zukunft" gilt der Stand als frisch (vgl. Zuteilung: -60 s in euler_aufrufer);
+# weiter in der Zukunft bleibt er abgelehnt. Die Obergrenze (5 Min.) bleibt unveraendert. Das Alter wird nirgends
+# weitergereicht; die Aktivierungsregel (activated_at <= generated_at, Ereignis erst ab Aktivierung und nie vor der
+# lokalen Uhr, Room._read) bleibt unveraendert und damit konservativ.
+WATCH_CLOCK_SKEW_MS = 30000
 # gleiche Regel wie EventSchema.event_id in app/api/sync/live-rooms/route.ts
 EVENT_ID_RE = re.compile(r"[A-Za-z0-9:_.-]{3,200}")
 
@@ -68,7 +76,8 @@ EVENT_ID_RE = re.compile(r"[A-Za-z0-9:_.-]{3,200}")
 def watch_index(snapshot, now):
     """EULER-ONLY-0540 Punkt 10: Watchlist -> ({sec_uid: (ref, activated_ms)}, vollstaendig).
 
-    * Gesamtantwort unvollstaendig (Zaehler passt nicht, kein Stand, aelter als 5 Min.): keine Markierung.
+    * Gesamtantwort unvollstaendig (Zaehler passt nicht, kein Stand, aelter als 5 Min. oder mehr als 30 s in der
+      Zukunft der lokalen Uhr, WATCH_CLOCK_SKEW_MS): keine Markierung.
     * Einzelne ungueltige Zeilen fallen weg und machen den Stand "unvollstaendig".
     * Widerspruechliche Identitaeten (eine sec_uid mit zwei IDs, eine ID mit zwei sec_uid): beide raus.
     Wirft nie fuer einzelne Zeilen, damit Raumwerte (Zuschauer, Likes) weiter verarbeitet werden."""
@@ -78,7 +87,7 @@ def watch_index(snapshot, now):
     except (TypeError, KeyError, ValueError, AttributeError):
         return {}, False
     if (not isinstance(items, list) or type(count) is not int or len(items) != count
-            or not 0 <= now - generated <= WATCH_MAX_AGE_MS):
+            or not -WATCH_CLOCK_SKEW_MS <= now - generated <= WATCH_MAX_AGE_MS):
         return {}, False
     complete = True
     by_sec, by_ref = {}, {}
@@ -151,11 +160,78 @@ def as_int(value):
     return int(value or 0)
 
 
+def series_id(value):
+    """SERIENID-1420 (Buero 24.12.): Serienkennung (groupId bzw. msgId) nur aus str oder int, sonst ValueError
+    (zaehlt in convert() als "invalid"). Vertrag: supporter_gifts nimmt group_id/message_id als Ganzzahl aus den
+    TikTokLive-Protobuf-Objekten. Dass Euler sie als Zeichenkette liefert, ist bisher nur aus den Testdaten bekannt
+    (ein Euler-Schema dazu fehlt, EULER.md). bool (True -> 1) und float (1.0, 1.9 -> 1) sind nie gueltige Kennungen
+    und duerfen die gueltige Serie 1 nicht belegen.
+    SERIENTEST-1615: eine nicht leere Zeichenkette muss nach strip() eine ASCII-Dezimalzahl sein (optional "-"); "+1",
+    "1_0" oder Vollbreiten-/andere Unicode-Ziffern, die int() annimmt, kollidierten sonst mit Serie 1 bzw. 10.
+    Gueltige Werte, Leerraum aussen, fuehrende Nullen, negative Werte (-> kein Ereignis), "0", leer und fehlend
+    unveraendert wie as_int (int(x or 0))."""
+    if value is not None and type(value) not in (str, int):
+        raise ValueError("invalid_series_id")
+    if type(value) is str and value and not re.fullmatch(r"-?[0-9]+", value.strip()):
+        raise ValueError("invalid_series_id")
+    return as_int(value)
+
+
 def gift_name(value):
     if (isinstance(value, str) and 0 < len(value) <= 64
             and all(c in " '._-" or unicodedata.category(c)[0] in "LN" for c in value)):
         return value
     return None
+
+
+# ROOMINFO-DIAGNOSE (Entwurf 02, QUELLEN-1648): nur diese Feldpfade werden betrachtet; festgehalten werden
+# ausschliesslich Pfad und Datentyp (nie Werte). Unbekannte Felder werden nicht aufgelistet.
+ROOMINFO_BLAETTER = ("id", "id_str", "idStr", "roomId", "room_id", "owner_user_id", "ownerUserId", "create_time",
+                     "createTime", "start_time", "startTime", "status", "is_live", "isLive")
+ROOMINFO_PERSON = ("id", "id_str", "idStr", "numeric_uid", "numericUid", "sec_uid", "secUid", "unique_id",
+                   "uniqueId", "display_id", "displayId", "roomId", "room_id")
+ROOMINFO_PFADE = tuple(
+    pre + name
+    for pre in ("", "data.", "roomInfo.", "room_info.", "room.", "data.room_info.", "data.roomInfo.", "liveRoom.",
+                "data.liveRoom.", "data.room.")
+    for name in ROOMINFO_BLAETTER + tuple(o + "." + f for o in ("owner", "user", "anchor") for f in ROOMINFO_PERSON)
+    + ("owner", "user", "anchor"))
+ROOMINFO_MAX_BYTES = 200_000   # Bytes (UTF-8) der json-Zeichenkette
+
+
+def roominfo_typen(data):
+    """{pfad: typ} nur fuer vorhandene Pfade aus ROOMINFO_PFADE, plus "_form" fuer das Gesamtobjekt.
+    Typen: null, bool, int, float, str, list, dict. Nie ein Wert. Wirft nie."""
+    try:
+        if isinstance(data, str):                       # SDK: customEvent mit json-Zeichenkette
+            if len(data) > ROOMINFO_MAX_BYTES or len(data.encode("utf-8", "surrogatepass")) > ROOMINFO_MAX_BYTES:
+                return {"_form": "zu_gross"}
+            try:
+                data = json.loads(data)
+            except (ValueError, RecursionError):
+                return {"_form": "unlesbar"}
+            form = "json_text"
+        else:
+            form = "objekt"
+        if not isinstance(data, dict):
+            return {"_form": form + "_kein_objekt"}
+        out = {"_form": form}
+        for pfad in ROOMINFO_PFADE:
+            knoten, da = data, True
+            for teil in pfad.split("."):
+                if isinstance(knoten, dict) and teil in knoten:
+                    knoten = knoten[teil]
+                else:
+                    da = False
+                    break
+            if da:
+                out[pfad] = ("null" if knoten is None else "bool" if isinstance(knoten, bool)
+                             else "int" if isinstance(knoten, int) else "float" if isinstance(knoten, float)
+                             else "str" if isinstance(knoten, str) else "list" if isinstance(knoten, list)
+                             else "dict" if isinstance(knoten, dict) else "anders")
+        return out
+    except Exception:                                   # noqa: BLE001 - Diagnose darf nie stoeren
+        return {"_form": "fehler"}
 
 
 class Room:
@@ -185,6 +261,7 @@ class Room:
         self.stats = Counter()
         self.seen = seen if isinstance(seen, set) else set()  # Schluessel (market, event_id) wie Tally.seen_ids
         self.watch_complete = None
+        self.roominfo_typen = None   # ROOMINFO-DIAGNOSE: nur die ERSTE roomInfo-Nachricht dieses Raums
 
     def convert(self, bundle, snapshot, now, *, realtime=False, enqueue=None, enqueue_frist_s=None, enqueue_bis=None):
         watch, complete = watch_index(snapshot, now)
@@ -219,7 +296,14 @@ class Room:
         return rows
 
     def _read(self, message, now, watch, realtime, metrics, events):
-        kind, data = message["type"], message["data"]
+        kind = message["type"]
+        # ROOMINFO-1848 (TESTHYPOTHESE aus SDK-Typ TikTokJsonEvent, nicht belegt, dass Euler roomInfo so schickt):
+        # fehlt "data", gilt bei roomInfo eine Zeichenkette in "json" als Nutzlast. "data" gewinnt immer; alle
+        # anderen Typen und json ohne Zeichenkette wie bisher (KeyError -> ungueltig). Kein Wert, kein Raumbeleg.
+        if kind == "roomInfo" and "data" not in message and isinstance(message.get("json"), str):
+            data = message["json"]
+        else:
+            data = message["data"]
         if kind == "workerInfo" and (not isinstance(data, dict) or data.get("schemaVersion") != "v3"):
             raise RuntimeError("wrong_schema")
         if kind == "room.status":
@@ -237,6 +321,11 @@ class Room:
             header = data.get("common")
             if isinstance(header, dict) and header.get("roomId") not in (None, self.base["room_id"]):
                 raise RuntimeError("wrong_room")
+        if kind == "roomInfo":
+            # ROOMINFO-DIAGNOSE: nur Pfad + Typ der ersten Nachricht; bleibt kein Raumbeleg, kein Ereignis
+            self.stats["roominfo"] += 1
+            if self.roominfo_typen is None:
+                self.roominfo_typen = roominfo_typen(data)
         if kind not in ("WebcastGiftMessage", "WebcastMemberMessage",
                         "WebcastRoomUserSeqMessage", "WebcastLikeMessage"):
             self.stats["ignored"] += 1
@@ -322,7 +411,8 @@ class Room:
                 self.stats["recipient_conflict"] += 1
                 role = "unknown"
             # Punkt 2: Serie wie supporter_gifts: int(group_id) or int(message_id), <= 0 -> kein Ereignis
-            series = as_int(data.get("groupId")) or as_int(common.get("msgId"))
+            # SERIENID-1420/SERIENTEST-1615: nur int oder ASCII-Dezimal-str als Kennung, sonst invalid
+            series = series_id(data.get("groupId")) or series_id(common.get("msgId"))
             if series <= 0:
                 self.stats["no_event_id"] += 1
                 return
@@ -812,7 +902,8 @@ def probe(room, handle, api_key, *, control_dir, approved, reserve_once, watchli
         beleg = room.stats.get("raumbeleg", 0) > beleg_vorher
         return {"zustand": "verbunden" if beleg else "euler_ungeprueft", "raumbeleg": beleg,
                 "ereignisse": sum(v for k, v in report.items() if k == "visit" or k.startswith("gift_")),
-                "observed": dict(report), "diagnostics": dict(room.stats), **extra}
+                "observed": dict(report), "diagnostics": dict(room.stats),
+                "roominfo_typen": dict(room.roominfo_typen) if room.roominfo_typen else None, **extra}
     try:
         # Never pass the URL, headers, raw exception or raw frames to application logs.
         logger = logging.Logger("zoe.euler.private", level=logging.CRITICAL + 1)
@@ -998,8 +1089,11 @@ def euler_einmal(room, handle, api_key, *, control_dir, approved, watchlist, kon
         if isinstance(erg, (KeyboardInterrupt, SystemExit)):
             raise erg  # Abbruch nach gesetztem Halt weitergeben
         if isinstance(erg, dict):
-            return {k: erg[k] for k in ("zustand", "grund", "raumbeleg", "ereignisse", "observed", "diagnostics", "ende")
-                    if k in erg}
+            aus = {k: erg[k] for k in ("zustand", "grund", "raumbeleg", "ereignisse", "observed", "diagnostics", "ende")
+                   if k in erg}
+            if erg.get("roominfo_typen"):              # ROOMINFO-DIAGNOSE: nur Pfad/Typ, nur wenn vorhanden
+                aus["roominfo_typen"] = erg["roominfo_typen"]
+            return aus
         # Codex-P2: nur feste, eigene Fehlercodes zurueckgeben, nie beliebigen Ausnahmetext (koennte Geheimnis sein)
         text = str(erg)
         aus = {"zustand": z, "grund": text if text in FESTE_GRUENDE or re.fullmatch(r"source_stop_[0-9]{1,5}", text)

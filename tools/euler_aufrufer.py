@@ -347,6 +347,58 @@ def zuteilung_lesen(pfad: Path, jetzt_ms: int, *, max_raeume=MAX_RAEUME_STANDARD
     return out if max_raeume is None else out[:max_raeume]
 
 
+ROOMINFO_DATEI = "roominfo_typen.json"
+ROOMINFO_TYPEN = frozenset(("null", "bool", "int", "float", "str", "list", "dict", "anders"))
+ROOMINFO_FORMEN = frozenset(("objekt", "json_text", "objekt_kein_objekt", "json_text_kein_objekt", "zu_gross",
+                             "unlesbar", "fehler"))
+
+
+def roominfo_festhalten(kontroll_ordner, typen, markt, pfade) -> bool:
+    """ROOMINFO-DIAGNOSE: zaehlt je Markt (pfad, typ)-Paare und Formen in kontroll_ordner/roominfo_typen.json.
+    Nur Pfade aus der festen Liste des Adapters, nur feste Typnamen; nie Werte, nie Raum/Handle. Wirft nie."""
+    try:
+        if markt not in ("DE", "FR") or not isinstance(typen, dict):
+            return False
+        form = typen.get("_form")
+        paare = [(k, v) for k, v in typen.items() if k != "_form"]
+        if form not in ROOMINFO_FORMEN or any(k not in pfade or v not in ROOMINFO_TYPEN for k, v in paare):
+            return False                               # Unerwartetes nie ablegen
+        if not _kein_reparse(Path(kontroll_ordner)):
+            return False
+        ziel = Path(kontroll_ordner) / ROOMINFO_DATEI
+        try:
+            alt = json.loads(_lesen_ohne_umleitung(ziel).decode("ascii"))
+        except FileNotFoundError:
+            alt = {}
+        if not (isinstance(alt, dict) and alt.get("v") in (None, 1)):
+            return False
+        roh = alt.get("maerkte") if isinstance(alt.get("maerkte"), dict) else {}
+
+        def zahl(x):
+            return x if type(x) is int and 0 <= x < 10 ** 9 else 0
+
+        def bereinigt(mm):
+            """nur erlaubtes Schema: feste Formen, feste pfad=typ-Paare, ganze Zaehler; alles andere faellt weg"""
+            mm = mm if isinstance(mm, dict) else {}
+            fo = mm.get("formen") if isinstance(mm.get("formen"), dict) else {}
+            fe = mm.get("felder") if isinstance(mm.get("felder"), dict) else {}
+            return {"nachrichten": zahl(mm.get("nachrichten")),
+                    "formen": {k: zahl(v) for k, v in fo.items() if isinstance(k, str) and k in ROOMINFO_FORMEN},
+                    "felder": {k: zahl(v) for k, v in fe.items() if isinstance(k, str)
+                               and k.rpartition("=")[0] in pfade and k.rpartition("=")[2] in ROOMINFO_TYPEN}}
+        maerkte = {k: bereinigt(roh.get(k)) for k in ("DE", "FR") if k in roh or k == markt}
+        mk = maerkte[markt]
+        mk["nachrichten"] += 1
+        mk["formen"][form] = mk["formen"].get(form, 0) + 1
+        for k, v in paare:
+            mk["felder"][k + "=" + v] = mk["felder"].get(k + "=" + v, 0) + 1
+        daten = json.dumps({"v": 1, "maerkte": maerkte}, ensure_ascii=True, sort_keys=True).encode("ascii")
+        S._atomar_schreiben(ziel, daten)
+        return True
+    except Exception:                                  # noqa: BLE001 - Diagnose darf den Lauf nie stoeren
+        return False
+
+
 class Laufsperre:
     def __init__(self, ordner: Path):
         self.spool_hilfe = S.Spool(ordner)            # gleiche Sperrmechanik und Ortspruefung
@@ -908,6 +960,10 @@ def lauf(*, aktiv, ze, spool: S.Spool, kontroll_ordner, halt_ordner, zuteilung_p
                 alarm_fn("vorbehalt_nicht_entfernt")   # bleibt liegen; watch_reparatur.txt und Vorbehalt halten
                 halt = lauf_gesperrt = True            # den Versand dieses Laufs an (konservativ)
                 break
+            # ROOMINFO-DIAGNOSE (nach Halt-Entscheidung und Vorbehalt): nur lokal, nur Pfad/Typ, ohne Wirkung
+            if isinstance(erg, dict) and erg.get("roominfo_typen"):
+                _sicher(lambda: roominfo_festhalten(kontroll_ordner, erg["roominfo_typen"], m,
+                                                    frozenset(getattr(ze, "ROOMINFO_PFADE", ()))), False)
             # 2) Watchlist am Laufende; sonst Buendel dauerhaft herabsetzen
             wc = room is not None and getattr(room, "watch_complete_lauf", None) is True
             watch_ok[(m, r["room_id"])] = wc

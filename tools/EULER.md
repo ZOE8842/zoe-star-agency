@@ -35,9 +35,12 @@ Angeglichen an supporter_gifts.py: Empfaenger ueber toUser.id gegen host_id (ohn
 
 Maßstab: laufendes `supporter_gifts.py` (SHA 5883100b…). Angeglichen sind die Punkte 1 bis 7 aus dem Abgleich:
 Host nur mit `host_is_clear` (Host-ID, `host_sec_uid == creator_id`), Serie `int(groupId) or int(msgId)`
-(<= 0: kein Ereignis), Duplikatschutz je Lauf über `(market, event_id)`, keine msgId-Pflicht,
+(<= 0: kein Ereignis; bewusst strenger als supporter_gifts, SERIENID-1420/SERIENTEST-1615: Kennung nur als `int` oder
+als Zeichenkette mit ASCII-Dezimalzahl, optional `-`, Leerraum außen erlaubt; `bool`, `float`, `"+1"`, `"1_0"` und
+Vollbreiten-/Unicode-Ziffern zählen als invalid und belegen keine Serie; Zeichenketten bei Euler sind bisher nur aus
+Testdaten bekannt), Duplikatschutz je Lauf über `(market, event_id)`, keine msgId-Pflicht,
 offen nur bei `gift.type == 1` und `repeatEnd != 1`, unbelegte Anzahl → kein Datensatz, ID nicht gemerkt (EULER-0608, bewusst anders als supporter_gifts), `Anzahl × diamondCount` 0 bis 100.000.000.
-Zahlen werden genau wie dort mit `int(x or 0)` gewandelt.
+Zahlen werden genau wie dort mit `int(x or 0)` gewandelt (für die Serienkennung nach der obigen Typprüfung).
 
 Pflicht bei einer späteren Integration: Der Laufrahmen übergibt allen `Room`-Instanzen eines Laufs
 dieselbe Menge `seen`. Die Abbildung von `streakable`/`streaking` auf Euler v3 ist noch nicht an echten
@@ -52,7 +55,7 @@ Gleichheitstests: `tools/test_zoe_euler_angleich.py` lädt `supporter_gifts.py` 
 - P1: Empfänger-ID passt zum Host, gültige Empfänger-secUid widerspricht → unknown (kein Host, kein Host-Alarm).
 - 8: Quellzeit wie `source_time` (s/ms), ohne Zeitbeleg kein Ereignis, vor Sitzungsbeginn oder Watchlist-Aktivierung verwerfen, `occurred_at = min(Quellzeit, Ankunft)`.
 - 9: Echtzeit nur ab Verbindungsbeginn − 5 s und höchstens 60 s alt.
-- 10: Watchlist zeilenweise; ungültige Zeilen fallen weg (`watch_complete = False`), widersprüchliche Identitäten (auch über ungültige Zeilen) fallen ganz weg, unvollständige Gesamtantwort oder älter als 5 Min. → keine Markierung.
+- 10: Watchlist zeilenweise; ungültige Zeilen fallen weg (`watch_complete = False`), widersprüchliche Identitäten (auch über ungültige Zeilen) fallen ganz weg, unvollständige Gesamtantwort, älter als 5 Min. oder mehr als 30 s in der Zukunft der lokalen Uhr (`WATCH_CLOCK_SKEW_MS`, Entwurf Uhr-Toleranz) → keine Markierung. Die Liste wird je Raumversuch (`probe`) einmal geholt und nicht verlängert; läuft sie während des Lesens ab, bleiben Ereignisse unmarkiert und `watch_complete_lauf` bleibt falsch. Eine spätere neue Liste (direkter `convert`-Aufruf) markiert nur neue Ereignisse und heilt den Lauf nicht.
 - 11: fehlende Host-ID → unknown; Raumzulassung bleibt streng.
 - Laufrahmen `EulerLauf`: eine `seen`-Menge, je Raum-ID höchstens ein Leser, Raum bleibt im Lauf einem Markt zugeordnet, nur Quelle `euler`, kein Rückfall. Er fordert keine Scouting-Freigabe; Raumfreigabe/eindeutige Sitzung und die Sperre prüft der Aufrufer (probe.guard).
 - EULER-0608: Ohne belegte Menge (fehlend, 0, ungültig, Kommazahl) wird kein Datensatz ausgegeben und die ID nicht gemerkt (`count_unbelegt`). Die erste gültige Meldung derselben Serie zählt genau einmal. Keine künstliche 1.
