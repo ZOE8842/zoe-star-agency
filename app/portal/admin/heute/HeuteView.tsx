@@ -167,9 +167,12 @@ export function HeuteView({
           <span aria-current="page" className="flex min-h-[52px] flex-1 items-center justify-center font-semibold text-champagne">
             Heute
           </span>
-          <a href="#live" className="flex min-h-[52px] flex-1 items-center justify-center text-cream/75">
-            LIVE
-          </a>
+          {state.kind === "ok" ? (
+            <a href="#live" className="flex min-h-[52px] flex-1 items-center justify-center text-cream/75">LIVE</a>
+          ) : (
+            <span className="flex min-h-[52px] flex-1 items-center justify-center text-cream/45"
+              title="Für diese Region liegen keine LIVE-Daten vor" aria-disabled="true">LIVE</span>
+          )}
           <Link href="/portal/admin" className="flex min-h-[52px] flex-1 items-center justify-center text-cream/75">
             Mehr
           </Link>

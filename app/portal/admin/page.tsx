@@ -138,13 +138,15 @@ export default async function AdminPage({
       ? supabase.from("support_tickets")
           .select("id, subject, status, created_at, creator_id")
           .order("created_at", { ascending: false }).limit(5)
-      : Promise.resolve({ data: [] }),
+      : Promise.resolve({ data: [], error: null }),
   ]);
 
   const totalUsers = totalUsersRes.count ?? 0;
   const activeCreators = activeCreatorsRes.count ?? 0;
-  const openTickets = openTicketsRes.count ?? 0;
-  const openInvites = openInvitesRes.count ?? 0;
+  const openTickets = openTicketsRes.count;
+  const hasOpenTickets = (openTickets ?? 0) > 0;
+  const openInvites = openInvitesRes.count;
+  const openItems = openTickets == null || openInvites == null ? null : openInvites + openTickets;
   const upcomingEvents = upcomingEventsRes.count ?? 0;
   const recentSignups = recentSignupsRes.data ?? [];
   const recentInvites = recentInvitesRes.data ?? [];
@@ -669,8 +671,8 @@ export default async function AdminPage({
         <AdminSection
           title="Netzwerk-Zahlen"
           hint={`${totalUsers} Users · ${activeCreators} aktive Creator · ${upcomingEvents} Events`}
-          badge={isAdmin && (openInvites + openTickets) > 0 ? openInvites + openTickets : null}
-          warn={isAdmin && openTickets > 0}
+          badge={isAdmin && openItems ? openItems : null}
+          warn={isAdmin && hasOpenTickets}
         >
           <div className={`grid grid-cols-2 ${isAdmin ? "md:grid-cols-5" : "md:grid-cols-3"} gap-3 md:gap-4`}>
             <Stat
@@ -680,11 +682,11 @@ export default async function AdminPage({
             />
             <Stat label={t("admin.stat_active_creators")} value={activeCreators} href="/portal/admin/users" />
             {isAdmin && (
-              <Stat label={t("admin.stat_open_invites")} value={openInvites} href="/portal/admin/invites" highlight={openInvites > 0} />
+              <Stat label={t("admin.stat_open_invites")} value={openInvites} href="/portal/admin/invites" highlight={(openInvites ?? 0) > 0} />
             )}
             <Stat label={t("admin.stat_events_open")} value={upcomingEvents} href="/portal/admin/events" />
             {isAdmin && (
-              <Stat label={t("admin.stat_tickets_open")} value={openTickets} href="/portal/admin/users" highlight={openTickets > 0} />
+              <Stat label={t("admin.stat_tickets_open")} value={openTickets} href="/portal/admin/tickets?status=offen" highlight={hasOpenTickets} />
             )}
           </div>
         </AdminSection>
@@ -914,14 +916,16 @@ export default async function AdminPage({
         <AdminSection
           title="Support-Anfragen"
           hint="Letzte Tickets · offen · in Bearbeitung · erledigt"
-          badge={openTickets > 0 ? openTickets : null}
-          warn={openTickets > 0}
+          badge={hasOpenTickets ? openTickets : null}
+          warn={hasOpenTickets}
         >
           <div className="flex items-center justify-between mb-4">
             <p className="eyebrow">{t("admin.recent_tickets")}</p>
-            <Link href="/portal/support" className="text-champagne text-[10px] uppercase tracking-[0.2em] hover:text-champagne-300">{t("common.all_link")}</Link>
+            <Link href="/portal/admin/tickets" className="text-champagne text-[10px] uppercase tracking-[0.2em] hover:text-champagne-300">{t("common.all_link")}</Link>
           </div>
-          {recentTickets.length === 0 ? (
+          {recentTicketsRes.error ? (
+            <p className="editorial-empty" role="status">Die Anfragen konnten nicht geladen werden.</p>
+          ) : recentTickets.length === 0 ? (
             <p className="editorial-empty">{t("admin.empty_tickets")}</p>
           ) : (
             <ul className="space-y-2">
@@ -947,14 +951,14 @@ export default async function AdminPage({
   );
 }
 
-function Stat({ label, value, href, highlight }: { label: string; value: number; href: string; highlight?: boolean }) {
+function Stat({ label, value, href, highlight }: { label: string; value: number | null; href: string; highlight?: boolean }) {
   return (
     <Link
       href={href}
       className={`group card-lift border p-5 md:p-6 ${highlight ? "border-champagne bg-champagne/5" : "border-champagne/15 hover:border-champagne hover:bg-champagne/5"}`}
     >
       <p className="text-cream/55 text-[10px] uppercase tracking-[0.25em] mb-4 leading-tight">{label}</p>
-      <p className={`font-display italic font-black text-4xl md:text-5xl ${highlight ? "text-champagne" : "text-cream group-hover:text-champagne"} transition-colors`}>{value}</p>
+      <p className={`font-display italic font-black text-4xl md:text-5xl ${highlight ? "text-champagne" : "text-cream group-hover:text-champagne"} transition-colors`}>{value ?? <span aria-label="Anzahl unbekannt">–</span>}</p>
     </Link>
   );
 }
