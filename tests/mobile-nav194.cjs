@@ -75,7 +75,7 @@ async function check(browser,width,height,pwa){
   await tap('dialog [data-a='+ziel+']')
   await page.locator('dialog[open]').waitFor({state:'hidden'})
   await page.locator('.tabs button').first().waitFor()
-  assert((await page.locator('.tabs button').count())>=2,ziel+': keine Tabs')
+  assert((await page.locator('.tabs button:visible').count())>=2,ziel+': keine Tabs')
   await expectTargets('.tools button,.tools select,.tabs button')
  }
  await tap('[data-a=go-live]:visible')
