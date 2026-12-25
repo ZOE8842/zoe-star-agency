@@ -38,26 +38,41 @@ export default async function GroupChatPage({ params, searchParams }: Props) {
   const isStaff = isAdmin || isManager;
   const sr = srClient();
 
-  // Member-Gate via Service-Role
-  const { data: member, error: memberError } = await sr
+  const { seite } = await searchParams;
+  const page = typeof seite === "string" && /^[1-9]\d{0,6}$/.test(seite) ? Number(seite) : 1;
+  const retry = `/portal/inbox/group/${encodeURIComponent(id)}${page > 1 ? "?seite=" + page : ""}`;
+  const unavailable = () => (
+    <main className="container-luxe py-12">
+      <p role="alert">Die Gruppe konnte nicht geladen werden.</p>
+      <nav className="mt-4 flex flex-wrap gap-5 text-champagne">
+        <a className="py-3" href={retry}>Erneut versuchen</a>
+        <Link prefetch={false} className="py-3" href="/portal/inbox?tab=groups">Zur Gruppenübersicht</Link>
+      </nav>
+    </main>
+  );
+
+  // Erst nach bestätigter Mitgliedschaft bzw. Adminrolle den Chat laden.
+  const membership = await Promise.resolve(sr
     .from("conversation_members")
     .select("id, role")
     .eq("conversation_id", id)
     .eq("profile_id", profile.id)
-    .maybeSingle();
-  if (!isAdmin && (memberError || !member)) notFound();
+    .maybeSingle()).catch(() => null);
+  if (!membership || membership.error) return unavailable();
+  const member = membership.data;
+  if (!isAdmin && !member) notFound();
 
-  const { data: conv } = await sr
+  const conversation = await Promise.resolve(sr
     .from("conversations")
     .select("id, type, title, created_at, last_message_at")
     .eq("id", id)
-    .maybeSingle();
+    .maybeSingle()).catch(() => null);
+  if (!conversation || conversation.error) return unavailable();
+  const conv = conversation.data;
   if (!conv || !["group", "channel", "event"].includes(conv.type)) notFound();
 
   // Messages laden — Service-Role, weil messages-RLS fuer Creator nur
   // eigene direct + broadcasts liefert; Gruppen-Messages wuerden gefiltert.
-  const { seite } = await searchParams;
-  const page = typeof seite === "string" && /^[1-9]\d{0,6}$/.test(seite) ? Number(seite) : 1;
   const size = 50;
   const offset = (page - 1) * size;
   const latest = `/portal/inbox/group/${conv.id}`;
@@ -130,13 +145,13 @@ export default async function GroupChatPage({ params, searchParams }: Props) {
   const senderMap = new Map<string, string>();
   profileMap.forEach((p, id) => senderMap.set(id, formatPartnerLabel(p)));
 
-  // Mark-Read: synchron mit revalidatePath. Defensive — markConversationRead
-  // soll nie die Detail-Page crashen.
+  let readFailed = false;
   if (member && page === 1 && msgs.length > 0) {
     try {
-      await markConversationRead(id, msgs[msgs.length - 1].sent_at);
-    } catch (e) {
-      console.error("[group-detail] markConversationRead failed:", e);
+      const result = await markConversationRead(id, msgs[msgs.length - 1].sent_at);
+      readFailed = !result.ok;
+    } catch {
+      readFailed = true;
     }
   }
 
@@ -203,6 +218,7 @@ export default async function GroupChatPage({ params, searchParams }: Props) {
           {pastEnd ? <p role="status">Auf dieser Seite gibt es keine Nachrichten mehr.</p>
             : failed ? <p role="alert">Nachrichten konnten nicht vollständig geladen werden. Bitte neu laden.</p>
             : null}
+          {readFailed && <p role="status">Lesestand konnte nicht bestätigt werden. Bitte neu laden.</p>}
           {ackFailed && <p role="status">Bestätigungen konnten nicht vollständig geladen werden.</p>}
           {msgs.map((m) => {
             const isFromMe = m.sender_id === profile.id;

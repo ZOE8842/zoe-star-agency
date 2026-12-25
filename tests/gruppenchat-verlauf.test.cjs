@@ -32,6 +32,9 @@ function fixture({fault="",n=230,staff=false,member=true,large=false}={}){
       not(){return chain;},
       in(k,ids){filters[k]=ids;return chain;},
       async maybeSingle(){
+        if(fault==="lookup-"+table)return {error:{message:"internal"}};
+        if(fault==="throw-"+table)throw Error("internal");
+        if(fault==="missing-group" && table==="conversations")return {data:null};
         if(table==="conversation_members")return {data:member?{id:"cm"}:null};
         if(table==="conversations")return {data:{id:"g",type:"group",title:"Beispiel"}};
         throw Error(table);
@@ -76,7 +79,7 @@ function fixture({fault="",n=230,staff=false,member=true,large=false}={}){
     "@supabase/supabase-js":{createClient:()=>sr},
     "@/lib/supabase/auth-helpers":{getAuthedProfile:async()=>({profile})},
     "@/components/PortalNav":{PortalNav:()=>null},
-    "@/lib/inbox/conversations":{markConversationRead:async(...args)=>{marks.push(args)}},
+    "@/lib/inbox/conversations":{markConversationRead:async(...args)=>{marks.push(args);if(fault==="read-throw")throw Error("internal");return {ok:fault!=="read-failed"}}},
     "@/lib/inbox/profile-labels":{loadProfileLabels:async()=>new Map(),formatPartnerLabel:()=>""},
     "./GroupReplyForm":{GroupReplyForm:p=>p.viewingHistory?"history":"current"},
     "@/components/inbox/GroupMembersDisclosure":{GroupMembersDisclosure:p=>"members="+p.members.length},
@@ -246,5 +249,30 @@ test("Ohne Bestätigung kein Zeitstempel und kein Gruppeneintrag für Direktnach
     assert.equal((await f.submit()).ok,false);
     assert.equal(f.updates.length,0);
     assert.equal(f.writes.length,fault==="insert"?1:0);
+  }
+});
+
+test("Gruppendetail trennt Lesefehler von fehlender Gruppe oder Mitgliedschaft",async()=>{
+  for (const table of ["conversation_members","conversations"]) for (const prefix of ["lookup-","throw-"]) {
+    const f=fixture({fault:prefix+table});
+    const html=await f.render("2");
+    assert.match(html,/role="alert"/);
+    assert.match(html,/href="\/portal\/inbox\?tab=groups"/);
+    assert.match(html,/href="\/portal\/inbox\/group\/g\?seite=2"/);
+    assert.doesNotMatch(html,/internal|M-230|Beispiel/);
+    assert.deepEqual(f.calls,[]);
+    assert.deepEqual(f.marks,[]);
+  }
+  await assert.rejects(fixture({fault:"missing-group"}).render(),/404/);
+});
+test("Nicht bestätigter Gruppenlesestand lässt den Verlauf sichtbar",async()=>{
+  for (const fault of ["read-throw","read-failed",""]) {
+    const f=fixture({fault});
+    const html=await f.render();
+    assert.match(html,/M-230!/);
+    assert.equal(html.includes("Lesestand konnte nicht bestätigt werden"),!!fault);
+    assert.doesNotMatch(html,/internal/);
+    assert.doesNotMatch(await f.render("2"),/Lesestand konnte nicht/);
+    assert.equal(f.marks.length,1);
   }
 });

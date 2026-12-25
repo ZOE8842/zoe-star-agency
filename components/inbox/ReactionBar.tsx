@@ -17,39 +17,34 @@ interface Props {
 const EMOJI_PALETTE = ["👍", "❤️", "🔥", "🎉", "👀", "🙌"];
 
 export function ReactionBar({ messageId, initialReactions }: Props) {
-  const [reactions, setReactions] = useState<ReactionGroup[]>(initialReactions);
   const [showPalette, setShowPalette] = useState(false);
-  const [, startTransition] = useTransition();
+  const [failed, setFailed] = useState(false);
+  const [pending, startTransition] = useTransition();
 
+  // Nach erfolgreichem Speichern liefert revalidatePath den neuen Stand.
+  // Auch bei einem Verbindungsabbruch bleibt nur der bestätigte Zähler sichtbar.
   const click = (emoji: string) => {
-    // optimistisches UI
-    setReactions((rs) => {
-      const found = rs.find((r) => r.emoji === emoji);
-      if (found) {
-        if (found.reacted_by_me) {
-          if (found.count <= 1) return rs.filter((r) => r.emoji !== emoji);
-          return rs.map((r) =>
-            r.emoji === emoji ? { ...r, count: r.count - 1, reacted_by_me: false } : r,
-          );
-        }
-        return rs.map((r) =>
-          r.emoji === emoji ? { ...r, count: r.count + 1, reacted_by_me: true } : r,
-        );
-      }
-      return [...rs, { emoji, count: 1, reacted_by_me: true }];
-    });
+    if (pending) return;
     setShowPalette(false);
+    setFailed(false);
     startTransition(async () => {
-      await toggleReaction(messageId, emoji);
+      try {
+        const result = await toggleReaction(messageId, emoji);
+        if (!result.ok) setFailed(true);
+      } catch {
+        setFailed(true);
+      }
     });
   };
 
   return (
     <div className="flex items-center gap-1.5 flex-wrap mt-3">
-      {reactions.map((r) => (
+      {initialReactions.map((r) => (
         <button
           key={r.emoji}
           type="button"
+          disabled={pending}
+          aria-pressed={r.reacted_by_me}
           onClick={() => click(r.emoji)}
           className={`inline-flex items-center gap-1.5 px-2.5 py-1 text-xs border transition-colors ${
             r.reacted_by_me
@@ -61,23 +56,26 @@ export function ReactionBar({ messageId, initialReactions }: Props) {
           <span className="text-[11px]">{r.count}</span>
         </button>
       ))}
-      <div className="relative">
+      <div className="contents">
         <button
           type="button"
+          disabled={pending}
+          aria-expanded={showPalette}
           onClick={() => setShowPalette((v) => !v)}
-          className="inline-flex items-center justify-center w-7 h-7 border border-champagne/15 hover:border-champagne/40 text-cream/55 text-xs"
+          className="inline-flex items-center justify-center w-10 h-10 border border-champagne/15 hover:border-champagne/40 text-cream/55 text-xs"
           aria-label="Reaktion hinzufuegen"
         >
           +
         </button>
         {showPalette && (
-          <div className="absolute z-20 left-0 mt-1 flex gap-0.5 border border-champagne/30 bg-ink p-1 shadow-xl">
+          <div className="flex basis-full flex-wrap gap-1">
             {EMOJI_PALETTE.map((e) => (
               <button
                 key={e}
                 type="button"
                 onClick={() => click(e)}
-                className="px-2 py-1 hover:bg-champagne/10 transition-colors"
+                aria-pressed={initialReactions.some(r => r.emoji === e && r.reacted_by_me)}
+                className="min-w-10 min-h-10 hover:bg-champagne/10 transition-colors"
               >
                 {e}
               </button>
@@ -85,6 +83,8 @@ export function ReactionBar({ messageId, initialReactions }: Props) {
           </div>
         )}
       </div>
+      {pending && <p role="status" className="basis-full text-xs">Reaktion wird gespeichert…</p>}
+      {failed && <p role="alert" className="basis-full text-sm text-red-300">Reaktion nicht bestätigt. Bitte neu laden.</p>}
     </div>
   );
 }

@@ -94,7 +94,7 @@ export async function SystemNotificationsList({
         {rows.map((r) => {
           const unread = r.status === "unread";
           const inner = (
-            <div className={`flex items-start gap-4 p-4 md:p-5 transition-colors ${
+            <div className={`flex flex-col sm:flex-row items-start gap-2 sm:gap-4 p-4 md:p-5 transition-colors ${
               unread
                 ? "border border-champagne/30 bg-champagne/[0.03] hover:bg-champagne/[0.06]"
                 : "border border-cream/[0.08] hover:border-cream/15"
@@ -104,9 +104,9 @@ export async function SystemNotificationsList({
                   {TYPE_LABEL[r.type] ?? r.type}
                 </span>
               </div>
-              <div className="flex-1 min-w-0">
+              <div className="w-full sm:w-auto sm:flex-1 min-w-0">
                 <div className="flex items-baseline justify-between gap-3 flex-wrap mb-1.5">
-                  <p className={`text-sm md:text-base leading-tight ${unread ? "text-cream font-medium" : "text-cream/70"}`}>
+                  <p className={`text-sm md:text-base leading-tight [overflow-wrap:anywhere] ${unread ? "text-cream font-medium" : "text-cream/70"}`}>
                     {r.title}
                     {r.bundle_count > 1 && (
                       <span className="ml-2 text-champagne/70 text-xs">×{r.bundle_count}</span>
@@ -117,7 +117,7 @@ export async function SystemNotificationsList({
                   </span>
                 </div>
                 {r.body && (
-                  <p className="text-cream/55 text-xs md:text-sm leading-relaxed line-clamp-2">
+                  <p className="text-cream/55 text-xs md:text-sm leading-relaxed whitespace-pre-wrap [overflow-wrap:anywhere]">
                     {r.body}
                   </p>
                 )}

@@ -18,7 +18,7 @@ export async function toggleReaction(
   const { data: { user } } = await supabase.auth.getUser();
   if (!user) return { ok: false, error: "Nicht eingeloggt." };
 
-  const { data: existing } = await supabase
+  const { data: existing, error: readError } = await supabase
     .from("message_reactions")
     .select("id")
     .eq("message_id", messageId)
@@ -26,17 +26,15 @@ export async function toggleReaction(
     .eq("emoji", emoji)
     .maybeSingle();
 
-  if (existing) {
-    const { error } = await supabase
-      .from("message_reactions")
-      .delete()
-      .eq("id", existing.id);
-    if (error) return { ok: false, error: error.message };
-  } else {
-    const { error } = await supabase
-      .from("message_reactions")
-      .insert({ message_id: messageId, profile_id: user.id, emoji });
-    if (error) return { ok: false, error: error.message };
+  if (readError) return { ok: false, error: "Reaktionen konnten nicht geladen werden." };
+
+  const result = existing
+    ? await supabase.from("message_reactions").delete({ count: "exact" })
+      .eq("id", existing.id).eq("profile_id", user.id)
+    : await supabase.from("message_reactions")
+      .insert({ message_id: messageId, profile_id: user.id, emoji }, { count: "exact" });
+  if (result.error || result.count !== 1) {
+    return { ok: false, error: "Reaktion nicht bestätigt. Bitte neu laden." };
   }
 
   revalidatePath("/portal/inbox");

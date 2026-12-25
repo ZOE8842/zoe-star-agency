@@ -35,6 +35,8 @@ async function render(page=1,fault=""){
         const data=Array.from({length:Math.min(count,b+1)-a},(_,i)=>({
           id:"id"+(a+i),title:"Test-"+(a+i)+"!",status:i===0?"read":"unread",type:"event",
           created_at:"2026-01-01",bundle_count:1,
+          body:fault==="lang"?"Text "+"x".repeat(140)+"\nEnde des Hinweises":null,
+          link:fault==="lang" && i===1?"/portal/profile":null,
         }));
         if(fault==="short")data.pop();
         return {count,data};
@@ -102,4 +104,12 @@ test("Fehlende Bestätigung ergibt Warnung ohne Aktualisierungsschleife",async()
   const f=effect("conflict");f.show();await flush();
   assert.equal(f.updates.at(-1),true);
   assert.equal(f.refreshes.length,0);
+});
+
+test("Systemhinweise bleiben mit und ohne Ziel vollständig lesbar",async()=>{
+  const {html}=await render(1,"lang");
+  assert.doesNotMatch(html,/line-clamp/);
+  assert.match(html,/whitespace-pre-wrap/);
+  assert.match(html,/href="\/portal\/profile"/);
+  assert.equal(html.match(/Ende des Hinweises/g).length,15);
 });

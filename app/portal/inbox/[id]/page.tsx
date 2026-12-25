@@ -210,9 +210,9 @@ export default async function MessageDetailPage({
   const readSaved = await markDisplayedRead(displayed);
 
   // Reactions fuer aktuelle Message
-  const { data: reactionsRaw } = await supabase
+  const { data: reactionsRaw, error: reactionError, count: reactionCount } = await supabase
     .from("message_reactions")
-    .select("emoji, profile_id")
+    .select("emoji, profile_id", { count: "exact" })
     .eq("message_id", msg.id);
   const reactionAggregate = new Map<string, { count: number; reacted_by_me: boolean }>();
   for (const r of reactionsRaw ?? []) {
@@ -338,11 +338,10 @@ export default async function MessageDetailPage({
                     </div>
                   )}
                   {item.id === msg.id && (
-                    <div className={`mt-2 ${isFromMe ? "self-end" : "self-start"}`}>
-                      <ReactionBar
-                        messageId={msg.id}
-                        initialReactions={initialReactions}
-                      />
+                    <div className={`mt-2 max-w-full ${isFromMe ? "self-end" : "self-start"}`}>
+                      {reactionError || !reactionsRaw || reactionCount !== reactionsRaw.length
+                        ? <p role="status" className="text-sm">Reaktionen konnten nicht geladen werden.</p>
+                        : <ReactionBar messageId={msg.id} initialReactions={initialReactions} />}
                     </div>
                   )}
                 </div>

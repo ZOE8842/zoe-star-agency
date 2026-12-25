@@ -40,7 +40,7 @@ async function detail(params={},fault="",role="creator"){
         return {count:rows.length,data};
       },
       then(done){
-        if(table==="message_reactions")return done({data:[]});
+        if(table==="message_reactions")return done(fault==="reactions"?{error:{message:"internal"}}:{data:[],count:0});
         bodies.push(ids.length);
         if(fault==="legacy" && columns.includes("attachments"))return done({error:{code:"42703"}});
         const data=rows.filter(m=>ids.includes(m.id)).map(m=>columns.includes("attachments")?m:{...m,attachments:undefined});
@@ -124,4 +124,11 @@ test("Ladefehler und fehlende Nachricht unterscheiden",async()=>{
   assert.doesNotMatch(f.html,/internal/);
   assert.deepEqual(f.marked,[]);
   await assert.rejects(detail({},"absent"),/404/);
+});
+
+test("Fehlende Reaktionsdaten werden nicht als leer angezeigt",async()=>{
+  const {html}=await detail({},"reactions");
+  assert.match(html,/Reaktionen konnten nicht geladen/);
+  assert.match(html,/Text-1102!/);
+  assert.doesNotMatch(html,/internal/);
 });
