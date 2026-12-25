@@ -56,10 +56,10 @@ test('Supporter: nur zugeordnete Geschenke der Region, Gast/unbekannt getrennt',
 test('Event: keine Fristspalte -> immer "–", nächster Start nur als Hinweis', () => {
   const c = a.eventTask({title: 'Weihnachts-Match', startAt: '2026-12-24T18:00:00Z'}, true)
   assert.equal(c.value, null)
-  assert.equal(c.why, 'keine Fristspalte in der Quelle')
+  assert.equal(c.why, 'Keine Angabe zum Anmeldeschluss')
   assert.match(c.detail, /Weihnachts-Match, Start 24\.12\.26, 19:00/)
-  assert.equal(a.eventTask(null, true).detail, 'kein offener Event geplant')
-  assert.equal(a.eventTask(null, false).detail, 'Events nicht lesbar')
+  assert.equal(a.eventTask(null, true).detail, 'Kein bevorstehendes offenes Event.')
+  assert.equal(a.eventTask(null, false).detail, 'Events konnten nicht geladen werden.')
 })
 
 test('Seite: Karten nur für freigegebene Admins, Sitzungs-Client, keine Schreibaufrufe', () => {

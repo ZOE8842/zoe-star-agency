@@ -70,13 +70,17 @@ export function supporterTask(
   };
 }
 
-// ---- 4. Nächste Eventfrist (events hat keine Fristspalte, nur start_at) ----
-export function eventTask(next: { title: string; startAt: string } | null, readable: boolean): TaskCard {
-  const base = { key: "event" as const, title: "Nächste Eventfrist", href: "/portal/admin/events", action: "Zu den Events" };
-  const start = next && Number.isFinite(Date.parse(next.startAt))
-    ? `nächster offener Event: ${next.title.slice(0, 60)}, Start ${dt(Date.parse(next.startAt))}`
-    : readable ? "kein offener Event geplant" : "Events nicht lesbar";
-  return { ...base, value: null, why: "keine Fristspalte in der Quelle", detail: start };
+// ---- 4. Eventbeginn (events enthält start_at, keinen Anmeldeschluss) ----
+export function eventTask(next: { title: string; startAt: string | null } | null, readable: boolean): TaskCard {
+  const base = { key: "event" as const, title: "Nächstes offenes Event", href: "/portal/admin/events", action: "Zu den Events" };
+  const start = next?.startAt ? Date.parse(next.startAt) : NaN;
+  let detail = "Events konnten nicht geladen werden.";
+  if (readable) {
+    detail = next
+      ? `${next.title.slice(0, 60)}, ${Number.isFinite(start) ? "Start " + dt(start) : "Startzeit unbekannt"}`
+      : "Kein bevorstehendes offenes Event.";
+  }
+  return { ...base, value: null, why: "Keine Angabe zum Anmeldeschluss", detail };
 }
 
 // Zählung der Supporter-Zuordnung (Attribution aus lib/supporter/events.ts) für eine Region

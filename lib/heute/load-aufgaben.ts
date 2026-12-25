@@ -71,9 +71,11 @@ async function eventCard(sb: SupabaseClient, now: Date): Promise<TaskCard> {
       .gte("start_at", now.toISOString())
       .order("start_at", { ascending: true })
       .limit(1);
-    if (error) return eventTask(null, false);
-    const r = (data ?? [])[0] as { title?: unknown; start_at?: unknown } | undefined;
-    return eventTask(r && typeof r.title === "string" && typeof r.start_at === "string" ? { title: r.title, startAt: r.start_at } : null, true);
+    if (error || !Array.isArray(data)) return eventTask(null, false);
+    if (data.length === 0) return eventTask(null, true);
+    const r = data[0];
+    if (!r || typeof r.title !== "string") return eventTask(null, false);
+    return eventTask({ title: r.title, startAt: typeof r.start_at === "string" ? r.start_at : null }, true);
   } catch {
     return eventTask(null, false);
   }
