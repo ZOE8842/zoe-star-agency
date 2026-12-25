@@ -45,11 +45,18 @@ async function loadLeadSummary(sb: SupabaseClient, market: ZoeMarket): Promise<Z
   try {
     const [{ count, error }, run] = await Promise.all([
       sb.from("backstage_leads").select("handle", { count: "exact", head: true }).eq("market", market),
-      sb.from("backstage_lead_runs").select("full_at").eq("market", market).maybeSingle(),
+      // Der Zeitstempel ist optional. Sein Ausfall darf die exakte Anzahl nicht verdecken.
+      Promise.resolve(sb.from("backstage_lead_runs").select("full_at").eq("market", market).maybeSingle()).catch(() => null),
     ]);
     if (error) return { state: stateOf(error), total: null, fullAt: null, reason: stateOf(error) === "not_connected" ? "Lead-Liste nicht verbunden (Migration 0081 Teil 2)" : "Lead-Liste nicht lesbar" };
-    const fullAt = run.data && typeof run.data.full_at === "string" ? Date.parse(run.data.full_at) : NaN;
-    return { state: count ? "ok" : "none", total: count ?? null, fullAt: Number.isFinite(fullAt) ? fullAt : null, ...(count ? {} : { reason: "noch keine Leads gespeichert" }) };
+    const time = !run?.error && typeof run?.data?.full_at === "string" ? Date.parse(run.data.full_at) : NaN;
+    const fullAt = Number.isFinite(time) ? time : null;
+    if (count == null || !Number.isSafeInteger(count) || count < 0) {
+      return { state: "failed", total: null, fullAt, reason: "Anzahl der Leads unbekannt" };
+    }
+    return count === 0
+      ? { state: "none", total: 0, fullAt, reason: "noch keine Leads gespeichert" }
+      : { state: "ok", total: count, fullAt };
   } catch {
     return { state: "failed", total: null, fullAt: null, reason: "Lead-Liste nicht lesbar" };
   }
