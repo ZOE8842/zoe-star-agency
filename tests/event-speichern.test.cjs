@@ -73,6 +73,7 @@ function setup(fault="", initial=[a,b]) {
       return {data:{ok:true,id:uuid(500),auswahl:wanted,bearbeitungsstand:0},error:null};
     }
     if(fault==="rpc.error") return {data:null,error:{message:"abgelehnt"}};
+    if(fault==="rpc.capacity") return {data:null,error:{code:"ZEC03"}};
     if(fault==="rpc.null") return {data:null,error:null};
     const now=[...people].sort();
     const exp=[...new Set(args.p_expected_ids)].sort();
@@ -111,6 +112,14 @@ test("Änderung läuft als ein RPC mit Sitzung und bestätigt erst das Endergebn
   assert.equal(f.rpcs[0].args.p_expected_version,0);
   assert.equal(result.bearbeitungsstand,1);
   assert.deepEqual(f.audits,["event.update"]);
+});
+test("Zu kleine Grenze erklärt die Ablehnung ohne Erfolgsmeldung",async()=>{
+  const f=setup("rpc.capacity");
+  const r=await f.save({max_participants:1});
+  assert.equal(r.ok,false);
+  assert.match(r.error,/mehr Plätze belegt/);
+  assert.deepEqual(f.audits,[]);
+  assert.deepEqual(f.writes,[]);
 });
 test("Veralteter Bearbeitungsstand bei gleicher Auswahl ist ein Konflikt",async()=>{
   const f=setup();

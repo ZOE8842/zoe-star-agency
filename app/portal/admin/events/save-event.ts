@@ -56,6 +56,9 @@ export async function saveEventEdit(
       p_payload: payload,
       p_wanted: wanted,
     });
+    if (error?.code === "ZEC03") {
+      return { error: "Es sind bereits mehr Plätze belegt. Bitte die Teilnehmergrenze erhöhen oder aufheben." };
+    }
     const r = data as RpcAnswer;
     if (error || !r || typeof r !== "object") return { error: partial };
     if (r.ok !== true) return { error: reasons[String(r.grund)] ?? partial };
