@@ -47,7 +47,10 @@ async function run(b,width,watch=0){
   window.router={refresh(){throw Error('page remounted')}}
   window.queries=0
   window.app=ZoeUI.mount(document.querySelector('#mount'),{
-    query:async({market})=>{queries++;return {items:[],total:0,feedOK:false,teamOK:true,teamAsOf:'12:06',counts:{live:null,own:0,master:0,mine:0,watch},summary:{asOf:'11:55'},notice:market,noticeMore:'Detail'}},
+    // Seit LIVEDIALOG-1220 (10e287e) erscheint das Supporter-Symbol nur bei lesbarem Feed UND bestaetigten Hinweisen
+    // (result.alerts), nicht mehr allein wegen markierter Profile (watch). Die Zwei-Glocken-Laeufe liefern deshalb beides.
+    query:async({market})=>{queries++;return {items:[],total:0,feedOK:watch?true:false,teamOK:true,teamAsOf:'12:06',counts:{live:null,own:0,master:0,mine:0,watch},
+      alerts:watch?[{creatorId:'a1',handle:'probe_a',supporter:'Test',giftName:'Rose',count:2,at:Date.now()}]:[],summary:{asOf:'11:55'},notice:market,noticeMore:'Detail'}},
     subscribe(fn){window.addEventListener('zoe:refresh',fn);return ()=>window.removeEventListener('zoe:refresh',fn)},
     decide(){throw Error('no writes')}
   },{start:'own',market:'DE',onMarket(m){document.cookie='zoe_admin_region='+m+'; Path=/'}})
