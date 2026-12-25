@@ -32,13 +32,29 @@ async function render(f, fault) {
   const fileName=path.join(admin,"messages/page.tsx");
   const {outputText}=ts.transpileModule(fs.readFileSync(fileName,"utf8"),{fileName,compilerOptions:{
     module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022,jsx:ts.JsxEmit.ReactJSX}});
-  const messages = Array.from({length:149},(_,i)=>({...msg,id:String(i),recipient_id:null,recipient_group:"all"})).concat(msg);
+  // Absteigend wie die Datenbank. Die ersten 151 Zeilen gehören anderen Personen.
+  const messages = [
+    ...Array.from({length:151},(_,i)=>({...msg,id:"foreign"+i,recipient_id:"other",sent_at:"2026-12-25T12:00:00Z"})),
+    ...Array.from({length:148},(_,i)=>({...msg,id:"broadcast"+i,recipient_id:null,recipient_group:"all_creators",
+      sent_at:"2026-12-25T11:00:00Z"})),
+    {...msg,id:"sent",sender_id:"admin",recipient_id:"other",sent_at:"2026-12-25T10:30:00Z"},
+    msg,
+    {...msg,id:"outside",subject:"Noch älter",sent_at:"2026-12-25T09:00:00Z"},
+  ];
   const result=(key,data)=>fault===key?{data:null,error:{message:"internal"}}:{data,error:null};
   const supabase={from(table){
     const order=[];
+    let rows=messages;
     return {
       select(){return this},order(k,opts){assert.equal(opts.ascending,false);order.push(k);return this},
-      limit(n){assert.deepEqual(order,["sent_at","id"]);assert.equal(n,150);return result("messages",messages.slice(0,n))},
+      or(filter){
+        assert.equal(table,"messages");
+        assert.equal(filter,"sender_id.eq.admin,recipient_id.eq.admin,recipient_group.eq.all_creators");
+        const terms=filter.split(",").map(term=>term.split(".eq."));
+        rows=rows.filter(m=>terms.some(([key,value])=>m[key]===value));
+        return this;
+      },
+      limit(n){assert.deepEqual(order,["sent_at","id"]);assert.equal(n,150);return result("messages",rows.slice(0,n))},
       eq(k){return table==="profiles"?result("admins",admins):this},
       in(){return table==="profiles"?result("names",[]):result("reads",[])},
     };
@@ -55,6 +71,12 @@ async function render(f, fault) {
 test("Wartet und Ungelesen öffnen auch Nachricht 150",async()=>{
   assert.equal(INBOX_WINDOW,150);
   for(const filter of ["waiting","unread"])assert.ok((await render(filter)).includes('href="/portal/inbox/older?adminFilter='+filter+'"'));
+});
+test("Fremde Direktnachrichten verdrängen weder eigene Nachrichten noch Broadcasts aus dem Fenster",async()=>{
+  const html=await render("all");
+  assert.match(html,/150 von 150/);
+  for(const id of ["sent","broadcast0","older"])assert.ok(html.includes('/portal/inbox/'+id+'?adminFilter=all'));
+  assert.doesNotMatch(html,/foreign|outside/);
 });
 test("Lesefehler ergeben weder eine leere Inbox noch ungelesene Nachrichten",async()=>{
   for(const [f,fault] of [["waiting","admins"],["all","messages"],["unread","reads"]]){

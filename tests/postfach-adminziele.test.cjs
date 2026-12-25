@@ -16,6 +16,8 @@ test("Adminübersicht trennt Gruppen, eigene Direktnachrichten und Broadcasts",a
   const supabase={from(table){
     return {
       select(columns){if(table==="messages")assert.match(columns,/conversation_id/);return this},
+      // Absichtlich ungefilterte Antwort: die zusätzliche Prüfung in der Ansicht bleibt wirksam.
+      or(filter){assert.equal(filter,"sender_id.eq.me,recipient_id.eq.me,recipient_group.eq.all_creators");return this},
       order(){return this},eq(){return {data:[{id:"me"}]}},in(){return {data:[]}},limit(){return {data}},
     };
   }};

@@ -25,10 +25,11 @@ export default async function AdminMessagesPage({ searchParams }: Props) {
   const filterRaw = (sp.f || "all") as FilterKey;
   const filter: FilterKey = FILTERS.some((f) => f.key === filterRaw) ? filterRaw : "all";
 
-  // Gleiches Fenster wie im Cockpit — egal ob recipient, sender oder broadcast
+  // Erst die Beteiligung bestimmen, damit fremde Nachrichten keinen Platz im Fenster belegen.
   const { data: recentRaw, error: messageError } = await supabase
     .from("messages")
     .select("id, subject, category, sender_id, recipient_id, recipient_group, conversation_id, requires_ack, sent_at")
+    .or(`sender_id.eq.${profile.id},recipient_id.eq.${profile.id},recipient_group.eq.all_creators`)
     .order("sent_at", { ascending: false })
     .order("id", { ascending: false })
     .limit(INBOX_WINDOW);
