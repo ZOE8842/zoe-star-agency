@@ -15,6 +15,7 @@ interface SubmitInput {
 }
 
 const ALLOWED_KINDS = ["video_link", "video_file", "image", "profile"] as const;
+const limitMessage = "Du hast bereits 5 offene Anfragen. Bitte warte, bis eine abgeschlossen ist.";
 
 function trim(v: string | undefined, max: number): string | null {
   if (!v) return null;
@@ -58,12 +59,7 @@ export async function submitContent(input: SubmitInput): Promise<{ ok: boolean; 
   // Rate-Limit: max 5 offene Jobs pro Creator
   const openJobs = await openReviews(supabase, user.id);
   if (openJobs === null) return { ok: false, error: "Offene Anfragen konnten nicht geprüft werden." };
-  if (openJobs >= 5) {
-    return {
-      ok: false,
-      error: "Du hast bereits 5 offene Anfragen. Bitte warte bis welche abgeschlossen sind.",
-    };
-  }
+  if (openJobs >= 5) return { ok: false, error: limitMessage };
 
   const { data, error } = await supabase
     .from("content_reviews")
@@ -81,6 +77,7 @@ export async function submitContent(input: SubmitInput): Promise<{ ok: boolean; 
     .select("id")
     .single();
 
+  if (error?.code === "ZCR01") return { ok: false, error: limitMessage };
   if (error || !data?.id) return { ok: false, error: "Speichern nicht bestätigt. Bitte zuerst den Verlauf prüfen." };
 
   revalidatePath("/portal/admin/services/content-helper");
