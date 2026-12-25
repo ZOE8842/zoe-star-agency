@@ -4,7 +4,7 @@ import { revalidatePath } from "next/cache";
 import { requireAdmin } from "@/lib/supabase/auth-helpers";
 import { queueInboxNotification, pushActivityFeed } from "@/lib/notifications/inbox";
 
-type Result = { ok: boolean; error?: string };
+type Result = { ok: boolean; error?: string; warning?: string };
 
 // Nur der erfolgreiche Übergang darf die bestehenden Folgeaktionen auslösen.
 async function decide(profileId: string, status: "active" | "inactive"): Promise<Result> {
@@ -22,28 +22,34 @@ async function decide(profileId: string, status: "active" | "inactive"): Promise
   if (!updated || updated.id !== profileId || updated.role !== "creator" || updated.status !== status) {
     return { ok: false, error: "Diese Anfrage ist nicht mehr offen oder noch nicht vollständig. Bitte neu laden." };
   }
+  const missing: string[] = [];
   if (status === "active") {
     // Inbox-Notification fuer Creator
-    await queueInboxNotification(supabase, {
+    const inbox = await queueInboxNotification(supabase, {
       user_id: profileId,
       type: "badge",
       title: "Du bist drin · Aufnahme bestaetigt",
       body: "Dein Profil ist von ZOE freigegeben. Ab jetzt voller Zugang.",
       link: "/portal",
-    });
+    }).catch(() => ({ ok: false }));
+    if (!inbox.ok) missing.push("Posteingang");
 
     // Activity-Feed-Eintrag (public · all_creators)
-    await pushActivityFeed(supabase, {
+    const feed = await pushActivityFeed(supabase, {
       type: "creator_joined",
       actor_id: profileId,
       headline: `Neuer Creator: ${updated.display_name || updated.tiktok_username}`,
-    });
+    }).catch(() => ({ ok: false }));
+    if (!feed.ok) missing.push("Aktivitätsfeed");
   }
 
   revalidatePath("/portal/admin/pending");
   revalidatePath("/portal/admin");
   revalidatePath("/portal/admin/users");
   revalidatePath(`/portal/admin/users/${profileId}`);
+  if (missing.length) {
+    return { ok: true, warning: `Aufnahme bestätigt. Für ${missing.join(" und ")} fehlt die Bestätigung. Bitte die Aufnahme nicht wiederholen.` };
+  }
   return { ok: true };
 }
 

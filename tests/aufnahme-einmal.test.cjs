@@ -41,8 +41,8 @@ function setup(fields={},mode="ok"){
     "next/cache":{revalidatePath(){}},
     "@/lib/supabase/auth-helpers":{requireAdmin:async()=>{if(mode==="deny")throw Error("denied");return {supabase}}},
     "@/lib/notifications/inbox":{
-      queueInboxNotification:async()=>{calls.push("inbox");return {ok:true}},
-      pushActivityFeed:async()=>{calls.push("feed");return {ok:true}},
+      queueInboxNotification:async()=>{calls.push("inbox");return {ok:mode!=="inbox" && mode!=="both"}},
+      pushActivityFeed:async()=>{calls.push("feed");if(mode==="both"||mode==="feed")throw Error("internal");return {ok:true}},
     },
   });
   return {calls,row,approve:actions.approvePendingCreator,reject:actions.rejectPendingCreator};
@@ -76,7 +76,7 @@ test("Ladefehler zeigen keine leere Liste oder Freigabeknöpfe, fehlerhafte Ziel
     const screen=load("page.tsx",{
       "next/link":{__esModule:true,default:"a"},
       "@/lib/supabase/auth-helpers":{requireAdmin:async()=>({supabase:{from:()=>query},profile:{id:"admin"}})},
-      "@/components/PortalNav":{PortalNav:()=>null},"./ApproveButtons":{ApproveButtons:()=>"BUTTONS"},
+      "@/components/PortalNav":{PortalNav:()=>null},"./ApproveButtons":{ApprovalFeedback:({children})=>children,ApproveButtons:()=>"BUTTONS"},
     });
     return renderToStaticMarkup(await screen.default());
   }
@@ -90,7 +90,7 @@ test("Ladefehler zeigen keine leere Liste oder Freigabeknöpfe, fehlerhafte Ziel
 test("Doppelklick und Verbindungsfehler blockieren keine weitere Bedienung",async()=>{
   let state=[],attempts=0,fail;
   const {ApproveButtons}=load("ApproveButtons.tsx",{
-    react:{useRef:()=>({current:false}),useState(value){const pos=state.push(value)-1;return [value,x=>state[pos]=x]}},
+    react:{createContext:()=>({}),useContext:()=>()=>{},useRef:()=>({current:false}),useState(value){const pos=state.push(value)-1;return [value,x=>state[pos]=x]}},
     "next/navigation":{useRouter:()=>({refresh(){}})},
     "./actions":{approvePendingCreator:()=>{attempts++;return new Promise((ok,reject)=>{fail=reject})},rejectPendingCreator:()=>{attempts++}},
   });
@@ -100,4 +100,30 @@ test("Doppelklick und Verbindungsfehler blockieren keine weitere Bedienung",asyn
   fail(Error("internal"));await pending;
   assert.equal(state[0],null);assert.match(state[1],/neu laden/);
   const second=yes.props.onClick();assert.equal(attempts,2);fail(Error("internal"));await second;
+});
+
+test("Fehlende Inbox- oder Feedbestätigung lässt die Aufnahme bestehen und erlaubt keine Wiederholung",async()=>{
+  for(const mode of ["inbox","feed","both"]){
+    const f=setup({},mode);
+    const r=await f.approve("test");
+    assert.equal(r.ok,true);
+    assert.equal(f.row.status,"active");
+    assert.equal(r.warning.includes("Posteingang"),mode!=="feed");
+    assert.equal(r.warning.includes("Aktivitätsfeed"),mode!=="inbox");
+    assert.doesNotMatch(r.warning,/internal/);
+    assert.equal((await f.approve("test")).ok,false);
+    assert.deepEqual(f.calls,["active","inbox","feed"]);
+  }
+  assert.equal((await setup().approve("test")).warning,undefined);
+  assert.equal((await setup().reject("test")).warning,undefined);
+});
+test("Der Hinweis wird an den bleibenden Elternbereich gemeldet, bevor die Liste neu lädt",async()=>{
+  const calls=[];
+  const {ApproveButtons}=load("ApproveButtons.tsx",{
+    react:{createContext:()=>({}),useContext:()=>warning=>calls.push(warning),useRef:()=>({current:false}),useState:v=>[v,()=>{}]},
+    "next/navigation":{useRouter:()=>({refresh(){calls.push("refresh")}})},
+    "./actions":{approvePendingCreator:async()=>({ok:true,warning:"Hinweis"})},
+  });
+  await ApproveButtons({profileId:"test"}).props.children[0].props.onClick();
+  assert.deepEqual(calls,["Hinweis","refresh"]);
 });
