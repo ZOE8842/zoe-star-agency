@@ -10,19 +10,28 @@ import { DeleteEventButton } from "./DeleteEventButton";
 import { EventChatActions } from "./EventChatActions";
 import { SignupConfirmList, type SignupRow } from "./SignupConfirmList";
 
-// A2: höchstens so viele Anmeldungen je Seitenaufruf anzeigen; mehr wird ausdrücklich gemeldet, nie still gekürzt.
+// Eine zusätzliche Zeile zeigt die Folgeseite auch ohne Gesamtzahl an.
 const ANMELDUNGEN_MAX = 200;
+const pageLink = "inline-flex min-h-[44px] items-center px-3 border border-champagne/30 text-champagne hover:border-champagne";
 
 export const dynamic = "force-dynamic";
 
 interface Props {
   params: Promise<{ id: string }>;
-  searchParams: Promise<EventParams>;
+  searchParams: Promise<EventParams & { anmeldungen?: string | string[] }>;
 }
 
 export default async function AdminEventEditPage({ params, searchParams }: Props) {
   const { id } = await params;
-  const { page, open, search } = eventFilter(await searchParams);
+  const query = await searchParams;
+  const { page, open, search } = eventFilter(query);
+  const signupPage = eventFilter({ seite: query.anmeldungen }).page;
+  const offset = (signupPage - 1) * ANMELDUNGEN_MAX;
+  function signupHref(n: number) {
+    const params = new URLSearchParams(search(page));
+    if (n > 1) params.set("anmeldungen", String(n));
+    return "/portal/admin/events/" + encodeURIComponent(id) + (params.size ? "?" + params : "") + "#teilnehmer";
+  }
   const { supabase, profile } = await requireManagerOrAdmin();
   const isAdmin = profile.role === "admin";
 
@@ -57,11 +66,11 @@ export default async function AdminEventEditPage({ params, searchParams }: Props
       .select("id, status, signed_at, profiles(display_name, tiktok_username)", { count: "exact" })
       .eq("event_id", id).in("status", ["signed", "confirmed"])
       .order("signed_at", { ascending: true }).order("id", { ascending: true })
-      .range(0, ANMELDUNGEN_MAX - 1) : null,
+      .range(offset, offset + ANMELDUNGEN_MAX) : null,
   ]);
   const signupCount = signups.error ? null : signups.count;
   const signupRows: SignupRow[] | null = !signupList || signupList.error || !Array.isArray(signupList.data) ? null
-    : signupList.data.map((s) => {
+    : signupList.data.slice(0, ANMELDUNGEN_MAX).map((s) => {
       const p = (Array.isArray(s.profiles) ? s.profiles[0] : s.profiles) as
         { display_name?: string | null; tiktok_username?: string | null } | null;
       return {
@@ -72,6 +81,15 @@ export default async function AdminEventEditPage({ params, searchParams }: Props
       };
     });
   const signupListTotal = signupList && !signupList.error ? signupList.count : null;
+  const hasNext = (signupList?.data?.length ?? 0) > ANMELDUNGEN_MAX;
+  const navigation = signupRows?.length && (signupPage > 1 || hasNext) ? (
+    <div className="flex flex-wrap gap-3 items-center my-3 text-sm text-cream/85">
+      <span>Seite {signupPage} · {offset + 1}–{offset + signupRows.length}
+        {signupListTotal != null && ` von ${signupListTotal}`}</span>
+      {signupPage > 1 && <Link className={pageLink} prefetch={false} href={signupHref(signupPage - 1)}>Zurück</Link>}
+      {hasNext && <Link className={pageLink} prefetch={false} href={signupHref(signupPage + 1)}>Weiter</Link>}
+    </div>
+  ) : null;
 
   const initial: EventInitial = {
     id: event.id,
@@ -152,24 +170,24 @@ export default async function AdminEventEditPage({ params, searchParams }: Props
         </section>
 
         {isAdmin && (
-          <section className="border border-champagne/15 p-6 md:p-7 mb-8" aria-labelledby="teilnehmer-titel">
+          <section id="teilnehmer" className="scroll-mt-24 border border-champagne/15 p-6 md:p-7 mb-8" aria-labelledby="teilnehmer-titel">
             <h2 id="teilnehmer-titel" className="eyebrow mb-2">Teilnehmer</h2>
             <p className="text-cream/45 text-xs leading-relaxed mb-4 max-w-xl">
               Anmeldungen sind zunächst offen. Bestätige Teilnehmer einzeln. Die Bestätigung belegt keinen
               weiteren Platz und fügt niemanden automatisch dem Chat hinzu; bestätigte Teilnehmer ergänzt erst
               der Abgleich im Event-Chat.
             </p>
-            {signupRows == null ? (
-              <p role="status">Die Anmeldungen konnten nicht geladen werden. Bitte neu laden.</p>
+            {signupRows == null || (signupPage > 1 && signupRows.length === 0) ? (
+              <>
+                <p role="status">{signupRows == null ? "Die Anmeldungen konnten nicht geladen werden. Bitte neu laden."
+                  : "Auf dieser Seite gibt es keine Anmeldungen mehr."}</p>
+                {signupPage > 1 && <Link className={pageLink} href={signupHref(1)}>Zur ersten Seite</Link>}
+              </>
             ) : (
               <>
-                <SignupConfirmList eventId={event.id} rows={signupRows} />
-                {signupListTotal != null && signupListTotal > signupRows.length && (
-                  <p role="status" className="text-cream/55 text-xs mt-3">
-                    Angezeigt: {signupRows.length} von {signupListTotal} Anmeldungen (älteste zuerst).
-                    Weitere sind hier nicht aufgeführt.
-                  </p>
-                )}
+                {navigation}
+                <SignupConfirmList key={signupPage} eventId={event.id} rows={signupRows} />
+                {navigation}
               </>
             )}
           </section>

@@ -98,3 +98,58 @@ test("Teilnehmerliste: Bestätigungsknopf nennt die Person, bestätigte ohne Kno
   assert.match(html, /aria-describedby="anmeldung-s1-status"/);
   assert.match(html, /id="anmeldung-s1-status"/);
 });
+
+// Admin-Detailseite mit der echten Teilnehmerkomponente und einer simulierten Datenbank.
+async function teilnehmerSeite(anmeldungen, role = "admin", total = 201, fehlgeschlagen = false) {
+  const leer = () => null;
+  const modul = "app/portal/admin/events/";
+  const supabase = { from(table) {
+    return {
+      select() { return this; }, eq() { return this; }, in() { return this; },
+      order() { return this; }, count: total,
+      maybeSingle: () => ({ data: initial }),
+      range(von, bis) {
+        assert.equal(table, "event_signups");
+        assert.equal(role, "admin");
+        if (fehlgeschlagen) return { error: {} };
+        const data = Array.from({ length: total }, (_, i) => ({
+          id: "s" + (i + 1), status: i < 200 ? "confirmed" : "signed",
+          profiles: { display_name: "Profil " + (i + 1) },
+        })).slice(von, bis + 1);
+        return { data, count: total };
+      },
+    };
+  }};
+  const seite = load(modul + "[id]/page.tsx", {
+    "../filter": load(modul + "filter.ts", {}),
+    "../audience": { selectedProfiles: () => [], eventAudience: () => ({}) },
+    "next/link": { __esModule: true, default: ({href, children}) => React.createElement("a", {href}, children) },
+    "@/lib/supabase/auth-helpers": { requireManagerOrAdmin: async () => ({ supabase, profile: {role} }) },
+    "@/components/PortalNav": { PortalNav: leer }, "../EventForm": { EventForm: leer },
+    "./StatusActions": { StatusActions: leer }, "./DeleteEventButton": { DeleteEventButton: leer },
+    "./EventChatActions": { EventChatActions: leer },
+    "./SignupConfirmList": load(modul + "[id]/SignupConfirmList.tsx", { "./signup-actions": {} }),
+  }).default;
+  return renderToStaticMarkup(await seite({ params: { id: initial.id },
+    searchParams: { status: "offen", seite: "4", anmeldungen } }));
+}
+
+test("Event mit 200 Bestätigungen: Anmeldung 201 ist erreichbar und einzeln bestätigbar", async () => {
+  const erste = await teilnehmerSeite(undefined);
+  assert.match(erste, /href="\/portal\/admin\/events\/e1\?status=offen&amp;seite=4&amp;anmeldungen=2#teilnehmer"/);
+  assert.doesNotMatch(erste, /Profil 201/);
+  const zweite = await teilnehmerSeite("2");
+  assert.match(zweite, /aria-label="Teilnahme von Profil 201 bestätigen"/);
+  assert.match(zweite, /href="\/portal\/admin\/events\/e1\?status=offen&amp;seite=4#teilnehmer"/);
+  assert.doesNotMatch(zweite, /Profil 200|anmeldungen=3/);
+});
+
+test("Seitengrenze, ungültige Seite, Abmeldung, Ladefehler und Manager", async () => {
+  assert.doesNotMatch(await teilnehmerSeite("1", "admin", 200), /anmeldungen=2/);
+  assert.match(await teilnehmerSeite(["2", "3"]), /Profil 1</);
+  for (const html of [await teilnehmerSeite("2", "admin", 200), await teilnehmerSeite("2", "admin", 201, true)]) {
+    assert.match(html, /Zur ersten Seite/);
+    assert.doesNotMatch(html, /Noch keine Anmeldungen/);
+  }
+  assert.doesNotMatch(await teilnehmerSeite("2", "manager"), /Profil 201|#teilnehmer/);
+});
