@@ -59,6 +59,10 @@ export async function syncWeekRosterAction(): Promise<Fail | { ok: true; rows: n
 export async function createLinksAction(reissue: unknown = []): Promise<Fail | { ok: true; links: { creatorId: string; handle: string; language: string; message: string }[] }> {
   const sb = await guard();
   if (!sb) return { ok: false, message: "Kein Zugriff." };
+  if (!Array.isArray(reissue) || !reissue.every(x => typeof x === "string" && /^[0-9]{5,25}$/.test(x))) {
+    return { ok: false, message: "Ungültige Auswahl." };
+  }
+  const again = new Set<string>(reissue);
   const week = testWeek(new Date());
   const { data, error } = await sb.rpc("push_admin_week", { p_market: "DE", p_week_start: week });
   if (error) return isMissingRelation(error) ? NOT_CONNECTED : { ok: false, message: "Übersicht nicht lesbar." };
@@ -72,16 +76,19 @@ export async function createLinksAction(reissue: unknown = []): Promise<Fail | {
   if (!okOrigin && !(process.env.ZOE_PUSH_TESTMODE === "1" && origin.startsWith("http://127.0.0.1"))) {
     return { ok: false, message: "Linkadresse nicht eingerichtet (fester HTTPS-Ursprung fehlt)." };
   }
-  const again = new Set(Array.isArray(reissue) ? reissue.filter((x): x is string => typeof x === "string") : []);
   const links: { creatorId: string; handle: string; language: string; message: string }[] = [];
   for (const r of d.rows ?? []) {
-    if (!r.eligible || r.status !== "offen" || (r.link === "aktiv" && !again.has(r.creator_id))) continue;
+    if (!r.eligible || r.status !== "offen") continue;
+    if (again.size ? !again.has(r.creator_id) : r.link === "aktiv") continue;
     const token = randomBytes(32).toString("base64url");
     const res = await sb.rpc("push_admin_link", { p_campaign_id: d.campaign_id, p_creator_id: r.creator_id, p_token_hash: hashToken(token),
       p_expected_revision: r.link === "keiner" ? null : r.link_revision });
     if (res.error || !(res.data as { ok?: boolean })?.ok) continue;
     const lang = r.language === "FR" || r.language === "TR" ? r.language : "DE";
     links.push({ creatorId: r.creator_id, handle: r.handle, language: lang, message: personalMessage(week, lang, `${origin}/push#${token}`) });
+  }
+  if (again.size && !links.length) {
+    return { ok: false, message: "Link nicht neu ausgestellt. Bitte Empfänger und Linkstatus prüfen." };
   }
   return { ok: true, links };
 }
