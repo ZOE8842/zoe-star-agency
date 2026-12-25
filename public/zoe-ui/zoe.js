@@ -254,7 +254,7 @@ function mount(el,api,opts={}){
    return fmt(count)+' gerade live';
  }
  function toast(msg,allow=false){if(disposed)return;clearTimeout(notice);let t=$('.toast');t.hidden=false;t.innerHTML=esc(msg)+(allow?btn('undo','Rückgängig'):'');notice=setTimeout(()=>t.hidden=true,5200)}
- function close(){if(dialog.open)dialog.close();cleanVideo?.();cleanVideo=null;dialog.innerHTML=''}
+ function close(){if(dialog.className==='u7-leads'){clearTimeout(leadTimer);++leadToken}if(dialog.open)dialog.close();cleanVideo?.();cleanVideo=null;dialog.innerHTML=''}
  function show(html,cl=''){
  close();dialog.className=cl;dialog.innerHTML=html;dialog.showModal();dialog.scrollTop=0;
  }
@@ -665,12 +665,21 @@ function mount(el,api,opts={}){
  function leadsSheet(){
  return bar('Zur Überprüfung')+`<label class="search">${ic('Search')}<input id="leadfind" type="search" autocomplete="off" placeholder="Handle suchen" aria-label="Lead suchen" value="${esc(leadQ.search)}"></label><div id="u7-leadlist">${leadList()}</div>`;
  }
- function openLeads(){leadQ=leadQ&&leadQ.market===market?{...leadQ}:{market,search:'',page:0,data:null,err:null};show(leadsSheet(),'u7-leads');loadLeads()}
+ function openLeads(){leadQ=leadQ&&leadQ.market===market?{...leadQ,data:null,err:null}:{market,search:'',page:0,data:null,err:null};show(leadsSheet(),'u7-leads');loadLeads()}
  async function loadLeads(){
+ clearTimeout(leadTimer);
+ if(disposed||!dialog.open||dialog.className!=='u7-leads'||!leadQ||leadQ.market!==market)return;
  if(!api.leads){leadQ={...leadQ,err:'Lead-Liste ist noch nicht angebunden.',data:null};return paintLeads()}
  const my=++leadToken,{search,page}=leadQ,m=market;
- try{const r=await api.leads({market:m,search,page});if(my!==leadToken||m!==market)return;leadQ={...leadQ,data:r,err:null}}
- catch(e){if(my!==leadToken)return;leadQ={...leadQ,data:null,err:typeof e?.zoe==='string'?e.zoe:'Lead-Liste nicht lesbar.'}}
+ try{
+   const r=await api.leads({market:m,search,page});
+   if(my!==leadToken||m!==market)return;
+   if(page>0&&!r.items.length&&page*r.pageSize>=r.total){
+     leadQ={...leadQ,page:0,data:null,err:null};return loadLeads()
+   }
+   leadQ={...leadQ,data:r,err:null}
+ }
+ catch(e){if(my!==leadToken||m!==market)return;leadQ={...leadQ,data:null,err:typeof e?.zoe==='string'?e.zoe:'Lead-Liste nicht lesbar.'}}
  paintLeads();
  }
  function paintLeads(){
@@ -712,6 +721,8 @@ function mount(el,api,opts={}){
  const markBusy=on=>{const el=$('header .reload');if(el&&el.classList&&el.classList.toggle)el.classList.toggle('busy',on)};
  async function refresh(quiet=false){
  if(disposed)return;
+ // Sortieren oder Aktualisieren vor Ablauf der Suchpause benutzt bereits den neuen Text.
+ clearTimeout(throttle);
  const now=++token;
  busy=true;markBusy(true);
  // Erstantwort bleibt aus. Nur Hilfe anzeigen, keinen zweiten Aufruf starten.
@@ -908,7 +919,7 @@ function mount(el,api,opts={}){
  if(a==='fokus-done'&&result?.heute&&b.dataset.k){try{window.localStorage.setItem(doneKey(result.heute,b.dataset.k),'1')}catch{return toast('Nicht gespeichert (Browser-Speicher gesperrt).')}const m=$('#u7-more');if(m)moreOpen=m.open;$('#body').innerHTML=today();return toast('Für heute erledigt')}
  if(a==='anreize'){root.querySelector('#u7-anreize')?.scrollIntoView?.({behavior:'smooth',block:'start'});return}
  if(a==='leads'&&result)return openLeads();
- if((a==='leads-prev'||a==='leads-next')&&leadQ){leadQ={...leadQ,page:Math.max(0,leadQ.page+(a==='leads-next'?1:-1)),data:null};paintLeads();return loadLeads()}
+ if((a==='leads-prev'||a==='leads-next')&&leadQ){leadQ={...leadQ,page:Math.max(0,leadQ.page+(a==='leads-next'?1:-1)),data:null,err:null};paintLeads();return loadLeads()}
  if(a==='lead'&&leadQ?.data){const l=leadQ.data.items[Number(b.dataset.k)];if(l){dialog.innerHTML=leadDetail(l);dialog.scrollTop=0}return}
  if(a==='leads-back'&&leadQ){dialog.innerHTML=leadsSheet();return}
  if(a==='notices'&&result)return show(noticesSheet());
@@ -942,7 +953,7 @@ function mount(el,api,opts={}){
  },{signal:bindings.signal});
  const listen=(name,fn)=>root.addEventListener(name,fn,{signal:bindings.signal});
  listen('click',click);
- listen('input',e=>{if(e.target.id==='leadfind'&&leadQ){leadQ={...leadQ,search:e.target.value,page:0};clearTimeout(leadTimer);leadTimer=setTimeout(loadLeads,250);return}if(e.target.id==='find'){search=e.target.value;offset=0;clearTimeout(throttle);throttle=setTimeout(()=>refresh(true),160)}});
+ listen('input',e=>{if(e.target.id==='leadfind'&&leadQ){++leadToken;leadQ={...leadQ,search:e.target.value,page:0,data:null,err:null};paintLeads();clearTimeout(leadTimer);leadTimer=setTimeout(loadLeads,250);return}if(e.target.id==='find'){++token;search=e.target.value;offset=0;clearTimeout(throttle);throttle=setTimeout(()=>refresh(true),160)}});
  listen('change',e=>{if(e.target.tagName==='SELECT'){order=e.target.value;offset=0;refresh()}});
  listen('submit',async e=>{e.preventDefault();
  /* ZOE 1.4: globales Deaktivieren (eigene Admin-Aktion), Fehlertext vom Server anzeigen */

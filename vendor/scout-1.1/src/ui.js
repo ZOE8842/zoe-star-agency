@@ -166,6 +166,8 @@ function mount(el,api,opts={}){
  const markBusy=on=>{const el=$('header .reload');if(el&&el.classList&&el.classList.toggle)el.classList.toggle('busy',on)};
  async function refresh(quiet=false){
  if(disposed)return;
+ // Sortieren oder Aktualisieren vor Ablauf der Suchpause benutzt bereits den neuen Text.
+ clearTimeout(throttle);
  const now=++token;
  busy=true;markBusy(true);
  const focused=quiet&&root.activeElement?.id==='find';
@@ -260,7 +262,7 @@ function mount(el,api,opts={}){
  const bindings=new AbortController();
  const listen=(name,fn)=>root.addEventListener(name,fn,{signal:bindings.signal});
  listen('click',click);
- listen('input',e=>{if(e.target.id==='find'){search=e.target.value;offset=0;clearTimeout(throttle);throttle=setTimeout(()=>refresh(true),160)}});
+ listen('input',e=>{if(e.target.id==='find'){++token;search=e.target.value;offset=0;clearTimeout(throttle);throttle=setTimeout(()=>refresh(true),160)}});
  listen('change',e=>{if(e.target.tagName==='SELECT'){order=e.target.value;offset=0;refresh()}});
  listen('submit',async e=>{e.preventDefault();const inputs=[...e.target.querySelectorAll('input')];try{await api.saveSlots(e.target.dataset.id,inputs.flatMap((f,i)=>f.value?[weekdays[i]+' '+f.value]:[]));close();await refresh();toast('Zeiten gespeichert')}catch{close();toast('Nicht gespeichert')}});
  dialog.addEventListener('cancel',e=>{e.preventDefault();close()});
