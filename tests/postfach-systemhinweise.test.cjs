@@ -10,10 +10,10 @@ function compile(file) {
   const {outputText}=ts.transpileModule(fs.readFileSync(fileName,"utf8"),{
     fileName,compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022,jsx:ts.JsxEmit.ReactJSX},
   });
-  const execute=new Function("exports","require","document",outputText);
+  const execute=new Function("exports","require","document","window","ResizeObserver",outputText);
   return (modules,doc)=>{
     const out={};
-    execute(out,k=>{if(k==="react/jsx-runtime")return require(k);assert.ok(k in modules,k);return modules[k]},doc);
+    execute(out,k=>{if(k==="react/jsx-runtime")return require(k);assert.ok(k in modules,k);return modules[k]},doc,doc?.view,doc?.observer);
     return out;
   };
 }
@@ -53,6 +53,9 @@ async function render(page=1,fault=""){
 test("Nur ungelesene Einträge der angezeigten Seite werden zum Abgleich übergeben",async()=>{
   const first=await render();
   assert.equal(first.flags.length,14);
+  assert.equal(first.html.match(/data-unread-notice=/g).length,14);
+  assert.doesNotMatch(first.html,/data-unread-notice="id0"/);
+  assert.match(first.html,/data-unread-notice="id1"/);
   assert.deepEqual(first.flags[0],{id:"id1",bundle_count:1});
   assert.match(first.html,/tab=system&amp;seite=2/);
   assert.doesNotMatch(first.html,/Test-15!/);
@@ -72,20 +75,42 @@ function effect(fault=""){
   let listener,cleanup;
   const calls=[],updates=[],refreshes=[];
   const doc={visibilityState:"hidden",addEventListener:(k,fn)=>{listener=fn},removeEventListener:()=>{listener=null}};
+  const positions={a:[100,100],b:[300,100]};
+  const rows=Object.keys(positions).map(id=>({
+    dataset:{unreadNotice:id},
+    getBoundingClientRect(){
+      const [top,height]=positions[id];
+      return {top,bottom:top+height,height,width:200,left:10,right:210};
+    }
+  }));
+  const anchor={parentElement:{querySelectorAll:()=>rows}};
+  const events=new Map();
+  doc.querySelector=()=>({getBoundingClientRect:()=>({bottom:80})});
+  doc.observer=class {observe(){} disconnect(){}};
+  doc.view={innerHeight:500,innerWidth:640,requestAnimationFrame:setImmediate,cancelAnimationFrame:clearImmediate,
+    addEventListener:(k,fn)=>events.set(k,fn), removeEventListener:k=>events.delete(k)};
   const mod=mark({
-    react:{useEffect:fn=>{cleanup=fn()},useState:()=>[false,v=>updates.push(v)]},
+    react:{useRef:v=>({current:v??anchor}),useEffect:fn=>{cleanup=fn()},useState:()=>[false,v=>updates.push(v)]},
     "next/navigation":{useRouter:()=>({refresh:()=>refreshes.push(1)})},
     "@/lib/supabase/client":{createClient:()=>({from:table=>{
       const filters={table};
       const q={
         update(data,opts){filters.action=data.status;filters.count=opts.count;return q},
-        eq(k,v){filters[k]=v;return q},in(k,ids){calls.push({...filters,[k]:ids});return {count:fault?0:ids.length}},
+        eq(k,v){filters[k]=v;return q},
+        select(){filters.action="verify";return q},
+        in(k,ids){
+          calls.push({...filters,[k]:ids});
+          if(filters.action==="verify")return {count:fault==="conflict"?1:0};
+          if(fault==="db")return {error:{}};
+          return {count:fault?0:ids.length};
+        },
       };
       return q;
     }})},
   },doc);
   mod.ReadDisplayedNotices({userId:"me",entries:[{id:"a",bundle_count:1},{id:"b",bundle_count:3}]});
-  return {calls,updates,refreshes,show:()=>{doc.visibilityState="visible";listener?.()},close:()=>cleanup()};
+  return {calls,updates,refreshes,positions,scroll:()=>events.get("scroll")?.(),
+    hide:()=>{doc.visibilityState="hidden";listener?.()},show:()=>{doc.visibilityState="visible";listener?.()},close:()=>cleanup()};
 }
 const flush=()=>new Promise(resolve=>setImmediate(resolve));
 test("Verdeckter Tab und verworfener Render bewirken keine Änderung",async()=>{
@@ -112,4 +137,44 @@ test("Systemhinweise bleiben mit und ohne Ziel vollständig lesbar",async()=>{
   assert.match(html,/whitespace-pre-wrap/);
   assert.match(html,/href="\/portal\/profile"/);
   assert.equal(html.match(/Ende des Hinweises/g).length,15);
+});
+
+test("Nur sichtbarer Text zählt, auch bei feststehender Kopfzeile und Tabwechsel",async()=>{
+  const f=effect();
+  f.positions.a=[40,100];
+  f.positions.b=[700,100];
+  f.show();await flush();
+  assert.equal(f.calls.length,0);
+  f.positions.a=[90,100];f.scroll();await flush();
+  assert.deepEqual(f.calls.map(c=>c.id),[["a"]]);
+  f.positions.b=[120,100];f.scroll();f.hide();await flush();
+  f.positions.b=[700,100];f.show();await flush();
+  assert.equal(f.calls.length,1);
+  f.positions.b=[110,100];f.scroll();await flush();
+  assert.deepEqual(f.calls.map(c=>c.id),[["a"],["b"]]);
+  f.close();
+});
+test("Langer Hinweis erst nach Sichtung aller Abschnitte, auch bei Sprung über die Mitte",async()=>{
+  const f=effect();
+  f.positions.a=[90,1000];f.positions.b=[1500,100];
+  f.show();await flush();
+  f.hide();f.positions.a=[-260,1000];f.scroll();await flush();
+  f.positions.a=[-510,1000];f.show();await flush();
+  assert.equal(f.calls.length,0);
+  f.positions.a=[-260,1000];f.scroll();await flush();
+  assert.deepEqual(f.calls.map(c=>c.id),[["a"]]);
+  f.scroll();await flush();
+  assert.equal(f.calls.length,1);
+  f.close();
+});
+test("Bestätigung in anderem Tab ist gültig, Fehler erzeugen keine Wiederholungsschleife",async()=>{
+  const f=effect("other");f.show();await flush();
+  assert.equal(f.refreshes.length,1);
+  assert.equal(f.updates.at(-1),false);
+  f.close();
+  const g=effect("db");g.show();await flush();g.scroll();await flush();
+  assert.equal(g.calls.length,1);
+  assert.equal(g.updates.at(-1),true);
+  assert.equal(g.refreshes.length,0);
+  g.close();
 });

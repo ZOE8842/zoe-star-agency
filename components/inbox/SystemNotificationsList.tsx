@@ -104,7 +104,7 @@ export async function SystemNotificationsList({
                   {TYPE_LABEL[r.type] ?? r.type}
                 </span>
               </div>
-              <div className="w-full sm:w-auto sm:flex-1 min-w-0">
+              <div data-unread-notice={unread ? r.id : undefined} className="w-full sm:w-auto sm:flex-1 min-w-0">
                 <div className="flex items-baseline justify-between gap-3 flex-wrap mb-1.5">
                   <p className={`text-sm md:text-base leading-tight [overflow-wrap:anywhere] ${unread ? "text-cream font-medium" : "text-cream/70"}`}>
                     {r.title}
