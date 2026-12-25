@@ -19,6 +19,13 @@ const HANDLE_RE = /^[a-zA-Z0-9._]{1,24}$/;
 export function rosterRows(data: Pick<PlanInput, "groups" | "people">): { rows: RosterRow[]; problems: string[] } {
   const groups = data.groups.filter((g) => g.market === "DE" && g.current === true);
   const inGroup = new Set(groups.flatMap((g) => g.ids));
+  // Eine Sperre gilt auch auf einer zweiten Zeile ohne Einzelbestätigung.
+  const restrictions = new Map<string, string>();
+  for (const p of data.people) {
+    if (p.market !== "DE") continue;
+    if (p.blocked) restrictions.set(p.id, "gesperrt");
+    else if (!p.active && !restrictions.has(p.id)) restrictions.set(p.id, "inaktiv");
+  }
   const rows = new Map<string, RosterRow>();
   const problems: string[] = [];
   const handles = new Map<string, string>();
@@ -31,18 +38,21 @@ export function rosterRows(data: Pick<PlanInput, "groups" | "people">): { rows: 
     const member = inGroup.has(p.id);
     if (!member && p.extra !== true) continue;           // weder Gruppe noch bestätigte Einzelperson
     const lang = p.language;
-    const blocked = p.active !== true || p.blocked === true;
+    const restriction = restrictions.get(p.id);
     const prev = rows.get(p.id);
     if (prev && prev.handle !== p.handle) { problems.push("Gleiche ID mit zwei Handles"); prev.eligible = false; prev.blocked_reason = "widersprüchlich"; continue; }
     // Codex P2: eine Sperre/Inaktivität bei irgendeiner Zeile dieser ID bleibt bestehen
-    const eligible = !blocked && (prev ? prev.eligible : true);
+    const eligible = !restriction && (prev ? prev.eligible : true);
     rows.set(p.id, {
       creator_id: p.id, handle: p.handle,
       language: lang === "FR" || lang === "TR" || lang === "EN" ? lang : "DE",
       origin: member || prev?.origin === "gruppe" ? "gruppe" : "einzeln",
       eligible,
-      blocked_reason: eligible ? null : prev && !prev.eligible ? prev.blocked_reason : p.blocked ? "gesperrt" : "inaktiv",
+      blocked_reason: eligible ? null : prev && !prev.eligible ? prev.blocked_reason : restriction ?? null,
     });
   }
+  // Nur ein vollständiger Abgleich darf bisherige Empfänger entfernen.
+  const missing = [...inGroup].filter(id => !rows.has(id)).length;
+  if (missing) problems.push("Fehlende Profile in aktuellen DE-Gruppen: " + missing);
   return { rows: [...rows.values()], problems };
 }
