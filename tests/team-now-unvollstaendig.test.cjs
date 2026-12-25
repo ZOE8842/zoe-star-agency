@@ -61,13 +61,14 @@ test('20:59-Fall: fehlende 5 Profile ergänzt, die 8 der Übersicht bleiben, Que
   assert.equal(out.pageOneAt,ovAt)
   assert.equal(guardOverview(info,out,s,now),out)                   // frisch: guardOverview laesst durch
   const k=teamTileSource(out)
+  assert.equal(k.teamMeasuredAt,teamAt)
   assert.match(k.note,/Seite 1\) ergänzt aus Team-Liste, Stand /)
   assert.ok(k.note.includes(new Date(teamAt).toISOString()) && k.note.includes(new Date(ovAt).toISOString()))
   assert.match(k.source,/Übersicht Seite 1 \+ Team/)
 })
 
 test('Kachel-Quelle der vollständigen Team-Liste bleibt wie bisher',()=>{
-  assert.deepEqual(teamTileSource({teamAt}),{note:'vollständige Team-Liste, Stand '+new Date(teamAt).toISOString(),
+  assert.deepEqual(teamTileSource({teamAt}),{teamMeasuredAt:teamAt,note:'vollständige Team-Liste, Stand '+new Date(teamAt).toISOString(),
     source:'Backstage Jetzt LIVE (Team, alle Seiten)'})
   assert.equal(teamTileSource({}).note,'vollständige Team-Liste, Stand unbekannt')
 })

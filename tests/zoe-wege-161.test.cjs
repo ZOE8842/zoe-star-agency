@@ -258,6 +258,24 @@ for(const [min,alt] of [[5,false],[14.9,false],[15,true],[20,true]]){
   app.destroy()
  })
 }
+for(const [teamMin,overviewMin,old] of [[3,57,false],[16,5,true]]){
+ test('Jetzt LIVE verwendet Teamzeit '+teamMin+' statt Tageskarte '+overviewMin,async()=>{
+  const {app,click,nodes,resolve}=mount('zoe.js')
+  await resolve()
+  click('go-today')
+  const now=Date.now(),at=new Date(now-overviewMin*60000).toISOString()
+  const live={key:'liveNow',label:'Jetzt LIVE',value:20,state:'exact',kind:'ist',unit:'count',
+   source:'Backstage Jetzt LIVE (Team, alle Seiten)',period:'zum Messzeitpunkt',
+   note:'vollständige Team-Liste, Stand Teamzeit',teamMeasuredAt:now-teamMin*60000}
+  await resolve(null,{summary:{asOf:'10:00',board:{market:'DE',day:{valid:true,stale:false,measuredAt:at,metrics:[live]}}}})
+  const html=Object.values(nodes).map(n=>n&&n.innerHTML||'').join('\n')
+  const tile=(html.match(/<button type="button" data-a="go-own"[^]*?<\/button>/)||[''])[0]
+  assert.match(tile,/Jetzt LIVE/)
+  assert.equal(/k-old">veraltet/.test(tile),old)
+  assert.match(tile,/Stand Teamzeit/)
+  app.destroy()
+ })
+}
 // FEHLERABSCHLUSS-0559 (Prüfer B P3): Beschriftung nennt gespeicherte Räume, nicht "beobachtet seit"
 test('FEHLERABSCHLUSS-0559: Historienzeile spricht von gespeicherten LIVEs',()=>{
  const ui=fs.readFileSync('vendor/zoe-ui/src/ui.js','utf8')
