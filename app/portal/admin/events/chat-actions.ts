@@ -8,6 +8,7 @@
 //   Q3 = a: Nach Event-Ende bleibt Chat offen
 //   Q4 = a: Link auf Event-Detail (Admin + Creator-Sicht)
 
+import { complete } from "./audience";
 import { revalidatePath } from "next/cache";
 import { createClient as createSrClient } from "@supabase/supabase-js";
 import { requireAdmin } from "@/lib/supabase/auth-helpers";
@@ -21,15 +22,47 @@ function admin() {
   );
 }
 
-async function loadEventChatMembers(sb: ReturnType<typeof admin>, eventId: string): Promise<string[]> {
-  const [{ data: staff }, { data: signups }] = await Promise.all([
-    sb.from("profiles").select("id").in("role", ["admin", "manager"]).eq("status", "active"),
-    sb.from("event_signups").select("creator_id").eq("event_id", eventId).eq("status", "confirmed"),
+type Db = ReturnType<typeof admin>;
+const unavailable = { ok: false, error: "Mitglieder konnten nicht vollständig geprüft werden. Bitte neu laden." };
+const uncertain = { ok: false, error: "Chat oder Mitglieder nicht vollständig bestätigt. Bitte neu laden und den Abgleich prüfen." };
+
+async function loadEventChatMembers(sb: Db, eventId: string) {
+  const [staff, signups] = await Promise.all([
+    complete((from, to) => sb.from("profiles").select("id", { count: "exact" })
+      .in("role", ["admin", "manager"]).eq("status", "active")
+      .order("id").range(from, to), row => row.id),
+    complete((from, to) => sb.from("event_signups").select("creator_id", { count: "exact" })
+      .eq("event_id", eventId).eq("status", "confirmed")
+      .order("creator_id").range(from, to), row => row.creator_id),
   ]);
-  const ids = new Set<string>();
-  for (const p of staff ?? []) ids.add(p.id);
-  for (const s of signups ?? []) ids.add(s.creator_id);
-  return Array.from(ids);
+  if (!staff || !signups) return null;
+  return new Set([...staff.map(p => p.id), ...signups.map(p => p.creator_id)]);
+}
+
+async function currentMembers(sb: Db, id: string) {
+  const members = await complete((from, to) => sb.from("conversation_members")
+    .select("profile_id", { count: "exact" }).eq("conversation_id", id)
+    .order("profile_id").range(from, to), row => row.profile_id);
+  return members && new Set(members.map(m => m.profile_id));
+}
+
+async function addMembers(sb: Db, id: string, owner: string | null, ids: string[], target: Set<string>) {
+  const rows = ids.map(profile_id => ({
+    conversation_id: id, profile_id, role: profile_id === owner ? "owner" : "member",
+  }));
+  const result = await sb.from("conversation_members").insert(rows, { count: "exact" });
+  if (result.error || result.count !== ids.length) return false;
+  const after = await currentMembers(sb, id);
+  return !!after && [...target].every(pid => after.has(pid));
+}
+
+function refresh(eventId: string, chatId: string) {
+  revalidatePath(`/portal/admin/events/${eventId}`);
+  revalidatePath(`/portal/events/${eventId}`);
+  revalidatePath(`/portal/admin/inbox/groups/${chatId}`);
+  revalidatePath(`/portal/inbox/group/${chatId}`);
+  revalidatePath("/portal/admin/inbox/groups");
+  revalidatePath("/portal/inbox");
 }
 
 export async function createEventChat(
@@ -41,20 +74,19 @@ export async function createEventChat(
 
     const sb = admin();
 
-    const { data: event } = await sb
+    const { data: event, error: eventError } = await sb
       .from("events")
       .select("id, title, chat_conversation_id")
       .eq("id", eventId)
       .maybeSingle();
+    if (eventError) return unavailable;
     if (!event) return { ok: false, error: "Event nicht gefunden." };
     if (event.chat_conversation_id) {
       return { ok: false, error: "Event hat bereits einen Chat.", conversationId: event.chat_conversation_id };
     }
 
     const memberIds = await loadEventChatMembers(sb, eventId);
-    if (memberIds.length === 0) {
-      return { ok: false, error: "Keine Admin/Manager/confirmed-Signups gefunden." };
-    }
+    if (!memberIds?.has(profile.id)) return unavailable;
 
     // Conversation anlegen
     const title = `Event · ${event.title}`.slice(0, 120);
@@ -63,44 +95,37 @@ export async function createEventChat(
       .insert({ type: "group", title, created_by: profile.id })
       .select("id")
       .single();
-    if (cErr || !conv) return { ok: false, error: cErr?.message ?? "Conversation-Insert fehlgeschlagen." };
+    if (cErr || !conv?.id) return uncertain;
 
-    // Member-Rows
-    const memberRows = memberIds.map((pid) => ({
-      conversation_id: conv.id,
-      profile_id: pid,
-      role: pid === profile.id ? "owner" : "member",
-    }));
-    const { error: mErr } = await sb.from("conversation_members").insert(memberRows);
-    if (mErr) {
-      await sb.from("conversations").delete().eq("id", conv.id);
-      return { ok: false, error: `Member-Insert: ${mErr.message}` };
+    // Nur ein Ersteller darf die leere Verknüpfung belegen. Vorher
+    // erhält niemand über diese Aktion Zugriff auf eine zweite Gruppe.
+    const link = await sb.from("events").update({ chat_conversation_id: conv.id })
+      .eq("id", eventId).is("chat_conversation_id", null)
+      .select("id,chat_conversation_id").maybeSingle();
+    if (link.error) return uncertain;
+    if (!link.data) {
+      // Nur den eigenen, noch leeren und nachweislich nicht verknüpften Entwurf entfernen.
+      const cleanup = await sb.from("conversations").delete({ count: "exact" })
+        .eq("id", conv.id).eq("created_by", profile.id).is("last_message_at", null);
+      if (cleanup.error || cleanup.count !== 1) return uncertain;
+      return { ok: false, error: "Event wurde inzwischen geändert. Bitte neu laden." };
     }
-
-    // Event-Link setzen
-    const { error: uErr } = await sb
-      .from("events")
-      .update({ chat_conversation_id: conv.id })
-      .eq("id", eventId);
-    if (uErr) {
-      return { ok: false, error: `Event-Update: ${uErr.message}` };
-    }
-
-    revalidatePath(`/portal/admin/events/${eventId}`);
-    revalidatePath(`/portal/events/${eventId}`);
-    revalidatePath("/portal/admin/inbox/groups");
-    revalidatePath("/portal/inbox");
+    if (link.data.id !== eventId || link.data.chat_conversation_id !== conv.id) return uncertain;
+    refresh(eventId, conv.id);
+    // Bei Abbruch bleibt die eindeutige Verknüpfung bestehen. Ein manueller
+    // Abgleich kann fehlende Mitglieder einschließlich des Besitzers ergänzen.
+    if (!await addMembers(sb, conv.id, profile.id, [...memberIds], memberIds)) return uncertain;
     await writeAudit({
       actorId: profile.id,
       actorRole: profile.role,
       action: "event.chat.create",
       targetTable: "events",
       targetId: eventId,
-      payload: { conversation_id: conv.id, member_count: memberIds.length },
+      payload: { conversation_id: conv.id, member_count: memberIds.size },
     });
     return { ok: true, conversationId: conv.id };
-  } catch (e) {
-    return { ok: false, error: e instanceof Error ? e.message : "Fehler" };
+  } catch {
+    return uncertain;
   }
 }
 
@@ -112,37 +137,30 @@ export async function syncEventChatMembers(
     const { profile } = await requireAdmin();
     const sb = admin();
 
-    const { data: event } = await sb
+    const { data: event, error: eventError } = await sb
       .from("events")
       .select("id, chat_conversation_id")
       .eq("id", eventId)
       .maybeSingle();
+    if (eventError) return unavailable;
     if (!event?.chat_conversation_id) {
       return { ok: false, error: "Event hat noch keinen Chat." };
     }
 
-    const target = new Set(await loadEventChatMembers(sb, eventId));
-    const { data: current } = await sb
-      .from("conversation_members")
-      .select("profile_id")
-      .eq("conversation_id", event.chat_conversation_id);
-    const currentIds = new Set((current ?? []).map((c) => c.profile_id));
-    const missing = Array.from(target).filter((id) => !currentIds.has(id));
-
-    if (missing.length === 0) {
-      return { ok: true, added: 0 };
-    }
-
-    const rows = missing.map((pid) => ({
-      conversation_id: event.chat_conversation_id!,
-      profile_id: pid,
-      role: "member",
-    }));
-    const { error } = await sb.from("conversation_members").insert(rows);
-    if (error) return { ok: false, error: error.message };
-
-    revalidatePath(`/portal/admin/events/${eventId}`);
-    revalidatePath(`/portal/admin/inbox/groups/${event.chat_conversation_id}`);
+    const chatId = event.chat_conversation_id;
+    const [target, current, group] = await Promise.all([
+      loadEventChatMembers(sb, eventId),
+      currentMembers(sb, chatId),
+      sb.from("conversations").select("id,created_by").eq("id", chatId).eq("type", "group").maybeSingle(),
+    ]);
+    if (!target || !current || group.error || !group.data || group.data.id !== chatId) return unavailable;
+    const missing = [...target].filter(id => !current.has(id));
+    if (!missing.length) return { ok: true, added: 0 };
+    const check = await sb.from("events").select("chat_conversation_id").eq("id", eventId).maybeSingle();
+    if (check.error || check.data?.chat_conversation_id !== chatId) return unavailable;
+    const saved = await addMembers(sb, chatId, group.data.created_by, missing, target);
+    refresh(eventId, chatId);
+    if (!saved) return uncertain;
     await writeAudit({
       actorId: profile.id,
       actorRole: profile.role,
@@ -152,7 +170,7 @@ export async function syncEventChatMembers(
       payload: { added: missing.length, conversation_id: event.chat_conversation_id },
     });
     return { ok: true, added: missing.length };
-  } catch (e) {
-    return { ok: false, error: e instanceof Error ? e.message : "Fehler" };
+  } catch {
+    return uncertain;
   }
 }

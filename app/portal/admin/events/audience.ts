@@ -4,7 +4,7 @@ type Client = Awaited<ReturnType<typeof requireManagerOrAdmin>>["supabase"];
 type Audience = { target_categories?: string[] | null; target_languages?: string[] | null };
 
 // Ein unvollständiges Ergebnis darf beim Bearbeiten keine gespeicherten Empfänger entfernen.
-async function complete<T>(
+export async function complete<T>(
   read: (from: number, to: number) => PromiseLike<{ data: T[] | null; count: number | null; error: unknown }>,
   key: (item: T) => string,
 ): Promise<T[] | null> {

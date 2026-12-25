@@ -16,31 +16,24 @@ export function EventChatActions({ eventId, chatConversationId }: Props) {
   const [msg, setMsg] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
 
-  function onCreate() {
+  function run(action: "create" | "sync") {
     setMsg(null);
     setErr(null);
     startTransition(async () => {
-      const r = await createEventChat(eventId);
-      if (!r.ok) {
-        setErr(r.error ?? "Fehler.");
-        return;
+      try {
+        if (action === "create") {
+          const r = await createEventChat(eventId);
+          if (!r.ok) setErr(r.error ?? "Anlegen nicht bestätigt.");
+          else setMsg("Chat angelegt.");
+        } else {
+          const r = await syncEventChatMembers(eventId);
+          if (!r.ok) setErr(r.error ?? "Abgleich nicht bestätigt.");
+          else setMsg(`Abgleich abgeschlossen. Neue Mitglieder: ${r.added ?? 0}.`);
+        }
+        router.refresh();
+      } catch {
+        setErr("Keine Bestätigung erhalten. Bitte vor einem neuen Versuch den Stand prüfen.");
       }
-      setMsg("Chat angelegt.");
-      router.refresh();
-    });
-  }
-
-  function onSync() {
-    setMsg(null);
-    setErr(null);
-    startTransition(async () => {
-      const r = await syncEventChatMembers(eventId);
-      if (!r.ok) {
-        setErr(r.error ?? "Fehler.");
-        return;
-      }
-      setMsg(`Sync ok · ${r.added ?? 0} neue Mitglieder hinzugefuegt.`);
-      router.refresh();
     });
   }
 
@@ -57,7 +50,7 @@ export function EventChatActions({ eventId, chatConversationId }: Props) {
           </Link>
           <button
             type="button"
-            onClick={onSync}
+            onClick={() => run("sync")}
             disabled={isPending}
             className="text-cream/55 hover:text-champagne text-[10px] uppercase tracking-[0.25em] px-3 py-2 border border-champagne/20 disabled:opacity-50"
           >
@@ -67,7 +60,7 @@ export function EventChatActions({ eventId, chatConversationId }: Props) {
       ) : (
         <button
           type="button"
-          onClick={onCreate}
+          onClick={() => run("create")}
           disabled={isPending}
           className="btn-primary text-[10px] py-3 px-7 disabled:opacity-50"
         >
