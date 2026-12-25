@@ -28,12 +28,23 @@ export const EULER_GRUENDE = Object.freeze({
   sign_quota_unsaved: { zustand: "ausfall", text: "Kontingent konnte nicht gespeichert werden (keine neuen Verbindungen)" },
 });
 
+// Ablehnungen der Raumverbindung durch TikTok (Entscheidungen 22./23.12.): Es gilt Stoppregel und Sperre, keine Umgehung, kein zweiter Versuch.
+export const SPERR_GRUENDE = Object.freeze({
+  sign_or_block: { text: "Signatur oder Sperre: TikTok lehnt die Raumverbindung ab" },
+  WebcastBlocked200Error: { text: "TikTok sperrt die Raumverbindung (Webcast blockiert)" },
+  tiktok_rejected_200: { text: "TikTok hat die Verbindung abgelehnt (Handshake)" },
+  DEVICE_BLOCKED: { text: "TikTok sperrt die Gerätekennung der Verbindung" },
+  http_429: { text: "Zu viele Anfragen (429): Pause, kein zweiter Versuch" },
+});
+
 // Datenquelle plus Ausfallgrund des Signaturwegs zusammenfuehren. Unbekannter Grund = Ausfall mit neutralem Text, nie "ok".
 export function quelleMitGrund(snap, grund, jetzt = new Date()) {
   const q = quelleStatus(snap, jetzt);
   if (!grund) return q;
-  const g = EULER_GRUENDE[grund] ?? { zustand: "ausfall", text: "Signaturweg meldet einen unbekannten Grund" };
-  return { zustand: "ausfall", grund: g.text, ursache: Object.hasOwn(EULER_GRUENDE, grund) ? grund : "unbekannt" };
+  const sperre = Object.hasOwn(SPERR_GRUENDE, grund);
+  const g = Object.hasOwn(EULER_GRUENDE, grund) ? EULER_GRUENDE[grund] : sperre ? SPERR_GRUENDE[grund] : { text: "Raumverbindung meldet einen unbekannten Grund" };
+  // Sperren und Ablehnungen sind nie ein Grund fuer einen automatischen Ausweichweg: Hinweis steht immer dabei
+  return { zustand: "ausfall", grund: sperre ? `${g.text}. Keine Umgehung, Entscheidung bei Nesip.` : g.text, ursache: Object.hasOwn(EULER_GRUENDE, grund) || sperre ? grund : "unbekannt", sperre };
 }
 // Beispiel-Spiele (eigene, rein anzeigend). Jedes liest nur Felder aus snap.
 export const SPIELE = [

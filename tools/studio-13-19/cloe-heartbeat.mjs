@@ -48,6 +48,21 @@ export function zeitAusProtokoll(zeile, bis = null) {
   return berlinZuDate(j, mo, t, h, mi, s, bis);
 }
 
+// Künftiger echter Heartbeat der App (Vorgabe, noch NICHT in der App eingebaut):
+//   logcat-Zeile mit  "LiveUT HEARTBEAT {"v":1,"ts":"2026-12-25T10:00:00Z","bh":true,"zen":0}"  alle 30 s.
+//   v = Format (1), ts = ISO-Zeit UTC, bh = Bedienungshilfe an, zen = Nicht-stören-Modus (0 aus, 1 Priorität, 2 totale Stille, 3 Wecker).
+// Konto und Klartexte werden bewusst nicht uebertragen. Ungueltige oder fremde Formate = null.
+export function parseHeartbeatZeile(zeile) {
+  const m = /LiveUT\s*:?\s*HEARTBEAT\s+(\{.*\})\s*$/.exec(zeile);
+  if (!m) return null;
+  let o;
+  try { o = JSON.parse(m[1]); } catch { return null; }
+  if (o?.v !== 1 || typeof o.bh !== "boolean" || !Number.isInteger(o.zen) || o.zen < 0 || o.zen > 3) return null;
+  const ts = new Date(String(o.ts));
+  if (Number.isNaN(ts.getTime())) return null;
+  return { ts, bedienungshilfe: o.bh, zen_mode: o.zen };
+}
+
 // Jüngster gültiger Zeitstempel über beide Quellen. Zeiten in der Zukunft zählen nicht.
 export function heartbeatAbleiten({ logcatZeilen = [], protokollZeilen = [] }, jetzt = new Date()) {
   const jahr = Number(new Intl.DateTimeFormat("en-US", { timeZone: "Europe/Berlin", year: "numeric" }).format(jetzt));
@@ -57,12 +72,22 @@ export function heartbeatAbleiten({ logcatZeilen = [], protokollZeilen = [] }, j
     if (!bester || d > bester.ts) bester = { ts: d, quelle };
   };
   const bis = new Date(jetzt.getTime() + 5000);
+  let echt = null; // juengster gueltiger echter Heartbeat
   for (const z of logcatZeilen) {
+    const hb = parseHeartbeatZeile(z);
+    if (hb && hb.ts - jetzt <= 5000 && (!echt || hb.ts > echt.ts)) echt = hb;
     let d = zeitAusLogcat(z, jahr, bis);
     if (d && d - jetzt > 5000) d = zeitAusLogcat(z, jahr - 1, bis); // Jahreswechsel (Dezember → Januar)
     pruefe(d, "logcat");
   }
   for (const z of protokollZeilen) pruefe(zeitAusProtokoll(z, bis), "protokoll");
-  if (!bester) return null;
+  if (!bester && !echt) return null;
+  // Ein echter Heartbeat liefert Bedienungshilfe und Nicht-stoeren, aber nur wenn er der juengste Zeitpunkt ist
+  if (echt) {
+    // Zeitpunkt = juengste Lebenszeichen (Heartbeat oder andere LiveUT-Zeile). Die Werte gelten nur, wenn der Heartbeat selbst nicht aelter als 90 s ist.
+    const neuester = bester && bester.ts > echt.ts ? bester.ts : echt.ts;
+    const frisch = neuester - echt.ts <= 90000;
+    return { ts: neuester.toISOString(), quelle: "heartbeat", bedienungshilfe: frisch ? echt.bedienungshilfe : "unbekannt", zen_mode: frisch ? echt.zen_mode : "unbekannt" };
+  }
   return { ts: bester.ts.toISOString(), quelle: bester.quelle, bedienungshilfe: "unbekannt", zen_mode: "unbekannt" };
 }

@@ -4,7 +4,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, writeFileSync, readFileSync, existsSync, rmSync } from "node:fs";
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
@@ -296,6 +296,100 @@ test("LIVE Studio: Signatur-Ausfallgruende des Raster-Dienstes werden als Ausfal
   assert.equal(ls.quelleMitGrund(snap, "__proto__", JETZT).ursache, "unbekannt");
 });
 
+test("Cloe: echter Heartbeat (Format v1) liefert Bedienungshilfe und Nicht-stören, sonst bleibt es unbekannt", async () => {
+  const hbm = await import("../tools/studio-13-19/cloe-heartbeat.mjs");
+  const jetzt = new Date("2026-12-25T10:00:30Z");
+  const gut = '12-25 11:00:10.050  1  2 I LiveUT: HEARTBEAT {"v":1,"ts":"2026-12-25T10:00:10Z","bh":true,"zen":0}';
+  const h = hbm.heartbeatAbleiten({ logcatZeilen: [gut] }, jetzt);
+  assert.equal(h.quelle, "heartbeat");
+  assert.equal(h.bedienungshilfe, true);
+  assert.equal(h.zen_mode, 0);
+  assert.equal(cloe.auftragAnfordern("kisten", h, jetzt).status, "angefordert"); // erstmals freigegeben, weil der Zustand bekannt ist
+  // Nicht-stören totale Stille blockiert, Bedienungshilfe aus blockiert
+  const zen = hbm.heartbeatAbleiten({ logcatZeilen: [gut.replace('"zen":0', '"zen":2')] }, jetzt);
+  assert.equal(cloe.auftragAnfordern("kisten", zen, jetzt).status, "abgelehnt");
+  const aus = hbm.heartbeatAbleiten({ logcatZeilen: [gut.replace('"bh":true', '"bh":false')] }, jetzt);
+  assert.match(cloe.auftragAnfordern("kisten", aus, jetzt).grund, /Bedienungshilfe/);
+  // ungültige Formate werden nicht geglaubt
+  for (const s of ['LiveUT: HEARTBEAT {"v":2,"ts":"2026-12-25T10:00:10Z","bh":true,"zen":0}', 'LiveUT: HEARTBEAT {"v":1,"ts":"x","bh":true,"zen":0}',
+    'LiveUT: HEARTBEAT {"v":1,"ts":"2026-12-25T10:00:10Z","bh":"ja","zen":0}', 'LiveUT: HEARTBEAT {"v":1,"ts":"2026-12-25T10:00:10Z","bh":true,"zen":9}', "LiveUT: HEARTBEAT kaputt"]) {
+    assert.equal(hbm.parseHeartbeatZeile(s), null, s);
+  }
+  // Heartbeat älter als 90 s gegenüber der neuesten Zeile: Werte unbekannt
+  const alt = hbm.heartbeatAbleiten({ logcatZeilen: [gut, "12-25 11:02:00.000 1 2 I LiveUT: DE: Hallo"] }, new Date("2026-12-25T10:02:30Z"));
+  assert.equal(alt.bedienungshilfe, "unbekannt");
+});
+
+test("Geräte: Datenstand wird als veraltet gekennzeichnet, ohne Messung als unbekannt", () => {
+  const u = ger.uebersicht(FLOTTE, LOG, JETZT);
+  assert.equal(u.datenstand.veraltet, false); // juengste Messung (A1, 60 s) zaehlt, die 60 Tage alte von Stiive2 steht in der Zeile als veraltet
+  const frisch = ger.uebersicht(FLOTTE, new Map([["A1", { ts: vor(30), verbindung: "USB" }]]), JETZT);
+  assert.equal(frisch.datenstand.veraltet, false);
+  const alt = ger.uebersicht(FLOTTE, new Map([["A1", { ts: vor(40 * 86400), verbindung: "USB" }]]), JETZT);
+  assert.equal(alt.datenstand.veraltet, true);
+  assert.match(alt.datenstand.text, /veraltet \(40 Tage\)/);
+  assert.match(ger.uebersicht(FLOTTE, new Map(), JETZT).datenstand.text, /unbekannt/);
+});
+
+test("Forschung: eine Messreihe erlaubt keine Aussage", () => {
+  const e = fo.auswerten({ zeilen: [{ name: "A", ts: "2026-10-21T06:00:00", verbindung: "USB" }], sha256: "x", kaputt: 0 });
+  assert.equal(e.aussage.zulaessig, false);
+  assert.match(e.aussage.grund, /Nur eine Messreihe/);
+});
+
+test("Oberfläche: Vorschau ohne Skript und Adressen, zeigt veraltet, Web/Samsung-Trennung, Aussagegrenze und Euler-Ausfall", async () => {
+  const ob = await import("../tools/studio-13-19/oberflaeche.mjs");
+  const daten = {
+    heartbeat: { ts: vor(10), bedienungshilfe: true, zen_mode: 0 },
+    studioExport: { mitTon: { status: "ok", pegelDb: -21.1, bytes: 239787 }, ohneTon: { status: "abbruch", grund: "kein Ton: keine Tonspur" } },
+    geraete: ger.uebersicht(FLOTTE, new Map([["A1", { ts: vor(40 * 86400), verbindung: "USB" }]]), JETZT),
+    forschung: fo.auswerten({ zeilen: [{ name: "A", ts: "2026-10-21T06:00:00", verbindung: "USB" }], sha256: "a".repeat(64), kaputt: 0 }),
+    testgeraete: fo.testgeraete(FLOTTE),
+    snap: { status: "live", muenzen_session: 10, beitritte: 1, measured_at: vor(5) },
+    euler_grund: "sign_quota_exhausted",
+  };
+  const html = ob.baueOberflaeche(daten, JETZT);
+  for (const muster of [/<script/i, /https?:\/\//i, /fetch\(/i, /<iframe/i, /src=/i]) assert.ok(!muster.test(html), String(muster));
+  for (const text of ["Datenbasis vom", "veraltet", "nur am Samsung", "Nur eine Messreihe", "Tageskontingent der Signatur aufgebraucht", "Keine Fernsteuerung", "Abbruch"]) {
+    assert.ok(html.includes(text), text);
+  }
+  assert.ok(!html.includes(daten.forschung.quelle.sha256)); // nur gekürzte Prüfsumme
+  assert.ok(!ob.baueOberflaeche({ ...daten, geraete: { ...daten.geraete, eigen: [{ name: "<b>x</b>", modell: "", erreichbar: "online", speicher: "ok", fehler: [] }] } }, JETZT).includes("<b>x</b>"));
+});
+test("LIVE Studio: Sperr- und Ablehnungsgründe der Raumverbindung als Ausfall ohne Umgehungshinweis", () => {
+  const snap = { status: "live", muenzen_session: 10, measured_at: vor(5) };
+  for (const g of ["sign_or_block", "WebcastBlocked200Error", "tiktok_rejected_200", "DEVICE_BLOCKED", "http_429"]) {
+    const q = ls.quelleMitGrund(snap, g, JETZT);
+    assert.equal(q.zustand, "ausfall");
+    assert.equal(q.sperre, true);
+    assert.equal(q.ursache, g);
+    assert.match(q.grund, /Keine Umgehung/);
+  }
+  assert.equal(ls.quelleMitGrund(snap, "sign_quota_exhausted", JETZT).sperre, false); // Kontingent ist keine Sperre
+});
+
+test("Film-Startweg: Probelauf zeigt Ablauf, Status je Schritt und Abbruch per STOP.txt (nichts wird gerechnet)", { skip: process.platform !== "win32" }, () => {
+  const script = join(import.meta.dirname, "..", "tools", "studio-13-19", "film01", "film_start.ps1");
+  const lauf = (modus, arbeit, vorher) => {
+    if (vorher) { mkdirSync(arbeit, { recursive: true }); writeFileSync(join(arbeit, "STOP.txt"), "x"); }
+    const r = spawnSync("powershell", ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", script, "-Trocken", "-Modus", modus, "-Sprache", "DE", "-Arbeit", arbeit], { encoding: "utf8" });
+    assert.equal(r.status, 0, r.stderr);
+    return JSON.parse(readFileSync(join(arbeit, "status.json"), "utf8").replace(/^\uFEFF/, ""));
+  };
+  const d1 = mkdtempSync(join(tmpdir(), "fs-"));
+  const d2 = mkdtempSync(join(tmpdir(), "fs-"));
+  const d3 = mkdtempSync(join(tmpdir(), "fs-"));
+  try {
+    const entwurf = lauf("Entwurf", d1);
+    assert.deepEqual(Object.keys(entwurf).sort(), ["clips", "musik", "schnitt_A", "stimme", "text"]);
+    assert.ok(Object.values(entwurf).every((s) => s.zustand === "fertig"));
+    const final = lauf("Final", d2);
+    assert.ok("schnitt_B" in final && "schnitt_A" in final);
+    const stop = lauf("Final", d3, true); // STOP.txt vorhanden: schon der erste Schritt wird abgebrochen, nichts weiter
+    assert.equal(stop.text.zustand, "abgebrochen");
+    assert.equal(Object.keys(stop).length, 1);
+  } finally { for (const d of [d1, d2, d3]) rmSync(d, { recursive: true, force: true }); }
+});
 test("LIVE Studio: HTML maskiert fremde Zeichen", () => {
   const html = ls.baueVorschauHtml([{ name: "<b>x</b>", snap: null }], JETZT);
   assert.ok(!html.includes("<b>x</b>"));

@@ -90,10 +90,22 @@ export function bewerte(geraet, messung, jetzt) {
   };
 }
 
+// Datenstand der ganzen Anzeige: aeltester und juengster Messzeitpunkt der betrieblichen Geraete, Kennzeichnung "veraltet".
+export function datenstand(zeilen, jetzt) {
+  const zeiten = zeilen.filter((z) => z.messzeit).map((z) => new Date(z.messzeit)).filter((d) => !Number.isNaN(d.getTime()));
+  if (!zeiten.length) return { veraltet: true, text: "Keine Messung vorhanden: Datenbasis unbekannt", juengste: null, tage: null };
+  const juengste = new Date(Math.max(...zeiten.map((d) => d.getTime())));
+  const tage = Math.floor((jetzt - juengste) / 864e5);
+  const veraltet = !((jetzt - juengste) / 36e5 <= VERALTET_NACH_STUNDEN);
+  const datum = juengste.toLocaleDateString("de-DE", { timeZone: "Europe/Berlin" });
+  return { veraltet, juengste: juengste.toISOString(), tage, text: veraltet ? `Datenbasis vom ${datum} ist veraltet (${tage} Tage). Kein aktueller Gerätestatus.` : `Datenstand ${datum}` };
+}
+
 export function uebersicht(flotte, log, jetzt = new Date()) {
   const zeilen = flotte.map((g) => bewerte(g, log.get(g.name), jetzt));
   const teil = (gr) => zeilen.filter((z) => z.gruppe === gr);
   return {
+    datenstand: datenstand(zeilen.filter((z) => ["eigen", "steve"].includes(z.gruppe)), jetzt),
     eigen: teil("eigen"),
     steve: teil("steve"),
     gesperrt: zeilen.filter((z) => z.gruppe === "gesperrt" || z.gruppe === "steve-abgebaut"),

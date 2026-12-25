@@ -1,4 +1,5 @@
-# FILM-01 lokaler Startweg "ZOE Eventstudio" (Aura 13-19, 22.12.2026) - NICHT als Ganzes getestet, die Schritte wurden einzeln ausgefuehrt.
+# FILM-01 lokaler Startweg "ZOE Eventstudio" (Aura 13-19, 22.12.2026). Ablauf, Status, Fehler- und Abbruchpfad sind mit -Trocken getestet (tests/studio-13-19.test.mjs);
+# der echte Lauf aller Schritte hintereinander wurde NICHT ausgefuehrt, die Schritte liefen einzeln ueber film_job.ps1.
 # Aufruf auf STIIVESTREAMING (nur im Leerlauf): powershell -File film_start.ps1 -Event "Vor dem ersten Ton" -Sprache DE -Modus Entwurf
 # Steuerung: seriell, Status je Schritt in <Arbeit>\status.json, Fehlerprotokoll <Arbeit>\fehler.txt, Ergebnis <Arbeit>\out.
 # Abbruch des eigenen Auftrags: Datei <Arbeit>\STOP.txt anlegen (wirkt zwischen den Schritten) oder das Fenster schliessen;
@@ -8,10 +9,11 @@ param(
   [ValidateSet('DE', 'FR')][string]$Sprache = 'DE',
   [ValidateSet('Entwurf', 'Final')][string]$Modus = 'Entwurf',   # Entwurf = nur Fassung A, Final = A und B
   [string]$Logo = '',                                            # nur eine bestaetigte Originaldatei (.webp/.png), sonst bleibt das vorhandene Logo
-  [string]$Arbeit = 'C:\ZOE_RENDER\film01\arbeit'
+  [string]$Arbeit = 'C:\ZOE_RENDER\film01\arbeit',
+  [switch]$Trocken                                                # Probelauf: prueft Ablauf, Status, Abbruch (STOP.txt) ohne etwas zu rechnen
 )
 $ErrorActionPreference = 'Stop'
-$ordner = 'C:\ZOE_RENDER\film01'
+$ordner = if ($Trocken) { $PSScriptRoot } else { 'C:\ZOE_RENDER\film01' }
 $venvFilm = 'C:\ZOE_RENDER\venv_film\Scripts\python.exe'
 New-Item -ItemType Directory -Path "$Arbeit\logo" -Force | Out-Null
 # Update 7.2 (Codex-P2): nur .webp/.png. Erst in eine Zwischendatei kopieren (die Quelle darf die
@@ -48,7 +50,8 @@ foreach ($s in $schritte) {
   if (Test-Path "$Arbeit\STOP.txt") { Status $s.name 'abgebrochen' 'STOP.txt'; break }
   Status $s.name 'laeuft'
   $Job = [pscustomobject]@{ name = $s.name; exe = $s.exe; args = $s.args; cwd = $ordner; max_s = $s.max; gpu = $s.gpu }
-  $ergebnis = . "$ordner\film_job.ps1" | ConvertFrom-Json   # ueberwachter Lauf, liefert eine JSON-Zeile
+  if ($Trocken) { $ergebnis = [pscustomobject]@{ abbruch = $null; exitcode = 0; dauer_s = 0; fehler_ende = @() } }   # Probelauf: nichts wird gestartet
+  else { $ergebnis = . "$ordner\film_job.ps1" | ConvertFrom-Json }   # ueberwachter Lauf, liefert eine JSON-Zeile
   if ($ergebnis.abbruch -or $ergebnis.exitcode -ne 0) {
     Status $s.name 'fehler' "$($ergebnis.abbruch) exit=$($ergebnis.exitcode)"
     "$($s.name): abbruch=$($ergebnis.abbruch) exit=$($ergebnis.exitcode) $($ergebnis.fehler_ende -join ' | ')" | Add-Content "$Arbeit\fehler.txt"

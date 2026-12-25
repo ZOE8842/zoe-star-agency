@@ -58,6 +58,8 @@ export function auswerten({ zeilen, sha256, kaputt }) {
     fragestellung: "Wie erreichbar war die Handy-Flotte beim Statuslauf, mit Akku und Temperatur?",
     geraete,
     summe: { geraeteGemessen: geraete.length, geraeteMitVerbindung: online, geraeteOffline: geraete.length - online - unklar, geraeteUnklar: unklar },
+    // Wer nur eine Messreihe hat, darf daraus keine Aussage ueber Trend oder Stabilitaet ableiten
+    aussage: { zulaessig: false, grund: "Nur eine Messreihe (ein Lauf). Keine Aussage über Trend, Stabilität oder Ursachen ableiten." },
     grenzen: [
       "Eine einzelne Messreihe (ein Lauf), keine Zeitreihe: keine Aussage über Stabilität über Tage.",
       "Das Log enthält keine Speicherwerte.",
