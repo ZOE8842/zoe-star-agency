@@ -88,27 +88,17 @@ export async function sendMessage({ recipientId, recipientGroup, subject, body, 
     .select("id")
     .single();
 
-  if (error) {
-    // Falls Spalte attachments noch fehlt: ohne attachments retry
-    if (error.message.includes("attachments")) {
-      delete insertPayload.attachments;
-      const { data: retryInsert, error: retry } = await admin
-        .from("messages")
-        .insert(insertPayload)
-        .select("id")
-        .single();
-      if (!retry && retryInsert) {
-        revalidatePath("/portal/inbox");
-        revalidatePath(`/portal/inbox/${retryInsert.id}`);
-        return { success: true, id: retryInsert.id, attachmentsSkipped: true };
-      }
-      return { error: `Senden fehlgeschlagen: ${retry?.message ?? "unbekannt"}` };
-    }
-    return { error: `Senden fehlgeschlagen: ${error.message}` };
+  // Ein zweiter Insert ohne Anlagen würde den Inhalt der Nachricht verändern.
+  if (error || !inserted?.id) {
+    return { error: "Versand nicht bestätigt. Bitte vor einem neuen Versuch den Verlauf prüfen." };
   }
 
-  revalidatePath("/portal/inbox");
-  revalidatePath(`/portal/inbox/${inserted.id}`);
+  try {
+    revalidatePath("/portal/inbox");
+    revalidatePath(`/portal/inbox/${inserted.id}`);
+  } catch {
+    // Die gespeicherte Nachricht bleibt bestätigt. Die Formulare laden die Ansicht neu.
+  }
 
   // Push + Notification-Center an Empfaenger (Best-Effort, fail-silent).
   // Bei Broadcast: alle aktiven Creator. Sonst: single recipient.
