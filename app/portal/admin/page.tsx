@@ -395,8 +395,7 @@ export default async function AdminPage({
             {([
               ["/portal/admin/zoe/heute","Heute"],
               ["/portal/admin/zoe","LIVE"],
-              // A1 (Gesamtcheck 2211): Hauptweg zum funktionierenden LIVE-Scouting (ZOE-Ansicht)
-              ["/portal/admin/zoe/scouting","Scout"],
+              ["/portal/admin/scout","Scout"],
             ] as const).map(([href, label], i) => (
               <Link key={href} href={href} prefetch={false}
                 className={"rounded-xl py-3.5 text-center focus-visible:outline focus-visible:outline-offset-2 " +
@@ -406,10 +405,6 @@ export default async function AdminPage({
             ))}
             <Link href="/portal/admin/heute" className="col-span-3 py-2 text-center text-xs text-champagne">
               Backstage-Details für DE und FR →
-            </Link>
-            {/* A1: alter Lesemodus Scout 1.1 als bewusste Alternative (nur lesen, gleiche Rechtepruefung) */}
-            <Link href="/portal/admin/scout?ansicht=alt" prefetch={false} className="col-span-3 py-1 text-center text-xs text-cream/60 hover:text-champagne">
-              Scout 1.1 · alter Lesemodus (nur lesen) →
             </Link>
           </nav>
         )}

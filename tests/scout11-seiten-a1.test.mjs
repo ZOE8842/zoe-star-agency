@@ -57,11 +57,6 @@ test('project-bindings: grosse Lesungen seitenweise mit Totalordnung, Obergrenze
   assert.match(s, /const \{ supabase, user \} = await requireAdmin\(\);/)   // Rechte unveraendert
 })
 
-test('Klassischer Admin: Hauptweg Scout -> ZOE-Scouting, alter Lesemodus bewusst als Alternative', () => {
-  const s = src('app/portal/admin/page.tsx')
-  assert.match(s, /\["\/portal\/admin\/zoe\/scouting","Scout"\]/)
-  assert.match(s, /href="\/portal\/admin\/scout\?ansicht=alt"/)
-  assert.match(s, /Scout 1\.1 · alter Lesemodus \(nur lesen\)/)
-  // alter Lesemodus bleibt ohne Schreibweg (kein decisionAction)
+test('Alter Lesemodus Scout 1.1 bleibt ohne Schreibweg (kein decisionAction)', () => {
   assert.doesNotMatch(src('app/portal/admin/scout/actions.ts'), /export async function decisionAction|rpc\("live_decide"/)
 })
