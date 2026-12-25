@@ -6,7 +6,7 @@ import { PortalNav } from "@/components/PortalNav";
 export const dynamic = "force-dynamic";
 
 interface SearchProps {
-  searchParams: Promise<{ tab?: string }>;
+  searchParams: Promise<{ tab?: string; seite?: string | string[] }>;
 }
 
 interface EventRow {
@@ -36,28 +36,32 @@ export default async function EventsPage({ searchParams }: SearchProps) {
 
   const now = new Date().toISOString();
 
+  const page = typeof sp.seite === "string" && /^[1-9]\d{0,6}$/.test(sp.seite) ? Number(sp.seite) : 1;
+  const href = (n: number) => `/portal/events?tab=${tab}&seite=${n}`;
+  const size = 40;
+  const offset = (page - 1) * size;
   let query = supabase
     .from("events")
     .select(
       "id, title, description, category, start_at, end_at, status, cover_image_url, source, prize_description, registration_url, rules, winners, visibility_mode, requires_registration, target_categories, target_languages",
     )
-    .in("status", ["open", "closed", "archived"])
-    .order("start_at", { ascending: tab === "past" ? false : true })
-    .limit(40);
+    .in("status", tab === "past" ? ["open", "closed", "archived"] : ["open", "closed"]);
 
-  if (tab === "tiktok") {
-    query = query.eq("source", "tiktok").gte("end_at", now);
-  } else if (tab === "agency") {
-    query = query.or(`source.eq.agency,source.is.null`);
-    // upcoming + ongoing
-    query = query.gte("end_at", now);
+  if (tab === "past") {
+    query = query.or(`status.eq.archived,end_at.lt.${now}`);
   } else {
-    // past — alle Events deren end_at vorbei
-    query = query.lt("end_at", now);
+    // Ohne optionales Ende bleibt der Termin bis zur Archivierung sichtbar.
+    query = query.or(`end_at.is.null,end_at.gte.${now}`);
+    query = tab === "tiktok" ? query.eq("source", "tiktok") : query.or("source.eq.agency,source.is.null");
   }
 
-  const { data: events } = await query;
-  const allRows = (events as EventRow[]) ?? [];
+  const result = await query.order("start_at", { ascending: tab !== "past" })
+    .order("id", { ascending: true }).range(offset, offset + size);
+  const pastEnd = page > 1 && result.status === 416 && result.error?.code === "PGRST103";
+  let failed = !pastEnd && (!!result.error || !result.data);
+  const events: EventRow[] = failed || pastEnd ? [] : result.data ?? [];
+  const allRows = events.slice(0, size);
+  const hasNext = events.length > size;
 
   // Sichtbarkeits-Filter: visibility_mode='all' fuer alle, 'selected' nur
   // wenn Creator in event_allowed_profiles steht. Admin/Manager sieht alles.
@@ -65,23 +69,25 @@ export default async function EventsPage({ searchParams }: SearchProps) {
   let allowedEventIds = new Set<string>();
   if (!isStaff && allRows.some((e) => e.visibility_mode === "selected")) {
     const selectedIds = allRows.filter((e) => e.visibility_mode === "selected").map((e) => e.id);
-    const { data: allowedFor } = selectedIds.length > 0
-      ? await supabase
-          .from("event_allowed_profiles")
-          .select("event_id")
-          .eq("profile_id", profile.id)
-          .in("event_id", selectedIds)
-      : { data: [] };
-    allowedEventIds = new Set((allowedFor ?? []).map((r) => r.event_id));
+    const { data: allowedFor, error } = await supabase
+      .from("event_allowed_profiles")
+      .select("event_id")
+      .eq("profile_id", profile.id)
+      .in("event_id", selectedIds);
+    if (error || !allowedFor) failed = true;
+    else allowedEventIds = new Set(allowedFor.map(r => r.event_id));
   }
-  const rows = allRows.filter(e => isStaff ||
+  const rows = failed ? [] : allRows.filter(e => isStaff ||
     ((e.visibility_mode !== "selected" || allowedEventIds.has(e.id)) && matchesAudience(e, profile)));
 
-  const { data: signups } = await supabase
+  const signups = rows.length ? await supabase
     .from("event_signups")
     .select("event_id, status")
-    .eq("creator_id", profile.id);
-  const signupMap = new Map((signups || []).map((s) => [s.event_id, s.status]));
+    .eq("creator_id", profile.id)
+    .in("event_id", rows.map(r => r.id))
+    .in("status", ["signed", "confirmed"]) : { data: [], error: null };
+  const signupsUnknown = !!signups.error || !signups.data;
+  const signupMap = new Map((signups.data ?? []).map(s => [s.event_id, s.status]));
 
   return (
     <>
@@ -110,7 +116,10 @@ export default async function EventsPage({ searchParams }: SearchProps) {
           <TabLink href="/portal/events?tab=past" active={tab === "past"} label="Vergangene · Gewinner" />
         </div>
 
-        {rows.length === 0 && (
+        {signupsUnknown && <p role="status">Der Anmeldestand konnte nicht geladen werden.</p>}
+        {failed ? <p role="status">Die Events konnten nicht vollständig geladen werden. Bitte erneut versuchen.</p>
+          : !rows.length && (page > 1 || hasNext) ? <p>Keine passenden Events auf dieser Seite.</p>
+          : rows.length === 0 && (
           <div className="border border-champagne/15 p-8 md:p-10 text-center">
             <p className="font-display italic text-cream/45 text-xl mb-2">
               {tab === "past"
@@ -132,7 +141,7 @@ export default async function EventsPage({ searchParams }: SearchProps) {
             const userSignup = signupMap.get(ev.id);
             const startDate = new Date(ev.start_at);
             const endDate = ev.end_at ? new Date(ev.end_at) : null;
-            const isPast = endDate ? endDate < new Date() : false;
+            const isPast = tab === "past";
             return (
               <article
                 key={ev.id}
@@ -181,11 +190,11 @@ export default async function EventsPage({ searchParams }: SearchProps) {
                 )}
 
                 <p className="text-cream/45 text-xs uppercase tracking-[0.2em] mb-4">
-                  {startDate.toLocaleString("de-DE", { dateStyle: "medium", timeStyle: "short" })}
+                  {startDate.toLocaleString("de-DE", { dateStyle: "medium", timeStyle: "short", timeZone: "Europe/Berlin" })}
                   {endDate && (
                     <>
                       {" — "}
-                      {endDate.toLocaleString("de-DE", { dateStyle: "medium", timeStyle: "short" })}
+                      {endDate.toLocaleString("de-DE", { dateStyle: "medium", timeStyle: "short", timeZone: "Europe/Berlin" })}
                     </>
                   )}
                 </p>
@@ -224,7 +233,7 @@ export default async function EventsPage({ searchParams }: SearchProps) {
                       <span className="btn-cta-arrow" aria-hidden>↗</span>
                     </a>
                   )}
-                  {ev.source !== "tiktok" && ev.requires_registration !== false && !userSignup && ev.status === "open" && !isPast && (
+                  {ev.source !== "tiktok" && ev.requires_registration !== false && !signupsUnknown && !userSignup && ev.status === "open" && !isPast && (
                     <Link href={`/portal/events/${ev.id}`} className="btn-cta btn-shimmer">
                       Anmelden
                       <span className="btn-cta-arrow" aria-hidden>→</span>
@@ -246,6 +255,14 @@ export default async function EventsPage({ searchParams }: SearchProps) {
             );
           })}
         </div>
+
+        {(page > 1 || hasNext) && (
+          <nav aria-label="Eventseiten" className="mt-6 flex justify-between gap-4 text-champagne">
+            {page > 1 && <Link href={href(page - 1)}>Zurück</Link>}
+            <span>Seite {page}</span>
+            {hasNext && <Link href={href(page + 1)}>Weiter</Link>}
+          </nav>
+        )}
 
         {tab !== "past" && (
           <p className="text-cream/35 text-xs mt-12 leading-relaxed">

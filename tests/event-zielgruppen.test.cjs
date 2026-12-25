@@ -28,6 +28,7 @@ function fixture({profile={},allowed=true,fault="",status="open",n=1}={}){
       eq(k,v){select[k]=v;return this},in(){return this},order(){return this},or(){return this},
       gte(){return this},lt(){return this},limit(){return this},
       async range(a,b){
+        if(table==="events")return {data:[item],error:null};
         calls.push([table,a,b]);
         if(table==="profiles")assert.deepEqual(select,{role:"creator",status:"active"});
         else {assert.equal(table,"event_allowed_profiles");assert.equal(select.event_id,"e")}
@@ -109,4 +110,65 @@ test("Team sieht veröffentlichte Termine, Manager können keine Entwürfe im Cr
   assert.match(await f.render(),/Testtermin/);
   assert.match(await f.render(false,true),/Testtermin/);
   await assert.rejects(fixture({...options,status:"draft"}).render(false,true),/404/);
+});
+
+async function list(tab, items, page="1", fault="") {
+  const calls=[];
+  const supabase=require("@supabase/supabase-js").createClient("https://local.invalid","fixture",{
+    auth:{persistSession:false,autoRefreshToken:false,detectSessionInUrl:false},
+    global:{fetch:async(url,init)=>{
+      assert.equal(init.method,"GET");
+      const u=new URL(url);
+      const table=u.pathname.split("/").pop();
+      calls.push({table,q:u.searchParams});
+      if(table===fault)return Response.json({message:"internal"},{status:400});
+      if(table==="events")return Response.json(items);
+      return Response.json([]);
+    }},
+  });
+  const fileName=path.join(root,"app/portal/events/page.tsx");
+  const {outputText}=ts.transpileModule(fs.readFileSync(fileName,"utf8"),{
+    fileName,compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022,jsx:ts.JsxEmit.ReactJSX},
+  });
+  const modules={
+    "react/jsx-runtime":require("react/jsx-runtime"),
+    "next/link":{__esModule:true,default:"a"},
+    "@/lib/supabase/auth-helpers":{getAuthedProfile:async()=>({supabase,profile:{id:"test",role:"creator",creator_category:"Comedy",language:"de"}})},
+    "@/components/PortalNav":{PortalNav:()=>null},"@/lib/event-audience":matching,
+  };
+  const mod={};new Function("exports","require",outputText)(mod,k=>modules[k]);
+  const html=renderToStaticMarkup(await mod.default({searchParams:Promise.resolve({tab,seite:page})}));
+  return {html,calls,q:calls[0].q};
+}
+test("Offene Termine ohne Enddatum werden in beiden Quellen berücksichtigt, archivierte bleiben im Archiv",async()=>{
+  for(const tab of ["agency","tiktok"]){
+    const {q,html}=await list(tab,[{...event,source:tab,visibility_mode:"all",end_at:null}]);
+    assert.match(html,/Testtermin/);
+    assert.equal(q.get("status"),"in.(open,closed)");
+    assert.match(q.getAll("or")[0],/^\(end_at.is.null,end_at.gte\./);
+    if(tab==="agency")assert.equal(q.getAll("or")[1],"(source.eq.agency,source.is.null)");
+    else assert.equal(q.get("source"),"eq.tiktok");
+  }
+  const {q,html}=await list("past",[{...event,source:"tiktok",registration_url:"https://local.invalid",status:"archived",visibility_mode:"all",end_at:null}]);
+  assert.match(q.get("or"),/^\(status.eq.archived,end_at.lt\./);
+  assert.doesNotMatch(html,/Auf TikTok teilnehmen/);
+});
+test("Nach 40 ausgefilterten Events bleibt die nächste Seite ohne Offenlegung der Einträge erreichbar",async()=>{
+  const {html,q}=await list("agency",Array.from({length:41},(_,i)=>({...event,id:String(i)})));
+  assert.equal(q.get("order"),"start_at.asc,id.asc");assert.equal(q.get("limit"),"41");
+  assert.doesNotMatch(html,/Testtermin|Aktuell keine Agency/);
+  assert.match(html,/tab=agency&amp;seite=2/);
+  const next=await list("agency",[{...event,visibility_mode:"all"}],"2");
+  assert.equal(next.q.get("offset"),"40");
+  assert.match(next.html,/Testtermin/);
+  assert.doesNotMatch(next.html,/Weiter/);
+});
+test("Fehlende Eventdaten und Anmeldungen werden nicht als leere Ergebnisse angezeigt",async()=>{
+  for(const table of ["events","event_allowed_profiles"]){
+    const {html}=await list("agency",[event],"1",table);
+    assert.match(html,/nicht vollständig/);assert.doesNotMatch(html,/Testtermin|internal|Aktuell keine Agency/);
+  }
+  const {html}=await list("agency",[{...event,visibility_mode:"all"}],"1","event_signups");
+  assert.match(html,/Anmeldestand konnte nicht/);
+  assert.doesNotMatch(html,/Anmelden/);
 });

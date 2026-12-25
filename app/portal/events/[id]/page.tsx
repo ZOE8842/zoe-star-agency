@@ -51,7 +51,7 @@ export default async function EventDetailPage({ params }: Props) {
   if (event.status === "draft" && !isAdmin) notFound();
 
   const now = new Date();
-  const isPast = event.end_at ? new Date(event.end_at) < now : false;
+  const isPast = event.status === "archived" || (!!event.end_at && new Date(event.end_at) < now);
   const isTikTok = event.source === "tiktok";
 
   // Signup-Status fuer aktuellen User
@@ -156,9 +156,9 @@ export default async function EventDetailPage({ params }: Props) {
         </h1>
 
         <p className="text-cream/55 text-sm uppercase tracking-[0.2em] mb-8">
-          {new Date(event.start_at).toLocaleString("de-DE", { dateStyle: "medium", timeStyle: "short" })}
+          {new Date(event.start_at).toLocaleString("de-DE", { dateStyle: "medium", timeStyle: "short", timeZone: "Europe/Berlin" })}
           {event.end_at && (
-            <> — {new Date(event.end_at).toLocaleString("de-DE", { dateStyle: "medium", timeStyle: "short" })}</>
+            <> — {new Date(event.end_at).toLocaleString("de-DE", { dateStyle: "medium", timeStyle: "short", timeZone: "Europe/Berlin" })}</>
           )}
         </p>
 
