@@ -54,6 +54,7 @@ export type AuftragStatus = "wartet" | "laeuft" | "gesendet" | "unklar" | "fehle
 export interface Auftrag {
   id: number; created_at: string; market: string; person_id: string; handle: string; lesson_id: string;
   paket: string; status: AuftragStatus; status_at: string; note: string | null;
+  lease_until?: string | null; // 0083: Lease des Haupt-PC-Laufs
 }
 export type Versand = { verbunden: false } | { verbunden: true; auftraege: Auftrag[]; belegt: string[] };
 
@@ -64,7 +65,7 @@ export async function ladeVersand(sb: SupabaseClient): Promise<Versand> {
   const seit = new Date(Date.now() - 30 * 86400_000).toISOString();
   const { data, error } = await sb
     .from("academy_send_orders")
-    .select("id, created_at, market, person_id, handle, lesson_id, paket, status, status_at, note")
+    .select("id, created_at, market, person_id, handle, lesson_id, paket, status, status_at, note, lease_until")
     .gte("created_at", seit)
     .order("created_at", { ascending: false })
     .limit(300);

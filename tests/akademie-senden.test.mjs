@@ -57,3 +57,12 @@ test('Worker-Endpunkt: eigener Schlüssel fail-closed, kann keine Aufträge anle
   assert.equal(/console\.(log|info|error)/.test(r), false)
   assert.ok(r.includes('.strict()'))
 })
+
+test('25.12.: "Als unklar schließen" erst nach Lease-Ablauf + 5 min, wie academy_send_cancel in 0083', () => {
+  const comp = read('components/planung/AkademieTabelle.tsx'), laden = read('lib/akademie/laden.ts'), mig = read('supabase/migrations/0083_academy_send_haertung.sql')
+  assert.match(comp, /const kannUnklarSchliessen = \(a: Auftrag\) => !!a\.lease_until && Date\.now\(\) - Date\.parse\(a\.lease_until\) > 5 \* 60_000/)
+  assert.ok(comp.includes('a.status === "laeuft" && kannUnklarSchliessen(a)'))
+  assert.equal(comp.includes('30 * 60_000'), false)
+  assert.ok(laden.includes('status_at, note, lease_until")'))
+  assert.ok(mig.includes("lease_until is not null and lease_until < now() - interval '5 minutes'"))
+})

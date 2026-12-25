@@ -24,6 +24,9 @@ const AUFTRAG_TEXT: Record<Auftrag["status"], string> = {
   unklar: "unklar, bleibt gesperrt",
   fehler: "Fehler", abgebrochen: "abgebrochen", uebersprungen: "übersprungen",
 };
+// 25.12. (FEHLERABSCHLUSS): gleiche Regel wie academy_send_cancel in 0083 -> Knopf erst, wenn die Lease seit 5 Minuten
+// abgelaufen ist (vorher lehnte die DB ab, der Knopf war aber schon nach 30 Minuten sichtbar)
+const kannUnklarSchliessen = (a: Auftrag) => !!a.lease_until && Date.now() - Date.parse(a.lease_until) > 5 * 60_000;
 const zeit = (iso: string) => new Date(iso).toLocaleString("de-DE", { timeZone: "Europe/Berlin", dateStyle: "short", timeStyle: "short" });
 
 export function AkademieTabelle({ rows, stand, starStand, versand, sendenMoeglich }: {
@@ -247,7 +250,7 @@ export function AkademieTabelle({ rows, stand, starStand, versand, sendenMoeglic
                 <b>@{a.handle} · {a.paket}</b>
                 <span data-auftrag={a.status} className={styles.auftrag}>{AUFTRAG_TEXT[a.status]}{a.note ? ` · ${a.note}` : ""}</span>
                 <span className={styles.leise}>bestellt {zeit(a.created_at)} · Stand {zeit(a.status_at)}</span>
-                {a.status === "wartet" || (a.status === "laeuft" && Date.now() - Date.parse(a.status_at) > 30 * 60_000) ? (
+                {a.status === "wartet" || (a.status === "laeuft" && kannUnklarSchliessen(a)) ? (
                   <button type="button" className={styles.knopfLeise} onClick={() => stornieren(a.id)} disabled={laeuft}>
                     {a.status === "wartet" ? "Stornieren" : "Als unklar schließen"}
                   </button>
