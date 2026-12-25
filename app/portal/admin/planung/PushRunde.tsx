@@ -19,11 +19,20 @@ export function PushRunde({ connected, canSync, storageReady, listStatus }: { st
   const [copied, setCopied] = useState<string | null>(null);
   const [fold, setFold] = useState<{ week: string; offen: { creatorId: string; handle: string }[]; stand: Record<string, number> } | null>(null);
   // 7.1.13: unklare Geraeteversaende eigenstaendig (auch ohne aktiven Fold-Plan, z. B. Runde abgeschlossen)
-  const [klaer, setKlaer] = useState<{ week: string; klaeren: { creatorId: string; handle: string; status: string }[] } | null>(null);
+  const [klaer, setKlaer] = useState<{ week: string; previous: boolean; range: string; klaeren: { creatorId: string; handle: string; status: string }[] } | null>(null);
 
   async function run<T>(f: () => Promise<T>, done: (r: T) => void) {
     setBusy(true); setMsg("");
     try { done(await f()); } catch { setMsg("Aktion fehlgeschlagen."); } finally { setBusy(false); }
+  }
+  function openReview(previous: boolean) {
+    setKlaer(null);
+    setFold(null);
+    return run(() => deviceKlaerenAction(previous), (r) => {
+      if (!r.ok) return setMsg(r.message);
+      if (!r.klaeren.length) return setMsg(`${r.range} · Keine unklaren Geräteversände.`);
+      setKlaer(r);
+    });
   }
   const copy = async (key: string, text: string) => {
     try { await navigator.clipboard.writeText(text); setCopied(key); } catch { setCopied(null); }
@@ -50,12 +59,16 @@ export function PushRunde({ connected, canSync, storageReady, listStatus }: { st
           Liste für Yang
         </button>
         <button type="button" style={btn} disabled={busy || !connected}
-          onClick={() => run(foldVersandPlanAction, (r) => { if (r.ok) setFold({ week: r.week, offen: r.offen, stand: r.stand }); else setMsg(r.message); })}>
+          onClick={() => { setKlaer(null); return run(foldVersandPlanAction, (r) => { if (r.ok) setFold({ week: r.week, offen: r.offen, stand: r.stand }); else setMsg(r.message); }); }}>
           Persönliche Links per Fold senden …
         </button>
         <button type="button" style={btn} disabled={busy || !storageReady}
-          onClick={() => run(deviceKlaerenAction, (r) => { if (r.ok) { setKlaer({ week: r.week, klaeren: r.klaeren }); if (!r.klaeren.length) setMsg("Keine unklaren Geräteversände."); } else setMsg(r.message); })}>
-          Unklare Geräteversände …
+          onClick={() => openReview(false)}>
+          Unklare Geräteversände · aktuelle Runde
+        </button>
+        <button type="button" style={btn} disabled={busy || !storageReady}
+          onClick={() => openReview(true)}>
+          Unklare Geräteversände · Vorwoche
         </button>
       </div>
       {fold && (
@@ -83,7 +96,7 @@ Zum Bestätigen genau eingeben: ${soll}`);
       {klaer && klaer.klaeren.length > 0 && (
         <div style={{ marginTop: 12, padding: 10, border: "1px solid #9a3412", borderRadius: 10 }}>
             <div>
-              <strong style={{ fontSize: 13 }}>Unklare Geräteversände · nach Sichtprüfung am Fold auflösen</strong>
+              <strong style={{ fontSize: 13 }}>{klaer.range} · {klaer.klaeren.length} offen · am Fold prüfen</strong>
               {klaer.klaeren.map((k) => (
                 <div key={k.creatorId} style={{ display: "flex", flexWrap: "wrap", gap: 6, alignItems: "center", marginTop: 6, fontSize: 13 }}>
                   <span>@{k.handle} · {k.status}</span>
@@ -91,11 +104,12 @@ Zum Bestätigen genau eingeben: ${soll}`);
                     <button key={st} type="button" style={btn} disabled={busy}
                       onClick={() => {
                         if (!confirm(st === "zugestellt"
-                          ? `Bei @${k.handle} ist die Nachricht laut Sichtprüfung am Fold angekommen?`
-                          : `Bei @${k.handle} ist laut Sichtprüfung nichts angekommen? Die Person kann dann später wieder beauftragt werden (nur auf Knopfdruck).`)) return;
-                        run(() => deviceResolveAction(k.creatorId, st, klaer.week), (r) => {
-                          setMsg(r.ok ? `@${k.handle}: als ${r.status} markiert. Es wurde nichts gesendet.` : r.message);
-                          if (r.ok) setKlaer((f) => f ? { ...f, klaeren: f.klaeren.filter((x) => x.creatorId !== k.creatorId) } : f);
+                          ? `${klaer.range} · Bei @${k.handle} ist die Nachricht laut Sichtprüfung am Fold angekommen?`
+                          : `${klaer.range} · Bei @${k.handle} ist laut Sichtprüfung nichts angekommen? Die Person kann dann später wieder beauftragt werden (nur auf Knopfdruck).`)) return;
+                        run(() => deviceResolveAction(k.creatorId, st, klaer.week, klaer.previous), (r) => {
+                          setMsg(r.ok ? `${klaer.range} · @${k.handle} als ${r.status} markiert. Es wurde nichts gesendet.` : r.message);
+                          if (!r.ok) setKlaer(null);
+                          else setKlaer((f) => f ? { ...f, klaeren: f.klaeren.filter((x) => x.creatorId !== k.creatorId) } : f);
                         });
                       }}>
                       {st === "zugestellt" ? "Ist angekommen" : "Nicht angekommen"}

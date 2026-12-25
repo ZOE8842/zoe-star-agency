@@ -28,13 +28,13 @@ test('7.1.12: Auflösen nur mit Admin-Sitzung, nur zwei Endzustände, Wochenbind
   assert.match(f, /sb\.rpc\("push_admin_device_resolve"/)                          // Sitzungs-Client, nicht service_role
   assert.doesNotMatch(f, /push_send_request|SERVICE_ROLE/)
   // Codex-P2: unmittelbar vorher neu geprueft, nur ohne offenen/laufenden Auftrag
-  assert.match(f, /const plan = await foldPlan\(sr, week\);/)
+  assert.match(f, /const plan = await foldPlan\(sr, week, true\);/)
   assert.match(f, /if \(!plan\.klaeren\.some\(\(k\) => k\.creatorId === creatorId\)\)/)
   assert.ok(f.indexOf('plan.klaeren.some') < f.indexOf('push_admin_device_resolve'))
-  assert.match(a, /KLAEREN\.has\(r\.device_status\) && !r\.order_offen\)/)
+  assert.match(a, /KLAEREN\.has\(r\.device_status\) && r\.order_offen === false\)/)
   assert.match(a, /const KLAEREN = new Set\(\["unklar", "link_ausgestellt", "vorbereitet"\]\);/)
   const ui = read('app/portal/admin/planung/PushRunde.tsx')
-  assert.match(ui, /deviceResolveAction\(k\.creatorId, st, klaer\.week\)/) // 7.1.13: eigener Bereich
+  assert.match(ui, /deviceResolveAction\(k\.creatorId, st, klaer\.week, klaer\.previous\)/) // 7.1.13: eigener Bereich
   assert.match(ui, /if \(!confirm\(/)
   assert.match(ui, /Es wurde nichts gesendet\./)
 })
@@ -47,9 +47,10 @@ test('7.1.13: Auflösen-Bereich unabhängig vom Fold-Plan; abgelaufene, vollstä
   assert.match(f, /const sb = await guard\(\);/)
   assert.doesNotMatch(f, /\.vollstaendig|rpc\("push_/)   // keine Wochenlisten-Pflicht, keine Aenderung
   const ui = read('app/portal/admin/planung/PushRunde.tsx')
-  assert.match(ui, /disabled=\{busy \|\| !storageReady\}\s*\n\s*onClick=\{\(\) => run\(deviceKlaerenAction/)
+  assert.match(ui, /disabled=\{busy \|\| !storageReady\}\s*\n\s*onClick=\{\(\) => openReview\(false\)/)
+  assert.match(ui, /disabled=\{busy \|\| !storageReady\}\s*\n\s*onClick=\{\(\) => openReview\(true\)/)
   assert.match(ui, /\{klaer && klaer\.klaeren\.length > 0 && \(/)
-  assert.match(ui, /deviceResolveAction\(k\.creatorId, st, klaer\.week\)/)
+  assert.match(ui, /deviceResolveAction\(k\.creatorId, st, klaer\.week, klaer\.previous\)/)
   assert.doesNotMatch(ui, /fold\.klaeren/)
   const page = read('app/portal/admin/planung/page.tsx')
   assert.match(page, /const closed = !!db && db\.rosterComplete && state === "veraltet" && now >= pushDeadline\(week\);/)

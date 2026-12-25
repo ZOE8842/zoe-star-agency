@@ -13,7 +13,8 @@ import { readSnapshotFile } from "@/lib/planung/snapshot";
 import { rosterRows } from "@/lib/push/roster";
 import { hashToken } from "@/lib/push/store";
 import { buildYang, type OverviewRow, type YangExport } from "@/lib/push/yang";
-import { personalMessage } from "@/lib/push/dates";
+import { addDays } from "@/lib/push/rules";
+import { personalMessage, pushDates } from "@/lib/push/dates";
 import { testWeek } from "@/lib/push/time";
 import { createClient as createServiceClient } from "@supabase/supabase-js";
 
@@ -143,13 +144,15 @@ function foldClient() {
   return url && key ? createServiceClient(url, key, { auth: { autoRefreshToken: false, persistSession: false } }) : null;
 }
 
-async function foldPlan(sr: NonNullable<ReturnType<typeof foldClient>>, week: string) {
+async function foldPlan(sr: NonNullable<ReturnType<typeof foldClient>>, week: string, reviewOnly = false) {
   const [plan, stand] = await Promise.all([
     sr.rpc("push_device_plan", { p_market: "DE", p_week_start: week }),
-    sr.rpc("push_send_stand", { p_week_start: week }),
+    reviewOnly ? { data: {}, error: null } : sr.rpc("push_send_stand", { p_week_start: week }),
   ]);
   if (plan.error || stand.error) return null;
   const p = plan.data as { ok?: boolean; roster_complete?: boolean; rows?: FoldPlanRow[] };
+  // Bei der Nachsicht weder eine fehlende Runde noch eine alte RPC ohne Auftragsstatus als leere Liste ausgeben.
+  if (reviewOnly && (!p?.ok || !Array.isArray(p.rows) || p.rows.some(r => typeof r.order_offen !== "boolean"))) return null;
   if (!p?.ok) return { offen: [] as { creatorId: string; handle: string }[], klaeren: [] as Klaeren[], stand: {}, vollstaendig: false };
   const offen = (p.rows ?? [])
     // Codex P2: dieselben Regeln wie push_send_request (sonst kippt ein einzelner Eintrag die ganze Anfrage)
@@ -161,7 +164,7 @@ async function foldPlan(sr: NonNullable<ReturnType<typeof foldClient>>, week: st
   // 7.1.12: haengengebliebene oder unklare Geraeteversaende, die Nesip nach Sichtpruefung aufloest
   const klaeren = (p.rows ?? [])
     // Codex-P2: nur ohne offenen/laufenden Sendeauftrag (sonst koennte der Worker noch senden -> Doppelversand)
-    .filter((r) => r.origin !== "test" && r.device_status !== null && KLAEREN.has(r.device_status) && !r.order_offen)
+    .filter((r) => r.origin !== "test" && r.device_status !== null && KLAEREN.has(r.device_status) && r.order_offen === false)
     .map((r) => ({ creatorId: r.creator_id, handle: r.handle, status: r.device_status as string }))
     .sort((a, b) => a.creatorId.localeCompare(b.creatorId));
   return { offen, klaeren, stand: (stand.data ?? {}) as Record<string, number>, vollstaendig: !!p.roster_complete };
@@ -179,35 +182,44 @@ export async function foldVersandPlanAction(): Promise<Fail | { ok: true; week: 
   return { ok: true, week, offen: p.offen, klaeren: p.klaeren, stand: p.stand };
 }
 
+// Nur die laufende und die unmittelbar vorherige Planungsrunde in Berlin.
+// Beim Speichern erneut aus derselben Auswahl berechnen, damit eine alte Vorschau nie die Runde wechselt.
+function reviewWeek(previous: boolean) {
+  const current = testWeek(new Date());
+  return previous ? addDays(current, -7) : current;
+}
+
 // 7.1.13 (Befund Codex/05): Liste der unklaren Geraeteversaende UNABHAENGIG vom Fold-Plan. Sie braucht keine
 // vollstaendige/aktuelle Wochenliste (z. B. Frist abgelaufen, Runde abgeschlossen), sendet nichts.
-export async function deviceKlaerenAction(): Promise<Fail | { ok: true; week: string; klaeren: Klaeren[] }> {
+export async function deviceKlaerenAction(previous = false): Promise<Fail | { ok: true; week: string; range: string; previous: boolean; klaeren: Klaeren[] }> {
   const sb = await guard();
   if (!sb) return { ok: false, message: "Kein Zugriff." };
   const sr = foldClient();
   if (!sr) return { ok: false, message: "Sendeweg nicht verbunden (Server-Schlüssel fehlt)." };
-  const week = testWeek(new Date());
-  const p = await foldPlan(sr, week);
-  if (!p) return { ok: false, message: "Sendeweg nicht verbunden (0077/0086 nicht eingespielt)." };
-  return { ok: true, week, klaeren: p.klaeren };
+  if (typeof previous !== "boolean") return { ok: false, message: "Auswahl ungültig." };
+  const week = reviewWeek(previous);
+  const p = await foldPlan(sr, week, true);
+  if (!p) return { ok: false, message: "Für diese Woche ist keine Runde vorhanden oder der Auftragsstand ist nicht abrufbar." };
+  return { ok: true, week, previous, range: pushDates(week, "DE").range, klaeren: p.klaeren };
 }
 
 // 7.1.12 (05, 23.12.2026): unklaren Geraeteversand nach Sichtpruefung von Hand aufloesen. Nur Admin-Sitzung
 // (push_admin_device_resolve prueft portal_is_allowed_admin), kein Versand. "fehlgeschlagen" gibt die Person
 // fuer einen spaeteren Sendeauftrag (wieder nur auf Knopfdruck) frei, "zugestellt" schliesst sie ab.
-export async function deviceResolveAction(creatorId: unknown, status: unknown, vorschauWoche: unknown): Promise<Fail | { ok: true; status: string }> {
+export async function deviceResolveAction(creatorId: unknown, status: unknown, vorschauWoche: unknown, previous = false): Promise<Fail | { ok: true; status: string }> {
   const sb = await guard();
   if (!sb) return { ok: false, message: "Kein Zugriff." };
   if (typeof creatorId !== "string" || !/^[0-9]{5,25}$/.test(creatorId)) return { ok: false, message: "ID ungültig." };
   if (status !== "zugestellt" && status !== "fehlgeschlagen") return { ok: false, message: "Status ungültig." };
-  const week = testWeek(new Date());
+  if (typeof previous !== "boolean") return { ok: false, message: "Auswahl ungültig." };
+  const week = reviewWeek(previous);
   if (vorschauWoche !== week) return { ok: false, message: "Die Woche hat inzwischen gewechselt. Neu laden und noch einmal prüfen." };
   // Codex-P2: unmittelbar vorher auf dem Server neu pruefen, dass die Person weiter unklar ist und KEIN
   // offener oder laufender Sendeauftrag besteht (sonst nichts aendern)
   const sr = foldClient();
   if (!sr) return { ok: false, message: "Sendeweg nicht verbunden (Server-Schlüssel fehlt)." };
-  const plan = await foldPlan(sr, week);
-  if (!plan) return { ok: false, message: "Sendeweg nicht verbunden (0077/0086 nicht eingespielt)." };
+  const plan = await foldPlan(sr, week, true);
+  if (!plan) return { ok: false, message: "Für diese Woche ist keine Runde vorhanden oder der Auftragsstand ist nicht abrufbar." };
   if (!plan.klaeren.some((k) => k.creatorId === creatorId)) {
     return { ok: false, message: "Nicht auflösbar: kein unklarer Versand mehr oder ein Sendeauftrag läuft noch. Neu laden." };
   }
