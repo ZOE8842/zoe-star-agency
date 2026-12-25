@@ -39,20 +39,20 @@ export default async function GroupChatPage({ params, searchParams }: Props) {
   const sr = srClient();
 
   // Member-Gate via Service-Role
-  const { data: member } = await sr
+  const { data: member, error: memberError } = await sr
     .from("conversation_members")
     .select("id, role")
     .eq("conversation_id", id)
     .eq("profile_id", profile.id)
     .maybeSingle();
-  if (!member && !isStaff) notFound();
+  if (!isAdmin && (memberError || !member)) notFound();
 
   const { data: conv } = await sr
     .from("conversations")
     .select("id, type, title, created_at, last_message_at")
     .eq("id", id)
     .maybeSingle();
-  if (!conv) notFound();
+  if (!conv || !["group", "channel", "event"].includes(conv.type)) notFound();
 
   // Messages laden — Service-Role, weil messages-RLS fuer Creator nur
   // eigene direct + broadcasts liefert; Gruppen-Messages wuerden gefiltert.

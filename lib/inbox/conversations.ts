@@ -22,7 +22,7 @@ function admin() {
   );
 }
 
-async function requireAdminOrManager() {
+async function requireAdminOrManager(conversationId?: string) {
   const supabase = await createSsr();
   const { data: { user } } = await supabase.auth.getUser();
   if (!user) throw new Error("Nicht eingeloggt.");
@@ -33,6 +33,13 @@ async function requireAdminOrManager() {
     .single();
   if (!profile || (profile.role !== "admin" && profile.role !== "manager")) {
     throw new Error("Nur Admin/Manager.");
+  }
+  // Neue Gruppen erhalten den Ersteller automatisch als Mitglied. In bestehenden
+  // Gruppen darf sich ein fremder Manager nicht selbst hinzufügen.
+  if (profile.role === "manager" && conversationId !== undefined) {
+    const membership = await supabase.from("conversation_members").select("id")
+      .eq("conversation_id", conversationId).eq("profile_id", user.id).maybeSingle();
+    if (membership.error || !membership.data) throw new Error("Kein Zugriff.");
   }
   return { user, role: profile.role as string };
 }
@@ -47,20 +54,14 @@ async function requireConversationMember(conversationId: string) {
     .eq("id", user.id)
     .single();
   const profileRole = profile?.role ?? "creator";
-  const { data: member } = await supabase
+  const { data: member, error } = await supabase
     .from("conversation_members")
     .select("id, role")
     .eq("conversation_id", conversationId)
     .eq("profile_id", user.id)
     .maybeSingle();
-  if (!member) {
-    // Admin/Manager darf auch ohne Member-Eintrag
-    if (profileRole !== "admin" && profileRole !== "manager") {
-      throw new Error("Kein Zugriff.");
-    }
-    return { user, role: "owner" as const, profileRole };
-  }
-  return { user, role: member.role, profileRole };
+  if (profileRole !== "admin" && (error || !member)) throw new Error("Kein Zugriff.");
+  return { user, profileRole };
 }
 
 const invalidSelection = { ok: false, error: "Mitgliederauswahl nicht mehr verfügbar. Bitte neu laden." };
@@ -178,7 +179,7 @@ export async function addConversationMember(
   profileId: string,
 ): Promise<{ ok: boolean; error?: string }> {
   try {
-    const { user, role } = await requireAdminOrManager();
+    const { user, role } = await requireAdminOrManager(conversationId);
     const sb = admin();
     if (!await isGroup(sb, conversationId) || !await activeProfiles(sb, [profileId])) return invalidSelection;
     const result = await sb.from("conversation_members")
@@ -207,7 +208,7 @@ export async function removeConversationMember(
   profileId: string,
 ): Promise<{ ok: boolean; error?: string }> {
   try {
-    const { user, role } = await requireAdminOrManager();
+    const { user, role } = await requireAdminOrManager(conversationId);
     const sb = admin();
     if (!await isGroup(sb, conversationId)) return memberChangeFailed;
     const result = await sb.from("conversation_members")

@@ -49,7 +49,7 @@ export async function acknowledgeGroupMessage(messageId: string, conversationId:
     process.env.SUPABASE_SERVICE_ROLE_KEY!,
     { auth: { autoRefreshToken: false, persistSession: false } },
   );
-  if (profile.role !== "admin" && profile.role !== "manager") {
+  if (profile.role !== "admin") {
     const member = await admin.from("conversation_members").select("id")
       .eq("conversation_id", conversationId).eq("profile_id", profile.id).maybeSingle();
     if (member.error || !member.data) return failed;

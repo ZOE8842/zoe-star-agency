@@ -88,7 +88,7 @@ test("Nur passende Empfänger und zugehörige Gruppen mit erforderlicher Bestät
     assert.ok((await f.acknowledgeMessage("m")).error);
     assert.deepEqual(f.writes,[]);
   }
-  for(const opts of [{group:true,fault:"absent"},{group:false},{group:true,sender:"me"},{group:true,required:false}]){
+  for(const opts of [{group:true,fault:"absent"},{group:true,fault:"absent",role:"manager"},{group:false},{group:true,sender:"me"},{group:true,required:false}]){
     const f=setup(opts);
     assert.ok((await f.acknowledgeGroupMessage("m","g")).error);
     assert.deepEqual(f.writes,[]);

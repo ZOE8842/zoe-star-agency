@@ -14,12 +14,7 @@ interface Props {
   searchParams: Promise<GroupQuery>;
 }
 
-// Service-Role-Client fuer RLS-Bypass nach erfolgreichem requireAdmin().
-// Grund: Conversations werden in createGroupConversation via Service-Role
-// inserted; die zugehoerigen SELECT-RLS-Policies (cm_member_select)
-// liefern fuer den Admin-Cookie erst nach Membership-Join Rows zurueck.
-// Direkt nach Insert sieht der User-Cookie die frische Zeile nicht →
-// notFound() fuer den Creator. Nach Admin-Check ist Service-Role sicher.
+// Gruppendaten erst nach Prüfung der Rolle und bei Managern der Mitgliedschaft laden.
 function srClient() {
   return createClient(
     process.env.NEXT_PUBLIC_SUPABASE_URL!,
@@ -30,7 +25,12 @@ function srClient() {
 
 export default async function AdminGroupDetailPage({ params, searchParams }: Props) {
   const { id } = await params;
-  const { profile } = await requireManagerOrAdmin();
+  const { supabase, profile } = await requireManagerOrAdmin();
+  if (profile.role !== "admin") {
+    const membership = await supabase.from("conversation_members").select("id")
+      .eq("conversation_id", id).eq("profile_id", profile.id).maybeSingle();
+    if (membership.error || !membership.data) notFound();
+  }
   const sr = srClient();
   const { page, href } = groupPage(await searchParams);
 
