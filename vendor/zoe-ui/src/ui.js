@@ -481,12 +481,19 @@ function mount(el,api,opts={}){
  }
  function focusAction(t){
  if(!t.action)return '';
+ // ZOE-Patch: Nur das bekannte Akademieziel um die aktive Marktflagge ergänzen.
+ if(t.action==='/portal/admin/akademie'){
+  if(market!=='DE'&&market!=='FR')return '';
+  return `<a class="u7-act" href="/portal/admin/akademie?markt=${market}">${esc(t.actionLabel)}</a>`;
+ }
  if(/^\/portal\/admin\/[a-z\/-]+$/.test(t.action))return `<a class="u7-act" href="${esc(t.action)}">${esc(t.actionLabel)}</a>`;
  if(/^(go-(live|own|mine|today)|leads|notices|abnormal|alerts|month|anreize)$/.test(t.action))return `<button type="button" data-a="${esc(t.action)}" class="u7-act">${esc(t.actionLabel)}</button>`;
  return '';
  }
  function focusItem(t,big){
- return `<div class="u7-task${big?' big':''}"><div class="u7-taskmain"><strong>${esc(t.title)}</strong>${t.value!=null?`<span class="u7-val"><b class="num">${fmt(t.value)}</b> ${esc(t.unit)}</span>`:'<span class="u7-val">Erinnerung</span>'}<small class="why">Frist: ${esc(t.due)}</small></div><div class="u7-taskbtns">${focusAction(t)}<button type="button" data-a="fokus-done" data-k="${esc(t.key)}" class="u7-done" aria-label="${esc(t.title)} als erledigt markieren">Erledigt</button></div></div>`;
+ const event=t.key==='events';
+ const value=t.value!=null?`<b class="num">${fmt(t.value)}</b> ${esc(t.unit)}`:event?'Anzahl unbekannt':'Erinnerung';
+ return `<div class="u7-task${big?' big':''}"><div class="u7-taskmain"><strong>${esc(t.title)}</strong><span class="u7-val">${value}</span><small class="why">${event?'':'Frist: '}${esc(t.due)}</small></div><div class="u7-taskbtns">${focusAction(t)}<button type="button" data-a="fokus-done" data-k="${esc(t.key)}" class="u7-done" aria-label="${esc(t.title)} als erledigt markieren">Erledigt</button></div></div>`;
  }
  function fokus(h){
  if(!h)return '<p class="u7-off">Aufgaben nicht verbunden.</p>';
