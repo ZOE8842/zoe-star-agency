@@ -1,87 +1,50 @@
 "use server";
 
-import { createClient as createSrvClient } from "@supabase/supabase-js";
-import { createClient } from "@/lib/supabase/server";
+import { requireAdmin } from "@/lib/supabase/auth-helpers";
 import { revalidatePath } from "next/cache";
+import { ROLES, STATUSES } from "../options";
 
-const ALLOWED_ROLES = ["creator", "manager", "admin"];
-const ALLOWED_STATUS = ["active", "paused", "suspended"];
+type Field = "role" | "status" | "manager_id";
+type Value = string | null;
 
-async function ensureAdmin() {
-  const supabase = await createClient();
-  const { data: { user } } = await supabase.auth.getUser();
-  if (!user) return { ok: false, error: "Nicht eingeloggt." };
-  const { data: profile } = await supabase
-    .from("profiles")
-    .select("role")
-    .eq("id", user.id)
-    .maybeSingle();
-  if (profile?.role !== "admin") return { ok: false, error: "Kein Admin-Recht." };
-  return { ok: true };
-}
-
-function admin() {
-  return createSrvClient(
-    process.env.NEXT_PUBLIC_SUPABASE_URL!,
-    process.env.SUPABASE_SERVICE_ROLE_KEY!,
-    { auth: { autoRefreshToken: false, persistSession: false } },
-  );
-}
-
-export async function updateUserRole(userId: string, role: string) {
-  const auth = await ensureAdmin();
-  if (!auth.ok) return { error: auth.error };
-  if (!ALLOWED_ROLES.includes(role)) return { error: "Ungültige Rolle." };
-
-  const { error } = await admin().from("profiles").update({ role }).eq("id", userId);
-  if (error) return { error: error.message };
-
-  revalidatePath(`/portal/admin/users/${userId}`);
-  revalidatePath("/portal/admin/users");
-  return { success: true };
-}
-
-export async function updateUserStatus(userId: string, status: string) {
-  const auth = await ensureAdmin();
-  if (!auth.ok) return { error: auth.error };
-  if (!ALLOWED_STATUS.includes(status)) return { error: "Ungültiger Status." };
-
-  const { error } = await admin().from("profiles").update({ status }).eq("id", userId);
-  if (error) return { error: error.message };
-
-  revalidatePath(`/portal/admin/users/${userId}`);
-  revalidatePath("/portal/admin/users");
-  return { success: true };
-}
-
-export async function updateUserManager(userId: string, managerId: string | null) {
-  const auth = await ensureAdmin();
-  if (!auth.ok) return { error: auth.error };
-
-  // Validierung: managerId muss existieren UND role manager/admin sein
-  if (managerId !== null) {
-    const { data: mgr } = await admin()
-      .from("profiles")
-      .select("id, role")
-      .eq("id", managerId)
-      .maybeSingle();
-    if (!mgr) return { error: "Manager nicht gefunden." };
-    if (!["manager", "admin"].includes(mgr.role)) {
-      return { error: "Diese Person ist kein Manager." };
+async function change(userId: string, field: Field, next: Value, expected: Value) {
+  const { supabase } = await requireAdmin();
+  if (field === "manager_id") {
+    if (next === userId) return { error: "Eine Person kann sich nicht selbst betreuen." };
+    if (next !== null) {
+      const { data: mgr, error } = await supabase.from("profiles").select("id")
+        .eq("id", next).in("role", ["manager", "admin"]).eq("status", "active").maybeSingle();
+      if (error || !mgr) return { error: "Aktive Betreuung nicht gefunden." };
     }
-    // Self-Assign vermeiden
-    if (managerId === userId) {
-      return { error: "Creator kann nicht sein eigener Manager sein." };
+  } else {
+    const allowed: readonly string[] = field === "role" ? ROLES : STATUSES;
+    if (!next || !expected || !allowed.includes(next) || !allowed.includes(expected)) {
+      return { error: "Ungültige Rolle oder ungültiger Status." };
     }
   }
 
-  const { error } = await admin()
-    .from("profiles")
-    .update({ manager_id: managerId })
-    .eq("id", userId);
-  if (error) return { error: error.message };
-
+  // Abgleich mit der angezeigten Fassung, auch bei bisher fehlender Betreuung.
+  const query = supabase.from("profiles").update({ [field]: next }).eq("id", userId);
+  const guarded = expected === null ? query.is(field, null) : query.eq(field, expected);
+  const { data, error } = await guarded.select("id, role, status, manager_id").maybeSingle();
+  if (error || !data || data.id !== userId || data[field] !== next) {
+    return { error: "Änderung nicht bestätigt. Bitte den aktuellen Stand neu laden." };
+  }
   revalidatePath(`/portal/admin/users/${userId}`);
   revalidatePath("/portal/admin/users");
+  revalidatePath("/portal/admin/pending");
+  revalidatePath("/portal/admin");
   return { success: true };
+}
+
+export async function updateUserRole(userId: string, role: string, expected: string) {
+  return change(userId, "role", role, expected);
+}
+
+export async function updateUserStatus(userId: string, status: string, expected: string) {
+  return change(userId, "status", status, expected);
+}
+
+export async function updateUserManager(userId: string, managerId: Value, expected: Value) {
+  return change(userId, "manager_id", managerId, expected);
 }

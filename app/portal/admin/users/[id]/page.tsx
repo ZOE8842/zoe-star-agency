@@ -111,7 +111,8 @@ export default async function CreatorDetailPage({
         displayName={admin.display_name}
         email={admin.email}
         avatarUrl={admin.avatar_url}
-        isAdmin
+        isAdmin={admin.role === "admin"}
+        isManager={admin.role === "manager"}
       />
 
       <main className="container-luxe py-16 md:py-24 max-w-3xl mx-auto">
@@ -227,6 +228,7 @@ export default async function CreatorDetailPage({
           <section className="border-t border-cream/[0.05] pt-12 mt-16">
             <p className="eyebrow mb-8">Aktionen</p>
             <UserActions
+              key={`${user.id}:${user.role}:${user.status}:${user.manager_id}`}
               userId={user.id}
               currentRole={user.role}
               currentStatus={user.status}

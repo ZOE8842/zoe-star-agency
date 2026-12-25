@@ -1,11 +1,9 @@
 "use client";
 
 import { useState } from "react";
-import { useRouter } from "next/navigation";
+import { useProfileChange } from "../useProfileChange";
+import { ROLES, STATUSES } from "../options";
 import { updateUserRole, updateUserStatus, updateUserManager } from "./actions";
-
-const ROLES = ["creator", "manager", "admin"] as const;
-const STATUSES = ["active", "paused", "suspended"] as const;
 
 interface ManagerOption {
   id: string;
@@ -26,51 +24,16 @@ export function UserActions({
   currentManagerId: string | null;
   availableManagers: ManagerOption[];
 }) {
-  const router = useRouter();
+  const { saving, error, save } = useProfileChange();
   const [role, setRole] = useState(currentRole);
   const [status, setStatus] = useState(currentStatus);
   const [managerId, setManagerId] = useState<string | null>(currentManagerId);
-  const [loading, setLoading] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
-
-  async function changeRole(next: string) {
-    setLoading("role");
-    setError(null);
-    const result = await updateUserRole(userId, next);
-    if ("error" in result && result.error) {
-      setError(result.error);
-    } else {
-      setRole(next);
-      router.refresh();
-    }
-    setLoading(null);
-  }
-
-  async function changeStatus(next: string) {
-    setLoading("status");
-    setError(null);
-    const result = await updateUserStatus(userId, next);
-    if ("error" in result && result.error) {
-      setError(result.error);
-    } else {
-      setStatus(next);
-      router.refresh();
-    }
-    setLoading(null);
-  }
-
-  async function changeManager(next: string | null) {
-    setLoading("manager");
-    setError(null);
-    const result = await updateUserManager(userId, next);
-    if ("error" in result && result.error) {
-      setError(result.error);
-    } else {
-      setManagerId(next);
-      router.refresh();
-    }
-    setLoading(null);
-  }
+  const changeRole = (next: string) =>
+    save(() => updateUserRole(userId, next, role), () => setRole(next));
+  const changeStatus = (next: string) =>
+    save(() => updateUserStatus(userId, next, status), () => setStatus(next));
+  const changeManager = (next: string | null) =>
+    save(() => updateUserManager(userId, next, managerId), () => setManagerId(next));
 
   return (
     <div className="space-y-10">
@@ -81,7 +44,7 @@ export function UserActions({
             <button
               key={r}
               onClick={() => changeRole(r)}
-              disabled={loading === "role" || r === role}
+              disabled={saving || r === role}
               className={`text-[10px] uppercase tracking-[0.25em] inline-flex items-center min-h-[40px] px-4 transition-colors ${
                 r === role
                   ? "bg-champagne text-ink"
@@ -101,7 +64,7 @@ export function UserActions({
             <button
               key={s}
               onClick={() => changeStatus(s)}
-              disabled={loading === "status" || s === status}
+              disabled={saving || s === status}
               className={`text-[10px] uppercase tracking-[0.25em] inline-flex items-center min-h-[40px] px-4 transition-colors ${
                 s === status
                   ? "bg-champagne text-ink"
@@ -119,7 +82,7 @@ export function UserActions({
         <div className="flex flex-wrap gap-2">
           <button
             onClick={() => changeManager(null)}
-            disabled={loading === "manager" || managerId === null}
+            disabled={saving || managerId === null}
             className={`text-[10px] uppercase tracking-[0.25em] inline-flex items-center min-h-[40px] px-4 transition-colors ${
               managerId === null
                 ? "bg-champagne text-ink"
@@ -132,7 +95,7 @@ export function UserActions({
             <button
               key={m.id}
               onClick={() => changeManager(m.id)}
-              disabled={loading === "manager" || managerId === m.id}
+              disabled={saving || managerId === m.id}
               title={m.role}
               className={`text-[10px] uppercase tracking-[0.25em] inline-flex items-center min-h-[40px] px-4 transition-colors ${
                 managerId === m.id
@@ -152,7 +115,7 @@ export function UserActions({
       </div>
 
       {error && (
-        <div className="border-l-2 border-red-500/40 pl-4 text-red-300/80 text-sm">
+        <div role="status" className="border-l-2 border-red-500/40 pl-4 text-red-300/80 text-sm">
           {error}
         </div>
       )}

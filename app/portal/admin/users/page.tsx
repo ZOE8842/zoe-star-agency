@@ -49,7 +49,7 @@ export default async function AdminUsersPage() {
               </tr>
             </thead>
             <tbody>
-              {users?.map((u) => <UserRow key={u.id} user={u} />)}
+              {users?.map((u) => <UserRow key={`${u.id}:${u.role}:${u.status}`} user={u} isAdmin={isAdmin} />)}
             </tbody>
           </table>
         </div>
