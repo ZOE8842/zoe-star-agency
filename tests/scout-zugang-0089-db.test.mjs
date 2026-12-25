@@ -413,3 +413,19 @@ test('REGEL-0646: jede Abweisung einzeln fuer neue Kandidaten (Scout und Admin)'
   await d.pg.query(`update public.live_rooms set check_requested_at = null where room_id = '3010'`)
   assert.equal((await green(d, S2, 'secRQ', '3010')).reason, 'check_not_requested')
 })
+
+test('Codex P2: live_ist_kandidat nie NULL (NULL-Elemente, NULL-Array)', async () => {
+  const d = await db()
+  const k = async (m, l) => (await d.pg.query(`select public.live_ist_kandidat('secQ', $1, $2::text[]) k`, [m, l])).rows[0].k
+  assert.equal(await k(false, ['backstage', null]), false)
+  assert.equal(await k(false, null), false)
+  assert.equal(await k(null, null), false)
+  assert.equal(await k(false, [null]), false)
+  assert.equal(await k(false, ['neu', null]), true)
+  assert.equal(await k(true, null), true)
+  // ueber live_decide: Backstage mit NULL-Element wird abgelehnt, neu mit NULL-Element angenommen
+  await seed(d.pg, 'secBN', '5001', {master: false, labels: ['backstage', null]})
+  await seed(d.pg, 'secNN', '5002', {master: false, labels: ['neu', null]})
+  for (const u of [S2, A]) assert.equal((await green(d, u, 'secBN', '5001')).reason, 'not_candidate', u)
+  assert.equal((await green(d, S2, 'secNN', '5002')).ok, true)
+})

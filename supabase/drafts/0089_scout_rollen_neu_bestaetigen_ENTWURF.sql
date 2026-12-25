@@ -37,7 +37,7 @@
 --   vorher  Produktion 25.12.: md5(pg_get_functiondef) = 63aee93e470b1e7d8045a1059584ecd0,
 --           normiert (CR, Zeilenkommentare, Leerraum entfernt) = f00809b75e5f2d41d1495134bf394c41
 --   nachher normiert = a297eb5098cc9576c3b3aef15415bd70 (isolierte PGlite; md5(pg_get_functiondef)
---           steht erst beim Einspielen fest, PGlite: 6269c5bbe1cf257f866b8073d82ef129)
+--           steht erst beim Einspielen fest und haengt an Zeilenenden/Kommentaren der Datei)
 --   Faelle, in denen sich live_decide('green') aendert (alles andere gleich):
 --     a) bisher not_candidate, jetzt moeglich: Raum ohne in_master mit Label "neu", Creator ohne
 --        is_team-Zeile (Regel live_ist_kandidat). "backstage" allein bleibt not_candidate.
@@ -123,8 +123,12 @@ returns boolean
 language sql stable security invoker
 set search_path = pg_catalog, public
 as $$
-  select (coalesce(p_in_master, false) or 'neu' = any(coalesce(p_labels, '{}'::text[])))
-     and not exists (select 1 from public.live_rooms t where t.creator_id = p_creator_id and t.is_team)
+  -- Codex P2 (00, 25.12.): nie NULL. 'neu' = any(ARRAY['backstage', NULL]) ergibt NULL; ohne coalesce
+  -- wuerde `if not live_ist_kandidat(...)` dann NICHT ablehnen.
+  select coalesce(
+    (coalesce(p_in_master, false) or coalesce('neu' = any(coalesce(p_labels, '{}'::text[])), false))
+    and not exists (select 1 from public.live_rooms t where t.creator_id = p_creator_id and t.is_team),
+    false)
 $$;
 revoke execute on function public.live_ist_kandidat(text, boolean, text[]) from public, anon, authenticated;
 
