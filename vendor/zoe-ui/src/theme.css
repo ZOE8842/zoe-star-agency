@@ -85,7 +85,9 @@
  .shell .tools .grow{display:none}
  .shell .tools .search{grid-column:1/-1;width:100%;min-width:0}
  .shell .tools .filter{justify-self:start;max-width:100%}
- .shell .tools .sort{justify-self:end}
+ .shell .tools .sort{justify-self:end;width:44px;max-width:44px;min-width:0;overflow:hidden}
+ /* WebKit bemisst die Auswahl sonst nach dem längsten Eintrag ("Diamanten ↓ meiste zuerst"), die Zeile läuft über */
+ .shell .tools .sort select{width:44px;max-width:44px}
  .shell .tools .switch{justify-self:end}
  .shell .tools .switch button{padding-inline:4px}
  .shell .tools .filter b{display:none}

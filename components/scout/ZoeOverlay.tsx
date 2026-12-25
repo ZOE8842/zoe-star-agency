@@ -72,7 +72,7 @@ export function ZoeOverlay({
   return (
     <>
       <Script
-        src="/zoe-ui/scout-1.1.js?v=21-nacharbeit"
+        src="/zoe-ui/scout-1.1.js?v=22-sortbreite"
         strategy="afterInteractive"
         onLoad={() => {
           ownUI = (window as Window & { ZoeUI?: UI }).ZoeUI;
