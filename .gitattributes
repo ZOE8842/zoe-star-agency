@@ -1,0 +1,2 @@
+# Migrationen immer mit LF: 0088 prueft md5(prosrc) exakt (Pruefer A P3-b, 25.12.)
+supabase/**/*.sql text eol=lf
