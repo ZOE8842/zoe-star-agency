@@ -35,6 +35,7 @@ import {
   ownListState,
   buildCandidates,
   countsFor,
+  istFreiLive,
   coverageFor,
   funnelFor,
   funnelText,
@@ -1145,8 +1146,11 @@ async function zoeQueryDataInner(
   // Sechs-Stunden-Verlauf als Alarm. Die Historie bleibt auch bei Ausfall lesbar.
   // Ein späterer Ausfall der Erfassung entwertet kein bereits bestätigtes Geschenk.
   // Die Quelle für den aktuellen LIVE-Status des Profils muss weiterhin frisch sein.
+  // Gleiche sichtbare Grundmenge wie „Treffer ansehen“, unabhängig von Seite und Suche.
+  const liveIds = new Set(all.filter(p => p.market === req.market && istFreiLive(p)).map(p => p.id));
   const verifiedAlerts = alertOk && feedState === "ok" && hides.ready
-    ? supporterAlerts(data, select({ ...selectInput(data, req.market, now), nurFreiKandidaten: true }).scout, req.market, now)
+    ? supporterAlerts(data, select({ ...selectInput(data, req.market, now), nurFreiKandidaten: true }).scout
+        .filter(row => liveIds.has(row.id)), req.market, now)
     : null;
   // Bei Erfassungslücken sind nur positive Nachweise belastbar.
   const currentAlerts = board?.markets[req.market].roomWs === "ok" || verifiedAlerts?.length

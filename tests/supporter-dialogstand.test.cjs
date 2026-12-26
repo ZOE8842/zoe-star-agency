@@ -81,6 +81,9 @@ test("Bei Raumwechsel bleibt der gespeicherte Stand ohne veralteten LIVE-Link si
   assert.doesNotMatch(ui.html(), /0 Besuche|nicht geladen|@probe_a|Treffer ansehen/);
   await ui.update({ alerts: [alert], alertState: {...alertState,roomWs:"blocked",gifts:0,visits:1} });
   assert.match(ui.html(), /Erfassung gesperrt.*1 Besuch/s);
+  assert.doesNotMatch(ui.html(), /0 abgeschlossene|Raum verbunden/);
+  assert.match(ui.html(), /Erfassung unvollständig.*Treffer ansehen.*@probe_a\/live/s);
+  await ui.update({ alerts: [], alertState: {...alertState,roomWs:"blocked",gifts:0,visits:1} });
   assert.doesNotMatch(ui.html(), /0 abgeschlossene|@probe_a|Treffer ansehen/);
   await ui.update({ alerts: null, alertState: {...alertState,state:"nicht_verbunden"} });
   assert.match(ui.html(), /nicht lesbar/);

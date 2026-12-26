@@ -258,6 +258,20 @@ for(const market of ['DE','FR'])for(const kind of ['active','blocked','disarmed'
  })
 }
 for (const market of ['DE','FR']) {
+ test(market+' Persönlicher Filter gilt für Glocke, Fokus und Trefferliste, unabhängig vom Euler-Status',async()=>{
+  for(const mode of ['active','blocked'])for(const hidden of [true,false]){
+   for(const view of ['today','live']){
+    const extra={live_personal_hides:hidden?[{market,creator_id:mark,handle:'fixture_1'}]:[]}
+    const req={market,view,search:'',only:true,order:'diamonds',offset:0,limit:30,dash:true}
+    const r=await zoeQueryData(fake(market,null,mode,undefined,at,at,extra),req,now,'test_viewer')
+    assert.equal(r.ok,true)
+    assert.equal(r.data.counts.watch,hidden?0:1)
+    assert.equal(r.data.alerts?.length??0,hidden?0:1)
+    if(view==='today')assert.equal(r.data.heute.focus.some(t=>t.key==='supporter'),!hidden)
+    else assert.equal(r.data.total,hidden?0:1)
+   }
+  }
+ })
  test(market+' Bei Erfassungslücke keine Meldung ohne aktuellen Nachweis und keine falsche Null',async()=>{
   const req={market,view:'today',search:'',only:false,order:'diamonds',offset:0,limit:30,dash:true}
   for(const extra of [{live_eligibility_checks:[]},{live_room_events:[]},{live_alert_settings:{armed_at:null}},

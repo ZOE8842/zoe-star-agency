@@ -76,9 +76,9 @@ function supporterPanel(alerts, market, stale, st) {
     : '<p>Erfassung gestört. '+(st?.roomWs?esc(supWhy(st.roomWs).t):'Der Raumstatus fehlt.')+' Besuche und Geschenke können fehlen.</p>')+
       (gespeichert?'<p>Gespeichert in den letzten 6 Stunden · '+gespeichert+'</p>':'');
   if (st?.state==='nicht_scharf') return '<p>Supporter-Hinweise sind noch nicht freigegeben (nicht scharfgeschaltet). Erfasste Ereignisse stehen im Profil und unter „Supporter“ neben der Suche.</p>'+lage+watchlistLink;
-  // Ein bestätigter LIVE-Treffer braucht ein abgeschlossenes Geschenk im selben Datenstand.
+  // Der Verlauf ist kein Freigabekriterium für bereits serverseitig bestätigte Hinweise.
   const luecke=active&&st.roomWs!=='ok';
-  if (luecke && (!Array.isArray(alerts)||!alerts.length||!Number.isSafeInteger(st.gifts)||st.gifts<1))
+  if (luecke && (!Array.isArray(alerts)||!alerts.length))
     return status+lage+watchlistLink;
   if (!Array.isArray(alerts)) return status+'<p>Hinweise können gerade nicht geladen werden.</p>'+lage+watchlistLink;
   if (!alerts.length) return status+(st?.roomWs==='ok'?'<p>Aktuell keine bestätigten Geschenke an geprüfte, freie LIVE-Profile in '+esc(market)+'.</p>':'')+lage+watchlistLink;
