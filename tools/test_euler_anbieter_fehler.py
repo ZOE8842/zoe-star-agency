@@ -468,5 +468,56 @@ class EchterWeg(unittest.TestCase):
                 self.tearDown()
 
 
+class Out51(unittest.TestCase):
+    """Codex out51 Punkte 1 und 3: Ablehnung vor voruebergehend, Raum marktuebergreifend nur einmal."""
+    def test_ablehnung_in_listen_und_statuslisten(self):
+        for frame in (dict(messages=[dict(type="error", data=["captcha"])]),
+                      dict(status=[403], messages=[msg()]),
+                      dict(messages=[dict(type="room.error", data=dict(detail=[dict(reason="rate limit")]))]),
+                      dict(messages=[dict(type="tiktok.disconnect", data=dict(reason=["Unauthorized"]))])):
+            exc = fehler(frame)
+            self.assertEqual(str(exc), "ablehnungshinweis", frame)
+
+    def test_raumtexte_bleiben_keine_ablehnung(self):
+        self.assertIsNone(fehler(dict(messages=[msg(kind="Chat", comment="captcha 403 banned"),
+                                                dict(type="roomInfo", data=dict(title="blocked"))])))
+
+    def test_io_fehler_mit_zugangsmerkmal_ist_ablehnung(self):
+        for text in ("invalid credentials", "Unauthorized client", "auth expired", "bad token", "api key revoked"):
+            self.assertTrue(e._ablehnung_in_kette(OSError(text)), text)
+        self.assertFalse(e._ablehnung_in_kette(OSError("connection reset by peer")))
+
+    def test_raum_nie_ueber_maerkte_doppelt(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            buch = e.VersuchsBuch(Path(tmp) / "versuche.json")
+            buch.anlegen()
+            self.assertTrue(buch.reserve_once({"market": "DE", "room_id": "7000000000000000001"}, "x"))
+            self.assertFalse(buch.reserve_once({"market": "FR", "room_id": "7000000000000000001"}, "x"))
+            self.assertTrue(buch.reserve_once({"market": "FR", "room_id": "7000000000000000002"}, "x"))
+
+
+@patch("websockets.sync.client.connect")
+@patch("zoe_euler.time.time_ns", return_value=NOW * 1000000)
+class Out51EchterWeg(unittest.TestCase):
+    def einmal(self, connect, side_effect):
+        ws = MagicMock()
+        ws.recv.side_effect = side_effect
+        connect.return_value.__enter__.return_value = ws
+        with tempfile.TemporaryDirectory() as tmp:
+            e.VersuchsBuch(Path(tmp) / "versuche.json").anlegen()
+            out = e.euler_einmal(context(), "test", "dummy", control_dir=tmp, approved=lambda *_: True,
+                                 watchlist=lambda: LIST, kontingent=lambda: True, enqueue=lambda _: True)
+            return out, (Path(tmp) / "GESPERRT.txt").exists()
+
+    def test_ablehnungen_halten_ueber_den_echten_weg(self, clock, connect):
+        for seite in ([json.dumps(dict(messages=[dict(type="error", data=["captcha"])]))],
+                      [json.dumps(dict(status=[403], messages=[msg()]))],
+                      [OSError("invalid credentials")]):
+            with self.subTest(seite=str(seite)[:40]):
+                out, gesperrt = self.einmal(connect, seite)
+                self.assertNotIn("voruebergehend", out)
+                self.assertTrue(gesperrt)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=1)

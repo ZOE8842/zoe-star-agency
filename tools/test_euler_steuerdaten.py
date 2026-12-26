@@ -230,10 +230,12 @@ class Steuerdaten(unittest.TestCase):
                     e._kontrollstatus(dict(messages=reihenfolge))
 
     def test_ungueltige_huelle(self):
-        for paket in (dict(messages=[[]]), dict(messages=[None]), dict(messages={}),
-                      dict(messages=[dict(type="room.status", data=dict(state="ended", status=[403]))])):
+        for paket in (dict(messages=[[]]), dict(messages=[None]), dict(messages={})):
             with self.subTest(paket=paket), self.assertRaisesRegex(e.EulerUngeprueft, "invalid_status"):
                 e._kontrollstatus(paket)
+        # out51 Punkt 1: ein Sperrcode in einer Statusliste ist zuerst eine Ablehnung, dann erst eine falsche Huelle
+        with self.assertRaisesRegex(e.EulerUngeprueft, "ablehnungshinweis"):
+            e._kontrollstatus(dict(messages=[dict(type="room.status", data=dict(state="ended", status=[403]))]))
 
     def test_systemfehler_nach_raumende(self):
         ende = dict(type="room.status", data=dict(state="ended"))
