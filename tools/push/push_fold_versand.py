@@ -21,6 +21,15 @@ Konfiguration (nicht im Repo): C:\ZOE_RUNTIME\pushold_versand\konfig.json
   {"absender": "<DE-Absender-Handle>", "skripte": "G:\Meine Ablage\Onboarding Streamer\03_Skripte",
    "origin": "https://www.zoe-star.de", "supabase_url": "https://<projekt>.supabase.co"}
 Schlüssel: SUPABASE_SERVICE_ROLE_KEY aus Umgebung oder secrets.env, nie ausgegeben.
+
+BILDSCHRITT (optional, 26.12.2026): steht in konfig.json ein Eintrag
+  "bild": {"album": "ZOE Push", "datei": "push_info.jpg", "groesse": <Bytes>, "sha256": "<64 hex>"}
+schickt der Worker NACH Text und Link dasselbe Bild an dieselbe Person, im selben Auftrag und Chat.
+Ohne "bild" verhält er sich wie bisher. Das Bild muss auf dem Fold als EINZIGE Datei im Album
+/sdcard/Pictures/<album>/ liegen (Größe und SHA-256 werden vor dem ersten Auftrag geprüft, sonst Stopp).
+Kein Bild ohne vorher gesendeten Text. Je Woche + Person höchstens ein Bildversuch (bild_status.json, lokal).
+Fehler vor dem Senden-Tipp = Bild nicht gesendet (Lauf geht weiter); danach = Bild UNKLAR (Lauf stoppt).
+Die Datenbank kennt den Bildschritt nicht (keine Migration): Nachweis nur im lokalen Protokoll.
 """
 import argparse, json, os, re, sys, time, urllib.error, urllib.request
 from pathlib import Path
@@ -57,6 +66,13 @@ WARN_RE = re.compile(r"captcha|schieberegler|drag the slider|zu schnell|zu viele
 SPERR_RE = re.compile(r"vorübergehend eingeschränkt|zu schnell|verifizierung|verifiziere|captcha|konto gesperrt|account (is )?(suspended|banned)|temporarily (restricted|limited)|too fast", re.I)
 # Link am Nachrichtenende: nur feste Herkunft + Kennung (sicher für "input text", keine Shell-Sonderzeichen)
 LINK_RE = re.compile(r"^https://[a-z0-9.-]+/push#[A-Za-z0-9_-]{20,100}$")
+# Bildschritt: nur einfache Namen (gehen in adb-Shell-Befehle), lokaler Zustand je Woche + Person
+BILD_ALBUM_RE = re.compile(r"^[A-Za-z0-9 _-]{1,40}$")
+BILD_DATEI_RE = re.compile(r"^[A-Za-z0-9_-]{1,60}\.(jpg|jpeg|png)$")
+BILD_STATUS = LAUFZEIT / "bild_status.json"
+BILD_WARTEN = 10   # Sekunden nach dem Bild-Senden bis zur Zustellprüfung (wie Schulungsversand)
+# TikTok-Hinweise, dass ein Medium nicht zugestellt wurde
+BILD_FEHL_RE = re.compile(r"nicht gesendet|erneut senden|senden fehlgeschlagen|upload fehlgeschlagen|tippe, um es erneut|failed to send|tap to retry", re.I)
 
 
 class Stopp(Exception):
@@ -248,7 +264,64 @@ def sendbar(row: dict) -> str | None:
     return None
 
 
-def person_versenden(api, geraet, row: dict, absender: str, herzschlag=None) -> str:
+def bild_konfig(konf: dict) -> dict | None:
+    """Bildschritt aus konfig.json; None = kein Bild (Verhalten wie bisher). Ungültiger Eintrag = Stopp."""
+    b = konf.get("bild")
+    if not b:
+        return None
+    try:
+        album, datei, groesse, sha = b["album"], b["datei"], int(b["groesse"]), str(b["sha256"]).lower()
+    except Exception:
+        raise Stopp("Bild-Konfiguration unvollständig") from None
+    if not BILD_ALBUM_RE.match(album) or not BILD_DATEI_RE.match(datei) or groesse <= 0 \
+            or not re.fullmatch(r"[0-9a-f]{64}", sha):
+        raise Stopp("Bild-Konfiguration ungültig")
+    return {"album": album, "datei": datei, "groesse": groesse, "sha256": sha,
+            "ordner": f"/sdcard/Pictures/{album}", "pfad": f"/sdcard/Pictures/{album}/{datei}"}
+
+
+def _bild_zustand() -> dict:
+    try:
+        return json.loads(BILD_STATUS.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return {}
+    except Exception:
+        raise Stopp("bild_status.json nicht lesbar (Doppelversand nicht ausschließbar)") from None
+
+
+def _bild_merken(schluessel: str, zustand: str) -> None:
+    d = _bild_zustand()
+    d[schluessel] = {"zustand": zustand, "zeit": time.strftime("%Y-%m-%d %H:%M:%S")}
+    BILD_STATUS.parent.mkdir(parents=True, exist_ok=True)
+    tmp = BILD_STATUS.with_name(BILD_STATUS.name + ".tmp")
+    tmp.write_text(json.dumps(d, ensure_ascii=False, indent=1), encoding="utf-8")
+    os.replace(tmp, BILD_STATUS)                             # atomar, nie halb geschrieben
+
+
+def bild_versenden(geraet, row: dict, bild: dict, herzschlag, woche: str) -> str:
+    """Bild an dieselbe Person, direkt nach dem Text. Rückgabe beginnt mit 'Bild gesendet', 'Bild nicht gesendet',
+    'Bild übersprungen' oder 'Bild UNKLAR'. 'gesendet_unbestaetigt' = Tipp erfolgt, Sichtprüfung im Chat nötig. Je Woche + Person höchstens EIN Versuch, der das Senden erreicht."""
+    schluessel = f"{woche}|{row['creator_id']}"
+    alt = _bild_zustand().get(schluessel, {}).get("zustand")
+    if alt in ("begonnen", "gesendet_unbestaetigt", "unklar"):
+        return f"Bild übersprungen: schon {alt}"
+    if not herzschlag():
+        return "Bild nicht gesendet: Auftrag nicht mehr gültig"
+    _bild_merken(schluessel, "begonnen")                     # vor dem Gerät: ein Absturz führt nie zum Doppelversand
+    try:
+        geraet.chat_erneut_pruefen(row["handle"])
+        geraet.bild_senden(bild)
+    except VorDemSenden as e:
+        _bild_merken(schluessel, "nicht_gesendet")
+        return "Bild nicht gesendet: " + sicher(e)
+    except Exception as e:  # noqa: BLE001 - nach dem Senden-Tipp oder unbekannt = unklar
+        _bild_merken(schluessel, "unklar")
+        return "Bild UNKLAR (Sichtprüfung nötig): " + sicher(e)
+    _bild_merken(schluessel, "gesendet_unbestaetigt")
+    return "Bild gesendet_unbestaetigt"
+
+
+def person_versenden(api, geraet, row: dict, absender: str, herzschlag=None, bild=None, woche=None) -> str:
     """Ein Versand. Rückgabe = Endzustand für das Protokoll. Text/Link verlassen diese Funktion nie.
     herzschlag(): Auftrag (0086) noch gültig? Vor jedem Sendeschritt geprüft; False = sofort aufhören."""
     if not callable(herzschlag):
@@ -296,7 +369,13 @@ def person_versenden(api, geraet, row: dict, absender: str, herzschlag=None) -> 
     finally:
         nachricht = None  # noqa: F841 - Text nicht länger im Speicher halten
     m = api.mark(row["creator_id"], "gesendet_unbestaetigt")
-    return "gesendet_unbestaetigt" if m.get("ok") else "UNKLAR: Status nicht gesetzt (" + str(m.get("reason")) + ")"
+    if not m.get("ok"):
+        return "UNKLAR: Status nicht gesetzt (" + str(m.get("reason")) + ")"
+    if not bild:
+        return "gesendet_unbestaetigt"
+    if not woche:
+        return "gesendet_unbestaetigt · Bild nicht gesendet: Woche fehlt"
+    return "gesendet_unbestaetigt · " + bild_versenden(geraet, row, bild, herzschlag, woche)
 
 
 # ---------------------------------------------------------------- Geräteadapter (nur mit Freigabe)
@@ -428,6 +507,89 @@ class FoldGeraet:
             raise RuntimeError("Bildschirm nach dem Senden nicht lesbar (Sichtprüfung nötig)")
         if felder != ["Schreib etwas"]:
             raise RuntimeError("Text wurde nicht abgeschickt")
+
+    def bild_pruefen(self, bild: dict) -> None:
+        """Vor dem ersten Auftrag: Bild liegt als einzige Datei im Album, Größe und SHA-256 stimmen. Sonst Stopp."""
+        ui = self.ui
+        dateien = [z.strip() for z in ui.adb("shell", f"ls -1 '{bild['ordner']}' 2>/dev/null").splitlines() if z.strip()]
+        if dateien != [bild["datei"]]:
+            raise Stopp(f"Album {bild['album']} enthält nicht genau das Bild ({len(dateien)} Dateien)")
+        if ui.adb("shell", f"stat -c %s '{bild['pfad']}' 2>/dev/null").strip() != str(bild["groesse"]):
+            raise Stopp("Bild auf dem Fold hat nicht die erwartete Größe")
+        if ui.adb("shell", f"sha256sum '{bild['pfad']}' 2>/dev/null").strip().split(" ")[0].lower() != bild["sha256"]:
+            raise Stopp("Bild auf dem Fold ist nicht die freigegebene Datei (SHA-256)")
+        log("Bild geprüft: " + bild["album"])
+
+    def _auswahl_schliessen(self) -> None:
+        try:
+            z = self.ui.auswahl_zu()
+            if z:
+                self.ui.tippe_b(z["b"], 1.5)
+        except Exception:  # noqa: BLE001
+            pass
+
+    @staticmethod
+    def _bildbeitraege(k) -> list:
+        """Große Bildflächen im Chatverlauf (Bildbeiträge), oberhalb des Eingabefelds, als Rahmen-Tupel."""
+        feld = [e for e in k if e["cls"] == "EditText"]
+        oben = feld[0]["b"][1] if feld else 10 ** 6
+        return sorted(tuple(e["b"]) for e in k if e["cls"].endswith("ImageView")
+                      and e["b"][2] - e["b"][0] >= 300 and e["b"][3] - e["b"][1] >= 300 and e["b"][3] <= oben)
+
+    def bild_senden(self, bild: dict) -> None:
+        """Medienauswahl -> Album -> genau Zelle 1 markieren ('Senden (1)') -> Herzschlag -> Senden-Tipp ->
+        Zustellprüfung (Auswahl zu, kein Warn-/Fehlerhinweis, Eingabefeld leer, Kopfzeile noch der Empfänger)."""
+        ui = self.ui
+        try:
+            w = self.warnung()
+            if w:
+                raise VorDemSenden("Warnhinweis vor dem Bild: " + w)
+            k0 = ui.knoten()                             # Stand des Chats vor dem Bild (Zustellnachweis)
+            if not any(e["cls"] == "EditText" for e in k0):
+                raise VorDemSenden("Chat vor dem Bild nicht lesbar")   # Codex R2: lesbarer Ausgangszustand Pflicht
+            vorher = self._bildbeitraege(k0)
+            ui.medien_oeffnen()
+            ui.album_waehlen(bild["album"])
+            knopf = ui.markiere([1], 1)                  # prüft selbst "Senden (1)"
+            if not self.herzschlag():
+                raise VorDemSenden("Auftrag nicht mehr gültig (Lease)")
+        except Exception as e:  # noqa: BLE001 - alles vor dem Tipp = nicht gesendet
+            self._auswahl_schliessen()
+            if isinstance(e, VorDemSenden):
+                raise
+            raise VorDemSenden(type(e).__name__ + ": " + str(e)) from None
+        ui.tippe_b(knopf["b"], 2)                         # ab hier: Fehler = unklar
+        time.sleep(BILD_WARTEN)
+        w = self.warnung()
+        if w:
+            raise RuntimeError("Warnhinweis nach dem Bild: " + w)
+        k = ui.knoten()
+        if not k:
+            raise RuntimeError("Bildschirm nach dem Bild nicht lesbar")
+        if ui.auswahl_zu(k):
+            raise RuntimeError("Medienauswahl nach dem Senden noch offen")
+        for e in k:
+            t = ((e.get("text") or "") + " " + (e.get("desc") or "")).strip()
+            if BILD_FEHL_RE.search(t):
+                raise RuntimeError("Bild nicht zugestellt: " + sicher(t)[:80])
+        if [e["text"] for e in k if e["cls"] == "EditText"] != ["Schreib etwas"]:
+            raise RuntimeError("Eingabefeld nach dem Bild nicht leer")
+        if not self.ss.chat_pruefen(self._profilname or "", self._profilname or ""):
+            raise RuntimeError("Kopfzeile nach dem Bild nicht mehr der Empfänger")
+        # Codex P2: positiver Nachweis. Der unterste Bildbeitrag muss NEU sein (nicht schon vorher an dieser Stelle)
+        # und unmittelbar über dem Eingabefeld enden; ein Lade-/Upload-Kreis darf nicht mehr sichtbar sein.
+        # Fehlt der Nachweis -> unklar (Stopp, keine Wiederholung). Am Gerät noch nicht erprobt.
+        # Grenze (Codex R2): Der Vergleich nutzt Bildschirmrahmen; ein verschobenes altes Bild kann als neu gelten.
+        # Deshalb heißt das Ergebnis "gesendet_unbestaetigt" (wie beim Text), nie "zugestellt".
+        if any(e["cls"].endswith("ProgressBar") for e in k):
+            raise RuntimeError("Bild lädt noch hoch (Zustellung nicht nachgewiesen)")
+        nachher = self._bildbeitraege(k)
+        feld = [e for e in k if e["cls"] == "EditText"][0]
+        if not nachher:
+            raise RuntimeError("kein Bildbeitrag im Chat sichtbar (Zustellung nicht nachgewiesen)")
+        unterster = max(nachher, key=lambda b: b[3])
+        if unterster in vorher or feld["b"][1] - unterster[3] > 600:
+            raise RuntimeError("kein neuer Bildbeitrag am Chatende (Zustellung nicht nachgewiesen)")
 
     def zur_uebersicht(self) -> None:
         """Oberchat 20.12.: vor jedem Empfänger Chat sicher verlassen (Zurück bis zur unteren Leiste)."""
@@ -565,6 +727,8 @@ def _lauf(api, konf, absender, test_praefix, max_auftraege, schlafen, geraet_fab
           roh_issue, zahl) -> int:
     import random
     geraet, n, folge, folge_chat = None, 0, 0, 0
+    bild = bild_konfig(konf)                                  # None = kein Bildschritt (wie bisher)
+    bild_geprueft = False
     while not max_auftraege or n < max_auftraege:
         # Prüf-Agent P2: Kopierdienst vor JEDEM Abholen erneut prüfen (Ausfall mitten im Lauf -> kein neuer Auftrag)
         if not (kopier_pruefung or kopierdienst_bereit)():
@@ -596,11 +760,14 @@ def _lauf(api, konf, absender, test_praefix, max_auftraege, schlafen, geraet_fab
                                           if i.get("ok") and i.get("message") else i)(roh_issue(c, r))
             if geraet is None:
                 geraet = (geraet_fabrik(beat, sperre) if geraet_fabrik else FoldGeraet(konf["skripte"], beat, sperre))
+            if bild and not bild_geprueft:
+                geraet.bild_pruefen(bild)                     # Stopp, bevor irgendetwas gesendet wird
+                bild_geprueft = True
             geraet.zur_uebersicht()
             w = geraet.warnung(voll=True)
             if w:
                 raise Stopp("Warnhinweis: " + w)
-            ergebnis = person_versenden(api, geraet, row, absender, beat)
+            ergebnis = person_versenden(api, geraet, row, absender, beat, bild=bild, woche=o["week_start"])
             status, notiz = ergebnis_status(ergebnis), ergebnis
         except Stopp as e:
             notiz = str(e)
@@ -620,6 +787,10 @@ def _lauf(api, konf, absender, test_praefix, max_auftraege, schlafen, geraet_fab
             stopp = stopp or "unklarer Versand – Sichtprüfung nötig"
         if "Warnhinweis" in notiz:
             stopp = stopp or "Warnhinweis"
+        if "Bild nicht gesendet" in notiz and "Auftrag nicht mehr gültig" in notiz:
+            stopp = stopp or "Auftrag ungültig im Bildschritt"
+        if "Bild UNKLAR" in notiz:
+            stopp = stopp or "Bild unklar – Sichtprüfung nötig"
         if folge >= 3:
             stopp = stopp or "3 Fehler in Folge"
         if folge_chat >= 4:

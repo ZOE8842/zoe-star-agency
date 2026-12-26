@@ -402,5 +402,234 @@ class WeiterleitungTest(unittest.TestCase):
             pv.KOPIERDIENST = alt
 
 
+# ---------------------------------------------------------------- Bildschritt (26.12.2026)
+BILD_KONF = {"album": "ZOE Push", "datei": "push_info.jpg", "groesse": 429597,
+             "sha256": "707b0a662ae38e4c756ed337fc1c113abcc6d1a491d71c273e0e22523b3d9ae5"}
+
+
+class BildGeraet(WorkerGeraet):
+    """Simuliertes Gerät mit Bildschritt: bild_fehler = Ausnahme beim Bild, geprueft = bild_pruefen aufgerufen."""
+    def __init__(self, bild_fehler=None, pruef_fehler=None, **k):
+        super().__init__(**k)
+        self.bild_fehler, self.pruef_fehler, self.bilder, self.geprueft, self.reihenfolge = bild_fehler, pruef_fehler, [], 0, []
+
+    def text_senden(self, text):
+        super().text_senden(text); self.reihenfolge.append("text")
+
+    def bild_pruefen(self, bild):
+        self.geprueft += 1
+        if self.pruef_fehler:
+            raise self.pruef_fehler
+
+    def bild_senden(self, bild):
+        if self.bild_fehler:
+            raise self.bild_fehler
+        self.bilder.append(bild["pfad"]); self.reihenfolge.append("bild")
+
+
+class BildTests(unittest.TestCase):
+    def setUp(self):
+        self.alt = pv.BILD_STATUS
+        self.tmp = tempfile.TemporaryDirectory()
+        pv.BILD_STATUS = Path(self.tmp.name) / "bild_status.json"
+
+    def tearDown(self):
+        pv.BILD_STATUS = self.alt
+        self.tmp.cleanup()
+
+    def lauf(self, g, konf_bild=BILD_KONF, auftraege=None):
+        api = FakeAuftragApi(auftraege if auftraege is not None else [dict(AUFTRAG)])
+        konf = {"skripte": "x", **({"bild": dict(konf_bild)} if konf_bild else {})}
+        pv.worker(api, konf, "zoelandoo", vorbereitung=lambda k: object(), kopier_pruefung=lambda: True,
+                  geraet_fabrik=lambda a, sp: g, schlafen=lambda s: None)
+        return api
+
+    def test_ohne_bild_wie_bisher(self):
+        g = BildGeraet()
+        api = self.lauf(g, konf_bild=None)
+        self.assertEqual((g.reihenfolge, g.geprueft, api.fertig), (["text"], 0, [(7, "gesendet")]))
+        self.assertFalse(pv.BILD_STATUS.exists())
+
+    def test_bild_nach_text_an_dieselbe_person(self):
+        g = BildGeraet()
+        api = self.lauf(g)
+        self.assertEqual(g.reihenfolge, ["text", "bild"])
+        self.assertEqual(g.bilder, ["/sdcard/Pictures/ZOE Push/push_info.jpg"])
+        self.assertEqual(g.geprueft, 1)
+        self.assertEqual(api.fertig, [(7, "gesendet")])
+        z = pv._bild_zustand()
+        self.assertEqual(z["2026-12-23|" + ROW["creator_id"]]["zustand"], "gesendet_unbestaetigt")
+
+    def test_kein_bild_ohne_text(self):
+        g = BildGeraet(fehler=pv.VorDemSenden("Eingabefeld nicht gefunden"))
+        api = self.lauf(g)
+        self.assertEqual((g.bilder, api.fertig), ([], [(7, "fehler")]))
+        self.assertFalse(pv.BILD_STATUS.exists())
+
+    def test_bild_vor_dem_tipp_gescheitert_lauf_geht_weiter(self):
+        g = BildGeraet(bild_fehler=pv.VorDemSenden("Album nicht geöffnet"))
+        api = self.lauf(g, auftraege=[dict(AUFTRAG), dict(AUFTRAG, id=8)])
+        self.assertEqual(api.fertig[0], (7, "gesendet"))
+        self.assertEqual(len(api.fertig), 2)                       # kein Stopp
+        self.assertEqual(pv._bild_zustand()["2026-12-23|" + ROW["creator_id"]]["zustand"], "nicht_gesendet")
+
+    def test_bild_unklar_stoppt_und_wird_nie_wiederholt(self):
+        g = BildGeraet(bild_fehler=RuntimeError("Medienauswahl nach dem Senden noch offen"))
+        api = self.lauf(g, auftraege=[dict(AUFTRAG), dict(AUFTRAG, id=8)])
+        self.assertEqual(api.fertig, [(7, "gesendet")])           # Stopp nach dem ersten Auftrag
+        g2 = BildGeraet()
+        r = pv.bild_versenden(g2, dict(ROW), pv.bild_konfig({"bild": BILD_KONF}), lambda: True, "2026-12-23")
+        self.assertTrue(r.startswith("Bild übersprungen: schon unklar"))
+        self.assertEqual(g2.bilder, [])
+
+    def test_hoechstens_ein_bild_je_woche_und_person(self):
+        g, b = BildGeraet(), pv.bild_konfig({"bild": BILD_KONF})
+        self.assertEqual(pv.bild_versenden(g, dict(ROW), b, lambda: True, "2026-12-23"), "Bild gesendet_unbestaetigt")
+        self.assertTrue(pv.bild_versenden(g, dict(ROW), b, lambda: True, "2026-12-23").startswith("Bild übersprungen"))
+        self.assertEqual(pv.bild_versenden(g, dict(ROW), b, lambda: True, "2026-12-30"), "Bild gesendet_unbestaetigt")
+        self.assertEqual(len(g.bilder), 2)
+
+    def test_absturz_nach_beginn_kein_zweites_bild(self):
+        g, b = BildGeraet(bild_fehler=KeyboardInterrupt()), pv.bild_konfig({"bild": BILD_KONF})
+        with self.assertRaises(KeyboardInterrupt):
+            pv.bild_versenden(g, dict(ROW), b, lambda: True, "2026-12-23")
+        self.assertEqual(pv._bild_zustand()["2026-12-23|" + ROW["creator_id"]]["zustand"], "begonnen")
+        self.assertTrue(pv.bild_versenden(BildGeraet(), dict(ROW), b, lambda: True, "2026-12-23").startswith("Bild übersprungen"))
+
+    def test_lease_weg_im_bildschritt_beendet_den_lauf(self):
+        g = BildGeraet(bild_fehler=pv.VorDemSenden("Auftrag nicht mehr gültig (Lease)"))
+        api = self.lauf(g, auftraege=[dict(AUFTRAG), dict(AUFTRAG, id=8)])
+        self.assertEqual(api.fertig, [(7, "gesendet")])
+
+    def test_lease_weg_kein_bild(self):
+        g = BildGeraet()
+        r = pv.bild_versenden(g, dict(ROW), pv.bild_konfig({"bild": BILD_KONF}), lambda: False, "2026-12-23")
+        self.assertTrue(r.startswith("Bild nicht gesendet"))
+        self.assertEqual(g.bilder, [])
+
+    def test_bildpruefung_scheitert_nichts_gesendet(self):
+        g = BildGeraet(pruef_fehler=pv.Stopp("Bild auf dem Fold ist nicht die freigegebene Datei (SHA-256)"))
+        api = self.lauf(g)
+        self.assertEqual((g.reihenfolge, api.fertig), ([], [(7, "fehler")]))
+        self.assertEqual(api.calls, [])
+
+    def test_bildkonfig_streng(self):
+        self.assertIsNone(pv.bild_konfig({}))
+        for falsch in ({"album": "x;rm", "datei": "a.jpg", "groesse": 1, "sha256": "0" * 64},
+                       {"album": "ZOE Push", "datei": "../a.jpg", "groesse": 1, "sha256": "0" * 64},
+                       {"album": "ZOE Push", "datei": "a.jpg", "groesse": 0, "sha256": "0" * 64},
+                       {"album": "ZOE Push", "datei": "a.jpg", "groesse": 1, "sha256": "xyz"},
+                       {"album": "ZOE Push", "datei": "a.jpg'", "groesse": 1, "sha256": "0" * 64},
+                       {"album": "ZOE Push"}):
+            with self.assertRaises(pv.Stopp):
+                pv.bild_konfig({"bild": falsch})
+
+    def test_zustand_unlesbar_stoppt(self):
+        pv.BILD_STATUS.write_text("{kaputt", encoding="utf-8")
+        with self.assertRaises(pv.Stopp):
+            pv.bild_versenden(BildGeraet(), dict(ROW), pv.bild_konfig({"bild": BILD_KONF}), lambda: True, "2026-12-23")
+
+
+class FoldBildTests(unittest.TestCase):
+    """FoldGeraet.bild_pruefen/bild_senden mit simulierter Oberfläche (ohne adb)."""
+    class UI:
+        def __init__(self, ls="push_info.jpg", groesse="429597", sha=BILD_KONF["sha256"], markier_fehler=None,
+                     nach=None):
+            self.ls, self.groesse, self.sha, self.markier_fehler, self.tipps, self.geschlossen = ls, groesse, sha, markier_fehler, [], 0
+            self.nach = nach if nach is not None else [{"cls": "android.widget.ImageView", "text": "", "desc": "", "b": [500, 1400, 1000, 1900]}, {"cls": "EditText", "text": "Schreib etwas", "desc": "", "b": [0, 2000, 1000, 2100]}]
+            self.vor = [{"cls": "EditText", "text": "Schreib etwas", "desc": "", "b": [0, 2000, 1000, 2100]}]
+            self.offen, self.getippt = False, False
+
+        def adb(self, *a):
+            c = a[-1]
+            if c.startswith("ls"): return self.ls
+            if c.startswith("stat"): return self.groesse
+            if c.startswith("sha256sum"): return self.sha + "  /sdcard/Pictures/ZOE Push/push_info.jpg"
+            return ""
+
+        def medien_oeffnen(self): self.offen = True
+        def album_waehlen(self, name): pass
+
+        def markiere(self, zellen, gesamt):
+            if self.markier_fehler: raise self.markier_fehler
+            assert zellen == [1] and gesamt == 1
+            return {"b": [10, 10, 20, 20]}
+
+        def tippe_b(self, b, warten=0):
+            if b == [1, 1, 2, 2]: self.geschlossen += 1; self.offen = False
+            else: self.tipps.append(b); self.offen = False; self.getippt = True
+
+        def auswahl_zu(self, k=None): return {"b": [1, 1, 2, 2]} if self.offen else None
+        def knoten(self): return self.nach if self.getippt else self.vor
+
+    def geraet(self, ui, kopf_ok=True):
+        g = pv.FoldGeraet.__new__(pv.FoldGeraet)
+        g.ui, g.herzschlag, g._profilname = ui, (lambda: True), "Probe"
+        g.ss = type("SS", (), {"chat_pruefen": staticmethod(lambda n, p: kopf_ok)})
+        g.warnung = lambda voll=False: ""
+        return g
+
+    def setUp(self):
+        self.alt = pv.BILD_WARTEN; pv.BILD_WARTEN = 0
+        self.b = pv.bild_konfig({"bild": BILD_KONF})
+
+    def tearDown(self):
+        pv.BILD_WARTEN = self.alt
+
+    def test_pruefung_verlangt_genau_die_datei(self):
+        self.geraet(self.UI()).bild_pruefen(self.b)
+        for ui in (self.UI(ls="push_info.jpg\nanderes.jpg"), self.UI(groesse="1"), self.UI(sha="0" * 64), self.UI(ls="")):
+            with self.assertRaises(pv.Stopp):
+                self.geraet(ui).bild_pruefen(self.b)
+
+    def test_senden_mit_zustellpruefung(self):
+        ui = self.UI()
+        self.geraet(ui).bild_senden(self.b)
+        self.assertEqual(ui.tipps, [[10, 10, 20, 20]])
+
+    def test_markieren_scheitert_vor_dem_tipp_auswahl_wird_geschlossen(self):
+        ui = self.UI(markier_fehler=RuntimeError("Zelle 1 ließ sich nicht markieren"))
+        with self.assertRaises(pv.VorDemSenden):
+            self.geraet(ui).bild_senden(self.b)
+        self.assertEqual((ui.tipps, ui.geschlossen), ([], 1))
+
+    def test_lease_weg_vor_tipp(self):
+        ui = self.UI(); g = self.geraet(ui); g.herzschlag = lambda: False
+        with self.assertRaises(pv.VorDemSenden):
+            g.bild_senden(self.b)
+        self.assertEqual(ui.tipps, [])
+
+    def test_zustellhinweis_nach_tipp_ist_unklar(self):
+        ui = self.UI(nach=[{"cls": "TextView", "text": "Nicht gesendet. Tippe, um es erneut zu versuchen", "desc": "", "b": [0, 0, 1, 1]},
+                           {"cls": "EditText", "text": "Schreib etwas", "desc": "", "b": [0, 2000, 1000, 2100]}])
+        with self.assertRaises(RuntimeError) as e:
+            self.geraet(ui).bild_senden(self.b)
+        self.assertNotIsInstance(e.exception, pv.VorDemSenden)
+
+    def test_ohne_neuen_bildbeitrag_unklar(self):
+        for nach in ([{"cls": "EditText", "text": "Schreib etwas", "desc": "", "b": [0, 2000, 1000, 2100]}],                                                          # kein Bild
+                     [{"cls": "android.widget.ImageView", "text": "", "desc": "", "b": [500, 1400, 1000, 1900]}, {"cls": "android.widget.ProgressBar", "text": "", "desc": "", "b": [0, 0, 1, 1]}, {"cls": "EditText", "text": "Schreib etwas", "desc": "", "b": [0, 2000, 1000, 2100]}],  # lädt noch
+                     [{"cls": "android.widget.ImageView", "text": "", "desc": "", "b": [500, 200, 1000, 700]}, {"cls": "EditText", "text": "Schreib etwas", "desc": "", "b": [0, 2000, 1000, 2100]}]):  # weit oben
+            ui = self.UI(nach=nach)
+            with self.assertRaises(RuntimeError) as e:
+                self.geraet(ui).bild_senden(self.b)
+            self.assertNotIsInstance(e.exception, pv.VorDemSenden)
+
+    def test_unlesbarer_chat_vor_dem_bild_nichts_gesendet(self):
+        ui = self.UI(); ui.vor = []
+        with self.assertRaises(pv.VorDemSenden):
+            self.geraet(ui).bild_senden(self.b)
+        self.assertEqual(ui.tipps, [])
+
+    def test_altes_bild_an_derselben_stelle_ist_kein_nachweis(self):
+        ui = self.UI(); ui.vor = [{"cls": "android.widget.ImageView", "text": "", "desc": "", "b": [500, 1400, 1000, 1900]}, {"cls": "EditText", "text": "Schreib etwas", "desc": "", "b": [0, 2000, 1000, 2100]}]
+        with self.assertRaises(RuntimeError):
+            self.geraet(ui).bild_senden(self.b)
+
+    def test_falscher_chat_nach_tipp_ist_unklar(self):
+        with self.assertRaises(RuntimeError):
+            self.geraet(self.UI(), kopf_ok=False).bild_senden(self.b)
+
+
 if __name__ == "__main__":
     unittest.main()
