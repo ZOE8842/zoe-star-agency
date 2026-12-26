@@ -19,7 +19,7 @@ started_at: Der Feed hat keinen Sitzungsbeginn (Felder: channel, room_id, sec_ui
 Raster kommt er nur aus room_info des gesperrten Altlesers. Hier steht die frueheste gelesene Feed-Sichtung der room_id
 (sonst status_at). Das ist NICHT der Sitzungsbeginn, sondern die Untergrenze fuer gezaehlte Ereignisse: der Adapter
 zaehlt nur Ereignisse ab diesem Zeitpunkt (nie ein fremdes; wegfallen koennten nur nachgelieferte Ereignisse vor der
-ersten Sichtung). Kein host_beleg (HOST-1619 offen): jedes Geschenk bleibt unknown. Kein Netz, keine Werte in Ausgaben.
+ersten Sichtung). HOST-1619: Nur ein eindeutiger Euler-Feed-Eintrag belegt den Host. Kein Netz, keine Werte im Log.
 """
 from __future__ import annotations
 
@@ -35,6 +35,7 @@ ROOM_RE = re.compile(r"[1-9][0-9]{0,31}", re.ASCII)                 # = zoe_eule
 CREATOR_RE = re.compile(r"[A-Za-z0-9_-]{20,128}", re.ASCII)         # = zoe_euler.uid (Room)
 HANDLE_RE = re.compile(r"[a-z0-9_.]{1,64}", re.ASCII)               # = euler_aufrufer.HANDLE_RE
 FRISCH_S = 300                    # Pruefer-2 R2 P3-1: nur Raeume mit letzter Sichtung <= 5 Min. (ein Feed-Takt)
+HOST_ID_RE = re.compile(r"[1-9][0-9]{0,19}", re.ASCII)  # wie euler_aufrufer.host_aus_beleg
 
 
 def norm_handle(raw) -> str:
@@ -74,6 +75,32 @@ def _versucht(kontroll: Path) -> set | None:
     if not isinstance(d, dict) or not isinstance(d.get("rooms"), list) or d.get("pruefung_noetig") is not False:
         return None
     return {x.split(":", 1)[1] for x in d["rooms"] if isinstance(x, str) and ":" in x}
+
+
+def _host_beleg(z: dict, zeilen: list) -> dict | None:
+    """Nur aus demselben Euler-Owner wie sec_uid und username. Keine Ableitung aus dem Geschenk.
+    zeilen enthaelt nur die gewaehlte room_id mit gueltigen Zeiten. Die juengste Sichtung muss
+    vollstaendig sein. Kein alter Host-Beleg bei einem Widerspruch innerhalb dieses Raums."""
+    if not zeilen:
+        return None
+    letzte = max(x["_batch_at"] for x in zeilen)
+    host = None
+    for x in zeilen:
+        if x["_batch_at"] != letzte:
+            continue
+        hid = x.get("host_id")
+        if (x.get("source") != "euler" or x.get("market") != z["market"]
+                or x.get("room_id") != z["room_id"] or x.get("sec_uid") != z["creator_id"]
+                or norm_handle(x.get("username")) != z["handle"]
+                or not isinstance(hid, str) or not HOST_ID_RE.fullmatch(hid)):
+            return None
+        host = hid
+    if any(x.get("sec_uid") not in (None, "", z["creator_id"])
+           or (x.get("source") == "euler" and x.get("host_id") not in (None, "", host))
+           for x in zeilen):
+        return None
+    return dict(market=z["market"], room_id=z["room_id"], creator_id=z["creator_id"],
+                started_at=z["started_at"], host_id=host, host_sec_uid=z["creator_id"])
 
 
 def _zeile(r: dict, rows, team_handles, jetzt: datetime) -> dict | None:
@@ -118,8 +145,12 @@ def _zeile(r: dict, rows, team_handles, jetzt: datetime) -> dict | None:
         if (jetzt - neueste).total_seconds() > FRISCH_S:
             return None                               # Sitzung womoeglich vorbei: nie fuer einen 4404-Halt zuteilen
         start = min(seen) if seen else status
-        return {"market": market, "room_id": room, "creator_id": creator, "handle": handle,
-                "started_at": _iso(start), "eigen": handle in (team_handles or ())}
+        z = {"market": market, "room_id": room, "creator_id": creator, "handle": handle,
+             "started_at": _iso(start), "eigen": handle in (team_handles or ())}
+        beleg = _host_beleg(z, zeilen)
+        if beleg is not None:
+            z["host_beleg"] = beleg
+        return z
     except (TypeError, ValueError, AttributeError):
         return None
 

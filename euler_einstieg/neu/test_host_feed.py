@@ -1,0 +1,61 @@
+"""HOST-1619. Nur Testdaten, lokaler Temp-Ordner, kein Netz. python -I -B test_host_feed.py"""
+import sys
+import tempfile
+import unittest
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from unittest.mock import patch
+
+HERE = Path(__file__).resolve().parent
+sys.path[:0] = [str(HERE), str(HERE.parents[1] / "tools")]
+import euler_zuteilung as z
+import euler_aufrufer as a
+import zoe_euler as e
+from test_zoe_euler import NOW, HOST, ROOM, HOST_ID, LIST, msg
+
+AT = datetime.fromtimestamp(NOW / 1000, timezone.utc)
+ROOM_ROW = dict(market="DE", room_id=ROOM, creator_id=HOST, handle="test", status_at=AT.isoformat())
+ROW = dict(source="euler", market="DE", room_id=ROOM, sec_uid=HOST, username="@Test",
+           host_id=HOST_ID, _batch_at=AT)
+
+
+class HostFeed(unittest.TestCase):
+    def test_roundtrip(self):
+        for market in ("DE", "FR"):
+            with self.subTest(market=market), tempfile.TemporaryDirectory() as tmp, \
+                    patch.object(a.S, "_TEST_BASIS", tempfile.gettempdir()):
+                entry = z._zeile(dict(ROOM_ROW, market=market), [dict(ROW, market=market)], set(), AT)
+                self.assertTrue(z._schreiben(Path(tmp), [entry], AT))
+                item, = a.zuteilung_lesen(Path(tmp) / "zuteilung.json", NOW)
+                room = e.Room(market, ROOM, HOST, item["started_at"], item["host_id"],
+                              item["host_sec_uid"], connected_at=e.iso(NOW))
+                gift, = room.convert(dict(messages=[msg(), msg(2, toUser=dict(id="42"))]),
+                                     LIST, NOW, realtime=True)["events"]
+                self.assertEqual((gift["market"], gift["recipient_role"], gift["realtime"],
+                                  gift["final"], gift["supporter_marked"]), (market, "host", True, True, True))
+                self.assertEqual(room.stats["guest"], 1)
+
+    def test_no_proof(self):
+        cases = [dict(host_id=x) for x in ("", "0", "012", "1"*21, "1.0", "１２", None, True, int(HOST_ID))]
+        cases += [dict(market="FR"), dict(source="other"), dict(username=""), dict(room_id="1"),
+                  dict(sec_uid="B"*24), dict(_batch_at=AT + timedelta(seconds=1))]
+        for change in cases:
+            with self.subTest(change=change):
+                entry = z._zeile(ROOM_ROW, [dict(ROW, **change)], set(), AT)
+                self.assertEqual(a.host_aus_beleg(entry or {}), (None, None))
+        old = {k: v for k, v in ROW.items() if k not in ("host_id", "source", "market")}
+        entry = z._zeile(ROOM_ROW, [old], set(), AT)
+        self.assertNotIn("host_beleg", entry)
+
+    def test_no_reuse(self):
+        earlier = dict(ROW, _batch_at=AT - timedelta(seconds=1))
+        for rows in ([ROW, dict(ROW, host_id="123")], [dict(earlier, host_id="123"), ROW],
+                     [earlier, dict(ROW, host_id="")], [dict(earlier, sec_uid="C"*24), ROW]):
+            self.assertNotIn("host_beleg", z._zeile(ROOM_ROW, rows, set(), AT))
+        entry = z._zeile(ROOM_ROW, [earlier, ROW], set(), AT)
+        self.assertEqual(a.host_aus_beleg(entry), (HOST_ID, HOST))
+        self.assertEqual(a.host_aus_beleg(dict(entry, started_at=AT.isoformat())), (None, None))
+
+
+if __name__ == "__main__":
+    unittest.main()
