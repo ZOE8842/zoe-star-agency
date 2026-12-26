@@ -47,8 +47,17 @@ class R29b(unittest.TestCase):
         kaputt = p1.with_name("0" * 19 + "1_" + S.NAME_RE.match(p1.name).group(2) + ".json")
         kaputt.write_bytes(b"{kaputt")
         srv = R25.SchluesselServer()
-        S.sende_offene(self.sp, srv)
-        self.assertEqual((srv.metrics[SCHL].get("likes_total"), srv.metrics[SCHL].get("viewers_now")), (19, 7))
+        erg = S.sende_offene(self.sp, srv)
+        # out51 P2 (Bauleitung 26.12.): die Zusammenfuehrung findet trotz defekter Kopie statt; die defekte Kopie
+        # wertet konservativ ab (watch_complete False), deshalb wird das zusammengefuehrte Buendel zurueckgehalten
+        # statt gesendet (frueher: gesendet, Server sah 19/7). Geprueft wird die Zusammenfuehrung im Spool.
+        liegen = [b for _p, b in self.sp.offene()]
+        self.assertEqual(len(liegen), 1)
+        self.assertIs(liegen[0]["meta"]["watch_complete"], False)
+        mz = [z for t in liegen[0]["teile"] for z in t.get("metrics", [])]
+        self.assertEqual([(z.get("likes_total"), z.get("viewers_now")) for z in mz], [(19, 7)])
+        self.assertEqual((erg["zurueckgehalten"], erg["offen"], erg["bestaetigt"]), (1, 1, 0))
+        self.assertEqual((srv.aufrufe, srv.metrics), (0, {}))
 
     def test_spaeteres_buendel_bleibt_streng(self):
         self.assertTrue(self.sp.enqueue(m(likes_total=19), meta=dict(META)))

@@ -1291,10 +1291,8 @@ def sende_offene(spool: Spool, senden, *, max_buendel: int = 50, vor_netz=None, 
            "abgleich_fehler": 0, "wiederholt": 0, "quarantaene_bestand": 0, "gesperrt": False,
            "fehler": None, "risiko": False, "abgleiche": [], "bestaetigt_meta": [], "zf_zurueckgestellt": 0,
            "zf_gruende": []}
-    if nur_sicher is True:
-        # out48 (VERSANDREST-0450): Restversand nur mit vollstaendiger Pruefung (watch_complete True) und ohne
-        # ungeklaerten Teil ("unterwegs"); beides wird VOR jedem Netzaufruf geprueft.
-        erg["zurueckgehalten"], erg["ungeklaert"] = 0, 0
+    # out48/out51 Punkt 2 (Entscheidung Bauleitung 26.12.): in JEDEM Versandpfad, je Buendel, keine globale Sperre
+    erg["zurueckgehalten"], erg["ungeklaert"] = 0, 0
     try:
         spool._ordner_pruefen()
     except SpoolFehler:
@@ -1397,17 +1395,24 @@ def _sende_lauf(spool: Spool, senden, max_buendel: int, erg: dict, vor_netz=None
         vorgeschichte = q["versuche"] > 0 or q["gift"] > 0
         arbeit.append((vorgeschichte, p.name, p, b, q))
     arbeit.sort(key=lambda x: (x[0], x[1]))
-    if nur_sicher is True:
-        # out48 Punkt 2: ein ungeklaerter Teil (Merker "unterwegs") sperrt den ganzen Restversand, kein Netzaufruf
-        if any(q["unterwegs"] is not None for _v, _n, _p, _b, q in arbeit):
-            erg["ungeklaert"] = 1
-            erg["offen"] += len(arbeit)
-            return
-        # out48 Punkt 1: unvollstaendige Pruefung (watch_complete nicht True) bleibt liegen, wird nicht gesendet
-        sicher = [x for x in arbeit if x[3]["meta"].get("watch_complete") is True]
-        erg["zurueckgehalten"] = len(arbeit) - len(sicher)
-        erg["offen"] += erg["zurueckgehalten"]
-        arbeit = sicher
+    # out48/out51 Punkt 2 (Entscheidung Bauleitung 26.12.): in JEDEM Versandpfad, direkt im Sender, VOR jedem Netz-
+    # aufruf, je Buendel (keine globale Sperre, die uebrigen Buendel laufen weiter):
+    # * ungeklaerter Teil (Merker "unterwegs" ohne Ergebnis): das Buendel wird nie erneut gesendet, auch bei Altbestand
+    #   ohne watch_complete. Es bleibt mit seiner Quittung liegen (spaeterer Abgleich), gemeldet als versand_ungeklaert.
+    # * watch_complete vorhanden und nicht True: bleibt liegen, gemeldet als zurueckgehalten. Altbestand ohne das
+    #   Feld wie bisher (die Auswertung danach wertet ihn als unvollstaendig, kein ok).
+    # Nichts wird geloescht oder in Quarantaene verschoben.
+    sicher = []
+    for x in arbeit:
+        b, q = x[3], x[4]
+        if q["unterwegs"] is not None and str(q["unterwegs"]) not in q["ergebnisse"]:
+            erg["ungeklaert"] += 1
+        elif "watch_complete" in b["meta"] and b["meta"]["watch_complete"] is not True:
+            erg["zurueckgehalten"] += 1
+        else:
+            sicher.append(x)
+    erg["offen"] += len(arbeit) - len(sicher)
+    arbeit = sicher
 
     kandidat = None           # erstes Buendel mit Server-/Netz-/Antwortfehler (Quittung)
     zusatz_offen = False      # genau EIN weiteres, wirklich gesendetes Buendel nach einem Fehler

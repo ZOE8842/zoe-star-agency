@@ -48,10 +48,16 @@ class R3(unittest.TestCase):
             raise ConnectionError("netz")
         erg1 = S.sende_offene(self.sp, senden1)
         self.assertFalse(S.import_ok(erg1))
-        erg2 = S.sende_offene(self.sp, FakeServer())
-        self.assertEqual((erg2["quarantaene"], erg2["bestaetigt"]), (1, 0))
+        srv = FakeServer()
+        erg2 = S.sende_offene(self.sp, srv)
+        # out51 P2 (Bauleitung 26.12.): der metrics-Teil steht nach dem Netzfehler "unterwegs" ohne Ergebnis ->
+        # ungeklaert: kein erneuter Versand, keine Quarantaene; der Fehlbetrag ueberlebt dauerhaft in der Quittung
+        self.assertEqual((erg2["quarantaene"], erg2["bestaetigt"], erg2["ungeklaert"], srv.aufrufe), (0, 0, 1, 0))
         self.assertFalse(S.import_ok(erg2))
-        self.assertEqual(len(self.quar()), 1)
+        self.assertEqual(self.quar(), [])
+        f = self.ordner / "offen" / self.offen()[0]
+        q = json.loads(f.with_suffix(".quittung").read_text(encoding="ascii"))
+        self.assertEqual((q["ergebnisse"]["0"]["status"], q["unterwegs"]), ("fehlbetrag", 1))
 
     def test_wiederholt_ueberlebt_abbruch(self):
         self.assertTrue(self.sp.enqueue(teile(2, 1), meta={"watch_complete": True}))
@@ -68,12 +74,19 @@ class R3(unittest.TestCase):
             if calls["n"] == 2:
                 raise ConnectionError("netz")
             return srv(teil)
-        S.sende_offene(self.sp, senden1)
+        roh = f.with_suffix(".quittung").read_bytes()
+        erg1 = S.sende_offene(self.sp, senden1)
+        n = srv.aufrufe
         erg2 = S.sende_offene(self.sp, srv)
-        self.assertEqual(erg2["bestaetigt"], 1)
-        self.assertEqual(erg2["wiederholt"], 1)
-        self.assertFalse(S.import_ok(erg2))
-        self.assertEqual(self.sp.status(S._hash(list(teile(2, 1)))), "wiederholt")   # Beleg bleibt (P3-6)
+        # out51 P2 (Bauleitung 26.12.): Teil 0 "unterwegs" ohne Ergebnis -> ungeklaert, in beiden Laeufen kein
+        # Versand (frueher: Wiederholung, Status "wiederholt"); Quittung bleibt unveraendert fuer den Abgleich
+        self.assertEqual((calls["n"], srv.aufrufe, n), (0, 1, 1))
+        for e in (erg1, erg2):
+            self.assertEqual((e["bestaetigt"], e["wiederholt"], e["ungeklaert"], e["offen"]), (0, 0, 1, 1))
+            self.assertFalse(S.import_ok(e))
+        self.assertEqual(f.with_suffix(".quittung").read_bytes(), roh)
+        self.assertEqual(self.offen(), [f.name])
+        self.assertIsNone(self.sp.status(S._hash(list(teile(2, 1)))))   # kein Beleg ohne Versand
 
     def test_quarantaene_scheitert_wird_nicht_als_erfolg_gezaehlt(self):
         self.assertTrue(self.sp.enqueue(teile(2, 0), meta={"watch_complete": True}))
@@ -188,11 +201,20 @@ class R3(unittest.TestCase):
             return srv(teil)
         erg = S.sende_offene(self.sp, senden)
         self.assertEqual(erg["bestaetigt"], 1)                 # Buendel 2 kommt trotzdem durch
+        gift = self.offen()                                    # nur noch Buendel 1 (Teil 0 unterwegs)
+        self.assertEqual(len(gift), 1)
+        n = srv.aufrufe
         for i in range(S.MAX_GIFT_LAEUFE):                    # laufend neue gesunde Daten
             self.assertTrue(self.sp.enqueue(teile(start=100 + 10 * i), meta={"watch_complete": True}))
             erg = S.sende_offene(self.sp, senden)
-        self.assertEqual(len(self.quar()), 1)
-        self.assertEqual((self.ordner / "quarantaene" / (self.quar()[0] + ".grund")).read_text(), "versuche_erschoepft")
+            # out51 P2 (Bauleitung 26.12.): das Gift-Buendel hat einen ungeklaerten Teil (500 nach Absenden) ->
+            # wird nie erneut gesendet, blockiert aber nichts: die gesunden Buendel gehen weiter durch
+            self.assertEqual((erg["bestaetigt"], erg["ungeklaert"]), (1, 1))
+        self.assertEqual(srv.aufrufe - n, 2 * S.MAX_GIFT_LAEUFE)   # nur die gesunden Teile
+        # keine Quarantaene mehr ueber Gift-Zaehlung: das Buendel bleibt mit Quittung liegen (spaeterer Abgleich)
+        self.assertEqual(self.quar(), [])
+        self.assertEqual(self.offen(), gift)
+        self.assertTrue((self.ordner / "offen" / gift[0]).with_suffix(".quittung").exists())
 
     def test_globaler_ausfall_quarantaenisiert_nichts(self):
         for s in (0, 50, 100):
@@ -202,12 +224,19 @@ class R3(unittest.TestCase):
         def senden(teil):
             aufrufe["n"] += 1
             raise S.SendeFehler(503)
+        fehler = []
         for _ in range(S.MAX_GIFT_LAEUFE + 3):
             erg = S.sende_offene(self.sp, senden)
-            self.assertEqual(erg["fehler"], "server")
+            fehler.append(erg["fehler"])
+        # out51 P2 (Bauleitung 26.12.): jeder 503 nach dem Absenden laesst den Teil ungeklaert -> das Buendel wird nie
+        # erneut gesendet. Lauf 1: zwei Versuche (globaler Ausfall), Lauf 2: das dritte, danach kein Netzaufruf mehr.
+        self.assertEqual(fehler[:2], ["server", "server"])
+        self.assertEqual(set(fehler[2:]), {None})
+        self.assertEqual((erg["ungeklaert"], erg["offen"], erg["fehlgeschlagen"]), (3, 3, 0))
+        self.assertFalse(S.import_ok(erg))
         self.assertEqual(self.quar(), [])
         self.assertEqual(len(self.offen()), 3)
-        self.assertLessEqual(aufrufe["n"], 2 * (S.MAX_GIFT_LAEUFE + 3))   # hoechstens 2 Versuche je Lauf
+        self.assertEqual(aufrufe["n"], 3)                     # jedes Buendel hoechstens einmal
 
     def test_401_403_429_stoppen_sofort_mit_risiko(self):
         for code, art in ((401, "auth"), (403, "auth"), (429, "rate")):

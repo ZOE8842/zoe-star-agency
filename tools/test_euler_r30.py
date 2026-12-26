@@ -28,6 +28,15 @@ class R30Spool(unittest.TestCase):
     def tearDown(self):
         self.tmp.cleanup()
 
+    def abwertung_zurueckgehalten(self, erg, srv):
+        # out51 P2 (Bauleitung 26.12.): fehlendes watch_complete wertet konservativ ab (False bleibt im Spool),
+        # deshalb wird das Buendel zurueckgehalten statt gesendet (frueher: gesendet, danach watch_unvollstaendig)
+        self.assertEqual([b["meta"].get("watch_complete") for _p, b in self.sp.offene()], [False])
+        self.assertEqual((erg["zurueckgehalten"], erg["offen"], erg["bestaetigt"], erg["watch_unvollstaendig"]),
+                         (1, 1, 0, 0))
+        self.assertEqual(srv.aufrufe, 0)
+        self.assertFalse(S.import_ok(erg))
+
     # P2-1: abgelaufenes "wiederholt" haelt eine Komponente nicht dauerhaft zurueck
     def test_wiederholt_verfaellt_ohne_fremden_schreibzugriff(self):
         h = R29.R29("setUp")
@@ -59,9 +68,9 @@ class R30Spool(unittest.TestCase):
         self.sp.zusammenfuehren()
         ohne = {k: v for k, v in META.items() if k != "watch_complete"}
         self.assertTrue(self.sp.enqueue(a, meta=ohne))
-        erg = S.sende_offene(self.sp, R25.SchluesselServer())
-        self.assertEqual(erg["watch_unvollstaendig"], 1)
-        self.assertFalse(S.import_ok(erg))
+        srv = R25.SchluesselServer()
+        erg = S.sende_offene(self.sp, srv)
+        self.abwertung_zurueckgehalten(erg, srv)   # out51 P2 (Bauleitung 26.12.): frueher watch_unvollstaendig
 
     def test_duplikat_ohne_watch_feld_wertet_ab(self):
         R25.zwei_buendel(self.sp, "DE")
@@ -70,9 +79,9 @@ class R30Spool(unittest.TestCase):
         kopf["meta"] = {k: v for k, v in b1["meta"].items() if k != "watch_complete"}
         kopie = p1.with_name("0" * 19 + "1_" + b1["id"] + ".json")
         kopie.write_bytes(S._kanonisch({**kopf, "pruefsumme": S._hash(kopf)}))
-        erg = S.sende_offene(self.sp, R25.SchluesselServer())
-        self.assertEqual(erg["watch_unvollstaendig"], 1)
-        self.assertFalse(S.import_ok(erg))
+        srv = R25.SchluesselServer()
+        erg = S.sende_offene(self.sp, srv)
+        self.abwertung_zurueckgehalten(erg, srv)   # out51 P2 (Bauleitung 26.12.): frueher watch_unvollstaendig
 
 
 class R30Marker(TA.Aufrufer):

@@ -42,9 +42,15 @@ class R6(TA.Aufrufer):
                 room.convert(T.sample(), T.LIST, T.NOW, enqueue=enqueue)
                 room.convert({"messages": []}, dict(T.LIST, count=5), T.NOW, enqueue=enqueue)
                 return {"zustand": "verbunden", "grund": None, "raumbeleg": True}
-        erg = self.lauf(Spaet())
+        srv = TA.Server()
+        erg = self.lauf(Spaet(), senden=srv)
         self.assertNotEqual(erg["health"][0]["state"], "ok")
-        self.assertEqual(erg["versand"]["watch_unvollstaendig"], 1)   # Buendel dauerhaft herabgesetzt
+        # out51 P2 (Bauleitung 26.12.): Buendel dauerhaft herabgesetzt (watch_complete False) -> zurueckgehalten,
+        # nicht gesendet (frueher: gesendet, dann watch_unvollstaendig)
+        self.assertEqual((erg["versand"]["zurueckgehalten"], erg["versand"]["watch_unvollstaendig"]), (1, 0))
+        self.assertEqual((erg["versand"]["bestaetigt"], srv.ev, srv.mt), (0, set(), set()))
+        self.assertIn("versand_zurueckgehalten", self.alarme)
+        self.assertEqual([b["meta"].get("watch_complete") for _p, b in self.spool.offene()], [False])
 
     # Codex v5 P2-3: Versandmarker vor dem Netz, ungeklaerter Marker stoppt Folgelaeufe
     def test_sendesperre_schreibfehler_blockiert_trotzdem(self):

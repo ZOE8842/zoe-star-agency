@@ -160,11 +160,25 @@ class R4(unittest.TestCase):
             if any(z.get("event_id") in gift or z.get("measured_at") in gift for z in zeilen):
                 raise S.SendeFehler(500)
             return srv(teil)
+        gift_aufrufe = {"n": 0}
+
+        def zaehlend(teil):
+            (_a, zeilen), = teil.items()
+            if any(z.get("event_id") in gift or z.get("measured_at") in gift for z in zeilen):
+                gift_aufrufe["n"] += 1
+            return senden(teil)
         for i in range(2 * S.MAX_GIFT_LAEUFE + 2):
-            S.sende_offene(self.sp, senden)
+            erg = S.sende_offene(self.sp, zaehlend)
             self.assertTrue(self.sp.enqueue(teile(start=200 + 10 * i), meta={"watch_complete": True}))
         self.assertIn(("DE", "e100"), srv.ev)
-        self.assertEqual(len(self.quar()), 2)
+        # out51 P2 (Bauleitung 26.12.): ein 500 nach dem Absenden laesst den Teil ungeklaert -> beide Gift-Buendel
+        # werden je genau einmal gesendet, danach nie erneut; sie blockieren nichts und bleiben mit Quittung liegen
+        # (frueher: Gift-Zaehlung bis Quarantaene)
+        self.assertEqual(gift_aufrufe["n"], 2)
+        self.assertEqual(erg["ungeklaert"], 2)
+        self.assertEqual(self.quar(), [])
+        liegen = [n for n in self.offen() if (self.ordner / "offen" / n).with_suffix(".quittung").exists()]
+        self.assertEqual(len(liegen), 2)
 
     # Pruefer v3 P2-2: nach 401/403/429 kein falsches "wiederholt"
     def test_429_dann_null_ist_fehlbetrag(self):
@@ -193,8 +207,13 @@ class R4(unittest.TestCase):
         self.assertTrue(self.sp.enqueue(teile(), meta={"market": "DE", "watch_complete": True}))
         self.assertTrue(self.sp.enqueue(teile(), meta={"market": "DE", "watch_complete": False}))
         self.assertEqual(len(self.offen()), 1)
-        erg = S.sende_offene(self.sp, FakeServer())
-        self.assertEqual(erg["watch_unvollstaendig"], 1)
+        srv = FakeServer()
+        erg = S.sende_offene(self.sp, srv)
+        # out51 P2 (Bauleitung 26.12.): die zusammengefuehrte Abwertung (False) bleibt im Spool erhalten, deshalb
+        # wird das Buendel zurueckgehalten statt gesendet (frueher: gesendet, dann watch_unvollstaendig)
+        b = json.loads((self.ordner / "offen" / self.offen()[0]).read_text(encoding="ascii"))
+        self.assertIs(b["meta"]["watch_complete"], False)
+        self.assertEqual((erg["zurueckgehalten"], erg["offen"], erg["bestaetigt"], srv.aufrufe), (1, 1, 0, 0))
         self.assertFalse(S.import_ok(erg))
 
     # Pruefer P3-8: %LOCALAPPDATA%\Temp ist im Betrieb keine Ablage

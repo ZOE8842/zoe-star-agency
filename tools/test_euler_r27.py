@@ -41,8 +41,12 @@ class R27(unittest.TestCase):
         self.assertEqual(len(list(self.sp.offen.glob("*.json"))), 1)
         self.assertTrue(self.sp.enqueue(a, meta=dict(META, watch_complete=False)))   # spaete Abwertung von A
         self.assertEqual(len(list(self.sp.offen.glob("*.json"))), 1)
-        erg = S.sende_offene(self.sp, R25.SchluesselServer())
-        self.assertEqual(erg["watch_unvollstaendig"], 1)
+        srv = R25.SchluesselServer()
+        erg = S.sende_offene(self.sp, srv)
+        # out51 P2 (Bauleitung 26.12.): die Abwertung von A erreicht N und bleibt im Spool erhalten, deshalb wird N
+        # zurueckgehalten statt gesendet (frueher: gesendet, dann watch_unvollstaendig)
+        self.assertEqual([b["meta"].get("watch_complete") for _p, b in self.sp.offene()], [False])
+        self.assertEqual((erg["zurueckgehalten"], erg["offen"], erg["bestaetigt"], srv.aufrufe), (1, 1, 0, 0))
         self.assertFalse(S.import_ok(erg))
 
     def test_replay_ueber_zwei_stufen_dedupliziert(self):

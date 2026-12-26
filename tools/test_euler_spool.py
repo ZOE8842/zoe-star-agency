@@ -172,9 +172,13 @@ class Versand(Basis):
         srv.fehler_bei = None
         n = srv.aufrufe
         erg2 = S.sende_offene(self.sp, srv)
-        self.assertEqual(srv.aufrufe - n, 1)          # nur der offene Teil
-        self.assertEqual(erg2["bestaetigt"], 1)
-        self.assertEqual((len(srv.ev), len(srv.mt)), (2, 1))
+        # out51 P2 (Bauleitung 26.12.): der Netzfehler-Teil steht "unterwegs" ohne Ergebnis -> ungeklaert, das
+        # Buendel wird nie erneut gesendet (auch der bestaetigte Teil nicht), bleibt mit Quittung liegen
+        self.assertEqual(srv.aufrufe - n, 0)
+        self.assertEqual((erg2["bestaetigt"], erg2["ungeklaert"], erg2["offen"]), (0, 1, 1))
+        self.assertFalse(S.import_ok(erg2))
+        self.assertEqual(len(self.offen_dateien()), 1)
+        self.assertEqual((len(srv.ev), len(srv.mt)), (2, 0))
 
     def test_absturz_nach_serverannahme_vor_quittung_keine_doppelzaehlung(self):
         self.assertTrue(self.sp.enqueue(teile(), meta={"watch_complete": True}))
@@ -190,13 +194,17 @@ class Versand(Basis):
         with patch.object(self.sp, "quittung_schreiben", side_effect=stirbt):
             erg = S.sende_offene(self.sp, srv)
         self.assertEqual(erg["fehlgeschlagen"], 1)
-        erg2 = S.sende_offene(self.sp, srv)          # Wiederholung: Teil 0 erneut, Server zaehlt nicht doppelt
-        self.assertEqual(erg2["bestaetigt"], 1)
-        self.assertEqual((len(srv.ev), len(srv.mt)), (2, 1))
-        stati = [a["status"] for a in erg2["abgleiche"]]
-        self.assertIn("wiederholt", stati)
-        self.assertEqual((erg2["abgleich_fehler"], erg2["wiederholt"], erg2["quarantaene"]), (0, 1, 0))
-        self.assertFalse(S.import_ok(erg2))           # Duplikat zaehlt 0 -> ehrlich kein ok (wie import_abgleich)
+        n = srv.aufrufe
+        erg2 = S.sende_offene(self.sp, srv)
+        # out51 P2 (Bauleitung 26.12.): Teil 0 steht "unterwegs" ohne Ergebnis -> ungeklaert, KEIN erneuter Versand
+        # (frueher: Wiederholung mit Status "wiederholt"); Server zaehlt nichts doppelt, Buendel bleibt liegen
+        self.assertEqual(srv.aufrufe, n)
+        self.assertEqual((erg2["bestaetigt"], erg2["ungeklaert"], erg2["offen"]), (0, 1, 1))
+        self.assertEqual((len(srv.ev), len(srv.mt)), (2, 0))
+        self.assertEqual(erg2["abgleiche"], [])
+        self.assertEqual((erg2["abgleich_fehler"], erg2["wiederholt"], erg2["quarantaene"]), (0, 0, 0))
+        self.assertEqual(len(self.offen_dateien()), 1)
+        self.assertFalse(S.import_ok(erg2))           # ungeklaert = offen -> ehrlich kein ok
 
     def test_absturz_nach_quittung_vor_loeschen_kein_neuversand(self):
         self.assertTrue(self.sp.enqueue(teile(), meta={"watch_complete": True}))
@@ -301,8 +309,11 @@ class Versand(Basis):
 
     def test_watchlist_unvollstaendig_kein_ok(self):
         self.assertTrue(self.sp.enqueue(teile(), meta={"watch_complete": False}))
-        erg = S.sende_offene(self.sp, FakeServer())
-        self.assertEqual(erg["bestaetigt"], 1)
+        srv = FakeServer()
+        erg = S.sende_offene(self.sp, srv)
+        # out51 P2 (Bauleitung 26.12.): watch_complete False wird nicht gesendet, sondern zurueckgehalten
+        self.assertEqual((erg["bestaetigt"], erg["zurueckgehalten"], erg["offen"], srv.aufrufe), (0, 1, 1, 0))
+        self.assertEqual(len(self.offen_dateien()), 1)
         self.assertFalse(S.import_ok(erg))
 
 

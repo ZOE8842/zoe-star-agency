@@ -15,6 +15,8 @@ import zoe_euler as e  # noqa: E402
 import euler_aufrufer as A  # noqa: E402
 import test_euler_aufrufer as TA  # noqa: E402
 import test_zoe_euler_0637 as T0637  # noqa: E402
+import euler_spool as S  # noqa: E402
+from test_euler_spool import FakeServer, teile  # noqa: E402
 from test_zoe_euler import NOW, LIST, msg, context  # noqa: E402
 
 GEHEIM = ("Bearer-xyz-123", "7000000000000000001", "geheimer-worker-42")
@@ -409,18 +411,141 @@ class Out48(unittest.TestCase):
         pfad = next(iter(self.spool.offen.glob("*.json")))
         b = self.spool._lesen(pfad)
         self.spool.quittung_schreiben(pfad, {"id": b["id"], "ergebnisse": {}, "versuche": 1, "unterwegs": 0, "gift": 0})
+        roh = pfad.with_suffix(".quittung").read_bytes()
         srv = TA.Server()
         erg = self.direkt(TA.FakeZE(), senden=srv, nur_versand=True)
-        self.assertEqual(erg["zustand"], "versand_ungeklaert")
+        # out51 P2 (Bauleitung 26.12.): keine globale Sperre mehr, die Regel gilt je Buendel direkt im Sender: der Lauf
+        # endet als "nur_versand", das ungeklaerte Buendel wird nicht gesendet und bleibt mit Quittung liegen
+        self.assertEqual(erg["zustand"], "nur_versand")
+        self.assertEqual((erg["versand"]["ungeklaert"], erg["versand"]["offen"], erg["versand"]["bestaetigt"]),
+                         (1, 1, 0))
         self.assertEqual(srv.ev | srv.mt, set())
         self.assertIn("versand_ungeklaert", self.alarme)
+        self.assertEqual(list(self.spool.offen.glob("*.json")), [pfad])
+        self.assertEqual(pfad.with_suffix(".quittung").read_bytes(), roh)
 
     def test_regulaerer_versand_unveraendert(self):
-        # ausserhalb des Restpfads gilt die bisherige Auswertung nach dem Netzaufruf (keine Verhaltensaenderung)
+        # out51 P2 (Bauleitung 26.12.): die Regel gilt in JEDEM Versandpfad; auch der regulaere Versand haelt ein
+        # Buendel mit watch_complete False zurueck (frueher: gesendet, Auswertung danach, kein 'zurueckgehalten')
         self.zuteilen([TA.raum()])
         srv = TA.Server()
         erg = self.direkt(TA.FakeZE(watch=False), senden=srv)
-        self.assertNotIn("zurueckgehalten", erg["versand"])
+        self.assertEqual((erg["versand"]["zurueckgehalten"], erg["versand"]["offen"], erg["versand"]["bestaetigt"]),
+                         (1, 1, 0))
+        self.assertEqual(srv.ev | srv.mt, set())
+        self.assertIn("versand_zurueckgehalten", self.alarme)
+        self.assertEqual(len(list(self.spool.offen.glob("*.json"))), 1)
+
+
+class Out51Sender(unittest.TestCase):
+    """out51 P2 (Bauleitung 26.12.): Regel je Buendel direkt gegen euler_spool.sende_offene, Spool im Temp-Ordner."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.ordner = Path(self.tmp.name) / "spool"
+        self.sp = S.Spool(self.ordner, min_frei=0)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def ablegen(self, t, meta=None):
+        # Buendel ablegen und seine Datei zurueckgeben (Name enthaelt die Buendel-ID)
+        self.assertIs(self.sp.enqueue(t, meta=meta), True)
+        p, = (self.ordner / "offen").glob(f"*_{S._hash(list(t))}.json")
+        return p
+
+    def ungeklaert_machen(self, p):
+        # Quittung wie nach einem Absturz: Teil 0 "unterwegs", kein Ergebnis
+        q = S.leere_quittung(self.sp._lesen(p)["id"])
+        q.update(versuche=1, unterwegs=0)
+        self.sp.quittung_schreiben(p, q)
+        return p.with_suffix(".quittung").read_bytes()
+
+    def quar_leer(self):
+        quar = self.ordner / "quarantaene"
+        self.assertEqual(list(quar.iterdir()) if quar.exists() else [], [])
+
+    # (a) ungeklaertes Buendel bleibt liegen, das andere wird bestaetigt
+    def test_a_ungeklaertes_bleibt_anderes_bestaetigt(self):
+        pa = self.ablegen(teile(start=0), meta={"watch_complete": True})
+        pb = self.ablegen(teile(start=50), meta={"watch_complete": True})
+        roh_a, quitt_a = pa.read_bytes(), self.ungeklaert_machen(pa)
+        srv = FakeServer()
+        erg = S.sende_offene(self.sp, srv)
+        self.assertEqual((erg["bestaetigt"], erg["ungeklaert"], erg["offen"], erg["zurueckgehalten"]), (1, 1, 1, 0))
+        self.assertFalse(S.import_ok(erg))
+        self.assertEqual((srv.ev, srv.aufrufe), ({("DE", "e50"), ("DE", "e51")}, 2))   # nur Buendel B
+        self.assertFalse(pb.exists())
+        self.assertEqual((pa.read_bytes(), pa.with_suffix(".quittung").read_bytes()), (roh_a, quitt_a))
+        self.quar_leer()
+
+    # (b) Dublettenschutz: Zeitablauf beim ersten Teil -> derselbe Teil geht im zweiten Lauf nicht erneut raus
+    def test_b_zeitablauf_kein_zweiter_versand(self):
+        self.ablegen(teile(), meta={"watch_complete": True})
+        gesehen = []
+        srv = FakeServer()
+
+        def senden(teil):
+            gesehen.append(json.dumps(teil, sort_keys=True))
+            if len(gesehen) == 1:
+                raise TimeoutError("zeitablauf")           # Netz-Ausnahme: Server hat ihn evtl. angenommen
+            return srv(teil)
+        erg1 = S.sende_offene(self.sp, senden)
+        self.assertEqual((erg1["fehlgeschlagen"], erg1["fehler"], erg1["bestaetigt"]), (1, "netz", 0))
+        erg2 = S.sende_offene(self.sp, senden)
+        self.assertEqual((erg2["ungeklaert"], erg2["offen"], erg2["bestaetigt"], erg2["fehlgeschlagen"]), (1, 1, 0, 0))
+        self.assertEqual(len(gesehen), 1)                   # Server sah den Teil genau einmal
+        self.assertIn('"events"', gesehen[0])
+        self.assertFalse(S.import_ok(erg2))
+
+    # (c) Quittungsabgleich: Buendel und Quittung liegen nach beiden Laeufen unveraendert vor, nichts in Quarantaene
+    def test_c_buendel_und_quittung_bleiben_fuer_abgleich(self):
+        p = self.ablegen(teile(), meta={"watch_complete": True})
+        roh = p.read_bytes()
+
+        def senden(teil):
+            raise ConnectionError("netz")
+        S.sende_offene(self.sp, senden)
+        quitt1 = p.with_suffix(".quittung").read_bytes()
+        q = json.loads(quitt1)
+        self.assertEqual((q["unterwegs"], q["ergebnisse"]), (0, {}))
+        erg2 = S.sende_offene(self.sp, lambda t: self.fail("kein erneuter Versand"))
+        self.assertEqual((erg2["ungeklaert"], erg2["offen"], erg2["quarantaene"]), (1, 1, 0))
+        self.assertEqual((p.read_bytes(), p.with_suffix(".quittung").read_bytes()), (roh, quitt1))
+        self.assertIsNone(self.sp.status(S._hash(list(teile()))))   # nicht erledigt, nicht in Quarantaene
+        self.quar_leer()
+
+    # (d) Altbestand ohne watch_complete: mit ungeklaertem Teil nicht wiederholt, ohne ungeklaerten Teil gesendet
+    def test_d_altbestand_ohne_watch_feld(self):
+        pa = self.ablegen(teile(start=0))
+        pb = self.ablegen(teile(start=50))
+        self.assertNotIn("watch_complete", self.sp._lesen(pa)["meta"])
+        quitt_a = self.ungeklaert_machen(pa)
+        srv = FakeServer()
+        erg = S.sende_offene(self.sp, srv)
+        self.assertEqual((erg["ungeklaert"], erg["bestaetigt"], erg["zurueckgehalten"], erg["offen"]), (1, 1, 0, 1))
+        self.assertEqual(erg["watch_unvollstaendig"], 1)    # B: Altbestand ohne Feld, Auswertung wie bisher
+        self.assertEqual((srv.ev, srv.aufrufe), ({("DE", "e50"), ("DE", "e51")}, 2))
+        self.assertFalse(pb.exists())
+        self.assertEqual(pa.with_suffix(".quittung").read_bytes(), quitt_a)
+        self.assertFalse(S.import_ok(erg))
+        self.quar_leer()
+
+    # (e) watch_complete False wird zurueckgehalten, das vollstaendige Buendel daneben gesendet
+    def test_e_unvollstaendig_zurueckgehalten_vollstaendig_gesendet(self):
+        pa = self.ablegen(teile(start=0), meta={"watch_complete": False})
+        pb = self.ablegen(teile(start=50), meta={"watch_complete": True})
+        roh_a = pa.read_bytes()
+        srv = FakeServer()
+        erg = S.sende_offene(self.sp, srv)
+        self.assertEqual((erg["zurueckgehalten"], erg["bestaetigt"], erg["ungeklaert"], erg["offen"]), (1, 1, 0, 1))
+        self.assertEqual(erg["watch_unvollstaendig"], 0)
+        self.assertEqual((srv.ev, srv.aufrufe), ({("DE", "e50"), ("DE", "e51")}, 2))
+        self.assertFalse(pb.exists())
+        self.assertEqual(pa.read_bytes(), roh_a)
+        self.assertFalse(pa.with_suffix(".quittung").exists())   # nie versucht
+        self.assertFalse(S.import_ok(erg))
+        self.quar_leer()
 
 
 @patch("websockets.sync.client.connect")

@@ -26,6 +26,15 @@ class R26(unittest.TestCase):
     def json_dateien(self):
         return sorted(p.name for p in self.sp.offen.glob("*.json"))
 
+    def abwertung_zurueckgehalten(self, erg, srv):
+        # out51 P2 (Bauleitung 26.12.): die Abwertung (watch_complete False) bleibt im Spool erhalten, deshalb wird
+        # das Buendel zurueckgehalten statt gesendet (frueher: gesendet, danach watch_unvollstaendig)
+        self.assertEqual([b["meta"].get("watch_complete") for _p, b in self.sp.offene()], [False])
+        self.assertEqual((erg["zurueckgehalten"], erg["offen"], erg["bestaetigt"], erg["watch_unvollstaendig"]),
+                         (1, 1, 0, 0))
+        self.assertEqual(srv.aufrufe, 0)
+        self.assertFalse(S.import_ok(erg))
+
     # P2-1: Komponente passt nicht in EIN Buendel -> trotzdem zusammengefuehrt (auf mehrere Buendel verteilt)
     def test_grosse_komponente_wird_verteilt_nie_original_versand(self):
         for b in (0, 1):
@@ -75,9 +84,9 @@ class R26(unittest.TestCase):
         self.assertTrue(self.sp.enqueue(b, meta=dict(META)))
         self.sp.zusammenfuehren()
         self.assertTrue(self.sp.enqueue(a, meta=dict(META, watch_complete=False)))
-        erg = S.sende_offene(self.sp, R25.SchluesselServer())
-        self.assertEqual(erg["watch_unvollstaendig"], 1)
-        self.assertFalse(S.import_ok(erg))
+        srv = R25.SchluesselServer()
+        erg = S.sende_offene(self.sp, srv)
+        self.abwertung_zurueckgehalten(erg, srv)   # out51 P2 (Bauleitung 26.12.): frueher watch_unvollstaendig
 
     # P2-3: offenes Journal + Abwertung eines noch liegenden Originals geht nicht verloren
     def test_offenes_journal_abwertung_bleibt(self):
@@ -96,9 +105,9 @@ class R26(unittest.TestCase):
         self.assertTrue((self.sp.ordner / S.ZF_JOURNAL).exists())
         b1 = ({"events": [R25.ev("DE", 1), R25.ev("DE", 2)]}, {"metrics": [dict(R25.basis("DE"), likes_total=19)]})
         self.assertTrue(self.sp.enqueue(b1, meta=dict(META, watch_complete=False)))   # Abwertung eines Originals
-        erg = S.sende_offene(self.sp, R25.SchluesselServer())
-        self.assertEqual(erg["watch_unvollstaendig"], 1)
-        self.assertFalse(S.import_ok(erg))
+        srv = R25.SchluesselServer()
+        erg = S.sende_offene(self.sp, srv)
+        self.abwertung_zurueckgehalten(erg, srv)   # out51 P2 (Bauleitung 26.12.): frueher watch_unvollstaendig
 
     def test_meta_herabsetzen_mit_offenem_journal(self):
         R25.zwei_buendel(self.sp, "DE")
@@ -113,9 +122,9 @@ class R26(unittest.TestCase):
         with patch.object(Path, "unlink", loeschen):
             S.sende_offene(self.sp, lambda t: self.fail("kein Versand"))
         self.sp.meta_herabsetzen(R25.LAUF, RAUM)
-        erg = S.sende_offene(self.sp, R25.SchluesselServer())
-        self.assertEqual(erg["watch_unvollstaendig"], 1)
-        self.assertFalse(S.import_ok(erg))
+        srv = R25.SchluesselServer()
+        erg = S.sende_offene(self.sp, srv)
+        self.abwertung_zurueckgehalten(erg, srv)   # out51 P2 (Bauleitung 26.12.): frueher watch_unvollstaendig
 
     def test_zuordnung_ueberlebt_absturz_vor_loeschen(self):
         a = ({"metrics": [dict(R25.basis("DE"), likes_total=10)]},)

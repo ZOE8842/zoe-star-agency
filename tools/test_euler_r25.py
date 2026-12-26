@@ -147,8 +147,16 @@ class R25Zusammenfuehren(unittest.TestCase):
         m = {"market": "DE", "room_id": "7000000000000000001", "lauf": LAUF}
         self.assertTrue(self.sp.enqueue(({"metrics": [dict(basis("DE"), likes_total=1)]},), meta=dict(m, watch_complete=True)))
         self.assertTrue(self.sp.enqueue(({"metrics": [dict(basis("DE"), viewers_now=2)]},), meta=dict(m, watch_complete=False)))
-        erg = S.sende_offene(self.sp, SchluesselServer())
-        self.assertEqual(erg["watch_unvollstaendig"], 1)
+        srv = SchluesselServer()
+        erg = S.sende_offene(self.sp, srv)
+        # out51 P2 (Bauleitung 26.12.): das zusammengefuehrte Buendel traegt konservativ watch_complete=False und
+        # wird deshalb zurueckgehalten statt gesendet (frueher: gesendet, dann watch_unvollstaendig)
+        liegen = [b for _p, b in self.sp.offene()]
+        self.assertEqual(len(liegen), 1)
+        self.assertIs(liegen[0]["meta"]["watch_complete"], False)
+        z, = liegen[0]["teile"][0]["metrics"]
+        self.assertEqual((z.get("viewers_now"), z.get("likes_total")), (2, 1))   # Zusammenfuehrung erhalten
+        self.assertEqual((erg["zurueckgehalten"], erg["offen"], erg["watch_unvollstaendig"], srv.aufrufe), (1, 1, 0, 0))
         self.assertFalse(S.import_ok(erg))
 
 

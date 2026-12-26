@@ -141,8 +141,14 @@ class R5(unittest.TestCase):
         kopf["angelegt_ns"] += 7
         dup = self.ordner / "offen" / f"{kopf['angelegt_ns']:020d}_{b['id']}.json"
         dup.write_bytes(S._kanonisch({**kopf, "pruefsumme": S._hash(kopf)}))
-        erg = S.sende_offene(self.sp, FakeServer())
-        self.assertEqual(erg["watch_unvollstaendig"], 1)
+        srv = FakeServer()
+        erg = S.sende_offene(self.sp, srv)
+        # out51 P2 (Bauleitung 26.12.): die Zusammenfuehrung behaelt watch_complete=False, deshalb wird das Buendel
+        # zurueckgehalten statt gesendet (frueher: gesendet, dann watch_unvollstaendig)
+        self.assertEqual(len(self.offen()), 1)
+        b2 = json.loads((self.ordner / "offen" / self.offen()[0]).read_text())
+        self.assertEqual((b2["id"], b2["meta"]["watch_complete"]), (b["id"], False))
+        self.assertEqual((erg["zurueckgehalten"], erg["offen"], erg["bestaetigt"], srv.aufrufe), (1, 1, 0, 0))
         self.assertFalse(S.import_ok(erg))
 
     # Spool liefert die Metadaten vollstaendig bestaetigter Buendel (Raumabdeckung des Aufrufers)
