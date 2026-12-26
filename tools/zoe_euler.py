@@ -1036,6 +1036,14 @@ def _kontrollstatus(frame):
     textfelder = ("state", "reason", "message")
     for msg in [frame, *messages]:
         typ = msg.get("type")
+        # out51 Punkt 1: zuerst die ganze Steuerstruktur auf Ablehnung pruefen (auch Listen und Statuslisten),
+        # erst danach invalid_status/anbieter_fehler. Nutzdaten (Webcast, roomInfo) nur auf der Huelle, nie Raumtexte;
+        # heartbeat/workerInfo prueft _wartungsstatus ohnehin strukturiert (Messreihen ausgenommen).
+        if typ not in ("heartbeat", "workerInfo"):
+            nutz = isinstance(typ, str) and (typ.startswith("Webcast") or typ == "roomInfo")
+            if _ablehnung_tief({k: v for k, v in msg.items()
+                                if k != "messages" and not (nutz and k == "data")}):
+                raise EulerUngeprueft("ablehnungshinweis")
         if typ is not None and not isinstance(typ, str):
             raise EulerUngeprueft("invalid_status")
         if typ in ("heartbeat", "workerInfo"):
@@ -1117,6 +1125,32 @@ def _kontrollstatus(frame):
         raise EulerUngeprueft("invalid_status")
 
 
+_MESSREIHEN = frozenset({"metrics", "timestamps", "samples", "values", "viewercount", "counters", "measurements",
+                         "statistics", "stats", "regions", "versions", "workerids", "tags"})
+
+
+def _ablehnung_tief(wert, grenze=20000):
+    """out51: Ablehnungsmerkmal irgendwo in einer Steuerstruktur (Dict/Liste, beliebig verschachtelt). Messreihen
+    (gleiche Namen wie in _wartungsstatus) zaehlen nicht. Zu grosse Struktur: fail-closed als Ablehnung werten."""
+    offen, n = [wert], 0
+    while offen:
+        w = offen.pop()
+        n += 1
+        if n > grenze:
+            return True
+        if isinstance(w, dict):
+            offen.extend(v for k, v in w.items() if not (isinstance(k, str) and k.casefold() in _MESSREIHEN))
+        elif isinstance(w, list):
+            offen.extend(w)
+        elif type(w) in (str, int) and not isinstance(w, bool) and _ablehnungstext(w):
+            return True
+    return False
+
+
+# out51 Punkt 1c: zusaetzliche Merkmale nur fuer Ausnahmetexte (Netz/IO), nie fuer Raum- oder Chattexte
+_IO_ABLEHNUNG = re.compile(r"(?i)credential|unauthori|\bauth|\btoken\b|api[ _-]?key|\bkey\b")
+
+
 def _ablehnung_in_kette(exc):
     """Kein Klartext nach aussen. Auch verpackte Sperrsignale vor normalem Ende erkennen."""
     offen, gesehen = [exc], set()
@@ -1137,7 +1171,7 @@ def _ablehnung_in_kette(exc):
                         return True
             if _ablehnungstext(getattr(obj, "reason", "")):
                 return True
-        if _ablehnungstext(e):
+        if _ablehnungstext(e) or _IO_ABLEHNUNG.search(str(e)):
             return True
         offen.extend((e.__cause__, e.__context__))
     return False
@@ -1229,7 +1263,9 @@ class VersuchsBuch:
         def tun():
             data = self._lesen()
             key = f"{base['market']}:{base['room_id']}"
-            if self._halt or self.halt.exists() or data["pruefung_noetig"] or key in data["rooms"]:
+            # out51 Punkt 3: ein Raum nie zweimal, auch nicht unter einem anderen Markt
+            schon = any(isinstance(x, str) and x.split(":", 1)[-1] == str(base["room_id"]) for x in data["rooms"])
+            if self._halt or self.halt.exists() or data["pruefung_noetig"] or schon:
                 return False
             data["rooms"].append(key)
             self._schreiben(data)
