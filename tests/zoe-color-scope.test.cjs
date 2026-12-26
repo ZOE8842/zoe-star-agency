@@ -86,7 +86,7 @@ test("Codex out67: frühes Skript fällt bei gesperrtem Speicher auf hell zurüc
   const root = { classList: { remove: (...c) => c.forEach(x => cls.delete(x)), add: c => cls.add(c) }, style: {}, setAttribute: (k, v) => { attrs[k] = v; } };
   new Function("localStorage", "document", exp.EARLY_SCRIPT)({ getItem() { throw new Error("gesperrt"); } }, { documentElement: root });
   assert.ok(cls.has("light") && !cls.has("dark"));
-  assert.equal(attrs["data-zoe-color-scope"], "1");
+  assert.equal(attrs["data-zoe-color-scope"], undefined, "Codex out68: Markierung nur durch die montierte Komponente");
 });
 test("Codex out67: Website-Schalter schaltet auf markierten Seiten den App-Modus, sonst next-themes", () => {
   const src = fs.readFileSync("components/ThemeToggle.tsx", "utf8").replace(/\r/g, "");
@@ -101,4 +101,27 @@ test("Codex NIEDRIG: Moduswechsel aus dem Ereignis wirkt auch bei gesperrtem Spe
   assert.ok(s.cls.has("dark") && !s.cls.has("light"));
   s.cls.delete("dark"); s.cls.add("light"); s.next();
   assert.ok(s.cls.has("dark") && !s.cls.has("light"), "zuletzt gewählter Modus bleibt");
+});
+
+test("Codex out68: Mehrtab-Abgleich – Wechsel in einem anderen Tab gilt, Beobachter stellt nicht den alten Modus her", () => {
+  const s = load("white", "dark");
+  s.listeners["zoe-color"]({ detail: { mode: "dark" } });         // Tab A: dunkel
+  assert.ok(s.cls.has("dark"));
+  s.store["zoe.color.v1"] = "white";                              // Tab B: hell
+  s.listeners["storage"]({ key: "zoe.color.v1" });
+  assert.ok(s.cls.has("light") && !s.cls.has("dark"));
+  assert.equal(s.root.style.colorScheme, "light");
+  s.cls.delete("light"); s.cls.add("dark"); s.next();             // next-themes setzt dunkel zurück
+  assert.ok(s.cls.has("light") && !s.cls.has("dark"), "kein Rückfall auf den alten Tab-Modus");
+  assert.equal(s.root.style.colorScheme, "light");
+});
+test("Codex out68: fremde Speicherschlüssel lösen nichts aus, colorScheme folgt immer der Klasse", () => {
+  const s = load("white", "dark");
+  s.listeners["zoe-color"]({ detail: { mode: "dark" } });
+  s.store["zoe.color.v1"] = "white";
+  s.listeners["storage"]({ key: "theme" });                       // anderer Schlüssel: kein Wechsel
+  assert.ok(s.cls.has("dark"));
+  s.root.style.colorScheme = "light";                             // falscher Stand
+  s.next();
+  assert.equal(s.root.style.colorScheme, "dark");
 });

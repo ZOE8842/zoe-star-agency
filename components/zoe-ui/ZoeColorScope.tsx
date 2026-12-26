@@ -24,9 +24,9 @@ export function siteMode(read: () => string | null, prefersDark: () => boolean):
 }
 
 // Codex-P3: frühes Setzen beim Laden der Seite (vor React), damit kein heller/dunkler Blitz entsteht
-// Codex out67 NIEDRIG: wirft getItem, gilt wie im Effekt hell
+// Codex out67 NIEDRIG: wirft getItem, gilt wie im Effekt hell.
+// Codex out68 NIEDRIG: das frühe Skript setzt KEINE Markierung mehr; nur die montierte Komponente (mit Aufräumen).
 export const EARLY_SCRIPT = "(function(){var r=document.documentElement;function s(m){r.classList.remove('light','dark');r.classList.add(m);r.style.colorScheme=m}"
-  + "r.setAttribute('data-zoe-color-scope','1');"
   + "try{s(localStorage.getItem('zoe.color.v1')==='black'?'dark':'light')}catch(e){try{s('light')}catch(_){}}})()";
 
 export function ZoeColorScope() {
@@ -36,7 +36,8 @@ export function ZoeColorScope() {
       // Codex NIEDRIG: Modus aus dem Ereignis des Schalters (auch bei gesperrtem Speicher), sonst aus zoe.color.v1
       const d = (e as CustomEvent<{ mode?: string }> | undefined)?.detail?.mode;
       const m = d === "light" || d === "dark" ? d : appMode(() => window.localStorage.getItem(KEY));
-      if (root.classList.contains(m) && !root.classList.contains(m === "light" ? "dark" : "light")) return;
+      // Codex out68: Klasse und colorScheme immer gemeinsam setzen (keine frühe Rückkehr). Gleiche Werte
+      // ändern das class-Attribut nicht, der Beobachter löst dadurch nicht erneut aus.
       root.classList.toggle("light", m === "light");
       root.classList.toggle("dark", m === "dark");
       root.style.colorScheme = m;
@@ -51,12 +52,14 @@ export function ZoeColorScope() {
     const watch = typeof MutationObserver === "function" ? new MutationObserver(() => apply(zuletzt)) : null;
     watch?.observe(root, { attributes: true, attributeFilter: ["class"] });
     window.addEventListener("zoe-color", onColor);
-    window.addEventListener("storage", apply);
+    // Codex out68 MITTEL: Änderung aus einem anderen Tab gilt; der zuletzt gewählte Modus dieses Tabs wird verworfen
+    const onStorage = (e: StorageEvent) => { if (e.key !== null && e.key !== KEY) return; zuletzt = undefined; apply(); };
+    window.addEventListener("storage", onStorage);
     return () => {
       watch?.disconnect();
       root.removeAttribute("data-zoe-color-scope");
       window.removeEventListener("zoe-color", onColor);
-      window.removeEventListener("storage", apply);
+      window.removeEventListener("storage", onStorage);
       // Codex-P2: den aktuellen Website-Modus herstellen, nicht den Zustand vom Seitenaufruf
       const m = siteMode(() => window.localStorage.getItem("theme"),
         () => !!window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches);
