@@ -145,3 +145,44 @@ test('LIVE erst beim Rückweg (nach claim/issue): Gerät fehlgeschlagen, dann ei
   const dc2 = await d.one(`select public.push_send_device_claim($1, $2::uuid, 'zoelandoo', 'probe_a')`, [c2.order.id, c2.order.token])
   assert.equal(dc2.ok, true, JSON.stringify(dc2))
 })
+
+test('Linkwechsel: zweites issue mit neuer Revision und Prüfsumme, alter Link danach ungültig', async () => {
+  const d = await db()
+  const h = (t) => createHash('sha256').update(t).digest('hex')
+  const c = await d.claim()
+  const dc = await d.one(`select public.push_send_device_claim($1, $2::uuid, 'zoelandoo', 'probe_a')`, [c.order.id, c.order.token])
+  const i1 = await d.one(`select public.push_send_device_issue($1, $2::uuid, $3, $4)`, [c.order.id, c.order.token, h('alt'), dc.link_revision ?? 0])
+  assert.equal(i1.ok, true)
+  assert.equal((await d.one(`select public.push_link_get($1)`, [h('alt')])).ok, true)   // bis zum zweiten issue gültig
+  await d.one(`select public.push_send_device_mark($1, $2::uuid, 'fehlgeschlagen', 'LIVE beim Rückweg')`, [c.order.id, c.order.token])
+  await d.requeue(c.order.id, c.order.token)
+  for (const id of [B, C]) { const x = await d.claim(); assert.equal(x.order.creator_id, id); await d.finish(x.order.id, x.order.token, 'gesendet') }
+  const c2 = await d.claim()
+  const dc2 = await d.one(`select public.push_send_device_claim($1, $2::uuid, 'zoelandoo', 'probe_a')`, [c2.order.id, c2.order.token])
+  assert.equal(dc2.ok, true, JSON.stringify(dc2))
+  const i2 = await d.one(`select public.push_send_device_issue($1, $2::uuid, $3, $4)`, [c2.order.id, c2.order.token, h('neu'), dc2.link_revision ?? 0])
+  assert.equal(i2.ok, true, JSON.stringify(i2))
+  assert.ok(i2.revision > i1.revision, `Revision ${i1.revision} -> ${i2.revision}`)
+  assert.equal(await d.one(`select token_hash from public.push_recipients where creator_id = $1`, [A]), h('neu'))
+  assert.notEqual((await d.one(`select public.push_link_get($1)`, [h('alt')])).ok, true)   // alter Link ungültig
+  assert.equal((await d.one(`select public.push_link_get($1)`, [h('neu')])).ok, true)
+})
+
+test('Abgelaufene Lease: kein Zurückstellen', async () => {
+  const d = await db()
+  const c = await d.claim()
+  await d.pg.query(`update public.push_send_orders set lease_until = now() - interval '1 second' where id = $1`, [c.order.id])
+  assert.equal((await d.requeue(c.order.id, c.order.token)).reason, 'invalid')
+  assert.equal(await d.status(c.order.id), 'laeuft')
+})
+
+test('Abbruch bei abweichendem Stand: fremde push_send_claim-Fassung oder fremder Index', async () => {
+  const d = await db({mit0104: false})
+  await d.pg.exec(`create or replace function public.push_send_claim() returns jsonb language plpgsql security definer set search_path = public as $$ begin return '{}'::jsonb; end $$;`)
+  await assert.rejects(d.pg.exec(UP), /push_send_claim weicht von 0086 ab/)
+  await d.pg.exec('rollback')
+  const e = await db({mit0104: false})
+  await e.pg.exec(`create unique index push_send_log_einmal_zurueck on public.push_send_log (order_id)`)
+  await assert.rejects(e.pg.exec(UP), /anderer Definition/)
+  await e.pg.exec('rollback')
+})

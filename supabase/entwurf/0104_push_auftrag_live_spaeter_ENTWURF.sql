@@ -26,6 +26,17 @@ begin
                'gesendet', 'unklar', 'fehler', 'abgebrochen', 'uebersprungen', 'storniert', 'zurueckgestellt')) then
     raise exception '0104 abgebrochen: unbekannte Protokollereignisse (nichts geändert)';
   end if;
+  -- 00 MITTEL: push_send_claim nur ersetzen, wenn der Rumpf der bekannten Fassung entspricht (0086 oder schon 0104).
+  -- Fingerabdruck wie 0103: ohne Kommentare, Leerraum normalisiert.
+  if coalesce((select md5(btrim(regexp_replace(regexp_replace(p.prosrc, E'--[^\r\n]*', '', 'g'), '[[:space:]]+', ' ', 'g'))) from pg_proc p where p.oid = 'public.push_send_claim()'::regprocedure and p.prosecdef), '')
+     not in ('92578fd30b6808aca8e3e853ab8dc316', '20664789436df7aab984435f7167f29a') then
+    raise exception '0104 abgebrochen: push_send_claim weicht von 0086 ab (nichts geändert)';
+  end if;
+  -- gleichnamiger Index nur mit genau dieser Definition
+  if to_regclass('public.push_send_log_einmal_zurueck') is not null
+     and pg_get_indexdef(to_regclass('public.push_send_log_einmal_zurueck')) <> 'CREATE UNIQUE INDEX push_send_log_einmal_zurueck ON public.push_send_log USING btree (order_id) WHERE (event = ''zurueckgestellt''::text)' then
+    raise exception '0104 abgebrochen: Index push_send_log_einmal_zurueck mit anderer Definition (nichts geändert)';
+  end if;
 end $$;
 
 alter table public.push_send_log drop constraint if exists push_send_log_event_check;
@@ -43,12 +54,16 @@ begin
   if p_note is null or p_note not like 'LIVE, später%' then
     return jsonb_build_object('ok', false, 'reason', 'nur_live');
   end if;
-  select * into v from public.push_send_orders where id = p_id and status = 'laeuft' and lease_token = p_token for update;
+  -- 00 MITTEL: nur mit gültiger (nicht abgelaufener) Lease, wie heartbeat und die Geräte-Wrapper
+  select * into v from public.push_send_orders
+   where id = p_id and status = 'laeuft' and lease_token = p_token and lease_until > now() for update;
   if not found then return jsonb_build_object('ok', false, 'reason', 'invalid'); end if;
   if exists (select 1 from public.push_send_log where order_id = p_id and event = 'zurueckgestellt') then
     return jsonb_build_object('ok', false, 'reason', 'schon_zurueckgestellt');
   end if;
-  -- nur solange für diese Person in dieser Runde am Gerät nichts begonnen wurde (kein claim/issue)
+  -- nur solange für diese Person in dieser Runde am Gerät nichts begonnen wurde bzw. der Worker den Gerätestand
+  -- nach LIVE beim Rückweg auf „fehlgeschlagen“ gesetzt hat. Hinweis: Bis zum nächsten issue bleibt der zuvor
+  -- ausgestellte Link gültig, wird aber nirgends eingefügt; das nächste issue ersetzt ihn (neue Revision/Prüfsumme).
   if exists (select 1 from public.push_device_sends d where d.campaign_id = v.campaign_id and d.creator_id = v.creator_id
                and d.status <> 'fehlgeschlagen') then
     return jsonb_build_object('ok', false, 'reason', 'device_send');
@@ -101,5 +116,14 @@ begin
 end $$;
 revoke all on function public.push_send_claim() from public, anon, authenticated;
 grant execute on function public.push_send_claim() to service_role;
+
+-- Nachkontrolle: neue Fassung genau wie geprüft
+do $$
+begin
+  if (select md5(btrim(regexp_replace(regexp_replace(p.prosrc, E'--[^\r\n]*', '', 'g'), '[[:space:]]+', ' ', 'g'))) from pg_proc p where p.oid = 'public.push_send_claim()'::regprocedure)
+     is distinct from '20664789436df7aab984435f7167f29a' then
+    raise exception '0104: Nachkontrolle push_send_claim fehlgeschlagen';
+  end if;
+end $$;
 
 commit;
