@@ -1,5 +1,5 @@
 import type { Metadata, Viewport } from "next";
-import { Inter, Playfair_Display } from "next/font/google";
+import localFont from "next/font/local";
 import "@/styles/globals.css";
 import { ThemeProvider } from "@/components/ThemeProvider";
 import { baseUrl } from "@/lib/seo/routes";
@@ -13,19 +13,25 @@ import { createClient } from "@/lib/supabase/server";
 import { getEffectiveLocale } from "@/lib/i18n";
 import { RTL_LOCALES } from "@/lib/i18n/config";
 
-const inter = Inter({
-  subsets: ["latin"],
-  weight: ["300", "400", "500", "600", "700"],
+// Schriften lokal im Repo (app/fonts, Lizenz OFL dort beigelegt) statt next/font/google: kein Build hängt mehr
+// von einem Abruf bei Google ab (Builds 99 um 10:46 und 10:51 scheiterten daran). Quelle: google/fonts (OFL),
+// gleiche Achsen wie der bisherige Abruf (Inter wght 300–700, opsz 14; Playfair wght 400–900, normal und kursiv),
+// gleiche Schriftsysteme (Latein, Latein erweitert, Kyrillisch, Griechisch, Vietnamesisch), gleiche Variablen und display.
+const inter = localFont({
+  src: [{ path: "./fonts/Inter-Variable.woff2", weight: "300 700", style: "normal" }],
   variable: "--font-inter",
   display: "swap",
+  adjustFontFallback: "Arial",
 });
 
-const playfair = Playfair_Display({
-  subsets: ["latin"],
-  weight: ["400", "700", "800", "900"],
-  style: ["normal", "italic"],
+const playfair = localFont({
+  src: [
+    { path: "./fonts/PlayfairDisplay-Variable.woff2", weight: "400 900", style: "normal" },
+    { path: "./fonts/PlayfairDisplay-Italic-Variable.woff2", weight: "400 900", style: "italic" },
+  ],
   variable: "--font-playfair",
   display: "swap",
+  adjustFontFallback: "Times New Roman",
 });
 
 export const metadata: Metadata = {
