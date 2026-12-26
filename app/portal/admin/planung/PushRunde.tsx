@@ -10,7 +10,7 @@ import { createLinksAction, deviceKlaerenAction, deviceResolveAction, foldVersan
 type Item = { creatorId: string; handle: string; version: number; slots: number; alreadySent: boolean };
 type Link = { creatorId: string; handle: string; language: string; message: string };
 
-export function PushRunde({ week, connected, canSync, storageReady, listStatus }: { week: string; storageReady?: boolean; listStatus?: string; connected: boolean; canSync: boolean }) {
+export function PushRunde({ week, connected, canSync, syncHint, storageReady, listStatus }: { week: string; storageReady?: boolean; listStatus?: string; connected: boolean; canSync: boolean; syncHint?: string | null }) {
   const router = useRouter();
   const [msg, setMsg] = useState("");
   const [busy, setBusy] = useState(false);
@@ -49,8 +49,11 @@ export function PushRunde({ week, connected, canSync, storageReady, listStatus }
         {connected ? "Push-Speicher verbunden." : (storageReady ? (listStatus || "Empfängerliste prüfen") : "Push-Speicher nicht erreichbar") + " · Links und Yang-Export gesperrt."}
         {" "}Kein automatischer Versand. Kopieren gilt nicht als Versand.
       </p>
+      {!canSync && syncHint && <p id="wochenliste-hinweis" style={{ marginBottom: 10, fontSize: 14 }}>
+        {syncHint}{connected && " Die gespeicherte Empfängerliste bleibt verfügbar."}
+      </p>}
       <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
-        <button type="button" style={btn} disabled={busy || !canSync}
+        <button type="button" style={btn} disabled={busy || !canSync} aria-describedby={!canSync && syncHint ? "wochenliste-hinweis" : undefined}
           onClick={() => {
             setYang(null);
             setFold(null);
