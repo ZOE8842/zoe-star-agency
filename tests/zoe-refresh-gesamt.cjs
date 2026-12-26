@@ -22,7 +22,7 @@ function bundle(classic=false){
  }
  return src+'window.refreshRoot=req("client").createRoot(document.getElementById("root"));window.refreshRoot.render(req("react").createElement(req("ctrl").RefreshButton));'
 }
-async function run(b,width,watch=0){
+async function run(b,width,watch=0,feedOK=watch>0,hasAlert=watch>0){
  const page=await b.newPage({viewport:{width,height:820},hasTouch:width<500,isMobile:width<500,serviceWorkers:'block'})
  const requests=[],errs=[]
  page.setDefaultTimeout(4500)
@@ -42,19 +42,18 @@ async function run(b,width,watch=0){
  })
  await page.goto('https://app.example.test/portal/admin/zoe/heute')
  await page.addScriptTag({path:'public/zoe-ui/zoe.js'})
- await page.evaluate(watch=>{
+ await page.evaluate(({watch,feedOK,hasAlert})=>{
   localStorage.setItem('zoe.refresh.auto.v1.DE.jetzt_live',Date.now().toString())
   window.router={refresh(){throw Error('page remounted')}}
   window.queries=0
   window.app=ZoeUI.mount(document.querySelector('#mount'),{
-    // Seit LIVEDIALOG-1220 (10e287e) erscheint das Supporter-Symbol nur bei lesbarem Feed UND bestaetigten Hinweisen
-    // (result.alerts), nicht mehr allein wegen markierter Profile (watch). Die Zwei-Glocken-Laeufe liefern deshalb beides.
-    query:async({market})=>{queries++;return {items:[],total:0,feedOK:watch?true:false,teamOK:true,teamAsOf:'12:06',counts:{live:null,own:0,master:0,mine:0,watch},
-      alerts:watch?[{creatorId:'a1',handle:'probe_a',supporter:'Test',giftName:'Rose',count:2,at:Date.now()}]:[],summary:{asOf:'11:55'},notice:market,noticeMore:'Detail'}},
+    // S5: Der Zugang bleibt sichtbar. Nur aktuelle bestätigte Hinweise setzen den Signalpunkt.
+    query:async({market})=>{queries++;return {items:[],total:0,feedOK,teamOK:true,teamAsOf:'12:06',counts:{live:null,own:0,master:0,mine:0,watch},
+      alerts:hasAlert?[{creatorId:'a1',handle:'probe_a',supporter:'Test',giftName:'Rose',count:2,at:Date.now()}]:[],summary:{asOf:'11:55'},notice:market,noticeMore:'Detail'}},
     subscribe(fn){window.addEventListener('zoe:refresh',fn);return ()=>window.removeEventListener('zoe:refresh',fn)},
     decide(){throw Error('no writes')}
   },{start:'own',market:'DE',onMarket(m){document.cookie='zoe_admin_region='+m+'; Path=/'}})
- },watch)
+ },{watch,feedOK,hasAlert})
  await page.locator('header .reload').waitFor()
  assert.equal(await page.locator('header .reload').isVisible(),true,'fallback before mount '+width)
  if(width<390){
@@ -71,7 +70,11 @@ async function run(b,width,watch=0){
    assert.equal(await page.locator('header').evaluate(el=>el.getBoundingClientRect().right<=window.innerWidth && window.innerWidth===document.documentElement.clientWidth && document.documentElement.scrollWidth<=window.innerWidth),true,'no overflow at '+width)
    assert.equal(await page.evaluate(()=>innerWidth),width)
  }
- assert.equal(await page.locator('header [data-a=alerts]').count(),watch ? 1 : 0)
+ const supporter=page.locator('header [data-a=alerts]')
+ assert.equal(await supporter.count(),1,'genau ein Supporter-Zugang bei '+width)
+ assert.ok(await supporter.isVisible(),'Supporter-Zugang sichtbar bei '+width)
+ assert.equal(await supporter.evaluate(el=>el.classList.contains('dot')),feedOK && hasAlert,
+   'Signalpunkt bei '+width+' watch='+watch+' feedOK='+feedOK+' hasAlert='+hasAlert)
  const layout=await page.locator('header').evaluate(el=>{
    const a=[...el.querySelectorAll('button')].map(e=>e.getBoundingClientRect()).filter(b=>b.width).sort((a,b)=>a.left-b.left)
    return a.every((r,i)=>r.left>=0 && r.right<=innerWidth+.1 && r.width>=43.9 && r.height>=43.9 && !a.some((o,j)=>j!==i && r.left<o.right-.01 && o.left<r.right-.01 && r.top<o.bottom-.01 && o.top<r.bottom-.01))
@@ -116,7 +119,7 @@ async function run(b,width,watch=0){
  assert.equal(await page.locator('header .reload').isVisible(),true,'fallback with foreign slot content '+width)
  assert.deepEqual(errs,[])
  await page.close()
- console.log('OK header refresh',width,watch)
+ console.log('OK header refresh',width,watch,feedOK,hasAlert)
 }
 // Ohne Speicherzugriff darf der 15-Sekunden-Timer weder die Sperrfrist umgehen
 // noch eine noch nicht quittierte Runde neu starten.
@@ -200,4 +203,11 @@ async function classicMarket(b){
   assert.equal(await page.evaluate(()=>posts.length),1)
  }finally{await page.close()}
 }
-;(async()=>{const b=await pw[engine].launch(engine==='chromium'?{executablePath:process.env.CHROMIUM||undefined}:{});try{await classicMarket(b);await blockedStorage(b);await Promise.all([320,359,360,375,389,390,430,768,1440].map(w=>run(b,w)));await Promise.all([320,375,390,430].map(w=>run(b,w,123)))}finally{await b.close()}})().catch(e=>{console.error(e);process.exitCode=1})
+;(async()=>{const b=await pw[engine].launch(engine==='chromium'?{executablePath:process.env.CHROMIUM||undefined}:{});try{
+ await classicMarket(b)
+ await blockedStorage(b)
+ await Promise.all([320,359,360,375,389,390,430,768,1440].map(w=>run(b,w)))
+ await Promise.all([320,375,390,430].map(w=>run(b,w,123)))
+ // Markierungen ohne Hinweis und gespeicherter Treffer bei Feed-Ausfall bleiben ohne Punkt.
+ await Promise.all([run(b,375,123,true,false),run(b,390,123,false,true)])
+}finally{await b.close()}})().catch(e=>{console.error(e);process.exitCode=1})
