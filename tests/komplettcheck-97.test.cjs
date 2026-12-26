@@ -26,6 +26,13 @@ test("S7: Uhrzeiten in Berliner Zeit, ab Tageswechsel mit Datum, unabhängig von
   assert.equal(hhmm(Date.parse("2026-12-25T21:12:00Z")), "25.12. 22:12", "gestern: mit Datum");
   assert.equal(hhmm(Date.parse("2026-12-25T23:30:00Z")), "00:30", "nach Mitternacht Berlin: heute");
   assert.equal(hhmm(NaN), "–");
+  // Sommerzeit und Jahreswechsel (mit eigener "jetzt"-Zeit)
+  const mit = now => { class D extends RealDate { constructor(...a) { super(...(a.length ? a : [now])); } static now() { return now; } } return new Function("Date", code + "\nreturn hhmm;")(D); };
+  const sommer = mit(Date.parse("2027-07-01T10:00:00Z"));
+  assert.equal(sommer(Date.parse("2027-07-01T06:15:00Z")), "08:15", "MESZ +2");
+  assert.equal(sommer(Date.parse("2027-06-30T22:30:00Z")), "00:30", "nach Mitternacht MESZ: heute");
+  const neujahr = mit(Date.parse("2027-01-01T08:00:00Z"));
+  assert.equal(neujahr(Date.parse("2026-12-31T22:00:00Z")), "31.12. 23:00", "Vorjahr: mit Datum");
   assert.match(ui, /const bhm=t=>Number\.isFinite\(t\)\?hhmm\(t\):'–';/);
 });
 
