@@ -308,7 +308,7 @@ test("1.7: fehlende oder inaktive Erfassung klar ausgewiesen, keine falsche Null
   assert.match(UI.supportSheet({ markings: [], supportState: "inactive" }, "all"), /Erfassung aus/);
   // Hotfix 7.1.11: Grund statt pauschal "aus"
   for (const [rw, k, t] of [["blocked", "gesperrt", /Sperre/], ["stale", "veraltet", /zu alt/], ["unreachable", "Fehler", /Fehler/],
-    ["outside_window", "Fehler", /Fehler/], ["not_connected", "noch nicht verbunden", /keinen Raum verbunden/]]) {
+    ["outside_window", "Fehler", /Fehler/], ["not_connected", "noch nicht verbunden", /Raumdaten über Euler, noch nicht verbunden/ /* Aura 26.12.: nur Euler */]]) {
     const b = UI.supportBlock({ handle: "x", supporter: null }, "inactive", rw);
     assert.match(b, new RegExp("Erfassung " + k + " · "), rw);
     assert.match(b, t, rw);
