@@ -1378,9 +1378,9 @@ function supporterPanel(alerts, market, stale, st, history, feedAt) {
     const saved=st?.state==='aktiv'&&Array.isArray(history)?history.filter(a=>a?.handle&&Number.isFinite(a.at)&&a.at<=Date.now()&&a.at>=Date.now()-86400000):[];
     const when=new Intl.DateTimeFormat('de-DE',{timeZone:'Europe/Berlin',day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'});
     const known=Number.isSafeInteger(feedAt)&&feedAt>0&&feedAt<=Date.now();
-    const stand='<p><strong>Stand veraltet</strong> · LIVE-Status und Verfügbarkeit unklar.</p>'+
+    const stand='<p><strong>Stand veraltet</strong> · Neue Alarme lassen sich derzeit nicht zuverlässig prüfen. Der LIVE-Status ist unklar.</p>'+
       '<p>Letzter erfolgreicher Scout-Feed · '+esc(market)+' · '+(known?esc(when.format(feedAt))+' Uhr Berliner Zeit':'Zeit unbekannt')+'</p>';
-    if(!saved.length)return stand+'<p>Aktuelle Hinweise sind zurzeit nicht verfügbar.</p>'+watchlistLink;
+    if(!saved.length)return stand+watchlistLink;
     return stand+
       '<p>Frühere Treffer (24 Std.) · bis zu 20 · '+esc(market)+' · Berliner Zeit</p>'+
       '<p>Geschenke markierter Supporter an das jeweilige Host-Profil. Die Uhrzeit gehört zum damaligen Hinweis.</p>'+
