@@ -13,6 +13,10 @@ begin
      and exists (select 1 from public.push_send_log where event = 'zurueckgestellt') then
     raise exception '0104-Rückweg abgebrochen: Protokoll enthält zurueckgestellt-Einträge (nichts geändert)';
   end if;
+  if coalesce((select md5(btrim(regexp_replace(regexp_replace(p.prosrc, E'--[^\r\n]*', '', 'g'), '[[:space:]]+', ' ', 'g'))) from pg_proc p where p.oid = 'public.push_send_claim()'::regprocedure and p.prosecdef), '')
+     not in ('92578fd30b6808aca8e3e853ab8dc316', '20664789436df7aab984435f7167f29a') then
+    raise exception '0104-Rückweg abgebrochen: push_send_claim weder 0086 noch 0104 (nichts geändert)';
+  end if;
 end $$;
 
 drop function if exists public.push_send_requeue_live(bigint, uuid, text);

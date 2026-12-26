@@ -904,6 +904,10 @@ def _lauf(api, konf, absender, test_praefix, max_auftraege, schlafen, geraet_fab
         if notiz.startswith("LIVE, später") and status == "uebersprungen" and callable(zurueck) and zurueck(aid, tok, notiz):
             status = "zurueckgestellt"                         # derselbe Auftrag, kommt am Ende des Laufs wieder
         else:
+            # 00 MITTEL: LIVE erst beim Rückweg (claim/issue schon erfolgt) ohne Zurückstellen bleibt „fehler“ wie
+            # bisher und zählt zur Drei-Fehler-Stoppregel; nur LIVE VOR claim gilt als „uebersprungen“.
+            if notiz.startswith("LIVE, später (Rückweg)"):
+                status = "fehler"
             api.auftrag_abschliessen(aid, tok, status, notiz)
         api.auftrag = None
         zahl[status] = zahl.get(status, 0) + 1

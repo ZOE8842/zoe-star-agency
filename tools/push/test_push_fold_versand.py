@@ -949,6 +949,41 @@ class RequeueTests(unittest.TestCase):
         self.assertIn("mark:fehlgeschlagen", api.calls)          # Gerätestand nach LIVE freigegeben
         self.assertEqual(len(g.gesendet), 1)
 
+    def test_live_beim_rueckweg_ohne_requeue_bleibt_fehler(self):
+        class G(WorkerGeraet):
+            def text_senden(self, text):
+                raise pv.LiveBeimRueckweg("LIVE, später: Profil nicht lesbar (vermutlich LIVE), nichts gesendet")
+        api = RequeueApi([dict(AUFTRAG)], requeue_ok=False)
+        self.lauf(api, G())
+        self.assertEqual(api.fertig, [(7, "fehler")])
+
+    def test_zweiter_durchgang_bekommt_neuen_link(self):
+        class LinkApi(RequeueApi):
+            n = 0
+            def issue(self, cid, rev):
+                r = super().issue(cid, rev)
+                LinkApi.n += 1
+                if r.get("ok"):
+                    r["message"] = "Hey ...\n\nhttps://www.zoe-star.de/push#KENNUNG" + str(LinkApi.n) + "_abcdefghijklmnopq"
+                return r
+            def mark(self, cid, status, note=None):
+                r = super().mark(cid, status, note)
+                if status == "fehlgeschlagen":
+                    self.status = "fehlgeschlagen"              # Gerät freigegeben -> neuer claim möglich
+                return r
+        class G(WorkerGeraet):
+            def text_senden(self, text):
+                if not self.gesendet and not getattr(self, "einmal", False):
+                    self.einmal = True
+                    raise pv.LiveBeimRueckweg("LIVE, später: Profil nicht lesbar (vermutlich LIVE), nichts gesendet")
+                self.gesendet.append(text)
+        api, g = LinkApi([dict(AUFTRAG)], requeue_ok=True), G()
+        self.lauf(api, g)
+        self.assertEqual(api.fertig, [(7, "gesendet")])
+        self.assertEqual(len(g.gesendet), 1)
+        self.assertIn("KENNUNG2_", g.gesendet[0])                # gesendet wird nur der NEUE Link
+        self.assertNotIn("KENNUNG1_", g.gesendet[0])
+
     def test_ohne_migration_wie_bisher_uebersprungen(self):
         class G(WorkerGeraet):
             def chat_oeffnen(self, handle):
