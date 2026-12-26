@@ -237,6 +237,25 @@ export default async function AdminPage({
   };
   if (isAdmin) {
     const weekStart = startOfWeekIso();
+    // SUPPORTER-0038 (Nesip 26.12. "richtig berechnet"): Ø Prüfdauer aus ALLEN Prüfungen der Woche, nicht nur
+    // aus 50 unsortierten Zeilen. Seitenweise nach id (stabile Reihenfolge), höchstens 20 Seiten à 1000 Zeilen.
+    // Lesefehler oder mehr Zeilen als die Obergrenze: Fehler zurückgeben, dann steht "—" statt einer Teilmenge.
+    const readReviewSpeeds = async (): Promise<{ data: { created_at: string | null; reviewed_at: string | null }[] | null; error: unknown }> => {
+      const rows: { created_at: string | null; reviewed_at: string | null }[] = [];
+      for (let page = 0; page < 20; page++) {
+        const r = await supabase.from("content_reviews")
+          .select("id, created_at, reviewed_at")
+          .in("status", ["done", "reviewed"])
+          .gte("reviewed_at", weekStart)
+          .not("reviewed_at", "is", null)
+          .order("id", { ascending: true })
+          .range(page * 1000, page * 1000 + 999);
+        if (r.error || !r.data) return { data: null, error: r.error ?? new Error("keine Daten") };
+        rows.push(...r.data);
+        if (r.data.length < 1000) return { data: rows, error: null };
+      }
+      return { data: null, error: new Error("obergrenze") };
+    };
     const [
       recentMsgsRes,
       adminsRes,
@@ -274,12 +293,7 @@ export default async function AdminPage({
         .select("cost_usd")
         .gte("created_at", weekStart)
         .not("cost_usd", "is", null),
-      supabase.from("content_reviews")
-        .select("created_at, reviewed_at")
-        .in("status", ["done", "reviewed"])
-        .gte("reviewed_at", weekStart)
-        .not("reviewed_at", "is", null)
-        .limit(50),
+      readReviewSpeeds(),
     ]);
 
     if (!recentMsgsRes.error && recentMsgsRes.data && !adminsRes.error && adminsRes.data) {
@@ -787,8 +801,7 @@ export default async function AdminPage({
               />
               <KpiTile
                 label="Ø Prüfdauer (Woche)"
-                // SUPPORTER-0038: Einschränkung auf belegten Mittelwert zurückgestellt (Aura, 26.12.):
-                // Die Zahl bleibt wie live sichtbar, bis Nesip oder die Bauleitung entscheidet.
+                // SUPPORTER-0038: Mittelwert über alle Prüfungen der Woche (readReviewSpeeds); "—" nur ohne Prüfung oder bei Lesefehler
                 value={kpi.avg_review_minutes > 0
                   ? kpi.avg_review_minutes < 60
                     ? `${kpi.avg_review_minutes} min`

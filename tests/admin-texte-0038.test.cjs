@@ -13,9 +13,12 @@ test("SUPPORTER-0038: deutsche Beschriftungen der Adminübersicht", () => {
     assert.ok(!src.includes(s), s);
 });
 
-// Zurückgestellt (Aura, 26.12.): Die Einschränkung "—" ab 50 Prüfungen ließe eine sichtbare Zahl wegfallen.
-// Bis zur Entscheidung von Nesip oder der Bauleitung bleibt die Zahl wie live sichtbar.
-test("SUPPORTER-0038: Ø Prüfdauer bleibt wie live sichtbar (Einschränkung zurückgestellt)", () => {
+// Nesip 26.12. ("richtig berechnet"): Ø Prüfdauer aus allen Prüfungen der Woche, seitenweise, keine 50er-Teilmenge.
+test("SUPPORTER-0038: Ø Prüfdauer über alle Prüfungen der Woche", () => {
   assert.doesNotMatch(src, /avg_review_complete/);
+  assert.doesNotMatch(src, /reviewed_at", "is", null\)\s*\.limit\(50\)/);
+  assert.match(src, /readReviewSpeeds\(\),/);
+  assert.match(src, /\.order\("id", \{ ascending: true \}\)\s*\.range\(page \* 1000, page \* 1000 \+ 999\)/);
+  assert.match(src, /if \(r\.data\.length < 1000\) return \{ data: rows, error: null \};/);
   assert.match(src, /value=\{kpi\.avg_review_minutes > 0/);
 });
