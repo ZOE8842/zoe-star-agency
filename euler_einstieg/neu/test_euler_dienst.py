@@ -481,7 +481,9 @@ class Verdrahtung(Basis):
         self.assertTrue(D.kontingent_buchen(self.p, jetzt))
         self.assertFalse(D.kontingent_frei(self.p, jetzt - 3_600_000))    # Uhr eine Stunde zurueck
         self.assertFalse(D.kontingent_buchen(self.p, jetzt - 7_200_000))
-        self.assertTrue(D.kontingent_frei(self.p, jetzt + 3_600_001))
+        self.assertFalse(D.kontingent_frei(self.p, jetzt + 3_600_001))
+        with patch.object(D, "_laufzeit_ms", return_value=D._laufzeit_ms() + 3_600_001):
+            self.assertTrue(D.kontingent_frei(self.p, jetzt + 3_600_001))
         self.assertFalse(D.kontingent_frei(self.p, jetzt - 1))              # schon 1 ms zurueck sperrt
         self.assertFalse(D.kontingent_frei(self.p, jetzt - 60_000))
         self.assertTrue(D.kontingent_uhr_fehler(self.p, jetzt - 1))
@@ -562,8 +564,11 @@ class Verdrahtung(Basis):
         self.assertTrue(D.kontingent_buchen(self.p, jetzt))
         self.assertTrue(D.kontingent_buchen(self.p, jetzt + 1))
         self.assertFalse(D.kontingent_buchen(self.p, jetzt + 2))           # 2 je Stunde
-        self.assertTrue(D.kontingent_buchen(self.p, jetzt + 3_600_001))
-        self.assertFalse(D.kontingent_buchen(self.p, jetzt + 7_300_000))   # 3 je Tag
+        mono = D._laufzeit_ms()
+        with patch.object(D, "_laufzeit_ms", return_value=mono + 3_600_001):
+            self.assertTrue(D.kontingent_buchen(self.p, jetzt + 3_600_001))
+        with patch.object(D, "_laufzeit_ms", return_value=mono + 7_300_000):
+            self.assertFalse(D.kontingent_buchen(self.p, jetzt + 7_300_000))   # 3 je Tag
         self.assertEqual(len(json.loads(self.p.kontingent_buch.read_text(encoding="utf-8"))), 3)
         for kaputt in ('{"v": 1, "raeume_je_stunde": 0, "raeume_je_tag": 3}', '{"v": 2}', "x",
                        '{"v": 1, "raeume_je_stunde": true, "raeume_je_tag": 3}'):
@@ -1048,6 +1053,35 @@ class Integration(Basis):
 
     def nachrichten(self, ws, *msgs, code=1000):
         ws.recv.side_effect = [json.dumps(dict(messages=list(msgs))), T0637.Geschlossen(code)]
+
+    def test_de_fr_im_selben_lauf(self, clock, connect):
+        self.einrichten()
+        jetzt = datetime.fromtimestamp(T.NOW / 1000, timezone.utc)
+        regions = [("DE", T.ROOM), ("FR", "7000000000000000012")]
+        rooms = [kandidat(market=m, room_id=r, handle="test_" + m.lower()) for m, r in regions]
+        rows = [dict(market=r["market"], source="euler", room_id=r["room_id"], host_id=T.HOST_ID,
+                     username=r["handle"], sec_uid=CREATOR, _batch_at=jetzt) for r in rooms]
+        self.assertEqual(zuteilen(self.p.kontroll, rooms, rows), 2)
+        vorab = A.zuteilung_lesen(self.p.zuteilung, T.NOW, max_raeume=None)
+        sockets = []
+        for r in vorab:
+            ws = MagicMock()
+            msgs = [T.msg(1), T.msg(2, "RoomUserSeq", total="7")]
+            for msg in msgs:
+                msg["data"]["common"]["roomId"] = r["room_id"]
+            self.nachrichten(ws.__enter__.return_value, *msgs)
+            sockets.append(ws)
+        connect.side_effect = sockets
+        imp, health = FakeImport(set(regions)), []
+        erg = D.lauf_einmal(self.p, ze=E, A=A, S=S, senden=imp, health_senden=health.append,
+                            watchlist=lambda: T.LIST, api_key="test", sched=self.sched,
+                            jetzt_ms_fn=lambda: T.NOW, spool_min_frei=0, erwartete_raeume=vorab)
+        self.assertTrue(D.erfolg(erg), erg)
+        self.assertEqual(connect.call_count, 2)
+        self.assertEqual({(g["market"], g["room_id"]) for g in imp.historie(T.LIST)
+                          if g["recipient_role"] == "host" and g["realtime"]}, set(regions))
+        self.assertEqual({h["market"] for packet in health for h in packet["health"]
+                          if h["state"] == "ok" and h["service"] == "room_euler"}, {"DE", "FR"})
 
     def test_besuch_und_geschenk_getrennt_bis_zur_historie(self, clock, connect):
         self.einrichten()

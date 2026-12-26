@@ -119,8 +119,8 @@ def _zeile(r: dict, rows, team_handles, jetzt: datetime) -> dict | None:
             s = x.get("_batch_at")
             return s if isinstance(s, datetime) and s.tzinfo is not None and s <= jetzt else None
         # Zeilen dieser room_id mit brauchbarer Zeit (Zukunft/ohne Zeitzone zaehlt wie bisher nicht, Mutation M24)
-        zeilen = [x for x in rows or () if isinstance(x, dict) and str(x.get("room_id") or "") == room
-                  and _zeit(x) is not None]
+        alle = [x for x in rows or () if isinstance(x, dict) and str(x.get("room_id") or "") == room]
+        zeilen = [x for x in alle if _zeit(x) is not None]
         seen = [_zeit(x) for x in zeilen if "sec_uid" not in x or x["sec_uid"] == creator]
         status = datetime.fromisoformat(str(r.get("status_at")).replace("Z", "+00:00"))
         if status.tzinfo is None or status > jetzt:
@@ -147,7 +147,10 @@ def _zeile(r: dict, rows, team_handles, jetzt: datetime) -> dict | None:
         start = min(seen) if seen else status
         z = {"market": market, "room_id": room, "creator_id": creator, "handle": handle,
              "started_at": _iso(start), "eigen": handle in (team_handles or ())}
-        beleg = _host_beleg(z, zeilen)
+        # Auch eine noch nicht datierbare oder zukuenftige Sichtung kann dem Owner
+        # widersprechen. Die Raumwahl bleibt erhalten, die Zuordnung dann offen.
+        unklar = len(alle) != len(zeilen) or any(x.get("host_widerspruch") for x in alle)
+        beleg = None if unklar else _host_beleg(z, zeilen)
         if beleg is not None:
             z["host_beleg"] = beleg
         return z

@@ -23,6 +23,30 @@ ROW = dict(source="euler", market="DE", room_id=ROOM, sec_uid=HOST, username="@T
 
 
 class HostFeed(unittest.TestCase):
+    def test_conflicting_future_or_undated_owner(self):
+        for at in (None, AT.replace(tzinfo=None), AT + timedelta(seconds=2)):
+            newer = dict(ROW, _batch_at=at, host_id="456", sec_uid="C"*24)
+            for rows in ([ROW, newer], [newer, ROW]):
+                entry = z._zeile(ROOM_ROW, rows, set(), AT)
+                self.assertEqual(entry["room_id"], ROOM)
+                self.assertNotIn("host_beleg", entry)
+
+    def test_forward_jump_does_not_expire_day(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            p = d.Pfade(tmp)
+            p.kontroll.mkdir()
+            p.kontingent.write_text('{"v":1,"raeume_je_stunde":2,"raeume_je_tag":2}')
+            with patch.object(d, "_laufzeit_ms", return_value=4000):
+                self.assertTrue(d.kontingent_buchen(p, NOW))
+                self.assertTrue(d.kontingent_buchen(p, NOW))
+            before = p.kontingent_buch.read_bytes()
+            for elapsed in (100, 4001, 3_604_000, 86_403_999):
+                with patch.object(d, "_laufzeit_ms", return_value=elapsed):
+                    self.assertFalse(d.kontingent_buchen(p, NOW + 100_000_000))
+                    self.assertEqual(before, p.kontingent_buch.read_bytes())
+            with patch.object(d, "_laufzeit_ms", return_value=86_404_000):
+                self.assertTrue(d.kontingent_frei(p, NOW + 86_400_000, 2))
+
     def test_two_markets(self):
         def rank(rooms, team, pending, now, limit, runde):
             return sorted(rooms.values(), key=lambda r: -r["viewers_now"])[:limit]

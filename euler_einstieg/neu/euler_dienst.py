@@ -188,27 +188,62 @@ def _buch(p: Pfade):
         x = json.loads(p.kontingent_buch.read_text(encoding="utf-8"))
     except (OSError, ValueError, UnicodeError):
         return None
-    if not (isinstance(x, list) and all(type(v) is int for v in x)):
+    if not isinstance(x, list):
         return None
-    return x
+    result = []
+    for v in x:
+        if type(v) is int and v >= 0:
+            result.append((v, None))  # alter Dienst ohne monotone Zeit
+        elif isinstance(v, list) and len(v) == 2 and all(type(t) is int and t >= 0 for t in v):
+            result.append(tuple(v))
+        else:
+            return None
+    return result
+
+
+def _laufzeit_ms():
+    # Windows/Python 3.12: monoton und prozessuebergreifend, unabhaengig von UTC.
+    return time.monotonic_ns() // 1_000_000
+
+
+def _restbuch(p: Pfade, jetzt: int, anzahl: int, mono: int):
+    """Ein alter Eintrag verfaellt nur, wenn BEIDE Uhren die Frist belegen.
+    Nach Neustart zaehlt hoechstens die neue Laufzeit. Alte Einzelwerte beim
+    ersten Schreiben konservativ ab jetzt messen. Kein Loeschen bei Uhrsprung."""
+    g, b = _kontingent_grenzen(p), _buch(p)
+    if g is None or b is None or type(anzahl) is not int or not 1 <= anzahl <= MAX_RAEUME:
+        return None
+    stunde, tag = 0, []
+    for utc, start in b:
+        if utc > jetzt:
+            return None
+        if start is None:
+            start = mono
+        if start > mono:
+            start = 0
+        alter = min(jetzt - utc, mono - start)
+        if alter < 3_600_000:
+            stunde += 1
+        if alter < 86_400_000:
+            tag.append((utc, start))
+    return tag if stunde + anzahl <= g[0] and len(tag) + anzahl <= g[1] else None
 
 
 def kontingent_frei(p: Pfade, jetzt: int, anzahl: int = 1) -> bool:
-    """Codex R0 P2-1: eine Buchung in der Zukunft (Uhr zurueckgestellt) sperrt fail-closed, bis ein Mensch prueft."""
-    g, b = _kontingent_grenzen(p), _buch(p)
-    if g is None or b is None or type(anzahl) is not int or not 1 <= anzahl <= MAX_RAEUME:
-        return False
-    if any(v > jetzt for v in b):                     # Codex R1 P2: jede Zukunftsbuchung sperrt
-        return False
-    return (sum(1 for v in b if jetzt - 3_600_000 < v <= jetzt) + anzahl <= g[0]
-            and sum(1 for v in b if jetzt - 86_400_000 < v <= jetzt) + anzahl <= g[1])
+    return _restbuch(p, jetzt, anzahl, _laufzeit_ms()) is not None
 
 
 def kontingent_buchen(p: Pfade, jetzt: int) -> bool:
     """Genau True nur mit freiem Platz UND dauerhaft gebuchtem Versuch (atomar, lokaler Ordner)."""
-    if not kontingent_frei(p, jetzt):
+    mono = _laufzeit_ms()
+    b = _restbuch(p, jetzt, 1, mono)
+    if b is None:
         return False
-    b = [v for v in _buch(p) if jetzt - v <= 86_400_000] + [jetzt]
+    b.append((jetzt, mono))
+    return _buch_schreiben(p, b)
+
+
+def _buch_schreiben(p, b):
     tmp = p.kontingent_buch.with_name(f".{p.kontingent_buch.name}.{os.getpid()}.tmp")
     try:
         with open(tmp, "w", encoding="ascii") as fh:
@@ -227,7 +262,7 @@ def kontingent_buchen(p: Pfade, jetzt: int) -> bool:
 
 def kontingent_uhr_fehler(p: Pfade, jetzt: int) -> bool:
     b = _buch(p)
-    return bool(b) and any(v > jetzt for v in b)
+    return bool(b) and any(v > jetzt for v, _ in b)
 
 
 _SPERRE = []                                          # Handle der Dienstsperre bleibt bis Prozessende offen
@@ -630,6 +665,13 @@ def main(argv=None) -> int:
         print("euler_dienst: doppelstart (Dienstsperre belegt)")
         return 0
     jetzt = jetzt_ms()                                # Codex R2 P3: ein Zeitwert fuer beide Pruefungen
+    # Unter der Dienstsperre auch ein volles Altbuch genau einmal verankern.
+    alt = _buch(p)
+    if alt and any(m is None for _, m in alt) and all(t <= jetzt for t, _ in alt):
+        mono = _laufzeit_ms()
+        if not _buch_schreiben(p, [(t, mono if m is None else m) for t, m in alt]):
+            alarm_fn(p, einmalig=True)("kontingent_ungueltig")
+            return 2
     if not kontingent_frei(p, jetzt):
         if kontingent_uhr_fehler(p, jetzt):
             alarm_fn(p, einmalig=True)("kontingent_uhr")
