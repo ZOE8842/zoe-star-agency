@@ -18,7 +18,7 @@ test('Leiste: Rueckweg zur klassischen Adminuebersicht und die drei Bereiche', a
   const e = await entry()
   assert.equal(e.ZOE_CLASSIC_ADMIN, '/portal/admin?ansicht=klassisch')
   // R2 (20.12.2026): Scouting einheitlich unter /portal/admin/zoe/scouting, Events und LIVE-Analyse direkt im Menue
-  assert.deepEqual(e.ZOE_AREAS.map((a) => a.href), ['/portal/admin/zoe/heute', '/portal/admin/zoe', '/portal/admin/zoe/scouting', '/portal/admin/planung', '/portal/admin/akademie', '/portal/admin/finanzen', '/portal/admin/events', '/portal/admin/ranking'])
+  assert.deepEqual(e.ZOE_AREAS.map((a) => a.href), ['/portal/admin/zoe/heute', '/portal/admin/zoe', '/portal/admin/zoe/scouting', '/portal/admin/planung', '/portal/admin/akademie', '/portal/admin/finanzen', '/portal/admin/events?ansicht=zoe', '/portal/admin/ranking'])
   assert.equal(e.zoeAreaOf('/portal/admin/akademie'), 'akademie')
   assert.equal(e.zoeAreaOf('/portal/admin/finanzen'), 'finanzen')
   assert.equal(e.zoeAreaOf('/portal/admin/planung'), 'planung')
@@ -27,6 +27,8 @@ test('Leiste: Rueckweg zur klassischen Adminuebersicht und die drei Bereiche', a
   assert.equal(e.zoeAreaOf('/portal/admin/zoe/scouting'), 'scout')
   assert.equal(e.zoeAreaOf('/portal/admin/scout'), 'legacy') // alter Scout 1.1 nur noch als Altweg
   assert.equal(e.zoeAreaOf('/portal/admin/events'), 'events')
+  assert.match(read('components/zoe-ui/ZoeAdmin.tsx'), /href: ZOE_EVENTS, label: "Events"/)
+  assert.match(read('app/portal/admin/page.tsx'), /href="\/portal\/admin\/events" title="Events"/)
   assert.equal(e.zoeAreaOf('/portal/admin/ranking'), 'ranking')
   assert.equal(e.zoeAreaOf('/portal/admin/heute'), 'admin')
   const src = read('components/zoe-ui/ZoeSwitch.tsx')

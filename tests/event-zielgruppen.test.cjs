@@ -232,7 +232,7 @@ test("Fehlende Eventdaten und Anmeldungen werden nicht als leere Ergebnisse ange
   assert.doesNotMatch(html,/Anmelden/);
 });
 
-async function adminList(params,mode="ok"){
+async function adminList(params,mode="ok",examples){
   const queries=[];
   const supabase=require("@supabase/supabase-js").createClient("https://local.invalid","fixture",{
     auth:{persistSession:false,autoRefreshToken:false,detectSessionInUrl:false},
@@ -243,6 +243,7 @@ async function adminList(params,mode="ok"){
       queries.push(u.searchParams);
       if(mode==="range")return Response.json({code:"PGRST103"},{status:416});
       if(mode==="error")return Response.json({message:"internal"},{status:400});
+      if(examples)return Response.json(examples,{headers:{"content-range":"*/"+examples.length}});
       const offset=Number(u.searchParams.get("offset"));
       const n=Math.max(0,Math.min(80,161-offset))-(mode==="short"?1:0);
       return Response.json(Array.from({length:n},(_,i)=>({...event,id:String(offset+i)})),{headers:{"content-range":"*/161"}});
@@ -259,10 +260,48 @@ async function adminList(params,mode="ok"){
     "@/components/PortalNav":{PortalNav:()=>null},"./filter":filters,"./audience":audience,"./EventForm":{EventForm:()=>null},
     ...labelModule,
   };
-  const mod={};new Function("exports","require",outputText)(mod,k=>modules[k]);
+  const mod={};
+  const fixed=class extends Date {
+    constructor(...args){super(...(args.length?args:["2026-12-26T00:00:00Z"]))}
+  };
+  new Function("exports","require","Date",outputText)(mod,k=>modules[k],examples?fixed:Date);
   const html=renderToStaticMarkup(await mod.default({searchParams:Promise.resolve(params)}));
   return {html,q:queries[0]};
 }
+test("Nur das ZOE-Menü kennzeichnet abgelaufene LIVE-Termine trotz gespeichertem Offen",async()=>{
+  const past=Array.from({length:5},(_,i)=>({...event,id:"past"+i,status:"open",category:"live",
+    start_at:"2026-12-25T22:00:00Z",end_at:"2026-12-25T23:30:00Z"}));
+  const {html}=await adminList({ansicht:"zoe"},"ok",past);
+  assert.equal((html.match(/>Abgelaufen</g)||[]).length,5);
+  assert.equal((html.match(/Gespeicherter Status „Offen“/g)||[]).length,5);
+  assert.match(html,/Kategorie LIVE/);
+  assert.match(html,/Ende 26.12.2026, 00:30/);
+  assert.doesNotMatch(html,/>Offen</);
+  assert.ok(html.includes('href="/portal/admin/events/past0?ansicht=zoe"'));
+  for(const params of [{},{ansicht:"klassisch"},{ansicht:["zoe","klassisch"]}]){
+    const classic=await adminList(params,"ok",past);
+    assert.doesNotMatch(classic.html,/Abgelaufen|Kategorie LIVE|Gespeicherter Status|ansicht=zoe/);
+    assert.equal((classic.html.match(/>Offen</g)||[]).length,5);
+  }
+});
+test("ZOE erfindet kein Ende und behält die bisherige Zeitgrenze, Filter und Rückwege",async()=>{
+  for(const end_at of [null,"ungültig","2026-12-26T00:00:00Z","2026-12-26T00:00:01Z"]){
+    const {html}=await adminList({ansicht:"zoe"},"ok",[{...event,id:"sample",status:"open",
+      start_at:"2026-12-25T22:00:00Z",end_at}]);
+    assert.doesNotMatch(html,/Abgelaufen|Invalid Date/);
+    if(!Number.isFinite(Date.parse(end_at)))assert.match(html,/Beginn liegt zurück.*Ende unbekannt/);
+    else assert.match(html,/>Offen</);
+  }
+  const params={ansicht:"zoe",status:"offen",seite:"2"};
+  const {html,q}=await adminList(params);
+  assert.equal(q.get("status"),"eq.open");
+  assert.match(q.get("start_at"),/^gte\./);
+  assert.ok(html.includes("events/80?ansicht=zoe&amp;status=offen&amp;seite=2"));
+  assert.ok(html.includes("events?ansicht=zoe&amp;status=offen&amp;seite=3"));
+  assert.ok(html.includes('href="/portal/admin/events?ansicht=zoe"'));
+  const detail=await fixture({profile:{role:"admin"},params}).render(true,true);
+  assert.ok(detail.includes("events?ansicht=zoe&amp;status=offen&amp;seite=2"));
+});
 test("Die Admin-Kachel öffnet exakt künftige offene Termine und die Liste reicht über 80 hinaus",async()=>{
   const text=fs.readFileSync(path.join(root,"app/portal/admin/page.tsx"),"utf8");
   assert.match(text,/value=\{upcomingEvents\} href="\/portal\/admin\/events\?status=offen"/);
