@@ -6,6 +6,7 @@
 // freigegebenen Admin ueber ?ansicht=klassisch erreichbar.
 
 export const ZOE_START = "/portal/admin/zoe/heute";
+export const ZOE_EVENTS = "/portal/admin/events?ansicht=zoe";
 export const ZOE_CLASSIC_ADMIN = "/portal/admin?ansicht=klassisch";
 
 export type ZoeArea = "admin" | "today" | "live" | "scout" | "planung" | "akademie" | "finanzen" | "legacy" | "events" | "ranking";
@@ -20,7 +21,7 @@ export const ZOE_AREAS: readonly { id: Exclude<ZoeArea, "admin">; href: string; 
   { id: "akademie", href: "/portal/admin/akademie", label: "Akademie" },
   // Integration 1.4: Finanzen 1.6 (10), nur lesend ueber Admin-Sitzung
   { id: "finanzen", href: "/portal/admin/finanzen", label: "Finanzen" },
-  { id: "events", href: "/portal/admin/events", label: "Events" },
+  { id: "events", href: ZOE_EVENTS, label: "Events" },
   { id: "ranking", href: "/portal/admin/ranking", label: "LIVE-Analyse" },
 ];
 
