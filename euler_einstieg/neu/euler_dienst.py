@@ -50,10 +50,18 @@ SYNC_PFAD = "/api/sync/live-rooms"
 GENAU_AN = (b"an", b"an\n", b"an\r\n")
 # Kapazitaet des 5-Minuten-Takts, kein Euler-Tariflimit. Ein Prozess, keine parallelen Leser.
 # Kleinere Werte aus KONTINGENT.json bleiben wirksam. Kein automatischer Mehrverbrauch bei
-# einem einzelnen Markt. Bei zwei Maerkten 12 x 2 je Stunde, 288 x 2 je Tag.
+# einem einzelnen Markt. Regelbedarf bei zwei Maerkten: 12 x 2 je Stunde, 288 x 2 je Tag.
 MAX_RAEUME = 2
 FRIST_S = 60                                           # lokal: Adapterfrist je Versuch (inkl. Auf-/Abbau)
-KONTINGENT_MAX_STUNDE, KONTINGENT_MAX_TAG = 24, 576
+# KONTINGENTPUFFER-1215 (Entscheidung Aura nach Vorlage der Bauleitung, EULER_TAKT_ANTWORT_1217, ueber 00):
+# 24/576 liess keinen Puffer. Eine Buchung zaehlt, solange sie juenger als 3.600.000 ms ist. Startet ein Takt nur
+# 1 s frueher als eine Stunde zuvor (Befund DE 11:08:46 / 11:18:46 am 26.12.), liegen noch 12 Paare = 24 Buchungen
+# im Fenster; die Paarpruefung braucht dann 24 + 2 = 26 (25 reicht nicht). Daher je Fenstergrenze genau ein Paar
+# mehr: 26 je gleitender Stunde, 576 + 2 = 578 je gleitenden 24 Stunden. Der Takt bleibt hoechstens zwei Versuche
+# alle fuenf Minuten nacheinander; der Puffer erlaubt keine zusaetzlichen Laeufe. KONTINGENT.json muss mit diesem
+# Code zusammen auf 26/578 gesetzt werden (hoehere Werte verwirft der Code, auch der alte Stand verwirft 26/578).
+KONTINGENT_MAX_STUNDE, KONTINGENT_MAX_TAG = 26, 578
+VORRANG_DATEI = "markt_vorrang.json"                  # ausgelassener Markt (nur Marktkuerzel, keine Raum-IDs)
 ZEITLIMIT_S = 30
 ZUTEILUNG_MAX_ALTER_S = 180                           # Pruefer-2 R2 P3-1: Dienst startet ~50 s nach dem Raster
 
@@ -454,13 +462,50 @@ def lauf_einmal(p: Pfade, *, ze, A, S, senden, health_senden, watchlist, api_key
             alarm_fn(p, einmalig=True)("pause_fehler")   # Runde 4: keine stille Pause
 
 
+def vorrang_lesen(p: Pfade):
+    """Markt, der im letzten Takt mit nur einem freien Platz ausgelassen wurde (DE/FR), sonst None."""
+    try:
+        d = json.loads((p.kontroll / VORRANG_DATEI).read_text(encoding="ascii"))
+    except (OSError, ValueError, UnicodeError):
+        return None
+    m = d.get("markt") if isinstance(d, dict) and d.get("v") == 1 else None
+    return m if m in ("DE", "FR") else None
+
+
+def vorrang_schreiben(p: Pfade, markt) -> None:
+    """Atomar im lokalen Kontrollordner; markt=None entfernt den Vorrang. Fehler nie fatal (nur Reihenfolge)."""
+    ziel = p.kontroll / VORRANG_DATEI
+    try:
+        if markt is None:
+            if ziel.exists():
+                ziel.unlink()
+            return
+        tmp = ziel.with_name(f".{ziel.name}.{os.getpid()}.tmp")
+        with open(tmp, "w", encoding="ascii") as fh:
+            fh.write(json.dumps({"v": 1, "markt": markt}))
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.replace(tmp, ziel)
+    except OSError:
+        pass
+
+
 def _lauf(p, *, ze, A, spool, senden, health_senden, watchlist, api_key, sched, jetzt_ms_fn, pause_fehler=None, erwartete_raeume=None):
     # Nur die vollstaendig vorgepruefte, gemischte Zuteilung erhaelt einen zweiten Platz.
     # Einzeln buchen bleibt Pflicht. Bei knapper Restmenge nicht den zweiten Raum starten.
-    paar = (erwartete_raeume is not None and len(erwartete_raeume) == 2
-            and {r.get("market") for r in erwartete_raeume} == {"DE", "FR"}
-            and kontingent_frei(p, jetzt_ms_fn(), 2))
-    return A.lauf(aktiv=True, ze=ze, spool=spool, kontroll_ordner=p.kontroll, halt_ordner=p.halt,
+    gemischt = (erwartete_raeume is not None and len(erwartete_raeume) == 2
+                and {r.get("market") for r in erwartete_raeume} == {"DE", "FR"})
+    paar = gemischt and kontingent_frei(p, jetzt_ms_fn(), 2)
+    # KONTINGENTPUFFER-1215: bei nur einem Platz bekommt der zuletzt ausgelassene Markt Vorrang; der andere wird als
+    # ausgelassen vermerkt. So faellt kein Markt zweimal hintereinander aus. Beim Paar wird der Vorrang geloescht.
+    vorrang = None
+    if gemischt and not paar:
+        vorrang = vorrang_lesen(p)
+        gewaehlt = vorrang if vorrang in ("DE", "FR") else erwartete_raeume[0]["market"]
+        vorrang_schreiben(p, "FR" if gewaehlt == "DE" else "DE")
+    elif paar:
+        vorrang_schreiben(p, None)
+    return A.lauf(**({"vorrang_markt": vorrang} if vorrang else {}), aktiv=True, ze=ze, spool=spool, kontroll_ordner=p.kontroll, halt_ordner=p.halt,
                   zuteilung_pfad=p.zuteilung, senden=senden, health_senden=health_senden,
                   api_key_fn=lambda: api_key, approved=raum_freigabe(p), watchlist=watchlist,
                   kontingent=lambda *_: kontingent_buchen(p, jetzt_ms_fn()),

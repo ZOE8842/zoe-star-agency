@@ -743,8 +743,9 @@ def _sicher(fn, standard):
 def lauf(*, aktiv, ze, spool: S.Spool, kontroll_ordner, halt_ordner, zuteilung_pfad, senden, health_senden,
          api_key_fn, approved, watchlist, kontingent, pause_fn, alarm_fn, versand_freigabe,
          jetzt_ms_fn=lambda: int(time.time() * 1000), max_raeume: int = MAX_RAEUME_STANDARD,
-         frist_s: int = 60, erwartete_raeume=None, max_alter_ms=ZUTEILUNG_MAX_ALTER_MS) -> dict:
-    """Ein Lauf. Alle externen Wirkungen sind eingespeist (ze, senden, health_senden, api_key_fn, alarm_fn)."""
+         frist_s: int = 60, erwartete_raeume=None, max_alter_ms=ZUTEILUNG_MAX_ALTER_MS, vorrang_markt=None) -> dict:
+    """Ein Lauf. Alle externen Wirkungen sind eingespeist (ze, senden, health_senden, api_key_fn, alarm_fn).
+    vorrang_markt (DE/FR): reicht max_raeume nicht fuer alle, kommt dieser Markt zuerst (KONTINGENTPUFFER-1215)."""
     global _PROZESS_HALT
     if aktiv is not True:
         return {"zustand": "aus"}
@@ -934,7 +935,9 @@ def lauf(*, aktiv, ze, spool: S.Spool, kontroll_ordner, halt_ordner, zuteilung_p
         # Laufsperre gelesenen Stand verwenden, auch wenn zwischenzeitlich das Raster schrieb.
         if erwartete_raeume is not None and (not soll or soll != erwartete_raeume):
             return {"zustand": "keine_zuteilung", "grund": "zuteilung_geaendert"}
-        raeume = soll[:max(0, min(int(max_raeume), MAX_RAEUME_HART))]
+        # KONTINGENTPUFFER-1215: stabile Umordnung nur fuer die Auswahl; soll (Abgleich, Sollzaehler) bleibt
+        auswahl = sorted(soll, key=lambda r: r["market"] != vorrang_markt) if vorrang_markt in ("DE", "FR") else soll
+        raeume = auswahl[:max(0, min(int(max_raeume), MAX_RAEUME_HART))]
         markt = {m: {"soll": sum(1 for r in soll if r["market"] == m), "zustand": None, "sperre": None}
                  for m in ("DE", "FR")}
         watch_ok = {}                                  # (market, room_id) -> Watchlist am LAUFENDE vollstaendig

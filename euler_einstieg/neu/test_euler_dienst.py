@@ -1350,6 +1350,109 @@ class Aufgabe(unittest.TestCase):
             self.assertEqual(neu.findtext(k, namespaces=ns), alt.findtext(k, namespaces=ns))
 
 
+
+@patch("websockets.sync.client.connect")
+@patch("zoe_euler.time.time_ns", return_value=T.NOW * 1000000)
+class Kontingentpuffer(Basis):
+    """KONTINGENTPUFFER-1215: Puffer 36/864, Vorrang des ausgelassenen Markts, Doppelbuchungsschutz unveraendert."""
+
+    def zwei_raeume(self):
+        A.einrichten(self.p.kontroll, self.p.halt, self.p.spool)
+        E.VersuchsBuch(self.p.kontroll / "versuche.json").anlegen()
+        self.an(self.p.schalter, self.p.freigabe_raum, self.p.freigabe_versand)
+        jetzt = datetime.fromtimestamp(T.NOW / 1000, timezone.utc)
+        self.regions = [("DE", T.ROOM), ("FR", "7000000000000000012")]
+        rooms = [kandidat(market=m, room_id=r, handle="test_" + m.lower()) for m, r in self.regions]
+        rows = [dict(market=r["market"], source="euler", room_id=r["room_id"], host_id=T.HOST_ID,
+                     username=r["handle"], sec_uid=CREATOR, _batch_at=jetzt) for r in rooms]
+        self.assertEqual(zuteilen(self.p.kontroll, rooms, rows), 2)
+        return A.zuteilung_lesen(self.p.zuteilung, T.NOW, max_raeume=None)
+
+    def test_neue_grenzen_und_verwerfen_darueber(self, clock, connect):
+        # (c) Werte ueber 26 bzw. 578 werden weiter verworfen (dann nie frei)
+        self.assertEqual((D.KONTINGENT_MAX_STUNDE, D.KONTINGENT_MAX_TAG), (26, 578))
+        self.kontingent(stunde=26, tag=578)
+        self.assertTrue(D.kontingent_frei(self.p, T.NOW, 2))
+        for stunde, tag in ((27, 578), (26, 579), (36, 864)):
+            self.kontingent(stunde=stunde, tag=tag)
+            self.assertFalse(D.kontingent_frei(self.p, T.NOW), (stunde, tag))
+
+    def test_fenstergrenze_takt_eine_sekunde_frueher(self, clock, connect):
+        # (a) 12 Paare im 5-Minuten-Takt, das aelteste 3.599 s alt (Takt 1 s frueher als vor einer Stunde):
+        # 24 Buchungen liegen noch in der gleitenden Stunde. Mit 26 sind beide Maerkte frei (vorher nur einer).
+        self.kontingent(stunde=26, tag=578)
+        mono = D._laufzeit_ms()
+        buch = []
+        for takt in range(12):
+            t = T.NOW - 3_599_000 + takt * 300_000
+            buch += [(t, mono), (t + 52_000, mono)]
+        D._buch_schreiben(self.p, buch)
+        self.assertTrue(D.kontingent_frei(self.p, T.NOW, 2))
+        vorab = self.zwei_raeume()
+        gesehen, aufruf = self._lauf_spion(vorab)
+        aufruf()
+        self.assertEqual(gesehen[-1]["max_raeume"], 2)          # beide Maerkte im selben Takt
+
+    def _lauf_spion(self, erwartet):
+        gesehen = []
+
+        def lauf(**kw):
+            gesehen.append(kw)
+            return {"zustand": "gelaufen", "halt": False, "risiko": False}
+        a = types.SimpleNamespace(lauf=lauf)
+        aufruf = lambda: D._lauf(self.p, ze=E, A=a, spool=None, senden=None, health_senden=None,  # noqa: E731
+                                 watchlist=None, api_key="k", sched=self.sched, jetzt_ms_fn=lambda: T.NOW,
+                                 erwartete_raeume=erwartet)
+        return gesehen, aufruf
+
+    def test_ausgelassener_markt_hat_vorrang_kein_doppelausfall(self, clock, connect):
+        # (b) nach einem Abbruch mit Wiederholung sind 25 von 26 Plaetzen belegt: nur ein freier Platz
+        vorab = self.zwei_raeume()
+        self.kontingent(stunde=26, tag=578)
+        mono = D._laufzeit_ms()
+        D._buch_schreiben(self.p, [(T.NOW - 3_000_000 + i * 100_000, mono) for i in range(25)])
+        self.assertTrue(D.kontingent_frei(self.p, T.NOW, 1))
+        self.assertFalse(D.kontingent_frei(self.p, T.NOW, 2))
+        gesehen, aufruf = self._lauf_spion(vorab)
+        gewaehlt = []
+        for _ in range(4):
+            aufruf()
+            kw = gesehen[-1]
+            self.assertEqual(kw["max_raeume"], 1)
+            m = kw.get("vorrang_markt") or vorab[0]["market"]
+            gewaehlt.append(m)
+        self.assertEqual(gewaehlt, ["DE", "FR", "DE", "FR"])    # nie zweimal hintereinander derselbe Ausfall
+        self.assertEqual(D.vorrang_lesen(self.p), "DE")          # zuletzt FR gelesen, DE vorgemerkt
+        D._buch_schreiben(self.p, [])                          # Paar frei: beide Maerkte, Vorrang geloescht
+        aufruf()
+        self.assertEqual(gesehen[-1]["max_raeume"], 2)
+        self.assertNotIn("vorrang_markt", gesehen[-1])
+        self.assertIsNone(D.vorrang_lesen(self.p))
+
+    def test_aufrufer_liest_den_vorrangmarkt(self, clock, connect):
+        vorab = self.zwei_raeume()
+        self.kontingent(stunde=1, tag=20)
+        D.vorrang_schreiben(self.p, "FR")                      # FR wurde im letzten Takt ausgelassen
+        ws = MagicMock()
+        msgs = [T.msg(1), T.msg(2, "RoomUserSeq", total="7")]
+        for msg in msgs:
+            msg["data"]["common"]["roomId"] = self.regions[1][1]
+        ws.__enter__.return_value.recv.side_effect = [json.dumps(dict(messages=msgs)), T0637.Geschlossen(1000)]
+        connect.side_effect = [ws]
+        imp, health = FakeImport({self.regions[1]}), []
+        D.lauf_einmal(self.p, ze=E, A=A, S=S, senden=imp, health_senden=health.append,
+                      watchlist=lambda: T.LIST, api_key="test", sched=self.sched,
+                      jetzt_ms_fn=lambda: T.NOW, spool_min_frei=0, erwartete_raeume=vorab)
+        self.assertEqual(connect.call_count, 1)                # weiterhin einzeln: genau ein Versuch
+        raeume = json.loads((self.p.kontroll / "versuche.json").read_text(encoding="utf-8"))["rooms"]
+        self.assertEqual([x.split(":", 1)[0] for x in raeume], ["FR"])
+        self.assertEqual(D.vorrang_lesen(self.p), "DE")          # jetzt ist DE dran
+        # Doppelbuchungsschutz unveraendert: dieselbe Zuteilung gilt als verbraucht, derselbe Raum nie zweimal
+        self.assertTrue(D.zuteilung_verbraucht(self.p, A, T.NOW, vorab))
+        buch = E.VersuchsBuch(self.p.kontroll / "versuche.json")
+        self.assertFalse(buch.reserve_once({"market": "FR", "room_id": self.regions[1][1]}, "test"))
+
+
 if __name__ == "__main__":
     try:
         unittest.main()
