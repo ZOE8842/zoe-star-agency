@@ -877,7 +877,7 @@ class TextregelB(unittest.TestCase):
                 self.halt(frame, c)
 
     def test_code_ausserhalb_der_codefelder_ist_unklar(self):
-        for frame in (dict(messages=[dict(type="room.status", data=dict(state="ended", message="4030004"))]),
+        for frame in (dict(messages=[dict(type="room.status", data=dict(state="ended", message="4403"))]),
                       dict(type="heartbeat", data=dict(data=429))):
             self.assertEqual(str(fehler(frame)), "anbieter_fehler", frame)
 
@@ -901,10 +901,105 @@ class TextregelB(unittest.TestCase):
         self.assertFalse(e._ablehnung_in_kette(OSError(t)))
 
     def test_frueheres_zugangsmuster_ist_unklar(self):
-        for t in ("auth expired", "bad token", "api key revoked", "authentication error", "verification is required"):
+        for t in ("auth expired", "bad token", "api key revoked", "authentication error"):
             exc = fehler(dict(messages=[dict(type="room.status", data=dict(state="ended", message=t))]))
             self.assertEqual(str(exc), "anbieter_fehler", t)
             self.assertFalse(e._ablehnung_in_kette(OSError(t)), t)
+
+
+RISIKO = ("verification is required", "logged out", "CaptchaRequired", "captcha_required", "reCAPTCHA",
+          "error 4030004 seen", "userLoggedOut", "Verification pending", "captcha: false", "log out")
+
+
+def _orte(t):
+    """Steuer-Textfeld bei connected und ended, Fehlermeldung, heartbeat/workerInfo, Unterobjekt, Rahmen."""
+    return (dict(messages=[dict(type="room.status", data=dict(state="connected", message=t))]),
+            dict(messages=[dict(type="room.status", data=dict(state="ended", reason=t))]),
+            dict(messages=[dict(type="room.error", data=dict(reason=t))]),
+            dict(type="heartbeat", data=dict(schemaVersion="v3", reason=t)),
+            dict(messages=[dict(type="workerInfo", data=dict(detail=dict(info=dict(text=t))))]),
+            dict(reason=t, messages=[msg()]))
+
+
+class _Grund(Exception):
+    """Schliesscode mit Grund (wie websockets ConnectionClosed.rcvd)."""
+    def __init__(self, code, reason=""):
+        super().__init__("x")
+        from types import SimpleNamespace
+        self.rcvd = SimpleNamespace(code=code, reason=reason)
+
+
+class Out63(unittest.TestCase):
+    def test_risiko_signale_ueberall_sofort_stopp(self):
+        # Punkt 1: Betreiberregel Captcha, 4030004, Verifikation, Logout = sofort Stopp, jede Schreibweise
+        for t in RISIKO:
+            for frame in _orte(t):
+                self.assertEqual(str(fehler(frame)), "ablehnungshinweis", (t, frame))
+            self.assertTrue(e._ablehnung_in_kette(OSError(t)), t)
+
+    def test_risiko_signale_ohne_fehltreffer(self):
+        for t in ("catalog output", "logbook outline", "id 74030004123"):
+            for frame in _orte(t)[:2]:
+                self.assertNotEqual(str(fehler(frame)), "ablehnungshinweis", (t, frame))
+
+    def test_wartung_mit_vorlauf(self):
+        # Punkt 3: heartbeat/workerInfo laufen durch denselben Vorlauf wie error
+        for typ in ("heartbeat", "workerInfo"):
+            for t in ("captcha", "too many requests"):
+                meldung = dict(type=typ, data=dict(detail=dict(info=dict(text=t))))
+                for frame in (meldung, dict(messages=[meldung])):
+                    self.assertEqual(str(fehler(frame)), "ablehnungshinweis", (typ, t))
+
+    def test_wartung_zahl_nur_unter_statusschluessel(self):
+        # Punkt 4: connection: [403] ist kein Ablehnungscode
+        for typ in ("heartbeat", "workerInfo"):
+            for frame in (dict(type=typ, data=dict(schemaVersion="v3", connection=[403])),
+                          dict(type=typ, data=dict(schemaVersion="v3", connection=dict(peers=[429, 4403])))):
+                self.assertNotEqual(str(fehler(frame)), "ablehnungshinweis", frame)
+            self.assertEqual(str(fehler(dict(type=typ, data=dict(schemaVersion="v3", status=[403])))),
+                             "ablehnungshinweis")
+
+    def test_verneinte_saetze_halten_nicht(self):
+        # Punkt 5: nur fuer die Satzliste
+        for t in ("authentication required: false", "token expired: false", "token expired=false",
+                  "no unauthorized requests detected", "not forbidden"):
+            frame = dict(messages=[dict(type="room.status", data=dict(state="connected", message=t))])
+            self.assertNotEqual(str(fehler(frame)), "ablehnungshinweis", t)
+            self.assertFalse(e._ablehnung_in_kette(OSError(t)), t)
+        self.assertEqual(str(fehler(dict(messages=[dict(type="room.status", data=dict(
+            state="connected", message="token expired: true"))]))), "ablehnungshinweis")
+
+    def test_allgemeine_fehlerwoerter_unklar(self):
+        # Punkt 6: Versuch endet, Alarm, kein Dauerhalt
+        for t in ("request rejected", "throttled", "access restricted", "account suspended", "upstream failure"):
+            exc = fehler(dict(messages=[dict(type="room.status", data=dict(state="connected", message=t))]))
+            self.assertIsInstance(exc, e.EulerAnbieterFehler, t)
+            self.assertEqual(str(exc), "anbieter_fehler", t)
+
+
+@patch("websockets.sync.client.connect")
+@patch("zoe_euler.time.time_ns", return_value=T0637.NOW * 1000000)
+class Out63Schliesscode(unittest.TestCase):
+    def lauf(self, connect, fehlerobjekt):
+        ws = MagicMock()
+        ws.recv.side_effect = [json.dumps(dict(messages=[msg()])), fehlerobjekt]
+        connect.return_value.__enter__.return_value = ws
+        with tempfile.TemporaryDirectory() as tmp:
+            return T0637.run(tmp, reserve=MagicMock(return_value=True))
+
+    def test_kette_unabhaengig_vom_code(self, clock, connect):
+        # Punkt 2: 4006 mit Grund "captcha" ist ein Stopp, kein source_stop_unknown
+        for code in (4006, 4555, 1011, 1000):
+            with self.assertRaises(e.EulerUngeprueft, msg=code) as c:
+                self.lauf(connect, _Grund(code, "captcha"))
+            self.assertEqual(str(c.exception), "ablehnungshinweis", code)
+
+    def test_code_als_text(self, clock, connect):
+        with self.assertRaises(e.EulerAbgelehnt):
+            self.lauf(connect, _Grund("4403"))
+        with self.assertRaises(e.EulerUngeprueft) as c:
+            self.lauf(connect, _Grund("4006"))
+        self.assertEqual(str(c.exception), "source_stop_unknown")
 
 if __name__ == "__main__":
     unittest.main(verbosity=1)

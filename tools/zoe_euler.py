@@ -954,8 +954,10 @@ _ABLEHNUNG_SAETZE = re.compile(
     r"|too[ _-]?many[ _-]?requests|logout)\b")
 # Sonstiger Fehlertext in Steuer-Textfeldern (state/reason/message): UNKLAR, nie Dauerhalt (TEXTREGEL-B).
 # Auch ein reiner Zahlentext gehoert dazu (ein Code zaehlt nur in einem Status-/Codefeld).
+# out63 Punkt 6: allgemeine Fehlerwoerter (rejected, throttled, restricted, suspended ...) ebenfalls unklar
 _STEUER_FEHLERTEXT = re.compile(r"(?i)error|fail|exception|denied|refused|invalid|expired|blocked|banned"
-                                r"|unauthori|verif|required|revoked|\bbad\b|\A\s*\d+\s*\Z")
+                                r"|unauthori|verif|required|revoked|\bbad\b|rejected|throttled|restricted"
+                                r"|suspended|\A\s*\d+\s*\Z")
 _KEIN_FEHLER = re.compile(r"(?i)\b(?:no|0)\s+(?:errors?|failures?|exceptions?)\b"
                           r"|\b(?:errors?|failures?|exceptions?)\s*[:=]\s*0\b")
 
@@ -965,12 +967,43 @@ def _sonstiger_fehlertext(wert) -> bool:
     return bool(_STEUER_FEHLERTEXT.search(_KEIN_FEHLER.sub("", str(wert))))
 
 
+# out63 Punkt 1: Nesips Betreiberregel "Captcha, 4030004, Verifikation, Logout = sofort Stopp". Diese vier
+# Risiko-Signale gelten in JEDER Schreibweise und ohne Verneinungsausnahme: camelCase wird getrennt, alles klein,
+# jedes Nicht-Buchstaben-/Nicht-Ziffern-Zeichen wird Leerzeichen (CaptchaRequired, captcha_required, reCAPTCHA,
+# "verification is required", "logged out", "userLoggedOut").
+_RISIKO_VERIFIKATION = re.compile(r"verification ?(?:is ?)?(?:required|needed|failed|pending)")
+_RISIKO_LOGOUT = re.compile(r"\blog(?:ged)? ?out\b")
+_RISIKO_CODE = re.compile(r"(?<!\d)4030004(?!\d)")   # ohne Ziffernnachbarn: keine Teilfolge einer langen Raumnummer
+
+
+def _risikosignal(text) -> bool:
+    if type(text) is not str:
+        return False
+    if _RISIKO_CODE.search(text):
+        return True
+    n = re.sub(r"[^a-z0-9]+", " ", re.sub(r"(?<=[a-z0-9])(?=[A-Z])", " ", text).casefold())
+    return "captcha" in n or bool(_RISIKO_VERIFIKATION.search(n) or _RISIKO_LOGOUT.search(n))
+
+
+# out63 Punkt 5: ein Satz der Liste zaehlt nicht, wenn er verneint ist ("no ..."/"not ...") oder direkt danach
+# ": false" bzw. "=false" folgt. Gilt NUR fuer die Satzliste, nie fuer die vier Risiko-Signale.
+_VERNEINT_DAVOR = re.compile(r"(?i)\b(?:no|not)\s+\Z")
+_FALSCH_DANACH = re.compile(r"(?i)\s*[:=]\s*false\b")
+
+
 def _ablehnungstext(text):
-    """Nur die feste Satzliste (b), in jedem Text; Codes gehoeren zu _ablehnungscode (nur in Status-/Codefeldern)."""
+    """Risiko-Signale (immer) und feste Satzliste (b, ohne Verneinung), in jedem Text; Codes gehoeren zu
+    _ablehnungscode (nur in Status-/Codefeldern)."""
     if type(text) is not str:
         return False
     ohne_url = re.sub(r"""(?i)(?:wss?|https?)://[^\s"',}]+""", "", text)
-    return bool(_ABLEHNUNG_SAETZE.search(ohne_url))
+    if _risikosignal(ohne_url):
+        return True
+    for m in _ABLEHNUNG_SAETZE.finditer(ohne_url):
+        if _VERNEINT_DAVOR.search(ohne_url[:m.start()]) or _FALSCH_DANACH.match(ohne_url, m.end()):
+            continue
+        return True
+    return False
 
 
 def _ablehnungscode(wert):
@@ -1031,7 +1064,8 @@ def _wartungsstatus(obj, typ, statusfelder, fehlerfelder, textfelder, diag=None)
         if type(wert) not in (str, int):
             raise EulerUngeprueft("invalid_status")
         # out57 Punkt 2: heartbeat/workerInfo mit derselben (engen) Zugangsregel wie die Steuerdaten
-        if _ablehnungstext(wert) or (name in statusfelder + ("errorCode", "listeneintrag") and _ablehnungscode(wert)):
+        # out63 Punkt 4: Zahlen nur direkt unter Statusschluesseln (nie als listeneintrag, z. B. connection: [403])
+        if _ablehnungstext(wert) or (name in statusfelder + ("errorCode",) and _ablehnungscode(wert)):
             raise EulerUngeprueft("ablehnungshinweis")
         text = str(wert).strip().lower()
         if name in fehlerfelder + ("errorCode",):
@@ -1110,13 +1144,14 @@ def _kontrollstatus_innen(frame):
         typ = msg.get("type")
         # out51 Punkt 1: zuerst die ganze Steuerstruktur auf Ablehnung pruefen (auch Listen und Statuslisten),
         # erst danach invalid_status/anbieter_fehler. Nutzdaten (Webcast, roomInfo) nur auf der Huelle, nie Raumtexte;
-        # heartbeat/workerInfo prueft _wartungsstatus ohnehin strukturiert (Messreihen ausgenommen).
-        if typ not in ("heartbeat", "workerInfo"):
-            nutz = isinstance(typ, str) and (typ.startswith("Webcast") or typ == "roomInfo")
-            # out56 Punkt 2: Steuerdaten und Rahmen zusaetzlich mit dem Zugangsmuster (auth, credentials, token ...)
-            if _ablehnung_tief({k: v for k, v in msg.items() if k != "messages" and not (nutz and k == "data")},
-                               zugang=typ in _STEUERTYPEN or msg is frame, nur_felder=nutz):
-                raise EulerUngeprueft("ablehnungshinweis")
+        # out63 Punkt 3: heartbeat/workerInfo laufen durch denselben Vorlauf (Satzliste und Risiko-Signale in jedem
+        # Text, Codes nur unter Statusschluesseln; Messreihen ausgenommen). Eine zu grosse Wartungsmeldung ist hier
+        # kein Formfehler (bei_grenze=False); ihre Felder prueft danach _wartungsstatus wie bisher.
+        wartung = typ in ("heartbeat", "workerInfo")
+        nutz = isinstance(typ, str) and (typ.startswith("Webcast") or typ == "roomInfo")
+        if _ablehnung_tief({k: v for k, v in msg.items() if k != "messages" and not (nutz and k == "data")},
+                           nur_felder=nutz, bei_grenze=False if wartung else None):
+            raise EulerUngeprueft("ablehnungshinweis")
         if typ is not None and not isinstance(typ, str):
             raise EulerUngeprueft("invalid_status")
         if typ in ("heartbeat", "workerInfo"):
@@ -1614,16 +1649,19 @@ def probe(room, handle, api_key, *, control_dir, approved, reserve_once, watchli
         code = getattr(getattr(exc, "rcvd", None), "code", None)
         if code is None:
             code = getattr(getattr(exc, "response", None), "status_code", None)
-        if (code is None or code in NORMALES_ENDE) and _ablehnung_in_kette(exc):
+        if type(code) is str and code.strip().isdigit() and len(code.strip()) <= 9:
+            code = int(code)                           # out63 Punkt 2: Code als Text ("4403") wie eine Zahl
+        if type(code) is int and code in ABLEHNUNGS_CODES:
+            raise EulerAbgelehnt(f"source_stop_{code}") from None
+        if _ablehnung_in_kette(exc):
+            # out63 Punkt 2: die Kette (Satzliste, Risiko-Signale) IMMER pruefen, unabhaengig vom Code (z. B. 4006
+            # mit Grund "captcha")
             raise EulerUngeprueft("ablehnungshinweis") from None
         if type(code) is int and opened and code in NORMALES_ENDE:
             # Abgleich 04 (BEFUND_EULER_WS 6.8): 1000 NORMAL, 4005 STREAM_END, 4404 NOT_LIVE sind keine
             # Ablehnung. Die Verbindung bestand und endete regulaer: Zustand "verbunden" mit Ende-Grund.
             # 0641: verbunden nur mit Raumbeleg, sonst ungeprueft (auch bei normalem Ende)
             return ergebnis(ende=f"normal_{code}")
-        if type(code) is int and code in ABLEHNUNGS_CODES:
-            # TEXTREGEL-B (a): nur feste Ablehnungscodes als Schliesscode stoppen dauerhaft
-            raise EulerAbgelehnt(f"source_stop_{code}") from None
         if type(code) is int:
             # TEXTREGEL-B: alle uebrigen Codes (auch 4006/4408/4555, 1011, HTTP 404/500) sind unklar: nur der Versuch
             # endet, Alarm, kein Dauerhalt (UNKLAR_OHNE_ABLEHNUNG)
