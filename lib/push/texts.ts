@@ -73,7 +73,9 @@ export const PUSH_TEXT = {
   "test": "Testmodus · fiktives Testprofil · nichts geht an TikTok",
   "loading": "Wird geladen …",
   "checkTitle": "Bitte prüfen",
-  "agency": "ZOE Star Agency"
+  "agency": "ZOE Star Agency",
+  // Push 26.12.: gleicher Satz wie im Begleittext (lib/push/dates.ts), steht über der Zeitauswahl
+  "linkOnly": "Wichtig: Einen Push gibt es nur, wenn du deine Zeiten über diesen Link einträgst. Ohne Eintrag über den Link gibt es in dieser Woche keinen Push, eine Nachricht im Chat reicht nicht."
  },
  "FR": {
   "t": [

@@ -39,6 +39,8 @@ test('Mittwoch bis Sonntag, Frist Montag 00 Uhr in Berlin',()=>{
  assert.equal(pushDates(w,'DE').end,'2026-12-27')
  assert.equal(testWeek(new Date('2026-12-20T23:00:00Z')),w)
  assert.match(personalMessage(w,'DE','LINK'),/endgültig/)
+ // Push 26.12.: Hinweis direkt vor dem Link, nur der Eintrag über den Link zählt (Bild nennt eine andere Frist)
+ assert.match(personalMessage(w,'DE','LINK'),/„Diese Woche kein Push“ wählen\.\n\nWichtig: Einen Push gibt es nur, wenn du deine Zeiten über diesen Link einträgst\. Ohne Eintrag über den Link gibt es in dieser Woche keinen Push, eine Nachricht im Chat reicht nicht\. Hier ist dein persönlicher Link mit allen Tipps zur Vorbereitung\.\n\nLINK$/)
 })
 test('Frist bei Sommerzeitwechsel',()=>{
  assert.equal(pushDeadline('2026-04-01').toISOString(),'2026-03-29T22:00:00.000Z')
@@ -53,4 +55,13 @@ test('Push-Zeiten, Absage und ungültige Uhrzeit',()=>{
 test('LIVE-Start am Vortag, Yang erhält tatsächliche Push-Zeit',()=>{
  assert.deepEqual(liveWindow('00:00',0),{from:'23:45',fromDay:-1,to:'23:50',toDay:-1})
  assert.deepEqual(yangLines([{handle:'probe',slots:['00:00','','','','20:30']}],'2026-12-23'),['probe+23.12.2026+00:00','probe+27.12.2026+20:30'])
+})
+test("Seite /push: Hinweis „nur über den Link“ steht über der Zeitauswahl und gleicht dem Begleittext", async () => {
+ const {PUSH_TEXT}=await pure("lib/push/texts.ts")
+ const satz=PUSH_TEXT.DE.linkOnly
+ assert.equal(satz,"Wichtig: Einen Push gibt es nur, wenn du deine Zeiten über diesen Link einträgst. Ohne Eintrag über den Link gibt es in dieser Woche keinen Push, eine Nachricht im Chat reicht nicht.")
+ assert.ok(personalMessage('2026-12-30','DE','LINK').includes(satz), "Begleittext und Seite weichen ab")
+ const src=readFileSync("app/push/PushLink.tsx","utf8")
+ const form=src.indexOf('<form id="slots"'), hint=src.indexOf('{"linkOnly" in T && <p className="note">{T.linkOnly}</p>}'), felder=src.indexOf("<PushFields", form)
+ assert.ok(form>0 && hint>form && felder>hint, "Hinweis nicht zwischen Formularanfang und Zeitauswahl")
 })
