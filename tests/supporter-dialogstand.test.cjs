@@ -267,3 +267,18 @@ test("Veralteter Feed: gespeicherte Treffer nur im Dialog und ohne LIVE-Link",as
  assert.match(ui.html(),/@probe_a\/live/)
  assert.doesNotMatch(ui.html(),/@probe_b/)
 })
+
+test("Veraltete Daten bedeuten keine Entwarnung, mit und ohne gespeicherten Treffer", async () => {
+  for (const history of [[], [{handle:"probe_b", at:100000}]]) {
+    const ui = await mount({feedOK:false, alerts:null, alertState:{state:"aktiv"},
+      alertHistory:history, feedLastSuccessAt:60000}, "today");
+    ui.open();
+    assert.match(ui.html(), /Neue Alarme lassen sich derzeit nicht zuverlässig prüfen/);
+    assert.match(ui.html(), /Letzter erfolgreicher Scout-Feed/);
+    assert.doesNotMatch(ui.html(), /keine neuen Alarme|veraltet seit|tiktok[.]com|keine bestätigten/i);
+    assert.equal(ui.html().includes("@probe_b"), history.length > 0);
+    await ui.update({feedOK:true, alerts:[], alertState:{state:"aktiv", roomWs:"ok", visits:0, gifts:0}});
+    assert.doesNotMatch(ui.html(), /nicht zuverlässig prüfen|@probe_b/);
+    assert.match(ui.html(), /Aktuell keine bestätigten Geschenke/);
+  }
+});
