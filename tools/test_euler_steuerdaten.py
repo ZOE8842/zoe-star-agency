@@ -1,10 +1,35 @@
 """Reine Empfaengerpruefung mit kuenstlichen Euler-Buendeln."""
 import unittest
+from unittest.mock import patch
 
 import zoe_euler as e
+from test_zoe_euler import NOW, LIST, context, msg
 
 
 class Steuerdaten(unittest.TestCase):
+    def test_lesezeit_vor_watchlistfilter_bis_zum_abbruch(self):
+        room = context()
+        room.connected = NOW
+        person = msg(1, "Member", action=1)
+        person["data"]["user"]["secUid"] = "X" * 40
+        with patch.object(e.time, "monotonic_ns", side_effect=[n * 1_000_000 for n in (1000, 1100, 2500, 3000)]):
+            with self.assertRaisesRegex(RuntimeError, "room_stopped"), e._Lesezeit(room):
+                rows = room.convert(dict(messages=[person, msg(2)]), LIST, NOW, realtime=True)
+                self.assertEqual(len(rows["events"]), 1)
+                room.convert(dict(messages=[dict(type="room.status", data=dict(state="ended"))]), LIST, NOW)
+        self.assertEqual(room.lesestatistik, dict(start_utc_ms=NOW, lesen_ms=2000, erstbeleg_ms=100,
+                                               letzter_beleg_ms=1500, belege=2, mitglied=1, geschenk=1))
+        self.assertIsNone(room.lesezeit)
+
+    def test_leerer_socket_und_replay_ohne_beleg(self):
+        room = context()
+        room.connected = NOW
+        with e._Lesezeit(room):
+            room.convert(dict(messages=[msg()]), LIST, NOW, realtime=False)
+        self.assertIsNone(room.lesestatistik["erstbeleg_ms"])
+        self.assertIsNone(room.lesestatistik["letzter_beleg_ms"])
+        self.assertEqual(room.lesestatistik["belege"], 0)
+
     def test_authfehler_trotz_raumende(self):
         for state in ("ended", "connected"):
             for text in ("authentication error", "AUTHORIZATION_ERROR", "authenticationError", "auth error",

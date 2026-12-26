@@ -152,6 +152,50 @@ class Aufrufer(unittest.TestCase):
         self.assertEqual((row["service"], row["market"], row["state"]), ("room_euler", "DE", "ok"))
         self.assertNotIn(GEHEIM, json.dumps(erg) + json.dumps(self.health))
 
+    def test_lesezeit_nur_lokal_ohne_rohdaten(self):
+        class Leser(FakeZE):
+            def euler_einmal(self, room, *args, **kw):
+                room.connected = T.NOW
+                with E._Lesezeit(room):
+                    erg = super().euler_einmal(room, *args, **kw)
+                room.lesestatistik["privat"] = GEHEIM
+                return erg
+        self.zuteilen([raum()])
+        erg = self.lauf(Leser())
+        text = (self.kontroll / "lesezeit.json").read_text()
+        self.assertNotIn(GEHEIM, text)
+        self.assertNotIn(T.ROOM, text)
+        self.assertNotIn("lesen_ms", json.dumps([erg, self.health]))
+        self.assertEqual(json.loads(text)[0]["markt"], "DE")
+        self.assertEqual(erg["versand"]["bestaetigt"], 1)
+
+    def test_lesezeit_defekte_datei_laesst_import_weiterlaufen(self):
+        class Leser(FakeZE):
+            def euler_einmal(self, room, *args, **kw):
+                room.connected = T.NOW
+                with E._Lesezeit(room):
+                    return super().euler_einmal(room, *args, **kw)
+        self.zuteilen([raum()])
+        ziel = self.kontroll / "lesezeit.json"
+        ziel.write_text("kaputt")
+        erg = self.lauf(Leser())
+        self.assertIn("lesezeit_fehlt", self.alarme)
+        self.assertEqual(ziel.read_text(), "kaputt")
+        self.assertEqual(erg["versand"]["bestaetigt"], 1)
+        self.assertFalse(erg["halt"])
+
+    def test_lesezeit_begrenzt_und_saeubert_bestand(self):
+        self.kontroll.mkdir()
+        ziel = self.kontroll / "lesezeit.json"
+        messung = dict(start_utc_ms=T.NOW, lesen_ms=1050, erstbeleg_ms=None, letzter_beleg_ms=None,
+                       belege=0, mitglied=0, geschenk=0)
+        ziel.write_text(json.dumps([dict(messung, markt="DE", name=GEHEIM)] * 576))
+        self.assertTrue(A.lesezeit_festhalten(self.kontroll, "FR", messung))
+        self.assertNotIn(GEHEIM, ziel.read_text())
+        daten = json.loads(ziel.read_text())
+        self.assertEqual(len(daten), 576)
+        self.assertEqual(daten[-1], dict(messung, markt="FR"))
+
     def test_unvollstaendige_watchlist_kein_ok(self):
         self.zuteilen([raum()])
         erg = self.lauf(FakeZE(watch=False))
