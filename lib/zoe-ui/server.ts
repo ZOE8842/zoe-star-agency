@@ -243,6 +243,20 @@ export async function loadRoster(sb: SupabaseClient, market: ZoeMarket, now: num
   }
 }
 
+// known und rosterExtra sind je Markt disjunkt. Der Bestandszähler nennt keine Identitäten.
+function rosterNotice(roster: Extract<RosterState, { kind: "ok" }>, total: number, snaps: SnapState): string {
+  const extra = total - roster.handles.length;
+  const snapshot = snaps.kind === "ok" ? snaps.rows[0] : undefined;
+  let text = ` Alle Creator · ${total} ${total === 1 ? "Profil" : "Profile"} vor Filtern.` +
+    ` Kartenabgleich vom ${formatLocal(roster.at, TZ)} · ${roster.handles.length} ${roster.handles.length === 1 ? "Profil" : "Profile"}.`;
+  if (extra > 0) text += ` Dazu ${extra} ${extra === 1 ? "weiteres Profil" : "weitere Profile"} aus den LIVE-Listen der letzten ${OWN_HISTORY_DAYS} Tage.`;
+  if (snapshot?.live_total == null) return text;
+  text += ` Backstage meldet insgesamt ${snapshot.live_total} (Stand ${formatLocal(snapshot.scraped_at, TZ)}).`;
+  if (snapshot.live_total > total) text += " Die Profilliste ist noch unvollständig.";
+  if (snapshot.live_total < total) text += " Die Profilliste enthält mehr Einträge als der gemeldete Bestand.";
+  return text;
+}
+
 // Update 6: offener oder laufender Aktualisierungsauftrag (0076) fuer Jetzt LIVE dieses Markts?
 // Fehlt 0076 oder scheitert der Abruf: false (dann bleibt die bisherige Anzeige "veraltet").
 async function refreshPending(sb: SupabaseClient, market: ZoeMarket, now: number): Promise<boolean> {
@@ -1129,8 +1143,7 @@ async function zoeQueryDataInner(
       own.text +
       (req.view === "own"
         ? roster && roster.kind === "ok"
-          ? ` Alle Creator: ${new Set([...known, ...roster.handles]).size} Profile aus dem Backstage-Creator-Bestand (Abgleich ${formatLocal(roster.at, TZ)}) und den LIVE-Listen der letzten ${OWN_HISTORY_DAYS} Tage` +
-            (snaps.kind === "ok" && snaps.rows[0].live_total != null ? `, Backstage meldet ${snaps.rows[0].live_total} im Bestand.` : ".")
+          ? rosterNotice(roster, known.size + rosterExtra.length, snaps)
           : ` Weitere Creator = in den letzten ${OWN_HISTORY_DAYS} Tagen laut Backstage LIVE gelistet, keine vollständige Creator-Liste. ${roster && roster.kind === "none" ? roster.reason : ""}`
         : "");
   }

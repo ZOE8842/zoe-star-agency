@@ -756,3 +756,21 @@ test('Pruefhinweis: positives Backstage-Profil bleibt ohne Frei-Status und ohne 
   }
  }
 })
+
+test('Alle Creator trennt Karten, zusätzliche LIVE-Profile und Backstage-Bestand vor Filtern',async()=>{
+ for(const market of ['DE','FR'])for(const live_total of [4,3,2,null]){
+  const row={scraped_at:at,logical_today_start:'2026-12-22T00:00:00Z',live_count:2,live_total,live_status:'listed',live_list_complete:true,
+   live_now:[{username:'own_fixture',diamonds:12},{username:'live_only',diamonds:1}]}
+  const cards=['own_fixture','card_only','@CARD_ONLY'].map(tiktok_handle_normalized=>({
+   market,tiktok_handle_normalized,synced_at:'2026-12-21T17:10:00Z',management_period_end:null}))
+  const db=fake(market,null,'ok',undefined,at,at,{creator_backstage_meta:cards,backstage_overview_snapshots:[row],live_team_backstage:[]})
+  const r=await zoeQueryData(db,{market,view:'own',search:'card_only',only:false,order:'diamonds',offset:0,limit:30},now,'test_viewer')
+  assert.equal(r.ok,true)
+  const msg=r.data.notice
+  assert.match(msg,/3 Profile vor Filtern.*Kartenabgleich.*18:10 · 2 Profile.*Dazu 1 weiteres Profil aus den LIVE-Listen/)
+  assert.equal(msg.includes('Backstage meldet insgesamt'),live_total!==null)
+  if(live_total!==null)assert.match(msg,/Backstage meldet insgesamt .*22:39/)
+  assert.equal(msg.includes('unvollständig'),live_total===4)
+  assert.equal(msg.includes('mehr Einträge'),live_total===2)
+ }
+})
