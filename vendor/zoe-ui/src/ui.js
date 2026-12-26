@@ -75,7 +75,10 @@ function mount(el,api,opts={}){
  const links=Array.isArray(opts.links)?opts.links.filter(l=>l&&typeof l.href==='string'&&/^\/(?!\/)[A-Za-z0-9._\/?=&-]*$/.test(l.href)&&typeof l.label==='string').slice(0,10):[];
  const linkLine=l=>`<a class="line" href="${esc(l.href)}">${ic(l.icon||'ChevronLeft',21)}<div><strong>${esc(l.label)}</strong><small>${esc(l.sub||'')}</small></div>${ic('ChevronRight',18)}</a>`;
  const staleAfter=Number.isFinite(api.staleAfterMs)&&api.staleAfterMs>0?api.staleAfterMs:180000;
- const hhmm=t=>new Date(t).toLocaleTimeString('de-DE',{hour:'2-digit',minute:'2-digit'});
+ /* Komplettcheck 97 S7: alle Uhrzeiten in Berliner Zeit (nicht Gerätezeit). Liegt der Zeitpunkt nicht am heutigen
+    Berliner Tag, steht das Datum davor ("25.12. 22:12"), damit ein Stand von gestern nicht wie heute aussieht. */
+ const berlinTag=t=>new Date(t).toLocaleDateString('de-DE',{timeZone:'Europe/Berlin'});
+ const hhmm=t=>{const d=new Date(t);if(!Number.isFinite(d.getTime()))return '–';const hm=d.toLocaleTimeString('de-DE',{timeZone:'Europe/Berlin',hour:'2-digit',minute:'2-digit'});return berlinTag(d)===berlinTag(Date.now())?hm:d.toLocaleDateString('de-DE',{timeZone:'Europe/Berlin',day:'2-digit',month:'2-digit'})+' '+hm};
  const limit=24;
  const photo=p=>p.photo!=null&&api.demo?`<span class="portrait" style="--x:${p.photo%4*100/3}%;--y:${Math.floor(p.photo/4)*50}%"></span>`:p.avatar&&/^https:\/\//.test(p.avatar)?`<img class="portrait" src="${esc(p.avatar)}" alt="" referrerpolicy="no-referrer">`:`<span class="portrait placeholder">${esc(p.handle.slice(0,2).toUpperCase())}</span>`;
  const avatar=p=>`<span class="avatar">${photo(p)}</span>`;
@@ -424,7 +427,7 @@ function mount(el,api,opts={}){
     "Gegen Vorwoche", darunter ALLE Tageskennzahlen: Kennzahlen der jüngsten Messung
     (live_day_values.metrics, Vergleich = same_period laut Backstage, Zeitraum nicht belegt) und die
     Overview-Kacheln. Fehlende Werte "–" mit Grund, nie 0. Alle Fremdtexte über esc(). */
- const bhm=t=>Number.isFinite(t)?new Date(t).toLocaleTimeString('de-DE',{timeZone:'Europe/Berlin',hour:'2-digit',minute:'2-digit'}):'–';
+ const bhm=t=>Number.isFinite(t)?hhmm(t):'–';/* S7: Berliner Zeit, ab Tageswechsel mit Datum */
  function uval(v,unit){
  if(v==null||!Number.isFinite(Number(v)))return '–';
  const n=Number(v);

@@ -11,3 +11,20 @@ test("S6: aktiver Menüpunkt trägt aria-current (Seitenleiste und untere Leiste
   const cur = ui.indexOf("aria-current", nav);
   assert.ok(nav > 0 && cur > nav && cur - nav < 900);
 });
+
+test("S7: Uhrzeiten in Berliner Zeit, ab Tageswechsel mit Datum, unabhängig von der Gerätezeit", () => {
+  const i = ui.indexOf(" const berlinTag=");
+  const j = ui.indexOf("\n", ui.indexOf(" const hhmm=", i));
+  const code = ui.slice(i, j).replace(/\r/g, "");
+  assert.match(code, /timeZone:'Europe\/Berlin'/);
+  // Ausführen mit fester "jetzt"-Zeit: 26.12.2026 07:30 UTC = 08:30 Berlin
+  const NOW = Date.parse("2026-12-26T07:30:00Z");
+  const RealDate = Date;
+  class FakeDate extends RealDate { constructor(...a) { super(...(a.length ? a : [NOW])); } static now() { return NOW; } }
+  const hhmm = new Function("Date", code + "\nreturn hhmm;")(FakeDate);
+  assert.equal(hhmm(Date.parse("2026-12-26T06:10:00Z")), "07:10", "heute: nur Uhrzeit, Berliner Zeit");
+  assert.equal(hhmm(Date.parse("2026-12-25T21:12:00Z")), "25.12. 22:12", "gestern: mit Datum");
+  assert.equal(hhmm(Date.parse("2026-12-25T23:30:00Z")), "00:30", "nach Mitternacht Berlin: heute");
+  assert.equal(hhmm(NaN), "–");
+  assert.match(ui, /const bhm=t=>Number\.isFinite\(t\)\?hhmm\(t\):'–';/);
+});
