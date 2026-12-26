@@ -25,7 +25,7 @@ const Snapshot = z.object({
   groups: z.array(z.object({ market: Market, label: z.string().max(80), current: z.boolean(), ids: z.array(z.string().min(1).max(40)) })).max(20),
   people: z.array(z.object({
     market: Market,
-    id: z.string().regex(/^[0-9]{5,25}$/),
+    id: z.string().regex(/^([0-9]{5,25}|@[a-z0-9._]{1,24})$/), // 0102: Backstage-ID oder @handle (ohne Backstage-ID)
     handle: z.string().regex(HANDLE_RE),
     active: z.boolean(),
     extra: z.boolean().optional(),
