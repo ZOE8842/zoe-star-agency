@@ -137,7 +137,7 @@ test('Oberchat 24.12.: Texte ohne Mitgliedschaftsbehauptung, Quelle benannt; Bun
     assert.doesNotMatch(t, /aktuell kein Live-Nachweis|nicht im Bestand/)
     assert.doesNotMatch(t, /s\.agency\|\|'nicht belegt'/)
   }
-  assert.match(fs.readFileSync('components/zoe-ui/ZoeOverlay.tsx', 'utf8'), /src="\/zoe-ui\/zoe\.js\?v=99-supporterweg"/)
+  assert.match(fs.readFileSync('components/zoe-ui/ZoeOverlay.tsx', 'utf8'), /src="\/zoe-ui\/zoe\.js\?v=101-komplettcheck"/)
   const k = fs.readFileSync('lib/sync/live-rooms.ts', 'utf8')
   assert.doesNotMatch(k, /Der 10-Min\.-Leser ist aus, live_team_backstage veraltet daher/)
 })
