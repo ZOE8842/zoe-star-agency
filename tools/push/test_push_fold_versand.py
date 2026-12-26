@@ -9,6 +9,8 @@ sys.path.insert(0, str(Path(__file__).parent))
 import push_fold_versand as pv  # noqa: E402
 import tempfile  # noqa: E402
 pv.PROTOKOLL = Path(tempfile.gettempdir()) / "push_fold_test.log"   # Tests schreiben nie ins echte Versandprotokoll
+_TEST_LAUFZEIT = Path(tempfile.mkdtemp(prefix="push_fold_test_"))   # 00: alle Laufzeitpfade auf Temp
+pv.LAUFZEIT, pv.FEHLERBILDER, pv.BILD_STATUS = _TEST_LAUFZEIT, _TEST_LAUFZEIT / "fehlerbilder", _TEST_LAUFZEIT / "bild_status.json"
 
 LINK = "https://www.zoe-star.de/push#GEHEIMEKENNUNG_abcdefghijklmnop"
 
