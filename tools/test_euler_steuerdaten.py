@@ -7,6 +7,54 @@ from test_zoe_euler import NOW, LIST, context, msg
 
 
 class Steuerdaten(unittest.TestCase):
+    def test_rauminfo_vergleich_ohne_rohdaten_oder_freigabe(self):
+        for info, erwartet, empfangen in ((None, None, None), ("123", False, True), ("456", True, False)):
+            room = context()
+            room.base["room_id"] = "456"
+            room.connected = NOW
+            messages = [dict(type="roomInfo", data=dict(roomInfo=dict(id=info))),
+                        msg(kind="LinkMicBattle", common=dict(roomId="123"))]
+            zeit = e._Lesezeit(room)
+            with self.assertRaisesRegex(RuntimeError, "^wrong_room$"), zeit:
+                room.convert(dict(messages=messages), LIST, NOW, realtime=True)
+            self.assertIsNone(zeit.info_id)
+            daten = room.lesestatistik
+            self.assertIs(daten["info_soll"], erwartet)
+            self.assertIs(daten["info_ist"], empfangen)
+            self.assertEqual((daten["gruppe"], daten["stellen"], daten["belege"]), ("Battle", 3, 0))
+            self.assertNotIn("LinkMicBattle", str(daten))
+            self.assertNotIn("abweichung_quelle", room.stats)
+
+    def test_raumabweichung_nur_klasse_und_weiterhin_abbruch(self):
+        soll = "7000000000000000001"
+        for quelle in ("status", "webcast"):
+            for wert, art in ((int(soll), "zahl_exakt"), (int(soll)-1, "zahl_rundungsbild"),
+                              (str(int(soll)-1), "text_rundungsbild"), (True, "format"),
+                              ("fremd", "format"), (123, "zahl_anders"), ("123", "text_anders")):
+                room = context()
+                room.base["room_id"] = soll
+                room.connected = NOW
+                nachricht = (dict(type="room.status", data=dict(state="connected", roomId=wert))
+                             if quelle == "status" else msg(common=dict(roomId=wert)))
+                with self.subTest(quelle=quelle, art=art), self.assertRaisesRegex(RuntimeError, "^wrong_room$"):
+                    with e._Lesezeit(room):
+                        room.convert(dict(messages=[nachricht]), LIST, NOW, realtime=True)
+                self.assertEqual(room.lesestatistik["abweichung_quelle"], quelle)
+                self.assertEqual(room.lesestatistik["abweichung_art"], art)
+                self.assertEqual(room.lesestatistik["belege"], 0)
+                self.assertNotIn(soll, str(room.lesestatistik))
+
+    def test_raumdiagnose_fehler_und_replay_aendern_keinen_abbruch(self):
+        for echtzeit in (False, True):
+            room = context()
+            room.connected = NOW
+            with patch.object(e, "_raumabweichung", side_effect=ValueError()) as diagnose:
+                with self.assertRaisesRegex(RuntimeError, "^wrong_room$"), e._Lesezeit(room):
+                    room.convert(dict(messages=[msg(common=dict(roomId=None))]), LIST, NOW, realtime=echtzeit)
+                self.assertEqual(diagnose.call_count, int(echtzeit))
+            self.assertNotIn("abweichung_quelle", room.lesestatistik)
+            self.assertNotIn("abweichung_art", room.lesestatistik)
+
     def test_wartung_messwerte_und_steuerlisten_getrennt(self):
         for typ in ("heartbeat", "workerInfo"):
             def signal(**d):

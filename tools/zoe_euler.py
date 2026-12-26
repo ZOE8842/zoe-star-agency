@@ -1,6 +1,7 @@
 """Euler JSON v3 -> ZOE live-rooms. No connection or writes at import time."""
 from collections import Counter
 from datetime import datetime, timezone
+from decimal import Decimal
 from http.client import HTTPSConnection
 import json
 import re
@@ -241,10 +242,60 @@ def roominfo_typen(data):
         return {"_form": "fehler"}
 
 
+def _raumabweichung(soll, ist):
+    """Nur Fehlerklasse, niemals Raumbeleg. Rundungsbild ist kein Identitaetsnachweis."""
+    if ist is None:
+        return "null"
+    if ist == "0":
+        return "text_null"
+    if type(ist) is int and ist == 0:
+        return "zahl_null"
+    if type(ist) is int:
+        if ist == int(soll):
+            return "zahl_exakt"
+        art = "zahl"
+    elif type(ist) is str and digits(ist):
+        art = "text"
+    else:
+        return "format"
+    if int(soll) > 2**53 and int(ist) == int(Decimal(repr(float(soll)))):
+        return art + "_rundungsbild"
+    return art + "_anders"
+
+
+def _nachrichtengruppe(kind):
+    if kind == "room.status":
+        return "status"
+    for name in ("Gift", "Member", "RoomUserSeq", "Like", "Chat"):
+        if kind == "Webcast" + name + "Message":
+            return name
+    for teil in ("Battle", "Link", "MultiGuest"):
+        if teil in kind:
+            return teil
+    return "sonstige"
+
+
 class _Lesezeit:
     """Zeit zwischen erfolgreichem Aufbau und Ende der Leseschleife, ohne Verbindungsabbau."""
     def __init__(self, room):
         self.room = room
+        self.info_id = None
+
+    def rauminfo(self, data):
+        # Nur die beobachtete Struktur roomInfo.id als Text, nie ein Raumbeleg.
+        info = data.get("roomInfo") if isinstance(data, dict) else None
+        wert = info.get("id") if isinstance(info, dict) else None
+        self.info_id = wert if digits(wert) else None
+
+    def abweichung(self, quelle, kind, wert):
+        soll = self.room.base["room_id"]
+        info = self.info_id
+        laenge = (len(wert) if type(wert) is str else
+                  len(str(wert)) if type(wert) is int and 0 <= wert < 10**32 else 0)
+        self.werte.update(abweichung_quelle=quelle, abweichung_art=_raumabweichung(soll, wert),
+                          gruppe=_nachrichtengruppe(kind), stellen=min(laenge, 33),
+                          info_soll=None if info is None else info == soll,
+                          info_ist=None if info is None else info == wert)
 
     def __enter__(self):
         self.room.lesestatistik = None
@@ -277,6 +328,7 @@ class _Lesezeit:
         except Exception:
             self.room.lesestatistik = None
         finally:
+            self.info_id = None
             self.room.lesezeit = None
         return False  # Die ursprüngliche Ausnahme unverändert weiterreichen.
 
@@ -344,6 +396,14 @@ class Room:
         self.seen.update(("*", k) for k in events)
         return rows
 
+    def _falscher_raum(self, quelle, kind, wert, realtime):
+        if realtime and self.lesezeit is not None:
+            try:
+                self.lesezeit.abweichung(quelle, kind, wert)
+            except Exception:
+                pass  # Auch bei defekter Diagnose gilt derselbe Abbruch.
+        raise RuntimeError("wrong_room")
+
     def _read(self, message, now, watch, realtime, metrics, events):
         kind = message["type"]
         # ROOMINFO-1848 (TESTHYPOTHESE aus SDK-Typ TikTokJsonEvent, nicht belegt, dass Euler roomInfo so schickt):
@@ -359,7 +419,7 @@ class Room:
             if not isinstance(data, dict):
                 raise RuntimeError("invalid_status")
             if data.get("roomId") not in (None, self.base["room_id"]):
-                raise RuntimeError("wrong_room")
+                self._falscher_raum("status", kind, data["roomId"], realtime)
             if data.get("state") not in ("connecting", "connected"):
                 raise RuntimeError("room_stopped")
         if kind in ("tiktok.disconnect", "decodeError"):
@@ -369,8 +429,13 @@ class Room:
         if isinstance(kind, str) and kind.startswith("Webcast") and isinstance(data, dict):
             header = data.get("common")
             if isinstance(header, dict) and header.get("roomId") not in (None, self.base["room_id"]):
-                raise RuntimeError("wrong_room")
+                self._falscher_raum("webcast", kind, header["roomId"], realtime)
         if kind == "roomInfo":
+            if realtime and self.lesezeit is not None:
+                try:
+                    self.lesezeit.rauminfo(data)
+                except Exception:
+                    self.lesezeit.info_id = None
             # ROOMINFO-DIAGNOSE: nur Pfad + Typ der ersten Nachricht; bleibt kein Raumbeleg, kein Ereignis
             self.stats["roominfo"] += 1
             if self.roominfo_typen is None:
@@ -381,7 +446,7 @@ class Room:
             return
         common = data["common"]
         if common["roomId"] != self.base["room_id"]:
-            raise RuntimeError("wrong_room")
+            self._falscher_raum("beleg", kind, common["roomId"], realtime)
         # EULER-STATUS-TEST-0641: Raumbeleg = Webcast-Nachricht mit passender common.roomId. room.status,
         # roomInfo oder workerInfo zaehlen nicht (in der Euler-Doku nicht belegt).
         self.stats["raumbeleg"] += 1

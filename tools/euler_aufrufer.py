@@ -428,6 +428,20 @@ def lesezeit_festhalten(kontroll_ordner, markt, messung, *, sperre=None):
                 daten[feld] = wert
             else:
                 raise ValueError("messwert")
+        quelle, art = werte.get("abweichung_quelle"), werte.get("abweichung_art")
+        if (type(quelle) is str and quelle in ("status", "webcast", "beleg") and type(art) is str
+                and art in ("zahl_exakt", "text_anders", "zahl_anders", "text_rundungsbild", "zahl_null", "text_null",
+                            "zahl_rundungsbild", "null", "format")):
+            daten.update(abweichung_quelle=quelle, abweichung_art=art)
+            gruppe, stellen = werte.get("gruppe"), werte.get("stellen")
+            if type(gruppe) is str and gruppe in ("status", "Gift", "Member", "RoomUserSeq", "Like",
+                                                "Chat", "Battle", "Link", "MultiGuest", "sonstige"):
+                daten["gruppe"] = gruppe
+            if type(stellen) is int and 0 <= stellen <= 33:
+                daten["stellen"] = stellen
+            for name in ("info_soll", "info_ist"):
+                if name in werte and (werte[name] is None or type(werte[name]) is bool):
+                    daten[name] = werte[name]
         return daten
 
     try:

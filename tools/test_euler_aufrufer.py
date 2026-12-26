@@ -196,6 +196,18 @@ class Aufrufer(unittest.TestCase):
         self.assertEqual(erg["versand"]["bestaetigt"], 1)
         self.assertFalse(erg["halt"])
 
+    def test_lesezeit_nur_feste_abweichungsklassen(self):
+        self.kontroll.mkdir()
+        ziel = self.kontroll / "lesezeit.json"
+        basis = dict(start_utc_ms=T.NOW, lesen_ms=1050, erstbeleg_ms=None, letzter_beleg_ms=None,
+                     belege=0, mitglied=0, geschenk=0)
+        kurz = dict(basis, abweichung_quelle="webcast", abweichung_art="zahl_exakt")
+        gut = dict(kurz, gruppe="Link", stellen=19, info_soll=True, info_ist=False)
+        fremd = dict(kurz, gruppe=GEHEIM, stellen=123456, info_soll=1, info_ist=GEHEIM)
+        for messung in (basis, gut, dict(gut, abweichung_quelle=GEHEIM), dict(gut, abweichung_art=GEHEIM), fremd):
+            self.assertTrue(A.lesezeit_festhalten(self.kontroll, "DE", messung))
+        self.assertEqual(json.loads(ziel.read_text()), [dict(x, markt="DE") for x in (basis, gut, basis, basis, kurz)])
+
     def test_lesezeit_begrenzt_und_saeubert_bestand(self):
         self.kontroll.mkdir()
         ziel = self.kontroll / "lesezeit.json"
