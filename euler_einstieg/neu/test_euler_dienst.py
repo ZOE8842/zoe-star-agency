@@ -1354,19 +1354,55 @@ class Aufgabe(unittest.TestCase):
 @patch("websockets.sync.client.connect")
 @patch("zoe_euler.time.time_ns", return_value=T.NOW * 1000000)
 class Kontingentpuffer(Basis):
-    """KONTINGENTPUFFER-1215: Puffer 36/864, Vorrang des ausgelassenen Markts, Doppelbuchungsschutz unveraendert."""
+    """KONTINGENTPUFFER-1215 / out73: Puffer 26/578, Vorrang des zuletzt nicht versuchten Markts (gesetzt erst nach
+    dem Lauf aus dem Versuchsbuch), Doppelbuchungsschutz unveraendert. Echter Aufrufer, echte Buchung."""
 
-    def zwei_raeume(self):
+    MONO = 10 ** 12                                        # feste Laufzeituhr: beide Uhren belegen das Alter
+
+    def setUp(self):
+        super().setUp()
+        uhr = patch.object(D, "_laufzeit_ms", return_value=self.MONO)
+        uhr.start()
+        self.addCleanup(uhr.stop)
+
+    def grundlage(self):
         A.einrichten(self.p.kontroll, self.p.halt, self.p.spool)
         E.VersuchsBuch(self.p.kontroll / "versuche.json").anlegen()
         self.an(self.p.schalter, self.p.freigabe_raum, self.p.freigabe_versand)
+
+    def zuteilung(self, takt, maerkte=("DE", "FR")):
+        """Neue Zuteilung je Takt mit eigenen Raeumen (ein Raum wird nie wiederholt)."""
         jetzt = datetime.fromtimestamp(T.NOW / 1000, timezone.utc)
-        self.regions = [("DE", T.ROOM), ("FR", "7000000000000000012")]
-        rooms = [kandidat(market=m, room_id=r, handle="test_" + m.lower()) for m, r in self.regions]
+        regions = [(m, f"70000000000000{takt:03d}{i:02d}") for i, m in enumerate(maerkte)]
+        rooms = [kandidat(market=m, room_id=r, handle="test_" + m.lower()) for m, r in regions]
         rows = [dict(market=r["market"], source="euler", room_id=r["room_id"], host_id=T.HOST_ID,
                      username=r["handle"], sec_uid=CREATOR, _batch_at=jetzt) for r in rooms]
-        self.assertEqual(zuteilen(self.p.kontroll, rooms, rows), 2)
-        return A.zuteilung_lesen(self.p.zuteilung, T.NOW, max_raeume=None)
+        self.assertEqual(zuteilen(self.p.kontroll, rooms, rows), len(rooms))
+        return regions, A.zuteilung_lesen(self.p.zuteilung, T.NOW, max_raeume=None)
+
+    def ws(self, room_id, schluss=1000):
+        ws = MagicMock()
+        msgs = [T.msg(1), T.msg(2, "RoomUserSeq", total="7")]
+        for msg in msgs:
+            msg["data"]["common"]["roomId"] = room_id
+        ws.__enter__.return_value.recv.side_effect = [json.dumps(dict(messages=msgs)), T0637.Geschlossen(schluss)]
+        return ws
+
+    def takt(self, connect, regions, vorab, schluesse=None):
+        connect.side_effect = [self.ws(r, (schluesse or {}).get(m, 1000)) for m, r in regions] * 2
+        imp, health = FakeImport(set(regions)), []
+        return D.lauf_einmal(self.p, ze=E, A=A, S=S, senden=imp, health_senden=health.append,
+                             watchlist=lambda: T.LIST, api_key="test", sched=self.sched,
+                             jetzt_ms_fn=lambda: T.NOW, spool_min_frei=0, erwartete_raeume=vorab)
+
+    def versucht(self):
+        return [x.split(":", 1)[0] for x in json.loads((self.p.kontroll / "versuche.json").read_text())["rooms"]]
+
+    def alarme(self):
+        return [json.loads(z)["grund"] for z in self.p.alarme.read_text().splitlines()] if self.p.alarme.exists() else []
+
+    def buch(self, eintraege):
+        D._buch_schreiben(self.p, [(t, self.MONO - (T.NOW - t)) for t in eintraege])
 
     def test_neue_grenzen_und_verwerfen_darueber(self, clock, connect):
         # (c) Werte ueber 26 bzw. 578 werden weiter verworfen (dann nie frei)
@@ -1377,80 +1413,117 @@ class Kontingentpuffer(Basis):
             self.kontingent(stunde=stunde, tag=tag)
             self.assertFalse(D.kontingent_frei(self.p, T.NOW), (stunde, tag))
 
-    def test_fenstergrenze_takt_eine_sekunde_frueher(self, clock, connect):
-        # (a) 12 Paare im 5-Minuten-Takt, das aelteste 3.599 s alt (Takt 1 s frueher als vor einer Stunde):
-        # 24 Buchungen liegen noch in der gleitenden Stunde. Mit 26 sind beide Maerkte frei (vorher nur einer).
-        self.kontingent(stunde=26, tag=578)
-        mono = D._laufzeit_ms()
-        buch = []
+    def fenster(self, stunde, tag):
+        """12 Paare im 5-Minuten-Takt, das aelteste 3.599 s alt: Takt 1 s frueher als vor einer Stunde."""
+        self.kontingent(stunde=stunde, tag=tag)
+        eintraege = []
         for takt in range(12):
             t = T.NOW - 3_599_000 + takt * 300_000
-            buch += [(t, mono), (t + 52_000, mono)]
-        D._buch_schreiben(self.p, buch)
-        self.assertTrue(D.kontingent_frei(self.p, T.NOW, 2))
-        vorab = self.zwei_raeume()
-        gesehen, aufruf = self._lauf_spion(vorab)
-        aufruf()
-        self.assertEqual(gesehen[-1]["max_raeume"], 2)          # beide Maerkte im selben Takt
+            eintraege += [t, t + 52_000]
+        self.buch(eintraege)
 
-    def _lauf_spion(self, erwartet):
-        gesehen = []
+    def test_fenstergrenze_beide_maerkte_echt_gebucht(self, clock, connect):
+        # (a) 24 Buchungen liegen noch in der gleitenden Stunde. Unter 24/576 ist dann KEIN Platz frei (der Befund vom
+        # 26.12. hatte 23 belegt, also einen frei); mit 26/578 werden beide Maerkte gelesen, je einzeln gebucht.
+        self.grundlage()
+        self.fenster(24, 576)
+        self.assertFalse(D.kontingent_frei(self.p, T.NOW, 1))  # Fensterfehler des alten Werts, isoliert
+        self.fenster(26, 578)
+        regions, vorab = self.zuteilung(1)
+        erg = self.takt(connect, regions, vorab)
+        self.assertTrue(D.erfolg(erg), erg)
+        self.assertEqual(connect.call_count, 2)
+        self.assertEqual(sorted(self.versucht()), ["DE", "FR"])
+        self.assertEqual(len(D._buch(self.p)), 26)             # zwei echte Einzelbuchungen dazu
 
-        def lauf(**kw):
-            gesehen.append(kw)
-            return {"zustand": "gelaufen", "halt": False, "risiko": False}
-        a = types.SimpleNamespace(lauf=lauf)
-        aufruf = lambda: D._lauf(self.p, ze=E, A=a, spool=None, senden=None, health_senden=None,  # noqa: E731
-                                 watchlist=None, api_key="k", sched=self.sched, jetzt_ms_fn=lambda: T.NOW,
-                                 erwartete_raeume=erwartet)
-        return gesehen, aufruf
-
-    def test_ausgelassener_markt_hat_vorrang_kein_doppelausfall(self, clock, connect):
-        # (b) nach einem Abbruch mit Wiederholung sind 25 von 26 Plaetzen belegt: nur ein freier Platz
-        vorab = self.zwei_raeume()
+    def test_tagesgrenze_576_plus_2(self, clock, connect):
         self.kontingent(stunde=26, tag=578)
-        mono = D._laufzeit_ms()
-        D._buch_schreiben(self.p, [(T.NOW - 3_000_000 + i * 100_000, mono) for i in range(25)])
+        alt = [T.NOW - 3_700_000 - i * 100_000 for i in range(576)]   # aelter als 1 h, juenger als 24 h
+        self.buch(alt)
+        self.assertTrue(D.kontingent_frei(self.p, T.NOW, 2))
+        self.buch(alt + [T.NOW - 3_650_000])
         self.assertTrue(D.kontingent_frei(self.p, T.NOW, 1))
         self.assertFalse(D.kontingent_frei(self.p, T.NOW, 2))
-        gesehen, aufruf = self._lauf_spion(vorab)
-        gewaehlt = []
-        for _ in range(4):
-            aufruf()
-            kw = gesehen[-1]
-            self.assertEqual(kw["max_raeume"], 1)
-            m = kw.get("vorrang_markt") or vorab[0]["market"]
-            gewaehlt.append(m)
-        self.assertEqual(gewaehlt, ["DE", "FR", "DE", "FR"])    # nie zweimal hintereinander derselbe Ausfall
-        self.assertEqual(D.vorrang_lesen(self.p), "DE")          # zuletzt FR gelesen, DE vorgemerkt
-        D._buch_schreiben(self.p, [])                          # Paar frei: beide Maerkte, Vorrang geloescht
-        aufruf()
-        self.assertEqual(gesehen[-1]["max_raeume"], 2)
-        self.assertNotIn("vorrang_markt", gesehen[-1])
-        self.assertIsNone(D.vorrang_lesen(self.p))
+        self.kontingent(stunde=24, tag=576)
+        self.buch(alt)
+        self.assertFalse(D.kontingent_frei(self.p, T.NOW, 1))  # alter Wert: an der Tagesgrenze kein Platz
 
-    def test_aufrufer_liest_den_vorrangmarkt(self, clock, connect):
-        vorab = self.zwei_raeume()
-        self.kontingent(stunde=1, tag=20)
-        D.vorrang_schreiben(self.p, "FR")                      # FR wurde im letzten Takt ausgelassen
-        ws = MagicMock()
-        msgs = [T.msg(1), T.msg(2, "RoomUserSeq", total="7")]
-        for msg in msgs:
-            msg["data"]["common"]["roomId"] = self.regions[1][1]
-        ws.__enter__.return_value.recv.side_effect = [json.dumps(dict(messages=msgs)), T0637.Geschlossen(1000)]
-        connect.side_effect = [ws]
-        imp, health = FakeImport({self.regions[1]}), []
-        D.lauf_einmal(self.p, ze=E, A=A, S=S, senden=imp, health_senden=health.append,
-                      watchlist=lambda: T.LIST, api_key="test", sched=self.sched,
-                      jetzt_ms_fn=lambda: T.NOW, spool_min_frei=0, erwartete_raeume=vorab)
-        self.assertEqual(connect.call_count, 1)                # weiterhin einzeln: genau ein Versuch
-        raeume = json.loads((self.p.kontroll / "versuche.json").read_text(encoding="utf-8"))["rooms"]
-        self.assertEqual([x.split(":", 1)[0] for x in raeume], ["FR"])
-        self.assertEqual(D.vorrang_lesen(self.p), "DE")          # jetzt ist DE dran
-        # Doppelbuchungsschutz unveraendert: dieselbe Zuteilung gilt als verbraucht, derselbe Raum nie zweimal
+    def test_abwechslung_echter_aufrufer_kein_doppelausfall(self, clock, connect):
+        # (b) je Takt nur ein freier Platz: der zuletzt nicht versuchte Markt kommt zuerst
+        self.grundlage()
+        for takt in range(1, 5):
+            self.kontingent(stunde=takt, tag=578)               # genau ein Platz frei (bisherige Buchungen + 1)
+            regions, vorab = self.zuteilung(takt)
+            connect.reset_mock()
+            self.takt(connect, regions, vorab)
+            self.assertEqual(connect.call_count, 1)            # weiterhin einzeln: genau ein Versuch
+        self.assertEqual(self.versucht(), ["DE", "FR", "DE", "FR"])
+        self.assertEqual(D.vorrang_lesen(self.p), "DE")
+
+    def test_frueher_ausstieg_behaelt_vorrang(self, clock, connect):
+        self.grundlage()
+        self.kontingent(stunde=1, tag=578)
+        D.vorrang_schreiben(self.p, "FR")
+        regions, vorab = self.zuteilung(1)
+        self.zuteilung(2)                                      # Raster schrieb neu: zuteilung_geaendert, kein Versuch
+        erg = self.takt(connect, regions, vorab)
+        self.assertEqual(erg.get("grund"), "zuteilung_geaendert", erg)
+        self.assertEqual(connect.call_count, 0)
+        self.assertEqual(D.vorrang_lesen(self.p), "FR")          # nicht versucht: Vorrang bleibt
+
+    def test_abbruch_beim_paar_vor_dem_zweiten_markt(self, clock, connect):
+        self.grundlage()
+        self.kontingent(stunde=26, tag=578)
+        regions, vorab = self.zuteilung(1)
+        self.takt(connect, regions, vorab, schluesse={"DE": 4403})   # Ablehnung beim ersten Markt: Halt
+        self.assertEqual(self.versucht(), ["DE"])
+        self.assertEqual(D.vorrang_lesen(self.p), "FR")          # FR nicht versucht: Vorrang
+
+    def test_einzelmarkt_ohne_vorrangdatei(self, clock, connect):
+        self.grundlage()
+        self.kontingent(stunde=26, tag=578)
+        regions, vorab = self.zuteilung(1, maerkte=("DE",))
+        self.takt(connect, regions, vorab)
+        self.assertEqual(self.versucht(), ["DE"])
+        self.assertFalse((self.p.kontroll / D.VORRANG_DATEI).exists())
+
+    def test_kaputte_vorrangdatei_meldet_und_wechselt_ab(self, clock, connect):
+        # out73 MITTEL 2: einmaliger Alarm, kein Halt; Rueckfall ueber das Versuchsbuch
+        self.grundlage()
+        for takt in range(1, 4):
+            (self.p.kontroll / D.VORRANG_DATEI).write_text("kaputt", encoding="ascii")
+            self.kontingent(stunde=takt, tag=578)
+            regions, vorab = self.zuteilung(takt)
+            erg = self.takt(connect, regions, vorab)
+            self.assertFalse(erg.get("halt"), erg)
+        self.assertEqual(self.versucht(), ["DE", "FR", "DE"])    # nie dauerhaft derselbe Markt
+        self.assertIn("vorrang_ungueltig", self.alarme())
+        self.assertFalse(E.sperrgrund(str(self.p.kontroll)))
+
+    def test_schreibfehler_meldet_ohne_halt(self, clock, connect):
+        self.grundlage()
+        self.kontingent(stunde=1, tag=578)
+        regions, vorab = self.zuteilung(1)
+        with patch.object(D, "vorrang_schreiben", return_value=False):
+            erg = self.takt(connect, regions, vorab)
+        self.assertFalse(erg.get("halt"), erg)
+        self.assertIn("vorrang_ungueltig", self.alarme())
+        # ohne Datei wechselt der Rueckfall trotzdem ab: naechster Takt FR
+        self.kontingent(stunde=2, tag=578)
+        regions, vorab = self.zuteilung(2)
+        self.takt(connect, regions, vorab)
+        self.assertEqual(self.versucht(), ["DE", "FR"])
+
+    def test_doppelbuchungsschutz_unveraendert(self, clock, connect):
+        # (d) dieselbe Zuteilung gilt als verbraucht, derselbe Raum nie zweimal
+        self.grundlage()
+        self.kontingent(stunde=26, tag=578)
+        regions, vorab = self.zuteilung(1)
+        self.takt(connect, regions, vorab)
         self.assertTrue(D.zuteilung_verbraucht(self.p, A, T.NOW, vorab))
         buch = E.VersuchsBuch(self.p.kontroll / "versuche.json")
-        self.assertFalse(buch.reserve_once({"market": "FR", "room_id": self.regions[1][1]}, "test"))
+        for m, r in regions:
+            self.assertFalse(buch.reserve_once({"market": m, "room_id": r}, "test"))
 
 
 if __name__ == "__main__":
