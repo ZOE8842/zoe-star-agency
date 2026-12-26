@@ -55,6 +55,12 @@ def check(basis, adapter):
         data = json.loads(batch.read_text(encoding="utf-8"))
         assert {r["username"].lower() for r in data} == {"testde", "testfr"}
         assert all(r["_source"].startswith("Euler LIVE") and "owner" not in r for r in data)
+        old = root / "feed_live_seen_fr_2020-01-01.jsonl"
+        mix = root / "feed_live_seen_fr_2020-01-02.jsonl"
+        old.write_text('{"source":"euler","market":"FR"}\n')
+        mix.write_text('{"source":"euler","market":"FR"}\n{"source":"other"}\n')
+        ns["alte_tage_bereinigen"]()
+        assert not old.exists() and mix.exists() and len(list(root.glob("feed_live_seen_*.jsonl"))) == 3
         with patch.object(feed, "abrufen", side_effect=feed.Abbruch(403)):
             try:
                 ns["_lauf"](args)

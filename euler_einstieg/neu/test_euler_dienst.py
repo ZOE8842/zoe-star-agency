@@ -908,7 +908,59 @@ class RasterHaken(Basis):
         for zeile in ("        gespeichert = True\n", "        gespeichert = False\n"):
             self.assertEqual(neu.count(zeile), 1)
             neu = neu.replace(zeile, "")
-        self.assertEqual(neu.replace(haken_block(), ""), alt)
+        neu = neu.replace(haken_block(), "")
+        if "_ez_unsicher = set()" in neu:
+            neu = neu.replace(", *, unsicher=None)", ")").replace(", unsicher=_ez_unsicher)", ")")
+            neu = neu.replace("    _ez_unsicher = set()\n", "")
+            neu = neu.replace('''            if unsicher is not None and r.get("room_id") and (at is None or at > now):
+                unsicher.add(str(r["room_id"]))
+''', "")
+            neu = neu.replace('''    for _ez_row in rows:
+        if str(_ez_row.get("room_id")) in _ez_unsicher:
+            _ez_row["host_widerspruch"] = True
+''', "")
+            neu = neu.replace('''            if not isinstance(r, dict) or not r.get("room_id"):
+                continue
+            at = seen_to_utc(r)
+            if not r.get("sec_uid") or at is None or not (cutoff <= at <= now + timedelta(minutes=2)):''',
+                              '''            if not isinstance(r, dict) or not r.get("room_id") or not r.get("sec_uid"):
+                continue
+            at = seen_to_utc(r)
+            if at is None or not (cutoff <= at <= now + timedelta(minutes=2)):''')
+        self.assertEqual(neu, alt)
+
+    def test_raster_zeitfilter_bis_zum_host(self):
+        import textwrap
+        path = kopie_noetig(HIER.parent / "kopie" / "live_raster_sync.py")
+        src = path.read_text(encoding="utf-8")
+        if "_ez_unsicher = set()" not in src:
+            self.skipTest("Alte externe Rasterkopie vor Zeitfilter. Mit patch_raster.py neu erzeugen.")
+        spec = importlib.util.spec_from_file_location("raster_mit_zeitfilter", path)
+        raster = importlib.util.module_from_spec(spec)
+        # Abhaengigkeiten wie supporter_gifts liegen in der separaten Basis-Kopie.
+        raster.__file__ = str(kopie_noetig(HIER.parent / "basis" / "live_raster_sync.py"))
+        exec(compile(src, str(path), "exec"), vars(raster))
+        start = src.index("    _ez_unsicher = set()")
+        teil = textwrap.dedent(src[start:src.index('["host_widerspruch"] = True', start)+len('["host_widerspruch"] = True')])
+        now = datetime.fromtimestamp(T.NOW / 1000, timezone.utc)
+        day = now.astimezone(raster.BERLIN).date()
+        folder = self.b / "feed"
+        folder.mkdir()
+        de, fr = [folder / fmt.format(day) for fmt in (raster.FEED_FILE_FMT, raster.FR_FEED_FILE_FMT)]
+        ok = dict(room_id=T.ROOM, source="euler", market="DE", sec_uid=CREATOR,
+                  username="test_creator", host_id=T.HOST_ID, seen_at_utc=E.iso(T.NOW))
+        for datei in (de, fr):
+            for zeit in (None, E.iso(T.NOW + 900_000)):
+                for rid in (T.ROOM, "7000000000000000012"):
+                    de.write_text(json.dumps(ok) + "\n")
+                    fr.write_text("")
+                    with datei.open("a") as out:
+                        out.write(json.dumps(dict(ok, room_id=rid, sec_uid="C"*24, seen_at_utc=zeit)) + "\n")
+                    ctx = dict(vars(raster), now=now, feed_dir=folder, a=types.SimpleNamespace(minutes=20))
+                    exec(teil, ctx)
+                    self.assertEqual(len(ctx["rows"]), 1)
+                    result = Z._zeile(kandidat(), ctx["rows"], set(), now)
+                    self.assertEqual("host_beleg" in result, rid != T.ROOM)
 
     def test_namen_im_haken_nicht_lokal_in_main(self):
         import symtable

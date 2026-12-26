@@ -39,6 +39,36 @@ def rep(s, a, b):
 roh = (HIER / "basis" / "live_raster_sync.py").read_bytes().decode("utf-8")
 assert roh.count("\n") == roh.count("\r\n")
 s = roh.replace("\r\n", "\n")
+# Die Zeitfilter des Rasters bleiben unveraendert. Fuer den Host-Nachweis
+# muessen verworfene Widersprueche desselben Raums aber sichtbar bleiben.
+s = rep(s, "def read_feed(feed_dir: Path, minutes: int, now: datetime)",
+        "def read_feed(feed_dir: Path, minutes: int, now: datetime, *, unsicher=None)")
+s = rep(s, "def read_fr_feed(feed_dir: Path, now: datetime)",
+        "def read_fr_feed(feed_dir: Path, now: datetime, *, unsicher=None)")
+merk = '''            if unsicher is not None and r.get("room_id") and (at is None or at > now):
+                unsicher.add(str(r["room_id"]))
+'''
+s = rep(s, '''            at = seen_to_utc(r)
+            if at is None:
+                stats["bad_lines"] += 1''', '''            at = seen_to_utc(r)
+''' + merk + '''            if at is None:
+                stats["bad_lines"] += 1''')
+s = rep(s, '''            if not isinstance(r, dict) or not r.get("room_id") or not r.get("sec_uid"):
+                continue
+            at = seen_to_utc(r)
+            if at is None or not (cutoff <= at <= now + timedelta(minutes=2)):
+''', '''            if not isinstance(r, dict) or not r.get("room_id"):
+                continue
+            at = seen_to_utc(r)
+''' + merk + '''            if not r.get("sec_uid") or at is None or not (cutoff <= at <= now + timedelta(minutes=2)):
+''')
+s = rep(s, "    rows, stats = read_feed(feed_dir, max(1, min(a.minutes, 120)), now)",
+        "    _ez_unsicher = set()\n    rows, stats = read_feed(feed_dir, max(1, min(a.minutes, 120)), now, unsicher=_ez_unsicher)")
+s = rep(s, "    rows = rows + read_fr_feed(feed_dir, now)",
+        '''    rows = rows + read_fr_feed(feed_dir, now, unsicher=_ez_unsicher)
+    for _ez_row in rows:
+        if str(_ez_row.get("room_id")) in _ez_unsicher:
+            _ez_row["host_widerspruch"] = True''')
 s = rep(s, '''    try:
         save_state(state)
     except OSError as e:

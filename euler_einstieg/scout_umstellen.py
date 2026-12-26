@@ -68,6 +68,19 @@ def umstellen(raw: bytes) -> str:
     ersetze("FEED_URL = ", "SKIP_TITLE_KEYWORDS =", "")
     ersetze("def build_url(", "def extract_room(", "")
     ersetze("def feed_live_mitschreiben(", "    # Alte Tagesdateien", "def alte_tage_bereinigen():\n")
+    # Gleiche 14 Tage fuer neue FR-Mitschriften. Alte und gemischte FR-Dateien
+    # anderer Schreiber bleiben unangetastet.
+    ersetze('            if not re.fullmatch(r"feed_live_seen_', "            except ValueError:", r'''            treffer = re.fullmatch(r"feed_live_seen_(fr_)?([0-9]{4}-[0-9]{2}-[0-9]{2})\.jsonl", p.name)
+            if not treffer or p.is_symlink() or not p.is_file():
+                continue
+            try:
+                tag = datetime.strptime(treffer[2], "%Y-%m-%d").date()
+                if treffer[1] and tag.toordinal() < grenze:
+                    with p.open(encoding="utf-8") as datei:
+                        if not all(isinstance(z, dict) and z.get("source") == "euler" and z.get("market") == "FR"
+                                   for z in (json.loads(line) for line in datei)):
+                            continue
+''')
     ersetze('    print(f"[1/3]', "    # Cross-Run-Dedup", ABRUF)
     ersetze("    for outer in all_rooms:", '        u = meta["username"]', "    for meta in all_rooms:\n")
     ersetze('        r["_source"] = ', "    # 23.12.2026: atomar", '''        r["_source"] = f"Euler LIVE {now.strftime('%Y-%m-%d %H:%M')}"\n''')
