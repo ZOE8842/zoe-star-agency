@@ -311,13 +311,6 @@ class Room:
             data = message["json"]
         else:
             data = message["data"]
-        if kind in ("room.status", "tiktok.disconnect", "decodeError", "error", "room.error"):
-            # Nur die Fehlerangaben auswerten. Kein Text aus dem Frame ins Protokoll.
-            details = {k:v for k,v in data.items() if k not in ("roomId","userId","uniqueId","user","roomInfo")} if isinstance(data, dict) else data
-            if _ablehnung_in_kette(RuntimeError(str(details))):
-                raise EulerUngeprueft("ablehnungshinweis")
-            if kind in ("error", "room.error"):
-                raise EulerUngeprueft("anbieter_fehler")
         if kind == "workerInfo" and (not isinstance(data, dict) or data.get("schemaVersion") != "v3"):
             raise RuntimeError("wrong_schema")
         if kind == "room.status":
@@ -754,14 +747,53 @@ def zustand(exc_or_result):
     return getattr(exc_or_result, "zustand", "euler_ungeprueft")
 
 
-def _ablehnung_in_kette(exc):
-    """Kein Klartext nach aussen. Auch verpackte Sperrsignale vor normalem Ende erkennen."""
-    offen, gesehen = [exc], set()
+def _ablehnungstext(text):
     muster = (r"(?i)\b(?:401|402|403|429|4401|4403|4429|unauthori[sz]ed|forbidden|denied|blocked|banned|rejected|quota|throttled)\b"
               r"|rate[ _-]?limit|too many requests|invalid[ _-]?(?:api[ _-]?)?(?:key|token)|device[ _-]?blocked"
               r"|auth(?:entication|ori[sz]ation)?[ _-]?(?:failed|required|failure)|access[ _-]?(?:refused|denied)")
-    def signal(text):
-        return re.search(muster, re.sub(r"(?i)(?:wss?|https?)://[^\s]+", "", str(text)))
+    ohne_url = re.sub(r"""(?i)(?:wss?|https?)://[^\s"',}]+""", "", str(text))
+    return bool(re.search(muster, ohne_url) or re.search(r"(?i)suspended|auth[ _-]?error|access[ _-]?restricted", ohne_url))
+
+
+def _kontrollstatus(frame):
+    """Vor der Ereignisverarbeitung alle Steuerdaten sichten. Keine Nutzdaten protokollieren."""
+    if not isinstance(frame, dict):
+        raise EulerUngeprueft("invalid_status")
+    messages = frame.get("messages")
+    controls = [frame]
+    if isinstance(messages, list):
+        controls.extend(x for x in messages if isinstance(x, dict))
+    fehler = False
+    for msg in controls:
+        typ = msg.get("type")
+        if isinstance(typ, str) and typ.startswith("Webcast"):
+            continue
+        data = msg.get("data")
+        if typ in ("error", "room.error"):
+            fehler = True
+        if typ == "room.status" and (not isinstance(data, dict) or data.get("state") not in
+                ("connecting", "connected", "ended", "disconnected", "offline", "closed", "stopped", "not_live")):
+            fehler = True
+        if isinstance(data, str) and typ in ("error", "room.error", "tiktok.disconnect", "decodeError"):
+            if _ablehnungstext(data):
+                raise EulerUngeprueft("ablehnungshinweis")
+        for obj in (msg, data):
+            if not isinstance(obj, dict):
+                continue
+            for name in ("code", "status", "status_code", "statusCode", "httpStatus", "errorCode",
+                         "state", "error", "reason", "message", "errorMessage"):
+                value = obj.get(name)
+                if isinstance(value, (str, int)) and _ablehnungstext(value):
+                    raise EulerUngeprueft("ablehnungshinweis")
+                if name == "error" and value:
+                    fehler = True
+    if fehler:
+        raise EulerUngeprueft("anbieter_fehler")
+
+
+def _ablehnung_in_kette(exc):
+    """Kein Klartext nach aussen. Auch verpackte Sperrsignale vor normalem Ende erkennen."""
+    offen, gesehen = [exc], set()
     while offen:
         e = offen.pop()
         if e is None or id(e) in gesehen:
@@ -777,9 +809,9 @@ def _ablehnung_in_kette(exc):
                 if isinstance(code, (int, str)) and str(code).isdigit():
                     if 400 <= int(code) <= 499 or (4000 <= int(code) <= 4999 and int(code) not in NORMALES_ENDE):
                         return True
-            if signal(getattr(obj, "reason", "")):
+            if _ablehnungstext(getattr(obj, "reason", "")):
                 return True
-        if signal(e):
+        if _ablehnungstext(e):
             return True
         offen.extend((e.__cause__, e.__context__))
     return False
@@ -995,8 +1027,7 @@ def probe(room, handle, api_key, *, control_dir, approved, reserve_once, watchli
                 # Verarbeitungszeit); die Ablage hat ueberall dieselbe Frist ENQUEUE_FRIST_S ab ihrem Start.
                 try:
                     frame = json.loads(raw)
-                    if isinstance(frame, dict) and (frame.get("error") or frame.get("type") == "error"):
-                        raise EulerUngeprueft("anbieter_fehler")
+                    _kontrollstatus(frame)
                     rows = room.convert(frame, snapshot, now(), realtime=True, enqueue=enqueue)
                 except EulerUngeprueft:
                     raise
@@ -1008,10 +1039,9 @@ def probe(room, handle, api_key, *, control_dir, approved, reserve_once, watchli
                     if str(err) in ("invalid_status", "wrong_schema"):
                         raise EulerUngeprueft(str(err)) from None
                     raise
-                except (KeyError, ValueError, TypeError) as err:
-                    if _ablehnung_in_kette(RuntimeError(str(raw))):
-                        raise EulerUngeprueft("ablehnungshinweis") from None
-                    raise EulerTransportFehler("antwort_unlesbar") from None
+                except (KeyError, ValueError, TypeError):
+                    # Fehlerhafte Huelle hat keinen verlaesslich pruefbaren Status.
+                    raise EulerUngeprueft("invalid_status") from None
                 for event in rows["events"]:
                     if event["event_id"] in unique:
                         continue

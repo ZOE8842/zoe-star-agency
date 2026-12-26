@@ -166,6 +166,15 @@ class TestEinzellaeufer(unittest.TestCase):
         self.assertFalse(e.einzelraum_fehler(dict(zustand="euler_ungeprueft", grund="kein_raumbeleg",
                                                 raumbeleg=False, ende=dict(code=403))))
 
+    def test_statusfelder(self, clock, connect):
+        ende = dict(type="room.status", data=dict(state="ended", viewerCount=403))
+        e._kontrollstatus(dict(messages=[ende]))
+        for frame in (dict(status=403), dict(messages=[dict(ende, status=403)]),
+                      dict(messages=[ende,dict(type="error", status=403)]),
+                      dict(messages=[dict(type="room.status", data=dict(state="internal_error"))])):
+            with self.assertRaises(e.EulerUngeprueft):
+                e._kontrollstatus(frame)
+
     def test_transport_mit_status_im_text_bleibt_halt(self, clock, connect):
         exc = ConnectionError("Beispiel")
         exc.__cause__ = TimeoutError("HTTP 403 Forbidden")
