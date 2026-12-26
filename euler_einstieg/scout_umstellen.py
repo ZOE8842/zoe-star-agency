@@ -97,7 +97,7 @@ def umstellen(raw: bytes) -> str:
                     u = str(e.get("username", "")).strip().lstrip("@").lower()
                     if u:
                         namen.add(u)
-        except (OSError, ValueError, RecursionError):
+        except Exception:  # Einzelne defekte Batches wie bisher isolieren.
             pass
         return namen
 

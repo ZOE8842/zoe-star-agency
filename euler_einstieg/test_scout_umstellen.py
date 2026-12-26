@@ -61,6 +61,13 @@ def check(basis, adapter):
         (ns["DONE"] / "batch-defekt.json").write_text('[')
         (ns["DONE"] / "fremd.json").write_text('[{"username":"fremd"}]')
         assert ns["load_known_usernames"]() == {"bekannt", "alt", "testde", "testfr"}
+        lesen = Path.read_text
+        def defekt(datei, **kwargs):
+            if datei.name == "batch-defekt.json":
+                raise MemoryError("Test")
+            return lesen(datei, **kwargs)
+        with patch.object(Path, "read_text", defekt):
+            assert ns["load_known_usernames"]() == {"bekannt", "alt", "testde", "testfr"}
         old = root / "feed_live_seen_fr_2020-01-01.jsonl"
         mix = root / "feed_live_seen_fr_2020-01-02.jsonl"
         old.write_text('{"source":"euler","market":"FR"}\n')
