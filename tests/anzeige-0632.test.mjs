@@ -11,6 +11,13 @@ const load = async (p) => import('data:text/javascript;base64,' + Buffer.from(st
 const S = await load('lib/live/selection.ts')
 const M = await load('lib/zoe-ui/model.ts')
 
+test('C2/C6: Ablehnung nennt Team und alle drei möglichen Quellen des Raums', () => {
+  const text = M.DECIDE_MESSAGES.not_candidate
+  for (const quelle of ['Masterliste', 'Feed', 'Backstage']) assert.ok(text.includes(quelle))
+  assert.match(text, /Team/)
+  assert.doesNotMatch(text, /nicht in der Masterliste/i)
+})
+
 const now = Date.parse('2026-12-25T10:00:00Z')
 // Raum wie LiveRoom aus lib/live/data.ts: Kennungen stehen in row
 const raum = (id, room, labels, inMaster = false) => ({id, market: 'DE', room, live: true, at: now - 30_000, start: now - 600_000,

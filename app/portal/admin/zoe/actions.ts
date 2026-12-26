@@ -201,7 +201,7 @@ export async function zoeDecide(raw: unknown): Promise<DecideOutcome> {
       return { ok: false, message: "Status hat sich geändert. Nichts bestätigt, bitte neu entscheiden." };
     }
     if (!istFreiKandidat(room, "zoe") || room.row.is_team || data.roster.has(id)) {
-      return { ok: false, message: "Kein passender Scouting-Kandidat für diesen Raum. Es wurde keine Prüfung angefordert." };
+      return { ok: false, message: DECIDE_MESSAGES.not_candidate + " Es wurde keine Prüfung angefordert." };
     }
     const requestedAt = room.row.check_requested_at ? Date.parse(room.row.check_requested_at) : null;
     // A slow checker may finish just after five minutes. Validate its result

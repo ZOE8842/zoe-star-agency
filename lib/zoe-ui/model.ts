@@ -1300,7 +1300,7 @@ export const DECIDE_MESSAGES: Record<string, string> = {
   already_decided: "Schon entschieden (anderes Gerät oder Doppelklick). Ansicht wird neu geladen.",
   nothing_to_undo: "Nichts rückgängig zu machen.",
   room_unknown: "Kein Raum mit dieser ID im Datenstand.",
-  not_candidate: "Kein Scouting-Kandidat mehr (nicht in der Masterliste oder eigener Creator).",
+  not_candidate: "Das Profil gehört zum eigenen Team oder der aktuelle Raum ist keiner Scouting-Quelle zugeordnet (Masterliste, neuer Feed-Treffer oder Backstage).",
   check_not_requested: "Es liegt keine Prüf-Anforderung vor.",
   live_not_fresh: "Kein frischer LIVE-Status nach der Prüf-Anforderung.",
   check_not_fresh: "Keine frische, positive Einladbarkeitsprüfung nach der Prüf-Anforderung.",
