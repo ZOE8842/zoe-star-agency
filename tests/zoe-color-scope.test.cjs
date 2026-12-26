@@ -9,7 +9,9 @@ function load(stored, startClass) {
   const { outputText } = ts.transpileModule(fs.readFileSync("components/zoe-ui/ZoeColorScope.tsx", "utf8"), {
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX } });
   const cls = new Set(startClass ? [startClass] : []);
-  const root = { classList: { contains: c => cls.has(c), toggle: (c, on) => { on ? cls.add(c) : cls.delete(c); } }, style: { colorScheme: startClass || "" } };
+  const attrs = {};
+  const root = { classList: { contains: c => cls.has(c), toggle: (c, on) => { on ? cls.add(c) : cls.delete(c); } }, style: { colorScheme: startClass || "" },
+    setAttribute: (k, v) => { attrs[k] = v; }, removeAttribute: k => { delete attrs[k]; }, getAttribute: k => attrs[k] ?? null };
   const listeners = {}; let observerCb = null; let cleanup = null; const store = { "zoe.color.v1": stored };
   const window = { localStorage: { getItem: k => store[k] ?? null }, addEventListener: (k, f) => { listeners[k] = f; }, removeEventListener: (k) => { delete listeners[k]; } };
   class MO { constructor(cb) { observerCb = cb; } observe() {} disconnect() { observerCb = null; } }
@@ -17,7 +19,7 @@ function load(stored, startClass) {
   new Function("exports", "require", "document", "window", "MutationObserver", outputText)(exp,
     n => n === "react" ? { useLayoutEffect: f => { cleanup = f(); } } : {}, { documentElement: root }, window, MO);
   exp.ZoeColorScope();
-  return { cls, root, store, listeners, next: () => observerCb && observerCb(), cleanup: () => cleanup && cleanup() };
+  return { cls, root, attrs, store, listeners, next: () => observerCb && observerCb(), cleanup: () => cleanup && cleanup() };
 }
 
 test("S1: App hell (zoe.color.v1=white) macht die dunkel gestartete Seite hell", () => {
@@ -64,8 +66,39 @@ test("Codex-P2: siteMode liest next-themes nur und löst system über die Gerät
   assert.equal(exp.siteMode(() => null, () => false), "dark", "Website-Standard dunkel");
   assert.equal(exp.siteMode(() => { throw new Error("gesperrt"); }, () => false), "dark");
   // Codex-P3: frühes Skript setzt die Klasse vor React
-  const cls = new Set(["dark"]); const root = { classList: { remove: (...c) => c.forEach(x => cls.delete(x)), add: c => cls.add(c) }, style: {} };
+  const cls = new Set(["dark"]); const root = { classList: { remove: (...c) => c.forEach(x => cls.delete(x)), add: c => cls.add(c) }, style: {}, setAttribute() {} };
   new Function("localStorage", "document", exp.EARLY_SCRIPT)({ getItem: () => "white" }, { documentElement: root });
   assert.ok(cls.has("light") && !cls.has("dark"));
   assert.match(fs.readFileSync("app/portal/admin/scouting/layout.tsx", "utf8"), /<script dangerouslySetInnerHTML=\{\{ __html: EARLY_SCRIPT \}\} \/>/);
+});
+
+test("Codex out67: Markierung für den Website-Schalter, beim Verlassen entfernt", () => {
+  const s = load("white", "dark");
+  assert.equal(s.attrs["data-zoe-color-scope"], "1");
+  s.cleanup();
+  assert.equal(s.attrs["data-zoe-color-scope"], undefined);
+});
+test("Codex out67: frühes Skript fällt bei gesperrtem Speicher auf hell zurück", () => {
+  const { outputText } = ts.transpileModule(fs.readFileSync("components/zoe-ui/ZoeColorScope.tsx", "utf8"),
+    { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX } });
+  const exp = {}; new Function("exports", "require", outputText)(exp, () => ({ useLayoutEffect() {} }));
+  const cls = new Set(["dark"]); const attrs = {};
+  const root = { classList: { remove: (...c) => c.forEach(x => cls.delete(x)), add: c => cls.add(c) }, style: {}, setAttribute: (k, v) => { attrs[k] = v; } };
+  new Function("localStorage", "document", exp.EARLY_SCRIPT)({ getItem() { throw new Error("gesperrt"); } }, { documentElement: root });
+  assert.ok(cls.has("light") && !cls.has("dark"));
+  assert.equal(attrs["data-zoe-color-scope"], "1");
+});
+test("Codex out67: Website-Schalter schaltet auf markierten Seiten den App-Modus, sonst next-themes", () => {
+  const src = fs.readFileSync("components/ThemeToggle.tsx", "utf8").replace(/\r/g, "");
+  assert.match(src, /getAttribute\("data-zoe-color-scope"\) !== "1"/);
+  assert.match(src, /if \(appMode\) \{\n\s+try \{ window\.localStorage\.setItem\("zoe\.color\.v1", next === "dark" \? "black" : "white"\); \} catch \{\}\n\s+window\.dispatchEvent\(new CustomEvent\("zoe-color", \{ detail: \{ mode: next \} \}\)\);\n\s+return;/);
+  assert.match(src, /setTheme\(next\);/, "ausserhalb bleibt der Website-Schalter wie bisher");
+});
+
+test("Codex NIEDRIG: Moduswechsel aus dem Ereignis wirkt auch bei gesperrtem Speicher und hält gegen next-themes", () => {
+  const s = load("white", "dark");
+  s.listeners["zoe-color"]({ detail: { mode: "dark" } });
+  assert.ok(s.cls.has("dark") && !s.cls.has("light"));
+  s.cls.delete("dark"); s.cls.add("light"); s.next();
+  assert.ok(s.cls.has("dark") && !s.cls.has("light"), "zuletzt gewählter Modus bleibt");
 });

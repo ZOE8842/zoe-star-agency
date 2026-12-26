@@ -26,10 +26,13 @@ const esc=x=>String(x??'').replace(/[<>"'&]/g,k=>({'<':'&lt;','>':'&gt;','"':'&q
 const ic=()=>'';const btn=(a,h,c='')=>'<button data-a="'+a+'" class="'+c+'">'+h+'</button>';
 const time=n=>n==null?'–':n<60?n+' min':Math.floor(n/60)+'h '+String(n%60).padStart(2,'0')+'m';
 const stone=()=>'';`
-const UI = new Function(helpers + read('vendor/zoe-ui/src/live-links.js') + read('vendor/zoe-ui/src/meine-creator.js') +
+// Komplettcheck 97 S7: der geprüfte Code bekommt dieselbe feste "jetzt"-Zeit wie die Testdaten
+const FEST = Date.parse('2026-12-23T20:10:00Z')
+class FesteZeit extends Date { constructor(...a) { super(...(a.length ? a : [FEST])) } static now() { return FEST } }
+const UI = new Function('Date', helpers + read('vendor/zoe-ui/src/live-links.js') + read('vendor/zoe-ui/src/meine-creator.js') +
   // fehlende Helfer erst im Test melden (rote Einzeltests statt Ladefehler)
   '\nconst f=(n)=>{try{return eval(n)}catch{return ()=>{throw new Error(n+" fehlt")}}};' +
-  '\nreturn {diaVal: f("diaVal"), diaMark: f("diaMark"), standText: f("standText"), ownRow};')()
+  '\nreturn {diaVal: f("diaVal"), diaMark: f("diaMark"), standText: f("standText"), ownRow};')(FesteZeit)
 
 const now = Date.parse('2026-12-23T20:10:00Z')          // 21:10 Berlin
 const at = Date.parse('2026-12-23T20:04:00Z')           // 21:04 Berlin (Team-Stand)
@@ -204,7 +207,7 @@ async function mountOwn(items) {
   const root = {querySelector: lookup, querySelectorAll: () => [], addEventListener: (k, fn) => handlers[k] = fn}
   const store = {getItem: (k) => storage.get(k), setItem: (k, v) => storage.set(k, v)}
   const window = {sessionStorage: store, localStorage: store, location: {assign() {}}, scrollTo() {}, addEventListener() {}, removeEventListener() {}, dispatchEvent() {}}
-  const ctx = vm.createContext({window, AbortController, Event, setInterval() {}, clearInterval() {}, setTimeout() { return 0 }, clearTimeout() {}})
+  const ctx = vm.createContext({window, AbortController, Event, Date: FesteZeit, setInterval() {}, clearInterval() {}, setTimeout() { return 0 }, clearTimeout() {}})
   vm.runInContext(read('public/zoe-ui/zoe.js'), ctx)
   const query = async () => ({total: items.length, items, counts: {own: items.length, live: 0, mine: 0, watch: 0}, summary: {asOf: 'Test'}})
   window.ZoeUI.mount({shadowRoot: root}, {query, decide: async () => ({})}, {start: 'own', market: 'DE'})
