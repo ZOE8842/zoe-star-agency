@@ -82,6 +82,34 @@ def umstellen(raw: bytes) -> str:
                             continue
 ''')
     ersetze('    print(f"[1/3]', "    # Cross-Run-Dedup", ABRUF)
+    ersetze("    # 2. Inbox + Done", "    return known", '''    # Drive enthaelt zehntausende kleine Dateien. Nur lokale Batch-Lesezugriffe
+    # ueberlappen. Kein weiterer Feed-Abruf und keine zweite Scout-Instanz.
+    from concurrent.futures import ThreadPoolExecutor
+    from itertools import islice
+    def batch_namen(batch):
+        namen = set()
+        try:
+            entries = json.loads(batch.read_text(encoding="utf-8"))
+            if isinstance(entries, list):
+                for e in entries:
+                    if not isinstance(e, dict):
+                        continue
+                    u = str(e.get("username", "")).strip().lstrip("@").lower()
+                    if u:
+                        namen.add(u)
+        except (OSError, ValueError, RecursionError):
+            pass
+        return namen
+
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        for d in (INBOX, DONE):
+            if not d.exists():
+                continue
+            dateien = iter(d.glob("batch-*.json"))
+            while block := list(islice(dateien, 256)):
+                for namen in pool.map(batch_namen, block):
+                    known.update(namen)
+''')
     ersetze("    for outer in all_rooms:", '        u = meta["username"]', "    for meta in all_rooms:\n")
     ersetze('        r["_source"] = ', "    # 23.12.2026: atomar", '''        r["_source"] = f"Euler LIVE {now.strftime('%Y-%m-%d %H:%M')}"\n''')
     ersetze('        print("\\n--dry-run Top 10:', "    now = datetime.now()", "        return\n\n")

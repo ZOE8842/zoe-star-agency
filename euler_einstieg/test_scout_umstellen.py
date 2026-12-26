@@ -41,7 +41,7 @@ def check(basis, adapter):
         ns = dict(__file__=str(fn), __name__="test")
         exec(compile(source, str(fn), "exec"), ns)
         ns.update(FEED_LIVE_DIR=root, INBOX=root / "inbox", DONE=root / "done",
-                  STATE_FILE=root / "state.json", load_known_usernames=lambda: set())
+                  STATE_FILE=root / "state.json")
         args = types.SimpleNamespace(force=False, dry_run=True, no_de_filter=True, calls=1)
         ns["_lauf"](args)
         assert not list(root.iterdir())
@@ -55,6 +55,12 @@ def check(basis, adapter):
         data = json.loads(batch.read_text(encoding="utf-8"))
         assert {r["username"].lower() for r in data} == {"testde", "testfr"}
         assert all(r["_source"].startswith("Euler LIVE") and "owner" not in r for r in data)
+        ns["STATE_FILE"].write_text('{"Bekannt":1}')
+        ns["DONE"].mkdir()
+        (ns["DONE"] / "batch-alt.json").write_text('[null,{"username":" @Alt "}]')
+        (ns["DONE"] / "batch-defekt.json").write_text('[')
+        (ns["DONE"] / "fremd.json").write_text('[{"username":"fremd"}]')
+        assert ns["load_known_usernames"]() == {"bekannt", "alt", "testde", "testfr"}
         old = root / "feed_live_seen_fr_2020-01-01.jsonl"
         mix = root / "feed_live_seen_fr_2020-01-02.jsonl"
         old.write_text('{"source":"euler","market":"FR"}\n')
