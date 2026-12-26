@@ -268,6 +268,8 @@ export const FINANZ_VERALTET_H = 14;
 export function standAngabe(iso: string | null | undefined, now: number): { text: string; veraltet: boolean } {
   const t = iso ? Date.parse(iso) : NaN;
   if (!Number.isFinite(t)) return { text: "Stand unbekannt", veraltet: true };
+  // Codex-P3: Zeit mehr als 5 Min. in der Zukunft ist unplausibel, nie "frisch"
+  if (t - now > 5 * 60_000) return { text: "Stand unplausibel (Zeit in der Zukunft)", veraltet: true };
   const h = Math.max(0, Math.floor((now - t) / 3_600_000));
   const wann = new Date(t).toLocaleString("de-DE", { timeZone: "Europe/Berlin", dateStyle: "short", timeStyle: "short" });
   const alter = h < 1 ? "vor weniger als 1 Std." : h < 48 ? `vor ${h} Std.` : `vor ${Math.floor(h / 24)} Tagen`;

@@ -189,3 +189,12 @@ test('Handy-Fotos 26.12. (Vorschlag): Stand je Quelle mit Alter, veraltet ab 14 
   assert.match(page, /Creator-Werte \{standCreator\.text\}\{standCreator\.veraltet && <strong> · veraltet<\/strong>\}/)
   assert.match(page, /Monatswerte \{standMonat\.text\}/)
 })
+
+test('Codex zu Vorschlag Finanzen: Zukunftsstempel unplausibel, Monatsstand nur aus Monatszeilen', () => {
+  const now = Date.parse('2026-12-26T03:28:00Z')
+  assert.deepEqual(f.standAngabe('2026-12-27T03:28:00Z', now), {text: 'Stand unplausibel (Zeit in der Zukunft)', veraltet: true})
+  assert.equal(f.standAngabe('2026-12-26T03:30:00Z', now).veraltet, false, 'kleine Uhrabweichung ist kein Fehler')
+  const load = read('lib/finanzen/load.ts')
+  assert.match(load, /monthlyAt: metrics && !metrics\.monthlyError \? \(\[\.\.\.monthly\.values\(\)\]\.map\(\(m\) => m\.synced_at/)
+  assert.doesNotMatch(load, /monthlyAt: metrics\?\.lastSyncedAt/)
+})

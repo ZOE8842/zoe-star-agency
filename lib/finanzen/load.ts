@@ -64,5 +64,7 @@ export async function loadFinanceMonth(sb: SupabaseClient, month: string, curren
   const creatorStamps = ((summary.error ? [] : summary.data) as { revenue_synced_at?: string | null }[])
     .map((r) => r.revenue_synced_at ?? "").filter(Boolean).sort();
   return { data, lastSyncedAt: stamps.at(-1) ?? null, creatorAt: creatorStamps.at(-1) ?? null,
-    monthlyAt: metrics?.lastSyncedAt ?? null, official, officialError: !!overview.error };
+    // Codex-P2: nur aus erfolgreich gelesenen Monatszeilen, nicht aus Umsatzzeilen gemischt
+    monthlyAt: metrics && !metrics.monthlyError ? ([...monthly.values()].map((m) => m.synced_at ?? "").filter(Boolean).sort().at(-1) ?? null) : null,
+    official, officialError: !!overview.error };
 }
