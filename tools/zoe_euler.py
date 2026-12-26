@@ -297,6 +297,10 @@ class _Lesezeit:
                           info_soll=None if info is None else info == soll,
                           info_ist=None if info is None else info == wert)
 
+    def statusfehler(self, diagnose):
+        # ANBIETERFEHLER-0445: nur feste Klasse, Gruppe, Feldname, Ebene, Werttyp, Laenge, Nutzdaten ja/nein
+        self.werte.update({"status_" + k: v for k, v in diagnose.items()})
+
     def __enter__(self):
         self.room.lesestatistik = None
         self.room.lesezeit = None
@@ -847,6 +851,71 @@ class EulerUngeprueft(RuntimeError):
     zustand = "euler_ungeprueft"
 
 
+# ANBIETERFEHLER-0445 (Bauleitung 26.12.): feste Regelklassen der Statuspruefung. Nur Klasse, Gruppe, Feldname aus
+# fester Liste, Ebene, Werttyp und Laenge werden lokal festgehalten, nie Werte, IDs oder Rohtext.
+STATUS_KLASSEN = ("status_state_unbekannt", "status_code_unbekannt", "fehlertyp", "disconnect_ohne_ende",
+                  "feld_error", "feld_5xx", "text_serverfehler", "steuer_data", "wartung_state", "wartung_data",
+                  "wartung_fehlertext")
+STATUS_GRUPPEN = ("status", "disconnect", "fehlertyp", "heartbeat", "workerInfo", "webcast", "rahmen", "sonstige")
+STATUS_FELDER = ("code", "status", "status_code", "statusCode", "httpStatus", "errorCode", "error", "errorMessage",
+                 "state", "reason", "message", "data", "statusText", "detail", "listeneintrag", "typ", "sonstiges")
+# Eindeutig intern und voruebergehend sind nur Meldungen, mit denen der Anbieter selbst einen Serverfehler nennt:
+# ein 5xx-Status (Serverseite, laut HTTP-Semantik kein Fehler der Anfrage) bzw. der Text internal/system/server
+# error in einem Status- oder Steuerfeld. Alle anderen Klassen (unbekannter Zustand oder Code, Fehlertyp ohne
+# belegte Ursache, Abriss ohne Ende, Fehlerfeld) sind nicht eindeutig und halten wie bisher.
+VORUEBERGEHEND = frozenset({"feld_5xx", "text_serverfehler"})
+_SERVERTEXT = r"(?i)(?:internal|system|server)[ _-]?error"
+_STATUSARTIG = frozenset({"code", "status", "status_code", "statusCode", "httpStatus", "errorCode", "state",
+                          "statusText", "listeneintrag"})
+_TEXTARTIG = _STATUSARTIG | {"error", "errorMessage", "reason", "message", "detail"}
+
+
+def _statusgruppe(typ):
+    if typ == "room.status":
+        return "status"
+    if typ == "tiktok.disconnect":
+        return "disconnect"
+    if typ in ("error", "room.error", "decodeError"):
+        return "fehlertyp"
+    if typ in ("heartbeat", "workerInfo"):
+        return typ
+    if isinstance(typ, str) and (typ.startswith("Webcast") or typ == "roomInfo"):
+        return "webcast"
+    return "rahmen" if typ is None else "sonstige"
+
+
+def _merk(diag, bedingung, klasse, typ, feld, ebene, wert):
+    """Setzt nichts selbst: liefert die Bedingung und merkt sich nur die ERSTE ausloesende Regel."""
+    if not bedingung or diag is None:
+        return bool(bedingung)
+    text = str(wert) if type(wert) in (str, int) else ""
+    # Umdeutung nur in Status- bzw. Fehlerfeldern (nie z. B. in heartbeat-data oder freien Feldern)
+    if feld in _STATUSARTIG and re.fullmatch(r"5\d\d", text.strip()):
+        klasse = "feld_5xx"                    # der 5xx macht den Code unbekannt: gleiche, eindeutige Klasse
+    elif (feld in _TEXTARTIG and klasse not in ("fehlertyp", "disconnect_ohne_ende")
+          and re.search(_SERVERTEXT, text)):
+        klasse = "text_serverfehler"
+    diag["klassen"].add(klasse)
+    if "klasse" not in diag:
+        diag.update(klasse=klasse, gruppe=_statusgruppe(typ), feld=feld if feld in STATUS_FELDER else "sonstiges",
+                    ebene=max(0, min(int(ebene), 11)),
+                    werttyp="text" if type(wert) is str else "zahl" if type(wert) is int else
+                    "struktur" if isinstance(wert, (dict, list)) else "keiner",
+                    laenge=min(len(text), 64))
+    return True
+
+
+class EulerAnbieterFehler(EulerUngeprueft):
+    """anbieter_fehler mit fester Regelklasse (nur lokal). Nach aussen bleibt der Grund anbieter_fehler."""
+    def __init__(self, diag):
+        super().__init__("anbieter_fehler")
+        klassen = frozenset(diag.get("klassen") or ())
+        self.diagnose = {k: diag[k] for k in ("klasse", "gruppe", "feld", "ebene", "werttyp", "laenge", "nutzdaten")
+                         if k in diag}
+        self.voruebergehend = bool(klassen) and klassen <= VORUEBERGEHEND
+        self.diagnose["voruebergehend"] = self.voruebergehend
+
+
 class EulerAbgelehnt(RuntimeError):
     """Euler hat mit eigenem HTTP-Status oder Schliesscode abgelehnt."""
     zustand = "euler_abgelehnt"
@@ -878,7 +947,7 @@ def _empfangsframe(raw):
     raise EulerUngeprueft("invalid_status")
 
 
-def _wartungsstatus(obj, typ, statusfelder, fehlerfelder, textfelder):
+def _wartungsstatus(obj, typ, statusfelder, fehlerfelder, textfelder, diag=None):
     """Heartbeat und Worker-Metadaten. Nur Steuerfelder prüfen, keine Messwerte."""
     # Der Socket begrenzt das Frame auf 1 MB. Iterativ in nur einem Durchgang
     # verarbeiten, unabhängig von der Anzahl erfolgreicher Worker.
@@ -891,7 +960,7 @@ def _wartungsstatus(obj, typ, statusfelder, fehlerfelder, textfelder):
         wert, tiefe, name, struktur = offen.pop()
         if isinstance(wert, (dict, list)):
             if name in fehlerfelder + ("errorCode",):
-                fehler = True
+                fehler |= _merk(diag, True, "feld_error", typ, name, tiefe, wert)
             if isinstance(wert, list):
                 for teil in wert:
                     if isinstance(teil, (dict, list)) or struktur or name == "data":
@@ -922,16 +991,18 @@ def _wartungsstatus(obj, typ, statusfelder, fehlerfelder, textfelder):
             raise EulerUngeprueft("ablehnungshinweis")
         text = str(wert).strip().lower()
         if name in fehlerfelder + ("errorCode",):
-            fehler |= text != "0"
+            fehler |= _merk(diag, text != "0", "feld_error", typ, name, tiefe, wert)
         elif name in statusfelder + ("state", "statusText", "listeneintrag"):
-            fehler |= text not in ("0", "200", "ok", "success", "ready", "healthy", "active", "online",
-                                   "running", "connecting", "connected", "ping", "pong")
+            fehler |= _merk(diag, text not in ("0", "200", "ok", "success", "ready", "healthy", "active", "online",
+                                                 "running", "connecting", "connected", "ping", "pong"),
+                            "wartung_state", typ, name, tiefe, wert)
         elif name == "data":
-            fehler |= typ != "heartbeat" or not re.fullmatch(r"[0-9]{10,16}|ping|pong", text)
+            fehler |= _merk(diag, typ != "heartbeat" or not re.fullmatch(r"[0-9]{10,16}|ping|pong", text),
+                            "wartung_data", typ, name, tiefe, wert)
         elif re.search(r"(?:error|fail(?:ed|ure)?|exception|unknown[ _-]?status)",
                        re.sub(r"\b(?:no|0)\s+(?:errors?|failures?|exceptions?)\b"
                               r"|\b(?:errors?|failures?|exceptions?)\s*[:=]\s*0\b", "", text)):
-            fehler = True
+            fehler |= _merk(diag, True, "wartung_fehlertext", typ, name, tiefe, wert)
     return fehler
 
 
@@ -943,6 +1014,9 @@ def _kontrollstatus(frame):
     if not isinstance(messages, list) or not all(isinstance(msg, dict) for msg in messages):
         raise EulerUngeprueft("invalid_status")
     fehler = False
+    # ANBIETERFEHLER-0445: erste ausloesende Regel und alle Klassen dieses Rahmens (nur lokal, ohne Werte)
+    diag = {"klassen": set(), "nutzdaten": any(isinstance(m.get("type"), str) and (
+        m["type"].startswith("Webcast") or m["type"] == "roomInfo") for m in [frame, *messages])}
     enden = ("ended", "disconnected", "offline", "closed", "stopped", "not_live")
     statusfelder = ("code", "status", "status_code", "statusCode", "httpStatus", "errorCode")
     fehlerfelder = ("error", "errorMessage")
@@ -952,7 +1026,7 @@ def _kontrollstatus(frame):
         if typ is not None and not isinstance(typ, str):
             raise EulerUngeprueft("invalid_status")
         if typ in ("heartbeat", "workerInfo"):
-            fehler |= _wartungsstatus(msg, typ, statusfelder, fehlerfelder, textfelder)
+            fehler |= _wartungsstatus(msg, typ, statusfelder, fehlerfelder, textfelder, diag)
             continue
         steuerung = typ in ("room.status", "error", "room.error", "tiktok.disconnect", "decodeError")
         nutzdaten = isinstance(typ, str) and (typ.startswith("Webcast") or typ == "roomInfo")
@@ -960,10 +1034,11 @@ def _kontrollstatus(frame):
         ende_belegt = False
         data = msg.get("data")
         if typ in ("error", "room.error", "decodeError"):
-            fehler = True
+            fehler |= _merk(diag, True, "fehlertyp", typ, "typ", 0, None)
         if typ == "room.status" and (not isinstance(data, dict) or data.get("state") not in
                 ("connecting", "connected", *enden)):
-            fehler = True
+            fehler |= _merk(diag, True, "status_state_unbekannt", typ, "state", 1,
+                            data.get("state") if isinstance(data, dict) else data)
         # Nur die Huelle und Steuerdaten lesen, niemals Chat- oder Raumtexte als Fehler deuten.
         obj = msg
         felder = statusfelder + fehlerfelder + (textfelder if steuerung else ())
@@ -984,13 +1059,13 @@ def _kontrollstatus(frame):
                 if _ablehnungstext(value):
                     raise EulerUngeprueft("ablehnungshinweis")
                 if name in ("error", "errorMessage", "errorCode") and value not in (0, "0"):
-                    fehler = True
+                    fehler |= _merk(diag, True, "feld_error", typ, name, tiefe, value)
                 if typ == "room.status" and name in statusfelder:
                     # Nur ein nachgewiesenes Ende darf einen raumbezogenen 404 tragen.
                     beendet = isinstance(data, dict) and data.get("state") in enden
                     if (str(value) not in ("0", "200", "ok", "connecting", "connected", *enden)
                             and not (beendet and str(value) in ("404", "1000", "4005", "4404"))):
-                        fehler = True
+                        fehler |= _merk(diag, True, "status_code_unbekannt", typ, name, tiefe, value)
                 if disconnect and name in textfelder + statusfelder:
                     if value in enden:
                         ende_belegt = True
@@ -1001,12 +1076,12 @@ def _kontrollstatus(frame):
                         # Begleittext allein ist kein Endebeleg.
                         pass
                     elif name in textfelder or value not in (0, "0", 200, "200"):
-                        fehler = True
+                        fehler |= _merk(diag, True, "disconnect_ohne_ende", typ, name, tiefe, value)
                 if name in statusfelder and re.fullmatch(r"5\d\d", str(value)):
-                    fehler = True
+                    fehler |= _merk(diag, True, "feld_5xx", typ, name, tiefe, value)
                 if (steuerung or name in statusfelder) and re.search(
                         r"(?i)(?:internal|system|server)[ _-]?error", str(value)):
-                    fehler = True
+                    fehler |= _merk(diag, True, "text_serverfehler", typ, name, tiefe, value)
             if not steuerung and (tiefe or nutzdaten):
                 break
             obj = obj.get("data")
@@ -1015,16 +1090,16 @@ def _kontrollstatus(frame):
                     if type(obj) in (str, int) and _ablehnungstext(obj):
                         raise EulerUngeprueft("ablehnungshinweis")
                     if obj not in enden:
-                        fehler = True
+                        fehler |= _merk(diag, True, "steuer_data", typ, "data", tiefe + 1, obj)
                     elif disconnect:
                         ende_belegt = True
                 break
         else:
             raise EulerUngeprueft("invalid_status")
         if disconnect and not ende_belegt:
-            fehler = True
+            fehler |= _merk(diag, True, "disconnect_ohne_ende", typ, "typ", 0, None)
     if fehler:
-        raise EulerUngeprueft("anbieter_fehler")
+        raise EulerAnbieterFehler(diag)
     if "messages" not in frame and frame.get("type") not in ("heartbeat", "workerInfo"):
         raise EulerUngeprueft("invalid_status")
 
@@ -1064,7 +1139,15 @@ def einzelraum_fehler(erg):
             and erg.get("ende") in (None, "normal_1000", "normal_4005", "normal_4404")
             and erg.get("grund") in ("transport_ohne_code", "kein_raumbeleg", "raum_gewechselt",
                                     "raum_beendet", "raum_getrennt", "antwort_unlesbar")
-            and erg.get("raumbeleg") is False)
+            and erg.get("raumbeleg") is False) or anbieter_voruebergehend(erg)
+
+
+def anbieter_voruebergehend(erg):
+    """ANBIETERFEHLER-0445: eindeutig interner, voruebergehender Anbieterfehler (VORUEBERGEHEND). Beendet nur den
+    laufenden Takt, kein Dauerhalt. Das Versuchsbuch behaelt den Raum (kein zweiter Versuch desselben Raums)."""
+    return (isinstance(erg, dict) and erg.get("zustand") == "euler_ungeprueft" and erg.get("ende") is None
+            and erg.get("grund") == "anbieter_fehler" and erg.get("voruebergehend") is True
+            and erg.get("raumbeleg") in (True, False))
 
 
 class VersuchsBuch:
@@ -1274,6 +1357,13 @@ def probe(room, handle, api_key, *, control_dir, approved, reserve_once, watchli
                             raise EulerUngeprueft("wrong_schema")
                         frame = {"messages": [frame]}
                     rows = room.convert(frame, snapshot, now(), realtime=True, enqueue=enqueue)
+                except EulerAnbieterFehler as statusfehler:
+                    if room.lesezeit is not None:
+                        try:
+                            room.lesezeit.statusfehler(statusfehler.diagnose)
+                        except Exception:
+                            pass  # Diagnose darf den Abbruch nie aendern
+                    raise
                 except EulerUngeprueft:
                     raise
                 except RuntimeError as err:
@@ -1443,6 +1533,15 @@ def euler_einmal(room, handle, api_key, *, control_dir, approved, watchlist, kon
                 if grund not in ("raum_gewechselt", "raum_beendet", "raum_getrennt", "antwort_unlesbar"):
                     grund = "transport_ohne_code"
                 erg = dict(zustand="euler_ungeprueft", grund=grund, raumbeleg=False)
+            except EulerAnbieterFehler as fehler:
+                # ANBIETERFEHLER-0445: nur eindeutig interne, voruebergehende Klassen ohne Dauerhalt; sonst wie bisher
+                if fehler.voruebergehend is True:
+                    stats = getattr(room, "stats", None)
+                    beleg = stats.get("raumbeleg", 0) > 0 if isinstance(stats, Counter) else False
+                    erg = dict(zustand="euler_ungeprueft", grund="anbieter_fehler", raumbeleg=beleg,
+                               voruebergehend=True)
+                else:
+                    erg = fehler
             except BaseException as exc:  # auch Abbruch per Strg+C endet mit Zustand und Halt
                 erg = exc
         z = zustand(erg)

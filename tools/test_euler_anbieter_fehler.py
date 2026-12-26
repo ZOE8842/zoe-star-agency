@@ -1,0 +1,359 @@
+"""ANBIETERFEHLER-0445 (Bauleitung 26.12.2026, Agent 04): Regelklasse der Statuspruefung lokal, ohne Werte.
+Nur eindeutig interne, voruebergehende Anbieterfehler (5xx, internal/system/server error) beenden allein den Lauf;
+alles andere haelt wie bisher. Versand vorhandener Pakete nur ueber den vorhandenen Pfad und nur ohne Sendesperre,
+ohne ungeklaerten Versand und ohne unvollstaendige Pruefung. Offline, Temp-Ordner, kein Netz."""
+import json
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import MagicMock, patch
+
+HIER = Path(__file__).resolve().parent
+sys.path[:0] = [str(HIER), str(HIER / "vendor")]
+import zoe_euler as e  # noqa: E402
+import euler_aufrufer as A  # noqa: E402
+import test_euler_aufrufer as TA  # noqa: E402
+import test_zoe_euler_0637 as T0637  # noqa: E402
+from test_zoe_euler import NOW, LIST, msg, context  # noqa: E402
+
+GEHEIM = ("Bearer-xyz-123", "7000000000000000001", "geheimer-worker-42")
+
+
+def fehler(frame):
+    try:
+        e._kontrollstatus(frame)
+    except e.EulerUngeprueft as exc:
+        return exc
+    return None
+
+
+class Klassen(unittest.TestCase):
+    def pruefe(self, frame, klasse, gruppe, voruebergehend):
+        exc = fehler(frame)
+        self.assertIsInstance(exc, e.EulerAnbieterFehler, frame)
+        self.assertEqual(str(exc), "anbieter_fehler")            # nach aussen unveraendert
+        self.assertEqual((exc.diagnose["klasse"], exc.diagnose["gruppe"], exc.voruebergehend),
+                         (klasse, gruppe, voruebergehend))
+        text = json.dumps(exc.diagnose)
+        for g in GEHEIM + ("reconnecting", "draining", "busy"):
+            self.assertNotIn(g, text)                              # keine Werte, IDs oder Rohtext
+        return exc
+
+    def test_room_status_unbekannter_state_und_status(self):
+        self.pruefe(dict(messages=[dict(type="room.status", data=dict(state="reconnecting"))]),
+                    "status_state_unbekannt", "status", False)
+        exc = self.pruefe(dict(messages=[dict(type="room.status", data=dict(state="connected", status=2))]),
+                          "status_code_unbekannt", "status", False)
+        self.assertEqual((exc.diagnose["feld"], exc.diagnose["werttyp"], exc.diagnose["laenge"]), ("status", "zahl", 1))
+
+    def test_worker_und_heartbeat_unbekannter_zustand(self):
+        for typ in ("workerInfo", "heartbeat"):
+            for wert in ("draining", "busy"):
+                self.pruefe(dict(type=typ, data=dict(schemaVersion="v3", state=wert)), "wartung_state", typ, False)
+
+    def test_fehlertypen(self):
+        for typ in ("error", "room.error", "decodeError"):
+            self.pruefe(dict(messages=[dict(type=typ, data=dict(detail="x"))]), "fehlertyp", "fehlertyp", False)
+        # auch mit Servertext bleibt ein Fehlertyp ohne belegte Ursache Halt (nicht eindeutig)
+        exc = fehler(dict(messages=[dict(type="error", data=dict(message="Internal Server Error"))]))
+        self.assertFalse(exc.voruebergehend)
+
+    def test_5xx_und_servertext_voruebergehend(self):
+        for code in (500, "503"):
+            exc = self.pruefe(dict(messages=[dict(type="room.status", data=dict(state="connected", status=code))]),
+                              "feld_5xx", "status", True)
+            self.assertEqual(exc.diagnose["ebene"], 1)
+        self.pruefe(dict(type="heartbeat", data=dict(schemaVersion="v3", status=502)), "feld_5xx", "heartbeat", True)
+        self.pruefe(dict(messages=[dict(type="room.status", data=dict(state="connected",
+                                                                      message="internal server error"))]),
+                    "text_serverfehler", "status", True)
+
+    def test_gemischt_nicht_voruebergehend(self):
+        exc = fehler(dict(messages=[dict(type="room.status", data=dict(state="connected", status=503)),
+                                    dict(type="room.status", data=dict(state="reconnecting"))]))
+        self.assertEqual(exc.diagnose["klasse"], "feld_5xx")       # erste Regel
+        self.assertFalse(exc.voruebergehend)                       # aber nicht nur interne Klassen
+
+    def test_nutzdaten_im_rahmen(self):
+        exc = fehler(dict(messages=[msg(), dict(type="room.status", data=dict(state="connected", status=503))]))
+        self.assertTrue(exc.diagnose["nutzdaten"])
+        exc = fehler(dict(messages=[dict(type="room.status", data=dict(state="connected", status=503))]))
+        self.assertFalse(exc.diagnose["nutzdaten"])
+
+    def test_sperrcodes_bleiben_ablehnung(self):
+        for code in (401, 403, 429):
+            for frame in (dict(messages=[dict(type="room.status", data=dict(state="connected", status=code))]),
+                          dict(type="heartbeat", data=dict(schemaVersion="v3", status=code))):
+                exc = fehler(frame)
+                self.assertEqual(str(exc), "ablehnungshinweis", frame)
+                self.assertNotIsInstance(exc, e.EulerAnbieterFehler)
+
+    def test_unbekannt_nie_erfolg(self):
+        for frame in (dict(messages=[dict(type="room.status", data=dict(state="live"))]),
+                      dict(type="workerInfo", data=dict(schemaVersion="v3", status="idle"))):
+            self.assertIsNotNone(fehler(frame))
+
+
+class Einzellauf(unittest.TestCase):
+    def test_einzelraum_nur_bei_voruebergehend(self):
+        basis = dict(zustand="euler_ungeprueft", grund="anbieter_fehler")
+        self.assertTrue(e.einzelraum_fehler(dict(basis, raumbeleg=True, voruebergehend=True)))
+        self.assertTrue(e.einzelraum_fehler(dict(basis, raumbeleg=False, voruebergehend=True)))
+        for erg in (dict(basis, raumbeleg=True), dict(basis, raumbeleg=True, voruebergehend="ja"),
+                    dict(basis, raumbeleg=True, voruebergehend=True, ende="normal_1000"),
+                    dict(basis, grund="ablehnungshinweis", raumbeleg=False, voruebergehend=True),
+                    e.EulerAnbieterFehler({"klassen": {"feld_5xx"}, "klasse": "feld_5xx"})):
+            self.assertFalse(e.einzelraum_fehler(erg), erg)
+
+    def test_versuchsbuch_kein_halt_nur_bei_voruebergehend(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            buch = e.VersuchsBuch(Path(tmp) / "versuche.json")
+            buch.anlegen()
+            buch.nach_ergebnis(dict(zustand="euler_ungeprueft", grund="anbieter_fehler", raumbeleg=True,
+                                    voruebergehend=True))
+            self.assertFalse(buch.halt.exists())
+            buch.nach_ergebnis(e.EulerAnbieterFehler({"klassen": {"wartung_state"}, "klasse": "wartung_state"}))
+            self.assertTrue(buch.halt.exists())
+
+
+@patch("websockets.sync.client.connect")
+@patch("zoe_euler.time.time_ns", return_value=NOW * 1000000)
+class Verbindung(unittest.TestCase):
+    def einmal(self, connect, frames, tmp):
+        ws = MagicMock()
+        ws.recv.side_effect = [json.dumps(f) for f in frames] + [T0637.Geschlossen(1000)]
+        connect.return_value.__enter__.return_value = ws
+        e.VersuchsBuch(Path(tmp) / "versuche.json").anlegen()
+        room = context()
+        out = e.euler_einmal(room, "test", "dummy", control_dir=tmp, approved=lambda *_: True,
+                             watchlist=lambda: LIST, kontingent=lambda: True, enqueue=lambda _: True)
+        return out, room
+
+    def test_5xx_nach_belegen_ohne_dauerhalt_mit_diagnose(self, clock, connect):
+        with tempfile.TemporaryDirectory() as tmp:
+            out, room = self.einmal(connect, [dict(messages=[msg()]),
+                                              dict(messages=[dict(type="room.status",
+                                                                  data=dict(state="connected", status=503))])], tmp)
+            self.assertEqual((out["zustand"], out["grund"], out["raumbeleg"]),
+                             ("euler_ungeprueft", "anbieter_fehler", True))
+            self.assertFalse((Path(tmp) / "GESPERRT.txt").exists())
+            self.assertFalse((Path(tmp) / "versuche.json.halt").exists())
+            buch = json.loads((Path(tmp) / "versuche.json").read_text())
+            self.assertEqual(len(buch["rooms"]), 1)                # Versuch bleibt gebucht, kein zweiter
+            stat = room.lesestatistik
+            self.assertEqual((stat["status_klasse"], stat["status_gruppe"], stat["status_voruebergehend"]),
+                             ("feld_5xx", "status", True))
+
+    def test_unbekannter_zustand_haelt_wie_bisher(self, clock, connect):
+        with tempfile.TemporaryDirectory() as tmp:
+            out, room = self.einmal(connect, [dict(messages=[msg()]),
+                                              dict(messages=[dict(type="room.status",
+                                                                  data=dict(state="reconnecting"))])], tmp)
+            self.assertEqual((out["zustand"], out["grund"]), ("euler_ungeprueft", "anbieter_fehler"))
+            self.assertTrue((Path(tmp) / "GESPERRT.txt").exists())
+            self.assertTrue((Path(tmp) / "versuche.json.halt").exists())
+            self.assertEqual(room.lesestatistik["status_klasse"], "status_state_unbekannt")
+
+    def test_sperrcode_dauerhalt(self, clock, connect):
+        with tempfile.TemporaryDirectory() as tmp:
+            out, _ = self.einmal(connect, [dict(messages=[dict(type="room.status",
+                                                               data=dict(state="connected", status=403))])], tmp)
+            self.assertEqual(out["grund"], "ablehnungshinweis")
+            self.assertTrue((Path(tmp) / "GESPERRT.txt").exists())
+
+
+class FakeAnbieter(TA.FakeZE):
+    anbieter_voruebergehend = staticmethod(e.anbieter_voruebergehend)
+
+    def euler_einmal(self, room, handle, api_key, *, control_dir, approved, watchlist, kontingent, frist_s, enqueue):
+        self.aufrufe += 1
+        room.convert(TA.T.sample(), TA.T.LIST, TA.T.NOW, enqueue=enqueue)    # Pakete vor dem Fehler abgelegt
+        erg = dict(zustand="euler_ungeprueft", grund="anbieter_fehler", raumbeleg=True)
+        if self.modus == "intern":
+            erg["voruebergehend"] = True
+        return erg
+
+
+class Versandpfad(unittest.TestCase):
+    """Nur der vorhandene Versandpfad, kein neuer Raumzugriff. Nur die Hilfen aus TA.Aufrufer (ohne dessen Tests)."""
+    setUp = TA.Aufrufer.setUp
+    tearDown = TA.Aufrufer.tearDown
+    zuteilen = TA.Aufrufer.zuteilen
+    lauf = TA.Aufrufer.lauf
+
+    def test_voruebergehend_versendet_ohne_halt(self):
+        self.zuteilen([TA.raum(), TA.raum("FR", "9007199254740993124")])
+        srv, ze = TA.Server(), FakeAnbieter("intern")
+        erg = self.lauf(ze, senden=srv, max_raeume=2)
+        self.assertEqual(ze.aufrufe, 1)                            # nur dieser Lauf endet, kein Folgeraum
+        self.assertEqual(erg["versand"]["bestaetigt"], 1)
+        self.assertFalse(erg["halt"])
+        self.assertFalse((self.halt_ordner / A.HALT_DATEI).exists())
+        self.assertIn("anbieter_fehler", self.alarme)
+
+    def test_nicht_voruebergehend_haelt_ohne_versand(self):
+        self.zuteilen([TA.raum()])
+        srv = TA.Server()
+        erg = self.lauf(FakeAnbieter("fest"), senden=srv)
+        self.assertTrue(erg["halt"])
+        self.assertIsNone(erg["versand"])
+        self.assertEqual(srv.ev, set())
+
+    def test_sendesperre_kein_versand(self):
+        self.zuteilen([TA.raum()])
+        A.einrichten(self.kontroll, self.halt_ordner, self.spool.ordner)
+        (self.kontroll / A.SENDESPERRE).write_text("http_429")
+        srv = TA.Server()
+        erg = self.lauf(FakeAnbieter("intern"), senden=srv)
+        self.assertIsNone(erg.get("versand"))
+        self.assertEqual(srv.ev, set())
+
+    def test_unvollstaendige_pruefung_kein_versand(self):
+        self.zuteilen([TA.raum()])
+        A.einrichten(self.kontroll, self.halt_ordner, self.spool.ordner)
+        (self.kontroll / A.REPARATUR).write_text("alt 1\n")
+        srv = TA.Server()
+        erg = self.lauf(FakeAnbieter("intern"), senden=srv)
+        self.assertIsNone(erg.get("versand"))
+        self.assertEqual(srv.ev, set())
+
+    def test_ungeklaerter_versand_kein_versand(self):
+        self.zuteilen([TA.raum()])
+        A.einrichten(self.kontroll, self.halt_ordner, self.spool.ordner)
+        (self.halt_ordner / A.VORBEHALT_DATEI).write_text("lauf")
+        (self.kontroll / A.VERSANDMARKER).write_text("versand\n")
+        srv, ze = TA.Server(), FakeAnbieter("intern")
+        erg = self.lauf(ze, senden=srv)
+        self.assertEqual(erg["zustand"], "versand_ungeklaert")
+        self.assertEqual((ze.aufrufe, srv.ev), (0, set()))
+
+
+class Lesezeit(unittest.TestCase):
+    def test_nur_feste_listen_werden_gespeichert(self):
+        with tempfile.TemporaryDirectory() as basis:
+            tmp = Path(basis) / "zoe_euler"
+            tmp.mkdir()
+            A.einrichten(tmp, Path(basis) / "zoe_euler_halt", tmp / "spool")
+            sperre = A.Laufsperre(Path(tmp))
+            self.assertTrue(sperre.nehmen())
+            try:
+                messung = dict(start_utc_ms=NOW, lesen_ms=1, erstbeleg_ms=None, letzter_beleg_ms=None, belege=0,
+                               mitglied=0, geschenk=0, status_klasse="feld_5xx", status_gruppe="status",
+                               status_feld="status", status_ebene=1, status_werttyp="zahl", status_laenge=3,
+                               status_nutzdaten=False, status_voruebergehend=True)
+                self.assertTrue(A.lesezeit_festhalten(Path(tmp), "DE", messung, sperre=sperre))
+                self.assertTrue(A.lesezeit_festhalten(Path(tmp), "FR", dict(messung, status_klasse="frei",
+                                                                           status_feld=GEHEIM[0]), sperre=sperre))
+            finally:
+                sperre.freigeben()
+            daten = json.loads((Path(tmp) / "lesezeit.json").read_text())
+            self.assertEqual(daten[0]["status_klasse"], "feld_5xx")
+            self.assertEqual(daten[0]["status_laenge"], 3)
+            self.assertNotIn("status_klasse", daten[1])
+            self.assertNotIn(GEHEIM[0], json.dumps(daten))
+
+
+class ZweitesBuendel(TA.FakeZE):
+    def euler_einmal(self, room, handle, api_key, *, control_dir, approved, watchlist, kontingent, frist_s, enqueue):
+        self.aufrufe += 1
+        room.convert(dict(messages=[TA.T.msg(11), TA.T.msg(12)]), TA.T.LIST, TA.T.NOW,
+                     enqueue=enqueue)
+        return {"zustand": "verbunden", "grund": None, "raumbeleg": True}
+
+
+class RestVersand(unittest.TestCase):
+    """VERSANDREST-0450: leere/verbrauchte Zuteilung, offene Altbestaende ueber den vorhandenen Versandpfad."""
+    setUp = TA.Aufrufer.setUp
+    tearDown = TA.Aufrufer.tearDown
+    zuteilen = TA.Aufrufer.zuteilen
+
+    def direkt(self, ze, *, senden, freigabe=True, pause=False, nur_versand=False, aufrufe=None):
+        A.einrichten(self.kontroll, self.halt_ordner, self.spool.ordner)
+        zaehler = aufrufe if aufrufe is not None else {}
+
+        def watch():
+            zaehler["watch"] = zaehler.get("watch", 0) + 1
+            return TA.T.LIST
+
+        def kontingent(*_):
+            zaehler["kontingent"] = zaehler.get("kontingent", 0) + 1
+            return True
+        return A.lauf(aktiv=True, ze=ze, spool=self.spool, kontroll_ordner=self.kontroll, halt_ordner=self.halt_ordner,
+                      zuteilung_pfad=self.zut, senden=senden, health_senden=self.health.append,
+                      api_key_fn=lambda: TA.GEHEIM, approved=lambda *_: True, watchlist=watch, kontingent=kontingent,
+                      pause_fn=lambda: pause, versand_freigabe=lambda: freigabe, alarm_fn=self.alarme.append,
+                      jetzt_ms_fn=lambda: TA.T.NOW, nur_versand=nur_versand)
+
+    def altbestand(self):
+        """Ein vollstaendig abgelegtes Buendel aus einem frueheren Lauf ohne Versandfreigabe."""
+        self.zuteilen([TA.raum()])
+        erg = self.direkt(TA.FakeZE(), senden=TA.Server(), freigabe=False)
+        self.assertIsNone(erg["versand"])
+        self.assertEqual(len(list(self.spool.offen.glob("*.json"))), 1)
+        self.zuteilen([])                                       # jetzt leere Zuteilung
+        self.health.clear()
+
+    def test_altbestand_geht_raus_ohne_raumzugriff(self):
+        self.altbestand()
+        srv, ze, zaehler = TA.Server(), TA.FakeZE(), {}
+        erg = self.direkt(ze, senden=srv, nur_versand=True, aufrufe=zaehler)
+        self.assertEqual((erg["zustand"], erg["raeume"], erg["versand"]["bestaetigt"]), ("nur_versand", 0, 1))
+        self.assertEqual((ze.aufrufe, zaehler), (0, {}))       # kein Raum, keine Watchlist, keine Kontingentbuchung
+        self.assertEqual(self.health, [])                       # kein Health, kein kuenstliches ok
+        self.assertEqual(list(self.spool.offen.glob("*.json")), [])
+
+    def test_sperren_bleiben(self):
+        for fall in ("sendesperre", "quarantaene", "reparatur", "pause", "ungeklaert"):
+            with self.subTest(fall=fall):
+                self.setUp()
+                self.altbestand()
+                pause = fall == "pause"
+                if fall == "sendesperre":
+                    (self.kontroll / A.SENDESPERRE).write_text("http_429")
+                elif fall == "quarantaene":
+                    self.spool.quar.mkdir(exist_ok=True)
+                    (self.spool.quar / ("0" * 20 + "_" + "f" * 32 + ".json")).write_text("{}", encoding="ascii")
+                elif fall == "reparatur":
+                    (self.kontroll / A.REPARATUR).write_text("alt 1\n")
+                elif fall == "ungeklaert":
+                    (self.halt_ordner / A.VORBEHALT_DATEI).write_text("lauf")
+                    (self.kontroll / A.VERSANDMARKER).write_text("versand\n")
+                srv = TA.Server()
+                erg = self.direkt(TA.FakeZE(), senden=srv, nur_versand=True, pause=pause)
+                self.assertIsNone(erg.get("versand"), erg)
+                self.assertEqual(srv.ev | srv.mt, set())
+                self.tearDown()
+
+    def test_grenze_reste_im_naechsten_lauf_ohne_kuenstliches_ok(self):
+        self.altbestand()
+        self.zuteilen([TA.raum()])
+        self.direkt(ZweitesBuendel(), senden=TA.Server(), freigabe=False)   # zweites Buendel, andere Ereignisse
+        self.zuteilen([])
+        self.assertEqual(len(list(self.spool.offen.glob("*.json"))), 2)
+        echt = TA.S.sende_offene
+        with patch.object(TA.S, "sende_offene", lambda spool, senden, **kw: echt(spool, senden, max_buendel=1, **kw)):
+            srv = TA.Server()
+            erg = self.direkt(TA.FakeZE(), senden=srv, nur_versand=True)
+            self.assertEqual(erg["versand"]["bestaetigt"], 1)
+            self.assertEqual(len(list(self.spool.offen.glob("*.json"))), 1)   # Rest bleibt offen
+            self.assertEqual(self.health, [])
+            erg = self.direkt(TA.FakeZE(), senden=srv, nur_versand=True)
+            v = erg["versand"]
+            self.assertEqual((v["bestaetigt"] + v["wiederholt"], v["offen"], v["fehler"]), (1, 0, None), v)   # baut ab
+        self.assertEqual(list(self.spool.offen.glob("*.json")), [])
+        self.assertEqual(self.health, [])
+
+
+
+class Umdeutung(unittest.TestCase):
+    def test_5xx_nur_in_statusfeldern(self):
+        exc = fehler(dict(type="heartbeat", data="500"))            # heartbeat-data ist kein Status
+        self.assertEqual(exc.diagnose["klasse"], "wartung_data")
+        self.assertFalse(exc.voruebergehend)
+        exc = fehler(dict(type="workerInfo", data=dict(schemaVersion="v3", stats=dict(note="internal error"))))
+        self.assertFalse(exc is not None and exc.voruebergehend)    # freies Feld: nie eindeutig intern
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=1)
