@@ -138,6 +138,32 @@ class Aufheben(unittest.TestCase):
         self.assertEqual((self.k / "GESPERRT.txt").read_text(encoding="utf-8"), "Nesip: von Hand gesperrt")
         self.assertIn("zoe_euler/GESPERRT.txt", erg["bleibt"])
 
+    def test_handsperre_nach_einordnung_bleibt(self):
+        # out57 Punkt 4: aendert sich der Inhalt zwischen Einordnung und Verschieben, entscheidet der ARCHIVIERTE
+        # Inhalt; eine Handsperre geht an ihren Ort zurueck
+        self.automatischer_halt()
+        echt = W._kandidaten
+
+        def kandidaten(k, h):
+            archiv, melden = echt(k, h)
+            (self.k / "GESPERRT.txt").write_text("Nesip: von Hand gesperrt", encoding="utf-8")
+            return archiv, melden
+        W._kandidaten = kandidaten
+        try:
+            erg = W.aufheben(self.k, self.h, ausfuehren=True, jetzt=JETZT)
+        finally:
+            W._kandidaten = echt
+        self.assertEqual((self.k / "GESPERRT.txt").read_text(encoding="utf-8"), "Nesip: von Hand gesperrt")
+        self.assertIn("zoe_euler/GESPERRT.txt", erg["bleibt"])
+
+    def test_archivordner_eindeutig(self):
+        self.automatischer_halt()
+        e1 = W.aufheben(self.k, self.h, ausfuehren=True, jetzt=JETZT)
+        self.automatischer_halt()
+        e2 = W.aufheben(self.k, self.h, ausfuehren=True, jetzt=JETZT)       # gleiche Sekunde
+        self.assertNotEqual(e1["archiv"], e2["archiv"])
+        self.assertEqual(e2["ergebnis"], "aufgehoben")
+
     def test_alter_leser_nie(self):
         self.assertEqual(W.aufheben(Path(self.tmp.name) / "zoe_live_raster", self.h)["ergebnis"], "falscher_ordner")
 

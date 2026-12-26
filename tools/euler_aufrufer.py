@@ -428,10 +428,15 @@ def _versandrest_archivieren(kontroll_ordner: Path, halt_ordner: Path) -> bool:
                 vorhanden.append((ordner, name, p))
         if not vorhanden:
             return True
-        ziel = kontroll_ordner / "archiv_versand" / time.strftime("%Y%m%d_%H%M%S", time.gmtime())
-        ziel.mkdir(parents=True, exist_ok=True)
+        # out57 Punkt 5: eindeutiger Ordner (Zeit plus Zufall), nie wiederverwenden, nie ein Ziel ueberschreiben
+        ziel = kontroll_ordner / "archiv_versand" / (time.strftime("%Y%m%d_%H%M%S", time.gmtime())
+                                                       + "_" + os.urandom(4).hex())
+        ziel.mkdir(parents=True, exist_ok=False)
         for ordner, name, p in vorhanden:
-            os.replace(p, ziel / f"{ordner.name}__{name}")
+            neu = ziel / f"{ordner.name}__{name}"
+            if os.path.lexists(neu):
+                return False
+            os.replace(p, neu)
         return not any(os.path.lexists(o / n) for o in (kontroll_ordner, halt_ordner)
                        for n in (VERSANDMARKER, VORBEHALT_DATEI))
     except OSError:

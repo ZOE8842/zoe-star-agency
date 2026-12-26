@@ -678,9 +678,9 @@ class Out56(unittest.TestCase):
         self.assertIsNone(fehler(dict(messages=[msg(kind="Chat", comment="bad token auth")])))
 
     def test_grenze_ist_unklar_keine_ablehnung(self):
-        gross = dict(messages=[dict(type="room.error", data=dict(detail=list(range(25000))))])
+        gross = dict(messages=[dict(type="room.error", data=dict(detail=[0] * 25000))])
         self.assertEqual(str(fehler(gross)), "invalid_status")
-        self.assertFalse(e._ablehnung_tief(list(range(25000)), bei_grenze=False))
+        self.assertFalse(e._ablehnung_tief([0] * 25000, bei_grenze=False))
 
     def test_marker_je_buendel_ueber_den_echten_einstieg(self):
         # altes Buendel mit ungeklaertem Teil + liegengebliebener Marker/Vorbehalt; neuer Lauf mit neuem Buendel
@@ -698,6 +698,40 @@ class Out56(unittest.TestCase):
         self.assertEqual((erg["versand"]["ungeklaert"], erg["versand"]["bestaetigt"]), (1, 1))
         self.assertTrue(alt.exists())                                # das ungeklaerte bleibt mit Quittung liegen
         self.assertIn("versand_ungeklaert", self.alarme)
+
+
+class Out57(unittest.TestCase):
+    """Codex out57: enge Zugangsregel, gleiche Regel fuer heartbeat/workerInfo, Status vor langen Listen, Archivnamen."""
+    def test_normale_texte_kein_halt(self):
+        for text in ("token valid", "key accepted", "session started", "auth ok"):
+            frame = dict(messages=[dict(type="room.status", data=dict(state="connected", message=text))])
+            self.assertIsNone(fehler(frame), text)
+        self.assertFalse(e._ablehnung_in_kette(OSError("token valid")))
+        self.assertTrue(e._ablehnung_in_kette(OSError("missing api key")))
+
+    def test_heartbeat_und_worker_mit_zugangsregel(self):
+        for typ in ("heartbeat", "workerInfo"):
+            for text in ("auth expired", "invalid credentials", "bad token"):
+                frame = dict(type=typ, data=dict(schemaVersion="v3", reason=text))
+                self.assertEqual(str(fehler(frame)), "ablehnungshinweis", (typ, text))
+            self.assertIsNone(fehler(dict(type=typ, data=dict(schemaVersion="v3", state="ok", reason="token valid"))))
+
+    def test_lange_liste_verdeckt_keinen_status(self):
+        for frame in (dict(messages=[dict(type="room.error", data=dict(detail=[0] * 20001, status=403))]),
+                      dict(liste=[0] * 20001, status=403, messages=[msg()]),
+                      dict(messages=[dict(type="error", data=dict(a=[[0] * 20001], b=dict(reason="captcha")))])):
+            self.assertEqual(str(fehler(frame)), "ablehnungshinweis")
+
+    def test_versandarchiv_eindeutig_nie_ueberschrieben(self):
+        with tempfile.TemporaryDirectory() as basis:
+            k, h = Path(basis) / "k", Path(basis) / "h"
+            k.mkdir()
+            h.mkdir()
+            for runde in ("eins", "zwei"):
+                (k / A.VERSANDMARKER).write_text(runde, encoding="ascii")
+                self.assertTrue(A._versandrest_archivieren(k, h))
+            inhalte = sorted(x.read_text(encoding="ascii") for x in (k / "archiv_versand").rglob("*") if x.is_file())
+            self.assertEqual(inhalte, ["eins", "zwei"])          # beide Belege erhalten, auch in derselben Sekunde
 
 
 if __name__ == "__main__":

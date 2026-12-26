@@ -1000,7 +1000,8 @@ def _wartungsstatus(obj, typ, statusfelder, fehlerfelder, textfelder, diag=None)
             continue  # Verbindungsindikator, niemals ein Raum- oder Erfolgsbeleg.
         if type(wert) not in (str, int):
             raise EulerUngeprueft("invalid_status")
-        if _ablehnungstext(wert):
+        # out57 Punkt 2: heartbeat/workerInfo mit derselben (engen) Zugangsregel wie die Steuerdaten
+        if _ablehnungstext(wert) or (type(wert) is str and _zugangstext(wert)):
             raise EulerUngeprueft("ablehnungshinweis")
         text = str(wert).strip().lower()
         if name in fehlerfelder + ("errorCode",):
@@ -1173,26 +1174,52 @@ def _ablehnung_tief(wert, grenze=20000, *, zugang=False, bei_grenze=None):
     (gleiche Namen wie in _wartungsstatus) zaehlen nicht. zugang=True: zusaetzlich das Zugangsmuster (out56 P2).
     out56 Punkt 5: zu grosse Struktur ist KEINE Ablehnung, sondern ein unklarer Ausgang (invalid_status, nur der
     Versuch endet); bei_grenze=False liefert stattdessen False (fuer die Suche nach einem Formfehler)."""
-    offen, n = [wert], 0
+    # out57 Punkt 3: Breitensuche mit Vorrang. In jedem Objekt zuerst alle Skalare pruefen, erst danach in Listen und
+    # Unterobjekte absteigen (FIFO). So verdeckt eine lange Liste nie eine Statusangabe derselben oder hoeheren Ebene.
+    from collections import deque
+    offen, n = deque([wert]), 0
+
+    def treffer(w):
+        return type(w) in (str, int) and not isinstance(w, bool) and (
+            _ablehnungstext(w) or (zugang and type(w) is str and _zugangstext(w)))
     while offen:
-        w = offen.pop()
+        w = offen.popleft()
         n += 1
         if n > grenze:
             if bei_grenze is False:
                 return False
             raise EulerUngeprueft("invalid_status")
         if isinstance(w, dict):
-            offen.extend(v for k, v in w.items() if not (isinstance(k, str) and k.casefold() in _MESSREIHEN))
+            teile = [v for k, v in w.items() if not (isinstance(k, str) and k.casefold() in _MESSREIHEN)]
         elif isinstance(w, list):
-            offen.extend(w)
-        elif type(w) in (str, int) and not isinstance(w, bool) and (
-                _ablehnungstext(w) or (zugang and type(w) is str and _IO_ABLEHNUNG.search(w))):
-            return True
+            teile = w
+        else:
+            if treffer(w):
+                return True
+            continue
+        for v in teile:                                # Skalare dieses Objekts zuerst
+            if not isinstance(v, (dict, list)):
+                n += 1
+                if treffer(v):
+                    return True
+                if n > grenze:
+                    if bei_grenze is False:
+                        return False
+                    raise EulerUngeprueft("invalid_status")
+        offen.extend(v for v in teile if isinstance(v, (dict, list)))
     return False
 
 
-# out51 Punkt 1c: zusaetzliche Merkmale nur fuer Ausnahmetexte (Netz/IO), nie fuer Raum- oder Chattexte
-_IO_ABLEHNUNG = re.compile(r"(?i)credential|unauthori|\bauth|\btoken\b|api[ _-]?key|\bkey\b")
+# out57 Punkt 1: Zugangswort zaehlt nur zusammen mit einem negativen Begleitwort (z. B. "auth expired",
+# "invalid credentials", "bad token", "api key revoked"), nie allein ("token valid", "key accepted").
+_ZUGANG_WORT = r"(?:auth\w*|tokens?|credentials?|api[ _-]?keys?|keys?|session)"
+_ZUGANG_NEG = r"(?:expired|invalid|failed|denied|required|revoked|missing|bad|unauthori[sz]ed)"
+_IO_ABLEHNUNG = re.compile(rf"(?i)\b{_ZUGANG_WORT}\b\W+(?:\w+\W+){{0,3}}?{_ZUGANG_NEG}\b"
+                           rf"|\b{_ZUGANG_NEG}\W+(?:\w+\W+){{0,3}}?{_ZUGANG_WORT}\b")
+
+
+def _zugangstext(text) -> bool:
+    return bool(_IO_ABLEHNUNG.search(str(text)))
 
 
 def _ablehnung_in_kette(exc):

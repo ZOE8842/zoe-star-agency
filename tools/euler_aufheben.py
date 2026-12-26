@@ -123,7 +123,8 @@ def aufheben(kontroll, halt_ordner, *, ausfuehren: bool = False, jetzt=None) -> 
         return {"ergebnis": "lauf_aktiv"}
     os.close(fd)
     try:
-        stempel = jetzt.strftime("%Y%m%d_%H%M%S")
+        # out57 Punkt 5: eindeutiger Archivordner (Zeit plus Zufall), nie einen vorhandenen wiederverwenden
+        stempel = jetzt.strftime("%Y%m%d_%H%M%S") + "_" + os.urandom(4).hex()
         ziel = kontroll / "archiv_halt" / stempel
         ziel.mkdir(parents=True, exist_ok=False)
         verschoben = []
@@ -135,12 +136,21 @@ def aufheben(kontroll, halt_ordner, *, ausfuehren: bool = False, jetzt=None) -> 
         for p in archiv:                                  # 2) archivieren, nie loeschen
             if p.name == "versuche.json.halt":
                 continue                                  # unter der Buchsperre in Schritt 3
-            if p.name in ("GESPERRT.txt", A.HALT_DATEI) and not (
-                    AUTOMATISCH_GESPERRT if p.name == "GESPERRT.txt" else AUTOMATISCH_HALT).match(_inhalt(p)):
-                bericht["bleibt"].append(f"{p.parent.name}/{p.name}")
-                continue                                  # unmittelbar vor dem Verschieben erneut geprueft
             name = f"{p.parent.name}__{p.name}"
+            if os.path.lexists(ziel / name):
+                bericht["bleibt"].append(f"{p.parent.name}/{p.name}")
+                continue                                  # nie ein vorhandenes Archivstueck ueberschreiben
             os.replace(p, ziel / name)
+            # out57 Punkt 4: erst verschieben, DANN den archivierten Inhalt pruefen (kein Zeitfenster mehr). Ist es
+            # eine Handsperre, zurueck an den alten Ort, sofern dort inzwischen nichts liegt; sie bleibt wirksam.
+            if p.name in ("GESPERRT.txt", A.HALT_DATEI) and not (
+                    AUTOMATISCH_GESPERRT if p.name == "GESPERRT.txt" else AUTOMATISCH_HALT).match(_inhalt(ziel / name)):
+                if not os.path.lexists(p):
+                    os.replace(ziel / name, p)
+                    bericht["bleibt"].append(f"{p.parent.name}/{p.name}")
+                else:
+                    bericht.setdefault("handsperre_im_archiv", []).append(name)   # neue Datei liegt dort schon
+                continue
             verschoben.append(name)
         buch = _buch_zuruecksetzen(kontroll, ziel, verschoben)   # 3) unter Buchsperre, Raumliste bleibt
         rest_auto = E.sperrgrund(str(kontroll))
