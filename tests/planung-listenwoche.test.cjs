@@ -149,3 +149,16 @@ test("Archiv trennt fehlende Runde und unvollständige Quelle von belegter leere
   assert.equal(result.ok,true);
   assert.deepEqual(result.entries,[]);
 });
+test("0102: Fold-Aufträge mit gemischten Schlüsseln (Ziffern-ID und @handle) werden angelegt", async () => {
+  const zeile = (creator_id, handle) => ({creator_id, handle, eligible:true, origin:"gruppe", submitted:false,
+    link_manual:false, order_offen:false, device_status:null});
+  const rows = [zeile("7300000000000000001","eins"), zeile("@julien.473","julien.473")];
+  for (const auswahl of [["7300000000000000001","@julien.473"], ["@julien.473","7300000000000000001"]]) {
+    const f = fixture({}, true, {...recent, rows});
+    const result = await f.mod.foldVersandAction(auswahl, "SENDEN 2", week);
+    assert.equal(result.ok, true, JSON.stringify(result));
+    const req = f.calls.find(c => c.name === "push_send_request");
+    assert.deepEqual([...req.args.p_creator_ids].sort(), ["7300000000000000001","@julien.473"].sort());
+    assert.equal(req.args.p_bestaetigung, "SENDEN 2");
+  }
+});

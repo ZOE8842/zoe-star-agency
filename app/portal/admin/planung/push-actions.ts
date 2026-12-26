@@ -72,12 +72,13 @@ export async function syncWeekRosterAction(expectedWeek: unknown): Promise<Fail 
   return { ok: true, rows: d.rows ?? 0, removed: d.removed ?? 0, problems, eligible };
 }
 
+// 0102 (26.12.2026): Empfänger-Schlüssel = Backstage-ID oder @handle (Gruppenmitglied ohne Backstage-ID).
 // Persönliche Links für alle berechtigten Empfänger ohne aktiven Link. Nur Anzeige, kein Versand.
 // reissue: Liste von Backstage-IDs, deren Link neu ausgestellt wird (alter Link wird ungültig)
 export async function createLinksAction(reissue: unknown, expectedWeek: unknown): Promise<Fail | { ok: true; links: { creatorId: string; handle: string; language: string; message: string }[] }> {
   const sb = await guard();
   if (!sb) return { ok: false, message: "Kein Zugriff." };
-  if (!Array.isArray(reissue) || !reissue.every(x => typeof x === "string" && /^[0-9]{5,25}$/.test(x))) {
+  if (!Array.isArray(reissue) || !reissue.every(x => typeof x === "string" && /^([0-9]{5,25}|@[a-z0-9._]{1,24})$/.test(x))) {
     return { ok: false, message: "Ungültige Auswahl." };
   }
   const again = new Set<string>(reissue);
@@ -115,7 +116,7 @@ export async function createLinksAction(reissue: unknown, expectedWeek: unknown)
 export async function revokeLinkAction(creatorId: unknown, expectedWeek: unknown): Promise<Fail | { ok: true }> {
   const sb = await guard();
   if (!sb) return { ok: false, message: "Kein Zugriff." };
-  if (typeof creatorId !== "string" || !/^[0-9]{5,25}$/.test(creatorId)) return { ok: false, message: "ID ungültig." };
+  if (typeof creatorId !== "string" || !/^([0-9]{5,25}|@[a-z0-9._]{1,24})$/.test(creatorId)) return { ok: false, message: "ID ungültig." };
   const week = testWeek(new Date());
   if (expectedWeek !== week) return WRONG_WEEK;
   const ov = await sb.rpc("push_admin_week", { p_market: "DE", p_week_start: week });
@@ -259,7 +260,7 @@ export async function deviceArchiveAction(requested: unknown): Promise<Fail | {
 export async function deviceResolveAction(creatorId: unknown, status: unknown, vorschauWoche: unknown, previous = false): Promise<Fail | { ok: true; status: string }> {
   const sb = await guard();
   if (!sb) return { ok: false, message: "Kein Zugriff." };
-  if (typeof creatorId !== "string" || !/^[0-9]{5,25}$/.test(creatorId)) return { ok: false, message: "ID ungültig." };
+  if (typeof creatorId !== "string" || !/^([0-9]{5,25}|@[a-z0-9._]{1,24})$/.test(creatorId)) return { ok: false, message: "ID ungültig." };
   if (status !== "zugestellt" && status !== "fehlgeschlagen") return { ok: false, message: "Status ungültig." };
   if (typeof previous !== "boolean") return { ok: false, message: "Auswahl ungültig." };
   const week = reviewWeek(previous);
@@ -288,7 +289,7 @@ export async function foldVersandAction(ids: unknown, bestaetigung: unknown, vor
   if (!(await hasLiveAccess(supabase))) return { ok: false, message: "Kein Zugriff." };
   const sr = foldClient();                       // nur zum LESEN des Plans; angelegt wird mit der Admin-Sitzung
   if (!sr) return { ok: false, message: "Sendeweg nicht verbunden (Server-Schlüssel fehlt)." };
-  if (!Array.isArray(ids) || ids.length < 1 || ids.length > 100 || !ids.every((x) => typeof x === "string" && /^[0-9]{5,25}$/.test(x))) {
+  if (!Array.isArray(ids) || ids.length < 1 || ids.length > 100 || !ids.every((x) => typeof x === "string" && /^([0-9]{5,25}|@[a-z0-9._]{1,24})$/.test(x))) {
     return { ok: false, message: "Auswahl ungültig." };
   }
   const week = testWeek(new Date());
@@ -296,7 +297,8 @@ export async function foldVersandAction(ids: unknown, bestaetigung: unknown, vor
   if (vorschauWoche !== week) return { ok: false, message: "Die Woche hat inzwischen gewechselt. Neu laden und noch einmal prüfen." };
   const p = await foldPlan(sr, week);
   if (!p || !p.vollstaendig) return { ok: false, message: "Sendeweg oder Wochenliste nicht bereit." };
-  const soll = p.offen.map((o) => o.creatorId);
+  // 0102/Codex P2: beide Listen mit DERSELBEN Sortierung vergleichen (Ziffern-IDs und @handle gemischt)
+  const soll = p.offen.map((o) => o.creatorId).sort();
   const ist = [...(ids as string[])].sort();
   // Codex-Muster Akademie: weicht der neu berechnete Plan ab oder passt die Bestätigung nicht, wird nichts angelegt
   if (JSON.stringify(soll) !== JSON.stringify(ist) || bestaetigung !== `SENDEN ${soll.length}`) {
