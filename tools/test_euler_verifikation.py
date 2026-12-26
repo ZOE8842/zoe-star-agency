@@ -11,21 +11,24 @@ def status(**felder):
 
 
 STOPP = (
-    "Please verify your account", "Please verify", "Please verify your identity.",
+    "Please verify your account", "Please verify this session", "Please verify your identity.",
     "PLEASE VERIFY YOUR ACCOUNT!", "Please complete verification",
     "Verification required and no session is available", "verification is required",
     "Verify your identity", "Account verification pending", "captcha required",
     "logout detected=true", "HTTP 403", "401 Unauthorized", "429 too many requests",
     "logout detected=false; please verify your account", "Verification required. No session.",
     "Please verify that you are human", "Please verify your account before continuing",
+    "Please verify account", "Please verify you are human", "Please verify that you are a person",
+    "captcha passed", "not forbidden", "logout_detected: false", "Logout detected = false.",
 )
 NORMAL = (
-    "logout detected=false", "Logout detected = false.", "logout_detected: false",
     "connected", "Verification complete", "Verification successful",
-    "Verification not required", "no verification required", "user verified",
+    "Verification not required", "user verified",
     "Please wait", "Please check your connection", "verified", "Session active",
-    "No errors", "Ready", "Connected successfully", "captcha passed", "not forbidden",
+    "No errors", "Ready", "Connected successfully", "Please verify your connection",
+    "Please verify your network settings", "Please verify", "Please verify the timestamp",
 )
+ENTWARNUNGEN = ("logout detected=false", "no verification required")
 
 
 class Korpus(unittest.TestCase):
@@ -47,10 +50,34 @@ class Korpus(unittest.TestCase):
         for feld in ({"verificationComplete": True}, {"verificationNotRequired": True},
                      {"verificationRequired": False}, {"logoutDetected": False}):
             E._kontrollstatus({"messages": [status(**feld)]})
-        for msg in (status(message=NORMAL[0], status=403), status(message=NORMAL[0], errorCode=429),
-                    {"type": "error", "data": {"message": NORMAL[0]}}):
+        for msg in (status(message=ENTWARNUNGEN[0], status=403), status(message=ENTWARNUNGEN[0], errorCode=429),
+                    {"type": "error", "data": {"message": ENTWARNUNGEN[0]}}):
             with self.assertRaises(E.EulerUngeprueft):
                 E._kontrollstatus({"messages": [msg]})
+
+    def test_entwarnung_nur_als_einzeltext_im_raumstatus(self):
+        for text in ENTWARNUNGEN:
+            for name in ("message", "reason", "detail", "statusText"):
+                E._kontrollstatus({"messages": [status(**{name: text})]})
+            for msg in (status(message=text, verificationRequired=True),
+                        status(message=text, error="captcha passed"),
+                        status(message=text + " / forbidden"), status(message=[text]),
+                        {"type": "heartbeat", "message": text},
+                        {"type": "workerInfo", "data": {"reason": text}},
+                        {"type": "tiktok.disconnect", "message": text, "code": 1000}):
+                with self.subTest(msg=msg), self.assertRaises(E.EulerUngeprueft):
+                    E._kontrollstatus({"messages": [msg]})
+
+    def test_keine_entwarnung_bei_fehlern_codes_und_listen(self):
+        for text in (*ENTWARNUNGEN, "captcha passed", "not forbidden"):
+            for name in ("error", "errorMessage", "errorCode", "code", "status",
+                         "status_code", "statusCode", "httpStatus"):
+                for wert in (text, [text], [0, text]):
+                    for typ in ("WebcastGiftMessage", "WebcastChatMessage", "roomInfo",
+                                "room.status", "heartbeat", "workerInfo", "room.error"):
+                        msg = {"type": typ, name: wert, "data": {"state": "connected"}}
+                        with self.subTest(msg=msg), self.assertRaises(E.EulerUngeprueft):
+                            E._kontrollstatus({"messages": [T.msg(), msg]})
 
     def test_steuerung_und_nutzdaten(self):
         with self.assertRaisesRegex(E.EulerUngeprueft, "ablehnungshinweis"):

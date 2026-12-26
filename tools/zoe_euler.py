@@ -871,11 +871,11 @@ def zustand(exc_or_result):
 
 
 _VERIFIKATION = re.compile(
-    r"(?i)\b(?:please[\s_-]+verify\b|verify[\s_-]+(?:your|this|the)[\s_-]+(?:account|identity|session)\b"
+    r"(?i)\b(?:(?:please[\s_-]+)?verify[\s_-]+(?:(?:your|this|the)[\s_-]+)?"
+    r"(?:account|identity|session|human|that[\s_-]+you[\s_-]+are|you[\s_-]+are[\s_-]+human)\b"
     r"|(?:please[\s_-]+)?(?:complete|perform)[\s_-]+(?:the[\s_-]+)?verification\b"
     r"|verification[\s_-]*(?:is[\s_-]*)?(?:required|needed|failed|pending)\b)")
-_NEUTRALE_MELDUNG = re.compile(
-    r"(?i)(?:logout[\s_-]*detected\s*[:=]\s*false|no verification required|captcha passed|not forbidden)[.!]?")
+_ENTWARNUNGEN = ("logout detected=false", "no verification required")
 
 # Im lokalen Journal nur bekannte Meldungen, nie freie Texte, IDs, Adressen oder Nutzdaten.
 HALT_TYPEN = frozenset(("room.status", "room.error", "error", "tiktok.disconnect", "decodeError",
@@ -900,16 +900,16 @@ def _halttext(wert, sonst):
     return sonst
 
 
-def _signal(wert, diagnose):
-    # Nur die ganze, eindeutige Entwarnung. Weitere Felder und Codes werden separat geprüft.
-    if type(wert) is str and _NEUTRALE_MELDUNG.fullmatch(wert.strip()):
+def _signal(wert, diagnose, *, raumtext=False):
+    # Nur eigenständiger Freitext in room.status. Fehler, Codes und Listen bleiben strikt.
+    if raumtext and type(wert) is str and wert.strip().lower() in _ENTWARNUNGEN:
         return
     if _ablehnungstext(wert):
         diagnose["text"] = _halttext(wert, "Ablehnungshinweis")
         raise EulerUngeprueft("ablehnungshinweis")
 
 
-def _steuerflags(obj, diagnose):
+def _steuerflags(obj, diagnose, *, raumstatus=False):
     # Positive Anforderung, niemals aus Bezeichnungen wie verificationComplete ableiten.
     for key, wert in obj.items():
         if type(key) is not str or len(key) > 48:
@@ -922,12 +922,12 @@ def _steuerflags(obj, diagnose):
                                     "Logout" if name == "logoutdetected" else "Verifikationsanforderung")
                 raise EulerUngeprueft("ablehnungshinweis")
         elif name in ("detail", "statustext", "message", "reason") and type(wert) is str:
-            _signal(wert, diagnose)
+            _signal(wert, diagnose, raumtext=raumstatus and key in ("detail", "statusText", "message", "reason"))
 
 
 def _ablehnungstext(text):
     muster = (r"(?i)\b(?:401|402|403|429|4401|4403|4429|unauthori[sz]ed|forbidden|denied|blocked|banned|rejected|quota|throttled)\b"
-              r"|\b(?:4030004|captcha|logout)\b|verification[ _-]?(?:is[ _-]?)?(?:required|needed|failed|pending)"
+              r"|\b4030004\b|(?:\b|_)(?:captcha|logout)(?:\b|_)|verification[ _-]?(?:is[ _-]?)?(?:required|needed|failed|pending)"
               r"|rate[ _-]?limit|too many requests|invalid[ _-]?(?:api[ _-]?)?(?:key|token)|device[ _-]?blocked"
               r"|auth(?:entication|ori[sz]ation)?[ _-]?(?:error|failed|required|failure)|access[ _-]?(?:refused|denied)")
     ohne_url = re.sub(r"""(?i)(?:wss?|https?)://[^\s"',}]+""", "", str(text))
@@ -1062,7 +1062,7 @@ def _pruefe_rahmen(frame, diagnose):
         # Ebene 0 ist die Huelle, danach hoechstens zehn data-Objekte.
         for tiefe in range(11):
             if steuerung or (msg is frame and typ is None and not tiefe):
-                _steuerflags(obj, diagnose)
+                _steuerflags(obj, diagnose, raumstatus=typ == "room.status")
             for name in felder:
                 value = obj.get(name)
                 if value is None or value is False or value == "":
@@ -1077,7 +1077,7 @@ def _pruefe_rahmen(frame, diagnose):
                                     _signal(v, diagnose)
                         continue
                     raise EulerUngeprueft("invalid_status")
-                _signal(value, diagnose)
+                _signal(value, diagnose, raumtext=typ == "room.status" and name in ("message", "reason"))
                 if fehlertext in ("Anbieterfehler", "Unbekannter Raumstatus") and (steuerung or name in statusfelder + fehlerfelder):
                     fehlertext = _halttext(value, fehlertext)
                 if name in ("error", "errorMessage", "errorCode") and value not in (0, "0"):
