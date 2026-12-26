@@ -65,3 +65,16 @@ test("Seite /push: Hinweis „nur über den Link“ steht über der Zeitauswahl 
  const form=src.indexOf('<form id="slots"'), hint=src.indexOf('{"linkOnly" in T && <p className="note">{T.linkOnly}</p>}'), felder=src.indexOf("<PushFields", form)
  assert.ok(form>0 && hint>form && felder>hint, "Hinweis nicht zwischen Formularanfang und Zeitauswahl")
 })
+test("Push 26.12.: Pflichtsatz „nur über den Link“ in jeder Sprache, Begleittext und Seite gleich, direkt vor dem Link-Hinweis", async () => {
+ const {PUSH_TEXT}=await pure("lib/push/texts.ts")
+ const vor={DE:"Hier ist dein persönlicher Link",FR:"Voici ton lien personnel",TR:"Önerilerimizi kişisel bağlantında"}
+ const kern={DE:/nur, wenn du deine Zeiten über diesen Link einträgst/,FR:/que si tu inscris tes horaires via ce lien/,TR:/yalnızca saatlerini bu bağlantıdan girersen/}
+ for (const lang of ["DE","FR","TR"]) {
+  const satz=PUSH_TEXT[lang].linkOnly
+  assert.match(satz,kern[lang],lang)
+  const text=personalMessage('2026-12-30',lang,'LINK')
+  assert.ok(text.includes("\n\n"+satz+" "+vor[lang]), lang+": Satz nicht direkt vor dem Link-Hinweis")
+  assert.ok(text.endsWith("\n\nLINK"), lang)
+ }
+ assert.deepEqual(Object.keys(PUSH_TEXT).sort(),["DE","FR","TR"])   // keine Sprache ohne Push-Text
+})

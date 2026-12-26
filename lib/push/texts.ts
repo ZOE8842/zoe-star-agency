@@ -146,7 +146,9 @@ export const PUSH_TEXT = {
   "test": "Mode test · profil fictif · rien n’est transmis à TikTok",
   "loading": "Chargement …",
   "checkTitle": "Vérifie ta réponse",
-  "agency": "ZOE Star Agency"
+  "agency": "ZOE Star Agency",
+  // Push 26.12.: gleicher Satz wie im FR-Begleittext (lib/push/dates.ts), über der Zeitauswahl
+  "linkOnly": "Important : un push n’a lieu que si tu inscris tes horaires via ce lien. Sans inscription via le lien, il n’y a pas de push cette semaine, un message dans le chat ne suffit pas."
  },
  "TR": {
   "t": [
@@ -217,7 +219,9 @@ export const PUSH_TEXT = {
   "test": "Test modu · örnek profil · TikTok’a hiçbir şey gönderilmez",
   "loading": "Yükleniyor …",
   "checkTitle": "Lütfen kontrol et",
-  "agency": "ZOE Star Agency"
+  "agency": "ZOE Star Agency",
+  // Push 26.12.: gleicher Satz wie im TR-Begleittext (lib/push/dates.ts), über der Zeitauswahl
+  "linkOnly": "Önemli: Push yalnızca saatlerini bu bağlantıdan girersen yapılır. Bağlantıdan giriş yapmazsan bu hafta push yapılmaz, sohbette mesaj yazman yeterli değil."
  }
 } as const;
 export type PushLang = keyof typeof PUSH_TEXT;
