@@ -734,5 +734,24 @@ class Out57(unittest.TestCase):
             self.assertEqual(inhalte, ["eins", "zwei"])          # beide Belege erhalten, auch in derselben Sekunde
 
 
+class Out58(unittest.TestCase):
+    """Codex out58 Punkte 2 und 3 (die Textpunkte 1 und 4 warten auf die Bauleitung)."""
+    def test_grenze_verdeckt_kein_geschwisterobjekt(self):
+        for frame in (dict(messages=[dict(type="room.error", data=dict(detail=[0] * 20001, response=dict(status=403)))]),
+                      dict(messages=[dict(type="error", data=dict(a=[[0] * 20001], b=dict(c=dict(reason="captcha"))))]),
+                      dict(messages=[dict(type="room.status", data=dict(state="connected", x=[0] * 20001,
+                                                                         y=[dict(code=429)]))])):
+            self.assertEqual(str(fehler(frame)), "ablehnungshinweis", str(frame)[:80])
+
+    def test_heartbeat_formfehler_verdeckt_keinen_zugang(self):
+        for typ in ("heartbeat", "workerInfo"):
+            frame = dict(type=typ, data=dict(schemaVersion="v3", reason="auth expired", status=True))
+            self.assertEqual(str(fehler(frame)), "ablehnungshinweis", typ)
+
+    def test_lange_messreihe_bleibt_unklar(self):
+        self.assertEqual(str(fehler(dict(messages=[dict(type="room.error", data=dict(detail=[0] * 25000))]))),
+                         "invalid_status")
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=1)

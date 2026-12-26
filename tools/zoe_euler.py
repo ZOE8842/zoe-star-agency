@@ -1052,7 +1052,7 @@ def _ablehnung_rahmen(frame) -> bool:
             typ = m.get("type")
             nutz = isinstance(typ, str) and (typ.startswith("Webcast") or typ == "roomInfo")
             teil = {k: v for k, v in m.items() if not (nutz and k == "data")}
-            if _ablehnung_tief(teil, zugang=typ in _STEUERTYPEN, bei_grenze=False):
+            if _ablehnung_tief(teil, zugang=typ in _STEUERTYPEN + ("heartbeat", "workerInfo"), bei_grenze=False):
                 return True
     except Exception:                                  # noqa: BLE001 - Suche darf nie selbst scheitern
         return False
@@ -1174,6 +1174,9 @@ def _ablehnung_tief(wert, grenze=20000, *, zugang=False, bei_grenze=None):
     (gleiche Namen wie in _wartungsstatus) zaehlen nicht. zugang=True: zusaetzlich das Zugangsmuster (out56 P2).
     out56 Punkt 5: zu grosse Struktur ist KEINE Ablehnung, sondern ein unklarer Ausgang (invalid_status, nur der
     Versuch endet); bei_grenze=False liefert stattdessen False (fuer die Suche nach einem Formfehler)."""
+    # out58 Punkt 2: zuerst ohne Grenze nur die benannten Status-, Code- und Fehlerfelder im ganzen Baum
+    if _ablehnung_felder(wert, zugang):
+        return True
     # out57 Punkt 3: Breitensuche mit Vorrang. In jedem Objekt zuerst alle Skalare pruefen, erst danach in Listen und
     # Unterobjekte absteigen (FIFO). So verdeckt eine lange Liste nie eine Statusangabe derselben oder hoeheren Ebene.
     from collections import deque
@@ -1207,6 +1210,48 @@ def _ablehnung_tief(wert, grenze=20000, *, zugang=False, bei_grenze=None):
                         return False
                     raise EulerUngeprueft("invalid_status")
         offen.extend(v for v in teile if isinstance(v, (dict, list)))
+    return False
+
+
+_STATUS_NAMEN = frozenset(n.casefold() for n in (
+    "code", "status", "status_code", "statusCode", "httpStatus", "errorCode", "error", "errorMessage", "state",
+    "reason", "message", "detail", "statusText"))
+
+
+def _ablehnung_felder(wert, zugang=False) -> bool:
+    """out58 Punkt 2: Durchlauf OHNE Grenze. Geprueft werden nur Werte unter benannten Status-, Code- und Fehlerfeldern
+    (dort vollstaendig, auch Listen und Unterobjekte). Sonst wird nur in Objekte abgestiegen; Skalare in Listen
+    ausserhalb solcher Felder (z. B. lange Messreihen) werden uebersprungen. Messreihen-Namen wie ueberall nie."""
+    def treffer(w):
+        return type(w) in (str, int) and not isinstance(w, bool) and (
+            _ablehnungstext(w) or (zugang and type(w) is str and _zugangstext(w)))
+
+    def alles(v):                                      # vollstaendig unter einem benannten Feld
+        offen = [v]
+        while offen:
+            w = offen.pop()
+            if isinstance(w, dict):
+                offen.extend(x for k, x in w.items() if not (isinstance(k, str) and k.casefold() in _MESSREIHEN))
+            elif isinstance(w, list):
+                offen.extend(w)
+            elif treffer(w):
+                return True
+        return False
+    offen = [wert]
+    while offen:
+        w = offen.pop()
+        if isinstance(w, dict):
+            for k, v in w.items():
+                name = k.casefold() if isinstance(k, str) else ""
+                if name in _MESSREIHEN:
+                    continue
+                if name in _STATUS_NAMEN:
+                    if alles(v):
+                        return True
+                elif isinstance(v, (dict, list)):
+                    offen.append(v)
+        elif isinstance(w, list):
+            offen.extend(x for x in w if isinstance(x, (dict, list)))
     return False
 
 
