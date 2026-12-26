@@ -126,6 +126,9 @@ class HostFeed(unittest.TestCase):
 
     def test_no_reuse(self):
         earlier = dict(ROW, _batch_at=AT - timedelta(seconds=1))
+        gepolstert = dict(ROW, room_id=" " + ROOM + " ")
+        self.assertIn("host_beleg", z._zeile(ROOM_ROW, [earlier, gepolstert], set(), AT))
+        self.assertNotIn("host_beleg", z._zeile(ROOM_ROW, [earlier, dict(gepolstert, host_id="123")], set(), AT))
         for rows in ([ROW, dict(ROW, host_id="123")], [dict(earlier, host_id="123"), ROW],
                      [earlier, dict(ROW, host_id="")], [dict(earlier, sec_uid="C"*24), ROW]):
             self.assertNotIn("host_beleg", z._zeile(ROOM_ROW, rows, set(), AT))

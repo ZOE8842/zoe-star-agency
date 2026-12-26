@@ -90,7 +90,8 @@ def _host_beleg(z: dict, zeilen: list) -> dict | None:
             continue
         hid = x.get("host_id")
         if (x.get("source") != "euler" or x.get("market") != z["market"]
-                or x.get("room_id") != z["room_id"] or x.get("sec_uid") != z["creator_id"]
+                or not isinstance(x.get("room_id"), str) or x["room_id"].strip() != z["room_id"]
+                or x.get("sec_uid") != z["creator_id"]
                 or norm_handle(x.get("username")) != z["handle"]
                 or not isinstance(hid, str) or not HOST_ID_RE.fullmatch(hid)):
             return None
