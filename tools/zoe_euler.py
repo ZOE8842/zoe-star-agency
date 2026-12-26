@@ -311,11 +311,13 @@ class Room:
             data = message["json"]
         else:
             data = message["data"]
-        if kind in ("room.status", "tiktok.disconnect", "decodeError"):
+        if kind in ("room.status", "tiktok.disconnect", "decodeError", "error", "room.error"):
             # Nur die Fehlerangaben auswerten. Kein Text aus dem Frame ins Protokoll.
             details = {k:v for k,v in data.items() if k not in ("roomId","userId","uniqueId","user","roomInfo")} if isinstance(data, dict) else data
             if _ablehnung_in_kette(RuntimeError(str(details))):
                 raise EulerUngeprueft("ablehnungshinweis")
+            if kind in ("error", "room.error"):
+                raise EulerUngeprueft("anbieter_fehler")
         if kind == "workerInfo" and (not isinstance(data, dict) or data.get("schemaVersion") != "v3"):
             raise RuntimeError("wrong_schema")
         if kind == "room.status":
@@ -789,6 +791,7 @@ class EulerTransportFehler(EulerUngeprueft):
 
 def einzelraum_fehler(erg):
     return (isinstance(erg, dict) and erg.get("zustand") == "euler_ungeprueft"
+            and erg.get("ende") in (None, "normal_1000", "normal_4005", "normal_4404")
             and erg.get("grund") in ("transport_ohne_code", "kein_raumbeleg", "raum_gewechselt",
                                     "raum_beendet", "raum_getrennt", "antwort_unlesbar")
             and erg.get("raumbeleg") is False)
@@ -982,7 +985,9 @@ def probe(room, handle, api_key, *, control_dir, approved, reserve_once, watchli
                     break
                 try:
                     raw = ws.recv(timeout=min(1, rest))
-                except TimeoutError:
+                except TimeoutError as timeout:
+                    if _ablehnung_in_kette(timeout):
+                        raise EulerUngeprueft("ablehnungshinweis") from None
                     continue
                 guard()
                 # nur der direkte Empfangspfad ist Echtzeit; Nachlauf/Replay (convert direkt, EulerLauf) bleibt False
@@ -990,6 +995,8 @@ def probe(room, handle, api_key, *, control_dir, approved, reserve_once, watchli
                 # Verarbeitungszeit); die Ablage hat ueberall dieselbe Frist ENQUEUE_FRIST_S ab ihrem Start.
                 try:
                     frame = json.loads(raw)
+                    if isinstance(frame, dict) and (frame.get("error") or frame.get("type") == "error"):
+                        raise EulerUngeprueft("anbieter_fehler")
                     rows = room.convert(frame, snapshot, now(), realtime=True, enqueue=enqueue)
                 except EulerUngeprueft:
                     raise
@@ -1048,7 +1055,7 @@ def probe(room, handle, api_key, *, control_dir, approved, reserve_once, watchli
     return ergebnis()
 
 
-FESTE_GRUENDE = frozenset({"verbindung_io", "wrong_schema", "invalid_status", "ablehnungshinweis", "freigabe_ungueltig", "no_queue", "queue_failed", "locked_or_unauthorized", "stopped", "empty_watchlist", "no_attempt", "andere_instanz",
+FESTE_GRUENDE = frozenset({"anbieter_fehler", "verbindung_io", "wrong_schema", "invalid_status", "ablehnungshinweis", "freigabe_ungueltig", "no_queue", "queue_failed", "locked_or_unauthorized", "stopped", "empty_watchlist", "no_attempt", "andere_instanz",
                            "kontrollordner", "source_stop_unknown", "invalid_session", "invalid_frist"})
 
 

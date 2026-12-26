@@ -153,6 +153,19 @@ class TestEinzellaeufer(unittest.TestCase):
         self.assertEqual(self.lauf()["grund"], "ablehnungshinweis")
         self.assertTrue((self.euler / "GESPERRT.txt").exists())
 
+    def test_timeout_mit_ablehnung(self, clock, connect):
+        ws = connect.return_value.__enter__.return_value
+        ws.recv.side_effect = TimeoutError("HTTP 403 Forbidden")
+        self.assertEqual(self.lauf()["grund"], "ablehnungshinweis")
+        self.assertEqual(ws.recv.call_count, 1)
+
+    def test_frame_ablehnung(self, clock, connect):
+        ws = connect.return_value.__enter__.return_value
+        ws.recv.side_effect = [json.dumps({"messages":[{"type":"error","data":{"status":403}}]})]
+        self.assertEqual(self.lauf()["grund"], "ablehnungshinweis")
+        self.assertFalse(e.einzelraum_fehler(dict(zustand="euler_ungeprueft", grund="kein_raumbeleg",
+                                                raumbeleg=False, ende=dict(code=403))))
+
     def test_transport_mit_status_im_text_bleibt_halt(self, clock, connect):
         exc = ConnectionError("Beispiel")
         exc.__cause__ = TimeoutError("HTTP 403 Forbidden")
