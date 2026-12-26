@@ -158,6 +158,9 @@ function mount(el,api,opts={}){
  const bell=$('header .bell');
  if(bell)bell.disabled=!result;
  $('nav').innerHTML=[['today','LayoutDashboard','Dashboard'],['own','UsersRound','Creator'],['live','Radar','Scouting'],['mine','Bookmark','Auswahl'],['more','Menu','Mehr']].map(([v,k,t])=>btn(v==='more'?'more':'go-'+v,ic(k,22)+t,on(view,v)||v==='more'&&['push','master','off','hidden'].includes(view)?'on':'')).join('');
+ /* Komplettcheck 97 S6: aktiver Menüpunkt für Vorleseprogramme (Seitenleiste und untere Leiste).
+    "Mehr" ist aktiv, wenn die aktuelle Seite dort liegt: aria-current="true" statt "page". */
+ if(root.querySelectorAll)root.querySelectorAll('aside .navitem, nav button').forEach(b=>{if(b.classList&&b.classList.contains('on'))b.setAttribute('aria-current',b.dataset&&b.dataset.a==='more'?'true':'page');else if(b.removeAttribute)b.removeAttribute('aria-current')});
  }
  /* ANZEIGE-0632: Server setzt bestaetigung, wenn der aktuelle Raum nicht in der Masterliste steht */
  function nichtBestaetigbar(p){return p?.bestaetigung==='nicht_freigeschaltet'}
