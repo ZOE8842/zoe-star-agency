@@ -1,3 +1,15 @@
+# Scouting mit Euler · Betrieb ab 26.12.2026
+
+ZOE 00 integriert die Änderungen für den Haupt-PC. Das Dashboard zeigt die Alarmfreigabe und den Status der Raumdaten getrennt.
+
+- Der bestehende Scout ruft DE und FR alle fünf Minuten über Euler ab. Das Raster liest nur Euler-Sichtungen und läuft mit `--no-connect`.
+- Auf dem Haupt-PC ist genau eine Aufgabe `ZOE-Euler-Dienst` registriert. Sie läuft alle fünf Minuten, jeweils 165 Sekunden nach dem geplanten Rasterstart. Die Aufgabe hat zehn Minuten Zeit, um auch bei langsamen Antworten alle Daten zu übertragen. `IgnoreNew` verhindert parallele Läufe. Die XML-Vorlage bleibt beim Import zunächst deaktiviert.
+- Je Markt kommt pro Lauf bis zu ein geeigneter Raum für höchstens 60 Sekunden infrage. Die Auswahl beschränkt sich auf das Team und die Masterliste. Eine aktive Supporter-Liste bedeutet deshalb keine lückenlose Erfassung.
+- Ein regulär beendeter Raum ohne Beleg oder ein vorübergehender Transportfehler ohne Ablehnungscode beendet den aktuellen Lauf. Der nächste Takt kann andere Räume erfassen. Bereits versuchte Räume und die Kontingentbuchungen bleiben erhalten.
+- Bei einer Störung die letzte Bestätigung von `room_euler` je Markt prüfen. Eine alte Statusmeldung des früheren Lesers sagt nichts über den aktuellen Zustand bei Euler aus. Keine automatische Rückkehr zum Direktleser.
+
+Die folgenden Notizen dokumentieren den Entwurf vor der Inbetriebnahme. Sie sind keine aktuelle Installationsanweisung.
+
 # Euler-Einstieg (BETRIEB-1936) · Entwurf · 23.12.2026 · Chat 02 · Runde 4 (Vorstände EINSTIEG_r0.md bis _r3.md)
 
 Basis `prep/euler-anschluss @ 12f7f07`, exportiert nach `tools\` (unverändert). Kein Start, kein Raumtest, kein limits()-Abruf, keine Aufgabe registriert, keine Produktionsdatei geändert. Integration macht 00.

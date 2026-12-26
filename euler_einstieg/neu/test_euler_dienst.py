@@ -1335,7 +1335,8 @@ class Aufgabe(unittest.TestCase):
         f = lambda x, k: x.findtext(k, namespaces=ns)  # noqa: E731
         self.assertEqual(f(neu, "t:Settings/t:Enabled"), "false")
         self.assertEqual(f(neu, "t:Settings/t:MultipleInstancesPolicy"), "IgnoreNew")
-        self.assertEqual(f(neu, "t:Settings/t:ExecutionTimeLimit"), "PT4M")
+        self.assertEqual(f(neu, "t:Settings/t:ExecutionTimeLimit"), "PT10M")
+        self.assertIn("T00:03:45", f(neu, "t:Triggers/t:TimeTrigger/t:StartBoundary"))
         self.assertEqual(f(neu, "t:Actions/t:Exec/t:Command"), "conhost.exe")
         self.assertTrue(f(neu, "t:Actions/t:Exec/t:Arguments").startswith("--headless "))
         self.assertTrue(f(neu, "t:Actions/t:Exec/t:Arguments").endswith("euler_dienst.py\" --aktiv"))
