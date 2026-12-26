@@ -57,8 +57,14 @@ class Korpus(unittest.TestCase):
 
     def test_entwarnung_nur_als_einzeltext_im_raumstatus(self):
         for text in ENTWARNUNGEN:
-            for name in ("message", "reason", "detail", "statusText"):
+            for name in ("message", "reason", "statusText"):
                 E._kontrollstatus({"messages": [status(**{name: text})]})
+            E._kontrollstatus({"messages": [dict(status(), state=text)]})
+            for msg in (status(detail=text), status(state=text), status(message=text.upper()),
+                        status(message=" " + text), status(reason=text + "\n"),
+                        dict(status(), state=text + " "), status(statusText=text.upper())):
+                with self.subTest(msg=msg), self.assertRaises(E.EulerUngeprueft):
+                    E._kontrollstatus({"messages": [msg]})
             for msg in (status(message=text, verificationRequired=True),
                         status(message=text, error="captcha passed"),
                         status(message=text + " / forbidden"), status(message=[text]),
@@ -67,6 +73,30 @@ class Korpus(unittest.TestCase):
                         {"type": "tiktok.disconnect", "message": text, "code": 1000}):
                 with self.subTest(msg=msg), self.assertRaises(E.EulerUngeprueft):
                     E._kontrollstatus({"messages": [msg]})
+
+    def test_raumtext_listen_ohne_entwarnung(self):
+        for name in ("statusText", "detail", "message", "reason", "state"):
+            for text in (*ENTWARNUNGEN, "captcha passed", "4030004", "403", 403, "Please verify your account"):
+                for liste in ([text], ["ok"] * 300 + [[text]], [{"message": text}], {"detail": [text]}):
+                    for msg in (status(**{name: liste}), dict(status(), **{name: liste})):
+                        with self.subTest(feld=name, text=text), self.assertRaisesRegex(
+                                E.EulerUngeprueft, "ablehnungshinweis"):
+                            E._kontrollstatus({"messages": [T.msg(), msg]})
+        E._kontrollstatus({"messages": [status(detail=["ok", "ready"], statusText=["connected"])]})
+
+    def test_wartung_exakte_normaltexte_nur_als_statustext(self):
+        for typ in ("heartbeat", "workerInfo"):
+            for text in ("Connected successfully", "no errors"):
+                for msg in ({"type": typ, "statusText": text},
+                            {"type": typ, "data": {"schemaVersion": "v3", "statusText": text}}):
+                    E._kontrollstatus(msg)
+                    E._kontrollstatus({"messages": [msg]})
+                for feld in ({"statusText": text.upper()}, {"statusText": text + " "},
+                             {"statusText": text + " but error"}, {"statusText": [text]},
+                             {"state": text}, {"status": text}, {"error": text},
+                             {"statusText": text, "code": 403}, {"statusText": text, "error": "failed"}):
+                    with self.subTest(typ=typ, feld=feld), self.assertRaises(E.EulerUngeprueft):
+                        E._kontrollstatus({"type": typ, "data": feld})
 
     def test_keine_entwarnung_bei_fehlern_codes_und_listen(self):
         for text in (*ENTWARNUNGEN, "captcha passed", "not forbidden"):

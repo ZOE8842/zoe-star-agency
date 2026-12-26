@@ -876,6 +876,8 @@ _VERIFIKATION = re.compile(
     r"|(?:please[\s_-]+)?(?:complete|perform)[\s_-]+(?:the[\s_-]+)?verification\b"
     r"|verification[\s_-]*(?:is[\s_-]*)?(?:required|needed|failed|pending)\b)")
 _ENTWARNUNGEN = ("logout detected=false", "no verification required")
+_RAUMTEXT = ("message", "reason", "state", "statusText")
+_WARTUNG_NORMAL = ("Connected successfully", "no errors")
 
 # Im lokalen Journal nur bekannte Meldungen, nie freie Texte, IDs, Adressen oder Nutzdaten.
 HALT_TYPEN = frozenset(("room.status", "room.error", "error", "tiktok.disconnect", "decodeError",
@@ -902,14 +904,28 @@ def _halttext(wert, sonst):
 
 def _signal(wert, diagnose, *, raumtext=False):
     # Nur eigenständiger Freitext in room.status. Fehler, Codes und Listen bleiben strikt.
-    if raumtext and type(wert) is str and wert.strip().lower() in _ENTWARNUNGEN:
+    if raumtext and type(wert) is str and wert in _ENTWARNUNGEN:
         return
     if _ablehnungstext(wert):
         diagnose["text"] = _halttext(wert, "Ablehnungshinweis")
         raise EulerUngeprueft("ablehnungshinweis")
 
 
-def _steuerflags(obj, diagnose, *, raumstatus=False):
+def _raumtext_struktur(werte, diagnose):
+    """Alle Einträge vor den Ereignissen prüfen. Kein Listenelement ist eine Entwarnung."""
+    offen = [werte]
+    while offen:
+        teil = offen.pop()
+        if isinstance(teil, list):
+            offen.extend(teil)
+        elif isinstance(teil, dict):
+            _steuerflags(teil, diagnose, nur_flags=True)
+            offen.extend(teil.values())
+        elif type(teil) in (str, int):
+            _signal(teil, diagnose)
+
+
+def _steuerflags(obj, diagnose, *, raumstatus=False, nur_flags=False):
     # Positive Anforderung, niemals aus Bezeichnungen wie verificationComplete ableiten.
     for key, wert in obj.items():
         if type(key) is not str or len(key) > 48:
@@ -921,8 +937,11 @@ def _steuerflags(obj, diagnose, *, raumstatus=False):
                 diagnose["text"] = ("Captcha" if name == "captcharequired" else
                                     "Logout" if name == "logoutdetected" else "Verifikationsanforderung")
                 raise EulerUngeprueft("ablehnungshinweis")
-        elif name in ("detail", "statustext", "message", "reason") and type(wert) is str:
-            _signal(wert, diagnose, raumtext=raumstatus and key in ("detail", "statusText", "message", "reason"))
+        elif not nur_flags and name in ("detail", "statustext", "message", "reason", "state"):
+            if raumstatus and isinstance(wert, (list, dict)):
+                _raumtext_struktur(wert, diagnose)
+            elif type(wert) is str or (raumstatus and type(wert) is int):
+                _signal(wert, diagnose, raumtext=raumstatus and key in _RAUMTEXT)
 
 
 def _ablehnungstext(text):
@@ -968,6 +987,8 @@ def _wartungsstatus(obj, typ, statusfelder, fehlerfelder, textfelder, diagnose):
             for feld, teil in wert.items():
                 if tiefe == 0 and feld == "messages":
                     continue  # Einzelmeldungen prüft _kontrollstatus ihrem Typ entsprechend.
+                if feld == "statusText" and tiefe < 11 and type(teil) is str and teil in _WARTUNG_NORMAL:
+                    continue  # Nur dieser Einzeltext, nie Listen, andere Felder oder ein Erfolgsbeleg.
                 if feld in felder:
                     # "data" ist transparent, auch innerhalb eines Statusobjekts.
                     offen.append((teil, tiefe + 1, feld, struktur or feld != "data"))
@@ -1077,7 +1098,8 @@ def _pruefe_rahmen(frame, diagnose):
                                     _signal(v, diagnose)
                         continue
                     raise EulerUngeprueft("invalid_status")
-                _signal(value, diagnose, raumtext=typ == "room.status" and name in ("message", "reason"))
+                # data.state muss unabhängig von einer Textentwarnung ein gültiger Raumzustand sein.
+                _signal(value, diagnose, raumtext=typ == "room.status" and name in _RAUMTEXT)
                 if fehlertext in ("Anbieterfehler", "Unbekannter Raumstatus") and (steuerung or name in statusfelder + fehlerfelder):
                     fehlertext = _halttext(value, fehlertext)
                 if name in ("error", "errorMessage", "errorCode") and value not in (0, "0"):
