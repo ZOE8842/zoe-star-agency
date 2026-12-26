@@ -49,8 +49,11 @@ test('Anzeige schützt Text, meldet keine falsche Null und verlinkt nur TikTok-H
  assert.match(html,/https:\/\/www.tiktok.com\/@creator_a\/live/)
  assert.match(html,/3 × &lt;svg/)
  assert.doesNotMatch(html,/<svg onload/)
- assert.match(panel(null,'DE',false),/deaktiviert/)
- assert.match(panel([],'DE',false),/keine bestätigten/)
+ // aaa9c72: Alarmstatus getrennt von der Raumverbindung, keine irreführende "deaktiviert"-Meldung
+ assert.match(panel(null,'DE',false,{state:'nicht_scharf'}),/nicht scharfgeschaltet/)
+ assert.match(panel(null,'DE',false),/nicht geladen werden/)
+ assert.match(panel([],'DE',false,{state:'aktiv',roomWs:'ok',gifts:0,visits:0}),/keine bestätigten/)
+ assert.doesNotMatch(panel([],'DE',false),/keine bestätigten/)
  assert.doesNotMatch(panel(rows,'DE',true),/creator_a/)
 })
 

@@ -51,7 +51,9 @@ for (const why of ["Zeitablauf", "Lesefehler", "Quelle"]) test("Offene Supporter
   if (why === "Zeitablauf") ui.expire();
   else await ui.update(why === "Lesefehler" ? null : {feedOK:false});
   assert.equal(ui.dialog.open, true);
-  assert.doesNotMatch(ui.html(), /@probe_a|href=/);
+  // kein alter LIVE-Link; die gespeicherte Watchlist bleibt auch dann erreichbar (aaa9c72)
+  assert.doesNotMatch(ui.html(), /@probe_a|tiktok\.com/);
+  assert.match(ui.html(), /scouting#supporter-watchlist/);
   assert.match(ui.html(), /Stand veraltet/);
   await ui.update({ alerts: [{ ...alert, handle: "probe_b" }] });
   assert.match(ui.html(), /@probe_b\/live/);
@@ -60,10 +62,14 @@ for (const why of ["Zeitablauf", "Lesefehler", "Quelle"]) test("Offene Supporter
 test("Geöffneter Dialog übernimmt eine bestätigte leere Liste ohne zusätzliche Abfrage", async () => {
   const ui = await mount();
   ui.open();
-  await ui.update({ alerts: [] });
+  // "keine bestätigten Geschenke" nur mit verbundenem Raum, sonst wäre es eine falsche Null
+  await ui.update({ alerts: [], alertState: { state: "aktiv", roomWs: "ok", gifts: 0, visits: 0 } });
   assert.equal(ui.loads.length, 2);
   assert.doesNotMatch(ui.html(), /@probe_a/);
   assert.match(ui.html(), /keine bestätigten Geschenke/);
+  await ui.update({ alerts: [], alertState: undefined });
+  assert.doesNotMatch(ui.html(), /keine bestätigten Geschenke/);
+  assert.match(ui.html(), /Raumstatus fehlt/);
 });
 
 test("Supporter-Symbol folgt bestätigten Hinweisen, nicht der Anzahl markierter Profile", async () => {

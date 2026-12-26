@@ -605,7 +605,14 @@ const restKeys=OV_KEYS.filter(k=>!replaced(k)&&k!=='liveNow'),rest=d?tilesFor(re
   `</div><div class="srcline${x.stale?' old':''}">Backstage ${esc(market)} · Stand ${esc(bhm(x.at))}${x.stale?' · <b>veraltet, letzter verlässlicher Stand</b>':''}</div>`;
  }
  function scoutShort(){
- return `<div class="rows">${line('go-live','Radar','Scouting öffnen',(stale||bgFailed?'LIVE-Stand unklar':result.counts.live==null?'Stand unklar'+(result.liveReason?' · '+esc(result.liveReason):''):result.feedOK===false?'LIVE-Stand unklar':fmt(result.counts.live)+' freie LIVE-Profile'))}${!api.demo&&(!Array.isArray(result.alerts)||stale||bgFailed||result.feedOK!==true||result.supportState==='missing')?line('alerts','Bell','Supporter-Hinweise','Verfügbarkeit prüfen'):line('showwatch','Gift','Markierte Supporter',fmt(result.counts.watch)+' Profile mit Geschenken')}${line('go-mine','Bookmark','Meine Auswahl',fmt(result.counts.mine)+' zugeordnet')}</div>`;
+ const fresh=!stale&&!bgFailed&&result.feedOK===true&&result.sourceOK!==false;
+ const active=fresh&&result.alertState?.state==='aktiv';
+ const available=active&&result.alertState.roomWs==='ok'&&Array.isArray(result.alerts)&&result.supportState!=='missing';
+ const status=!active?'Verfügbarkeit prüfen':available?'Alarme aktiv · Raum verbunden':'Alarme aktiv · Erfassung prüfen';
+ const hints=api.demo?'':line('alerts','Bell','Supporter-Hinweise',status);
+ const hits=api.demo||(fresh&&Array.isArray(result.alerts)&&result.supportState!=='missing')
+   ?line('showwatch','Gift','Markierte Supporter',api.demo||available||result.counts.watch>0?fmt(result.counts.watch)+' Profile mit Geschenken':'Geschenke ansehen'):'';
+ return `<div class="rows">${line('go-live','Radar','Scouting öffnen',(stale||bgFailed?'LIVE-Stand unklar':result.counts.live==null?'Stand unklar'+(result.liveReason?' · '+esc(result.liveReason):''):result.feedOK===false?'LIVE-Stand unklar':fmt(result.counts.live)+' freie LIVE-Profile'))}${hints}${hits}${line('go-mine','Bookmark','Meine Auswahl',fmt(result.counts.mine)+' zugeordnet')}</div>`;
  }
  function today(){
  const s=result.summary,b=s.board,h=result.heute;
