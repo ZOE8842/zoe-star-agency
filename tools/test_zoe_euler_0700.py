@@ -151,10 +151,12 @@ class TestEinzellaeufer(unittest.TestCase):
         ws = connect.return_value.__enter__.return_value
         ws.recv.side_effect = [json.dumps(frame) for frame in (
             dict(type="heartbeat"), dict(type="workerInfo", data=dict(schemaVersion="v3")),
+            dict(type="heartbeat", data="ping"), dict(type="heartbeat", data="PONG"),
+            dict(type="heartbeat", data=dict(message="ping", status=200)),
             dict(messages=[dict(data={})]), dict(messages=[dict(type="room.status", data=dict(state="ended"))]),
         )]
         self.assertEqual(self.lauf()["grund"], "raum_beendet")
-        self.assertEqual(ws.recv.call_count, 4)
+        self.assertEqual(ws.recv.call_count, 7)
         self.assertFalse((self.euler / "GESPERRT.txt").exists())
 
     def test_lesezeit_auch_bei_normalem_socketende(self, clock, connect):

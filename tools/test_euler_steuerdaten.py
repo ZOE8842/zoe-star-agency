@@ -7,6 +7,21 @@ from test_zoe_euler import NOW, LIST, context, msg
 
 
 class Steuerdaten(unittest.TestCase):
+    def test_wartungsstatus_unbekannte_codes_und_strukturierte_normaldaten(self):
+        for typ in ("heartbeat", "workerInfo"):
+            def signal(**d):
+                return dict(type=typ, data=dict(schemaVersion="v3", **d))
+            for d in (dict(status=4555), dict(status="unexpected_failure"), dict(status=dict(code=4555)),
+                      dict(data=dict(statusCode=4006)), dict(message=dict(error=dict(code=3)))):
+                with self.subTest(typ=typ, d=d), self.assertRaisesRegex(e.EulerUngeprueft, "anbieter_fehler"):
+                    e._kontrollstatus(signal(**d))
+            for d in (dict(status=dict(connected=True)), dict(message=dict(status="OK", viewers=403)),
+                      dict(status="200"), dict(message="no errors"), dict(timestamp=1234567890123)):
+                e._kontrollstatus(signal(**d))
+            with self.assertRaisesRegex(e.EulerUngeprueft, "ablehnungshinweis"):
+                e._kontrollstatus(signal(status=dict(connected=True, message=dict(code=429))))
+        e._kontrollstatus(dict(type="heartbeat", data=dict(data="ping")))
+
     def test_defekte_messuhr_laesst_geschenke_und_stopp_unveraendert(self):
         for werte in ([OSError()], [1, OSError()], [1, 2, OSError()]):
             room = context()

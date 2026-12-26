@@ -813,6 +813,45 @@ def _empfangsframe(raw):
     raise EulerUngeprueft("invalid_status")
 
 
+def _wartungsstatus(obj, typ, statusfelder, fehlerfelder, textfelder):
+    """Heartbeat und Worker-Metadaten. Nur Steuerfelder prüfen, keine Messwerte."""
+    offen = [(obj, 0, "data")]
+    fehler = False
+    anzahl = 0
+    while offen:
+        wert, tiefe, name = offen.pop()
+        anzahl += 1
+        if tiefe > 11 or anzahl > 256:
+            raise EulerUngeprueft("invalid_status")
+        if isinstance(wert, dict):
+            if tiefe > 10:
+                raise EulerUngeprueft("invalid_status")
+            if name in fehlerfelder + ("errorCode",):
+                fehler = True
+            for feld in (*statusfelder, *fehlerfelder, *textfelder, "data", "statusText", "detail"):
+                if feld in wert:
+                    offen.append((wert[feld], tiefe + 1, feld))
+            continue
+        if wert is None or wert is False or wert == "":
+            continue
+        if type(wert) not in (str, int):
+            raise EulerUngeprueft("invalid_status")
+        if _ablehnungstext(wert):
+            raise EulerUngeprueft("ablehnungshinweis")
+        text = str(wert).strip().lower()
+        if name in fehlerfelder + ("errorCode",):
+            fehler |= text != "0"
+        elif name in statusfelder + ("state",):
+            fehler |= text not in ("0", "200", "ok", "success", "ready", "healthy", "active", "online",
+                                   "running", "connecting", "connected", "ping", "pong")
+        elif name == "data":
+            fehler |= typ != "heartbeat" or not re.fullmatch(r"[0-9]{10,16}|ping|pong", text)
+        elif text not in ("no error", "no errors") and re.search(
+                r"(?:error|fail(?:ed|ure)?|exception|unknown[ _-]?status)", text):
+            fehler = True
+    return fehler
+
+
 def _kontrollstatus(frame):
     """Vor der Ereignisverarbeitung alle Steuerdaten sichten. Keine Nutzdaten protokollieren."""
     if not isinstance(frame, dict):
@@ -829,8 +868,10 @@ def _kontrollstatus(frame):
         typ = msg.get("type")
         if typ is not None and not isinstance(typ, str):
             raise EulerUngeprueft("invalid_status")
-        wartung = typ in ("heartbeat", "workerInfo")
-        steuerung = wartung or typ in ("room.status", "error", "room.error", "tiktok.disconnect", "decodeError")
+        if typ in ("heartbeat", "workerInfo"):
+            fehler |= _wartungsstatus(msg, typ, statusfelder, fehlerfelder, textfelder)
+            continue
+        steuerung = typ in ("room.status", "error", "room.error", "tiktok.disconnect", "decodeError")
         nutzdaten = isinstance(typ, str) and (typ.startswith("Webcast") or typ == "roomInfo")
         disconnect = typ == "tiktok.disconnect"
         ende_belegt = False
@@ -890,9 +931,6 @@ def _kontrollstatus(frame):
                 if steuerung and obj is not None:
                     if type(obj) in (str, int) and _ablehnungstext(obj):
                         raise EulerUngeprueft("ablehnungshinweis")
-                    if typ == "heartbeat" and type(obj) in (str, int) and re.fullmatch(r"[0-9]{10,16}", str(obj)):
-                        # Ein Zeitstempel im Heartbeat hat keinen Raumstatus.
-                        break
                     if obj not in enden:
                         fehler = True
                     elif disconnect:
