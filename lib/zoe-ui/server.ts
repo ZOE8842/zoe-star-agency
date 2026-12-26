@@ -1173,6 +1173,27 @@ async function zoeQueryDataInner(
   // Bei Erfassungslücken sind nur positive Nachweise belastbar.
   const currentAlerts = board?.markets[req.market].roomWs === "ok" || verifiedAlerts?.length
     ? verifiedAlerts : null;
+  // Nur im veralteten Feed: bestätigte Alarme separat als Verlauf lesen.
+  // Keine Rekonstruktion aus ungeprüften Geschenken, keine LIVE-Freigabe.
+  const alertHistory: { handle: string; at: number }[] = [];
+  if (feedState === "stale" && alertOk && hides.ready && data.armedAt !== null &&
+      Number.isSafeInteger(data.armedAt) && data.armedAt <= now) {
+    const since = Math.max(data.armedAt, now - 24 * 3600_000);
+    try {
+      const stored = await sb.from("live_alerts").select("market,creator_id,handle,checked_at,created_at")
+        .eq("market", req.market).gte("created_at", new Date(since).toISOString())
+        .lte("created_at", new Date(now).toISOString()).order("created_at", { ascending: false }).limit(20);
+      if (!stored.error) for (const row of stored.data ?? []) {
+        const at = Date.parse(row.created_at), checked = Date.parse(row.checked_at);
+        if (row.market !== req.market || !row.creator_id || hides.ids.has(row.creator_id) ||
+            !Number.isFinite(at) || !Number.isFinite(checked) || checked < since || checked > at || at > now ||
+            data.decisions.some(d => d.creator_id === row.creator_id && (d.state === "green" || d.state === "red")) ||
+            data.rooms.some(r => r.row.creator_id === row.creator_id && r.row.is_team) ||
+            typeof row.handle !== "string" || !tiktokLiveUrl(row.handle)) continue;
+        alertHistory.push({ handle: row.handle.trim().replace(/^@/, ""), at });
+      }
+    } catch { /* Optionaler Verlauf: unbekannt bleibt unbekannt. */ }
+  }
   const heute = req.view === "today" && req.dash && dv
     ? await loadHeute(sb, req.market, now, viewer, {
         indicators: dv.indicators,
@@ -1216,6 +1237,7 @@ async function zoeQueryDataInner(
       supportDays: history ? 30 : null,
       // Glocke: nur bestaetigte, live empfangene Host-Geschenke in geprueft freien Raeumen ab Scharfschaltung
       alerts: currentAlerts,
+      ...(alertHistory.length ? { alertHistory } : {}),
       // Abgleich 1.7: inaktive Erfassung klar ausweisen (Raumverbindung nicht "ok")
       supportState: !supportOk ? "missing" : board.markets[req.market].roomWs === "ok" ? "ok" : "inactive",
       // Hotfix 7.1.11: differenzierter Grund (gesperrt / veraltet / Fehler / noch nicht verbunden) statt pauschal "aus"

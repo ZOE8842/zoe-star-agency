@@ -849,7 +849,7 @@ const restKeys=OV_KEYS.filter(k=>!replaced(k)&&k!=='liveNow'),rest=d?tilesFor(re
    const box=dialog.querySelector('[data-supporter-body]');
    if(!box)return;
    const html=api.demo?'<p>'+fmt(result.counts.watch)+' freie LIVE-Profile mit markierten Supportern in '+market+'.</p>'+btn('showwatch','Treffer ansehen','primary'):
-    supporterPanel(result.alerts,market,liveUnavailable(),result.alertState);
+    supporterPanel(result.alerts,market,liveUnavailable(),result.alertState,result.alertHistory);
    if(supporterMarkup.get(box)===html)return;
    box.innerHTML=html;
    supporterMarkup.set(box,html);

@@ -774,3 +774,18 @@ test('Alle Creator trennt Karten, zusätzliche LIVE-Profile und Backstage-Bestan
   assert.equal(msg.includes('mehr Einträge'),live_total===2)
  }
 })
+test("Veralteter Feed: nur belegter Alarmverlauf des Markts, kein LIVE-Signal",async()=>{
+ const old=new Date(now-60*60_000).toISOString()
+ const hit={market:"DE",creator_id:mark,handle:"fixture_1",created_at:at,checked_at:at}
+ const extra={live_source_health:[{market:"DE",service:"scout_feed",state:"ok",last_success_at:old,reported_at:old}],
+    live_alerts:[hit,{...hit,market:"FR"},{...hit,checked_at:null},{...hit,created_at:old}]}
+ for(const [mode,fail,changes,show] of [["ok",null,{},true],["hidden",null,{},false],
+   ["ok","live_alerts",{},false],["ok",null,{live_alert_settings:{armed_at:null}},false]]){
+   const sb=fake("DE",fail,mode,undefined,at,at,{...extra,...changes})
+   const r=await zoeQueryData(sb,{market:"DE",view:"live",search:"",only:false,order:"diamonds",offset:0,limit:30},now,"test_viewer")
+   assert.equal(r.ok,true)
+   assert.equal(r.data.feedOK,false)
+   assert.equal(r.data.alerts,null)
+   assert.deepEqual(r.data.alertHistory,show?[{handle:hit.handle,at:Date.parse(at)}]:undefined,r.data.notice)
+ }
+})

@@ -203,6 +203,8 @@ export interface ZoeResponse {
   liveReason?: string;
   supportDays?: number | null;
   markings?: ZoeMarking[]; // Supporter 1.4: markierte Supporter im Markt (ohne Klarnamen)
+  // Gespeicherte Treffer sind ausschließlich Verlauf, niemals ein aktueller Alarm.
+  alertHistory?: { handle: string; at: number }[];
   // Glocke (CODE_04, lib/zoe-ui/supporter.ts): null = aus/keine Verbindung, [] = keine
   alerts?: { creatorId: string; handle: string; supporter: string; giftName: string | null; count: number; at: number }[] | null;
   // missing = Ereignisquelle nicht lesbar; inactive = lesbar, aber Raumverbindung (Erfassung) nicht aktiv

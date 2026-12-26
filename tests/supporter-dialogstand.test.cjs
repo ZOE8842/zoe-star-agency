@@ -244,3 +244,15 @@ test("Dialog Achtung Creator folgt dem Abruf und dem Quellstatus", async () => {
   await ui.update({ heute: {extras:{ state:"failed",reason:"Quelle <offline>" },focus:[]} });
   assert.match(ui.dialog.innerHTML, /Quelle &lt;offline&gt;/);
 });
+test("Veralteter Feed: gespeicherte Treffer nur im Dialog und ohne LIVE-Link",async()=>{
+ const ui=await mount({feedOK:false,alerts:null,alertHistory:[{handle:"probe_b",at:100000}],alertState:{state:"aktiv"}},"today")
+ ui.open()
+ assert.match(ui.html(),/Stand veraltet.*Gespeicherte Treffer.*@probe_b/s)
+ assert.doesNotMatch(ui.html(),/tiktok\.com|Alarme aktiv|Treffer ansehen|keine bestätigten|freie LIVE|scharf/i)
+ assert.doesNotMatch(ui.nodes.header.innerHTML,/data-a="alerts"/)
+ await ui.update({feedOK:false,alerts:null,alertState:{state:"nicht_scharf"}})
+ assert.doesNotMatch(ui.html(),/@probe_b|keine bestätigten/)
+ await ui.update({feedOK:true,alerts:[alert],alertHistory:undefined})
+ assert.match(ui.html(),/@probe_a\/live/)
+ assert.doesNotMatch(ui.html(),/@probe_b/)
+})
