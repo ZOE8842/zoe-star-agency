@@ -10,12 +10,16 @@ const load=require("jiti")(__filename);
 const filters=load(path.join(root,"app/portal/admin/events/filter.ts"));
 const audience=load(path.join(root,"app/portal/admin/events/audience.ts"));
 const matching=load(path.join(root,"lib/event-audience.ts"));
+// B12: gemeinsame deutsche Bezeichnungen (Kategorie, Quelle, Status, Teilnahme)
+const labels=load(path.join(root,"app/portal/events/labels.ts"));
+const labelModule={"./labels":labels,"../labels":labels,"../../events/labels":labels};
 const event={id:"e",title:"Testtermin",source:"agency",category:"live",status:"open",start_at:"2032-04-04T20:00:00Z",
   end_at:"2032-04-04T21:00:00Z",visibility_mode:"selected",target_categories:["Comedy"],target_languages:["de"]};
-function fixture({profile={},allowed=true,fault="",status="open",n=1,chat=null,member=false,params={}}={}){
+function fixture({profile={},allowed=true,fault="",status="open",n=1,chat=null,member=false,params={},max=null,belegt}={}){
   const calls=[];
   const creator={id:"c",role:"creator",creator_category:"Comedy",language:"de",...profile};
-  const item={...event,status,chat_conversation_id:chat};
+  const item={...event,status,chat_conversation_id:chat,max_participants:max,requires_registration:true};
+  const buttons=[];
   const supabase={from(table){
     const select={};
     const query={
@@ -71,9 +75,22 @@ function fixture({profile={},allowed=true,fault="",status="open",n=1,chat=null,m
     "@/lib/supabase/auth-helpers":{getAuthedProfile:auth,requireManagerOrAdmin:auth},
     "@/components/PortalNav":{PortalNav:()=>null},"@/lib/event-audience":matching,
     "./filter":filters,"../filter":filters,"./audience":audience,"../audience":audience,"./EventForm":form,"../EventForm":form,
-    "./SignupButtons":{SignupButtons:()=>null},"@/components/events/EventCoverLightbox":{EventCoverLightbox:()=>null},
+    "./SignupButtons":{SignupButtons:p=>{buttons.push(p);return null}},"@/components/events/EventCoverLightbox":{EventCoverLightbox:()=>null},
     "./EventChatActions":{EventChatActions:()=>"CHATADMIN"},"./DeleteEventButton":{DeleteEventButton:p=>p.returnTo},"./StatusActions":{StatusActions:()=>null},
     "./SignupConfirmList":{SignupConfirmList:()=>"TEILNEHMER"},
+    // A14: Detailseite zählt „voll“ serverseitig; hier ohne Platzgrenze, die Zählung darf nicht laufen
+    "@supabase/supabase-js":{createClient:()=>{
+      calls.push("voll");                                  // jede Zählung wird vermerkt, auch die unerwartete
+      if(belegt===undefined)throw Error("Zählung ohne Platzgrenze");
+      return {from(table){
+        assert.equal(table,"event_signups");
+        return {select(f,o){assert.equal(f,"id");assert.deepEqual(o,{count:"exact",head:true});return this},
+          eq(k,v){assert.deepEqual([k,v],["event_id","e"]);return this},
+          async in(k,v){assert.deepEqual(v,["signed","confirmed"]);
+            return belegt===null?{count:null,error:{message:"internal"}}:{count:belegt,error:null}}};
+      }};
+    }},
+    ...labelModule,
   };
   async function render(admin=false,detail=false){
     const fileName=path.join(root,"app/portal",admin?"admin":"","events",detail?"[id]":"","page.tsx");
@@ -84,8 +101,25 @@ function fixture({profile={},allowed=true,fault="",status="open",n=1,chat=null,m
     new Function("exports","require",outputText)(page,k=>{assert.ok(k in modules,k);return modules[k]});
     return renderToStaticMarkup(await page.default({params:Promise.resolve({id:"e"}),searchParams:Promise.resolve(params)}));
   }
-  return {calls,render,forms,supabase};
+  return {calls,render,forms,supabase,buttons};
 }
+test("A14: Creator sieht „voll“ vor dem Klick, ohne Teilnehmerzahl; unbekannter Stand sperrt nicht",async()=>{
+  const voll=fixture({max:2,belegt:2});
+  const html=await voll.render(false,true);
+  assert.equal(voll.buttons[0].disabled,true);assert.equal(voll.buttons[0].disabledReason,"Event ist voll.");
+  assert.match(html,/Max\. 2 Plätze · voll/);assert.doesNotMatch(html,/2 \/ 2/);
+  assert.deepEqual(voll.calls.filter(c=>c==="voll"),["voll"]);
+  for(const belegt of [1,null]){
+    const f=fixture({max:2,belegt});await f.render(false,true);
+    assert.equal(f.buttons[0].disabled,false);assert.equal(f.buttons[0].disabledReason,undefined);
+  }
+  // Ohne Platzgrenze keine Zählung (Fixture wirft sonst)
+  const frei=fixture();await frei.render(false,true);assert.equal(frei.buttons[0].disabled,false);
+  assert.ok(!frei.calls.includes("voll"));
+  // Admins kennen die Zahl aus der eigenen Abfrage: keine Service-Zählung
+  const admin=fixture({profile:{role:"admin"},max:2,belegt:2});await admin.render(false,true);
+  assert.ok(!admin.calls.includes("voll"));
+});
 test("Neue und bearbeitete Termine laden aktive Creator, vorhandene Auswahlen und alle Seiten",async()=>{
   const f=fixture({profile:{role:"admin"},n:1001});
   await f.render(true,false);await f.render(true,true);
@@ -122,7 +156,7 @@ test("Team sieht veröffentlichte Termine, Manager können keine Entwürfe im Cr
   await assert.rejects(fixture({...options,status:"draft"}).render(false,true),/404/);
 });
 
-async function list(tab, items, page="1", fault="") {
+async function list(tab, items, page="1", fault="", signups=[]) {
   const calls=[];
   const supabase=require("@supabase/supabase-js").createClient("https://local.invalid","fixture",{
     auth:{persistSession:false,autoRefreshToken:false,detectSessionInUrl:false},
@@ -133,6 +167,7 @@ async function list(tab, items, page="1", fault="") {
       calls.push({table,q:u.searchParams});
       if(table===fault)return Response.json({message:"internal"},{status:400});
       if(table==="events")return Response.json(items);
+      if(table==="event_signups")return Response.json(signups);
       return Response.json([]);
     }},
   });
@@ -144,7 +179,7 @@ async function list(tab, items, page="1", fault="") {
     "react/jsx-runtime":require("react/jsx-runtime"),
     "next/link":{__esModule:true,default:"a"},
     "@/lib/supabase/auth-helpers":{getAuthedProfile:async()=>({supabase,profile:{id:"test",role:"creator",creator_category:"Comedy",language:"de"}})},
-    "@/components/PortalNav":{PortalNav:()=>null},"@/lib/event-audience":matching,
+    "@/components/PortalNav":{PortalNav:()=>null},"@/lib/event-audience":matching,...labelModule,
   };
   const mod={};new Function("exports","require",outputText)(mod,k=>modules[k]);
   const html=renderToStaticMarkup(await mod.default({searchParams:Promise.resolve({tab,seite:page})}));
@@ -163,10 +198,24 @@ test("Offene Termine ohne Enddatum werden in beiden Quellen berücksichtigt, arc
   assert.match(q.get("or"),/^\(status.eq.archived,end_at.lt\./);
   assert.doesNotMatch(html,/Auf TikTok teilnehmen/);
 });
+test("A14/B12: Liste benennt den Teilnahmestatus wie das Detail und sagt den aktiven Bereich an",async()=>{
+  const ev={...event,visibility_mode:"all"};
+  for(const [status,text] of [["signed","Angemeldet"],["confirmed","Bestätigt"],["rejected","Abgelehnt"],["no_show","Nicht erschienen"]]){
+    const {html}=await list("agency",[ev],"1","",[{event_id:"e",status}]);
+    assert.match(html,new RegExp(">"+text+"<"),status);
+    assert.doesNotMatch(html,/no_show|rejected/);
+    assert.doesNotMatch(html,/>Anmelden</);                 // keine erneute Anmeldung anbieten
+  }
+  const {html}=await list("tiktok",[{...ev,source:"tiktok"}]);
+  assert.match(html,/<nav aria-label="Eventbereiche"/);
+  assert.match(html,/aria-current="page"[^>]*>TikTok-Events</);
+  assert.equal((html.match(/aria-current="page"/g)||[]).length,1);
+  assert.match(html,/LIVE/);assert.doesNotMatch(html,/· <!-- -->live/);   // Kategorie als deutscher Text
+});
 test("Nach 40 ausgefilterten Events bleibt die nächste Seite ohne Offenlegung der Einträge erreichbar",async()=>{
   const {html,q}=await list("agency",Array.from({length:41},(_,i)=>({...event,id:String(i)})));
   assert.equal(q.get("order"),"start_at.asc,id.asc");assert.equal(q.get("limit"),"41");
-  assert.doesNotMatch(html,/Testtermin|Aktuell keine Agency/);
+  assert.doesNotMatch(html,/Testtermin|Aktuell keine Agentur/);
   assert.match(html,/tab=agency&amp;seite=2/);
   const next=await list("agency",[{...event,visibility_mode:"all"}],"2");
   assert.equal(next.q.get("offset"),"40");
@@ -176,7 +225,7 @@ test("Nach 40 ausgefilterten Events bleibt die nächste Seite ohne Offenlegung d
 test("Fehlende Eventdaten und Anmeldungen werden nicht als leere Ergebnisse angezeigt",async()=>{
   for(const table of ["events","event_allowed_profiles"]){
     const {html}=await list("agency",[event],"1",table);
-    assert.match(html,/nicht vollständig/);assert.doesNotMatch(html,/Testtermin|internal|Aktuell keine Agency/);
+    assert.match(html,/nicht vollständig/);assert.doesNotMatch(html,/Testtermin|internal|Aktuell keine Agentur/);
   }
   const {html}=await list("agency",[{...event,visibility_mode:"all"}],"1","event_signups");
   assert.match(html,/Anmeldestand konnte nicht/);
@@ -208,6 +257,7 @@ async function adminList(params,mode="ok"){
     "next/link":{__esModule:true,default:"a"},
     "@/lib/supabase/auth-helpers":{requireManagerOrAdmin:async()=>({supabase,profile:{id:"test",role:"admin"}})},
     "@/components/PortalNav":{PortalNav:()=>null},"./filter":filters,"./audience":audience,"./EventForm":{EventForm:()=>null},
+    ...labelModule,
   };
   const mod={};new Function("exports","require",outputText)(mod,k=>modules[k]);
   const html=renderToStaticMarkup(await mod.default({searchParams:Promise.resolve(params)}));
@@ -290,14 +340,23 @@ async function control(name, props, fail=true) {
   const modules={
     "react/jsx-runtime":require("react/jsx-runtime"),
     "react":{useState:initial=>[initial===false?true:initial,v=>{if(typeof v==="string")errors.push(v)}],
-      useTransition:()=>[false,fn=>{pending=fn()}]},
+      useTransition:()=>[false,fn=>{pending=fn()}],useRef:()=>({current:null}),useEffect(){}},
     "next/navigation":{useRouter:()=>({push:path=>routes.push(path),refresh(){}})},
     "../actions":{adminDeleteEvent:action,adminSetEventStatus:action},
   };
   const out={};
   new Function("exports","require",outputText)(out,k=>modules[k]);
-  const top=out[name](props).props.children[0];
-  const btn=name==="StatusActions"?top.props.children.find(b=>!b.props.disabled):top;
+  const tree=out[name](props);
+  // B11: Löschen läuft über die getrennte Rückfrage; dort den Knopf „Endgültig löschen“ wählen
+  const knoepfe=[];
+  (function sammle(n){
+    if(Array.isArray(n))return n.forEach(sammle);
+    if(!n||typeof n!=="object"||!n.props)return;
+    if(n.type==="button")knoepfe.push(n);
+    sammle(n.props.children);
+  })(tree);
+  const btn=name==="StatusActions"?tree.props.children[0].props.children.find(b=>!b.props.disabled)
+    :knoepfe.find(b=>[].concat(b.props.children).join("").includes("Endgültig löschen"));
   btn.props.onClick();
   await pending;
   return {errors,routes};

@@ -31,15 +31,15 @@ export default function Error({
         <button
           type="button"
           onClick={() => reset()}
-          className="btn-primary text-[10px] py-3 px-7"
+          className="btn-primary text-xs py-3 px-7"
         >
           Erneut versuchen
         </button>
         <a
           href="/portal/admin/events"
-          className="text-cream/45 hover:text-champagne text-[10px] uppercase tracking-[0.25em] py-3"
+          className="tap-link text-cream/60 hover:text-champagne text-xs uppercase tracking-[0.2em] py-3"
         >
-          Zurueck zur Event-Liste →
+          Zurück zur Event-Liste →
         </a>
       </div>
     </main>

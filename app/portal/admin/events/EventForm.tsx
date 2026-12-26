@@ -1,9 +1,10 @@
 "use client";
 
-import { useState, useEffect, useId } from "react";
+import { useState, useEffect, useId, useRef } from "react";
 import { useRouter } from "next/navigation";
 import { adminCreateEvent, adminUpdateEvent } from "./actions";
 import { compressImageIfNeeded } from "@/lib/imageCompress";
+import { EVENTSTATUS, KATEGORIE, QUELLE, bezeichnung } from "../../events/labels";
 
 const CATEGORIES = ["live", "battle", "ranking", "special", "announcement"] as const;
 const SOURCES = ["agency", "tiktok"] as const;
@@ -115,6 +116,27 @@ export function EventForm({
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
+  // B11: Feld, zu dem der aktuelle Fehler gehört (für aria-invalid, Verknüpfung und Fokus)
+  const [fehlerFeld, setFehlerFeld] = useState<"titel" | "start" | "ende" | null>(null);
+  const [fehlerNr, setFehlerNr] = useState(0);
+  const fehlerRef = useRef<HTMLDivElement>(null);
+  const fehlerId = `${fid}-fehler`;
+
+  // Nach jedem Fehler: Fokus auf das betroffene Feld, sonst auf die Fehlermeldung (wird dann angesagt)
+  useEffect(() => {
+    if (!fehlerNr) return;
+    const feld = fehlerFeld ? document.getElementById(`${fid}-${fehlerFeld}`) : null;
+    if (feld) feld.focus();
+    else fehlerRef.current?.focus();
+  }, [fehlerNr, fehlerFeld, fid]);
+
+  function fehler(text: string, feld: "titel" | "start" | "ende" | null = null) {
+    setError(text);
+    setFehlerFeld(feld);
+    setFehlerNr(n => n + 1);
+  }
+  const fehlerAttr = (feld: "titel" | "start" | "ende") => fehlerFeld === feld && error
+    ? { "aria-invalid": true as const, "aria-describedby": fehlerId } : {};
 
   const selected = new Set(allowedIds);
   const active = new Set(creators.map(c => c.id));
@@ -170,18 +192,30 @@ export function EventForm({
     if (loading || coverUploading) return;
     setLoading(true);
     setError(null);
+    setFehlerFeld(null);
     setSuccess(null);
 
+    // Gleiche Regeln wie der Server (validateInput), aber mit Feldbezug
+    if (title.trim().length < 2) {
+      fehler(title.trim() ? "Titel zu kurz. Bitte mindestens 2 Zeichen eingeben." : "Titel fehlt. Bitte einen Titel eingeben.", "titel");
+      setLoading(false);
+      return;
+    }
     const start_at = localToIso(startLocal);
     if (!start_at) {
-      setError("Start-Datum ungueltig.");
+      fehler("Start fehlt oder ist ungültig. Bitte Datum und Uhrzeit wählen.", "start");
       setLoading(false);
       return;
     }
 
     const end_at = endLocal ? localToIso(endLocal) : null;
     if (endLocal && !end_at) {
-      setError("End-Datum ungültig.");
+      fehler("Ende ist ungültig. Bitte Datum und Uhrzeit prüfen oder das Feld leeren.", "ende");
+      setLoading(false);
+      return;
+    }
+    if (end_at && Date.parse(end_at) <= Date.parse(start_at)) {
+      fehler("Ende muss nach dem Start liegen.", "ende");
       setLoading(false);
       return;
     }
@@ -210,7 +244,7 @@ export function EventForm({
         : await adminCreateEvent(payload);
 
       if (!r.ok) {
-        setError(r.error ?? "Fehler beim Speichern.");
+        fehler(r.error ?? "Fehler beim Speichern.");
         return;
       }
 
@@ -245,23 +279,26 @@ export function EventForm({
       }
       router.refresh();
     } catch {
-      setError("Speichern nicht bestätigt. Bitte vor einem erneuten Versuch die Eventliste prüfen.");
+      fehler("Speichern nicht bestätigt. Bitte vor einem erneuten Versuch die Eventliste prüfen.");
     } finally {
       setLoading(false);
     }
   }
 
   return (
-    <form onSubmit={submit} noValidate className="border border-champagne/15 p-8 space-y-5">
+    <form onSubmit={submit} noValidate aria-label={isEdit ? "Event bearbeiten" : "Event anlegen"}
+      className="border border-champagne/15 p-4 sm:p-8 space-y-5">
       <p className="eyebrow mb-2">{isEdit ? "Event bearbeiten" : "Event anlegen"}</p>
+      <p className="text-cream/60 text-sm">Pflichtfelder sind mit * markiert.</p>
 
       <fieldset disabled={loading} className="grid min-w-0 md:grid-cols-2 gap-4">
         <Field label="Titel" required full id={`${fid}-titel`}>
           <input
             id={`${fid}-titel`}
-            type="text" required value={title} maxLength={200}
+            type="text" required aria-required="true" value={title} maxLength={200}
             onChange={(e) => setTitle(e.target.value)}
             className={inputCls}
+            {...fehlerAttr("titel")}
           />
         </Field>
 
@@ -276,22 +313,23 @@ export function EventForm({
 
         <Field label="Quelle" id={`${fid}-quelle`}>
           <select id={`${fid}-quelle`} value={source} onChange={(e) => setSource(e.target.value)} className={selectCls}>
-            {SOURCES.map((s) => <option key={s} value={s}>{s}</option>)}
+            {SOURCES.map((s) => <option key={s} value={s}>{bezeichnung(QUELLE, s)}</option>)}
           </select>
         </Field>
 
         <Field label="Kategorie" id={`${fid}-kategorie`}>
           <select id={`${fid}-kategorie`} value={category} onChange={(e) => setCategory(e.target.value)} className={selectCls}>
-            {CATEGORIES.map((c) => <option key={c} value={c}>{c}</option>)}
+            {CATEGORIES.map((c) => <option key={c} value={c}>{bezeichnung(KATEGORIE, c)}</option>)}
           </select>
         </Field>
 
         <Field label="Start" required id={`${fid}-start`}>
           <input
             id={`${fid}-start`}
-            type="datetime-local" required value={startLocal}
+            type="datetime-local" required aria-required="true" value={startLocal}
             onChange={(e) => setStartLocal(e.target.value)}
             className={inputCls}
+            {...fehlerAttr("start")}
           />
         </Field>
 
@@ -301,16 +339,17 @@ export function EventForm({
             type="datetime-local" value={endLocal}
             onChange={(e) => setEndLocal(e.target.value)}
             className={inputCls}
+            {...fehlerAttr("ende")}
           />
         </Field>
 
         <Field label="Status" id={`${fid}-status`}>
           <select id={`${fid}-status`} value={status} onChange={(e) => setStatus(e.target.value)} className={selectCls}>
-            {STATUSES.map((s) => <option key={s} value={s}>{s}</option>)}
+            {STATUSES.map((s) => <option key={s} value={s}>{bezeichnung(EVENTSTATUS, s)}</option>)}
           </select>
         </Field>
 
-        <Field label="Max Participants (optional)" id={`${fid}-plaetze`}>
+        <Field label="Maximale Teilnehmerzahl (optional)" id={`${fid}-plaetze`}>
           <input
             id={`${fid}-plaetze`}
             type="number" min={1} max={10000} value={maxParticipants}
@@ -331,8 +370,8 @@ export function EventForm({
               />
             )}
             <div className="flex flex-wrap items-center gap-3">
-              <label className="inline-flex items-center px-4 py-2 border border-champagne/40 text-champagne text-[10px] uppercase tracking-[0.25em] cursor-pointer hover:bg-champagne/10 transition-colors focus-within:ring-2 focus-within:ring-champagne focus-within:ring-offset-2 focus-within:ring-offset-ink">
-                {coverUploading ? "Laedt hoch…" : coverUrl ? "Bild ersetzen" : "Bild hochladen"}
+              <label className="inline-flex items-center px-4 py-2 border border-champagne/40 text-champagne text-xs uppercase tracking-[0.2em] cursor-pointer hover:bg-champagne/10 transition-colors focus-within:ring-2 focus-within:ring-champagne focus-within:ring-offset-2 focus-within:ring-offset-ink">
+                {coverUploading ? "Lädt hoch…" : coverUrl ? "Bild ersetzen" : "Bild hochladen"}
                 <input
                   type="file"
                   accept="image/jpeg,image/png,image/webp"
@@ -350,30 +389,30 @@ export function EventForm({
                 <button
                   type="button"
                   onClick={() => { setCoverUrl(""); setCoverFileName(null); }}
-                  className="text-cream/45 hover:text-red-300 text-[10px] uppercase tracking-[0.25em] focus:outline-none focus:ring-2 focus:ring-red-400/60 px-2 py-1"
+                  className="text-cream/45 hover:text-red-300 text-xs uppercase tracking-[0.2em] focus:outline-none focus:ring-2 focus:ring-red-400/60 px-2 py-1"
                 >
                   Entfernen
                 </button>
               )}
             </div>
             {coverError && (
-              <p className="text-red-300 text-xs">{coverError}</p>
+              <p role="alert" className="text-red-300 text-sm">{coverError}</p>
             )}
             <input
               type="url"
               aria-label="Cover-Bild als Link"
               value={coverUrl ?? ""}
               onChange={(e) => setCoverUrl(e.target.value)}
-              placeholder="oder URL einfuegen: https://..."
+              placeholder="oder Link einfügen: https://..."
               className={inputCls}
             />
-            <p className="text-cream/40 text-[10px] uppercase tracking-[0.22em]">
+            <p className="text-cream/40 text-xs uppercase tracking-[0.2em]">
               JPEG / PNG / WebP · max 8 MB · empfohlen 1600 × 700
             </p>
           </div>
         </Field>
 
-        <Field label="Gewinn / Prize (optional)" full id={`${fid}-gewinn`}>
+        <Field label="Gewinn (optional)" full id={`${fid}-gewinn`}>
           <textarea
             id={`${fid}-gewinn`}
             rows={2} value={prize ?? ""}
@@ -383,7 +422,7 @@ export function EventForm({
         </Field>
 
         {source === "tiktok" && (
-          <Field label="Registration-URL (optional)" full id={`${fid}-registrierung`}>
+          <Field label="Anmeldelink bei TikTok (optional)" full id={`${fid}-registrierung`}>
             {/* type=text statt url · Browser-URL-Validation würde sonst
                 Submit blockieren wenn Wert vorhanden aber kein valider URL-String.
                 Server-Action prüft URL-Format selbst (http(s)-Regex). */}
@@ -394,8 +433,8 @@ export function EventForm({
               placeholder="https://... (optional)"
               className={inputCls}
             />
-            <p className="text-cream/40 text-[10px] uppercase tracking-[0.25em] mt-2">
-              Optionaler externer TikTok-Link. Leer lassen wenn keine externe Anmeldung.
+            <p className="text-cream/40 text-xs uppercase tracking-[0.2em] mt-2">
+              Optionaler Link zur Anmeldung bei TikTok. Leer lassen, wenn es keine externe Anmeldung gibt.
             </p>
           </Field>
         )}
@@ -408,22 +447,24 @@ export function EventForm({
                 type="button"
                 aria-pressed={requiresRegistration === v}
                 onClick={() => toggleRequiresRegistration(v)}
-                className={`px-3 py-1.5 text-[10px] uppercase tracking-[0.25em] border transition-colors ${
+                className={`min-h-[44px] px-3 py-1.5 text-xs uppercase tracking-[0.2em] border transition-colors${fokusCls} ${
                   requiresRegistration === v
                     ? "bg-champagne text-ink border-champagne"
                     : "border-champagne/30 text-cream/55 hover:border-champagne/60 hover:text-cream"
                 }`}
               >
-                {v ? "Anmeldung erforderlich" : "Nur Info / Ankuendigung"}
+                {v ? "Anmeldung erforderlich" : "Nur Info / Ankündigung"}
               </button>
             ))}
           </div>
           <p className="text-cream/45 text-xs leading-relaxed mt-2 max-w-xl">
             {source === "tiktok"
-              ? "TikTok-Events: Toggle wirkt auf Portal-Anmeldung, externe Registration via Registration-URL bleibt."
+              ? requiresRegistration
+                ? "TikTok-Events: Die Detailseite zeigt den TikTok-Anmeldelink. Eine Anmeldung im Portal gibt es bei TikTok-Events nicht."
+                : "TikTok-Events mit „Nur Info“: Die Detailseite zeigt nur den Hinweis, keinen TikTok-Anmeldelink."
               : requiresRegistration
-              ? "Creator sieht 'Im Portal anmelden'-Button. Anmeldungen werden gezaehlt."
-              : "Creator sieht 'Keine Anmeldung erforderlich'. Kein Button, nur Info-Anzeige."}
+              ? "Creator sehen den Knopf „Im Portal anmelden“. Anmeldungen werden gezählt."
+              : "Creator sehen „Keine Anmeldung erforderlich“, ohne Knopf, nur als Information."}
           </p>
         </Field>
 
@@ -435,7 +476,7 @@ export function EventForm({
                 type="button"
                 aria-pressed={visibilityMode === m}
                 onClick={() => setVisibilityMode(m)}
-                className={`px-3 py-1.5 text-[10px] uppercase tracking-[0.25em] border transition-colors ${
+                className={`min-h-[44px] px-3 py-1.5 text-xs uppercase tracking-[0.2em] border transition-colors${fokusCls} ${
                   visibilityMode === m
                     ? "bg-champagne text-ink border-champagne"
                     : "border-champagne/30 text-cream/55 hover:border-champagne/60 hover:text-cream"
@@ -447,7 +488,7 @@ export function EventForm({
           </div>
           {visibilityMode === "selected" && (
             <div className="border border-champagne/15 p-3 space-y-2">
-              <p className="text-cream/45 text-[10px] uppercase tracking-[0.25em]">
+              <p className="text-cream/45 text-xs uppercase tracking-[0.2em]">
                 {allowedIds.length} ausgewählt
               </p>
               {missing.length > 0 && (
@@ -465,7 +506,7 @@ export function EventForm({
                 onChange={(e) => { setCreatorQuery(e.target.value); setCreatorLimit(30); }}
                 aria-label="Creator für die Auswahl suchen"
                 placeholder="Creator suchen…"
-                className="w-full bg-transparent border-b border-cream/[0.08] focus:border-champagne/60 px-0 py-2 text-cream text-sm focus:outline-none placeholder-cream/30"
+                className={"w-full min-h-[44px] bg-transparent border-b border-cream/20 focus:border-champagne/60 px-1 py-2 text-cream text-base focus:outline-none placeholder-cream/40" + fokusCls}
               />
               <ul className="max-h-60 overflow-y-auto space-y-1">
                 {filteredCreators.map((c) => {
@@ -476,7 +517,7 @@ export function EventForm({
                         type="button"
                         aria-pressed={on}
                         onClick={() => toggleAllowed(c.id)}
-                        className={`w-full text-left px-3 py-2 border transition-colors flex items-center justify-between gap-3 ${
+                        className={`w-full min-h-[44px] text-left px-3 py-2 border transition-colors flex items-center justify-between gap-3${fokusCls} ${
                           on
                             ? "border-champagne bg-champagne/10"
                             : "border-transparent hover:border-champagne/30 hover:bg-champagne/5"
@@ -485,13 +526,13 @@ export function EventForm({
                         <div className="min-w-0 flex-1">
                           <p className={`text-sm ${on ? "text-cream" : "text-cream/85"}`}>{c.label}</p>
                           {c.hint && (
-                            <p className="text-cream/40 text-[10px] uppercase tracking-[0.22em]">
+                            <p className="text-cream/40 text-xs uppercase tracking-[0.2em]">
                               {c.hint}
                             </p>
                           )}
                         </div>
-                        <span className={`text-[10px] uppercase tracking-[0.25em] shrink-0 ${on ? "text-champagne" : "text-cream/35"}`}>
-                          {on ? "Drin" : "+"}
+                        <span className={`text-xs uppercase tracking-[0.2em] shrink-0 ${on ? "text-champagne" : "text-cream/35"}`}>
+                          {on ? "Ausgewählt" : "Hinzufügen"}
                         </span>
                       </button>
                     </li>
@@ -513,12 +554,12 @@ export function EventForm({
 
         <Field label="Zielgruppen-Filter (optional)" full group id={`${fid}-zielgruppe`}>
           <p className="text-cream/45 text-xs leading-relaxed mb-3 max-w-xl">
-            Optional: Event nur fuer Creator deren Kategorie ODER Sprache matcht.
-            Beide gesetzt → AND-Logik. Leer → kein Filter. Staff sieht immer alles.
+            Optional: Event nur für Creator mit passender Kategorie oder Sprache.
+            Sind beide gesetzt, müssen beide passen. Leer bedeutet kein Filter. Admins und Manager sehen immer alles.
           </p>
           {availableCategories.length > 0 && (
             <div className="mb-4">
-              <p id={`${fid}-zielgruppe-kategorien`} className="text-cream/55 text-[10px] uppercase tracking-[0.22em] mb-2">
+              <p id={`${fid}-zielgruppe-kategorien`} className="text-cream/55 text-xs uppercase tracking-[0.2em] mb-2">
                 Kategorien · {targetCategories.length} ausgewählt
               </p>
               <div role="group" aria-labelledby={`${fid}-zielgruppe-kategorien`} className="flex flex-wrap gap-2">
@@ -530,7 +571,7 @@ export function EventForm({
                       type="button"
                       aria-pressed={on}
                       onClick={() => setTargetCategories(toggleInArray(targetCategories, cat))}
-                      className={`px-3 py-1.5 text-[10px] uppercase tracking-[0.22em] border transition-colors ${
+                      className={`min-h-[44px] px-3 py-1.5 text-xs uppercase tracking-[0.2em] border transition-colors${fokusCls} ${
                         on
                           ? "bg-champagne text-ink border-champagne"
                           : "border-champagne/30 text-cream/65 hover:border-champagne/60 hover:text-cream"
@@ -545,7 +586,7 @@ export function EventForm({
           )}
           {availableLanguages.length > 0 && (
             <div>
-              <p id={`${fid}-zielgruppe-sprachen`} className="text-cream/55 text-[10px] uppercase tracking-[0.22em] mb-2">
+              <p id={`${fid}-zielgruppe-sprachen`} className="text-cream/55 text-xs uppercase tracking-[0.2em] mb-2">
                 Sprachen · {targetLanguages.length} ausgewählt
               </p>
               <div role="group" aria-labelledby={`${fid}-zielgruppe-sprachen`} className="flex flex-wrap gap-2">
@@ -557,7 +598,7 @@ export function EventForm({
                       type="button"
                       aria-pressed={on}
                       onClick={() => setTargetLanguages(toggleInArray(targetLanguages, lang))}
-                      className={`px-3 py-1.5 text-[10px] uppercase tracking-[0.22em] border transition-colors ${
+                      className={`min-h-[44px] px-3 py-1.5 text-xs uppercase tracking-[0.2em] border transition-colors${fokusCls} ${
                         on
                           ? "bg-champagne text-ink border-champagne"
                           : "border-champagne/30 text-cream/65 hover:border-champagne/60 hover:text-cream"
@@ -582,28 +623,36 @@ export function EventForm({
         </Field>
       </fieldset>
 
-      {error && <div role="alert" className="border border-red-500/40 bg-red-500/10 px-4 py-2 text-red-300 text-sm">{error}</div>}
-      {success && <div role="status" className="border border-green-500/40 bg-green-500/10 px-4 py-2 text-green-300 text-sm">{success}</div>}
+      {/* Feldfehler: Das Feld bekommt den Fokus und liest die Meldung über aria-describedby vor. Damit sie nicht
+          doppelt angesagt wird, ist die Meldung dann kein Alarm. Fehler ohne Feldbezug werden als Alarm angesagt. */}
+      {error && <div id={fehlerId} ref={fehlerRef} tabIndex={-1} role={fehlerFeld ? undefined : "alert"}
+        className="border border-red-500/40 bg-red-500/10 px-4 py-2 text-red-300 text-sm focus:outline-none focus-visible:ring-2 focus-visible:ring-red-300">{error}</div>}
+      {/* Statusbereich bleibt immer im Dokument, nur der Text wechselt (zuverlässige Ansage) */}
+      <div role="status" className={success ? "border border-green-500/40 bg-green-500/10 px-4 py-2 text-green-300 text-sm" : "sr-only"}>
+        {success ?? ""}
+      </div>
 
       {/* Sticky Save-Bar — bleibt auf Mobile + Desktop am unteren Rand sichtbar.
           Bei langer Form muss der Admin nicht scrollen um zu speichern. */}
       <div
-        className="sticky bottom-0 left-0 right-0 -mx-8 -mb-8 mt-6 px-8 pt-4 bg-ink/95 backdrop-blur-sm border-t border-champagne/20 flex items-center justify-between gap-3 flex-wrap"
+        className="sticky bottom-0 left-0 right-0 -mx-4 -mb-4 px-4 sm:-mx-8 sm:-mb-8 sm:px-8 mt-6 pt-4 bg-ink/95 backdrop-blur-sm border-t border-champagne/20 flex items-center justify-between gap-3 flex-wrap"
         style={{ paddingBottom: "calc(1rem + env(safe-area-inset-bottom))" }}
       >
-        <p className="text-cream/45 text-[10px] uppercase tracking-[0.25em]">
-          {isEdit ? "Aenderungen werden direkt gespeichert" : "Neues Event anlegen"}
+        <p className="text-cream/45 text-xs uppercase tracking-[0.2em]">
+          {isEdit ? "Änderungen werden direkt gespeichert" : "Neues Event anlegen"}
         </p>
-        <button type="submit" disabled={loading || coverUploading} className="btn-primary text-[10px] py-3 px-7 disabled:opacity-50">
-          {loading ? (isEdit ? "Speichere…" : "Lege an…") : (isEdit ? "Aenderungen speichern" : "Event anlegen")}
+        <button type="submit" disabled={loading || coverUploading} className="btn-primary text-xs py-3 px-7 disabled:opacity-50">
+          {loading ? (isEdit ? "Speichere…" : "Lege an…") : (isEdit ? "Änderungen speichern" : "Event anlegen")}
         </button>
       </div>
     </form>
   );
 }
 
-const inputCls = "w-full bg-transparent border border-champagne/30 px-3 py-2 text-cream focus:border-champagne focus:outline-none text-base";
-const selectCls = "w-full bg-ink border border-champagne/30 px-3 py-2 text-cream focus:border-champagne focus:outline-none text-base";
+// B12: sichtbarer Tastaturfokus (Ring) statt nur einer helleren Randfarbe; Mindesthöhe 44 px für Touch
+const fokusCls = " focus-visible:ring-2 focus-visible:ring-champagne focus-visible:ring-offset-2 focus-visible:ring-offset-ink";
+const inputCls = "w-full min-w-0 min-h-[44px] bg-transparent border border-champagne/30 px-3 py-2 text-cream focus:border-champagne focus:outline-none text-base aria-[invalid=true]:border-red-400" + fokusCls;
+const selectCls = "w-full min-w-0 min-h-[44px] bg-ink border border-champagne/30 px-3 py-2 text-cream focus:border-champagne focus:outline-none text-base" + fokusCls;
 
 // B2: Einzelfeld -> <label htmlFor> zeigt auf das Eingabefeld mit derselben Kennung.
 // Gruppe (mehrere Knöpfe/Felder) -> role="group", benannt über aria-labelledby.
@@ -611,7 +660,7 @@ function Field({ label, required, full, id, group, children }: {
   label: string; required?: boolean; full?: boolean; id: string; group?: boolean; children: React.ReactNode;
 }) {
   const text = <>{label}{required && <span className="text-red-300 ml-1" aria-hidden="true">*</span>}</>;
-  const cls = "text-cream/60 text-[10px] uppercase tracking-[0.2em] block mb-2";
+  const cls = "text-cream/70 text-xs uppercase tracking-[0.15em] block mb-2";
   if (group) {
     return (
       <div role="group" aria-labelledby={`${id}-name`} className={full ? "md:col-span-2" : ""}>

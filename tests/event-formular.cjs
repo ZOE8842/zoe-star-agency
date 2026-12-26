@@ -22,6 +22,11 @@ function bundle() {
   add("form",ts.transpileModule(fs.readFileSync(path.resolve(__dirname,"..",fileName),"utf8"), {
     fileName,compilerOptions:{module:ts.ModuleKind.CommonJS,jsx:ts.JsxEmit.ReactJSX,target:ts.ScriptTarget.ES2022}
   }).outputText);
+  // B12: gemeinsame deutsche Bezeichnungen, vom Formular importiert
+  const labels = "app/portal/events/labels.ts";
+  add("../../events/labels",ts.transpileModule(fs.readFileSync(path.resolve(__dirname,"..",labels),"utf8"), {
+    fileName:labels,compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}
+  }).outputText);
   add("next/navigation","exports.useRouter=()=>window.router");
   add("./actions","exports.adminUpdateEvent=window.update");
   add("@/lib/imageCompress","");
@@ -59,6 +64,7 @@ test("Eventauswahl über 30, fehlende Profile, Abbruch, erneutes Speichern und S
   const submit=page.locator('button[type="submit"]');
   await title.fill("Bearbeiteter Titel");
   await button(/Inaktive aus/).click();
+  // Nur die Auswahlknöpfe der Creator-Liste zählen (seit B2 melden auch die Umschaltknöpfe aria-pressed)
   assert.equal(await page.locator("li > button[aria-pressed]").count(),30);
   await button(/Mehr anzeigen/).click();
   await button(/Mehr anzeigen/).click();

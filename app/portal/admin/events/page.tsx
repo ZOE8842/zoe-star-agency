@@ -4,6 +4,7 @@ import Link from "next/link";
 import { requireManagerOrAdmin } from "@/lib/supabase/auth-helpers";
 import { PortalNav } from "@/components/PortalNav";
 import { EventForm } from "./EventForm";
+import { EVENTSTATUS, KATEGORIE, QUELLE, bezeichnung } from "../../events/labels";
 
 export const dynamic = "force-dynamic";
 
@@ -45,8 +46,8 @@ export default async function AdminEventsPage({ searchParams }: { searchParams: 
         )}
 
         <nav aria-label="Eventfilter" className="mt-16 mb-6 flex items-baseline gap-5 flex-wrap">
-          <Link href="/portal/admin/events" aria-current={!open ? "page" : undefined} className="aria-[current=page]:underline">Alle Events</Link>
-          <Link href="/portal/admin/events?status=offen" aria-current={open ? "page" : undefined} className="aria-[current=page]:underline">Offene Events ab jetzt</Link>
+          <Link href="/portal/admin/events" aria-current={!open ? "page" : undefined} className="tap-link aria-[current=page]:underline">Alle Events</Link>
+          <Link href="/portal/admin/events?status=offen" aria-current={open ? "page" : undefined} className="tap-link aria-[current=page]:underline">Offene Events ab jetzt</Link>
           {!failed && <span>{count} insgesamt</span>}
         </nav>
         {pastEnd || (!failed && !events.length) ? (
@@ -64,22 +65,22 @@ export default async function AdminEventsPage({ searchParams }: { searchParams: 
               <div className="flex items-baseline justify-between gap-3 flex-wrap">
                 <div className="min-w-0 flex-1">
                   <div className="flex items-center gap-3 mb-1 flex-wrap">
-                    <span className="eyebrow">{e.category}</span>
-                    <span className="text-cream/40 text-[10px] uppercase tracking-[0.25em]">
-                      {e.source ?? "agency"}
+                    <span className="eyebrow">{bezeichnung(KATEGORIE, e.category)}</span>
+                    <span className="text-cream/60 text-xs uppercase tracking-[0.2em]">
+                      {bezeichnung(QUELLE, e.source ?? "agency")}
                     </span>
-                    <span className={`text-[10px] uppercase tracking-[0.25em] px-1.5 py-0.5 ${
+                    <span className={`text-xs uppercase tracking-[0.2em] px-1.5 py-0.5 ${
                       e.status === "open" ? "bg-champagne text-ink" :
                       e.status === "draft" ? "border border-yellow-400/40 text-yellow-300" :
                       e.status === "archived" ? "border border-cream/20 text-cream/55" :
                       "border border-champagne/40 text-champagne"
-                    }`}>{e.status}</span>
+                    }`}>{bezeichnung(EVENTSTATUS, e.status)}</span>
                   </div>
                   <h3 className="font-display italic text-lg text-cream group-hover:text-champagne transition-colors">{e.title}</h3>
                   <p className="text-cream/50 text-xs mt-1">
                     {new Date(e.start_at).toLocaleString("de-DE", { dateStyle: "medium", timeStyle: "short", timeZone: "Europe/Berlin" })}
                     {e.end_at && <> — {new Date(e.end_at).toLocaleString("de-DE", { dateStyle: "medium", timeStyle: "short", timeZone: "Europe/Berlin" })}</>}
-                    {e.max_participants && ` · max ${e.max_participants}`}
+                    {e.max_participants && ` · max. ${e.max_participants} Plätze`}
                   </p>
                 </div>
                 <span className="text-champagne/60 group-hover:text-champagne shrink-0">→</span>
@@ -88,9 +89,9 @@ export default async function AdminEventsPage({ searchParams }: { searchParams: 
           ))}
         </div>
         <nav aria-label="Eventseiten" className="mt-6 flex flex-wrap justify-between gap-5">
-          {page > 1 && <Link href={href(page - 1)}>Zurück</Link>}
+          {page > 1 && <Link className="tap-link" href={href(page - 1)}>Zurück</Link>}
           <span>Seite {page}</span>
-          {!failed && start + size < count && <Link href={href(page + 1)}>Weiter</Link>}
+          {!failed && start + size < count && <Link className="tap-link" href={href(page + 1)}>Weiter</Link>}
         </nav>
       </main>
     </>

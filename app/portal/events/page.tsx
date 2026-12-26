@@ -2,6 +2,7 @@ import { matchesAudience } from "@/lib/event-audience";
 import Link from "next/link";
 import { getAuthedProfile } from "@/lib/supabase/auth-helpers";
 import { PortalNav } from "@/components/PortalNav";
+import { KATEGORIE, TEILNAHME, bezeichnung } from "./labels";
 
 export const dynamic = "force-dynamic";
 
@@ -106,15 +107,16 @@ export default async function EventsPage({ searchParams }: SearchProps) {
           Was im <span className="text-champagne">Network passiert.</span>
         </h1>
         <p className="text-cream/60 text-base md:text-lg leading-relaxed mb-10 max-w-xl">
-          Offizielle TikTok-Events und unsere internen Agency-Events.
+          Offizielle TikTok-Events und unsere internen Agentur-Events.
           Vergangene Gewinner als Inspiration.
         </p>
 
-        <div className="flex border-b border-champagne/15 mb-10 -mx-2 overflow-x-auto">
-          <TabLink href="/portal/events?tab=agency" active={tab === "agency"} label="Agency Events" />
-          <TabLink href="/portal/events?tab=tiktok" active={tab === "tiktok"} label="TikTok Events" />
+        {/* B12: Bereichsauswahl als Navigation; der aktive Bereich wird über aria-current angesagt */}
+        <nav aria-label="Eventbereiche" className="flex border-b border-champagne/15 mb-10 -mx-2 overflow-x-auto">
+          <TabLink href="/portal/events?tab=agency" active={tab === "agency"} label="Agentur-Events" />
+          <TabLink href="/portal/events?tab=tiktok" active={tab === "tiktok"} label="TikTok-Events" />
           <TabLink href="/portal/events?tab=past" active={tab === "past"} label="Vergangene · Gewinner" />
-        </div>
+        </nav>
 
         {signupsUnknown && <p role="status">Der Anmeldestand konnte nicht geladen werden.</p>}
         {failed ? <p role="status">Die Events konnten nicht vollständig geladen werden. Bitte erneut versuchen.</p>
@@ -126,11 +128,11 @@ export default async function EventsPage({ searchParams }: SearchProps) {
                 ? "Noch keine vergangenen Events."
                 : tab === "tiktok"
                 ? "Aktuell keine offiziellen TikTok-Events."
-                : "Aktuell keine Agency-Events."}
+                : "Aktuell keine Agentur-Events."}
             </p>
             <p className="text-cream/35 text-sm">
               {tab === "past"
-                ? "Sobald Events laufen + abgeschlossen sind, erscheinen Gewinner hier."
+                ? "Sobald Events abgeschlossen sind, erscheinen die Gewinner hier."
                 : "Sobald Management neue Events plant, erscheinen sie hier."}
             </p>
           </div>
@@ -157,24 +159,25 @@ export default async function EventsPage({ searchParams }: SearchProps) {
                   />
                 )}
                 <div className="flex items-baseline justify-between gap-3 mb-2 flex-wrap">
-                  <span className="text-cream/55 text-[11px] uppercase tracking-[0.25em]">
-                    {ev.source === "tiktok" ? "TikTok Event" : "Agency Event"}
-                    {ev.category && <> · {ev.category}</>}
+                  <span className="text-cream/60 text-xs uppercase tracking-[0.2em]">
+                    {ev.source === "tiktok" ? "TikTok-Event" : "Agentur-Event"}
+                    {ev.category && <> · {bezeichnung(KATEGORIE, ev.category)}</>}
                   </span>
                   <div className="flex items-center gap-2 flex-wrap">
                     {ev.status === "closed" && (
-                      <span className="text-[10px] uppercase tracking-[0.25em] px-2 py-0.5 border border-cream/25 text-cream/65">
+                      <span className="text-xs uppercase tracking-[0.2em] px-2 py-0.5 border border-cream/25 text-cream/70">
                         Geschlossen
                       </span>
                     )}
                     {ev.status === "archived" && (
-                      <span className="text-[10px] uppercase tracking-[0.25em] px-2 py-0.5 border border-cream/20 text-cream/55">
+                      <span className="text-xs uppercase tracking-[0.2em] px-2 py-0.5 border border-cream/20 text-cream/60">
                         Beendet
                       </span>
                     )}
-                    {userSignup && !isPast && (
-                      <span className="text-[10px] uppercase tracking-[0.25em] text-champagne">
-                        {signupStatus === "confirmed" ? "Bestätigt" : "Angemeldet"}
+                    {/* A14: Teilnahmestatus wie im Detail benannt, auch abgelehnt und nicht erschienen */}
+                    {signupStatus && (userSignup ? !isPast : true) && (
+                      <span className={`text-xs uppercase tracking-[0.2em] ${userSignup ? "text-champagne" : "text-cream/70"}`}>
+                        {bezeichnung(TEILNAHME, signupStatus)}
                       </span>
                     )}
                   </div>
@@ -202,7 +205,7 @@ export default async function EventsPage({ searchParams }: SearchProps) {
 
                 {ev.prize_description && (
                   <div className="border-l-2 border-champagne/40 pl-3 mb-4">
-                    <p className="text-cream/55 text-[10px] uppercase tracking-[0.25em] mb-1">Gewinn</p>
+                    <p className="text-cream/60 text-xs uppercase tracking-[0.2em] mb-1">Gewinn</p>
                     <p className="text-cream/75 text-sm">{ev.prize_description}</p>
                   </div>
                 )}
@@ -241,13 +244,14 @@ export default async function EventsPage({ searchParams }: SearchProps) {
                     </Link>
                   )}
                   {ev.source !== "tiktok" && ev.requires_registration === false && (
-                    <span className="text-cream/45 text-[10px] uppercase tracking-[0.25em] px-3 py-2 border border-cream/15">
+                    <span className="text-cream/60 text-xs uppercase tracking-[0.2em] px-3 py-2 border border-cream/15">
                       Nur Info
                     </span>
                   )}
                   <Link
                     href={`/portal/events/${ev.id}`}
-                    className="text-champagne hover:text-champagne-300 text-[10px] uppercase tracking-[0.25em]"
+                    aria-label={`Details zu ${ev.title}`}
+                    className="tap-link text-champagne hover:text-champagne-300 text-xs uppercase tracking-[0.2em]"
                   >
                     Details →
                   </Link>
@@ -259,17 +263,17 @@ export default async function EventsPage({ searchParams }: SearchProps) {
 
         {(page > 1 || hasNext) && (
           <nav aria-label="Eventseiten" className="mt-6 flex justify-between gap-4 text-champagne">
-            {page > 1 && <Link href={href(page - 1)}>Zurück</Link>}
+            {page > 1 && <Link className="tap-link" href={href(page - 1)}>Zurück</Link>}
             <span>Seite {page}</span>
-            {hasNext && <Link href={href(page + 1)}>Weiter</Link>}
+            {hasNext && <Link className="tap-link" href={href(page + 1)}>Weiter</Link>}
           </nav>
         )}
 
         {tab !== "past" && (
-          <p className="text-cream/35 text-xs mt-12 leading-relaxed">
-            Hinweis: Live-Rankings werden waehrend laufender Events nicht
-            oeffentlich angezeigt. Gewinner erscheinen nach Event-Ende
-            unter „Vergangene · Gewinner".
+          <p className="text-cream/55 text-sm mt-12 leading-relaxed">
+            Hinweis: Live-Rankings werden während laufender Events nicht
+            öffentlich angezeigt. Gewinner erscheinen nach Event-Ende
+            unter „Vergangene · Gewinner“.
           </p>
         )}
       </main>
@@ -281,10 +285,11 @@ function TabLink({ href, active, label }: { href: string; active: boolean; label
   return (
     <Link
       href={href}
-      className={`px-3 py-3 text-[11px] uppercase tracking-[0.25em] transition-colors whitespace-nowrap ${
+      aria-current={active ? "page" : undefined}
+      className={`tap-link px-3 py-3 text-xs uppercase tracking-[0.2em] transition-colors whitespace-nowrap focus-visible:outline focus-visible:outline-2 focus-visible:outline-champagne ${
         active
           ? "text-champagne border-b-2 border-champagne -mb-px"
-          : "text-cream/45 hover:text-cream"
+          : "text-cream/60 hover:text-cream"
       }`}
     >
       {label}

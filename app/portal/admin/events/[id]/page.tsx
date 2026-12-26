@@ -125,23 +125,23 @@ export default async function AdminEventEditPage({ params, searchParams }: Props
         <div className="mb-8 flex items-baseline justify-between gap-3 flex-wrap">
           <Link
             href={"/portal/admin/events" + search(page)}
-            className="text-cream/45 hover:text-champagne text-[11px] uppercase tracking-[0.25em] inline-flex items-center"
+            className="tap-link text-cream/60 hover:text-champagne text-xs uppercase tracking-[0.2em] inline-flex items-center"
           >
             ← {open ? "Offene Events ab jetzt" : "Alle Events"}
           </Link>
           <div className="flex items-baseline gap-4 flex-wrap">
             {(isAdmin || event.status !== "draft") && <Link
               href={`/portal/events/${event.id}`}
-              className="text-cream/45 hover:text-champagne text-[10px] uppercase tracking-[0.25em]"
+              className="tap-link text-cream/60 hover:text-champagne text-xs uppercase tracking-[0.2em]"
             >
               Vorschau →
             </Link>}
             {isAdmin && (
               <a
                 href="#gefahrenzone"
-                className="text-red-300/70 hover:text-red-300 text-[10px] uppercase tracking-[0.25em]"
+                className="tap-link text-red-300/80 hover:text-red-300 text-xs uppercase tracking-[0.2em]"
               >
-                Loeschen ↓
+                Zum Löschen ↓
               </a>
             )}
           </div>
@@ -155,24 +155,24 @@ export default async function AdminEventEditPage({ params, searchParams }: Props
           {signupCount == null ? "Anmeldezahl nicht verfügbar"
             : isAdmin ? `${signupCount} Anmeldungen insgesamt`
             : `${signupCount} für dich sichtbare Anmeldungen · Gesamtzahl nur für Admins`}
-          {event.max_participants ? ` · ${event.max_participants} Plaetze` : ""}
+          {event.max_participants ? ` · ${event.max_participants} Plätze` : ""}
         </p>
 
-        <section className="border border-champagne/15 p-6 md:p-7 mb-8">
+        <section className="border border-champagne/15 p-4 sm:p-6 md:p-7 mb-8">
           <p className="eyebrow mb-2">Status</p>
-          <p className="text-cream/45 text-xs leading-relaxed mb-4 max-w-xl">
-            <span className="text-cream/70">Entwurf</span> · nicht sichtbar fuer Creator ·
-            <span className="text-cream/70"> Offen</span> · sichtbar + Anmeldung moeglich ·
-            <span className="text-cream/70"> Geschlossen</span> · sichtbar, keine Anmeldung mehr ·
-            <span className="text-cream/70"> Beendet</span> · Archiv-Anzeige
+          <p className="text-cream/60 text-sm leading-relaxed mb-4 max-w-xl">
+            <span className="text-cream/80">Entwurf</span> · nicht sichtbar für Creator ·
+            <span className="text-cream/80"> Offen</span> · sichtbar, Anmeldung möglich ·
+            <span className="text-cream/80"> Geschlossen</span> · sichtbar, keine Anmeldung mehr ·
+            <span className="text-cream/80"> Beendet</span> · Archiv-Anzeige
           </p>
           <StatusActions eventId={event.id} current={event.status} title={event.title} />
         </section>
 
         {isAdmin && (
-          <section id="teilnehmer" className="scroll-mt-24 border border-champagne/15 p-6 md:p-7 mb-8" aria-labelledby="teilnehmer-titel">
+          <section id="teilnehmer" className="scroll-mt-24 border border-champagne/15 p-4 sm:p-6 md:p-7 mb-8" aria-labelledby="teilnehmer-titel">
             <h2 id="teilnehmer-titel" className="eyebrow mb-2">Teilnehmer</h2>
-            <p className="text-cream/45 text-xs leading-relaxed mb-4 max-w-xl">
+            <p className="text-cream/60 text-sm leading-relaxed mb-4 max-w-xl">
               Anmeldungen sind zunächst offen. Bestätige Teilnehmer einzeln. Die Bestätigung belegt keinen
               weiteren Platz und fügt niemanden automatisch dem Chat hinzu; bestätigte Teilnehmer ergänzt erst
               der Abgleich im Event-Chat.
@@ -193,9 +193,9 @@ export default async function AdminEventEditPage({ params, searchParams }: Props
           </section>
         )}
 
-        <section className="border border-champagne/15 p-6 md:p-7 mb-8">
+        <section className="border border-champagne/15 p-4 sm:p-6 md:p-7 mb-8">
           <p className="eyebrow mb-2">Event-Chat</p>
-          <p className="text-cream/45 text-xs leading-relaxed mb-4 max-w-xl">
+          <p className="text-cream/60 text-sm leading-relaxed mb-4 max-w-xl">
             Admins können den Chat anlegen und fehlende Teammitglieder und bestätigte Teilnehmer manuell ergänzen.
           </p>
           {isAdmin ? (
@@ -214,16 +214,17 @@ export default async function AdminEventEditPage({ params, searchParams }: Props
         )}
 
         {isAdmin && (
-          <section id="gefahrenzone" className="border-2 border-red-500/40 bg-red-500/[0.03] p-6 md:p-7 mt-12 scroll-mt-24">
-            <p className="eyebrow mb-2 text-red-300">Gefahrenzone</p>
-            <p className="text-cream/65 text-sm mb-4 leading-relaxed">
-              Event hart loeschen. Anmeldungen + Berechtigungen werden mitgeloescht. Cover-Bild bleibt im Storage.
+          <section id="gefahrenzone" aria-labelledby="gefahrenzone-titel" className="border-2 border-red-500/40 bg-red-500/[0.03] p-4 sm:p-6 md:p-7 mt-12 scroll-mt-24">
+            <h2 id="gefahrenzone-titel" className="eyebrow mb-2 text-red-300">Gefahrenzone</h2>
+            <p className="text-cream/70 text-sm mb-4 leading-relaxed">
+              Event endgültig löschen. Anmeldungen und Freigaben werden mitgelöscht. Das Cover-Bild bleibt im
+              Speicher.
             </p>
             <DeleteEventButton eventId={event.id} title={event.title} returnTo={"/portal/admin/events" + search(page)} />
           </section>
         )}
 
-        <p className="text-cream/25 text-[9px] uppercase tracking-[0.3em] mt-16 text-center">
+        <p className="text-cream/45 text-xs uppercase tracking-[0.2em] mt-16 text-center">
           Build · {process.env.VERCEL_GIT_COMMIT_SHA?.slice(0, 7) ?? "local"}
         </p>
       </main>

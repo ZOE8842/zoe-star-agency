@@ -50,7 +50,7 @@ export function SignupConfirmList({ eventId, rows }: { eventId: string; rows: Si
           <li key={row.id} className="flex items-center justify-between gap-3 py-3 flex-wrap">
             <div className="min-w-0">
               <p className="text-cream/85 text-sm truncate">{row.name}</p>
-              <p id={statusId} className="text-cream/45 text-[11px]">
+              <p id={statusId} className="text-cream/60 text-xs">
                 {row.status === "confirmed" ? "Bestätigt" : "Angemeldet · noch nicht bestätigt"}
               </p>
             </div>
@@ -61,15 +61,16 @@ export function SignupConfirmList({ eventId, rows }: { eventId: string; rows: Si
                 disabled={isPending}
                 aria-describedby={statusId}
                 aria-label={`Teilnahme von ${row.name} bestätigen`}
-                className="min-h-[44px] px-4 text-[10px] uppercase tracking-[0.25em] border border-champagne/30 text-cream/75 hover:border-champagne/70 hover:text-cream disabled:opacity-50"
+                className="min-h-[44px] px-4 text-xs uppercase tracking-[0.2em] border border-champagne/30 text-cream/75 hover:border-champagne/70 hover:text-cream disabled:opacity-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-champagne"
               >
                 {isPending && aktiv === row.id ? "Bestätige…" : "Teilnahme bestätigen"}
               </button>
             ) : (
-              <span className="text-green-300/80 text-[10px] uppercase tracking-[0.25em]">Bestätigt</span>
+              <span className="text-green-300/90 text-xs uppercase tracking-[0.2em]">Bestätigt</span>
             )}
             {meldung?.id === row.id && (
-              <p role="status" className={`w-full text-xs ${meldung.ok ? "text-green-300/85" : "text-red-300/85"}`}>
+              // Aura P3: Fehler als Alarm ansagen, Erfolg als Statusmeldung
+              <p role={meldung.ok ? "status" : "alert"} className={`w-full text-sm ${meldung.ok ? "text-green-300/90" : "text-red-300"}`}>
                 {meldung.text}
               </p>
             )}

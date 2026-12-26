@@ -10,7 +10,7 @@ const fileName=path.join(root,"app/portal/events/[id]/actions.ts");
 const {outputText}=ts.transpileModule(fs.readFileSync(fileName,"utf8"),{
   fileName,compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022},
 });
-function fixture({event={},profile={},allowed=true,existing=null,count=0,fault="",denied=false}={}){
+function fixture({event={},profile={},allowed=true,existing=null,count=0,fault="",denied=false,parallel=null,keepOnDelete=false}={}){
   const item={id:"e",status:"open",source:"agency",requires_registration:true,max_participants:2,
     target_categories:["Musik"],target_languages:["de"],visibility_mode:"selected",...event};
   const user={id:"u",role:"creator",creator_category:"Musik",language:"de",...profile};
@@ -35,13 +35,17 @@ function fixture({event={},profile={},allowed=true,existing=null,count=0,fault="
         if(op==="insert"){
           assert.deepEqual(payload,{event_id:"e",creator_id:"u",status:"signed"});
           if(fault==="lastSeat")return {error:{code:"ZEC01",message:"event_full"}};
+          // A14: Zweiter Aufruf hat parallel schon angelegt (23505) bzw. Platzprüfung verlangt Wiederholung (ZEC02)
+          if(fault==="dupe"||fault==="zec02"){signup=parallel;return {error:{code:fault==="dupe"?"23505":"ZEC02",message:"x"}}}
+          if(fault==="rls")return {error:{code:"42501",message:"rls"}};
           if(signup||fault==="conflict")return {error:{message:"internal"}};
           signup="signed";writes.push(op);return {data:{id:"row"}};
         }
         assert.equal(filters.event_id,"e");assert.equal(filters.creator_id,"u");
         if(op==="delete"){
           assert.deepEqual(filters.status,["signed","confirmed"]);
-          if(!filters.status.includes(signup))return {data:null};
+          if(fault==="deleteError")return {error:{message:"timeout"}};
+          if(!filters.status.includes(signup)||keepOnDelete)return {data:null};
           signup=null;writes.push(op);return {data:{id:"row"}};
         }
         return {data:signup?{status:signup}:null};
@@ -95,11 +99,41 @@ test("Vorhandener Status bleibt bei erneuter Anmeldung erhalten",async()=>{
     }
   }
 });
+test("A14: Doppelter Aufruf und ZEC02 bestätigen nur den nachgelesenen aktiven Stand",async()=>{
+  for(const fault of ["dupe","zec02"]){
+    for(const parallel of ["signed","confirmed"]){
+      const f=fixture({fault,parallel});
+      assert.deepEqual(await f.join(),{ok:true,bereits:true});
+      assert.deepEqual(f.writes,[]);
+    }
+    // Parallel abgelehnt: keine Erfolgsmeldung; nichts angelegt: Wiederholung anbieten, kein Erfolg
+    assert.equal((await fixture({fault,parallel:"rejected"}).join()).ok,false);
+    const leer=await fixture({fault,parallel:null}).join();
+    assert.equal(leer.ok,false);assert.match(leer.error,/erneut versuchen/);
+  }
+});
+test("A14: Nach Beginn klare Absage statt allgemeiner Meldung (Regeln 0099)",async()=>{
+  const vorbei={start_at:"2020-01-01T10:00:00Z",end_at:"2099-01-01T10:00:00Z"};
+  const join=await fixture({fault:"rls",event:vorbei}).join();
+  assert.equal(join.ok,false);assert.match(join.error,/bereits begonnen/);
+  const vorher=await fixture({fault:"rls",event:{start_at:"2099-01-01T10:00:00Z"}}).join();
+  assert.equal(vorher.ok,false);assert.doesNotMatch(vorher.error,/begonnen/);
+  const leave=await fixture({existing:"signed",keepOnDelete:true,event:vorbei}).leave();
+  assert.equal(leave.ok,false);assert.match(leave.error,/bereits begonnen/);
+  const offen=await fixture({existing:"signed",keepOnDelete:true,event:{start_at:"2099-01-01T10:00:00Z"}}).leave();
+  assert.equal(offen.ok,false);assert.match(offen.error,/nicht bestätigt/);
+  // Prüfer P2/P3: Nur eine Regelabweisung begründet „bereits begonnen“, kein technischer Fehler
+  const anderer=await fixture({fault:"conflict",event:vorbei}).join();
+  assert.equal(anderer.ok,false);assert.doesNotMatch(anderer.error,/begonnen/);
+  const technisch=await fixture({existing:"signed",fault:"deleteError",event:vorbei}).leave();
+  assert.equal(technisch.ok,false);assert.match(technisch.error,/nicht bestätigt/);
+});
 test("Anmelden und Stornieren ändern nur die eigene Zeile mit Bestätigung",async()=>{
   const f=fixture();
   assert.ok((await f.join()).ok);
   assert.ok((await f.join()).ok);
   assert.ok((await f.leave()).ok);
-  assert.equal((await f.leave()).ok,false);
+  // A14: Wiederholte Stornierung bestätigt den nachgelesenen Stand (keine Anmeldung mehr), ohne weiteres Löschen
+  assert.deepEqual(await f.leave(),{ok:true,bereits:true});
   assert.deepEqual(f.writes,["insert","delete"]);
 });

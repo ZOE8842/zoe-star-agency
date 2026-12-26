@@ -62,19 +62,19 @@ function validate(input: EventInput): string | null {
   }
   if (!input.title || input.title.trim().length < 2) return "Titel zu kurz.";
   if (input.title.length > 200) return "Titel zu lang.";
-  if (!(CATEGORIES as readonly string[]).includes(input.category)) return "Kategorie ungueltig.";
-  if (!(SOURCES as readonly string[]).includes(input.source)) return "Source ungueltig.";
-  if (!(STATUSES as readonly string[]).includes(input.status)) return "Status ungueltig.";
+  if (!(CATEGORIES as readonly string[]).includes(input.category)) return "Kategorie ungültig.";
+  if (!(SOURCES as readonly string[]).includes(input.source)) return "Quelle ungültig.";
+  if (!(STATUSES as readonly string[]).includes(input.status)) return "Status ungültig.";
   if (!input.start_at) return "Start-Datum erforderlich.";
   const start = new Date(input.start_at);
-  if (isNaN(start.getTime())) return "Start-Datum ungueltig.";
+  if (isNaN(start.getTime())) return "Start-Datum ungültig.";
   if (input.end_at) {
     const end = new Date(input.end_at);
-    if (isNaN(end.getTime())) return "End-Datum ungueltig.";
+    if (isNaN(end.getTime())) return "End-Datum ungültig.";
     if (end.getTime() <= start.getTime()) return "End-Datum muss nach Start liegen.";
   }
   if (input.registration_url && !/^https?:\/\//i.test(input.registration_url)) {
-    return "Registration-URL muss mit http(s) beginnen.";
+    return "Der Anmeldelink muss mit http:// oder https:// beginnen.";
   }
   // registration_url ist auch für TikTok-Events optional (User-Feedback 22.05).
   if (input.cover_image_url && !/^https?:\/\//i.test(input.cover_image_url)) {
@@ -255,7 +255,7 @@ export async function adminDeleteEvent(
 ): Promise<{ ok: boolean; error?: string }> {
   try {
     const { profile } = await requireAdmin();
-    if (!id || typeof id !== "string") return { ok: false, error: "Ungueltige Event-ID." };
+    if (!id || typeof id !== "string") return { ok: false, error: "Ungültige Event-ID." };
     const sb = admin();
     const { data, error } = await sb.from("events").delete().eq("id", id).select("id").single();
     if (error || data?.id !== id) return { ok: false, error: "Löschen nicht bestätigt. Bitte neu laden." };

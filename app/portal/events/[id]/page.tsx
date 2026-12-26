@@ -5,15 +5,24 @@ import { getAuthedProfile } from "@/lib/supabase/auth-helpers";
 import { PortalNav } from "@/components/PortalNav";
 import { SignupButtons } from "./SignupButtons";
 import { EventCoverLightbox } from "@/components/events/EventCoverLightbox";
+import { createClient as createSrClient } from "@supabase/supabase-js";
+import { EVENTSTATUS as STATUS_LABEL, KATEGORIE, TEILNAHME, bezeichnung } from "../labels";
 
 export const dynamic = "force-dynamic";
 
-const STATUS_LABEL: Record<string, string> = {
-  draft: "Entwurf",
-  open: "Offen",
-  closed: "Geschlossen",
-  archived: "Beendet",
-};
+// A14: Ob das Event voll ist, vor dem Klick zeigen, ohne die Teilnehmerzahl offenzulegen. Die Zählung läuft
+// serverseitig (wie in signupForEvent); an die Seite geht nur Ja/Nein. Bei Fehlern: unbekannt (null).
+async function eventVoll(eventId: string, max: number): Promise<boolean | null> {
+  try {
+    const sr = createSrClient(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.SUPABASE_SERVICE_ROLE_KEY!,
+      { auth: { autoRefreshToken: false, persistSession: false } });
+    const r = await sr.from("event_signups").select("id", { count: "exact", head: true })
+      .eq("event_id", eventId).in("status", ["signed", "confirmed"]);
+    return r.error || r.count == null ? null : r.count >= max;
+  } catch {
+    return null;
+  }
+}
 
 interface Props {
   params: Promise<{ id: string }>;
@@ -89,12 +98,16 @@ export default async function EventDetailPage({ params }: Props) {
     }
   }
 
-  const signupsFull = !!(event.max_participants && (signupCount ?? 0) >= event.max_participants);
   // Defensive: nur exakt false bedeutet "keine Anmeldung". Null, undefined,
   // true, oder string-Varianten → default true.
   const rrRaw = event.requires_registration;
   const requiresRegistration = !(rrRaw === false || rrRaw === "false");
   const canSignup = requiresRegistration && event.status === "open" && !isPast && !isTikTok;
+  // Admins kennen die Zahl; für alle anderen nur Ja/Nein und nur, wenn eine Anmeldung überhaupt in Frage kommt.
+  const voll = !event.max_participants ? false
+    : isAdmin ? (signupCount == null ? null : signupCount >= event.max_participants)
+    : canSignup && !mySignup && !signupError ? await eventVoll(event.id, event.max_participants) : null;
+  const signupsFull = voll === true;
   const signupDisabledReason = isTikTok
     ? "TikTok-Events: Teilnahme direkt auf TikTok."
     : isPast
@@ -122,14 +135,14 @@ export default async function EventDetailPage({ params }: Props) {
         <div className="mb-8 flex items-baseline justify-between gap-3 flex-wrap">
           <Link
             href="/portal/events"
-            className="text-cream/45 hover:text-champagne text-[11px] uppercase tracking-[0.25em] inline-flex items-center"
+            className="tap-link text-cream/60 hover:text-champagne text-xs uppercase tracking-[0.2em] inline-flex items-center"
           >
             ← Events
           </Link>
           {isAdmin && (
             <Link
               href={`/portal/admin/events/${event.id}`}
-              className="text-cream/45 hover:text-champagne text-[10px] uppercase tracking-[0.25em]"
+              className="tap-link text-cream/60 hover:text-champagne text-xs uppercase tracking-[0.2em]"
             >
               Admin · Bearbeiten →
             </Link>
@@ -142,10 +155,10 @@ export default async function EventDetailPage({ params }: Props) {
 
         <div className="flex items-baseline justify-between gap-3 mb-3 flex-wrap">
           <p className="eyebrow">
-            {isTikTok ? "TikTok Event" : "Agency Event"}
-            {event.category && <> · {event.category}</>}
+            {isTikTok ? "TikTok-Event" : "Agentur-Event"}
+            {event.category && <> · {bezeichnung(KATEGORIE, event.category)}</>}
           </p>
-          <span className={`px-2.5 py-0.5 text-[10px] uppercase tracking-[0.25em] ${
+          <span className={`px-2.5 py-0.5 text-xs uppercase tracking-[0.2em] ${
             event.status === "open" ? "bg-champagne text-ink"
             : event.status === "archived" ? "border border-cream/20 text-cream/55"
             : event.status === "draft" ? "border border-yellow-400/40 text-yellow-300"
@@ -197,7 +210,7 @@ export default async function EventDetailPage({ params }: Props) {
                 ? "Anmeldung geschlossen."
                 : "Event ist beendet."}
             </p>
-            <span className="text-cream/55 text-[10px] uppercase tracking-[0.25em]">
+            <span className="text-cream/60 text-xs uppercase tracking-[0.2em]">
               {STATUS_LABEL[event.status]}
             </span>
           </div>
@@ -207,13 +220,13 @@ export default async function EventDetailPage({ params }: Props) {
         {chatVisibleHref && (
           <div className="border border-champagne/30 px-5 py-4 mb-8 flex items-center justify-between gap-3 flex-wrap">
             <p className="text-cream/85 text-sm">
-              Event-Chat verfuegbar — Austausch mit Admin + anderen Teilnehmern.
+              Event-Chat verfügbar: Austausch mit dem Team und anderen Teilnehmern.
             </p>
             <Link
               href={chatVisibleHref}
               className="btn-cta btn-shimmer"
             >
-              Chat oeffnen
+              Chat öffnen
               <span className="btn-cta-arrow" aria-hidden>→</span>
             </Link>
           </div>
@@ -225,8 +238,9 @@ export default async function EventDetailPage({ params }: Props) {
             <div className="flex items-baseline justify-between gap-3 mb-4 flex-wrap">
               <p className="eyebrow">Teilnahme</p>
               {event.max_participants && (
-                <p className="text-cream/45 text-[10px] uppercase tracking-[0.25em]">
+                <p className="text-cream/60 text-xs uppercase tracking-[0.2em]">
                   {isAdmin ? `${signupCount ?? "–"} / ` : "Max. "}{event.max_participants} Plätze
+                  {!isAdmin && voll === true && " · voll"}
                 </p>
               )}
             </div>
@@ -243,8 +257,8 @@ export default async function EventDetailPage({ params }: Props) {
                     Bei TikTok anmelden
                     <span className="btn-cta-arrow" aria-hidden>↗</span>
                   </a>
-                  <p className="text-cream/45 text-xs">
-                    Anmeldung laeuft direkt ueber TikTok. Kein Portal-Signup noetig.
+                  <p className="text-cream/60 text-sm">
+                    Die Anmeldung läuft direkt über TikTok. Eine Anmeldung im Portal ist nicht nötig.
                   </p>
                 </div>
               ) : (
@@ -255,11 +269,17 @@ export default async function EventDetailPage({ params }: Props) {
             ) : signupError ? (
               <p role="status">Der Anmeldestand konnte nicht geladen werden. Bitte erneut versuchen.</p>
             ) : mySignup && !signedUp ? (
-              <p role="status">{mySignup.status === "rejected" ? "Anmeldung abgelehnt." : "Keine aktive Anmeldung."}</p>
+              // A14: gleiche Bezeichnung wie in der Liste, keine erneute Anmeldung anbieten
+              <p role="status">
+                {mySignup.status === "rejected" ? "Anmeldung abgelehnt."
+                  : mySignup.status === "no_show" ? "Als nicht erschienen vermerkt."
+                  : `Keine aktive Anmeldung (${bezeichnung(TEILNAHME, mySignup.status)}).`}
+              </p>
             ) : (
               <SignupButtons
                 eventId={event.id}
                 signedUp={signedUp}
+                confirmed={mySignup?.status === "confirmed"}
                 disabled={!canSignup || signupsFull}
                 disabledReason={signupDisabledReason}
               />
@@ -269,7 +289,7 @@ export default async function EventDetailPage({ params }: Props) {
           <section className="border-t border-champagne/15 pt-8 mb-8">
             <p className="eyebrow mb-3">Hinweis</p>
             <p className="text-cream/70 text-sm md:text-base leading-relaxed">
-              Keine Anmeldung erforderlich. Dieses Event ist eine Info / Ankuendigung.
+              Keine Anmeldung erforderlich. Dieses Event ist eine Information oder Ankündigung.
             </p>
           </section>
         )}

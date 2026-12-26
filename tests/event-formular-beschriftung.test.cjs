@@ -24,6 +24,7 @@ function load(file, imports) {
 const { EventForm } = load("app/portal/admin/events/EventForm.tsx", {
   "./actions": { adminCreateEvent: async () => ({}), adminUpdateEvent: async () => ({}) },
   "@/lib/imageCompress": { compressImageIfNeeded: async f => f },
+  "../../events/labels": require("jiti")(__filename)(path.join(root, "app/portal/events/labels.ts")),
 });
 const initial = {
   id: "e1", title: "Testevent", description: null, category: "live", source: "tiktok", start_at: "2026-12-30T18:00:00Z",

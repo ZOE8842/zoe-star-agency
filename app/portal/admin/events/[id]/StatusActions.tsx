@@ -49,17 +49,17 @@ export function StatusActions({
             aria-pressed={s === current}
             disabled={isPending || s === current}
             onClick={() => switchTo(s)}
-            className={`px-3 py-1.5 text-[10px] uppercase tracking-[0.25em] border transition-colors ${
+            className={`min-h-[44px] px-3 py-1.5 text-xs uppercase tracking-[0.2em] border transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-champagne ${
               s === current
                 ? "bg-champagne text-ink border-champagne"
-                : "border-champagne/20 text-cream/55 hover:border-champagne/60 hover:text-cream disabled:opacity-40"
+                : "border-champagne/30 text-cream/70 hover:border-champagne/60 hover:text-cream disabled:opacity-40"
             }`}
           >
             {STATUS_LABEL[s]}
           </button>
         ))}
       </div>
-      {error && <p role="alert" className="text-red-300/85 text-xs">{error}</p>}
+      {error && <p role="alert" className="text-red-300 text-sm">{error}</p>}
     </div>
   );
 }

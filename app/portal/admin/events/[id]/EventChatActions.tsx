@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useState, useTransition } from "react";
+import { useEffect, useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { createEventChat, syncEventChatMembers } from "../chat-actions";
 
@@ -15,6 +15,10 @@ export function EventChatActions({ eventId, chatConversationId }: Props) {
   const [isPending, startTransition] = useTransition();
   const [msg, setMsg] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
+  const errRef = useRef<HTMLParagraphElement>(null);
+  useEffect(() => {
+    if (err) errRef.current?.focus();
+  }, [err]);
 
   function run(action: "create" | "sync") {
     setMsg(null);
@@ -46,14 +50,14 @@ export function EventChatActions({ eventId, chatConversationId }: Props) {
             href={`/portal/inbox/group/${chatConversationId}`}
             className="btn-cta btn-shimmer"
           >
-            Chat oeffnen
+            Chat öffnen
             <span className="btn-cta-arrow" aria-hidden>→</span>
           </Link>
           <button
             type="button"
             onClick={() => run("sync")}
             disabled={isPending}
-            className="text-cream/55 hover:text-champagne text-[10px] uppercase tracking-[0.25em] px-3 py-2 border border-champagne/20 disabled:opacity-50"
+            className="min-h-[44px] text-cream/70 hover:text-champagne text-xs uppercase tracking-[0.2em] px-3 py-2 border border-champagne/25 disabled:opacity-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-champagne"
           >
             {isPending ? "Abgleich läuft…" : "Fehlende Mitglieder ergänzen"}
           </button>
@@ -63,13 +67,14 @@ export function EventChatActions({ eventId, chatConversationId }: Props) {
           type="button"
           onClick={() => run("create")}
           disabled={isPending}
-          className="btn-primary text-[10px] py-3 px-7 disabled:opacity-50"
+          className="btn-primary text-xs py-3 px-7 disabled:opacity-50"
         >
           {isPending ? "Erstelle…" : "Event-Chat erstellen"}
         </button>
       )}
-      {msg && <p className="text-green-300/85 text-xs">{msg}</p>}
-      {err && <p className="text-red-300/85 text-xs">{err}</p>}
+      {/* B11: Ergebnis und Fehler werden angesagt; der Fehler bekommt den Fokus */}
+      <p role="status" className={msg ? "text-green-300/90 text-sm" : "sr-only"}>{msg ?? ""}</p>
+      {err && <p ref={errRef} tabIndex={-1} role="alert" className="text-red-300 text-sm focus:outline-none">{err}</p>}
     </div>
   );
 }
