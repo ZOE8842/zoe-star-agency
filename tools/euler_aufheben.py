@@ -21,6 +21,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
@@ -28,16 +29,20 @@ from pathlib import Path
 import euler_aufrufer as A
 import zoe_euler as E
 
-AUTOMATISCH_GESPERRT = "Euler "               # Kopf von zoe_euler.euler_sperren
-AUTOMATISCH_HALT = "Euler-Aufrufer: "         # Kopf von euler_aufrufer._halt_datei_anlegen
+# out51 Punkt 5: nur der EXAKTE automatische Inhalt gilt als automatisch, alles andere ist eine Handsperre (bleibt)
+AUTOMATISCH_GESPERRT = re.compile(r"Euler \d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\+00:00: [A-Za-z0-9_.:-]{1,80}\n"
+                                  r"Kein weiterer Euler-Versuch, bis ein Mensch entscheidet\.\n\Z")  # euler_sperren
+AUTOMATISCH_HALT = re.compile(r"Euler-Aufrufer: [a-z0-9_]{1,60}\n?\Z")          # _halt_datei_anlegen
 NUR_MELDEN = ("sende_gesperrt.txt", "versand_laeuft.txt", "watch_reparatur.txt")
+LOCKS = ("instanz.lock", "versuche.json.lock")
 
 
-def _anfang(pfad: Path, n: int = 64) -> str:
+def _inhalt(pfad: Path, n: int = 512) -> str:
     try:
-        return pfad.read_bytes()[:n].decode("utf-8", errors="replace")
+        daten = pfad.read_bytes()
     except OSError:
         return ""
+    return "" if len(daten) > n else daten.decode("utf-8", errors="replace").replace("\r\n", "\n")
 
 
 def _kandidaten(kontroll: Path, halt_ordner: Path) -> tuple[list, list]:
@@ -46,17 +51,16 @@ def _kandidaten(kontroll: Path, halt_ordner: Path) -> tuple[list, list]:
     for ordner in (kontroll, halt_ordner):
         g = ordner / "GESPERRT.txt"
         if g.is_file():
-            (archiv if _anfang(g).startswith(AUTOMATISCH_GESPERRT) else melden).append(g)
+            (archiv if AUTOMATISCH_GESPERRT.match(_inhalt(g)) else melden).append(g)
         h = ordner / A.HALT_DATEI
         if h.is_file():
-            (archiv if _anfang(h).startswith(AUTOMATISCH_HALT) else melden).append(h)
+            (archiv if AUTOMATISCH_HALT.match(_inhalt(h)) else melden).append(h)
         v = ordner / A.VORBEHALT_DATEI
         if v.is_file():
             archiv.append(v)
-    for name in ("versuche.json.halt", "instanz.lock", "versuche.json.lock"):
-        p = kontroll / name
-        if p.is_file():
-            archiv.append(p)
+    p = kontroll / "versuche.json.halt"       # wird unter der Buchsperre archiviert (_buch_zuruecksetzen)
+    if p.is_file():
+        archiv.append(p)
     for name in NUR_MELDEN:
         p = kontroll / name
         if p.exists():
@@ -64,24 +68,30 @@ def _kandidaten(kontroll: Path, halt_ordner: Path) -> tuple[list, list]:
     return archiv, melden
 
 
-def _buch_zuruecksetzen(kontroll: Path) -> str:
-    pfad = kontroll / "versuche.json"
-    try:
-        alt = json.loads(pfad.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return "versuchsbuch_unlesbar"
-    if not (isinstance(alt, dict) and isinstance(alt.get("rooms"), list) and "pruefung_noetig" in alt):
-        return "versuchsbuch_form"
-    if alt["pruefung_noetig"] is False:
-        return "schon_frei"
-    neu = dict(alt, pruefung_noetig=False)
-    tmp = pfad.with_name(pfad.name + ".aufheben.tmp")
-    tmp.write_text(json.dumps(neu), encoding="utf-8")
-    os.replace(tmp, pfad)
-    kontrolle = json.loads(pfad.read_text(encoding="utf-8"))
-    if kontrolle.get("rooms") != alt["rooms"] or kontrolle.get("pruefung_noetig") is not False:
-        return "versuchsbuch_abweichung"
-    return "zurueckgesetzt"
+def _buch_zuruecksetzen(kontroll: Path, ziel: Path, verschoben: list) -> str:
+    """out51 Punkt 4: nur unter der eigenen Sperre des Versuchsbuchs (versuche.json.lock, exklusiv)."""
+    buch = E.VersuchsBuch(kontroll / "versuche.json")
+
+    def tun():
+        try:
+            alt = json.loads(buch.path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return "versuchsbuch_unlesbar"
+        if not (isinstance(alt, dict) and isinstance(alt.get("rooms"), list) and "pruefung_noetig" in alt):
+            return "versuchsbuch_form"
+        if buch.halt.is_file():
+            name = f"{kontroll.name}__{buch.halt.name}"
+            os.replace(buch.halt, ziel / name)            # archivieren, nie loeschen
+            verschoben.append(name)
+        if alt["pruefung_noetig"] is False:
+            return "schon_frei"
+        buch._schreiben(dict(alt, pruefung_noetig=False))
+        kontrolle = json.loads(buch.path.read_text(encoding="utf-8"))
+        if kontrolle.get("rooms") != alt["rooms"] or kontrolle.get("pruefung_noetig") is not False:
+            return "versuchsbuch_abweichung"
+        return "zurueckgesetzt"
+    erg = buch._gesperrt(tun)
+    return "buch_gesperrt" if erg is None else erg
 
 
 def aufheben(kontroll, halt_ordner, *, ausfuehren: bool = False, jetzt=None) -> dict:
@@ -92,24 +102,38 @@ def aufheben(kontroll, halt_ordner, *, ausfuehren: bool = False, jetzt=None) -> 
     if not kontroll.is_dir():
         return {"ergebnis": "kontrollordner_fehlt"}
     jetzt = jetzt or datetime.now(timezone.utc)
+    archiv, melden = _kandidaten(kontroll, halt_ordner)
+    locks = sorted(n for n in LOCKS if os.path.lexists(kontroll / n))
+    bericht = {"archivieren": sorted(f"{p.parent.name}/{p.name}" for p in archiv),
+               "bleibt": sorted(f"{p.parent.name}/{p.name}" for p in melden), "locks": locks}
+    if not ausfuehren:
+        return {"ergebnis": "vorschau", **bericht}        # out51 Punkt 6: die Vorschau schreibt nichts
+    if locks:
+        # out51 Punkt 4: eine Sperrdatei des Adapters oder Buchs kann zu einem laufenden Prozess gehoeren. Sie wird
+        # weder archiviert noch geloescht, und es wird nichts geaendert (ein Mensch prueft den Prozess).
+        return {"ergebnis": "lock_vorhanden", **bericht}
     sperre = A.Laufsperre(kontroll)
     if not sperre.nehmen():
-        return {"ergebnis": "lauf_aktiv"}                 # 1) nie waehrend eines Laufs
+        return {"ergebnis": "lauf_aktiv"}                 # 1) nie waehrend eines Aufruferlaufs
+    instanz = kontroll / "instanz.lock"
     try:
-        archiv, melden = _kandidaten(kontroll, halt_ordner)
-        bericht = {"archivieren": sorted(f"{p.parent.name}/{p.name}" for p in archiv),
-                   "bleibt": sorted(f"{p.parent.name}/{p.name}" for p in melden)}
-        if not ausfuehren:
-            return {"ergebnis": "vorschau", **bericht}
+        fd = os.open(instanz, os.O_CREAT | os.O_EXCL | os.O_WRONLY)   # direkter Adapterlauf ausgeschlossen
+    except OSError:
+        sperre.freigeben()
+        return {"ergebnis": "lauf_aktiv"}
+    os.close(fd)
+    try:
         stempel = jetzt.strftime("%Y%m%d_%H%M%S")
         ziel = kontroll / "archiv_halt" / stempel
         ziel.mkdir(parents=True, exist_ok=False)
         verschoben = []
         for p in archiv:                                  # 2) archivieren, nie loeschen
+            if p.name == "versuche.json.halt":
+                continue                                  # unter der Buchsperre in Schritt 3
             name = f"{p.parent.name}__{p.name}"
             os.replace(p, ziel / name)
             verschoben.append(name)
-        buch = _buch_zuruecksetzen(kontroll)              # 3) pruefung_noetig, Raumliste bleibt
+        buch = _buch_zuruecksetzen(kontroll, ziel, verschoben)   # 3) unter Buchsperre, Raumliste bleibt
         rest_auto = E.sperrgrund(str(kontroll))
         ergebnis = {"ergebnis": "aufgehoben" if buch in ("zurueckgesetzt", "schon_frei") else buch,
                     "versuchsbuch": buch, "archiv": f"archiv_halt/{stempel}", **bericht,
@@ -118,6 +142,10 @@ def aufheben(kontroll, halt_ordner, *, ausfuehren: bool = False, jetzt=None) -> 
             f.write(json.dumps({"zeit": jetzt.isoformat(timespec="seconds"), **ergebnis}, ensure_ascii=True) + "\n")
         return ergebnis
     finally:
+        try:
+            os.unlink(instanz)                            # nur die eigene, eben angelegte Sperre
+        except OSError:
+            pass
         sperre.freigeben()
 
 

@@ -38,12 +38,12 @@ class Aufheben(unittest.TestCase):
 
     def test_vorschau_aendert_nichts(self):
         self.automatischer_halt()
-        inhalt = lambda: sorted(p.name for p in self.k.iterdir() if p.name != "aufrufer.lock")  # noqa: E731
+        inhalt = lambda: sorted(p.name for p in self.k.iterdir())  # noqa: E731
         vorher = inhalt()
         erg = W.aufheben(self.k, self.h, jetzt=JETZT)
         self.assertEqual(erg["ergebnis"], "vorschau")
         self.assertIn("zoe_euler/GESPERRT.txt", erg["archivieren"])
-        self.assertEqual(inhalt(), vorher)                          # die Laufsperre selbst ist kein Inhalt
+        self.assertEqual(inhalt(), vorher)                          # out51 Punkt 6: auch keine aufrufer.lock
         self.assertEqual(E.sperrgrund(str(self.k)), "euler_halt")
 
     def test_aufheben_archiviert_und_setzt_zurueck(self):
@@ -84,6 +84,43 @@ class Aufheben(unittest.TestCase):
         self.assertTrue((self.h / A.HALT_DATEI).exists())
         self.assertIn("zoe_euler/GESPERRT.txt", erg["bleibt"])
         self.assertEqual(erg["sperre_danach"], "lokal")              # die Handsperre gilt weiter
+
+    def test_lockdateien_werden_nicht_angefasst(self):
+        # out51 Punkt 4: eine vorhandene instanz.lock/versuche.json.lock kann zu einem laufenden Prozess gehoeren
+        for name in ("instanz.lock", "versuche.json.lock"):
+            with self.subTest(name=name):
+                self.automatischer_halt() if not (self.k / "GESPERRT.txt").exists() else None
+                (self.k / name).write_text("", encoding="utf-8")
+                erg = W.aufheben(self.k, self.h, ausfuehren=True, jetzt=JETZT)
+                self.assertEqual(erg["ergebnis"], "lock_vorhanden")
+                self.assertTrue((self.k / name).exists())
+                self.assertTrue((self.k / "GESPERRT.txt").exists())
+                (self.k / name).unlink()
+
+    def test_eigene_instanzsperre_waehrend_des_aufhebens(self):
+        self.automatischer_halt()
+        gesehen = {}
+        echt = W._buch_zuruecksetzen
+
+        def spion(k, ziel, verschoben):
+            gesehen["instanz"] = (k / "instanz.lock").exists()
+            return echt(k, ziel, verschoben)
+        W._buch_zuruecksetzen = spion
+        try:
+            erg = W.aufheben(self.k, self.h, ausfuehren=True, jetzt=JETZT)
+        finally:
+            W._buch_zuruecksetzen = echt
+        self.assertEqual((erg["ergebnis"], gesehen["instanz"]), ("aufgehoben", True))
+        self.assertFalse((self.k / "instanz.lock").exists())   # danach wieder frei
+
+    def test_handsperre_mit_euler_anfang_bleibt(self):
+        # out51 Punkt 5: nur der exakte automatische Inhalt gilt als automatisch
+        (self.k / "GESPERRT.txt").write_text("Euler bitte nicht starten (Nesip)", encoding="utf-8")
+        (self.h / A.HALT_DATEI).write_text("Euler-Aufrufer: von Hand, bitte warten", encoding="utf-8")
+        erg = W.aufheben(self.k, self.h, ausfuehren=True, jetzt=JETZT)
+        self.assertTrue((self.k / "GESPERRT.txt").exists())
+        self.assertTrue((self.h / A.HALT_DATEI).exists())
+        self.assertIn("zoe_euler/GESPERRT.txt", erg["bleibt"])
 
     def test_alter_leser_nie(self):
         self.assertEqual(W.aufheben(Path(self.tmp.name) / "zoe_live_raster", self.h)["ergebnis"], "falscher_ordner")
