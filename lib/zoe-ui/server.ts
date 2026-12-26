@@ -598,7 +598,7 @@ function teamNow(info: OwnInfo, snapshots: SnapState, team: LiveData["teamBackst
   const history = info.own.filter(p => !seen.has(p.handle)).map(p => ({...p, listed: false, diamonds: null}));
   const time = formatLocal(new Date(at).toISOString(), TZ);
   return { ...info, own: [...live, ...history], liveCount: n, stale: false, teamAt: at,
-    text: "Jetzt LIVE · Team " + market + " · " + time + " · " + n + " Profile. Tageswerte · " + info.summary.asOf + ".",
+    text: "Jetzt LIVE · Team " + market + " · " + time + " · " + n + (n === 1 ? " Profil" : " Profile") + ". Tageswerte · " + info.summary.asOf + ".",
   };
 }
 
@@ -642,7 +642,7 @@ function fillPartialOverview(info: OwnInfo, overview: SnapRow | null, latest: Li
   return { ...info, own: [...listed, ...extra, ...rest], liveCount: n, stale: false, teamAt: at, pageOneAt: stamp,
     text: "Jetzt LIVE · Team " + market + " · Übersicht " + formatLocal(new Date(stamp).toISOString(), TZ) +
       " (Seite 1) ergänzt aus Team-Stand " + formatLocal(new Date(at).toISOString(), TZ) + " · " + n +
-      " Profile. Tageswerte · " + info.summary.asOf + ".",
+      (n === 1 ? " Profil" : " Profile") + ". Tageswerte · " + info.summary.asOf + ".",
   };
 }
 

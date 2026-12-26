@@ -789,3 +789,12 @@ test("Veralteter Feed: nur belegter Alarmverlauf des Markts, kein LIVE-Signal",a
    assert.deepEqual(r.data.alertHistory,show?[{handle:hit.handle,at:Date.parse(at)}]:undefined,r.data.notice)
  }
 })
+
+test('Jetzt LIVE verwendet bei einem Profil den Singular',async()=>{
+ for(const market of ['DE','FR'])for(const n of [0,1,2]){
+   const snapshot={market,scraped_at:at,live_count:n,live_total:15,live_now:Array.from({length:n},(_,i)=>({handle:'own_'+i,diamonds:1}))}
+   const r=await zoeQueryData(fake(market,null,'ok',snapshot),{market,view:'own',search:'',only:false,order:'diamonds',offset:0,limit:30},now,'test_viewer')
+   assert.equal(r.ok,true)
+   assert.ok(r.data.notice.includes(n+' '+(n===1?'Profil':'Profile')+'. Tageswerte'),r.data.notice)
+ }
+})
