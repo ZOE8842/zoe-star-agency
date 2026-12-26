@@ -166,6 +166,7 @@ for(const market of ['DE','FR'])for(const filter of ['gift','visit'])for(const v
    assert.equal(loads.at(-1).market,market)
    await resolve(null,{supportState:'inactive'})
    assert.match(result(),/Erfassung aus/)
+   if(view==='live') assert.match(result(),/scouting#supporter-watchlist/)
    assert.doesNotMatch(result(),/Keine Treffer/)
    assert.match(result(),/data-a="clear"/)
    app.refresh();await resolve(p,{supportState:'inactive',ownList:{state:'complete',shown:1,total:1,note:'Test'}})
@@ -173,9 +174,14 @@ for(const market of ['DE','FR'])for(const filter of ['gift','visit'])for(const v
    assert.match(result(),/Erfassung aus/)
    app.refresh();await resolve(null,{supportState:'ok'})
    assert.match(result(),/Keine Treffer/)
+   if(view==='live'){
+     assert.match(result(),/scouting#supporter-watchlist/)
+     assert.match(result(),filter==='gift'?/erfassten Geschenken/:/erfassten Besuchen/)
+   }
    assert.doesNotMatch(result(),/Erfassung aus/)
    app.refresh();await resolve(null,{supportState:'missing'})
    assert.match(result(),/Daten nicht verfügbar/)
+   if(view==='live') assert.match(result(),/scouting#supporter-watchlist/)
    click('clear');assert.equal(loads.at(-1).support,'all')
    await resolve(p,{supportState:'inactive',ownList:{state:'complete',shown:1,total:1,note:'Test'}})
    assert.match(result(),/probe_de/)

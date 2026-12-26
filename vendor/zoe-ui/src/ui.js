@@ -269,14 +269,18 @@ function mount(el,api,opts={}){
  const why=supWhy(result.supportRoomWs);
  const info='<div class="ownlist warn" role="status"><strong>'+kind+' · Erfassung '+esc(why.k)+'</strong>'+
     '<small>'+esc(why.t)+' '+(result.total?'Nur bereits erfasste Ereignisse sind sichtbar.':'Aktuelle '+kind+' lassen sich nicht prüfen.')+'</small>'+
-    btn('clear','Filter löschen','link')+'</div>';
+    btn('clear','Filter löschen','link')+(!api.demo&&view==='live'?watchlistLink:'')+'</div>';
  return info+(result.total?listingRows():'');
  }
  function listingRows(){
  const {total,items}=result;
  /* ZOE-Patch MC1: Meine Creator → Jetzt LIVE als Tabelle mit Listenzustand */
  if(view==='live'&&(result.feedOK===false||result.sourceOK===false||stale||bgFailed))return '<div class="empty"><strong>Aktuelle LIVE-Daten fehlen</strong><p>'+esc(result.emptyText||'Die Quelle hat keinen aktuellen Stand geliefert.')+'</p>'+btn('retry','Erneut laden','primary')+'</div>';
- if(support!=='all'&&result.supportState==='missing')return '<div class="empty"><strong>Supporter-Daten nicht verfügbar</strong>'+btn('clear','Filter löschen','primary')+'</div>';
+ if(support!=='all'&&result.supportState==='missing')return '<div class="empty"><strong>Supporter-Daten nicht verfügbar</strong>'+(!api.demo&&view==='live'?watchlistLink:'')+btn('clear','Filter löschen','primary')+'</div>';
+ if(!total&&view==='live'&&!api.demo&&support!=='all'){
+   const kind=support==='gift'?'Geschenken':'Besuchen';
+   return '<div class="empty"><strong>Keine Treffer im Filter</strong><p>Hier erscheinen nur freie LIVE-Profile mit erfassten '+kind+' markierter Supporter. Deine gespeicherte Liste kannst du jederzeit öffnen.</p>'+watchlistLink+btn('clear','Filter löschen','primary')+'</div>';
+ }
  if(view==='own'&&liveOnly&&!api.demo){
    const filtered=!!search||support!=='all';
    const clear=filtered?btn('clear','Filter löschen','primary'):'';
@@ -609,9 +613,10 @@ const restKeys=OV_KEYS.filter(k=>!replaced(k)&&k!=='liveNow'),rest=d?tilesFor(re
  const active=fresh&&result.alertState?.state==='aktiv';
  const available=active&&result.alertState.roomWs==='ok'&&Array.isArray(result.alerts)&&result.supportState!=='missing';
  const status=!active?'Verfügbarkeit prüfen':available?'Alarme aktiv · Raum verbunden':'Alarme aktiv · Erfassung prüfen';
- const hints=api.demo?'':line('alerts','Bell','Supporter-Hinweise',status);
+ const saved=api.demo?'':'<a class="line" href="/portal/admin/scouting#supporter-watchlist">'+ic('Star',21)+'<div><strong>Gespeicherte Supporter</strong><small>Liste öffnen und verwalten</small></div>'+ic('ChevronRight',18)+'</a>';
+ const hints=api.demo?'':saved+line('alerts','Bell','Supporter-Hinweise',status);
  const hits=api.demo||(fresh&&Array.isArray(result.alerts)&&result.supportState!=='missing')
-   ?line('showwatch','Gift','Markierte Supporter',api.demo||available||result.counts.watch>0?fmt(result.counts.watch)+' Profile mit Geschenken':'Geschenke ansehen'):'';
+   ?line('showwatch','Gift','Geschenke von Supportern',api.demo||available||result.counts.watch>0?fmt(result.counts.watch)+' Profile mit Geschenken':'Geschenke ansehen'):'';
  return `<div class="rows">${line('go-live','Radar','Scouting öffnen',(stale||bgFailed?'LIVE-Stand unklar':result.counts.live==null?'Stand unklar'+(result.liveReason?' · '+esc(result.liveReason):''):result.feedOK===false?'LIVE-Stand unklar':fmt(result.counts.live)+' freie LIVE-Profile'))}${hints}${hits}${line('go-mine','Bookmark','Meine Auswahl',fmt(result.counts.mine)+' zugeordnet')}</div>`;
  }
  function today(){

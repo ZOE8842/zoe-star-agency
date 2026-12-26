@@ -299,8 +299,8 @@ test('P2-3 Profil: Zuschauer, Gesamt, Diamanten, Dauer immer sichtbar; fehlend "
   assert.match(o, /<small>Zuschauer gesamt<\/small><strong>–<\/strong><small class="stand">nicht LIVE<\/small>/)
 })
 
-test('Cache-Kennung 89-euler in ZoeOverlay', () => {
-  assert.match(read('components/zoe-ui/ZoeOverlay.tsx'), /src="\/zoe-ui\/zoe\.js\?v=89-euler"/)
+test('Cache-Kennung 90-supporter in ZoeOverlay', () => {
+  assert.match(read('components/zoe-ui/ZoeOverlay.tsx'), /src="\/zoe-ui\/zoe\.js\?v=90-supporter"/)
 })
 
 test('Folgecommit b0c0a43 (Codex P2): geschaetzte Gesamtzuschauer tragen die Messzeit des Team-Stands', () => {
