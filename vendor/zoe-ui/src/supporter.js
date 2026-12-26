@@ -47,7 +47,7 @@ function visitDetails(m){
    '<small class="supnote">Der Eintritt belegt weder ein Geschenk noch die Aufenthaltsdauer.</small></details>';
 }
 // Die Auswertung enthält nur Ereignisse. Den Bestand zeigt die getrennte Watchlist.
-const watchlistLink='<a class="supwatch" href="/portal/admin/scouting#supporter-watchlist">Meine Supporter-Liste öffnen</a><small class="supnote">Öffnet die Scouting-Verwaltung</small>';
+const watchlistLink='<a class="supwatch" href="/portal/admin/scouting#supporter-watchlist" aria-describedby="supwatch-note">Meine Supporter-Liste öffnen</a><small class="supnote" id="supwatch-note">Öffnet die Scouting-Verwaltung</small>';
 function supportSheet(res,current){
  const marks=res.markings||[];
  const opts=Object.entries(supFilters).map(([k,t])=>`<button data-a="sup-${k}" class="supopt ${current===k?'on':''}" aria-pressed="${current===k}">${esc(t)}</button>`).join('');

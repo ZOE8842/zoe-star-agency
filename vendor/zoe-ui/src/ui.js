@@ -69,6 +69,50 @@ function mount(el,api,opts={}){
    if(write&&goal!==window.location.hash)window.history.pushState(null,'',window.location.pathname+window.location.search+goal);
  }
  if(navURL)view=routeView();
+ // L3: Nur den Rückweg dieses Tabs merken, keine Profile, Suchbegriffe oder Treffer.
+ const returnKey='zoe:watchlist-return',listSelector='a[href="/portal/admin/scouting#supporter-watchlist"]';
+ let hintsFromCard=false;
+ function rememberListOrigin(e){
+   if(e.defaultPrevented||e.button!==0||e.ctrlKey||e.metaKey||e.altKey||e.shiftKey)return;
+   const link=e.target.closest(listSelector);
+   if(!link||link.target&&link.target!=='_self')return;
+   const from=dialog.open?(dialog.className==='u7-supporter'?(hintsFromCard?'row':'alerts'):'watch'):'card';
+   try{window.sessionStorage.setItem(returnKey,JSON.stringify({from,market,view,at:Date.now(),
+     y:Math.round(window.scrollY),top:Math.round(dialog.scrollTop)}))}catch{}
+ }
+ function takeListOrigin(){
+   try{
+     const raw=window.sessionStorage.getItem(returnKey);
+     if(!raw)return;
+     window.sessionStorage.removeItem(returnKey);
+     const m=JSON.parse(raw),age=Date.now()-m.at;
+     if(m.market!==market||!['alerts','row','watch','card'].includes(m.from)||!Number.isSafeInteger(age)||age<0||age>1800000||
+        !Number.isSafeInteger(m.y)||!Number.isSafeInteger(m.top))return;
+     const back=window.performance?.getEntriesByType?.('navigation')[0]?.type==='back_forward';
+     const ref=document.referrer&&new URL(document.referrer);
+     const dashboard=view==='today'&&ref?.origin===window.location.origin&&ref.pathname==='/portal/admin/scouting';
+     if(dashboard||back&&m.view===view)return m;
+   }catch{}
+ }
+ let origin=navURL?takeListOrigin():null;
+ function restoreListOrigin(){
+   if(!origin)return;
+   const m=origin;
+   origin=null;
+   if(disposed||dialog.open||m.market!==market)return;
+   const card=$('#body '+listSelector);
+   const target=m.from==='row'?$('#body [data-a="alerts"]'):m.from==='alerts'?$('header [data-a="alerts"]'):
+     m.from==='watch'&&view===m.view?$('[data-a="watch"]'):card;
+   if(!target)return;
+   if(m.view===view)window.scrollTo(0,m.y);
+   target.focus({preventScroll:true});
+   if(target===card){target.scrollIntoView({block:'center'});return}
+   target.click();
+   if(dialog.open){
+     dialog.scrollTop=m.top;
+     dialog.querySelector(listSelector)?.focus();
+   }
+ }
  /* ZOE-1.1 U1/U2: Land und Modus sofort setzen, noch bevor Inhalte gezeichnet werden */
  const brandCtl=bindBrand(shell,market);
  /* ZOE-1.1 U5: nur Pfade der eigenen Herkunft */
@@ -898,6 +942,7 @@ const restKeys=OV_KEYS.filter(k=>!replaced(k)&&k!=='liveNow'),rest=d?tilesFor(re
  else{$('#top').innerHTML=top();const w=$('[data-a="watch"]');if(w)w.innerHTML=watchInner()}
  $('#results').innerHTML=listing();bindTiles()}
  restore?.();
+ restoreListOrigin();
  }
  /* ZOE-Patch P6: Alter des letzten erfolgreichen Abrufs regelmaessig pruefen */
  function checkStale(force=false){
@@ -1102,6 +1147,7 @@ const restKeys=OV_KEYS.filter(k=>!replaced(k)&&k!=='liveNow'),rest=d?tilesFor(re
  return}
  if(a==='alerts'&&api.demo&&!result)return;
  if(a==='alerts'){
+   hintsFromCard=!!b.closest('#body');
    show(bar('Supporter-Hinweise')+'<div data-supporter-body></div>','u7-supporter');
    return paintSupporterHints()
  }
@@ -1122,6 +1168,17 @@ const restKeys=OV_KEYS.filter(k=>!replaced(k)&&k!=='liveNow'),rest=d?tilesFor(re
    if(routeView()!==view)go(routeView(),false,false);
  },{signal:bindings.signal});
  const listen=(name,fn)=>root.addEventListener(name,fn,{signal:bindings.signal});
+ if(navURL){
+   listen('click',rememberListOrigin);
+   // Eigene Eingaben haben beim langsamen Erstabruf Vorrang. Beim Zurückgehen
+   // aus dem Seitencache sind Dialog, Fokus und Position bereits vorhanden.
+   const cancel=()=>{origin=null};
+   for(const name of ['pointerdown','keydown','wheel','touchstart'])
+     window.addEventListener(name,cancel,{passive:true,signal:bindings.signal});
+   window.addEventListener('pageshow',e=>{
+     if(e.persisted){cancel();try{window.sessionStorage.removeItem(returnKey)}catch{}}
+   },{signal:bindings.signal});
+ }
  listen('click',click);
  /* POSTFACHDESIGN-2224: Tastaturfokus mobil nie hinter der festen Fußleiste. Liegt das fokussierte Element (teilweise)
     unter der Leiste, um den fehlenden Betrag nach oben scrollen. Am Desktop ist die Leiste ausgeblendet (top 0). */
