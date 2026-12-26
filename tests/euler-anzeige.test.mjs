@@ -1,6 +1,6 @@
-// ENTWURF Euler (Codex EULER-WERT-0901 Punkt 4): eigene Euler-Zustandsmeldung fuer die Supporter-Anzeige.
-// Eine alte Sperre des alten Lesers (room_ws/ALL) darf einen neuen Euler-Stand nicht ueberlagern; echte
-// Euler-Sperren und veraltete Meldungen bleiben sichtbar; ohne Euler-Zeile gilt das heutige Verhalten.
+// Scouting bezieht den Verbindungsstatus nur aus room_euler.
+// Der alte Leser bleibt getrennt auswertbar, auch wenn seine Meldung frischer ist.
+// Euler-Sperren, Fehler und veraltete Erfolge bleiben sichtbar.
 // Aufruf: node --test tests/euler-anzeige.test.mjs
 import test from 'node:test'
 import assert from 'node:assert/strict'
@@ -20,18 +20,18 @@ const altLeser = [
 const euler = (market, state, {ok = null, err = null, kind = null, rep = 1} = {}) =>
   ({service: 'room_euler', market, state, lastSuccessAt: ok === null ? null : min(ok), lastErrorAt: err === null ? null : min(err), lastErrorKind: kind, reportedAt: min(rep)})
 
-test('ohne Euler-Meldung: unveraendert room_ws (heute: gesperrt)', () => {
+test('Ohne Euler-Daten gibt es keinen Nachweis einer Verbindung oder Sperre', () => {
   for (const m of ['DE', 'FR']) {
-    assert.equal(V.captureState(altLeser, m, NOW), 'blocked')
-    assert.equal(V.captureState(altLeser, m, NOW), V.sourceState(altLeser, 'room_ws', m, NOW))
+    assert.equal(V.captureState(altLeser, m, NOW), 'not_connected')
+    assert.equal(V.sourceState(altLeser, 'room_ws', m, NOW), 'blocked')
   }
 })
 
 test('room_ws: neuer Markterfolg ersetzt eine aeltere ALL-Sperranzeige nur im bestaetigten Markt', () => {
   const ok = {...altLeser[1], lastSuccessAt: min(2), reportedAt: min(1)}
   const rows = [altLeser[0], ok, altLeser[2]]
-  assert.equal(V.captureState(rows, 'DE', NOW), 'ok')
-  assert.equal(V.captureState(rows, 'FR', NOW), 'blocked')
+  assert.equal(V.sourceState(rows, 'room_ws', 'DE', NOW), 'ok')
+  assert.equal(V.sourceState(rows, 'room_ws', 'FR', NOW), 'blocked')
   // Aura 26.12. (nur Euler): ohne Euler-Meldung heißt ein veralteter room_ws-Stand "noch nicht verbunden"
   assert.equal(V.captureState(rows, 'DE', NOW + 20 * 60_000), 'not_connected')
   assert.equal(V.captureState([...rows, euler('DE', 'blocked', {err: 1})], 'DE', NOW), 'blocked')
@@ -42,17 +42,17 @@ test('room_ws: kein Aufheben durch Zeitablauf, Gleichstand, alten Erfolg oder un
   const ok = {...altLeser[1], lastSuccessAt: min(2), reportedAt: min(1)}
   for (const patch of [{lastSuccessAt: min(3)}, {lastSuccessAt: min(10)}, {lastSuccessAt: min(-1)},
     {reportedAt: min(-1)}, {lastSuccessAt: null}, {state: 'degraded'}, {state: 'error'}]) {
-    assert.equal(V.captureState([block, {...ok, ...patch}], 'DE', NOW), 'blocked')
+    assert.equal(V.sourceState([block, {...ok, ...patch}], 'room_ws', 'DE', NOW), 'blocked')
   }
   for (const patch of [{reportedAt: null, lastErrorAt: null}, {lastErrorAt: min(1)}, {market: 'DE'}]) {
-    assert.equal(V.captureState([{...block, ...patch}, ok], 'DE', NOW), 'blocked')
+    assert.equal(V.sourceState([{...block, ...patch}, ok], 'room_ws', 'DE', NOW), 'blocked')
   }
 })
 
 test('frische eigene Euler-Meldung "ok" ueberlagert die alte Sperre des alten Lesers', () => {
   const rows = [...altLeser, euler('DE', 'ok', {ok: 1})]
   assert.equal(V.captureState(rows, 'DE', NOW), 'ok')
-  assert.equal(V.captureState(rows, 'FR', NOW), 'blocked')         // FR ohne Euler-Meldung: wie bisher
+  assert.equal(V.captureState(rows, 'FR', NOW), 'not_connected')
 })
 
 test('echte Euler-Sperre bleibt sichtbar, auch neben einem alten room_ws-ok', () => {
@@ -75,20 +75,20 @@ test('Einbau: Board nutzt captureState statt room_ws direkt', () => {
   assert.match(read('lib/live/data.ts'), /roomWs: captureState\(data\.health, m, now\),/)
 })
 
-test('Pruefer-2 P2: FRISCHE Sperre des alten Lesers bleibt sichtbar, auch neben Euler ok', () => {
+test('Auch neue Altleser-Sperren verändern weder den Euler-Erfolg noch sein Alter', () => {
   const frisch = [{service: 'room_ws', market: 'ALL', state: 'blocked', lastSuccessAt: null, lastErrorAt: min(0), lastErrorKind: 'tiktok_rejected_200', reportedAt: min(0)}]
-  assert.equal(V.captureState([...frisch, euler('DE', 'ok', {ok: 1})], 'DE', NOW), 'blocked')
-  // Sperre nach dem letzten Euler-Erfolg, auch wenn aelter als 30 Min. relativ zu jetzt? -> Euler-Erfolg liegt davor: blocked
+  assert.equal(V.captureState([...frisch, euler('DE', 'ok', {ok: 1})], 'DE', NOW), 'ok')
+  // Nur der letzte Euler-Erfolg bestimmt die Aktualität.
   const spaeter = [{...frisch[0], lastErrorAt: min(35), reportedAt: min(1)}]
-  assert.equal(V.captureState([...spaeter, euler('DE', 'ok', {ok: 40, rep: 1})], 'DE', NOW), 'blocked')
+  assert.equal(V.captureState([...spaeter, euler('DE', 'ok', {ok: 40, rep: 1})], 'DE', NOW), 'stale')
   // alte, nur erneut gemeldete Sperre (04:56, reported_at frisch) ueberlagert einen neueren Euler-Erfolg nicht
   assert.equal(V.captureState([...altLeser, euler('DE', 'ok', {ok: 1})], 'DE', NOW), 'ok')
 })
 
-test('Pruefer-2 P2 (Rueckweg): Euler meldet 60 Min. nichts -> wieder room_ws', () => {
+test('Auch nach einer Stunde bleibt der letzte Euler-Stand maßgeblich', () => {
   const ok = [{service: 'room_ws', market: 'DE', state: 'ok', lastSuccessAt: min(1), lastErrorAt: null, lastErrorKind: null, reportedAt: min(1)}]
-  assert.equal(V.captureState([...ok, euler('DE', 'ok', {ok: 61, rep: 61})], 'DE', NOW), 'ok')
-  assert.equal(V.captureState([...altLeser, euler('DE', 'ok', {ok: 61, rep: 61})], 'DE', NOW), 'blocked')
+  assert.equal(V.captureState([...ok, euler('DE', 'ok', {ok: 61, rep: 61})], 'DE', NOW), 'stale')
+  assert.equal(V.captureState([...altLeser, euler('DE', 'ok', {ok: 61, rep: 61})], 'DE', NOW), 'stale')
   // Codex-P2 (d65b94d): eine Euler-SPERRE verschwindet nicht durch Alter, auch nicht neben frischem room_ws-ok
   assert.equal(V.captureState([...ok, euler('DE', 'blocked', {err: 61, kind: 'euler_halt', rep: 61})], 'DE', NOW), 'blocked')
   assert.equal(V.captureState([...ok, euler('ALL', 'blocked', {err: 90, kind: 'euler_abgelehnt', rep: 90})], 'DE', NOW), 'blocked')
@@ -107,14 +107,14 @@ test('Codex-P2 (7b31b43): letzter Euler-Erfolg zaehlt auch, wenn Euler jetzt deg
   assert.notEqual(V.captureState(rows, 'DE', NOW), 'blocked')            // alte Sperre 04:56 schlaegt nicht durch
 })
 
-test('Pruefer-B P2 (Rueckweg): Euler meldet zuletzt lokale_startsperre -> wieder room_ws', () => {
+test('Lokale Euler-Startsperre meldet fehlende Erfassung unabhängig von room_ws', () => {
   const wsOk = [{service: 'room_ws', market: 'DE', state: 'ok', lastSuccessAt: min(1), lastErrorAt: null, lastErrorKind: null, reportedAt: min(1)}]
-  assert.equal(V.captureState([...wsOk, euler('DE', 'degraded', {err: 1, kind: 'lokale_startsperre'})], 'DE', NOW), 'ok')
-  assert.equal(V.captureState([...altLeser, euler('DE', 'degraded', {err: 1, kind: 'lokale_startsperre'})], 'DE', NOW), 'blocked')
+  assert.equal(V.captureState([...wsOk, euler('DE', 'degraded', {err: 1, kind: 'lokale_startsperre'})], 'DE', NOW), 'unreachable')
+  assert.equal(V.captureState([...altLeser, euler('DE', 'degraded', {err: 1, kind: 'lokale_startsperre'})], 'DE', NOW), 'unreachable')
 })
 
-test('Pruefer-B P3: eine Euler-ALL-Zeile mit ok gilt nicht fuer die Maerkte (nur Sperren aus ALL zaehlen)', () => {
-  assert.equal(V.captureState([...altLeser, euler('ALL', 'ok', {ok: 1})], 'FR', NOW), 'blocked')   // wie ohne Euler
+test('Globale Euler-Erfolge sind kein Marktbeleg', () => {
+  assert.equal(V.captureState([...altLeser, euler('ALL', 'ok', {ok: 1})], 'FR', NOW), 'not_connected')
   assert.equal(V.captureState([...altLeser, euler('ALL', 'blocked', {err: 1, kind: 'x'}), euler('FR', 'ok', {ok: 1})], 'FR', NOW), 'blocked')
 })
 
@@ -130,7 +130,7 @@ test('Pruefer-B P2 (759afdf): Euler-Halt nach Ablehnung bleibt Sperre; Euler-ALL
 
 test('Codex-P2 (759afdf): Euler-ALL degraded mit frischem Erfolg ergibt nie Markt-ok', () => {
   const row = euler('ALL', 'degraded', {ok: 1, err: 5, kind: 'kein_import', rep: 1})
-  assert.equal(V.captureState([...altLeser, row], 'DE', NOW), 'blocked')     // wie ohne Euler
+  assert.equal(V.captureState([...altLeser, row], 'DE', NOW), 'not_connected')
 })
 
 // EULER-ABDECKUNG-1000: live_ingest behaelt bei gleicher Zeit den alten Erfolg (last_success_at = last_error_at).
@@ -163,15 +163,15 @@ test('EULER-ABDECKUNG-1000: mehrere neueste Zeilen (Markt und ALL) - jede Nicht-
   assert.equal(V.captureState([...altLeser, alt, de('ok', null)], 'DE', NOW), 'unreachable')
 })
 
-test('EULER-ABDECKUNG-1000: Rueckweg nach 60 Min. und alter Leser bleiben unveraendert', () => {
+test('Teilabdeckung bleibt auch nach einer Stunde sichtbar', () => {
   const partial = euler('DE', 'degraded', {ok: 61, err: 61, kind: 'teilabdeckung', rep: 61})
-  assert.equal(V.captureState([...altLeser, partial], 'DE', NOW), V.sourceState(altLeser, 'room_ws', 'DE', NOW))
+  assert.equal(V.captureState([...altLeser, partial], 'DE', NOW), 'unreachable')
   const wsOk = [{service: 'room_ws', market: 'DE', state: 'ok', lastSuccessAt: min(1), lastErrorAt: null, lastErrorKind: null, reportedAt: min(1)}]
-  assert.equal(V.captureState([...wsOk, partial], 'DE', NOW), 'ok')
-  // ohne Euler-Zeile: exakt wie room_ws, auch fuer degraded-Zeilen des alten Lesers
+  assert.equal(V.captureState([...wsOk, partial], 'DE', NOW), 'unreachable')
+  // Ohne Marktbeleg bestätigt kein Altleser-Status eine Euler-Verbindung.
   const wsDeg = [{service: 'room_ws', market: 'DE', state: 'degraded', lastSuccessAt: min(1), lastErrorAt: min(1), lastErrorKind: 'x', reportedAt: min(1)}]
   for (const rows of [altLeser, wsOk, wsDeg])
-    for (const m of ['DE', 'FR']) assert.equal(V.captureState(rows, m, NOW), V.sourceState(rows, 'room_ws', m, NOW))
+    for (const m of ['DE', 'FR']) assert.equal(V.captureState(rows, m, NOW), 'not_connected')
 })
 
 test('Pruefer-B P3 (b8de801): alte Teilabdeckung (13-60 Min.) heisst nicht erreichbar, alte ok-Zeile bleibt veraltet', () => {
@@ -184,8 +184,8 @@ test('Pruefer-B P3 (b8de801): alte Teilabdeckung (13-60 Min.) heisst nicht errei
 test('Folgecommit 5bb924f (Pruefer B P2): Euler-ALL error (globaler Ausfall) neben Markt-ok verhindert Markt-ok', () => {
   const rows = [...altLeser, euler('DE', 'ok', {ok: 8, rep: 8}), euler('ALL', 'error', {err: 1, kind: 'adapter_aus', rep: 1})]
   assert.equal(V.captureState(rows, 'DE', NOW), 'unreachable')
-  // ohne Markt-Zeile bleibt ALL error ohne Wirkung (wie room_ws, heute gesperrt)
-  assert.equal(V.captureState([...altLeser, euler('ALL', 'error', {err: 1, kind: 'adapter_aus', rep: 1})], 'DE', NOW), 'blocked')
+  // Globale Euler-Ausfälle bleiben auch ohne Marktmeldung sichtbar.
+  assert.equal(V.captureState([...altLeser, euler('ALL', 'error', {err: 1, kind: 'adapter_aus', rep: 1})], 'DE', NOW), 'unreachable')
   // ALL degraded (Teilabdeckung) neben Markt-ok: Markt bleibt ok (Entscheidung EULER-ABDECKUNG-1000 unveraendert)
   assert.equal(V.captureState([...altLeser, euler('DE', 'ok', {ok: 1}), euler('ALL', 'degraded', {err: 1, kind: 'teilabdeckung'})], 'DE', NOW), 'ok')
   // ALL ok neben Markt-ok bleibt ok (ALL behauptet nie ok, stoert aber auch nicht)
@@ -198,27 +198,27 @@ test('Folgecommit 5bb924f (Pruefer A/B P3): Euler-Sperre ohne jeden Zeitstempel 
   assert.equal(V.captureState([...wsOk, row], 'DE', NOW), 'blocked')
 })
 
-test('Folgecommit 5bb924f (Pruefer B P3): Euler-Erfolg in der Zukunft hebt keine alte room_ws-Sperre auf', () => {
+test('Euler-Erfolg in der Zukunft ist kein gültiger Verbindungsnachweis', () => {
   const fut = {service: 'room_euler', market: 'DE', state: 'ok', lastSuccessAt: NOW + 10 * 3_600_000, lastErrorAt: null, lastErrorKind: null, reportedAt: NOW + 10 * 3_600_000}
-  assert.equal(V.captureState([...altLeser, fut], 'DE', NOW), 'blocked')
+  assert.equal(V.captureState([...altLeser, fut], 'DE', NOW), 'unreachable')
 })
 
-test('Folgecommit 17630bc (Codex P2): Erfolg einer ALL-Zeile hebt keine Markt-Sperre des alten Lesers auf', () => {
+test('Globale Euler-Fehler bleiben neben einem alten Leserfehler sichtbar', () => {
   const ws = [{service: 'room_ws', market: 'DE', state: 'blocked', lastSuccessAt: null, lastErrorAt: min(40), lastErrorKind: 'tiktok_rejected_200', reportedAt: min(1)}]
   const rows = [...ws, euler('DE', 'ok', {ok: 50, rep: 50}), euler('ALL', 'error', {ok: 10, err: 1, kind: 'adapter_aus', rep: 1})]
-  assert.equal(V.captureState(rows, 'DE', NOW), 'blocked')
+  assert.equal(V.captureState(rows, 'DE', NOW), 'unreachable')
 })
 
-// Aura 26.12. (nur Euler): ohne room_euler und ohne laufenden room_ws gilt der letzte room_ws-Stand nicht als
-// "veraltet", sondern als "über Euler, noch nicht verbunden". Sperre und aktiver room_ws bleiben unverändert.
-test('Ohne Euler-Meldung: alter room_ws-Stand heißt noch nicht verbunden, Sperre bleibt Sperre', () => {
+// Ohne Quelle bleibt die Erstanzeige für DE und FR gleich.
+
+test('Die Erstmeldung bleibt auch bei frischen Daten des Altlesers korrekt', () => {
   const nurAlt = altLeser.filter((r) => r.market !== 'ALL')
   assert.equal(V.sourceState(nurAlt, 'room_ws', 'DE', NOW), 'stale')
   assert.equal(V.captureState(nurAlt, 'DE', NOW), 'not_connected')
   assert.equal(V.captureState(nurAlt, 'FR', NOW), 'not_connected')
-  assert.equal(V.captureState(altLeser, 'DE', NOW), 'blocked')
+  assert.equal(V.captureState(altLeser, 'DE', NOW), 'not_connected')
   const frisch = [{...nurAlt[0], lastSuccessAt: min(2), reportedAt: min(2)}]
-  assert.equal(V.captureState(frisch, 'DE', NOW), 'ok')
+  assert.equal(V.captureState(frisch, 'DE', NOW), 'not_connected')
   assert.equal(V.captureState([], 'DE', NOW), 'not_connected')
   assert.match(read('app/portal/admin/scouting/live/LiveBoard.tsx'), /s\.roomWs === "not_connected" \? "über Euler, noch nicht verbunden"/)
   assert.match(read('vendor/zoe-ui/src/supporter.js'), /t:'Raumdaten über Euler, noch nicht verbunden\.'/)

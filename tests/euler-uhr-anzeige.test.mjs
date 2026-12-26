@@ -28,21 +28,21 @@ test('kleine Abweichung bis 60 s bleibt "ok"; Sperre bleibt Sperre auch mit Zuku
   assert.equal(V.captureState([euler('DE', 'blocked', {err: 7200, rep: 7200, kind: 'euler_abgelehnt'})], 'DE', NOW), 'blocked')
 })
 
-test('Zukunftszeit einer ALL-Sperre bleibt Sperre; Euler in der Zukunft hebt keine room_ws-Sperre auf', () => {
+test('Euler-ALL-Sperre hat Vorrang vor Uhrfehlern, Fremdsperren haben keinen Einfluss', () => {
   const ws = {service: 'room_ws', market: 'ALL', state: 'blocked', lastSuccessAt: null, lastErrorAt: at(-3 * 3600), lastErrorKind: 'x', reportedAt: at(-600)}
-  assert.equal(V.captureState([ws, euler('DE', 'ok', {ok: 7200, rep: 7200})], 'DE', NOW), 'blocked')
+  assert.equal(V.captureState([ws, euler('DE', 'ok', {ok: 7200, rep: 7200})], 'DE', NOW), 'unreachable')
   assert.equal(V.captureState([euler('ALL', 'blocked', {err: 7200, rep: 7200}), euler('DE', 'ok', {ok: 0, rep: 0})], 'DE', NOW), 'blocked')
 })
 
-// Oberchat 24.12. (Uhr-Fix a): Rueckweg ueber die eigene lokale Startsperre VOR der Zukunftspruefung
+// Ein alter Leser kann eine lokale Startunterbrechung nicht kompensieren.
 const wsZeile = (market, state) => ({service: 'room_ws', market, state, lastSuccessAt: state === 'ok' ? at(-60) : null,
   lastErrorAt: state === 'blocked' ? at(-600) : null, lastErrorKind: state === 'blocked' ? 'x' : null, reportedAt: at(-60)})
 const sperre = (m, rep) => euler(m, 'degraded', {err: rep, rep, kind: 'lokale_startsperre'})
 
-test('lokale Startsperre mit Zukunftszeit: Rueckweg auf room_ws (ok bleibt ok, Sperre bleibt Sperre), DE und FR', () => {
+test('Lokale Startsperre mit Zukunftszeit bleibt in DE und FR unerreichbar', () => {
   for (const m of ['DE', 'FR']) {
-    assert.equal(V.captureState([sperre(m, 7200), wsZeile(m, 'ok')], m, NOW), 'ok', m)
-    assert.equal(V.captureState([sperre(m, 7200), wsZeile(m, 'blocked')], m, NOW), 'blocked', m)
+    assert.equal(V.captureState([sperre(m, 7200), wsZeile(m, 'ok')], m, NOW), 'unreachable', m)
+    assert.equal(V.captureState([sperre(m, 7200), wsZeile(m, 'blocked')], m, NOW), 'unreachable', m)
   }
 })
 
