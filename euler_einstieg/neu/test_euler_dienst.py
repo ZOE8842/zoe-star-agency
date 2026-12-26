@@ -1323,26 +1323,31 @@ class Integration(Basis):
 
 
 class Aufgabe(unittest.TestCase):
-    def test_entwurf_deaktiviert_wie_pruefdienst(self):
+    def test_entwurf_meldet_prozessende_direkt(self):
         import xml.etree.ElementTree as ET
         ns = {"t": "http://schemas.microsoft.com/windows/2004/02/mit/task"}
 
-        def lies(n):
-            pfad = HIER.parent / "entwurf" / n
-            pfad = kopie_noetig(pfad) if n.startswith("_export") else pfad       # Aufgaben-Entwurf liegt im Repo
-            return ET.fromstring(pfad.read_bytes().decode("utf-16").replace('encoding="UTF-16"', ""))
-        neu, alt = lies("ZOE-Euler-Dienst.xml"), lies("_export_ZOE-Pruefdienst-DE.xml")
+        neu = ET.parse(HIER.parent / "entwurf" / "ZOE-Euler-Dienst.xml")
         f = lambda x, k: x.findtext(k, namespaces=ns)  # noqa: E731
         self.assertEqual(f(neu, "t:Settings/t:Enabled"), "false")
         self.assertEqual(f(neu, "t:Settings/t:MultipleInstancesPolicy"), "IgnoreNew")
         self.assertEqual(f(neu, "t:Settings/t:ExecutionTimeLimit"), "PT10M")
         self.assertIn("T00:03:45", f(neu, "t:Triggers/t:TimeTrigger/t:StartBoundary"))
-        self.assertEqual(f(neu, "t:Actions/t:Exec/t:Command"), "conhost.exe")
-        self.assertTrue(f(neu, "t:Actions/t:Exec/t:Arguments").startswith("--headless "))
-        self.assertTrue(f(neu, "t:Actions/t:Exec/t:Arguments").endswith("euler_dienst.py\" --aktiv"))
+        self.assertEqual(len(neu.findall("t:Actions/t:Exec", ns)), 1)
+        self.assertIsNone(neu.find("t:Settings/t:RestartOnFailure", ns))
+        self.assertEqual(f(neu, "t:Actions/t:Exec/t:Command"), r"PYTHON_EXE_PLATZHALTER\pythonw.exe")
+        ordner = f(neu, "t:Actions/t:Exec/t:WorkingDirectory")
+        self.assertEqual(f(neu, "t:Actions/t:Exec/t:Arguments"), rf'-I -B "{ordner}\euler_dienst.py" --aktiv')
         self.assertEqual(f(neu, "t:Triggers/t:TimeTrigger/t:Repetition/t:Interval"), "PT5M")
+
+    def test_entwurf_benutzer_wie_pruefdienst(self):
+        import xml.etree.ElementTree as ET
+        ns = {"t": "http://schemas.microsoft.com/windows/2004/02/mit/task"}
+        ordner = HIER.parent / "entwurf"
+        neu = ET.parse(ordner / "ZOE-Euler-Dienst.xml")
+        alt = ET.parse(kopie_noetig(ordner / "_export_ZOE-Pruefdienst-DE.xml"))
         for k in ("t:Principals/t:Principal/t:UserId", "t:Principals/t:Principal/t:LogonType"):
-            self.assertEqual(f(neu, k), f(alt, k))
+            self.assertEqual(neu.findtext(k, namespaces=ns), alt.findtext(k, namespaces=ns))
 
 
 if __name__ == "__main__":

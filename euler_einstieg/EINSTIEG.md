@@ -67,7 +67,9 @@ Basis `prep/euler-anschluss @ 12f7f07`, exportiert nach `tools\` (unverändert).
   - Eine reguläre Pause (PAUSE.txt aktiv) alarmiert nicht.
   - Runde 4b: Eine leere oder unlesbare PAUSE.txt pausiert weiter (strenger als der Raster, der sie als keine Pause wertet), wird aber als `pause_leer` bzw. `pause_unparsbar` vermerkt und alarmiert. Das gültige Format ist „HH:MM bis HH:MM“ oder „von HH:MM bis HH:MM“.
 - **Kein `host_beleg`:** Jedes Geschenk bleibt `unknown` (HOST-1619, siehe unten).
-- **Aufgabe:** `entwurf\ZOE-Euler-Dienst.xml` ist nicht registriert und `Enabled=false`. Sie läuft :x2:30 und :x7:30, also nach dem Raster, mit PT4M und IgnoreNew, über conhost --headless und mit `--aktiv`.
+- Die Vorlage `entwurf\ZOE-Euler-Dienst.xml` ist für die Ersteinrichtung deaktiviert. Der Zeitplan beginnt um 00:03:45 und wiederholt sich alle fünf Minuten. Laufzeitgrenze zehn Minuten, `IgnoreNew`, kein automatischer Neustart bei Fehlern.
+- Die Aktion startet `pythonw.exe` aus demselben Python-Verzeichnis wie `python.exe` direkt. Damit erhält die Aufgabenplanung den Rückgabecode des Dienstes. Der frühere Aufruf über `conhost --headless` lieferte auf dem Haupt-PC selbst bei einem Fehlercode 3 den Wert 0. Die Datei für interne Alarme bleibt erhalten. Der Rückgabecode allein belegt keinen erfolgreichen Datenimport.
+- Für bestehende Installationen nur die Aktion der vorhandenen Aufgabe aktualisieren und den Aktivierungszustand erhalten. Zuvor den Pfad und die Verfügbarkeit von `pythonw.exe` prüfen. Bei lokalen Prüfungen der Vorlage den Pfad der Aktion von dem für Konsolenprüfungen verwendeten `python.exe` unterscheiden. Keine zweite Aufgabe anlegen.
 - **Unverändert wirksam bleiben:**
   - Adapter: eigene GESPERRT.txt, instanz.lock, Versuchsbuch (ein Versuch je Raum), Kontingentpflicht, Raumgrenze, 60 s.
   - Aufrufer: Halt-Orte, Vorbehalt, Sendesperre, Versandmarker, Prozess-Halt.
