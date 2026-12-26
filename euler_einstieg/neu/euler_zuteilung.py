@@ -30,7 +30,7 @@ import stat
 from datetime import datetime, timezone
 from pathlib import Path
 
-MAX_RAEUME = 1                    # = euler_aufrufer.MAX_RAEUME_STANDARD; mehr zugeteilt als gelesen = nie "ok"
+MAX_RAEUME = 2                    # ein Raum je Markt, nacheinander im selben Dienst
 ROOM_RE = re.compile(r"[1-9][0-9]{0,31}", re.ASCII)                 # = zoe_euler.digits
 CREATOR_RE = re.compile(r"[A-Za-z0-9_-]{20,128}", re.ASCII)         # = zoe_euler.uid (Room)
 HANDLE_RE = re.compile(r"[a-z0-9_.]{1,64}", re.ASCII)               # = euler_aufrufer.HANDLE_RE
@@ -196,7 +196,26 @@ def schreiben(kontroll, rooms, team_handles, pending, now, runde, waehlen, rows,
     hatte = hasattr(waehlen, "beide_gruppen")
     alt = getattr(waehlen, "beide_gruppen", None)
     try:
-        auswahl = waehlen(frei, team_handles, pending, now, MAX_RAEUME, runde=runde) if frei else []
+        # Bei --no-connect zaehlt der Raster seine eigene Rotation nicht hoch. Euler
+        # wechselt deshalb pro 5-Minuten-Fenster sowohl Markt als auch Gruppe.
+        # Je Markt haben belegte Hosts Vorrang. Ranking und Eignung bleiben beim Raster.
+        takt = int(jetzt.timestamp()) // 300
+        maerkte = ("DE", "FR") if takt % 2 == 0 else ("FR", "DE")
+        auswahl, gewaehlt = [], set()
+        for market in maerkte:
+            gruppe = {k: r for k, r in frei.items() if r["market"] == market
+                      and str(r["room_id"]) not in gewaehlt}
+            belegt = {k: r for k, r in gruppe.items()
+                      if "host_beleg" in zeilen[(market, str(r["room_id"]))]}
+            for pool in (belegt, gruppe):
+                if not pool:
+                    continue
+                treffer = waehlen(pool, team_handles, pending, now, 1,
+                                  runde=takt if belegt else runde)
+                if treffer:
+                    auswahl.append(treffer[0])
+                    gewaehlt.add(str(treffer[0]["room_id"]))
+                    break
     finally:
         if hatte:
             waehlen.beide_gruppen = alt

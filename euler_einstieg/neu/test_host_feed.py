@@ -1,4 +1,5 @@
 """HOST-1619. Nur Testdaten, lokaler Temp-Ordner, kein Netz. python -I -B test_host_feed.py"""
+import json
 import sys
 import tempfile
 import unittest
@@ -7,8 +8,10 @@ from pathlib import Path
 from unittest.mock import patch
 
 HERE = Path(__file__).resolve().parent
-sys.path[:0] = [str(HERE), str(HERE.parents[1] / "tools")]
+TOOLS = HERE.parent / "tools" if (HERE.parent / "tools").is_dir() else HERE.parents[1] / "tools"
+sys.path[:0] = [str(HERE), str(TOOLS)]
 import euler_zuteilung as z
+import euler_dienst as d
 import euler_aufrufer as a
 import zoe_euler as e
 from test_zoe_euler import NOW, HOST, ROOM, HOST_ID, LIST, msg
@@ -20,6 +23,39 @@ ROW = dict(source="euler", market="DE", room_id=ROOM, sec_uid=HOST, username="@T
 
 
 class HostFeed(unittest.TestCase):
+    def test_two_markets(self):
+        def rank(rooms, team, pending, now, limit, runde):
+            return sorted(rooms.values(), key=lambda r: -r["viewers_now"])[:limit]
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp)
+            (path / "versuche.json").write_text('{"rooms":[],"pruefung_noetig":false}')
+            rooms = {1: dict(ROOM_ROW, viewers_now=2),
+                     2: dict(ROOM_ROW, room_id="111", viewers_now=500),
+                     3: dict(ROOM_ROW, room_id="222", market="FR", viewers_now=1)}
+            rows = [ROW, dict(ROW, room_id="111", host_id=None), dict(ROW, market="FR", room_id="222")]
+            def choose():
+                z.schreiben(path, rooms, set(), set(), AT, 0, rank, rows, AT)
+                return json.loads((path / "zuteilung.json").read_text())["raeume"]
+            both = choose()
+            self.assertEqual(len(both), 2)
+            self.assertEqual({(r["market"], r["room_id"]) for r in both}, {("DE", ROOM), ("FR", "222")})
+            self.assertTrue(all(a.host_aus_beleg(r)[0] == HOST_ID for r in both))
+            rooms[3]["room_id"] = ROOM
+            picked = choose()
+            self.assertEqual(len(picked), len({r["room_id"] for r in picked}))
+
+    def test_budget(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            paths = d.Pfade(tmp)
+            paths.kontroll.mkdir()
+            paths.kontingent.write_text('{"v":1,"raeume_je_stunde":24,"raeume_je_tag":576}')
+            self.assertTrue(d.kontingent_frei(paths, NOW, 2))
+            for _ in range(23):
+                self.assertTrue(d.kontingent_buchen(paths, NOW))
+            self.assertFalse(d.kontingent_frei(paths, NOW, 2))
+            self.assertTrue(d.kontingent_buchen(paths, NOW))
+            self.assertFalse(d.kontingent_frei(paths, NOW))
+
     def test_roundtrip(self):
         for market in ("DE", "FR"):
             with self.subTest(market=market), tempfile.TemporaryDirectory() as tmp, \

@@ -25,7 +25,7 @@ Verdrahtung (alles im eigenen Euler-Kontrollordner %LOCALAPPDATA%\\zoe_euler, ni
   kontingent   bucht je Raumversuch einen Platz in kontingent_buch.json, nur unter KONTINGENT.json-Grenzen.
   pause_fn     strenge PAUSE wie der Pruefdienst (_schedule.PAUSE_FILE: leer/unlesbar/unparsbar = Pause).
   alarm_fn     Zeile in <kontroll>\\alarme.jsonl + stderr; wirft nie (lauf() ruft sie ungeschuetzt).
-  max_raeume 1, frist_s 60.
+  Je ein Raum pro Markt, nacheinander, frist_s 60 je Raum.
 Kein Raumstart in Tests, kein limits(), keine Aufgabe, keine Produktionsdatei. Ausgabe nur der Zustand.
 """
 from __future__ import annotations
@@ -48,13 +48,12 @@ HIER = Path(__file__).resolve().parent
 SCHEDULE_PFAD = Path(r"G:\Meine Ablage\TikTok Agency\03_Skripte\_schedule.py")
 SYNC_PFAD = "/api/sync/live-rooms"
 GENAU_AN = (b"an", b"an\n", b"an\r\n")
-# EIGENE LOKALE GRENZEN dieses Entwurfs, KEINE Tarifgrenzen von Euler (Oberchat 23.12.). Belegt ist nur der
-# Community-Plan fuer Signatur-Anfragen (60/Min., 500/Std., 1.500/Tag, 100 Raeume/Tag, Kommentar in
-# live_raster_sync.py); fuer gleichzeitige WebSocket-Verbindungen gibt es keinen Beleg. Zusammen ergeben die Werte
-# hoechstens 20 Versuche x 60 s = 20 Raumminuten je Stunde; 9 parallele DE-Raeume ganzstuendig brauchten 540.
-MAX_RAEUME = 1                                         # lokal: ein Raum je Lauf
+# Kapazitaet des 5-Minuten-Takts, kein Euler-Tariflimit. Ein Prozess, keine parallelen Leser.
+# Kleinere Werte aus KONTINGENT.json bleiben wirksam. Kein automatischer Mehrverbrauch bei
+# einem einzelnen Markt. Bei zwei Maerkten 12 x 2 je Stunde, 288 x 2 je Tag.
+MAX_RAEUME = 2
 FRIST_S = 60                                           # lokal: Adapterfrist je Versuch (inkl. Auf-/Abbau)
-KONTINGENT_MAX_STUNDE, KONTINGENT_MAX_TAG = 20, 500       # lokal: harte Obergrenzen fuer die Handdatei
+KONTINGENT_MAX_STUNDE, KONTINGENT_MAX_TAG = 24, 576
 ZEITLIMIT_S = 30
 ZUTEILUNG_MAX_ALTER_S = 180                           # Pruefer-2 R2 P3-1: Dienst startet ~50 s nach dem Raster
 
@@ -194,15 +193,15 @@ def _buch(p: Pfade):
     return x
 
 
-def kontingent_frei(p: Pfade, jetzt: int) -> bool:
+def kontingent_frei(p: Pfade, jetzt: int, anzahl: int = 1) -> bool:
     """Codex R0 P2-1: eine Buchung in der Zukunft (Uhr zurueckgestellt) sperrt fail-closed, bis ein Mensch prueft."""
     g, b = _kontingent_grenzen(p), _buch(p)
-    if g is None or b is None:
+    if g is None or b is None or type(anzahl) is not int or not 1 <= anzahl <= MAX_RAEUME:
         return False
     if any(v > jetzt for v in b):                     # Codex R1 P2: jede Zukunftsbuchung sperrt
         return False
-    return (sum(1 for v in b if jetzt - 3_600_000 < v <= jetzt) < g[0]
-            and sum(1 for v in b if jetzt - 86_400_000 < v <= jetzt) < g[1])
+    return (sum(1 for v in b if jetzt - 3_600_000 < v <= jetzt) + anzahl <= g[0]
+            and sum(1 for v in b if jetzt - 86_400_000 < v <= jetzt) + anzahl <= g[1])
 
 
 def kontingent_buchen(p: Pfade, jetzt: int) -> bool:
@@ -421,13 +420,18 @@ def lauf_einmal(p: Pfade, *, ze, A, S, senden, health_senden, watchlist, api_key
 
 
 def _lauf(p, *, ze, A, spool, senden, health_senden, watchlist, api_key, sched, jetzt_ms_fn, pause_fehler=None, erwartete_raeume=None):
+    # Nur die vollstaendig vorgepruefte, gemischte Zuteilung erhaelt einen zweiten Platz.
+    # Einzeln buchen bleibt Pflicht. Bei knapper Restmenge nicht den zweiten Raum starten.
+    paar = (erwartete_raeume is not None and len(erwartete_raeume) == 2
+            and {r.get("market") for r in erwartete_raeume} == {"DE", "FR"}
+            and kontingent_frei(p, jetzt_ms_fn(), 2))
     return A.lauf(aktiv=True, ze=ze, spool=spool, kontroll_ordner=p.kontroll, halt_ordner=p.halt,
                   zuteilung_pfad=p.zuteilung, senden=senden, health_senden=health_senden,
                   api_key_fn=lambda: api_key, approved=raum_freigabe(p), watchlist=watchlist,
                   kontingent=lambda *_: kontingent_buchen(p, jetzt_ms_fn()),
                   pause_fn=pause_fn(sched, pause_fehler),
                   alarm_fn=alarm_fn(p), versand_freigabe=versand_freigabe(p), jetzt_ms_fn=jetzt_ms_fn,
-                  max_raeume=MAX_RAEUME, frist_s=FRIST_S,
+                  max_raeume=MAX_RAEUME if paar else 1, frist_s=FRIST_S,
                   erwartete_raeume=erwartete_raeume, max_alter_ms=ZUTEILUNG_MAX_ALTER_S * 1000)
 
 
