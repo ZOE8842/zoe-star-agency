@@ -846,6 +846,7 @@ const restKeys=OV_KEYS.filter(k=>!replaced(k)&&k!=='liveNow'),rest=d?tilesFor(re
  refreshQueued=false;
  const now=++token;
  busy=true;markBusy(true);
+ if(waitingForHints())paintSupporterHints();
  // Erstantwort bleibt aus. Nur Hilfe anzeigen, keinen zweiten Aufruf starten.
  let limitTimer=null,timeoutErr=null;/* Nr. 29: Zeitablauf dieser Runde, vor dem Abbruch festgehalten */
  const slow=result?null:setTimeout(()=>{
@@ -901,7 +902,10 @@ const restKeys=OV_KEYS.filter(k=>!replaced(k)&&k!=='liveNow'),rest=d?tilesFor(re
    const oid=dialog.open&&dialog.querySelector('.bigperson')&&!api.demo&&dialog.querySelector('[data-id]')?.dataset.id;
    const op=oid&&result.items.find(i=>i.id===oid);if(op){const restore=rememberFocus(),y=dialog.scrollTop;profile(op);dialog.scrollTop=y;restore?.()}
    checkStale(true);return}
- resetView();$('#body').innerHTML='<p>'+(typeof e?.zoe==='string'?esc(e.zoe):'Daten konnten nicht geladen werden.')+'</p>'+btn('retry','Erneut versuchen','primary')}/* ZOE-Patch P4 */
+ // Bei ausstehender Erstantwort bleibt der geöffnete Listenweg auch im Fehlerfall erreichbar.
+ if(waitingForHints())paintSupporterHints();
+ else resetView();
+ $('#body').innerHTML='<p>'+(typeof e?.zoe==='string'?esc(e.zoe):'Daten konnten nicht geladen werden.')+'</p>'+btn('retry','Erneut versuchen','primary')}/* ZOE-Patch P4 */
  finally{
    if(slow!==null)clearTimeout(slow);
    clearTimeout(limitTimer);
@@ -912,18 +916,22 @@ const restKeys=OV_KEYS.filter(k=>!replaced(k)&&k!=='liveNow'),rest=d?tilesFor(re
  // Die offenen Hinweise müssen denselben Stand wie die Glocke zeigen. Keine eigene Abfrage.
  // Browser serialisieren z. B. &#39; als Apostroph. Gleicher Inhalt behält den Tastaturfokus.
  const supporterMarkup=new WeakMap();
+ function waitingForHints(){return !result&&!api.demo&&dialog.open&&dialog.className==='u7-supporter'}
  function paintSupporterHints(){
    if(!dialog.open||dialog.className!=='u7-supporter'||(!result&&api.demo))return;
    const box=dialog.querySelector('[data-supporter-body]');
    if(!box)return;
-   const html=!result?'<p>LIVE-Stand unklar. Die Supporter-Liste ist separat erreichbar.</p>'+watchlistLink:
+   const html=!result?(busy?'<p role="status">Supporter-Hinweise werden geladen …</p>':
+     '<p role="alert">Supporter-Hinweise konnten nicht geladen werden.</p>'+btn('retry','Erneut versuchen','primary'))+watchlistLink:
     api.demo?'<p>'+fmt(result.counts.watch)+' freie LIVE-Profile mit markierten Supportern in '+market+'.</p>'+btn('showwatch','Treffer ansehen','primary'):
     supporterPanel(result.alerts,market,liveUnavailable(),result.alertState,result.alertHistory,result.feedLastSuccessAt,staleCauses(),{
       historyState:result.alertHistoryState,asOf:result.alertHistoryAt,elapsed:Math.max(0,Date.now()-lastOk)
     });
    if(supporterMarkup.get(box)===html)return;
+   const restore=rememberFocus();
    box.innerHTML=html;
    supporterMarkup.set(box,html);
+   restore?.();
  }
  function paint(quiet){
  if(disposed||!result)return;
@@ -1071,7 +1079,10 @@ const restKeys=OV_KEYS.filter(k=>!replaced(k)&&k!=='liveNow'),rest=d?tilesFor(re
  if(!b||pending)return;
  const a=b.dataset.a,id=b.closest('[data-id]')?.dataset.id,p=result?.items.find(i=>i.id===id);
  if(a==='cancel-take'){stopAuto();return toast('Automatische Bestätigung abgebrochen.')}
- if(a==='retry'&&!result){if(busy)return;/* FEHLERABSCHLUSS-0559: nie parallel zum laufenden Abruf */resetView();return refresh()}
+ if(a==='retry'&&!result){if(busy)return;/* FEHLERABSCHLUSS-0559: nie parallel zum laufenden Abruf */
+   if(waitingForHints())$('#body').innerHTML='<p role="status">Daten werden geladen …</p>';
+   else resetView();
+   return refresh()}
  if(a==='reload'){if(!busy)refresh(true);return}/* 2212: sofort aktualisieren */
  if(a.startsWith('go-'))return go(a.slice(3));
  if(a==='market-DE'||a==='market-FR'){

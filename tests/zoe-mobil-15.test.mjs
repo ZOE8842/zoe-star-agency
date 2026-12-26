@@ -11,7 +11,7 @@ test('zoe.js: Kopf und Menue vor dem ersten Abruf und im Fehlerfall', () => {
   assert.ok(ui.includes('const c=result?.counts||{};'))
   assert.match(ui, /header\(\);\$\('#body'\)\.innerHTML='<p class="loading" role="status">Daten werden geladen …<\/p>';\n refresh\(\);/)
   // 1.6.1: Fehlerzweig über resetView(), das header() zeichnet
-  assert.ok(ui.includes("resetView();$('#body').innerHTML='<p>'"))
+  assert.match(ui, /else resetView\(\);\s*\$\('#body'\)\.innerHTML='<p>'/)
   assert.match(ui, /function resetView\(\)\{[\s\S]*?header\(\)/)
 })
 
