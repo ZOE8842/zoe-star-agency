@@ -866,7 +866,7 @@ class EulerUngeprueft(RuntimeError):
 # fester Liste, Ebene, Werttyp und Laenge werden lokal festgehalten, nie Werte, IDs oder Rohtext.
 STATUS_KLASSEN = ("status_state_unbekannt", "status_code_unbekannt", "fehlertyp", "disconnect_ohne_ende",
                   "feld_error", "feld_5xx", "text_serverfehler", "steuer_data", "wartung_state", "wartung_data",
-                  "wartung_fehlertext")
+                  "wartung_fehlertext", "steuer_fehlertext")
 STATUS_GRUPPEN = ("status", "disconnect", "fehlertyp", "heartbeat", "workerInfo", "webcast", "rahmen", "sonstige")
 STATUS_FELDER = ("code", "status", "status_code", "statusCode", "httpStatus", "errorCode", "error", "errorMessage",
                  "state", "reason", "message", "data", "statusText", "detail", "listeneintrag", "typ", "sonstiges")
@@ -941,13 +941,43 @@ def zustand(exc_or_result):
     return getattr(exc_or_result, "zustand", "euler_ungeprueft")
 
 
+# TEXTREGEL-B (Entscheidung Oberchat 26.12., gestuetzt auf Nesips Regel; Bauleitung ohne Einwand, ueber 00):
+# Dauerhalt (ablehnungshinweis) NUR bei
+#   (a) festen Codes in Status- oder Codefeldern bzw. als Schliesscode: ABLEHNUNGS_CODES;
+#   (b) einer festen, kurzen Satzliste eindeutiger Ablehnungen (ganze Wendungen, keine Wortnaehe).
+# Jeder andere Fehlertext in Steuerdaten ist unklar: Versuch endet, Alarm, kein Dauerhalt, Raum nie wieder.
+ABLEHNUNGS_CODES = frozenset({401, 403, 429, 4401, 4403, 4429, 4030004})
+_ABLEHNUNG_SAETZE = re.compile(
+    r"(?i)\b(?:unauthori[sz]ed|forbidden|access[ _-]?denied|captcha|verification[ _-]?(?:required|needed|failed)"
+    r"|invalid[ _-]?credentials|invalid[ _-]?api[ _-]?key|invalid[ _-]?token|token[ _-]?expired"
+    r"|authentication[ _-]?(?:failed|required)|device[ _-]?blocked|rate[ _-]?limit[ _-]?exceeded"
+    r"|too[ _-]?many[ _-]?requests|logout)\b")
+# Sonstiger Fehlertext in Steuer-Textfeldern (state/reason/message): UNKLAR, nie Dauerhalt (TEXTREGEL-B).
+# Auch ein reiner Zahlentext gehoert dazu (ein Code zaehlt nur in einem Status-/Codefeld).
+_STEUER_FEHLERTEXT = re.compile(r"(?i)error|fail|exception|denied|refused|invalid|expired|blocked|banned"
+                                r"|unauthori|verif|required|revoked|\bbad\b|\A\s*\d+\s*\Z")
+_KEIN_FEHLER = re.compile(r"(?i)\b(?:no|0)\s+(?:errors?|failures?|exceptions?)\b"
+                          r"|\b(?:errors?|failures?|exceptions?)\s*[:=]\s*0\b")
+
+
+def _sonstiger_fehlertext(wert) -> bool:
+    """Unklar-Merkmal (nie Halt): Fehlertext ausserhalb der Satzliste; verneinte Formen ("no errors") zaehlen nicht."""
+    return bool(_STEUER_FEHLERTEXT.search(_KEIN_FEHLER.sub("", str(wert))))
+
+
 def _ablehnungstext(text):
-    muster = (r"(?i)\b(?:401|402|403|429|4401|4403|4429|unauthori[sz]ed|forbidden|denied|blocked|banned|rejected|quota|throttled)\b"
-              r"|\b(?:4030004|captcha|logout)\b|verification[ _-]?(?:is[ _-]?)?(?:required|needed|failed|pending)"
-              r"|rate[ _-]?limit|too many requests|invalid[ _-]?(?:api[ _-]?)?(?:key|token)|device[ _-]?blocked"
-              r"|auth(?:entication|ori[sz]ation)?[ _-]?(?:error|failed|required|failure)|access[ _-]?(?:refused|denied)")
-    ohne_url = re.sub(r"""(?i)(?:wss?|https?)://[^\s"',}]+""", "", str(text))
-    return bool(re.search(muster, ohne_url) or re.search(r"(?i)suspended|auth[ _-]?error|access[ _-]?restricted", ohne_url))
+    """Nur die feste Satzliste (b), in jedem Text; Codes gehoeren zu _ablehnungscode (nur in Status-/Codefeldern)."""
+    if type(text) is not str:
+        return False
+    ohne_url = re.sub(r"""(?i)(?:wss?|https?)://[^\s"',}]+""", "", text)
+    return bool(_ABLEHNUNG_SAETZE.search(ohne_url))
+
+
+def _ablehnungscode(wert):
+    """(a): fester Code als Zahl oder reiner Ziffern-Text; nur fuer Status-/Codefelder bzw. Schliesscodes."""
+    if type(wert) is int and not isinstance(wert, bool):
+        return wert in ABLEHNUNGS_CODES
+    return type(wert) is str and wert.strip().isdigit() and len(wert.strip()) <= 9 and int(wert) in ABLEHNUNGS_CODES
 
 
 def _empfangsframe(raw):
@@ -1001,7 +1031,7 @@ def _wartungsstatus(obj, typ, statusfelder, fehlerfelder, textfelder, diag=None)
         if type(wert) not in (str, int):
             raise EulerUngeprueft("invalid_status")
         # out57 Punkt 2: heartbeat/workerInfo mit derselben (engen) Zugangsregel wie die Steuerdaten
-        if _ablehnungstext(wert) or (type(wert) is str and _zugangstext(wert)):
+        if _ablehnungstext(wert) or (name in statusfelder + ("errorCode", "listeneintrag") and _ablehnungscode(wert)):
             raise EulerUngeprueft("ablehnungshinweis")
         text = str(wert).strip().lower()
         if name in fehlerfelder + ("errorCode",):
@@ -1015,7 +1045,9 @@ def _wartungsstatus(obj, typ, statusfelder, fehlerfelder, textfelder, diag=None)
                             "wartung_data", typ, name, tiefe, wert)
         elif re.search(r"(?:error|fail(?:ed|ure)?|exception|unknown[ _-]?status)",
                        re.sub(r"\b(?:no|0)\s+(?:errors?|failures?|exceptions?)\b"
-                              r"|\b(?:errors?|failures?|exceptions?)\s*[:=]\s*0\b", "", text)):
+                              r"|\b(?:errors?|failures?|exceptions?)\s*[:=]\s*0\b", "", text)) or (
+                name in textfelder and _sonstiger_fehlertext(text)):
+            # TEXTREGEL-B: sonstiger Fehlertext (z. B. "auth expired") ist unklar, nie Dauerhalt
             fehler |= _merk(diag, True, "wartung_fehlertext", typ, name, tiefe, wert)
     return fehler
 
@@ -1114,12 +1146,15 @@ def _kontrollstatus_innen(frame):
                     if nutzdaten:
                         # Strukturierte Nutzfelder sind kein Fehlercode. Explizite Codes
                         # auf der Huelle behalten dennoch Vorrang vor den Ereignissen.
-                        if isinstance(value, list) and any(type(v) in (str, int) and _ablehnungstext(v) for v in value):
+                        if isinstance(value, list) and any(
+                                _ablehnungstext(v) or (name in statusfelder and _ablehnungscode(v)) for v in value):
                             raise EulerUngeprueft("ablehnungshinweis")
                         continue
                     raise EulerUngeprueft("invalid_status")
-                if _ablehnungstext(value):
+                if _ablehnungstext(value) or (name in statusfelder and _ablehnungscode(value)):
                     raise EulerUngeprueft("ablehnungshinweis")
+                if steuerung and name in textfelder and _sonstiger_fehlertext(value):
+                    fehler |= _merk(diag, True, "steuer_fehlertext", typ, name, tiefe, value)
                 if name in ("error", "errorMessage", "errorCode") and value not in (0, "0"):
                     fehler |= _merk(diag, True, "feld_error", typ, name, tiefe, value)
                 if typ == "room.status" and name in statusfelder:
@@ -1149,7 +1184,7 @@ def _kontrollstatus_innen(frame):
             obj = obj.get("data")
             if not isinstance(obj, dict):
                 if steuerung and obj is not None:
-                    if type(obj) in (str, int) and _ablehnungstext(obj):
+                    if _ablehnungstext(obj):
                         raise EulerUngeprueft("ablehnungshinweis")
                     if obj not in enden:
                         fehler |= _merk(diag, True, "steuer_data", typ, "data", tiefe + 1, obj)
@@ -1188,8 +1223,7 @@ def _ablehnung_tief(wert, grenze=20000, *, zugang=False, bei_grenze=None, nur_fe
     offen, n, gesehen = deque([wert]), 0, set()      # out59: Zyklen/geteilte Teilbaeume nur einmal
 
     def treffer(w):
-        return type(w) in (str, int) and not isinstance(w, bool) and (
-            _ablehnungstext(w) or (zugang and type(w) is str and _zugangstext(w)))
+        return _ablehnungstext(w)                     # TEXTREGEL-B: allgemein nur die Satzliste
     while offen:
         w = offen.popleft()
         n += 1
@@ -1237,11 +1271,10 @@ def _ablehnung_felder(wert, zugang=False, bei_grenze=None) -> bool:
     werden uebersprungen. Zyklen und geteilte Teilbaeume nur einmal (id()); Budget VORLAUF_BUDGET Knoten, darueber
     unklar (invalid_status) bzw. False bei bei_grenze=False, nie eine Ablehnung."""
     def treffer(w, name):
-        if type(w) is int and not isinstance(w, bool):
-            return name in _ZAHL_NAMEN and _ablehnungstext(w)
-        if type(w) is str:
-            return name in _STATUS_NAMEN and (_ablehnungstext(w) or (zugang and _zugangstext(w)))
-        return False
+        # TEXTREGEL-B: Codes nur unter Status-/Codeschluesseln, die Satzliste unter Status-/Code- und Textschluesseln
+        if name in _ZAHL_NAMEN and _ablehnungscode(w):
+            return True
+        return name in _STATUS_NAMEN and _ablehnungstext(w)
     if not isinstance(wert, (dict, list)):
         return False                                   # ein einzelner Skalar hat keinen benannten Schluessel
     gesehen, n = set(), 0
@@ -1275,16 +1308,7 @@ def _ablehnung_felder(wert, zugang=False, bei_grenze=None) -> bool:
     return False
 
 
-# out57 Punkt 1: Zugangswort zaehlt nur zusammen mit einem negativen Begleitwort (z. B. "auth expired",
-# "invalid credentials", "bad token", "api key revoked"), nie allein ("token valid", "key accepted").
-_ZUGANG_WORT = r"(?:auth\w*|tokens?|credentials?|api[ _-]?keys?|keys?|session)"
-_ZUGANG_NEG = r"(?:expired|invalid|failed|denied|required|revoked|missing|bad|unauthori[sz]ed)"
-_IO_ABLEHNUNG = re.compile(rf"(?i)\b{_ZUGANG_WORT}\b\W+(?:\w+\W+){{0,3}}?{_ZUGANG_NEG}\b"
-                           rf"|\b{_ZUGANG_NEG}\W+(?:\w+\W+){{0,3}}?{_ZUGANG_WORT}\b")
-
-
-def _zugangstext(text) -> bool:
-    return bool(_IO_ABLEHNUNG.search(str(text)))
+# TEXTREGEL-B: die fruehere Wortnaehe-Regel (Zugangswort plus negatives Wort) ist entfernt.
 
 
 def _ablehnung_in_kette(exc):
@@ -1296,18 +1320,18 @@ def _ablehnung_in_kette(exc):
             continue
         gesehen.add(id(e))
         if len(gesehen) > 24:
-            return True
+            return False                               # TEXTREGEL-B: zu lange Kette ist unklar, keine Ablehnung
         for obj in (e, getattr(e, "rcvd", None), getattr(e, "sent", None), getattr(e, "response", None)):
             if obj is None:
                 continue
             for name in ("code", "status_code", "status"):
                 code = getattr(obj, name, None)
-                if isinstance(code, (int, str)) and str(code).isdigit():
-                    if 400 <= int(code) <= 499 or (4000 <= int(code) <= 4999 and int(code) not in NORMALES_ENDE):
-                        return True
-            if _ablehnungstext(getattr(obj, "reason", "")):
+                if isinstance(code, (int, str)) and not isinstance(code, bool) and _ablehnungscode(
+                        code if isinstance(code, int) else str(code)):
+                    return True                        # TEXTREGEL-B (a): nur feste Codes
+            if _ablehnungstext(str(getattr(obj, "reason", "") or "")):
                 return True
-        if _ablehnungstext(e) or _IO_ABLEHNUNG.search(str(e)):
+        if _ablehnungstext(str(e)):
             return True
         offen.extend((e.__cause__, e.__context__))
     return False
@@ -1597,10 +1621,13 @@ def probe(room, handle, api_key, *, control_dir, approved, reserve_once, watchli
             # Ablehnung. Die Verbindung bestand und endete regulaer: Zustand "verbunden" mit Ende-Grund.
             # 0641: verbunden nur mit Raumbeleg, sonst ungeprueft (auch bei normalem Ende)
             return ergebnis(ende=f"normal_{code}")
-        if type(code) is int:
-            # alle uebrigen Codes (auch unbekannte und 4006/4408/4555) gelten wie die Stoppregel als Ablehnung;
-            # Zeitueberschreitungen ohne Code landen unten als ungeprueft
+        if type(code) is int and code in ABLEHNUNGS_CODES:
+            # TEXTREGEL-B (a): nur feste Ablehnungscodes als Schliesscode stoppen dauerhaft
             raise EulerAbgelehnt(f"source_stop_{code}") from None
+        if type(code) is int:
+            # TEXTREGEL-B: alle uebrigen Codes (auch 4006/4408/4555, 1011, HTTP 404/500) sind unklar: nur der Versuch
+            # endet, Alarm, kein Dauerhalt (UNKLAR_OHNE_ABLEHNUNG)
+            raise EulerUngeprueft("source_stop_unknown") from None
         from websockets.exceptions import ConnectionClosed
         from websockets.exceptions import InvalidMessage
         if code is None and isinstance(exc, (ConnectionClosed, ConnectionError, TimeoutError, InvalidMessage)):

@@ -130,11 +130,17 @@ class Steuerdaten(unittest.TestCase):
 
     def test_wartung_steuerdaten_auch_als_einzelmeldung(self):
         for typ in ("heartbeat", "workerInfo"):
-            for d in (dict(message="authentication error"), dict(schemaVersion="v3", data=dict(status=403)),
-                      dict(data=dict(reason="verification needed")), dict(data=429)):
+            for d in (dict(message="too many requests"), dict(schemaVersion="v3", data=dict(status=403)),
+                      dict(data=dict(reason="verification needed")), dict(data=dict(code=4030004))):
                 msg = dict(type=typ, data=d)
                 for frame in (msg, dict(messages=[msg])):
                     with self.subTest(frame=frame), self.assertRaisesRegex(e.EulerUngeprueft, "ablehnungshinweis"):
+                        e._kontrollstatus(frame)
+            # TEXTREGEL-B: sonstiger Fehlertext und ein Code ausserhalb der Codefelder sind unklar
+            for d in (dict(message="authentication error"), dict(data=429)):
+                msg = dict(type=typ, data=d)
+                for frame in (msg, dict(messages=[msg])):
+                    with self.subTest(frame=frame), self.assertRaisesRegex(e.EulerUngeprueft, "anbieter_fehler"):
                         e._kontrollstatus(frame)
         e._kontrollstatus(dict(type="heartbeat", data=NOW))
         e._kontrollstatus(dict(type="workerInfo", data=dict(schemaVersion="v3")))
@@ -144,9 +150,13 @@ class Steuerdaten(unittest.TestCase):
             signal = dict(type="room.status", data=dict(state="ended", **d))
             with self.subTest(d=d), self.assertRaisesRegex(e.EulerUngeprueft, "anbieter_fehler"):
                 e._kontrollstatus(dict(messages=[signal]))
-        for m in ("verification needed", "verification is required", "verificationNeeded"):
+        for m in ("verification needed", "verificationNeeded", "VERIFICATION_REQUIRED"):
             with self.subTest(m=m), self.assertRaisesRegex(e.EulerUngeprueft, "ablehnungshinweis"):
                 e._kontrollstatus(dict(messages=[dict(type="room.status", data=dict(state="ended", message=m))]))
+        # TEXTREGEL-B: keine Wortnaehe mehr, "verification is required" ist unklar
+        with self.assertRaisesRegex(e.EulerUngeprueft, "anbieter_fehler"):
+            e._kontrollstatus(dict(messages=[dict(type="room.status",
+                                                  data=dict(state="ended", message="verification is required"))]))
 
     def test_harmloser_begleittext_braucht_endebeleg(self):
         def meldung(**d):
@@ -183,10 +193,14 @@ class Steuerdaten(unittest.TestCase):
 
     def test_authfehler_trotz_raumende(self):
         for state in ("ended", "connected"):
-            for text in ("authentication error", "AUTHORIZATION_ERROR", "authenticationError", "auth error",
-                         "captcha", "4030004", "verification required", "logout"):
+            for text in ("captcha", "verification required", "logout", "AUTHENTICATION_FAILED", "authenticationRequired"):
                 signal = dict(type="room.status", data=dict(state=state, message=text))
                 with self.subTest(state=state, text=text), self.assertRaisesRegex(e.EulerUngeprueft, "ablehnungshinweis"):
+                    e._kontrollstatus(dict(messages=[signal]))
+            # TEXTREGEL-B: sonstiger Fehlertext neben dem Raumende ist unklar (gemeldet, kein Dauerhalt)
+            for text in ("authentication error", "AUTHORIZATION_ERROR", "authenticationError", "auth error", "4030004"):
+                signal = dict(type="room.status", data=dict(state=state, message=text))
+                with self.subTest(state=state, text=text), self.assertRaisesRegex(e.EulerUngeprueft, "anbieter_fehler"):
                     e._kontrollstatus(dict(messages=[signal]))
 
     def test_disconnect_verlangt_belegtes_ende(self):

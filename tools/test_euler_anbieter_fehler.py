@@ -178,13 +178,25 @@ class Verbindung(unittest.TestCase):
     def test_schliesscode_ablehnung_haelt(self, clock, connect):
         with tempfile.TemporaryDirectory() as tmp:
             ws = MagicMock()
-            ws.recv.side_effect = [json.dumps(dict(messages=[msg()])), T0637.Geschlossen(4006)]
+            ws.recv.side_effect = [json.dumps(dict(messages=[msg()])), T0637.Geschlossen(4403)]
             connect.return_value.__enter__.return_value = ws
             e.VersuchsBuch(Path(tmp) / "versuche.json").anlegen()
             out = e.euler_einmal(context(), "test", "dummy", control_dir=tmp, approved=lambda *_: True,
                                  watchlist=lambda: LIST, kontingent=lambda: True, enqueue=lambda _: True)
             self.assertNotIn("voruebergehend", out)
             self.assertTrue((Path(tmp) / "GESPERRT.txt").exists())
+
+    def test_sonstiger_schliesscode_unklar_ohne_dauerhalt(self, clock, connect):
+        # TEXTREGEL-B: nur 4401/4403/4429 als Schliesscode halten; 4006 ist unklar (kein GESPERRT.txt)
+        with tempfile.TemporaryDirectory() as tmp:
+            ws = MagicMock()
+            ws.recv.side_effect = [json.dumps(dict(messages=[msg()])), T0637.Geschlossen(4006)]
+            connect.return_value.__enter__.return_value = ws
+            e.VersuchsBuch(Path(tmp) / "versuche.json").anlegen()
+            out = e.euler_einmal(context(), "test", "dummy", control_dir=tmp, approved=lambda *_: True,
+                                 watchlist=lambda: LIST, kontingent=lambda: True, enqueue=lambda _: True)
+            self.assertNotEqual(out.get("grund"), "ablehnungshinweis")
+            self.assertFalse((Path(tmp) / "GESPERRT.txt").exists())
 
     def test_sperrcode_dauerhalt(self, clock, connect):
         with tempfile.TemporaryDirectory() as tmp:
@@ -609,7 +621,7 @@ class Out51(unittest.TestCase):
     def test_ablehnung_in_listen_und_statuslisten(self):
         for frame in (dict(messages=[dict(type="error", data=["captcha"])]),
                       dict(status=[403], messages=[msg()]),
-                      dict(messages=[dict(type="room.error", data=dict(detail=[dict(reason="rate limit")]))]),
+                      dict(messages=[dict(type="room.error", data=dict(detail=[dict(reason="rate limit exceeded")]))]),
                       dict(messages=[dict(type="tiktok.disconnect", data=dict(reason=["Unauthorized"]))])):
             exc = fehler(frame)
             self.assertEqual(str(exc), "ablehnungshinweis", frame)
@@ -618,10 +630,12 @@ class Out51(unittest.TestCase):
         self.assertIsNone(fehler(dict(messages=[msg(kind="Chat", comment="captcha 403 banned"),
                                                 dict(type="roomInfo", data=dict(title="blocked"))])))
 
-    def test_io_fehler_mit_zugangsmerkmal_ist_ablehnung(self):
-        for text in ("invalid credentials", "Unauthorized client", "auth expired", "bad token", "api key revoked"):
+    def test_io_fehler_nur_mit_satzliste_ist_ablehnung(self):
+        # TEXTREGEL-B: nur die feste Satzliste; das fruehere Zugangsmuster (Wortnaehe) ist entfernt
+        for text in ("invalid credentials", "Unauthorized client", "invalid api key", "token expired"):
             self.assertTrue(e._ablehnung_in_kette(OSError(text)), text)
-        self.assertFalse(e._ablehnung_in_kette(OSError("connection reset by peer")))
+        for text in ("auth expired", "bad token", "api key revoked", "connection reset by peer"):
+            self.assertFalse(e._ablehnung_in_kette(OSError(text)), text)
 
     def test_raum_nie_ueber_maerkte_doppelt(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -671,9 +685,12 @@ class Out56(unittest.TestCase):
         self.assertEqual(str(fehler(dict(messages=[dict(status=[])]))), "invalid_status")   # ohne Merkmal
 
     def test_zugangsmuster_in_steuerdaten(self):
-        for text in ("auth expired", "invalid credentials", "bad token"):
+        # TEXTREGEL-B: nur Saetze der festen Liste halten; sonstiger Fehlertext ist unklar
+        exc = fehler(dict(messages=[dict(type="room.error", data=dict(reason="invalid credentials"))]))
+        self.assertEqual(str(exc), "ablehnungshinweis")
+        for text in ("auth expired", "bad token"):
             exc = fehler(dict(messages=[dict(type="room.error", data=dict(reason=text))]))
-            self.assertEqual(str(exc), "ablehnungshinweis", text)
+            self.assertEqual(str(exc), "anbieter_fehler", text)
         # Raumtexte (Nutzdaten) loesen das Zugangsmuster nie aus
         self.assertIsNone(fehler(dict(messages=[msg(kind="Chat", comment="bad token auth")])))
 
@@ -707,13 +724,16 @@ class Out57(unittest.TestCase):
             frame = dict(messages=[dict(type="room.status", data=dict(state="connected", message=text))])
             self.assertIsNone(fehler(frame), text)
         self.assertFalse(e._ablehnung_in_kette(OSError("token valid")))
-        self.assertTrue(e._ablehnung_in_kette(OSError("missing api key")))
+        self.assertFalse(e._ablehnung_in_kette(OSError("missing api key")))       # TEXTREGEL-B: kein Listensatz
+        self.assertTrue(e._ablehnung_in_kette(OSError("invalid api key")))
 
     def test_heartbeat_und_worker_mit_zugangsregel(self):
         for typ in ("heartbeat", "workerInfo"):
-            for text in ("auth expired", "invalid credentials", "bad token"):
+            frame = dict(type=typ, data=dict(schemaVersion="v3", reason="invalid credentials"))
+            self.assertEqual(str(fehler(frame)), "ablehnungshinweis", typ)
+            for text in ("auth expired", "bad token"):                  # TEXTREGEL-B: unklar, kein Halt
                 frame = dict(type=typ, data=dict(schemaVersion="v3", reason=text))
-                self.assertEqual(str(fehler(frame)), "ablehnungshinweis", (typ, text))
+                self.assertEqual(str(fehler(frame)), "anbieter_fehler", (typ, text))
             self.assertIsNone(fehler(dict(type=typ, data=dict(schemaVersion="v3", state="ok", reason="token valid"))))
 
     def test_lange_liste_verdeckt_keinen_status(self):
@@ -745,9 +765,11 @@ class Out58(unittest.TestCase):
 
     def test_heartbeat_formfehler_verdeckt_keinen_zugang(self):
         for typ in ("heartbeat", "workerInfo"):
-            meldung = dict(type=typ, data=dict(schemaVersion="v3", reason="auth expired", status=True))
+            meldung = dict(type=typ, data=dict(schemaVersion="v3", reason="token expired", status=True))
             for frame in (meldung, dict(messages=[meldung])):         # als Rahmen und als Meldung im Rahmen
                 self.assertEqual(str(fehler(frame)), "ablehnungshinweis", typ)
+            meldung = dict(type=typ, data=dict(schemaVersion="v3", reason="auth expired", status=True))
+            self.assertNotEqual(str(fehler(meldung)), "ablehnungshinweis", typ)   # TEXTREGEL-B: kein Listensatz
 
     def test_lange_messreihe_bleibt_unklar(self):
         self.assertEqual(str(fehler(dict(messages=[dict(type="room.error", data=dict(detail=[0] * 25000))]))),
@@ -815,6 +837,74 @@ class Out61(unittest.TestCase):
         self.assertTrue(e._ablehnung_felder({"items": [0] * 300000, "status": 403}))
         self.assertTrue(e._ablehnung_felder({"a": {"reason": "captcha"}, "b": [1] * 300000}))
 
+
+
+SAETZE = ("unauthorized", "Forbidden", "access denied", "captcha", "verification required", "verification needed",
+          "verification failed", "invalid credentials", "invalid api key", "invalid token", "token expired",
+          "authentication failed", "authentication required", "device blocked", "rate limit exceeded",
+          "too many requests", "logout", "verificationNeeded", "TOO_MANY_REQUESTS")
+CODES = (401, 403, 429, 4401, 4403, 4429, 4030004, "403", "4030004")
+KEIN_HALT = ("session is not expired", "no token required", "missing translation key", "token valid")
+
+
+class TextregelB(unittest.TestCase):
+    """TEXTREGEL-B (Entscheidung 26.12. ueber 00): Dauerhalt nur bei festen Codes in Status-/Codefeldern bzw. als
+    Schliesscode und bei der festen Satzliste. Jeder andere Fehlertext ist unklar: kein Halt, aber gemeldet."""
+
+    def halt(self, frame, wert):
+        self.assertEqual(str(fehler(frame)), "ablehnungshinweis", (wert, frame))
+
+    def test_jeder_satz_haelt_ueberall(self):
+        for s in SAETZE:
+            for frame in (dict(messages=[dict(type="room.status", data=dict(state="ended", message=s))]),
+                          dict(messages=[dict(type="room.error", data=dict(reason=[s]))]),               # Liste
+                          dict(messages=[dict(type="error", data=dict(detail=dict(info=dict(text=s))))]),  # Unterobjekt
+                          dict(messages=[dict(type="tiktok.disconnect", data=dict(reason=[dict(message=s)]))]),
+                          dict(type="heartbeat", data=dict(schemaVersion="v3", reason=s)),
+                          dict(messages=[dict(type="workerInfo", data=dict(schemaVersion="v3", message=s))]),
+                          dict(reason=s, messages=[msg()])):                                              # Rahmen
+                self.halt(frame, s)
+            self.assertTrue(e._ablehnung_in_kette(OSError(s)), s)
+
+    def test_jeder_code_haelt_in_status_und_codefeldern(self):
+        for c in CODES:
+            for frame in (dict(messages=[dict(type="room.status", data=dict(state="ended", status=c))]),
+                          dict(messages=[dict(type="room.error", data=dict(code=[c]))]),                 # Liste
+                          dict(messages=[dict(type="error", data=dict(data=dict(statusCode=c)))]),       # Unterobjekt
+                          dict(type="heartbeat", data=dict(schemaVersion="v3", status=c)),
+                          dict(messages=[dict(type="workerInfo", data=dict(schemaVersion="v3", errorCode=c))]),
+                          dict(status=c, messages=[msg()])):                                             # Rahmen
+                self.halt(frame, c)
+
+    def test_code_ausserhalb_der_codefelder_ist_unklar(self):
+        for frame in (dict(messages=[dict(type="room.status", data=dict(state="ended", message="4030004"))]),
+                      dict(type="heartbeat", data=dict(data=429))):
+            self.assertEqual(str(fehler(frame)), "anbieter_fehler", frame)
+
+    def test_keine_halttexte(self):
+        for t in KEIN_HALT:
+            for frame in (dict(messages=[dict(type="room.status", data=dict(state="ended", message=t))]),
+                          dict(messages=[dict(type="room.error", data=dict(reason=t))]),
+                          dict(type="heartbeat", data=dict(schemaVersion="v3", reason=t))):
+                self.assertNotEqual(str(fehler(frame)), "ablehnungshinweis", (t, frame))
+            self.assertFalse(e._ablehnung_in_kette(OSError(t)), t)
+
+    def test_markiert_abgelaufen_ist_unklar_und_gemeldet(self):
+        t = "Your token has been marked as expired."
+        for frame in (dict(messages=[dict(type="room.status", data=dict(state="ended", message=t))]),
+                      dict(messages=[dict(type="room.status", data=dict(state="connected", reason=t))]),
+                      dict(messages=[dict(type="room.error", data=dict(reason=t))]),
+                      dict(type="heartbeat", data=dict(schemaVersion="v3", reason=t))):
+            exc = fehler(frame)
+            self.assertIsInstance(exc, e.EulerAnbieterFehler, frame)                # gemeldet (Alarm)
+            self.assertEqual(str(exc), "anbieter_fehler")                           # kein Dauerhalt
+        self.assertFalse(e._ablehnung_in_kette(OSError(t)))
+
+    def test_frueheres_zugangsmuster_ist_unklar(self):
+        for t in ("auth expired", "bad token", "api key revoked", "authentication error", "verification is required"):
+            exc = fehler(dict(messages=[dict(type="room.status", data=dict(state="ended", message=t))]))
+            self.assertEqual(str(exc), "anbieter_fehler", t)
+            self.assertFalse(e._ablehnung_in_kette(OSError(t)), t)
 
 if __name__ == "__main__":
     unittest.main(verbosity=1)

@@ -403,7 +403,7 @@ def roominfo_festhalten(kontroll_ordner, typen, markt, pfade) -> bool:
 # ANBIETERFEHLER-0445: feste Listen fuer die lokale Statusdiagnose (gleich zoe_euler, hier unabhaengig vom Import)
 STATUS_KLASSEN_LOKAL = ("status_state_unbekannt", "status_code_unbekannt", "fehlertyp", "disconnect_ohne_ende",
                         "feld_error", "feld_5xx", "text_serverfehler", "steuer_data", "wartung_state", "wartung_data",
-                        "wartung_fehlertext")
+                        "wartung_fehlertext", "steuer_fehlertext")
 STATUS_GRUPPEN_LOKAL = ("status", "disconnect", "fehlertyp", "heartbeat", "workerInfo", "webcast", "rahmen", "sonstige")
 STATUS_FELDER_LOKAL = ("code", "status", "status_code", "statusCode", "httpStatus", "errorCode", "error",
                        "errorMessage", "state", "reason", "message", "data", "statusText", "detail", "listeneintrag",

@@ -151,10 +151,15 @@ class TestSchliesscodes(unittest.TestCase):
         self.assertEqual(e.zustand(c.exception), "euler_ungeprueft")
 
     def test_uebrige_codes_abgelehnt(self, clock, connect):
-        for code in (4400, 4401, 4403, 4429, 4500, 4556, 4557, 1011, 4006, 4408, 4555, 4999):
+        # TEXTREGEL-B: nur die festen Ablehnungscodes halten; jeder andere Schliesscode ist unklar
+        for code in (4401, 4403, 4429):
             with self.assertRaises(e.EulerAbgelehnt, msg=code) as c:
                 self.lauf(connect, code)
             self.assertEqual(e.zustand(c.exception), "euler_abgelehnt")
+        for code in (4400, 4500, 4556, 4557, 1011, 4006, 4408, 4555, 4999):
+            with self.assertRaises(e.EulerUngeprueft, msg=code) as c:
+                self.lauf(connect, code)
+            self.assertEqual(str(c.exception), "source_stop_unknown", code)
         for status in (401, 403, 429):
             connect.side_effect = Abgelehnt(status)
             with tempfile.TemporaryDirectory() as tmp, self.assertRaises(e.EulerAbgelehnt):

@@ -197,7 +197,15 @@ class TestEinzellaeufer(unittest.TestCase):
 
     def test_raum_status_ablehnung(self, clock, connect):
         ws = connect.return_value.__enter__.return_value
+        # TEXTREGEL-B: ein unbekannter Zustand "blocked" ist unklar; erst ein Satz der Liste haelt dauerhaft
         ws.recv.side_effect = [json.dumps({"messages":[{"type":"room.status","data":{"state":"blocked"}}]})]
+        self.assertEqual(self.lauf()["grund"], "anbieter_fehler")
+        self.assertFalse((self.euler / "GESPERRT.txt").exists())
+
+    def test_raum_status_satzliste_haelt(self, clock, connect):
+        ws = connect.return_value.__enter__.return_value
+        ws.recv.side_effect = [json.dumps({"messages":[{"type":"room.status",
+                                                        "data":{"state":"ended", "message":"device blocked"}}]})]
         self.assertEqual(self.lauf()["grund"], "ablehnungshinweis")
         self.assertTrue((self.euler / "GESPERRT.txt").exists())
 
@@ -234,14 +242,18 @@ class TestEinzellaeufer(unittest.TestCase):
         self.assertEqual(connect.call_count, 1)
 
     def test_ablehnung_reason_und_sent(self, clock, connect):
-        for text in ("authentication failed", "access refused", "received 4403"):
+        for text in ("authentication failed", "access denied", "too many requests"):
             self.assertTrue(e._ablehnung_in_kette(ConnectionError(text)))
+        for text in ("access refused", "received 4403"):          # TEXTREGEL-B: kein Listensatz, Code nur als Feld
+            self.assertFalse(e._ablehnung_in_kette(ConnectionError(text)), text)
         self.assertFalse(e._ablehnung_in_kette(ConnectionError("wss://example.test/?uniqueId=403 timed out")))
         from types import SimpleNamespace
         exc = ConnectionError("test")
         exc.sent = SimpleNamespace(code=4403)
         self.assertTrue(e._ablehnung_in_kette(exc))
         exc.sent = SimpleNamespace(code=1000, reason="rate limit")
+        self.assertFalse(e._ablehnung_in_kette(exc))
+        exc.sent = SimpleNamespace(code=1000, reason="rate limit exceeded")
         self.assertTrue(e._ablehnung_in_kette(exc))
 
     def test_ohne_beleg_kein_dauerhalt_eigene_sperre_bleibt(self, clock, connect):
