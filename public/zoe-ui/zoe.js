@@ -1014,7 +1014,7 @@ const restKeys=OV_KEYS.filter(k=>!replaced(k)&&k!=='liveNow'),rest=d?tilesFor(re
    const box=dialog.querySelector('[data-supporter-body]');
    if(!box)return;
    const html=api.demo?'<p>'+fmt(result.counts.watch)+' freie LIVE-Profile mit markierten Supportern in '+market+'.</p>'+btn('showwatch','Treffer ansehen','primary'):
-    supporterPanel(result.alerts,market,liveUnavailable(),result.alertState);
+    supporterPanel(result.alerts,market,liveUnavailable(),result.alertState,result.alertHistory);
    if(supporterMarkup.get(box)===html)return;
    box.innerHTML=html;
    supporterMarkup.set(box,html);
@@ -1364,8 +1364,15 @@ function supportSheet(res,current){
 
 // ── Glocke "Supporter-Hinweise" aus CODE_04 (Codex 1.4, 20.12.2026), unverändert übernommen ──
 // esc, fmt und btn aus ui.js. Kein Netzwerkzugriff beim Öffnen.
-function supporterPanel(alerts, market, stale, st) {
-  if (stale) return '<p>Stand veraltet. Die Hinweise erscheinen wieder, sobald aktuelle Daten vorliegen.</p>'+watchlistLink;
+function supporterPanel(alerts, market, stale, st, history) {
+  if (stale) {
+    const saved=st?.state==='aktiv'&&Array.isArray(history)?history.filter(a=>a?.handle&&Number.isFinite(a.at)&&a.at<=Date.now()&&a.at>=Date.now()-86400000):[];
+    if(!saved.length)return '<p>Stand veraltet. Die Hinweise erscheinen wieder, sobald aktuelle Daten vorliegen.</p>'+watchlistLink;
+    const when=new Intl.DateTimeFormat('de-DE',{timeZone:'Europe/Berlin',day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'});
+    return '<p><strong>Stand veraltet</strong> · LIVE-Status und Verfügbarkeit unklar.</p>'+
+      '<p>Gespeicherte Treffer · bis zu 20 aus den letzten 24 Stunden · '+esc(market)+' · Berliner Zeit</p>'+
+      saved.map(a=>'<div class="history"><strong>@'+esc(a.handle)+'</strong><time>'+esc(when.format(a.at))+'</time></div>').join('')+watchlistLink;
+  }
   if (st?.state === 'nicht_verbunden') return '<p>LIVE-Daten nicht lesbar. Das heißt nicht, dass niemand geschenkt hat.</p>'+watchlistLink;
   const active=st?.state==='aktiv';
   const status=active?'<p><strong>Alarme aktiv</strong> · '+esc(market)+'</p>':'';
