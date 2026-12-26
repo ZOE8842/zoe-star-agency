@@ -1254,19 +1254,20 @@ def _ablehnung_felder(wert, zugang=False, bei_grenze=None) -> bool:
         if marke in gesehen:
             continue
         gesehen.add(marke)
-        if isinstance(w, dict):
-            teile = [(k.casefold() if isinstance(k, str) else "", v) for k, v in w.items()]
-        else:
-            teile = [(name, x) for x in w]                 # Listenelemente erben den Schluessel der Liste
-        for schluessel, v in teile:
-            # out60 Punkt 1: JEDES Element zaehlt (auch Skalare und Vormerkungen), Abbruch sofort an der Grenze
+        paare = (((k.casefold() if isinstance(k, str) else ""), v) for k, v in w.items()) if isinstance(w, dict) \
+            else ((name, x) for x in w)                  # Listenelemente erben den Schluessel der Liste
+        for schluessel, v in paare:                      # out61: einzeln, Pruefung je Element
+            if schluessel in _MESSREIHEN:
+                continue
+            if not (isinstance(v, (dict, list)) or schluessel in _STATUS_NAMEN):
+                continue                                 # out61: Skalare ohne benannten Schluessel weder zaehlen
+                                                         # noch vormerken (gueltige Frames bis 1 MB laufen durch)
+            # out60/out61: gezaehlt wird jedes AUSGEWERTETE Element sofort, Abbruch sofort an der Grenze
             n += 1
             if n > VORLAUF_BUDGET:
                 if bei_grenze is False:
                     return False
                 raise EulerUngeprueft("invalid_status")
-            if schluessel in _MESSREIHEN:
-                continue
             if isinstance(v, (dict, list)):
                 offen.append((v, schluessel))
             elif treffer(v, schluessel):

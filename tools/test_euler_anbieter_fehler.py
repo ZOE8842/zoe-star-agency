@@ -789,13 +789,31 @@ class Out60(unittest.TestCase):
         self.assertTrue(e._ablehnung_felder({"status": a, "reason": a}))
 
     def test_budget_zaehlt_skalare_und_vormerkungen(self):
-        breit = {f"f{i}": 0 for i in range(e.VORLAUF_BUDGET + 5)}          # nur Skalare in einem Objekt
+        breit = {"status": [0] * (e.VORLAUF_BUDGET + 5)}                    # ausgewertete Skalare (benannt)
         with self.assertRaisesRegex(e.EulerUngeprueft, "^invalid_status$"):
             e._ablehnung_felder(breit)
         viele = [{} for _ in range(e.VORLAUF_BUDGET + 5)]                  # nur Vormerkungen
         with self.assertRaisesRegex(e.EulerUngeprueft, "^invalid_status$"):
             e._ablehnung_felder(viele)
         self.assertFalse(e._ablehnung_felder(viele, bei_grenze=False))
+
+
+class Out61(unittest.TestCase):
+    """Codex out61: Skalare ohne benannten Schluessel werden weder gezaehlt noch vorgemerkt."""
+    def test_grosser_gueltiger_frame_laeuft_durch(self):
+        huelle = dict(type="WebcastLikeMessage", message=dict(payload=dict(items=list(range(200001)))), data={})
+        self.assertIsNone(fehler(dict(messages=[huelle, msg()])))
+        self.assertFalse(e._ablehnung_felder({"payload": {"items": [1] * 250000}}))
+
+    def test_viele_objekte_ueber_budget_unklar_nie_ablehnung(self):
+        viele = {"liste": [{"x": 1} for _ in range(e.VORLAUF_BUDGET + 5)]}
+        with self.assertRaisesRegex(e.EulerUngeprueft, "^invalid_status$"):
+            e._ablehnung_felder(viele)
+        self.assertFalse(e._ablehnung_felder(viele, bei_grenze=False))
+
+    def test_direkte_faelle_bleiben(self):
+        self.assertTrue(e._ablehnung_felder({"items": [0] * 300000, "status": 403}))
+        self.assertTrue(e._ablehnung_felder({"a": {"reason": "captcha"}, "b": [1] * 300000}))
 
 
 if __name__ == "__main__":
