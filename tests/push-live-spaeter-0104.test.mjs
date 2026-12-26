@@ -186,3 +186,11 @@ test('Abbruch bei abweichendem Stand: fremde push_send_claim-Fassung oder fremde
   await assert.rejects(e.pg.exec(UP), /anderer Definition/)
   await e.pg.exec('rollback')
 })
+
+test('Abbruch: gleichnamige Tabelle statt Index (out97)', async () => {
+  const d = await db({mit0104: false})
+  await d.pg.exec(`create table public.push_send_log_einmal_zurueck (x int)`)
+  await assert.rejects(d.pg.exec(UP), /anderer Definition/)
+  await d.pg.exec('rollback')
+  assert.equal(await d.one(`select to_regprocedure('public.push_send_requeue_live(bigint,uuid,text)') is null`), true)
+})
