@@ -1,19 +1,20 @@
 # Entwurf: Euler-Dauerbetrieb für die LIVE-Räume der eigenen Creator
 
-> **Version:** v0.2 (Entwurf, nicht gebaut; überarbeitet nach Codex out76)
-> **Letztes Update:** 2026-12-26 13:21
+> **Version:** v0.3 (Entwurf; Entscheidungen Aura eingetragen)
+> **Letztes Update:** 2026-12-26 13:30
 > **Von:** ZOE 04 · an 00 (Aura) · Basis 635e02d · Grundlage: KONZEPT_DAUERVERBINDUNG.md, Bauauftrag AN_BAULEITUNG_2612_1310
 
 | Version | Datum | Änderung |
 | --- | --- | --- |
 | v0.1 | 26.12. 13:16 | erster Entwurf (0e304a7/420571f) |
 | v0.2 | 26.12. 13:21 ff. | out76: Raumreservierung, Ergebnismatrix, Dauerpfad, Zustände, Fachkennungen und Journal, Sender, Web, neue Grenzen gekennzeichnet, Wiederanlauf |
+| v0.3 | 26.12. 13:30 | Entscheidungen Aura: E1/E2/E3 ja, Taktung statt Abweisung (60/120/1.000/15 s), keine Lücke „ueberlast“, Masterliste-Pause: Nein |
 
 **Entscheidung Nesip, 26.12. 13:08, wörtlich:** „Ja, Euler-Dauerbetrieb für die LIVE-Räume der eigenen Creator einschalten.“
 
 **Geltung:** nur für die LIVE-Räume der **eigenen Creator**. Masterliste-Räume bleiben im bisherigen 5-Minuten-Takt. Die vorgeschriebenen Risiko-Stoppregeln gelten unverändert in beiden Diensten: 401, 403, 429, 4401, 4403, 4429, 4030004, Captcha, Verifikation, Logout, jeweils ohne zweiten Versuch. **Gegenüber dem Konzept neu** sind die Ausnahmen in Abschnitt 4: geordnetes Neuverbinden bei 4555, 4006 und Socket-Ende 1000, ggf. E2. Konzept-Abschnitt 5 verbietet Wiederverbindungen, diese Ausnahmen gelten nur im Dauerpfad und nur dort.
 
-**Kennzeichnung:** **[NEU LOKAL]** markiert eine selbst gesetzte Grenze. Sie ist weder angeordnet noch eine belegte Tarifgrenze. Ja/Nein dazu liegt bei Aura bzw. Nesip. **[OFFEN]** markiert eine offene Verhaltensentscheidung.
+**Kennzeichnung:** **[TAKTUNG]** markiert die eigene Taktung gegenüber dem Anbieter (Schutz vor 4429), **kein Tariflimit und keine Abschaltbedingung** (Entscheidung Aura 26.12.). **[ENTSCHIEDEN]** markiert eine von Aura entschiedene Verhaltensfrage. **[VORSCHLAG]** wird nicht gebaut, bis Aura Ja sagt.
 
 ## 1. Ablauf
 
@@ -52,9 +53,9 @@ Ebenen: **Raum** (nur dieser Raum bzw. diese Sitzung endet, der Raum nie wieder)
 | Einzelraumfehler laut `einzelraum_fehler` (transport_ohne_code, kein_raumbeleg, raum_gewechselt, raum_beendet, raum_getrennt, antwort_unlesbar, jeweils ohne Raumbeleg) | Raum (heute, `nach_ergebnis`) | **Raum**, wie beim Takt. Kein neuer Dauerhalt. |
 | 4005 STREAM_END, 4404 NOT_LIVE mit Raumbeleg | Raum (Ende) | Raum: Sitzung `beendet`, LIVE-Ende belegt |
 | 1000 mit Raumbeleg | Raum (Ende) | **Sitzung:** nur Socket-Ende, kein LIVE-Beleg. Neuverbinden nur bei belegtem LIVE (Abschnitt 4), sonst `beendet`. |
-| 4555 MAX_LIFETIME bzw. eigene Obergrenze 7 h 50 Min. [NEU LOKAL] | – (Takt 60 s) | Sitzung: geordnet neu verbinden bei belegtem LIVE |
-| 4006 NO_MESSAGES_TIMEOUT | heute Ablehnung, dauerhaft (`probe`, unverändert im Takt) | Sitzung: neu verbinden bei belegtem LIVE, höchstens 3 Mal [NEU LOKAL], sonst Raum |
-| Abriss ohne Code mit Raumbeleg | Raum (`einzelraum_fehler`) | Raum, Ende mit Alarm. **[OFFEN E2]:** einmal neu verbinden. Das widerspricht der Bauleitungsregel „unklarer Ausgang: denselben Raum nicht wiederholen“ und braucht eine ausdrückliche Ausnahme. |
+| 4555 MAX_LIFETIME bzw. eigene Obergrenze 7 h 50 Min. [TAKTUNG] | – (Takt 60 s) | Sitzung: geordnet neu verbinden bei belegtem LIVE |
+| 4006 NO_MESSAGES_TIMEOUT | heute Ablehnung, dauerhaft (`probe`, unverändert im Takt) | Sitzung: neu verbinden bei belegtem LIVE, höchstens 3 Mal [TAKTUNG], sonst Raum |
+| Abriss ohne Code mit Raumbeleg | Raum (`einzelraum_fehler`) | **[ENTSCHIEDEN E2, Aura ja]** Sitzung: **einmal** neu verbinden, frühestens nach 120 s, nur bei belegtem LIVE, Wartezeiten des Anbieters einhalten. **Ausdrückliche Ausnahme nur für den Dauerbetrieb** von der Bauleitungsregel „unklarer Ausgang: denselben Raum nicht wiederholen“. Ein zweiter Abriss: Raum, Ende mit Alarm. Bei belegter Ablehnung nie. |
 | übrige Codes (z. B. 4400, 1011) | dauerhaft (heute) | **wie Takt: dauerhaft**. Keine Lockerung ohne Anordnung. |
 | unklare Steuerdaten (anbieter_fehler) | nach installiertem Stand | nach installiertem Stand, ohne eigene Abweichung |
 | Hand-Sperre GESPERRT.txt (Mensch) in einem der beiden Kontrollordner | dauerhaft | dauerhaft für **beide** Dienste |
@@ -83,7 +84,7 @@ Ebenen: **Raum** (nur dieser Raum bzw. diese Sitzung endet, der Raum nie wieder)
 - **LIVE belegt** gilt nur bei mindestens einem der folgenden:
   - Feed-Sichtung höchstens 3 Min. alt
   - Raumbeleg in der laufenden Sitzung höchstens 2 Min. alt
-  - Webhook-Start höchstens 10 Min. alt, ohne spätere Endemeldung [NEU LOKAL]
+  - Webhook-Start höchstens 10 Min. alt, ohne spätere Endemeldung [TAKTUNG]
 - Ein Neuverbindungswunsch allein ist kein Beleg.
 - **LIVE-Ende belegt:** nur 4005, 4404 oder `room.status` ended mit Raumbeleg. Ein Socket-Ende (1000, 4006, 4555) ist kein LIVE-Ende.
 - **Abschluss an die App:** Bei `beendet` meldet der Dienst `sitzung_beendet` mit Grund im Health-Paket. Die App schließt den offenen Start.
@@ -144,7 +145,7 @@ Ebenen: **Raum** (nur dieser Raum bzw. diese Sitzung endet, der Raum nie wieder)
   - Risiko-Riegel, Sendesperre
   - eigene und Hand-Sperren
   - Versandmarker (Setzen vor dem Netz, `marker_weg` = Halt wie heute)
-- **[OFFEN E1]** Periodischer Versand während des Lesens (alle 60 s), **oder** Versand erst beim Sitzungsende. Bei E1 = nein liegt bei einer Sitzung von mehreren Stunden alles bis zum Ende lokal. Bei E1 = ja bleiben Bündel, die vor einem späteren Halt gesendet wurden, gesendet.
+- **[ENTSCHIEDEN E1, Aura ja]** Während eines LIVE wird alle 60 s gesendet, nur Bündel einer Generation mit Raumbeleg. Was vor einem späteren Halt gesendet wurde, bleibt gesendet. Ab dem Halt wird nichts mehr gesendet.
 
 ## 9. Erkennung verpasster Starts
 
@@ -154,43 +155,41 @@ Ebenen: **Raum** (nur dieser Raum bzw. diese Sitzung endet, der Raum nie wieder)
 
 ## 10. Lückenmeldung
 
-- Arten: `webhook_verpasst`, `neuverbunden`, `neustart`, `ueberlast`, `watchlist`, `abriss`, `ungeklaert`.
+- Arten: `webhook_verpasst`, `neuverbunden`, `neustart`, `wartet_taktung` (verzögert verbunden, mit Wartezeit), `watchlist`, `abriss`, `ungeklaert`. Eine dauerhafte Lücke „ueberlast“ gibt es nicht.
 - Eine Lücke wird **laufend** gemeldet: Beim Beginn steht sie mit offenem Ende in `luecken_offen.json`, im nächsten Health-Paket wird sie geschlossen, sobald der Beleg wieder da ist.
 - Keine `room_id` und keine Personendaten in Lückeneinträgen. Es gibt nur Markt, Zeitraum, Art und eine laufende Sitzungsnummer.
 - Bei einer Sendesperre bleibt die lokale Anzeige über `luecken_offen.json` bestehen. Die App erkennt das ausbleibende Health-Paket (Abschnitt 7.4).
 
-## 11. Grenzen, Ressourcenplan und Tarif
+## 11. Eigene Taktung, Ressourcenplan und Tarif
 
-Alle Zahlen hier sind **[NEU LOKAL]**, also neue, selbst gesetzte Grenzen, keine Tarifgrenzen. Ja/Nein liegt bei Aura bzw. Nesip.
+**Entscheidung Aura 26.12.:** Die lokalen Grenzen sind eine **eigene Taktung gegenüber dem Anbieter** (Schutz vor 4429), **kein Tariflimit und keine Abschaltbedingung**. Die Werte stehen in `DAUER_TAKTUNG.json` und im Protokoll als „eigene Taktung, kein Tariflimit“.
 
-| Grenze | Vorschlag | Begründung |
+| Taktung | Wert | Begründung |
 | --- | --- | --- |
-| gleichzeitige Dauer-Verbindungen | 60 | Eine Momentaufnahme zeigte 13 eigene Creator. Die Spitze ist unbelegt, Faktor 4 als Puffer. 60 + 1 Takt = 61 von 250 (24 %). Höher ginge tariflich, ist aber unerprobt. |
-| Abstand zwischen zwei Aufbauten (dienstübergreifend) | 15 s | Schutz vor 4429 „zu schnell“, aber keine Garantie. Ein 4429 bleibt Stopp. |
-| Aufbauten Dauer je gleitender Stunde / 24 h | 240 / 2.000 | 60 Sitzungen × (1 Start + 3 Neuverbindungen) |
-| Neuverbindungen 4006 je Sitzung | 3, Abstand ≥ 120 s | begrenzt Schleifen |
+| gleichzeitige Dauer-Verbindungen | 60 | Aura. 13 eigene Creator in der Momentaufnahme, Puffer. 60 + 1 Takt = 61 von 250 (24 %). |
+| Abstand zwischen zwei Aufbauten | 15 s | Schutz vor 4429 „zu schnell“, keine Garantie. Ein 4429 bleibt Stopp. |
+| Aufbauten je gleitender Stunde / 24 h | 120 / 1.000 | Aura |
+| Neuverbindungen je Sitzung | 4006: 3 · Socket-Ende 1000: 3 · Abriss (E2): 1 · Abstand ≥ 120 s | begrenzt Schleifen |
 | Lebensdauer | 7 h 50 Min. | vor Euler 4555 (8 h) |
 | Webhook-Start als LIVE-Beleg | 10 Min. | danach nur mit Feed oder Raumbeleg |
 
-- **Ressourcenplan, Vorrang eigener Räume:**
-  - Reicht die Dauer-Grenze nicht, setzt der Dauerdienst die Marke `ueberlast` im gemeinsamen Ordner. Solange sie besteht, startet der Takt **keine Masterliste-Räume** mehr, und seine Kapazität geht an eigene Räume.
-  - Bleibt danach ein eigener Raum ohne Platz, wird er als Lücke `ueberlast` gemeldet und bekommt den nächsten freien Platz, früheste Sichtung zuerst.
-  - Eine eigene Grenze schöpft den Tarif bewusst nicht aus, weil sie unerprobt ist. Höher nur mit Ja.
+- **Kein eigener LIVE-Raum wird abgewiesen.** Ist eine Taktung erreicht (gleichzeitig, Abstand, Stunde, Tag), wartet der Raum in einer Warteschlange. Die Reihenfolge richtet sich nach der frühesten Sichtung. Verbunden wird er, sobald die Taktung es zulässt. Die Wartezeit wird laufend als Lücke `wartet_taktung` mit offenem Beginn gemeldet und beim Verbinden geschlossen.
+- **Masterliste läuft weiter** (Aura: Nein zur Masterliste-Pause). Der Takt bleibt unverändert, eigene Räume werden nur verzögert verbunden.
 - **Tarifbilanz (unbelegte Schätzung, kein Nachweis):**
   - Annahme: 1 Anfrage je WebSocket-Aufbau. Ob und wie Euler Aufbauten oder laufende Verbindungen gegen 50.000 je Tag zählt, ist **nicht dokumentiert**.
   - Kontoweit pro Tag:
     - Takt ≤ 578
-    - Dauer ≤ 2.000
+    - Dauer ≤ 1.000 (Taktung)
     - Messungen: `rate_limits` 1 GET je Messung (`zoe_euler.limits()` macht 2 Anfragen und wird dafür nicht benutzt)
     - Alert-Einrichtung einmalig etwa 2 je Creator
     - Kataloge und Agentursuche AUS
-  - Summe ≤ etwa 2.600 je Tag. Das wären 5,2 % von 50.000 **unter der Annahme**.
+  - Summe ≤ etwa 1.600 je Tag. Das wären 3,2 % von 50.000 **unter der Annahme**.
   - Gleichzeitig ≤ 61 von 250. Laufende Verbindungen könnten zusätzlich zählen. Das wird erst durch Messung belegt.
 - **Messmethode:**
   - Stündlich 1 × `rate_limits` (nur `day`/`hour`/`minute`), gegen die Zahl lokaler Aufbauten in der Stunde.
   - Gemeldet werden: Verbrauch, Aufbauten, laufende Verbindungsstunden.
   - Unvergleichbar ist eine Lesung bei Zählerrücksetzung (frei danach größer als vorher) oder bei fremder Kontonutzung, die sich nicht ausschließen lässt. Sie wird dann **nur gemeldet**.
-- **[OFFEN E3]:** Ob der Dienst misst oder ein Mensch. In beiden Fällen gibt es **keine automatische Abschaltung**, nur eine Meldung. Eine Abschaltregel braucht Nesips Anordnung.
+- **[ENTSCHIEDEN E3, Aura ja]** Der Dienst misst stündlich, nur lesend und nur meldend. **Keine automatische Abschaltung**, auch nicht bei einer Messabweichung. Der Abruf läuft erst, wenn er in der ausführenden Umgebung erlaubt ist. Dort wird nichts umgangen.
 
 ## 12. Dienst, Aufgabe, Zeitmodell und Wiederanlauf
 
@@ -230,11 +229,16 @@ Getestet werden mindestens diese Fälle, jeweils mit festgeschriebener erwartete
 
 Euler dokumentiert „Spiral connections“, also mehrere Räume je Verbindung. Das ist unbelegt und wird nicht gebaut.
 
-## 15. Offene Entscheidungen (gebündelt, an Aura)
+## 15. Entscheidungen und offene Punkte
 
-- **E1:** periodischer Versand während des Lesens (alle 60 s), ja oder nein
-- **E2:** einmal neu verbinden nach einem Abriss ohne Code. Braucht eine ausdrückliche Ausnahme von der Bauleitungsregel.
-- **E3:** Messung durch den Dienst oder durch einen Menschen. Abschalten in keinem Fall automatisch.
-- **Grenzen [NEU LOKAL]** aus Abschnitt 11, jeweils Ja oder Nein
-- **Einrichtung** der Alerts für die eigenen Creator: einmalig, etwa 2 Euler-Anfragen je Creator
-- **Takt-Änderungen:** gemeinsame Raumreservierung und Masterliste-Pause bei `ueberlast`. Beides ändert den Takt-Dienst. Gebaut wird es nur zusammen mit dem Dauerbetrieb, und der Takt bleibt bis zum Nachweis in Betrieb.
+**Entschieden (Aura, 26.12.):**
+- **E1 ja:** Versand alle 60 s während des LIVE. Was vor einem späteren Halt gesendet wurde, bleibt gesendet.
+- **E2 ja:** einmal neu verbinden nach einem Abriss ohne Code, frühestens nach 120 s, nur bei belegtem LIVE. Ausnahme nur für den Dauerbetrieb, siehe Abschnitt 3.
+- **E3 ja:** stündliche Messung durch den Dienst, nur lesend und meldend, keine Abschaltung.
+- **Taktung statt Abweisung:** 60, 120, 1.000 und 15 s, siehe Abschnitt 11.
+- **Verwaiste Lease:** isoliert nur den Raum, siehe Abschnitt 2.
+- **Gemeinsame Raumreservierung** für Takt und Dauer ist Pflicht vor jedem Erstlauf.
+- **Webhook-Einrichtung:** eigener Schritt nach Codex-PASS. Das Secret legt Nesip an, kein Secret in Meldungen oder Dateien.
+
+- **Masterliste-Pause:** Nein (Aura). Die Masterliste läuft weiter.
+- **Aufbauten 120/1.000:** genügen. Bei 22 Räumen gleichzeitig (Spitze 23.12.) mit je 1 Start und höchstens 1 Lebensdauer-Neuverbindung je 7 h 50 Min. sind es ≤ 44 je Stunde. Nur im Ausnahmefall kommen Abrisse oder 4006 hinzu, und die Warteschlange fängt Spitzen ab.

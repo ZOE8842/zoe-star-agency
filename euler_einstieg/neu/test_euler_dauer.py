@@ -35,11 +35,19 @@ class Aufbaubuch(Basis):
     def buch(self, **kw):
         return DA.AufbauBuch(self.o / "aufbau_buch.json", **kw)
 
-    def test_neue_lokale_grenzen_sind_gekennzeichnet(self):
+    def test_taktung_werte_und_kennzeichnung(self):
+        # Entscheidung Aura: 60 gleichzeitig, 120 je Stunde, 1.000 je Tag, 15 s; eigene Taktung, kein Tariflimit
         self.assertEqual((DA.AUFBAU_ABSTAND_MS, DA.AUFBAU_MAX_STUNDE, DA.AUFBAU_MAX_TAG, DA.MAX_PARALLEL_DAUER),
-                         (15_000, 240, 2_000, 60))
-        quelle = (HIER / "euler_dauer.py").read_text(encoding="utf-8")
-        self.assertIn("[NEU LOKAL] Grenzen", quelle)
+                         (15_000, 120, 1_000, 60))
+        t = DA.taktung_laden(self.o / "fehlt.json")
+        self.assertEqual(t, {"max_parallel": 60, "abstand_ms": 15_000, "je_stunde": 120, "je_tag": 1_000,
+                             "hinweis": "eigene Taktung, kein Tariflimit"})
+        (self.o / "t.json").write_text(json.dumps({"je_stunde": 90, "je_tag": "viel", "abstand_ms": 0}),
+                                       encoding="ascii")
+        t = DA.taktung_laden(self.o / "t.json")
+        self.assertEqual((t["je_stunde"], t["je_tag"], t["abstand_ms"]), (90, 1_000, 15_000))   # ungueltig: Standard
+        (self.o / "t.json").write_text("{", encoding="ascii")
+        self.assertEqual(DA.taktung_laden(self.o / "t.json")["je_stunde"], 120)
 
     def test_abstand(self):
         b = self.buch()
@@ -49,22 +57,20 @@ class Aufbaubuch(Basis):
         self.assertTrue(b.buchen(J + 15_000, M + 15_000))
 
     def test_stundengrenze(self):
-        b = self.buch(je_stunde=120)
+        b = self.buch()
         t = 0
         for _ in range(120):
             self.assertTrue(b.buchen(J + t, M + t))
             t += 15_000
-        self.assertFalse(b.frei(J + t, M + t))
+        self.assertFalse(b.frei(J + t, M + t))                      # Taktung: der 121. wartet (keine Abweisung)
         self.assertTrue(b.frei(J + 3_600_000, M + 3_600_000))      # der erste Eintrag ist nach 1 h verfallen
-        voll = self.buch()                                          # Standard 240: hier noch frei
-        self.assertTrue(voll.frei(J + t, M + t))
 
     def test_tagesgrenze(self):
         b = self.buch()
-        eintraege = [[J - 4_000_000 - i * 30_000, M - 4_000_000 - i * 30_000] for i in range(2_000)]
+        eintraege = [[J - 4_000_000 - i * 60_000, M - 4_000_000 - i * 60_000] for i in range(1_000)]
         (self.o / "aufbau_buch.json").write_text(json.dumps(eintraege), encoding="ascii")
         self.assertFalse(b.frei(J, M))
-        (self.o / "aufbau_buch.json").write_text(json.dumps(eintraege[:1_999]), encoding="ascii")
+        (self.o / "aufbau_buch.json").write_text(json.dumps(eintraege[:999]), encoding="ascii")
         self.assertTrue(b.frei(J, M))
 
     def test_fail_closed(self):
@@ -104,9 +110,11 @@ class Sitzungen(Basis):
         self.assertTrue(b.verbunden(T.ROOM, J + 3, "neu_1000"))
         self.assertTrue(b.wiederverbindung(T.ROOM, J + 4))
         self.assertTrue(b.verbunden(T.ROOM, J + 5, "neu_lebensdauer"))
+        self.assertTrue(b.wiederverbindung(T.ROOM, J + 6))
+        self.assertTrue(b.verbunden(T.ROOM, J + 7, "neu_abriss"))
         s = b.lesen()[T.ROOM]
-        self.assertEqual((s["zustand"], s["aufbauten"], s["neu_1000"], s["neu_lebensdauer"], s["letzter_aufbau_ms"]),
-                         ("verbunden", 3, 1, 1, J + 5))
+        self.assertEqual((s["zustand"], s["aufbauten"], s["neu_1000"], s["neu_lebensdauer"], s["neu_abriss"],
+                          s["letzter_aufbau_ms"]), ("verbunden", 4, 1, 1, 1, J + 7))
         self.assertEqual(set(s), set(DA._FELDER))                   # keine Handles, keine Ereignisse
 
     def test_beendet_und_ungeklaert_oeffnen_nie_wieder(self):
@@ -201,8 +209,16 @@ class Ergebnismatrix(unittest.TestCase):
                          J - 10_000 + DA.NEU_ABSTAND_MS)
         self.assertEqual(self.ent(4555)["frueheste_ms"], J)
 
-    def test_abriss_mit_beleg_raum_e2_offen(self):
-        self.assertEqual(self.ent(None), {"aktion": DA.ENDE_ALARM, "ebene": "raum", "grund": "abriss_ohne_code"})
+    def test_e2_abriss_einmal_neu_nur_bei_belegtem_live(self):
+        # E2 (Aura ja): Ausnahme nur im Dauerbetrieb, einmal, >= 120 s, nur bei belegtem LIVE
+        erg = self.ent(None, sitzung={"letzter_aufbau_ms": J - 10_000, "neu_abriss": 0})
+        self.assertEqual((erg["aktion"], erg["art"], erg["frueheste_ms"]),
+                         (DA.NEU_VERBINDEN, "neu_abriss", J - 10_000 + DA.NEU_ABSTAND_MS))
+        self.assertEqual(self.ent(None, sitzung={"letzter_aufbau_ms": J - 600_000, "neu_abriss": 1}),
+                         {"aktion": DA.ENDE_ALARM, "ebene": "raum", "grund": "abriss_ohne_code"})   # zweiter Abriss
+        self.assertEqual(self.ent(None, live=False)["aktion"], DA.ENDE_ALARM)
+        self.assertEqual(self.ent(None, ablehnung=True)["aktion"], DA.RISIKO)       # belegte Ablehnung: nie neu
+        self.assertEqual(self.ent(None, beleg=False, grund="transport_ohne_code")["aktion"], DA.ENDE_ALARM)
 
 
 class JournalUndRaum(Basis):

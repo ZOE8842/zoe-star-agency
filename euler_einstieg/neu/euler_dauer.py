@@ -18,11 +18,15 @@ import os
 import re
 from pathlib import Path
 
-# --- [NEU LOKAL] Grenzen (Entwurf v0.2 Abschnitt 11). Selbst gesetzt, KEINE Tarifgrenzen; Ja/Nein liegt bei Aura. --
+# --- Eigene Taktung (Entscheidung Aura 26.12., Entwurf v0.2 Abschnitt 11): Schutz vor 4429 gegenueber dem Anbieter,
+# KEIN Tariflimit und KEINE Abschaltbedingung. Kein eigener LIVE-Raum wird abgewiesen: ist eine Grenze erreicht, wird
+# verzoegert verbunden und die Wartezeit sichtbar gemeldet. Werte als Standard; ueberschreibbar in DAUER_TAKTUNG.json.
+TAKTUNG_HINWEIS = "eigene Taktung, kein Tariflimit"
 MAX_PARALLEL_DAUER = 60                  # gleichzeitige Dauer-Verbindungen (61 von 250 mit dem Takt)
-AUFBAU_ABSTAND_MS = 15_000               # Abstand zweier Aufbauten; Schutz vor 4429 "zu schnell", keine Garantie
-AUFBAU_MAX_STUNDE = 240                  # 60 Sitzungen x (1 Start + 3 Neuverbindungen)
-AUFBAU_MAX_TAG = 2_000
+AUFBAU_ABSTAND_MS = 15_000               # Abstand zweier Aufbauten
+AUFBAU_MAX_STUNDE = 120                  # Aufbauten je gleitender Stunde
+AUFBAU_MAX_TAG = 1_000                   # Aufbauten je gleitenden 24 h
+NEU_ABRISS_MAX = 1                       # E2 (Aura ja): nach Abriss ohne Code hoechstens EINMAL neu verbinden
 LEBENSDAUER_MS = (7 * 60 + 50) * 60_000  # vor Euler 4555 (8 h) geordnet neu verbinden
 NEU_MAX = 3                              # Neuverbindungen je Sitzung und Art (4006 bzw. Socket-Ende 1000)
 NEU_ABSTAND_MS = 120_000                 # zwischen zwei Aufbauten DERSELBEN Sitzung
@@ -52,6 +56,24 @@ _UEBERGAENGE = {"offen": {"verbunden", "beendet", "ungeklaert"},
                 "wiederverbindung": {"verbunden", "beendet", "ungeklaert"},
                 "beendet": set(), "ungeklaert": set()}          # beendet/ungeklaert oeffnen nie wieder
 _EVENT_ID = re.compile(r"[A-Za-z0-9:_.-]{3,200}")             # = zoe_euler.EVENT_ID_RE
+
+
+def taktung_laden(pfad) -> dict:
+    """Eigene Taktung aus DAUER_TAKTUNG.json (optional). Fehlt die Datei oder ist ein Wert ungueltig, gilt der
+    Standard fuer diesen Wert. Nie eine Abschaltung: die Taktung verzoegert nur."""
+    werte = {"max_parallel": MAX_PARALLEL_DAUER, "abstand_ms": AUFBAU_ABSTAND_MS, "je_stunde": AUFBAU_MAX_STUNDE,
+             "je_tag": AUFBAU_MAX_TAG}
+    try:
+        d = json.loads(Path(pfad).read_text(encoding="ascii")) if Path(pfad).exists() else {}
+    except (OSError, ValueError, UnicodeError):
+        d = {}
+    if isinstance(d, dict):
+        for k in werte:
+            v = d.get(k)
+            if type(v) is int and 1 <= v <= 1_000_000:
+                werte[k] = v
+    werte["hinweis"] = TAKTUNG_HINWEIS
+    return werte
 
 
 def _atomar_schreiben(pfad: Path, daten) -> bool:
@@ -132,7 +154,8 @@ class AufbauBuch:
 
 # --- Sitzungsbuch -----------------------------------------------------------------------------------------------
 _FELDER = ("market", "quelle", "zustand", "beginn_ms", "aufbauten", "neu_4006", "neu_1000", "neu_lebensdauer",
-           "letzter_aufbau_ms", "ende_ms", "grund")
+           "neu_abriss", "letzter_aufbau_ms", "ende_ms", "grund")
+_ARTEN = ("start", "neu_4006", "neu_1000", "neu_lebensdauer", "neu_abriss")
 
 
 class SitzungsBuch:
@@ -164,7 +187,8 @@ class SitzungsBuch:
                 or market not in ("DE", "FR") or quelle not in ("webhook", "feed") or room_id in d):
             return False
         d[room_id] = dict(market=market, quelle=quelle, zustand="offen", beginn_ms=jetzt, aufbauten=0, neu_4006=0,
-                          neu_1000=0, neu_lebensdauer=0, letzter_aufbau_ms=None, ende_ms=None, grund=None)
+                          neu_1000=0, neu_lebensdauer=0, neu_abriss=0, letzter_aufbau_ms=None, ende_ms=None,
+                          grund=None)
         return _atomar_schreiben(self.pfad, d)
 
     def _wechsel(self, room_id, neu, jetzt, grund=None, art=None) -> bool:
@@ -173,7 +197,7 @@ class SitzungsBuch:
         if s is None or neu not in _UEBERGAENGE[s["zustand"]]:
             return False
         if neu == "verbunden":
-            if art not in ("start", "neu_4006", "neu_1000", "neu_lebensdauer"):
+            if art not in _ARTEN:
                 return False
             if (art == "start") != (s["zustand"] == "offen"):
                 return False                            # erster Aufbau nur aus "offen", weitere nur als Neuverbinden
@@ -239,8 +263,12 @@ def entscheidung(*, code, ablehnung: bool, raumbeleg: bool, live_belegt: bool, s
         return {"aktion": ENDE, "ebene": "raum", "grund": "keine_nachrichten" if code == KEINE_NACHRICHTEN
                 else "socket_ende"}
     if code is None:
-        # Abriss ohne Code mit Raumbeleg: Raum (wie einzelraum_fehler). [OFFEN E2] einmal neu verbinden -
-        # widerspricht der Bauleitungsregel und braucht eine ausdrueckliche Ausnahme; bis dahin kein Neuverbinden.
+        # E2 (Aura ja, 26.12.): AUSDRUECKLICHE AUSNAHME NUR fuer den Dauerbetrieb von der Bauleitungsregel "unklarer
+        # Ausgang: denselben Raum nicht wiederholen". Nach Abriss ohne Code mit Raumbeleg EINMAL neu verbinden,
+        # fruehestens nach 120 s und nur bei belegtem LIVE. Eine belegte Ablehnung (oben) verbindet nie neu.
+        if live_belegt and sitzung.get("neu_abriss", 0) < NEU_ABRISS_MAX:
+            return {"aktion": NEU_VERBINDEN, "ebene": "sitzung", "frueheste_ms": frueheste, "art": "neu_abriss",
+                    "grund": "abriss_ohne_code"}
         return {"aktion": ENDE_ALARM, "ebene": "raum", "grund": "abriss_ohne_code"}
     # uebrige Codes (z. B. 4400, 1011): wie der Takt heute dauerhaft, keine Lockerung ohne Anordnung
     return {"aktion": DAUERHALT, "ebene": "dauerhaft", "grund": f"code_{code}"}
