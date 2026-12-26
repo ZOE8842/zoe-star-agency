@@ -870,13 +870,69 @@ def zustand(exc_or_result):
     return getattr(exc_or_result, "zustand", "euler_ungeprueft")
 
 
+_VERIFIKATION = re.compile(
+    r"(?i)\b(?:please[\s_-]+verify\b|verify[\s_-]+(?:your|this|the)[\s_-]+(?:account|identity|session)\b"
+    r"|(?:please[\s_-]+)?(?:complete|perform)[\s_-]+(?:the[\s_-]+)?verification\b"
+    r"|verification[\s_-]*(?:is[\s_-]*)?(?:required|needed|failed|pending)\b)")
+_NEUTRALE_MELDUNG = re.compile(
+    r"(?i)(?:logout[\s_-]*detected\s*[:=]\s*false|no verification required|captcha passed|not forbidden)[.!]?")
+
+# Im lokalen Journal nur bekannte Meldungen, nie freie Texte, IDs, Adressen oder Nutzdaten.
+HALT_TYPEN = frozenset(("room.status", "room.error", "error", "tiktok.disconnect", "decodeError",
+                        "heartbeat", "workerInfo", "Huelle", "sonstige"))
+HALT_TEXTE = frozenset(("Please verify your account", "Please verify your identity",
+                        "Verification required and no session is available", "Verification required",
+                        "Verification failed", "Forbidden", "Unauthorized", "Too many requests",
+                        "Internal Server Error", "Server error", "Service Unavailable",
+                        "401", "402", "403", "429", "4401", "4403", "4429", "4030004",
+                        "500", "502", "503", "504", "Verifikationsanforderung", "Ablehnungshinweis",
+                        "Anbieterfehler", "Status unlesbar", "Captcha", "Logout",
+                        "Unbekannter Raumstatus", "Raumende nicht belegt", "Fehlerfeld gesetzt"))
+
+
+def _halttext(wert, sonst):
+    if type(wert) in (str, int):
+        text = str(wert).strip()
+        if text in HALT_TEXTE:
+            return text
+        if sonst == "Ablehnungshinweis" and _VERIFIKATION.search(text):
+            return "Verifikationsanforderung"
+    return sonst
+
+
+def _signal(wert, diagnose):
+    # Nur die ganze, eindeutige Entwarnung. Weitere Felder und Codes werden separat geprüft.
+    if type(wert) is str and _NEUTRALE_MELDUNG.fullmatch(wert.strip()):
+        return
+    if _ablehnungstext(wert):
+        diagnose["text"] = _halttext(wert, "Ablehnungshinweis")
+        raise EulerUngeprueft("ablehnungshinweis")
+
+
+def _steuerflags(obj, diagnose):
+    # Positive Anforderung, niemals aus Bezeichnungen wie verificationComplete ableiten.
+    for key, wert in obj.items():
+        if type(key) is not str or len(key) > 48:
+            continue
+        name = key.lower().replace("_", "").replace("-", "")
+        if name in ("verificationrequired", "verificationneeded", "captcharequired", "logoutdetected"):
+            if wert is True or (type(wert) is int and wert == 1) or (
+                    type(wert) is str and wert.strip().lower() in ("true", "1")):
+                diagnose["text"] = ("Captcha" if name == "captcharequired" else
+                                    "Logout" if name == "logoutdetected" else "Verifikationsanforderung")
+                raise EulerUngeprueft("ablehnungshinweis")
+        elif name in ("detail", "statustext", "message", "reason") and type(wert) is str:
+            _signal(wert, diagnose)
+
+
 def _ablehnungstext(text):
     muster = (r"(?i)\b(?:401|402|403|429|4401|4403|4429|unauthori[sz]ed|forbidden|denied|blocked|banned|rejected|quota|throttled)\b"
               r"|\b(?:4030004|captcha|logout)\b|verification[ _-]?(?:is[ _-]?)?(?:required|needed|failed|pending)"
               r"|rate[ _-]?limit|too many requests|invalid[ _-]?(?:api[ _-]?)?(?:key|token)|device[ _-]?blocked"
               r"|auth(?:entication|ori[sz]ation)?[ _-]?(?:error|failed|required|failure)|access[ _-]?(?:refused|denied)")
     ohne_url = re.sub(r"""(?i)(?:wss?|https?)://[^\s"',}]+""", "", str(text))
-    return bool(re.search(muster, ohne_url) or re.search(r"(?i)suspended|auth[ _-]?error|access[ _-]?restricted", ohne_url))
+    return bool(_VERIFIKATION.search(ohne_url) or re.search(muster, ohne_url)
+                or re.search(r"(?i)suspended|auth[ _-]?error|access[ _-]?restricted", ohne_url))
 
 
 def _empfangsframe(raw):
@@ -889,7 +945,7 @@ def _empfangsframe(raw):
     raise EulerUngeprueft("invalid_status")
 
 
-def _wartungsstatus(obj, typ, statusfelder, fehlerfelder, textfelder):
+def _wartungsstatus(obj, typ, statusfelder, fehlerfelder, textfelder, diagnose):
     """Heartbeat und Worker-Metadaten. Nur Steuerfelder prüfen, keine Messwerte."""
     # Der Socket begrenzt das Frame auf 1 MB. Iterativ in nur einem Durchgang
     # verarbeiten, unabhängig von der Anzahl erfolgreicher Worker.
@@ -908,6 +964,7 @@ def _wartungsstatus(obj, typ, statusfelder, fehlerfelder, textfelder):
                     if isinstance(teil, (dict, list)) or struktur or name == "data":
                         offen.append((teil, tiefe + 1, name, struktur))
                 continue
+            _steuerflags(wert, diagnose)
             for feld, teil in wert.items():
                 if tiefe == 0 and feld == "messages":
                     continue  # Einzelmeldungen prüft _kontrollstatus ihrem Typ entsprechend.
@@ -929,9 +986,9 @@ def _wartungsstatus(obj, typ, statusfelder, fehlerfelder, textfelder):
             continue  # Verbindungsindikator, niemals ein Raum- oder Erfolgsbeleg.
         if type(wert) not in (str, int):
             raise EulerUngeprueft("invalid_status")
-        if _ablehnungstext(wert):
-            raise EulerUngeprueft("ablehnungshinweis")
+        _signal(wert, diagnose)
         text = str(wert).strip().lower()
+        vorher = fehler
         if name in fehlerfelder + ("errorCode",):
             fehler |= text != "0"
         elif name in statusfelder + ("state", "statusText", "listeneintrag"):
@@ -943,10 +1000,27 @@ def _wartungsstatus(obj, typ, statusfelder, fehlerfelder, textfelder):
                        re.sub(r"\b(?:no|0)\s+(?:errors?|failures?|exceptions?)\b"
                               r"|\b(?:errors?|failures?|exceptions?)\s*[:=]\s*0\b", "", text)):
             fehler = True
+        if fehler and not vorher:
+            diagnose.setdefault("fehler", (typ, _halttext(wert, "Anbieterfehler")))
     return fehler
 
 
-def _kontrollstatus(frame):
+def _kontrollstatus(frame, messung=None):
+    """Diagnose für den tatsächlich auslösenden Eintrag. Ablehnung hat Vorrang."""
+    diagnose = {}
+    try:
+        _pruefe_rahmen(frame, diagnose)
+    except EulerUngeprueft as exc:
+        if isinstance(messung, dict):
+            typ = diagnose.get("typ", "Huelle")
+            text = diagnose.get("text", "Status unlesbar")
+            if str(exc) == "anbieter_fehler":
+                typ, text = diagnose.get("fehler", (typ, "Anbieterfehler"))
+            messung.update(halt_typ=typ, halt_text=text)
+        raise
+
+
+def _pruefe_rahmen(frame, diagnose):
     """Vor der Ereignisverarbeitung alle Steuerdaten sichten. Keine Nutzdaten protokollieren."""
     if not isinstance(frame, dict):
         raise EulerUngeprueft("invalid_status")
@@ -960,10 +1034,16 @@ def _kontrollstatus(frame):
     textfelder = ("state", "reason", "message")
     for msg in [frame, *messages]:
         typ = msg.get("type")
+        diagnose["typ"] = ("Huelle" if typ is None else typ
+                           if type(typ) is str and typ in HALT_TYPEN else "sonstige")
+        diagnose.pop("text", None)
+        fehlertext = "Anbieterfehler"
         if typ is not None and not isinstance(typ, str):
             raise EulerUngeprueft("invalid_status")
         if typ in ("heartbeat", "workerInfo"):
-            fehler |= _wartungsstatus(msg, typ, statusfelder, fehlerfelder, textfelder)
+            if _wartungsstatus(msg, typ, statusfelder, fehlerfelder, textfelder, diagnose):
+                fehler = True
+                diagnose.setdefault("fehler", (typ, "Anbieterfehler"))
             continue
         steuerung = typ in ("room.status", "error", "room.error", "tiktok.disconnect", "decodeError")
         nutzdaten = isinstance(typ, str) and (typ.startswith("Webcast") or typ == "roomInfo")
@@ -975,11 +1055,14 @@ def _kontrollstatus(frame):
         if typ == "room.status" and (not isinstance(data, dict) or data.get("state") not in
                 ("connecting", "connected", *enden)):
             fehler = True
+            fehlertext = "Unbekannter Raumstatus"
         # Nur die Huelle und Steuerdaten lesen, niemals Chat- oder Raumtexte als Fehler deuten.
         obj = msg
         felder = statusfelder + fehlerfelder + (textfelder if steuerung else ())
         # Ebene 0 ist die Huelle, danach hoechstens zehn data-Objekte.
         for tiefe in range(11):
+            if steuerung or (msg is frame and typ is None and not tiefe):
+                _steuerflags(obj, diagnose)
             for name in felder:
                 value = obj.get(name)
                 if value is None or value is False or value == "":
@@ -988,14 +1071,19 @@ def _kontrollstatus(frame):
                     if nutzdaten:
                         # Strukturierte Nutzfelder sind kein Fehlercode. Explizite Codes
                         # auf der Huelle behalten dennoch Vorrang vor den Ereignissen.
-                        if isinstance(value, list) and any(type(v) in (str, int) and _ablehnungstext(v) for v in value):
-                            raise EulerUngeprueft("ablehnungshinweis")
+                        if isinstance(value, list):
+                            for v in value:
+                                if type(v) in (str, int):
+                                    _signal(v, diagnose)
                         continue
                     raise EulerUngeprueft("invalid_status")
-                if _ablehnungstext(value):
-                    raise EulerUngeprueft("ablehnungshinweis")
+                _signal(value, diagnose)
+                if fehlertext in ("Anbieterfehler", "Unbekannter Raumstatus") and (steuerung or name in statusfelder + fehlerfelder):
+                    fehlertext = _halttext(value, fehlertext)
                 if name in ("error", "errorMessage", "errorCode") and value not in (0, "0"):
                     fehler = True
+                    if fehlertext == "Anbieterfehler":
+                        fehlertext = "Fehlerfeld gesetzt"
                 if typ == "room.status" and name in statusfelder:
                     # Nur ein nachgewiesenes Ende darf einen raumbezogenen 404 tragen.
                     beendet = isinstance(data, dict) and data.get("state") in enden
@@ -1023,8 +1111,9 @@ def _kontrollstatus(frame):
             obj = obj.get("data")
             if not isinstance(obj, dict):
                 if steuerung and obj is not None:
-                    if type(obj) in (str, int) and _ablehnungstext(obj):
-                        raise EulerUngeprueft("ablehnungshinweis")
+                    if type(obj) in (str, int):
+                        _signal(obj, diagnose)
+                        fehlertext = _halttext(obj, fehlertext)
                     if obj not in enden:
                         fehler = True
                     elif disconnect:
@@ -1034,6 +1123,10 @@ def _kontrollstatus(frame):
             raise EulerUngeprueft("invalid_status")
         if disconnect and not ende_belegt:
             fehler = True
+            if fehlertext == "Anbieterfehler":
+                fehlertext = "Raumende nicht belegt"
+        if fehler:
+            diagnose.setdefault("fehler", (diagnose["typ"], fehlertext))
     if fehler:
         raise EulerUngeprueft("anbieter_fehler")
     if "messages" not in frame and frame.get("type") not in ("heartbeat", "workerInfo"):
@@ -1314,7 +1407,7 @@ def probe(room, handle, api_key, *, control_dir, approved, reserve_once, watchli
                 # Verarbeitungszeit); die Ablage hat ueberall dieselbe Frist ENQUEUE_FRIST_S ab ihrem Start.
                 try:
                     frame = _empfangsframe(raw)
-                    _kontrollstatus(frame)
+                    _kontrollstatus(frame, getattr(getattr(room, "lesezeit", None), "werte", None))
                     if "messages" not in frame:
                         if frame["type"] == "heartbeat":
                             continue

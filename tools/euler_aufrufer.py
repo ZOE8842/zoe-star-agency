@@ -428,6 +428,11 @@ def lesezeit_festhalten(kontroll_ordner, markt, messung, *, sperre=None):
                 daten[feld] = wert
             else:
                 raise ValueError("messwert")
+        typ, text = werte.get("halt_typ"), werte.get("halt_text")
+        if type(typ) is str and type(text) is str:
+            from zoe_euler import HALT_TYPEN, HALT_TEXTE
+            if typ in HALT_TYPEN and text in HALT_TEXTE:
+                daten.update(halt_typ=typ, halt_text=text)
         quelle, art = werte.get("abweichung_quelle"), werte.get("abweichung_art")
         if (type(quelle) is str and quelle in ("status", "webcast", "beleg") and type(art) is str
                 and art in ("zahl_exakt", "text_anders", "zahl_anders", "text_rundungsbild", "zahl_null", "text_null",
