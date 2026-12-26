@@ -100,25 +100,20 @@ export function RefreshButton() {
       window.removeEventListener("resize", sync);
     };
   }, [path]);
-  // Mit Supporter-Hinweisen kann der Kopf auf zwei Zeilen umbrechen.
-  const [headerBottom, setHeaderBottom] = useState(0);
+  // Pruefauftrag Handy-Fotos 26.12. (Vorschlag, Besitzer Bauleitung): Die Meldung schwebte als position:fixed
+  // ueber dem Inhalt unter dem Kopf und verdeckte dort Text. Jetzt steht sie im Fluss: in der ZOE-Oberflaeche
+  // in einem eigenen Platzhalter direkt nach dem header, auf React-Seiten an der Stelle des Knopfs unter der Leiste.
+  const [statusHost, setStatusHost] = useState<HTMLElement | null>(null);
   useLayoutEffect(() => {
     const header = dock?.closest("header");
-    if (!header) {
-      setHeaderBottom(0);
-      return;
+    if (!header) { setStatusHost(null); return; }
+    let host = header.nextElementSibling as HTMLElement | null;
+    if (!host || !host.hasAttribute("data-refresh-status")) {
+      host = header.ownerDocument.createElement("div");
+      host.setAttribute("data-refresh-status", "");
+      header.after(host);
     }
-    const measure = () => setHeaderBottom(Math.ceil(header.getBoundingClientRect().bottom));
-    measure();
-    // Pruefer B P3 (25.12.): aeltere Browser ohne ResizeObserver (Safari vor 13.1) nicht abstuerzen lassen,
-    // dann nur bei Fenstergroesse neu messen.
-    if (typeof ResizeObserver === "undefined") {
-      window.addEventListener("resize", measure);
-      return () => window.removeEventListener("resize", measure);
-    }
-    const observer = new ResizeObserver(measure);
-    observer.observe(header, { box: "border-box" });
-    return () => observer.disconnect();
+    setStatusHost(host);
   }, [dock, path]);
 
   const run = useRef(0); // laufende Runde; eine neue Runde beendet die alte
@@ -337,15 +332,19 @@ export function RefreshButton() {
       </svg>
     </button>
   );
+  // Sichtbar: Zeile im Fluss (verdeckt nichts). Verborgen: nur visuell versteckt, die Vorlesung bleibt erhalten.
+  const statusEl = (
+    <span role="status" aria-live="polite" data-refresh-status-text="" style={showInfo ? {
+      display:"block", margin:"6px 12px", padding:"8px 12px", borderRadius:12,
+      font:"500 14px/1.35 system-ui", background: failed ? "#852d17" : "#28282e", color:"#fff", opacity:1,
+    } : {
+      position:"absolute", width:1, height:1, overflow:"hidden", clip:"rect(0 0 0 0)", whiteSpace:"nowrap", opacity:0,
+    }}>{label}</span>
+  );
   return (
     <>
       {dock ? createPortal(button, dock) : <div style={{display:"flex",justifyContent:"flex-end",paddingInline:8}}>{button}</div>}
-      <span role="status" aria-live="polite" style={{
-        position:"fixed", top:`max(calc(env(safe-area-inset-top, 0px) + 78px), ${headerBottom + 6}px)`, right:12, zIndex:90,
-        maxWidth:"calc(100vw - 24px)", padding:"8px 12px", borderRadius:12, pointerEvents:"none",
-        font:"500 14px/1.35 system-ui", background: failed ? "#852d17" : "#28282e", color:"#fff",
-        opacity:showInfo ? 1 : 0,
-      }}>{label}</span>
+      {statusHost ? createPortal(statusEl, statusHost) : statusEl}
     </>
   );
 }
