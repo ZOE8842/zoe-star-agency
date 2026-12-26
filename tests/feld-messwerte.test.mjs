@@ -163,7 +163,9 @@ test('Profil: aelterer Wert mit eigener Messzeit gekennzeichnet', async () => {
   const root = {querySelector: lookup, querySelectorAll: () => [], addEventListener: (k, fn) => handlers[k] = fn}
   const store = {getItem: (k) => storage.get(k), setItem: (k, v) => storage.set(k, v)}
   const window = {sessionStorage: store, localStorage: store, location: {assign() {}}, scrollTo() {}, addEventListener() {}, removeEventListener() {}, dispatchEvent() {}}
-  const ctx = vm.createContext({window, AbortController, Event, setInterval() {}, clearInterval() {}, setTimeout() { return 0 }, clearTimeout() {}})
+  // Komplettcheck 97 S7: feste "jetzt"-Zeit wie die Testdaten (sonst Datum vor der Uhrzeit)
+  class FesteZeit extends Date { constructor(...a) { super(...(a.length ? a : [now])) } static now() { return now } }
+  const ctx = vm.createContext({window, AbortController, Event, Date: FesteZeit, setInterval() {}, clearInterval() {}, setTimeout() { return 0 }, clearTimeout() {}})
   vm.runInContext(read('public/zoe-ui/zoe.js'), ctx)
   const item = {id: 'bs:DE:a', handle: 'a', market: 'DE', own: true, live: true, status: 'active', eligible: 'own', diamonds: 5, eyes: 4, minutes: 50, views: 9,
     history: [], notes: {}, stand: {eyes: {at: Date.parse('2026-12-23T20:02:00Z'), src: 'room', older: true}, views: {at: Date.parse('2026-12-23T20:04:00Z'), src: 'room', older: false}}}

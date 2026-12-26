@@ -24,28 +24,38 @@ export function siteMode(read: () => string | null, prefersDark: () => boolean):
 }
 
 // Codex-P3: frühes Setzen beim Laden der Seite (vor React), damit kein heller/dunkler Blitz entsteht
-export const EARLY_SCRIPT = "(function(){try{var m=localStorage.getItem('zoe.color.v1')==='black'?'dark':'light';"
-  + "var r=document.documentElement;r.classList.remove('light','dark');r.classList.add(m);r.style.colorScheme=m}catch(e){}})()";
+// Codex out67 NIEDRIG: wirft getItem, gilt wie im Effekt hell
+export const EARLY_SCRIPT = "(function(){var r=document.documentElement;function s(m){r.classList.remove('light','dark');r.classList.add(m);r.style.colorScheme=m}"
+  + "r.setAttribute('data-zoe-color-scope','1');"
+  + "try{s(localStorage.getItem('zoe.color.v1')==='black'?'dark':'light')}catch(e){try{s('light')}catch(_){}}})()";
 
 export function ZoeColorScope() {
   useLayoutEffect(() => {
     const root = document.documentElement;
-    const apply = () => {
-      const m = appMode(() => window.localStorage.getItem(KEY));
+    const apply = (e?: Event) => {
+      // Codex NIEDRIG: Modus aus dem Ereignis des Schalters (auch bei gesperrtem Speicher), sonst aus zoe.color.v1
+      const d = (e as CustomEvent<{ mode?: string }> | undefined)?.detail?.mode;
+      const m = d === "light" || d === "dark" ? d : appMode(() => window.localStorage.getItem(KEY));
       if (root.classList.contains(m) && !root.classList.contains(m === "light" ? "dark" : "light")) return;
       root.classList.toggle("light", m === "light");
       root.classList.toggle("dark", m === "dark");
       root.style.colorScheme = m;
     };
+    // Codex out67 MITTEL: Markierung fuer den Website-Schalter (ThemeToggle schaltet hier den App-Modus)
+    root.setAttribute("data-zoe-color-scope", "1");
     apply();
     // next-themes setzt die Klasse bei eigenen Änderungen neu; der App-Modus bleibt auf dieser Seite maßgeblich
-    const watch = typeof MutationObserver === "function" ? new MutationObserver(apply) : null;
+    let zuletzt: Event | undefined;
+    const onColor = (e: Event) => { zuletzt = e; apply(e); };
+    // next-themes setzt die Klasse zurück: zuletzt gewählten Modus beibehalten
+    const watch = typeof MutationObserver === "function" ? new MutationObserver(() => apply(zuletzt)) : null;
     watch?.observe(root, { attributes: true, attributeFilter: ["class"] });
-    window.addEventListener("zoe-color", apply);
+    window.addEventListener("zoe-color", onColor);
     window.addEventListener("storage", apply);
     return () => {
       watch?.disconnect();
-      window.removeEventListener("zoe-color", apply);
+      root.removeAttribute("data-zoe-color-scope");
+      window.removeEventListener("zoe-color", onColor);
       window.removeEventListener("storage", apply);
       // Codex-P2: den aktuellen Website-Modus herstellen, nicht den Zustand vom Seitenaufruf
       const m = siteMode(() => window.localStorage.getItem("theme"),

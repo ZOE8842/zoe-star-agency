@@ -42,3 +42,15 @@ test("S3: \"Gespeichert\" steht nicht mehr für vier Dinge", () => {
     [ui, "'Erfasste LIVEs'"], [ui, "<strong>Meine Supporter-Liste</strong>"]]) assert.ok(src.includes(s), s);
   assert.doesNotMatch(sup + ui, /Gespeicherte Supporter|Gespeicherte Treffer|Gespeichert in den letzten|Gespeicherte LIVEs|gespeicherte Liste/);
 });
+
+test("Codex out67: Messzeit in Meine Creator (standText) mit Datum ab Tageswechsel, Berliner Zeit", () => {
+  const mc = fs.readFileSync("vendor/zoe-ui/src/meine-creator.js", "utf8").replace(/\r/g, "");
+  const i = mc.indexOf("function berlinHm(t)"); const j = mc.indexOf("\n", i);
+  const NOW = Date.parse("2026-12-26T07:30:00Z");
+  const RealDate = Date;
+  class D extends RealDate { constructor(...a) { super(...(a.length ? a : [NOW])); } static now() { return NOW; } }
+  const berlinHm = new Function("Date", mc.slice(i, j) + "\nreturn berlinHm;")(D);
+  assert.equal(berlinHm(Date.parse("2026-12-26T06:10:00Z")), "07:10");
+  assert.equal(berlinHm(Date.parse("2026-12-25T21:12:00Z")), "25.12. 22:12");
+  assert.match(mc, /const hm=Number\.isFinite\(s\.at\)\?berlinHm\(s\.at\):'unbekannt';/);
+});
