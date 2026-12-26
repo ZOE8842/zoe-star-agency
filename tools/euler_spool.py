@@ -1284,13 +1284,17 @@ def _klasse(e: BaseException) -> str:
     return "netz"
 
 
-def sende_offene(spool: Spool, senden, *, max_buendel: int = 50, vor_netz=None) -> dict:
+def sende_offene(spool: Spool, senden, *, max_buendel: int = 50, vor_netz=None, nur_sicher: bool = False) -> dict:
     """ENTWURF Sender-Lauf. senden(teil) -> Antwort-dict; wirft Abgelehnt oder SendeFehler(status)
     oder eine beliebige Ausnahme (Netz). Kein Wiederholen in der Schleife."""
     erg = {"bestaetigt": 0, "offen": 0, "fehlgeschlagen": 0, "quarantaene": 0, "watch_unvollstaendig": 0,
            "abgleich_fehler": 0, "wiederholt": 0, "quarantaene_bestand": 0, "gesperrt": False,
            "fehler": None, "risiko": False, "abgleiche": [], "bestaetigt_meta": [], "zf_zurueckgestellt": 0,
            "zf_gruende": []}
+    if nur_sicher is True:
+        # out48 (VERSANDREST-0450): Restversand nur mit vollstaendiger Pruefung (watch_complete True) und ohne
+        # ungeklaerten Teil ("unterwegs"); beides wird VOR jedem Netzaufruf geprueft.
+        erg["zurueckgehalten"], erg["ungeklaert"] = 0, 0
     try:
         spool._ordner_pruefen()
     except SpoolFehler:
@@ -1300,7 +1304,7 @@ def sende_offene(spool: Spool, senden, *, max_buendel: int = 50, vor_netz=None) 
         erg["gesperrt"], erg["fehlgeschlagen"] = True, 1
         return erg
     try:
-        _sende(spool, senden, max_buendel, erg, vor_netz)
+        _sende(spool, senden, max_buendel, erg, vor_netz, nur_sicher)
     finally:
         try:
             spool._ort_unveraendert()                  # nach Netzaufrufen: nie einen getauschten Ordner auflisten
@@ -1329,9 +1333,9 @@ class _Gesperrt(Exception):
     """vor_netz() verweigert: lokaler Stopp vor dem Netzaufruf, keine Gift-Wertung."""
 
 
-def _sende(spool: Spool, senden, max_buendel: int, erg: dict, vor_netz=None) -> None:
+def _sende(spool: Spool, senden, max_buendel: int, erg: dict, vor_netz=None, nur_sicher: bool = False) -> None:
     try:
-        _sende_lauf(spool, senden, max_buendel, erg, vor_netz)
+        _sende_lauf(spool, senden, max_buendel, erg, vor_netz, nur_sicher)
     except _Stopp:
         erg["fehlgeschlagen"] += 1
         erg["fehler"] = erg["fehler"] or "ablage"
@@ -1341,7 +1345,7 @@ def _sende(spool: Spool, senden, max_buendel: int, erg: dict, vor_netz=None) -> 
         erg.pop("_bestand", None)
 
 
-def _sende_lauf(spool: Spool, senden, max_buendel: int, erg: dict, vor_netz=None) -> None:
+def _sende_lauf(spool: Spool, senden, max_buendel: int, erg: dict, vor_netz=None, nur_sicher: bool = False) -> None:
     try:
         buendel = spool.festlegen()                 # Journal, Temp-Reste, Zusammenfuehren, Bestand: eine Sperre
         status = spool._status_laden()
@@ -1393,6 +1397,17 @@ def _sende_lauf(spool: Spool, senden, max_buendel: int, erg: dict, vor_netz=None
         vorgeschichte = q["versuche"] > 0 or q["gift"] > 0
         arbeit.append((vorgeschichte, p.name, p, b, q))
     arbeit.sort(key=lambda x: (x[0], x[1]))
+    if nur_sicher is True:
+        # out48 Punkt 2: ein ungeklaerter Teil (Merker "unterwegs") sperrt den ganzen Restversand, kein Netzaufruf
+        if any(q["unterwegs"] is not None for _v, _n, _p, _b, q in arbeit):
+            erg["ungeklaert"] = 1
+            erg["offen"] += len(arbeit)
+            return
+        # out48 Punkt 1: unvollstaendige Pruefung (watch_complete nicht True) bleibt liegen, wird nicht gesendet
+        sicher = [x for x in arbeit if x[3]["meta"].get("watch_complete") is True]
+        erg["zurueckgehalten"] = len(arbeit) - len(sicher)
+        erg["offen"] += erg["zurueckgehalten"]
+        arbeit = sicher
 
     kandidat = None           # erstes Buendel mit Server-/Netz-/Antwortfehler (Quittung)
     zusatz_offen = False      # genau EIN weiteres, wirklich gesendetes Buendel nach einem Fehler
