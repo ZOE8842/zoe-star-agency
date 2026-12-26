@@ -82,6 +82,14 @@ export default function ImpressumPage() {
         </p>
       </Section>
 
+      <Section title="Schriften">
+        <p>
+          Diese Website nutzt die Schriften Inter und Playfair Display, lokal ausgeliefert, unter der SIL Open Font License 1.1:{" "}
+          <a href="/fonts/Inter-OFL.txt" className="text-champagne hover:underline">Lizenz Inter</a>,{" "}
+          <a href="/fonts/PlayfairDisplay-OFL.txt" className="text-champagne hover:underline">Lizenz Playfair Display</a>.
+        </p>
+      </Section>
+
       <p className="text-cream/40 text-xs mt-12">Stand: 17. Mai 2026</p>
     </article>
   );

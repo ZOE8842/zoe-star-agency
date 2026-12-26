@@ -13,25 +13,38 @@ import { createClient } from "@/lib/supabase/server";
 import { getEffectiveLocale } from "@/lib/i18n";
 import { RTL_LOCALES } from "@/lib/i18n/config";
 
-// Schriften lokal im Repo (app/fonts, Lizenz OFL dort beigelegt) statt next/font/google: kein Build hängt mehr
-// von einem Abruf bei Google ab (Builds 99 um 10:46 und 10:51 scheiterten daran). Quelle: google/fonts (OFL),
-// gleiche Achsen wie der bisherige Abruf (Inter wght 300–700, opsz 14; Playfair wght 400–900, normal und kursiv),
-// gleiche Schriftsysteme (Latein, Latein erweitert, Kyrillisch, Griechisch, Vietnamesisch), gleiche Variablen und display.
+// Schriften lokal im Repo (app/fonts) statt next/font/google: kein Build hängt mehr von einem Abruf bei Google ab
+// (Builds 99 um 10:46 und 10:51 scheiterten daran). Quelle: google/fonts, Lizenz SIL OFL 1.1 (Texte unter
+// public/fonts/*-OFL.txt, verlinkt im Impressum). Codex out71: die Originaldateien VOLLSTÄNDIG und unverändert
+// (kein Zuschneiden, keine Achsenbegrenzung, Namen unverändert), nur verlustfrei als woff2 verpackt.
+// Bisheriges Aussehen bleibt: Gewichte per Deklaration auf 300–700 (Inter) bzw. 400–900 (Playfair) begrenzt,
+// optische Größe von Inter fest auf 14 über font-optical-sizing: none (styles/globals.css).
+// Ausweichschriften mit den alten Maßen aus next/font/google (Inter Fallback, Playfair Display Fallback, globals.css).
 const inter = localFont({
-  src: [{ path: "./fonts/Inter-Variable.woff2", weight: "300 700", style: "normal" }],
+  src: [{ path: "./fonts/InterVariable.woff2", weight: "300 700", style: "normal" }],
   variable: "--font-inter",
   display: "swap",
-  adjustFontFallback: "Arial",
+  // Codex out71: gleiche Zeichenbereiche wie bisher bei Google (unicode-range in der Deklaration, Datei unverändert):
+  // Zeichen außerhalb (z. B. der Pfeil U+2192) kommen wie vorher aus der Ausweichschrift, das Aussehen bleibt gleich.
+  declarations: [{ prop: "unicode-range", value: "U+100-2BA, U+102-103, U+110-111, U+128-129, U+131, U+152-153, U+168-169, U+1A0-1A1, U+1AF-1B0, U+1C80-1C8A, U+1D00-1DBF, U+1E00-1E9F, U+1EA0-1EF9, U+1EF2-1EFF, U+1F??, U+2000-206F, U+2020, U+20A0-20AB, U+20AB, U+20AC, U+20AD-20C0, U+20B4, U+2113, U+2116, U+2122, U+2191, U+2193, U+2212, U+2215, U+2BB-2BC, U+2BD-2C5, U+2C6, U+2C60-2C7F, U+2C7-2CC, U+2CE-2D7, U+2DA, U+2DC, U+2DD-2FF, U+2DE0-2DFF, U+300-301, U+301, U+303-304, U+304, U+308, U+308-309, U+323, U+329, U+370-377, U+37A-37F, U+384-38A, U+38C, U+38E-3A1, U+3A3-3FF, U+400-45F, U+460-52F, U+490-491, U+4B0-4B1, U+??, U+A640-A69F, U+A720-A7FF, U+FE2E-FE2F, U+FEFF, U+FFFD" }],
+  fallback: ["Inter Fallback"],
+  adjustFontFallback: false,
 });
 
 const playfair = localFont({
   src: [
-    { path: "./fonts/PlayfairDisplay-Variable.woff2", weight: "400 900", style: "normal" },
-    { path: "./fonts/PlayfairDisplay-Italic-Variable.woff2", weight: "400 900", style: "italic" },
+    { path: "./fonts/PlayfairDisplayVariable.woff2", weight: "400 900", style: "normal" },
+    { path: "./fonts/PlayfairDisplayItalicVariable.woff2", weight: "400 900", style: "italic" },
   ],
   variable: "--font-playfair",
   display: "swap",
-  adjustFontFallback: "Times New Roman",
+  // Codex out71: nur Inter wird vorgeladen (Fließtext); Playfair lädt bei Bedarf
+  preload: false,
+  // Codex out71: gleiche Zeichenbereiche wie bisher bei Google (unicode-range in der Deklaration, Datei unverändert):
+  // Zeichen außerhalb (z. B. der Pfeil U+2192) kommen wie vorher aus der Ausweichschrift, das Aussehen bleibt gleich.
+  declarations: [{ prop: "unicode-range", value: "U+100-2BA, U+102-103, U+110-111, U+128-129, U+131, U+152-153, U+168-169, U+1A0-1A1, U+1AF-1B0, U+1D00-1DBF, U+1E00-1E9F, U+1EA0-1EF9, U+1EF2-1EFF, U+2000-206F, U+2020, U+20A0-20AB, U+20AB, U+20AC, U+20AD-20C0, U+2113, U+2116, U+2122, U+2191, U+2193, U+2212, U+2215, U+2BB-2BC, U+2BD-2C5, U+2C6, U+2C60-2C7F, U+2C7-2CC, U+2CE-2D7, U+2DA, U+2DC, U+2DD-2FF, U+300-301, U+301, U+303-304, U+304, U+308, U+308-309, U+323, U+329, U+400-45F, U+490-491, U+4B0-4B1, U+??, U+A720-A7FF, U+FEFF, U+FFFD" }],
+  fallback: ["Playfair Display Fallback"],
+  adjustFontFallback: false,
 });
 
 export const metadata: Metadata = {

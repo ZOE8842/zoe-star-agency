@@ -889,6 +889,13 @@
   to   { opacity: 0.12; }
 }
 
+/* Schriften lokal (app/layout.tsx, Lizenz SIL OFL 1.1: /fonts/Inter-OFL.txt, /fonts/PlayfairDisplay-OFL.txt).
+   Inter ist vollständig mit opsz-Achse eingebunden; die optische Größe bleibt wie bisher fest auf 14. */
+*, ::before, ::after { font-optical-sizing: none; } /* alle Elemente: Formularfelder setzen den Wert sonst über die Browser-Vorgabe auf auto */
+/* Ausweichschriften mit denselben Maßen wie bisher aus next/font/google (kein Springen beim Nachladen). */
+@font-face { font-family: "Inter Fallback"; src: local("Arial"); ascent-override: 90.44%; descent-override: 22.52%; line-gap-override: 0%; size-adjust: 107.12%; }
+@font-face { font-family: "Playfair Display Fallback"; src: local("Times New Roman"); ascent-override: 97.25%; descent-override: 22.56%; line-gap-override: 0%; size-adjust: 111.26%; }
+
 /* ZOE-UI 1.0 (Admin-Ansichten unter /portal/admin/zoe): DM Sans, lokal aus
    /zoe-ui/ (Lizenz: public/zoe-ui/OFL.txt). Familie "DM" wie in zoe.js. */
 @font-face { font-family: DM; src: url("/zoe-ui/DMSans_400Regular.ttf") format("truetype"); font-weight: 400; font-display: swap; }
