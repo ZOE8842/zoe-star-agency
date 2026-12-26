@@ -21,8 +21,17 @@ class Steuerdaten(unittest.TestCase):
             e._kontrollstatus(signal(status=dict(metrics=list(range(600)), connected=True),
                                      **{"count"+str(n):403 for n in range(500)}))
             e._kontrollstatus(signal(timestamps=[401]*500, values=[403]*300, viewerCount=429))
-            with self.assertRaisesRegex(e.EulerUngeprueft, "invalid_status"):
-                e._kontrollstatus(signal(status=["ok"]*257))
+            e._kontrollstatus(signal(status=["ok"]*257))
+            e._kontrollstatus(signal(workers=[dict(status="ok") for _ in range(500)]))
+            e._kontrollstatus(signal(status=dict(connection=[True], values=[1, 2, 3])))
+            with self.assertRaisesRegex(e.EulerUngeprueft, "ablehnungshinweis"):
+                e._kontrollstatus(signal(status=["ok"]*500+[401]))
+            with self.assertRaisesRegex(e.EulerUngeprueft, "anbieter_fehler"):
+                e._kontrollstatus(signal(workers=[dict(status="ok")]*500+[dict(status=4555)]))
+            for value, grund in ((401,"ablehnungshinweis"),("authentication failed","ablehnungshinweis"),
+                                 (4555,"anbieter_fehler")):
+                with self.subTest(value=value), self.assertRaisesRegex(e.EulerUngeprueft, grund):
+                    e._kontrollstatus(signal(status=dict(data=dict(extra=[True, value]))))
 
     def test_strukturierte_steuerdaten_mit_zwischenknoten(self):
         for typ in ("heartbeat", "workerInfo"):

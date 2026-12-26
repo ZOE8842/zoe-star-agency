@@ -815,14 +815,13 @@ def _empfangsframe(raw):
 
 def _wartungsstatus(obj, typ, statusfelder, fehlerfelder, textfelder):
     """Heartbeat und Worker-Metadaten. Nur Steuerfelder prüfen, keine Messwerte."""
-    # Der Decoder begrenzt das gesamte Frame auf 1 MB. Für die zusätzliche
-    # Komplexitätsgrenze zählen nur tatsächliche Steuersignale, keine Messreihen.
+    # Der Socket begrenzt das Frame auf 1 MB. Iterativ in nur einem Durchgang
+    # verarbeiten, unabhängig von der Anzahl erfolgreicher Worker.
     offen = [(obj, 0, "data", False)]
     felder = set((*statusfelder, *fehlerfelder, *textfelder, "data", "statusText", "detail"))
-    metadaten = {"metrics", "timestamps", "samples", "viewercount", "counters", "measurements",
+    metadaten = {"metrics", "timestamps", "samples", "values", "viewercount", "counters", "measurements",
                  "statistics", "stats", "regions", "versions", "workerids", "tags"}
     fehler = False
-    anzahl = 0
     while offen:
         wert, tiefe, name, struktur = offen.pop()
         if isinstance(wert, (dict, list)):
@@ -830,26 +829,28 @@ def _wartungsstatus(obj, typ, statusfelder, fehlerfelder, textfelder):
                 fehler = True
             if isinstance(wert, list):
                 for teil in wert:
-                    if isinstance(teil, (dict, list)) or struktur:
+                    if isinstance(teil, (dict, list)) or struktur or name == "data":
                         offen.append((teil, tiefe + 1, name, struktur))
                 continue
             for feld, teil in wert.items():
                 if tiefe == 0 and feld == "messages":
                     continue  # Einzelmeldungen prüft _kontrollstatus ihrem Typ entsprechend.
                 if feld in felder:
-                    offen.append((teil, tiefe + 1, feld, True))
+                    # "data" ist transparent, auch innerhalb eines Statusobjekts.
+                    offen.append((teil, tiefe + 1, feld, struktur or feld != "data"))
                 elif isinstance(teil, (dict, list)):
                     # Struktur unabhängig vom Namen lesen. Nur explizite Messlisten
                     # verlieren den Statuskontext für ihre skalaren Einträge.
                     pruefen = feld.casefold() not in metadaten and (
-                        (struktur and name != "data") or feld in ("connection", "transport", "response", "cause"))
+                        struktur or feld.casefold() in ("connection", "transport", "response", "cause"))
                     offen.append((teil, tiefe + 1, "listeneintrag", pruefen))
             continue
         if wert is None or wert is False or wert == "":
             continue
-        anzahl += 1
-        if tiefe > 11 or anzahl > 256:
+        if tiefe > 11:
             raise EulerUngeprueft("invalid_status")
+        if wert is True and name == "listeneintrag":
+            continue  # Verbindungsindikator, niemals ein Raum- oder Erfolgsbeleg.
         if type(wert) not in (str, int):
             raise EulerUngeprueft("invalid_status")
         if _ablehnungstext(wert):
