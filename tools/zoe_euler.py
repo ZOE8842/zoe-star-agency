@@ -263,6 +263,12 @@ def _raumabweichung(soll, ist):
     return art + "_anders"
 
 
+def _null_raum(wert):
+    """NULLRAUM-0540 (Bauleitung 26.12.): "0" bzw. 0 ist eine fehlende Raumangabe, nie Beleg, nie Abweichung.
+    Wahrheitswerte zaehlen nicht als Null (False == 0 in Python)."""
+    return wert == "0" or (type(wert) is int and wert == 0)
+
+
 def _nachrichtengruppe(kind):
     if kind == "room.status":
         return "status"
@@ -418,7 +424,7 @@ class Room:
         if kind == "room.status":
             if not isinstance(data, dict):
                 raise RuntimeError("invalid_status")
-            if data.get("roomId") not in (None, self.base["room_id"]):
+            if not _null_raum(data.get("roomId")) and data.get("roomId") not in (None, self.base["room_id"]):
                 self._falscher_raum("status", kind, data["roomId"], realtime)
             if data.get("state") not in ("connecting", "connected"):
                 raise RuntimeError("room_stopped")
@@ -428,7 +434,8 @@ class Room:
         # sonst Stopp. Raumbeleg zaehlt weiter nur aus den unterstuetzten Typen.
         if isinstance(kind, str) and kind.startswith("Webcast") and isinstance(data, dict):
             header = data.get("common")
-            if isinstance(header, dict) and header.get("roomId") not in (None, self.base["room_id"]):
+            if (isinstance(header, dict) and not _null_raum(header.get("roomId"))
+                    and header.get("roomId") not in (None, self.base["room_id"])):
                 self._falscher_raum("webcast", kind, header["roomId"], realtime)
         if kind == "roomInfo":
             if realtime and self.lesezeit is not None:
@@ -445,6 +452,10 @@ class Room:
             self.stats["ignored"] += 1
             return
         common = data["common"]
+        if _null_raum(common["roomId"]):
+            # NULLRAUM-0540: fehlende Raumangabe -> kein Beleg, kein Ereignis, kein Hostbeleg, keine Abweichung
+            self.stats["raum_null"] += 1
+            return
         if common["roomId"] != self.base["room_id"]:
             self._falscher_raum("beleg", kind, common["roomId"], realtime)
         # EULER-STATUS-TEST-0641: Raumbeleg = Webcast-Nachricht mit passender common.roomId. room.status,
