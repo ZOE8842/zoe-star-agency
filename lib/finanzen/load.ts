@@ -10,6 +10,9 @@ import { buildFinanceMonth, pickOfficial, type FinanceMonth, type MarketOf, type
 export interface FinanceLoad {
   data: FinanceMonth;
   lastSyncedAt: string | null;
+  /** Pruefauftrag 26.12.: Stand je Quelle (jüngster Stempel der Creator-Werte bzw. der Monatswerte) */
+  creatorAt: string | null;
+  monthlyAt: string | null;
   official: Official[]; // offizieller Backstage-Stand je Region (0067), leer wenn keiner vorliegt
   officialError: boolean;
 }
@@ -58,5 +61,10 @@ export async function loadFinanceMonth(sb: SupabaseClient, month: string, curren
     metrics?.lastSyncedAt ?? "",
   ].filter(Boolean).sort();
   const official = overview.error ? [] : pickOfficial((overview.data ?? []) as OfficialRow[], month);
-  return { data, lastSyncedAt: stamps.at(-1) ?? null, official, officialError: !!overview.error };
+  const creatorStamps = ((summary.error ? [] : summary.data) as { revenue_synced_at?: string | null }[])
+    .map((r) => r.revenue_synced_at ?? "").filter(Boolean).sort();
+  return { data, lastSyncedAt: stamps.at(-1) ?? null, creatorAt: creatorStamps.at(-1) ?? null,
+    // Codex-P2: nur aus erfolgreich gelesenen Monatszeilen, nicht aus Umsatzzeilen gemischt
+    monthlyAt: metrics && !metrics.monthlyError ? ([...monthly.values()].map((m) => m.synced_at ?? "").filter(Boolean).sort().at(-1) ?? null) : null,
+    official, officialError: !!overview.error };
 }

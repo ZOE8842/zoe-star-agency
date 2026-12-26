@@ -488,7 +488,13 @@ function mount(el,api,opts={}){
    // Codex-P2 (B3/B4): auch ohne Kennzahlen steht Jetzt LIVE als Zeile mit eigener Messzeit
    return hero+indHtml+srcLine({...d,stale:overviewStale},'Backstage Tageskarte '+b.market)+`<div class="tiles">${tilesFor(OV_KEYS.filter(k=>k!=='liveNow'))}</div>`+liveNowRow;
  }
- const kpis=ind.map(i=>`<div class="tile" role="listitem"><small>${esc(i.label)}</small><strong>${esc(uval(i.value,i.unit))}</strong><small class="why" title="${esc(vsYesterday(i))}">${/* Hotfix 7.1.4: nur der Wert von gestern, keine Prozent-Veraenderung */i.same!=null?'gestern '+esc(uval(i.same,i.unit)):i.value==null?'kein Wert in der Messung':'gestern: –'}</small>${/* B4 (AUFTEILUNG-2212): Quelle und Messzeit am Wert; Warnungen (REGEL-0646) bleiben in der Zeile darunter */''}<small class="why src">Backstage · Stand&nbsp;${Number.isFinite(iT)?esc(bhm(iT)):'unbekannt'}</small></div>`).join('');
+ /* Pruefauftrag Handy-Fotos 26.12.: Backstage meldet teils mehr gueltige als gesamte LIVEs (gleiche Messung).
+    Werte bleiben unveraendert; an den Kacheln steht ein Hinweis, damit der Widerspruch erklaert ist. */
+ const kv=k=>{const x=ind.find(i=>i.key===k);return x&&typeof x.value==='number'?x.value:null};
+ const gtCnt=kv('agency_valid_live_ucnt_f0d0htn')!=null&&kv('agency_live_ucnt_f0d0htn')!=null&&kv('agency_valid_live_ucnt_f0d0htn')>kv('agency_live_ucnt_f0d0htn');
+ const gtRate=kv('agency_valid_live_rate_f0d0htn')!=null&&kv('agency_live_rate_f0d0htn')!=null&&kv('agency_valid_live_rate_f0d0htn')>kv('agency_live_rate_f0d0htn');
+ const gtNote=k=>(gtCnt&&(k==='agency_live_ucnt_f0d0htn'||k==='agency_valid_live_ucnt_f0d0htn'))||(gtRate&&(k==='agency_live_rate_f0d0htn'||k==='agency_valid_live_rate_f0d0htn'))?'<small class="why gt">Backstage zählt gültige LIVEs getrennt (gültig größer als gesamt gemeldet)</small>':'';
+ const kpis=ind.map(i=>`<div class="tile" role="listitem"><small>${esc(i.label)}</small><strong>${esc(uval(i.value,i.unit))}</strong><small class="why" title="${esc(vsYesterday(i))}">${/* Hotfix 7.1.4: nur der Wert von gestern, keine Prozent-Veraenderung */i.same!=null?'gestern '+esc(uval(i.same,i.unit)):i.value==null?'kein Wert in der Messung':'gestern: –'}</small>${/* B4 (AUFTEILUNG-2212): Quelle und Messzeit am Wert; Warnungen (REGEL-0646) bleiben in der Zeile darunter */''}${gtNote(i.key)}<small class="why src">Backstage · Stand&nbsp;${Number.isFinite(iT)?esc(bhm(iT)):'unbekannt'}</small></div>`).join('');
  /* Codex-P2: eine Overview-Kachel entfaellt nur, wenn die Kennzahl sie mit Wert ersetzt; uebrige Kacheln
     behalten ihre eigene (aeltere) Messzeit samt Veraltet-Hinweis */
  const byKey=Object.fromEntries(items.map(i=>[i.key,i]));

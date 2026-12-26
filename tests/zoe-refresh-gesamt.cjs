@@ -87,11 +87,15 @@ async function run(b,width,watch=0){
  await firstPost
  await page.locator('[data-zoe-refresh][aria-busy=true]').waitFor()
  assert.equal(requests[0]?.market,'DE','DE-Ansicht muss trotz FR-Cookie den DE-Auftrag senden')
- const status=page.locator('#root [role=status]')
+ const status=page.locator('[data-refresh-status-text]')
  const checkStatus=async()=>{
    const h=await page.locator('header').boundingBox()
    const s=await status.boundingBox()
    assert.ok(s && h && s.y>=h.y+h.height && s.x>=0 && s.x+s.width<=width+.1,'status under header '+width+' watch='+watch)
+   // Handy-Fotos 26.12.: Meldung im Fluss, der folgende Inhalt beginnt darunter (nichts verdeckt)
+   const frei=await status.evaluate(e=>{const host=e.closest('[data-refresh-status]');const nx=host&&host.nextElementSibling;if(!nx)return true;
+     return getComputedStyle(e).position!=='fixed'&&nx.getBoundingClientRect().top>=e.getBoundingClientRect().bottom-0.5})
+   assert.ok(frei,'status covers nothing '+width)
  }
  await checkStatus()
  await page.getByText('Haupt-PC quittiert · 12:06 Uhr').waitFor({timeout:9500})
@@ -181,7 +185,7 @@ async function classicMarket(b){
   assert.equal(await btn.getAttribute('title'),'Markt wählen')
   await page.waitForFunction(()=>window.hints===1)
   await page.evaluate(()=>window.hideHint())
-  await page.waitForFunction(()=>document.querySelector('#root [role=status]').style.opacity==='0')
+  await page.waitForFunction(()=>document.querySelector('[data-refresh-status-text]').style.opacity==='0')
   await page.evaluate(()=>{window.tick();document.dispatchEvent(new Event('visibilitychange'))})
   await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve()))))
   assert.equal(await page.evaluate(()=>window.hints),1,'kein erneuter Hinweis ohne Wechsel')

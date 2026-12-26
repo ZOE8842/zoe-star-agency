@@ -198,6 +198,12 @@ function monthLabel(m: string | null): string | null {
 
 // ── Tag ────────────────────────────────────────────────────────────────────
 
+// Uhrzeit Berlin fuer Hinweise (fehlende Zeit ausdruecklich "unbekannt")
+const hmBerlin = (iso: string | null | undefined): string =>
+  iso && Number.isFinite(Date.parse(iso))
+    ? new Date(iso).toLocaleTimeString("de-DE", { timeZone: "Europe/Berlin", hour: "2-digit", minute: "2-digit" })
+    : "unbekannt";
+
 function daySection(snap: DashSnapshot, p: DashParsed, delta: HourDelta, now: number): DashSection {
   const t = Date.parse(snap.scraped_at);
   const age = Number.isFinite(t) ? Math.max(0, Math.floor((now - t) / 60_000)) : null;
@@ -253,7 +259,8 @@ function daySection(snap: DashSnapshot, p: DashParsed, delta: HourDelta, now: nu
         // Codex P1: gleiche gerundete Werte beweisen keinen Nullzuwachs
         state: approx ? "rounded" : delta.diamonds === 0 ? "zero" : "exact",
         ...(approx ? { step: err * 2 } : {}),
-        note: `Differenz über ${delta.minutes} Min.` + (approx ? `, aus gerundeten Karten (±${err.toLocaleString("de-DE")})` : ""),
+        // Pruefauftrag Handy-Fotos 26.12.: beide Messzeiten und Quelle nennen (Wert unveraendert)
+        note: `laut Backstage · Übersicht ${hmBerlin(snap.scraped_at)} minus ${hmBerlin(delta.previousAt)} (${delta.minutes} Min.)` + (approx ? `, aus gerundeten Karten (±${err.toLocaleString("de-DE")})` : ""),
         period: "seit dem Stand davor",
         source: SRC_DAY,
       });

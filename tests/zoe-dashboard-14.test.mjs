@@ -201,3 +201,13 @@ test('Codex R2 P3: Kachel Jetzt LIVE öffnet Meine Creator', () => {
   const ui = readFileSync(new URL('../vendor/zoe-ui/src/ui.js', import.meta.url), 'utf8')
   assert.ok(ui.includes(`m.key==='liveNow'?\`<button type="button" data-a="go-own"`))
 })
+
+test('Handy-Fotos 26.12.: "Letzte Stunde" nennt Quelle und beide Messzeiten, Wert unverändert', async () => {
+  const {buildDashboard} = await load()
+  const b = buildDashboard('DE', snap(), parsed(), {...delta, previousAt: '2026-12-19T19:59:00.000Z'}, at('2026-12-19T21:10:00Z'))
+  const h = m(b.day.metrics, 'hour')
+  assert.equal(h.value, delta.diamonds)
+  assert.match(h.note, /^laut Backstage · Übersicht \d\d:\d\d minus 20:59 \(60 Min\.\)/)
+  const u = buildDashboard('DE', snap(), parsed(), {...delta, previousAt: null}, at('2026-12-19T21:10:00Z'))
+  assert.match(m(u.day.metrics, 'hour').note, /minus unbekannt/)
+})

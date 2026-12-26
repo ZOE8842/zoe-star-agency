@@ -174,3 +174,27 @@ test('R2: Grund je fehlender Umsatzzeile, Markt nur aus Backstage-Meta, Creator-
   assert.equal(d.creatorRevenue.v, null)
   assert.match(d.creatorRevenue.why, /keine Quelle/)
 })
+
+test('Handy-Fotos 26.12. (Vorschlag): Stand je Quelle mit Alter, veraltet ab 14 Std., klare Marktangabe', () => {
+  const now = Date.parse('2026-12-26T03:28:00Z')
+  const a = f.standAngabe('2026-12-25T00:33:30Z', now)
+  assert.match(a.text, /^Stand 25\.12\.26, 01:33 \(vor 26 Std\.\)$/)
+  assert.equal(a.veraltet, true)
+  const b = f.standAngabe('2026-12-25T15:00:00Z', now)
+  assert.equal(b.veraltet, false, '12 Std. sind im Takt')
+  assert.deepEqual(f.standAngabe(null, now), {text: 'Stand unbekannt', veraltet: true})
+  const page = read('app/portal/admin/finanzen/page.tsx')
+  assert.doesNotMatch(page, /Markt – \(/)
+  assert.match(page, /Markt: alle Creator \(nicht nach Flagge getrennt; \{data\.market\.why\}\)/)
+  assert.match(page, /Creator-Werte \{standCreator\.text\}\{standCreator\.veraltet && <strong> · veraltet<\/strong>\}/)
+  assert.match(page, /Monatswerte \{standMonat\.text\}/)
+})
+
+test('Codex zu Vorschlag Finanzen: Zukunftsstempel unplausibel, Monatsstand nur aus Monatszeilen', () => {
+  const now = Date.parse('2026-12-26T03:28:00Z')
+  assert.deepEqual(f.standAngabe('2026-12-27T03:28:00Z', now), {text: 'Stand unplausibel (Zeit in der Zukunft)', veraltet: true})
+  assert.equal(f.standAngabe('2026-12-26T03:30:00Z', now).veraltet, false, 'kleine Uhrabweichung ist kein Fehler')
+  const load = read('lib/finanzen/load.ts')
+  assert.match(load, /monthlyAt: metrics && !metrics\.monthlyError \? \(\[\.\.\.monthly\.values\(\)\]\.map\(\(m\) => m\.synced_at/)
+  assert.doesNotMatch(load, /monthlyAt: metrics\?\.lastSyncedAt/)
+})

@@ -7,11 +7,14 @@ import {readFileSync} from 'node:fs'
 const src = readFileSync(new URL('../components/zoe-ui/RefreshButton.tsx', import.meta.url), 'utf8').replace(/\r\n/g, '\n')
 
 test('RefreshButton: ResizeObserver nur nach Pruefung auf Vorhandensein, sonst Rueckfall auf resize', () => {
-  const pruef = src.indexOf('typeof ResizeObserver === "undefined"')
+  // Vorschlag 26.12. (Statusmeldung im Fluss): die Kopfhoehen-Messung entfaellt. Gibt es wieder einen
+  // ResizeObserver, muss er weiter nur nach der Pruefung auf Vorhandensein erzeugt werden.
   const neu = src.indexOf('new ResizeObserver(')
-  assert.ok(pruef > 0, 'Pruefung fehlt')
-  assert.ok(neu > pruef, 'ResizeObserver wird vor der Pruefung erzeugt')
-  const zweig = src.slice(pruef, neu)
-  assert.match(zweig, /addEventListener\("resize", measure\)/)
-  assert.match(zweig, /removeEventListener\("resize", measure\)/)
+  if (neu < 0) {
+    assert.doesNotMatch(src, /position:"fixed"/, 'Statusmeldung schwebt nicht mehr')
+    assert.match(src, /data-refresh-status/)
+    return
+  }
+  const pruef = src.indexOf('typeof ResizeObserver === "undefined"')
+  assert.ok(pruef > 0 && neu > pruef, 'ResizeObserver wird vor der Pruefung erzeugt')
 })

@@ -9,7 +9,7 @@ import Link from "next/link";
 import { requireAdmin } from "@/lib/supabase/auth-helpers";
 import { hasLiveAccess } from "@/lib/live/access-once";
 import { berlinDate } from "@/lib/push/time";
-import { officialGap, pickMonth, shiftMonth, type Cell, type Total } from "@/lib/finanzen/core";
+import { officialGap, pickMonth, shiftMonth, standAngabe, type Cell, type Total } from "@/lib/finanzen/core";
 import { loadFinanceMonth } from "@/lib/finanzen/load";
 import styles from "./finanzen.module.css";
 
@@ -40,7 +40,11 @@ export default async function FinanzenPage({ searchParams }: { searchParams: Pro
   }
   const current = berlinDate(new Date()).slice(0, 8) + "01";
   const month = pickMonth((await searchParams).monat, current);
-  const { data, lastSyncedAt, official, officialError } = await loadFinanceMonth(supabase, month, current);
+  const { data, creatorAt, monthlyAt, official, officialError } = await loadFinanceMonth(supabase, month, current);
+  // Pruefauftrag 26.12.: Stand je Quelle statt eines gemeinsamen jüngsten Stempels
+  const jetzt = Date.now();
+  const standCreator = standAngabe(creatorAt, jetzt);
+  const standMonat = standAngabe(monthlyAt, jetzt);
   const gap = officialGap(official, data.totals.agency.sum);
   const at = (s: string | null) => (s ? new Date(s).toLocaleString("de-DE", { timeZone: "Europe/Berlin", dateStyle: "short", timeStyle: "short" }) : "–");
   const prev = shiftMonth(month, -1), next = shiftMonth(month, 1);
@@ -56,9 +60,10 @@ export default async function FinanzenPage({ searchParams }: { searchParams: Pro
           {next <= current && <Link href={`?monat=${next.slice(0, 7)}`}>{monthLabel(next)} ›</Link>}
         </nav>
         <small>
-          Nur Ist-Werte aus Backstage · Prognose getrennt · Stand{" "}
-          {lastSyncedAt ? new Date(lastSyncedAt).toLocaleString("de-DE", { timeZone: "Europe/Berlin", dateStyle: "short", timeStyle: "short" }) : "–"}
-          {" "}· Markt – ({data.market.why})
+          Nur Ist-Werte aus Backstage · Prognose getrennt
+          <br />Creator-Werte {standCreator.text}{standCreator.veraltet && <strong> · veraltet</strong>}
+          {" "}· Monatswerte {standMonat.text}{standMonat.veraltet && <strong> · veraltet</strong>}
+          <br />Markt: alle Creator (nicht nach Flagge getrennt; {data.market.why})
         </small>
       </header>
 
