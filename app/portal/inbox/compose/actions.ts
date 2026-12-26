@@ -52,10 +52,26 @@ export async function sendAdminNotice(input: AdminNotice) {
       .eq("email", email).in("role", ["creator", "manager", "admin"]).eq("status", "active").maybeSingle();
     if (result.error || !result.data?.id) return denied;
     recipientId = result.data.id;
+    // A9-Nachtrag (04, 26.12.): profiles.email kann das Konto selbst aendern. Ein Treffer gilt nur, wenn die Adresse
+    // auch die bestaetigte Anmeldeadresse genau dieses Kontos ist (Auth, nur serverseitig lesbar). Sonst koennte ein
+    // Konto eine fremde Adresse eintragen und eine Admin-Nachricht auf sich umleiten.
+    if (!(await loginEmailMatches(recipientId, email))) return denied;
   } catch {
     return denied;
   }
   return deliver({ subject, body, recipientId }, notice);
+}
+
+async function loginEmailMatches(id: string, email: string): Promise<boolean> {
+  const admin = createSrvClient(
+    process.env.NEXT_PUBLIC_SUPABASE_URL!,
+    process.env.SUPABASE_SERVICE_ROLE_KEY!,
+    { auth: { autoRefreshToken: false, persistSession: false } },
+  );
+  const { data, error } = await admin.auth.admin.getUserById(id);
+  const login = data?.user;
+  return !error && login?.id === id && typeof login.email === "string" && !!login.email_confirmed_at &&
+    login.email.trim().toLowerCase() === email.toLowerCase();
 }
 
 export async function sendMessage(args: SendArgs) {
