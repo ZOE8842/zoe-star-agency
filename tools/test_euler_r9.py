@@ -155,6 +155,21 @@ class R9Pruefer(TA.Aufrufer):
         self.assertFalse((self.halt_ordner / A.HALT_DATEI).exists())
         self.assertFalse((self.kontroll / A.HALT_DATEI).exists())
 
+    def test_raumwechsel_laesst_zweiten_markt_zu(self):
+        self.zuteilen([TA.raum("DE", "12345678901234567"), TA.raum("FR")])
+        class Wechsel(TA.FakeZE):
+            def euler_einmal(s, room, *a, **k):
+                if room.base["market"] == "DE":
+                    s.aufrufe += 1
+                    return dict(zustand="euler_ungeprueft", grund="raum_gewechselt", raumbeleg=False)
+                return super().euler_einmal(room, *a, **k)
+        ze = Wechsel()
+        erg = self.lauf(ze, max_raeume=2)
+        self.assertEqual(ze.aufrufe, 2)
+        self.assertIn("raum_gewechselt", self.alarme)
+        self.assertFalse(erg["halt"])
+        self.assertFalse((self.kontroll / A.HALT_DATEI).exists())
+
     # P3-5: "verbunden" nur mit Raumbeleg is True
     def test_verbunden_ohne_raumbeleg_ist_halt(self):
         self.zuteilen([TA.raum()])

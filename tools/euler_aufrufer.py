@@ -995,12 +995,14 @@ def lauf(*, aktiv, ze, spool: S.Spool, kontroll_ordner, halt_ordner, zuteilung_p
             if not _reparatur_entfernen(kontroll_ordner, lauf_id, r["room_id"]):
                 alarm_fn("reparatur_nicht_entfernt")   # bleibt konservativ liegen -> naechster Lauf wertet ab
             if z != "verbunden":
-                # Nur den aktuellen Lauf beenden. Im naechsten Takt einen anderen
-                # Raum erlauben. Die Versuchs- und Kontingentbuchung bleibt bestehen.
+                # Buchungen bleiben bestehen. Nur bei eindeutig raumlokalen
+                # Ergebnissen darf der andere bereits zugeteilte Markt folgen.
                 halt = not einzelraum
                 if einzelraum:
                     ende = erg["grund"]
                     _sicher(lambda: alarm_fn(ende), None)
+                    if ende in ("raum_gewechselt", "raum_beendet") and not lauf_gesperrt:
+                        continue
                 break
         for info in markt.values():
             if info["soll"] and info["zustand"] is None:
