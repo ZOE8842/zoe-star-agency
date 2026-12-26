@@ -7,6 +7,36 @@ from test_zoe_euler import NOW, LIST, context, msg
 
 
 class Steuerdaten(unittest.TestCase):
+    def test_wartung_steuerdaten_auch_als_einzelmeldung(self):
+        for typ in ("heartbeat", "workerInfo"):
+            for d in (dict(message="authentication error"), dict(schemaVersion="v3", data=dict(status=403)),
+                      dict(data=dict(reason="verification needed")), dict(data=429)):
+                msg = dict(type=typ, data=d)
+                for frame in (msg, dict(messages=[msg])):
+                    with self.subTest(frame=frame), self.assertRaisesRegex(e.EulerUngeprueft, "ablehnungshinweis"):
+                        e._kontrollstatus(frame)
+        e._kontrollstatus(dict(type="heartbeat", data=NOW))
+        e._kontrollstatus(dict(type="workerInfo", data=dict(schemaVersion="v3")))
+
+    def test_statusfehler_neben_raumende(self):
+        for d in (dict(status="unexpected_failure"), dict(code=4555), dict(data=dict(statusCode=4555))):
+            signal = dict(type="room.status", data=dict(state="ended", **d))
+            with self.subTest(d=d), self.assertRaisesRegex(e.EulerUngeprueft, "anbieter_fehler"):
+                e._kontrollstatus(dict(messages=[signal]))
+        for m in ("verification needed", "verification is required", "verificationNeeded"):
+            with self.subTest(m=m), self.assertRaisesRegex(e.EulerUngeprueft, "ablehnungshinweis"):
+                e._kontrollstatus(dict(messages=[dict(type="room.status", data=dict(state="ended", message=m))]))
+
+    def test_harmloser_begleittext_braucht_endebeleg(self):
+        def meldung(**d):
+            return dict(messages=[dict(type="tiktok.disconnect", data=d)])
+        e._kontrollstatus(meldung(code=1000, message="normal closure"))
+        e._kontrollstatus(meldung(reason="Normal Closure", state="closed"))
+        with self.assertRaisesRegex(e.EulerUngeprueft, "anbieter_fehler"):
+            e._kontrollstatus(meldung(message="normal closure"))
+        with self.assertRaisesRegex(e.EulerUngeprueft, "ablehnungshinweis"):
+            e._kontrollstatus(meldung(code=1000, message="normal closure", reason="verification needed"))
+
     def test_lesezeit_vor_watchlistfilter_bis_zum_abbruch(self):
         room = context()
         room.connected = NOW

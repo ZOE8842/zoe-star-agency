@@ -780,7 +780,7 @@ def zustand(exc_or_result):
 
 def _ablehnungstext(text):
     muster = (r"(?i)\b(?:401|402|403|429|4401|4403|4429|unauthori[sz]ed|forbidden|denied|blocked|banned|rejected|quota|throttled)\b"
-              r"|\b(?:4030004|captcha|logout)\b|verification[ _-]?required"
+              r"|\b(?:4030004|captcha|logout)\b|verification[ _-]?(?:is[ _-]?)?(?:required|needed|failed|pending)"
               r"|rate[ _-]?limit|too many requests|invalid[ _-]?(?:api[ _-]?)?(?:key|token)|device[ _-]?blocked"
               r"|auth(?:entication|ori[sz]ation)?[ _-]?(?:error|failed|required|failure)|access[ _-]?(?:refused|denied)")
     ohne_url = re.sub(r"""(?i)(?:wss?|https?)://[^\s"',}]+""", "", str(text))
@@ -813,7 +813,8 @@ def _kontrollstatus(frame):
         typ = msg.get("type")
         if typ is not None and not isinstance(typ, str):
             raise EulerUngeprueft("invalid_status")
-        steuerung = typ in ("room.status", "error", "room.error", "tiktok.disconnect", "decodeError")
+        wartung = typ in ("heartbeat", "workerInfo")
+        steuerung = wartung or typ in ("room.status", "error", "room.error", "tiktok.disconnect", "decodeError")
         nutzdaten = isinstance(typ, str) and (typ.startswith("Webcast") or typ == "roomInfo")
         disconnect = typ == "tiktok.disconnect"
         ende_belegt = False
@@ -844,11 +845,21 @@ def _kontrollstatus(frame):
                     raise EulerUngeprueft("ablehnungshinweis")
                 if name in ("error", "errorMessage", "errorCode") and value not in (0, "0"):
                     fehler = True
+                if typ == "room.status" and name in statusfelder:
+                    # Nur ein nachgewiesenes Ende darf einen raumbezogenen 404 tragen.
+                    beendet = isinstance(data, dict) and data.get("state") in enden
+                    if (str(value) not in ("0", "200", "ok", "connecting", "connected", *enden)
+                            and not (beendet and str(value) in ("404", "1000", "4005", "4404"))):
+                        fehler = True
                 if disconnect and name in textfelder + statusfelder:
                     if value in enden:
                         ende_belegt = True
                     elif name in statusfelder and str(value) in ("1000", "4005", "4404"):
                         ende_belegt = True
+                    elif name in ("message", "reason") and re.fullmatch(
+                            r"normal[ _-]clos(?:ure|e)", str(value).strip(), re.I):
+                        # Begleittext allein ist kein Endebeleg.
+                        pass
                     elif name in textfelder or value not in (0, "0", 200, "200"):
                         fehler = True
                 if name in statusfelder and re.fullmatch(r"5\d\d", str(value)):
@@ -861,8 +872,11 @@ def _kontrollstatus(frame):
             obj = obj.get("data")
             if not isinstance(obj, dict):
                 if steuerung and obj is not None:
-                    if isinstance(obj, str) and _ablehnungstext(obj):
+                    if type(obj) in (str, int) and _ablehnungstext(obj):
                         raise EulerUngeprueft("ablehnungshinweis")
+                    if typ == "heartbeat" and type(obj) in (str, int) and re.fullmatch(r"[0-9]{10,16}", str(obj)):
+                        # Ein Zeitstempel im Heartbeat hat keinen Raumstatus.
+                        break
                     if obj not in enden:
                         fehler = True
                     elif disconnect:
