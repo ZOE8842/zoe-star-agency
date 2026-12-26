@@ -23,6 +23,19 @@ ROW = dict(source="euler", market="DE", room_id=ROOM, sec_uid=HOST, username="@T
 
 
 class HostFeed(unittest.TestCase):
+    def test_fr_master_in_de_feed(self):
+        fr = dict(ROOM_ROW, market="FR", in_master=True)
+        def proof(room, rows, team=()):
+            return a.host_aus_beleg(z._zeile(room, rows, team, AT) or {})
+        self.assertEqual(proof(fr, [ROW]), (HOST_ID, HOST))
+        self.assertEqual(proof(dict(fr, in_master=False), [ROW], {"test"}), (HOST_ID, HOST))
+        for flag in (None, False, 1, "true"):
+            self.assertEqual(proof(dict(fr, in_master=flag), [ROW]), (None, None))
+        for diff in (dict(source="other"), dict(_fr_suche=True), dict(market="XX"),
+                     dict(sec_uid="B"*24), dict(username="other"), dict(host_widerspruch=True)):
+            self.assertEqual(proof(fr, [dict(ROW, **diff)]), (None, None))
+        self.assertEqual(proof(fr, [ROW, dict(ROW, market="FR", host_id="123")]), (None, None))
+
     def test_rotation_without_owner_proof(self):
         rotation = []
         def rank(rooms, team, pending, now, limit, runde):

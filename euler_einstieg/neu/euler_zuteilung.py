@@ -77,7 +77,7 @@ def _versucht(kontroll: Path) -> set | None:
     return {x.split(":", 1)[1] for x in d["rooms"] if isinstance(x, str) and ":" in x}
 
 
-def _host_beleg(z: dict, zeilen: list) -> dict | None:
+def _host_beleg(z: dict, zeilen: list, *, in_master=False) -> dict | None:
     """Nur aus demselben Euler-Owner wie sec_uid und username. Keine Ableitung aus dem Geschenk.
     zeilen enthaelt nur die gewaehlte room_id mit gueltigen Zeiten. Die juengste Sichtung muss
     vollstaendig sein. Kein alter Host-Beleg bei einem Widerspruch innerhalb dieses Raums."""
@@ -89,7 +89,12 @@ def _host_beleg(z: dict, zeilen: list) -> dict | None:
         if x["_batch_at"] != letzte:
             continue
         hid = x.get("host_id")
-        if (x.get("source") != "euler" or x.get("market") != z["market"]
+        # Der DE-Feed liefert auch franzoesische Hosts. Die Abfrageregion ist
+        # kein Identitaetsmerkmal. Ausschliesslich der Raster darf diese Richtung
+        # anhand der Masterliste bzw. der eigenen Teamliste zu FR zuordnen.
+        aus_de = (z["market"] == "FR" and x.get("market") == "DE" and not x.get("_fr_suche")
+                  and (in_master is True or z.get("eigen") is True))
+        if (x.get("source") != "euler" or (x.get("market") != z["market"] and not aus_de)
                 or not isinstance(x.get("room_id"), str) or x["room_id"].strip() != z["room_id"]
                 or x.get("sec_uid") != z["creator_id"]
                 or norm_handle(x.get("username")) != z["handle"]
@@ -151,7 +156,7 @@ def _zeile(r: dict, rows, team_handles, jetzt: datetime) -> dict | None:
         # Auch eine noch nicht datierbare oder zukuenftige Sichtung kann dem Owner
         # widersprechen. Die Raumwahl bleibt erhalten, die Zuordnung dann offen.
         unklar = len(alle) != len(zeilen) or any(x.get("host_widerspruch") for x in alle)
-        beleg = None if unklar else _host_beleg(z, zeilen)
+        beleg = None if unklar else _host_beleg(z, zeilen, in_master=r.get("in_master"))
         if beleg is not None:
             z["host_beleg"] = beleg
         return z
