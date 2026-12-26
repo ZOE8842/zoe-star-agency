@@ -22,6 +22,7 @@ import { shortId } from "@/lib/recruiting/handle";
 import { isRecruitStatus, RECRUIT_STATUSES, STATUS_LABEL, type RecruitStatus } from "@/lib/recruiting/status";
 import { fmtAgo, fmtDateTime, fmtTime } from "@/lib/recruiting/format";
 import { AutoRefresh, SeenButton, WatchlistPanel, type WatchItem } from "./client";
+import { WatchlistJump } from "./WatchlistJump";
 
 export const dynamic = "force-dynamic";
 
@@ -63,7 +64,10 @@ export default async function RecruitingPage({ searchParams }: { searchParams: P
       <main className="container-luxe py-5 md:py-10 pb-[calc(6rem+env(safe-area-inset-bottom))]">
         <MobileBackWrapper fallbackHref="/portal/admin" label="Zurück zu Master">
           {view ? (
-            <Central view={view} status={status} />
+            <>
+              <Central view={view} status={status} />
+              <WatchlistJump />
+            </>
           ) : (
             <div className={`${card} text-cream/80 text-sm`}>
               Kein Zugriff. Dieses Konto ist nicht als Admin für das Recruiting freigegeben (portal_settings.admin_ids).
@@ -243,7 +247,7 @@ function Central({ view, status }: { view: CentralView; status: RecruitStatus | 
       </section>
 
       {/* Watchlist */}
-      <section id="supporter-watchlist" className={`${card} mt-4 scroll-mt-24`}>
+      <section id="supporter-watchlist" className={`${card} mt-4 scroll-mt-[calc(9rem+env(safe-area-inset-top))]`}>
         <h2 className={h2}>Supporter-Watchlist</h2>
         <p className="text-xs text-cream/55 mb-3">
           Nur stabile ID (sec_uid), kein Handle. Deaktivieren statt löschen. Ein Geschenk eines aktiven Eintrags löst nur eine neue
