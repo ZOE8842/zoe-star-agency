@@ -241,6 +241,34 @@ def roominfo_typen(data):
         return {"_form": "fehler"}
 
 
+class _Lesezeit:
+    """Zeit zwischen erfolgreichem Aufbau und Ende der Leseschleife, ohne Verbindungsabbau."""
+    def __init__(self, room):
+        self.room = room
+
+    def __enter__(self):
+        self.start = time.monotonic_ns()
+        self.werte = dict(erstbeleg_ms=None, letzter_beleg_ms=None, belege=0, mitglied=0, geschenk=0)
+        self.room.lesezeit = self
+        self.room.lesestatistik = None
+
+    def beleg(self, kind):
+        ms = (time.monotonic_ns() - self.start) // 1_000_000
+        if self.werte["erstbeleg_ms"] is None:
+            self.werte["erstbeleg_ms"] = ms
+        self.werte["letzter_beleg_ms"] = ms
+        self.werte["belege"] += 1
+        if kind == "WebcastMemberMessage":
+            self.werte["mitglied"] += 1
+        elif kind == "WebcastGiftMessage":
+            self.werte["geschenk"] += 1
+
+    def __exit__(self, *_):
+        self.room.lesezeit = None
+        self.room.lesestatistik = dict(self.werte, start_utc_ms=self.room.connected,
+                                       lesen_ms=(time.monotonic_ns() - self.start) // 1_000_000)
+
+
 class Room:
     """One existing room from the trusted raster. No eligibility decisions here."""
     def __init__(self, market, room_id, creator_id, started_at, host_id=None, host_sec_uid=None, seen=None,
@@ -269,6 +297,7 @@ class Room:
         self.seen = seen if isinstance(seen, set) else set()  # Schluessel (market, event_id) wie Tally.seen_ids
         self.watch_complete = None
         self.roominfo_typen = None   # ROOMINFO-DIAGNOSE: nur die ERSTE roomInfo-Nachricht dieses Raums
+        self.lesezeit = self.lesestatistik = None
 
     def convert(self, bundle, snapshot, now, *, realtime=False, enqueue=None, enqueue_frist_s=None, enqueue_bis=None):
         watch, complete = watch_index(snapshot, now)
@@ -343,6 +372,8 @@ class Room:
         # EULER-STATUS-TEST-0641: Raumbeleg = Webcast-Nachricht mit passender common.roomId. room.status,
         # roomInfo oder workerInfo zaehlen nicht (in der Euler-Doku nicht belegt).
         self.stats["raumbeleg"] += 1
+        if self.lesezeit is not None and realtime:
+            self.lesezeit.beleg(kind)  # Vor Watchlist- und Serienfilter, keine Personen oder Inhalte.
         at = source_ms(common.get("createTime"))
         if at is None:
             self.stats["no_source_time"] += 1  # Punkt 8: ohne Zeitbeleg kein Ereignis, keine Ersatzzeit
@@ -1058,7 +1089,7 @@ def probe(room, handle, api_key, *, control_dir, approved, reserve_once, watchli
         # (Lese-Reserve ENQUEUE_RESERVE_S); eine haengende Freigabepruefung verlaengert den Lauf (EULER.md).
         until = time.monotonic() + frist_s - 2
         with connect("wss://ws.eulerstream.com?" + query, open_timeout=max(0.1, min(8, until - time.monotonic())),
-                     close_timeout=2, max_size=1000000, proxy=None, logger=logger) as ws:
+                     close_timeout=2, max_size=1000000, proxy=None, logger=logger) as ws, _Lesezeit(room):
             opened = True
             # EULER-ECHTZEIT-0930 (Codex-Patch, von 00 geprueft): Beginn DIESER Verbindung, keine alte Zeit aus der
             # Raumzuteilung. self.connected wird nur in der Echtzeitpruefung (_read) gelesen.

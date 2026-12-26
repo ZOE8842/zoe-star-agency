@@ -400,6 +400,38 @@ def roominfo_festhalten(kontroll_ordner, typen, markt, pfade) -> bool:
         return False
 
 
+def lesezeit_festhalten(kontroll_ordner, markt, messung):
+    """Nur lokal unter der Laufsperre. Maximal 576 Messfenster, keine Rohdaten oder IDs."""
+    ziel = Path(kontroll_ordner) / "lesezeit.json"
+    if not _kein_reparse(ziel.parent) or not isinstance(messung, dict):
+        return False
+
+    def zeile(m, werte):
+        if m not in ("DE", "FR"):
+            raise ValueError("markt")
+        daten = {"markt": m}
+        for feld in ("start_utc_ms", "lesen_ms", "erstbeleg_ms", "letzter_beleg_ms", "belege", "mitglied", "geschenk"):
+            wert = werte[feld]
+            if wert is None and feld in ("erstbeleg_ms", "letzter_beleg_ms"):
+                daten[feld] = None
+            elif type(wert) is int and 0 <= wert <= (10**13 if feld == "start_utc_ms" else 10**8):
+                daten[feld] = wert
+            else:
+                raise ValueError("messwert")
+        return daten
+
+    try:
+        alt = json.loads(_lesen_ohne_umleitung(ziel).decode("ascii"))
+    except FileNotFoundError:
+        alt = []
+    if not isinstance(alt, list) or len(alt) > 576:
+        return False
+    neu = [zeile(x["markt"], x) for x in alt[-575:]]
+    neu.append(zeile(markt, messung))
+    S._atomar_schreiben(ziel, json.dumps(neu, separators=(",", ":")).encode("ascii"))
+    return True
+
+
 class Laufsperre:
     def __init__(self, ordner: Path):
         self.spool_hilfe = S.Spool(ordner)            # gleiche Sperrmechanik und Ortspruefung
@@ -971,6 +1003,9 @@ def lauf(*, aktiv, ze, spool: S.Spool, kontroll_ordner, halt_ordner, zuteilung_p
                 halt = lauf_gesperrt = True            # den Versand dieses Laufs an (konservativ)
                 break
             # ROOMINFO-DIAGNOSE (nach Halt-Entscheidung und Vorbehalt): nur lokal, nur Pfad/Typ, ohne Wirkung
+            if getattr(room, "lesestatistik", None) is not None:
+                if not _sicher(lambda: lesezeit_festhalten(kontroll_ordner, m, room.lesestatistik), False):
+                    _sicher(lambda: alarm_fn("lesezeit_fehlt"), None)
             if isinstance(erg, dict) and erg.get("roominfo_typen"):
                 _sicher(lambda: roominfo_festhalten(kontroll_ordner, erg["roominfo_typen"], m,
                                                     frozenset(getattr(ze, "ROOMINFO_PFADE", ()))), False)

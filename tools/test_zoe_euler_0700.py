@@ -157,6 +157,17 @@ class TestEinzellaeufer(unittest.TestCase):
         self.assertEqual(ws.recv.call_count, 4)
         self.assertFalse((self.euler / "GESPERRT.txt").exists())
 
+    def test_lesezeit_auch_bei_normalem_socketende(self, clock, connect):
+        ws = connect.return_value.__enter__.return_value
+        ws.recv.side_effect = [json.dumps(dict(messages=[msg()])), Geschlossen(1000)]
+        room = context()
+        out = _mit_ablage(room, "test", "testschluessel", control_dir=str(self.euler),
+                           approved=lambda *_: True, watchlist=lambda: LIST, kontingent=lambda: True)
+        self.assertEqual(out["zustand"], "verbunden")
+        self.assertEqual(room.lesestatistik["geschenk"], 1)
+        self.assertLessEqual(room.lesestatistik["erstbeleg_ms"], room.lesestatistik["lesen_ms"])
+        self.assertNotIn("lesestatistik", out)
+
     def test_einzelner_worker_falsches_schema(self, clock, connect):
         ws = connect.return_value.__enter__.return_value
         ws.recv.side_effect = [json.dumps(dict(type="workerInfo", data=dict(schemaVersion="v1")))]
