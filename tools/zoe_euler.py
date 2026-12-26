@@ -815,24 +815,35 @@ def _empfangsframe(raw):
 
 def _wartungsstatus(obj, typ, statusfelder, fehlerfelder, textfelder):
     """Heartbeat und Worker-Metadaten. Nur Steuerfelder prüfen, keine Messwerte."""
-    offen = [(obj, 0, "data")]
+    offen = [(obj, 0, "data", False)]
+    felder = set((*statusfelder, *fehlerfelder, *textfelder, "data", "statusText", "detail"))
     fehler = False
     anzahl = 0
     while offen:
-        wert, tiefe, name = offen.pop()
+        wert, tiefe, name, struktur = offen.pop()
         anzahl += 1
         if tiefe > 11 or anzahl > 256:
             raise EulerUngeprueft("invalid_status")
-        if isinstance(wert, dict):
-            if tiefe > 10:
+        if isinstance(wert, (dict, list)):
+            if tiefe > 10 or len(wert) > 256:
                 raise EulerUngeprueft("invalid_status")
             if name in fehlerfelder + ("errorCode",):
                 fehler = True
-            for feld in (*statusfelder, *fehlerfelder, *textfelder, "data", "statusText", "detail"):
-                if feld in wert:
-                    offen.append((wert[feld], tiefe + 1, feld))
+            if isinstance(wert, list):
+                for teil in wert:
+                    offen.append((teil, tiefe + 1, name, struktur))
+                continue
+            for feld, teil in wert.items():
+                # Auch unbekannte Zwischenknoten in Statusobjekten durchlaufen.
+                # Fremde Skalare wie viewerCount=403 bleiben reine Metadaten.
+                if feld in felder:
+                    offen.append((teil, tiefe + 1, feld, struktur or feld != "data"))
+                elif isinstance(teil, (dict, list)) and (struktur or feld in ("connection", "response", "cause")):
+                    offen.append((teil, tiefe + 1, "", True))
             continue
         if wert is None or wert is False or wert == "":
+            continue
+        if not name:
             continue
         if type(wert) not in (str, int):
             raise EulerUngeprueft("invalid_status")
@@ -841,13 +852,14 @@ def _wartungsstatus(obj, typ, statusfelder, fehlerfelder, textfelder):
         text = str(wert).strip().lower()
         if name in fehlerfelder + ("errorCode",):
             fehler |= text != "0"
-        elif name in statusfelder + ("state",):
+        elif name in statusfelder + ("state", "statusText"):
             fehler |= text not in ("0", "200", "ok", "success", "ready", "healthy", "active", "online",
                                    "running", "connecting", "connected", "ping", "pong")
         elif name == "data":
             fehler |= typ != "heartbeat" or not re.fullmatch(r"[0-9]{10,16}|ping|pong", text)
-        elif text not in ("no error", "no errors") and re.search(
-                r"(?:error|fail(?:ed|ure)?|exception|unknown[ _-]?status)", text):
+        elif re.search(r"(?:error|fail(?:ed|ure)?|exception|unknown[ _-]?status)",
+                       re.sub(r"\b(?:no|0)\s+(?:errors?|failures?|exceptions?)\b"
+                              r"|\b(?:errors?|failures?|exceptions?)\s*[:=]\s*0\b", "", text)):
             fehler = True
     return fehler
 

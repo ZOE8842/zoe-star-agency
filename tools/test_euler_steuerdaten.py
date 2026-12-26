@@ -7,6 +7,23 @@ from test_zoe_euler import NOW, LIST, context, msg
 
 
 class Steuerdaten(unittest.TestCase):
+    def test_strukturierte_steuerdaten_mit_zwischenknoten(self):
+        for typ in ("heartbeat", "workerInfo"):
+            def signal(**d):
+                return dict(type=typ, data=dict(schemaVersion="v3", **d))
+            for d in (dict(status=dict(connection=dict(code=401))),
+                      dict(status=[dict(peer=dict(connection=[dict(message="authentication failed")]))]),
+                      dict(status=dict(connection=dict(data=dict(status=429))))):
+                with self.subTest(d=d), self.assertRaisesRegex(e.EulerUngeprueft, "ablehnungshinweis"):
+                    e._kontrollstatus(signal(**d))
+            for d in (dict(status=dict(connection=dict(status=4555))),
+                      dict(status=[dict(peer=dict(code=4555))]), dict(message="No errors detected, server error"),
+                      dict(message="10 errors"), dict(statusText="unexpected_condition")):
+                with self.subTest(d=d), self.assertRaisesRegex(e.EulerUngeprueft, "anbieter_fehler"):
+                    e._kontrollstatus(signal(**d))
+            for m in ("No errors detected", "0 errors", "Errors: 0", "no errors.", "No failures"):
+                e._kontrollstatus(signal(message=m, status=[dict(connected=True, viewerCount=403)]))
+
     def test_wartungsstatus_unbekannte_codes_und_strukturierte_normaldaten(self):
         for typ in ("heartbeat", "workerInfo"):
             def signal(**d):
