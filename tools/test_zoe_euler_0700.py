@@ -147,6 +147,25 @@ class TestEinzellaeufer(unittest.TestCase):
         self.assertEqual(self.lauf()["grund"], "raum_beendet")
         self.assertFalse((self.euler / "GESPERRT.txt").exists())
 
+    def test_raumtext_ist_keine_ablehnung(self, clock, connect):
+        ws = connect.return_value.__enter__.return_value
+        ws.recv.side_effect = [json.dumps(dict(messages=[
+            dict(type="roomInfo", data=dict(message="403 viewers", reason="quota")),
+            dict(type="room.status", data=dict(state="ended", status=404)),
+        ]))]
+        self.assertEqual(self.lauf()["grund"], "raum_beendet")
+        self.assertFalse((self.euler / "GESPERRT.txt").exists())
+
+    def test_spaete_ablehnung_nach_raumende(self, clock, connect):
+        ws = connect.return_value.__enter__.return_value
+        ws.recv.side_effect = [json.dumps(dict(messages=[
+            dict(type="room.status", data=dict(state="ended")),
+            dict(type="room.status", data=dict(state="ended", data=dict(status=403))),
+        ]))]
+        self.assertEqual(self.lauf()["grund"], "ablehnungshinweis")
+        self.assertTrue((self.euler / "GESPERRT.txt").exists())
+        self.assertEqual(ws.recv.call_count, 1)
+
     def test_raum_status_ablehnung(self, clock, connect):
         ws = connect.return_value.__enter__.return_value
         ws.recv.side_effect = [json.dumps({"messages":[{"type":"room.status","data":{"state":"blocked"}}]})]

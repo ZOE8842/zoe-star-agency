@@ -755,40 +755,76 @@ def _ablehnungstext(text):
     return bool(re.search(muster, ohne_url) or re.search(r"(?i)suspended|auth[ _-]?error|access[ _-]?restricted", ohne_url))
 
 
+def _empfangsframe(raw):
+    """Ein Decoderfehler darf seinen Originaltext nicht in der Ausnahmekette behalten."""
+    try:
+        return json.loads(raw)
+    except (ValueError, TypeError, RecursionError):
+        pass
+    del raw
+    raise EulerUngeprueft("invalid_status")
+
+
 def _kontrollstatus(frame):
     """Vor der Ereignisverarbeitung alle Steuerdaten sichten. Keine Nutzdaten protokollieren."""
     if not isinstance(frame, dict):
         raise EulerUngeprueft("invalid_status")
-    messages = frame.get("messages")
-    controls = [frame]
-    if isinstance(messages, list):
-        controls.extend(x for x in messages if isinstance(x, dict))
+    messages = frame.get("messages", [])
+    if not isinstance(messages, list) or not all(isinstance(msg, dict) for msg in messages):
+        raise EulerUngeprueft("invalid_status")
     fehler = False
-    for msg in controls:
+    enden = ("ended", "disconnected", "offline", "closed", "stopped", "not_live")
+    statusfelder = ("code", "status", "status_code", "statusCode", "httpStatus", "errorCode")
+    fehlerfelder = ("error", "errorMessage")
+    textfelder = ("state", "reason", "message")
+    for msg in [frame, *messages]:
         typ = msg.get("type")
-        if isinstance(typ, str) and typ.startswith("Webcast"):
-            continue
+        if msg is not frame and not isinstance(typ, str):
+            raise EulerUngeprueft("invalid_status")
+        steuerung = typ in ("room.status", "error", "room.error", "tiktok.disconnect", "decodeError")
         data = msg.get("data")
-        if typ in ("error", "room.error"):
+        if typ in ("error", "room.error", "decodeError"):
             fehler = True
         if typ == "room.status" and (not isinstance(data, dict) or data.get("state") not in
-                ("connecting", "connected", "ended", "disconnected", "offline", "closed", "stopped", "not_live")):
+                ("connecting", "connected", *enden)):
             fehler = True
-        if isinstance(data, str) and typ in ("error", "room.error", "tiktok.disconnect", "decodeError"):
-            if _ablehnungstext(data):
-                raise EulerUngeprueft("ablehnungshinweis")
-        for obj in (msg, data):
-            if not isinstance(obj, dict):
-                continue
-            for name in ("code", "status", "status_code", "statusCode", "httpStatus", "errorCode",
-                         "state", "error", "reason", "message", "errorMessage"):
+        # Nur die Huelle und Steuerdaten lesen, niemals Chat- oder Raumtexte als Fehler deuten.
+        obj = msg
+        felder = statusfelder + fehlerfelder + (textfelder if steuerung else ())
+        for tiefe in range(10):
+            for name in felder:
                 value = obj.get(name)
-                if isinstance(value, (str, int)) and _ablehnungstext(value):
+                if value is None or value is False or value == "":
+                    continue
+                if type(value) not in (str, int):
+                    raise EulerUngeprueft("invalid_status")
+                if _ablehnungstext(value):
                     raise EulerUngeprueft("ablehnungshinweis")
-                if name == "error" and value:
+                if name in ("error", "errorMessage", "errorCode") and value not in (0, "0"):
                     fehler = True
+                if typ == "tiktok.disconnect" and name in textfelder and value not in enden:
+                    fehler = True
+                if name in statusfelder and re.fullmatch(r"5\d\d", str(value)):
+                    fehler = True
+                if (steuerung or name in statusfelder) and re.search(
+                        r"(?i)(?:internal|system|server)[ _-]?error", str(value)):
+                    fehler = True
+            if not steuerung and (tiefe or (isinstance(typ, str) and typ.startswith("Webcast"))):
+                break
+            obj = obj.get("data")
+            if not isinstance(obj, dict):
+                if steuerung and obj is not None:
+                    if isinstance(obj, str) and _ablehnungstext(obj):
+                        raise EulerUngeprueft("ablehnungshinweis")
+                    if obj not in enden:
+                        fehler = True
+                break
+        else:
+            raise EulerUngeprueft("invalid_status")
     if fehler:
         raise EulerUngeprueft("anbieter_fehler")
+    if "messages" not in frame:
+        raise EulerUngeprueft("invalid_status")
 
 
 def _ablehnung_in_kette(exc):
@@ -1026,7 +1062,7 @@ def probe(room, handle, api_key, *, control_dir, approved, reserve_once, watchli
                 # Codex-P2 (07ee60c): KEINE Kuerzung der Ablage am Laufende (sonst falscher Dauer-Halt durch
                 # Verarbeitungszeit); die Ablage hat ueberall dieselbe Frist ENQUEUE_FRIST_S ab ihrem Start.
                 try:
-                    frame = json.loads(raw)
+                    frame = _empfangsframe(raw)
                     _kontrollstatus(frame)
                     rows = room.convert(frame, snapshot, now(), realtime=True, enqueue=enqueue)
                 except EulerUngeprueft:
