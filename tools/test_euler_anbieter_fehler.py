@@ -745,8 +745,9 @@ class Out58(unittest.TestCase):
 
     def test_heartbeat_formfehler_verdeckt_keinen_zugang(self):
         for typ in ("heartbeat", "workerInfo"):
-            frame = dict(type=typ, data=dict(schemaVersion="v3", reason="auth expired", status=True))
-            self.assertEqual(str(fehler(frame)), "ablehnungshinweis", typ)
+            meldung = dict(type=typ, data=dict(schemaVersion="v3", reason="auth expired", status=True))
+            for frame in (meldung, dict(messages=[meldung])):         # als Rahmen und als Meldung im Rahmen
+                self.assertEqual(str(fehler(frame)), "ablehnungshinweis", typ)
 
     def test_lange_messreihe_bleibt_unklar(self):
         self.assertEqual(str(fehler(dict(messages=[dict(type="room.error", data=dict(detail=[0] * 25000))]))),
