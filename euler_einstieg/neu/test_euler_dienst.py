@@ -1354,8 +1354,8 @@ class Aufgabe(unittest.TestCase):
 @patch("websockets.sync.client.connect")
 @patch("zoe_euler.time.time_ns", return_value=T.NOW * 1000000)
 class Kontingentpuffer(Basis):
-    """KONTINGENTPUFFER-1215 / out73: Puffer 26/578, Vorrang des zuletzt nicht versuchten Markts (gesetzt erst nach
-    dem Lauf aus dem Versuchsbuch), Doppelbuchungsschutz unveraendert. Echter Aufrufer, echte Buchung."""
+    """KONTINGENTPUFFER-1215 / out74: Puffer 26/578, Vorrang des im Versuchsbuch nicht zuletzt versuchten Markts
+    (einzige Quelle, keine eigene Datei), Doppelbuchungsschutz unveraendert. Echter Aufrufer, echte Buchung."""
 
     MONO = 10 ** 12                                        # feste Laufzeituhr: beide Uhren belegen das Alter
 
@@ -1389,11 +1389,22 @@ class Kontingentpuffer(Basis):
         return ws
 
     def takt(self, connect, regions, vorab, schluesse=None):
-        connect.side_effect = [self.ws(r, (schluesse or {}).get(m, 1000)) for m, r in regions] * 2
-        imp, health = FakeImport(set(regions)), []
-        return D.lauf_einmal(self.p, ze=E, A=A, S=S, senden=imp, health_senden=health.append,
+        # out74 NIEDRIG: Antwort je Raum ueber den Handle in der Verbindungsadresse, nicht nach Reihenfolge
+        from urllib.parse import parse_qs, urlsplit
+        je_handle = {"test_" + m.lower(): (m, r) for m, r in regions}
+
+        def verbinden(url, *_a, **_k):
+            m, r = je_handle[parse_qs(urlsplit(url).query)["uniqueId"][0]]
+            return self.ws(r, (schluesse or {}).get(m, 1000))
+        connect.side_effect = verbinden
+        self.imp, health = FakeImport(set(regions)), []
+        return D.lauf_einmal(self.p, ze=E, A=A, S=S, senden=self.imp, health_senden=health.append,
                              watchlist=lambda: T.LIST, api_key="test", sched=self.sched,
                              jetzt_ms_fn=lambda: T.NOW, spool_min_frei=0, erwartete_raeume=vorab)
+
+    def belegt(self):
+        """Maerkte mit erfolgreichem Echtzeit-Beleg des Hosts (Raumpruefung bestanden, kein Raumwechsel)."""
+        return {g["market"] for g in self.imp.historie(T.LIST) if g["recipient_role"] == "host" and g["realtime"]}
 
     def versucht(self):
         return [x.split(":", 1)[0] for x in json.loads((self.p.kontroll / "versuche.json").read_text())["rooms"]]
@@ -1451,25 +1462,34 @@ class Kontingentpuffer(Basis):
     def test_abwechslung_echter_aufrufer_kein_doppelausfall(self, clock, connect):
         # (b) je Takt nur ein freier Platz: der zuletzt nicht versuchte Markt kommt zuerst
         self.grundlage()
-        for takt in range(1, 5):
+        for takt, markt in zip(range(1, 5), ("DE", "FR", "DE", "FR")):
             self.kontingent(stunde=takt, tag=578)               # genau ein Platz frei (bisherige Buchungen + 1)
             regions, vorab = self.zuteilung(takt)
             connect.reset_mock()
-            self.takt(connect, regions, vorab)
+            erg = self.takt(connect, regions, vorab)
+            self.assertTrue(D.erfolg(erg), erg)
             self.assertEqual(connect.call_count, 1)            # weiterhin einzeln: genau ein Versuch
+            self.assertEqual(self.belegt(), {markt})           # auch FR mit eigenem Raum belegt
         self.assertEqual(self.versucht(), ["DE", "FR", "DE", "FR"])
-        self.assertEqual(D.vorrang_lesen(self.p), "DE")
+        self.assertNotIn("raum_gewechselt", self.alarme())
+        self.assertEqual(D.vorrang_aus_buch(self.p), ("DE", True))
 
     def test_frueher_ausstieg_behaelt_vorrang(self, clock, connect):
         self.grundlage()
         self.kontingent(stunde=1, tag=578)
-        D.vorrang_schreiben(self.p, "FR")
         regions, vorab = self.zuteilung(1)
-        self.zuteilung(2)                                      # Raster schrieb neu: zuteilung_geaendert, kein Versuch
+        self.takt(connect, regions, vorab)                     # Takt 1: DE gelesen, FR ist dran
+        self.kontingent(stunde=2, tag=578)
+        regions, vorab = self.zuteilung(2)
+        self.zuteilung(3)                                      # Raster schrieb neu: zuteilung_geaendert, kein Versuch
+        connect.reset_mock()
         erg = self.takt(connect, regions, vorab)
         self.assertEqual(erg.get("grund"), "zuteilung_geaendert", erg)
         self.assertEqual(connect.call_count, 0)
-        self.assertEqual(D.vorrang_lesen(self.p), "FR")          # nicht versucht: Vorrang bleibt
+        self.assertEqual(D.vorrang_aus_buch(self.p), ("FR", True))   # nicht versucht: Vorrang bleibt
+        regions, vorab = self.zuteilung(4)
+        self.takt(connect, regions, vorab)
+        self.assertEqual(self.versucht(), ["DE", "FR"])
 
     def test_abbruch_beim_paar_vor_dem_zweiten_markt(self, clock, connect):
         self.grundlage()
@@ -1477,7 +1497,7 @@ class Kontingentpuffer(Basis):
         regions, vorab = self.zuteilung(1)
         self.takt(connect, regions, vorab, schluesse={"DE": 4403})   # Ablehnung beim ersten Markt: Halt
         self.assertEqual(self.versucht(), ["DE"])
-        self.assertEqual(D.vorrang_lesen(self.p), "FR")          # FR nicht versucht: Vorrang
+        self.assertEqual(D.vorrang_aus_buch(self.p), ("FR", True))   # FR nicht versucht: Vorrang
 
     def test_einzelmarkt_ohne_vorrangdatei(self, clock, connect):
         self.grundlage()
@@ -1485,34 +1505,34 @@ class Kontingentpuffer(Basis):
         regions, vorab = self.zuteilung(1, maerkte=("DE",))
         self.takt(connect, regions, vorab)
         self.assertEqual(self.versucht(), ["DE"])
-        self.assertFalse((self.p.kontroll / D.VORRANG_DATEI).exists())
+        self.assertFalse((self.p.kontroll / "markt_vorrang.json").exists())   # keine eigene Vorrangdatei
 
-    def test_kaputte_vorrangdatei_meldet_und_wechselt_ab(self, clock, connect):
-        # out73 MITTEL 2: einmaliger Alarm, kein Halt; Rueckfall ueber das Versuchsbuch
-        self.grundlage()
-        for takt in range(1, 4):
-            (self.p.kontroll / D.VORRANG_DATEI).write_text("kaputt", encoding="ascii")
-            self.kontingent(stunde=takt, tag=578)
-            regions, vorab = self.zuteilung(takt)
-            erg = self.takt(connect, regions, vorab)
-            self.assertFalse(erg.get("halt"), erg)
-        self.assertEqual(self.versucht(), ["DE", "FR", "DE"])    # nie dauerhaft derselbe Markt
-        self.assertIn("vorrang_ungueltig", self.alarme())
-        self.assertFalse(E.sperrgrund(str(self.p.kontroll)))
-
-    def test_schreibfehler_meldet_ohne_halt(self, clock, connect):
+    def test_veraltete_vorrangdatei_wirkt_nicht(self, clock, connect):
+        # out74 MITTEL: gueltige Datei, gescheiterter Wechsel (die Datei sagt weiter DE, obwohl DE zuletzt versucht
+        # wurde). Danach ein Takt mit einem Platz: der zuvor ausgelassene Markt FR wird gelesen. Quelle ist das Buch.
         self.grundlage()
         self.kontingent(stunde=1, tag=578)
         regions, vorab = self.zuteilung(1)
-        with patch.object(D, "vorrang_schreiben", return_value=False):
+        self.takt(connect, regions, vorab)                     # leeres Buch: Reihenfolge der Zuteilung, DE
+        veraltet = json.dumps({"v": 1, "markt": "DE"})
+        for takt, markt in ((2, "FR"), (3, "DE")):
+            (self.p.kontroll / "markt_vorrang.json").write_text(veraltet, encoding="ascii")
+            self.kontingent(stunde=takt, tag=578)
+            regions, vorab = self.zuteilung(takt)
+            erg = self.takt(connect, regions, vorab)
+            self.assertTrue(D.erfolg(erg), erg)
+            self.assertEqual(self.belegt(), {markt})
+        self.assertEqual(self.versucht(), ["DE", "FR", "DE"])
+
+    def test_unlesbares_buch_meldet_ohne_halt(self, clock, connect):
+        self.grundlage()
+        self.kontingent(stunde=1, tag=578)
+        regions, vorab = self.zuteilung(1)
+        with patch.object(D, "_gebuchte_schluessel", return_value=None):
             erg = self.takt(connect, regions, vorab)
         self.assertFalse(erg.get("halt"), erg)
         self.assertIn("vorrang_ungueltig", self.alarme())
-        # ohne Datei wechselt der Rueckfall trotzdem ab: naechster Takt FR
-        self.kontingent(stunde=2, tag=578)
-        regions, vorab = self.zuteilung(2)
-        self.takt(connect, regions, vorab)
-        self.assertEqual(self.versucht(), ["DE", "FR"])
+        self.assertEqual(self.versucht(), ["DE"])
 
     def test_doppelbuchungsschutz_unveraendert(self, clock, connect):
         # (d) dieselbe Zuteilung gilt als verbraucht, derselbe Raum nie zweimal

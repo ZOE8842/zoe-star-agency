@@ -61,7 +61,6 @@ FRIST_S = 60                                           # lokal: Adapterfrist je 
 # alle fuenf Minuten nacheinander; der Puffer erlaubt keine zusaetzlichen Laeufe. KONTINGENT.json muss mit diesem
 # Code zusammen auf 26/578 gesetzt werden (hoehere Werte verwirft der Code, auch der alte Stand verwirft 26/578).
 KONTINGENT_MAX_STUNDE, KONTINGENT_MAX_TAG = 26, 578
-VORRANG_DATEI = "markt_vorrang.json"                  # ausgelassener Markt (nur Marktkuerzel, keine Raum-IDs)
 ZEITLIMIT_S = 30
 ZUTEILUNG_MAX_ALTER_S = 180                           # Pruefer-2 R2 P3-1: Dienst startet ~50 s nach dem Raster
 
@@ -462,46 +461,6 @@ def lauf_einmal(p: Pfade, *, ze, A, S, senden, health_senden, watchlist, api_key
             alarm_fn(p, einmalig=True)("pause_fehler")   # Runde 4: keine stille Pause
 
 
-_UNGUELTIG = object()
-
-
-def vorrang_lesen(p: Pfade):
-    """Markt, der zuletzt nicht versucht wurde (DE/FR). None: keine Datei (regulaer, kein Vorrang).
-    _UNGUELTIG: Datei unlesbar, kaputt oder fremd (out73 MITTEL 2: wird gemeldet, nie still)."""
-    ziel = p.kontroll / VORRANG_DATEI
-    try:
-        if not os.path.lexists(ziel):
-            return None
-        d = json.loads(ziel.read_text(encoding="ascii"))
-    except (OSError, ValueError, UnicodeError):
-        return _UNGUELTIG
-    m = d.get("markt") if isinstance(d, dict) and d.get("v") == 1 and set(d) == {"v", "markt"} else None
-    return m if m in ("DE", "FR") else _UNGUELTIG
-
-
-def vorrang_schreiben(p: Pfade, markt) -> bool:
-    """Atomar im lokalen Kontrollordner; markt=None entfernt den Vorrang. Rueckgabe False bei Fehler (wird gemeldet)."""
-    ziel = p.kontroll / VORRANG_DATEI
-    tmp = ziel.with_name(f".{ziel.name}.{os.getpid()}.tmp")
-    try:
-        if markt is None:
-            if os.path.lexists(ziel):
-                os.unlink(ziel)
-            return True
-        with open(tmp, "w", encoding="ascii") as fh:
-            fh.write(json.dumps({"v": 1, "markt": markt}))
-            fh.flush()
-            os.fsync(fh.fileno())
-        os.replace(tmp, ziel)
-        return True
-    except OSError:
-        try:
-            tmp.unlink()
-        except OSError:
-            pass
-        return False
-
-
 def _gebuchte_schluessel(p: Pfade):
     """Raumschluessel 'MARKT:room_id' aus dem Versuchsbuch in Buchungsreihenfolge, None wenn unlesbar."""
     try:
@@ -512,36 +471,22 @@ def _gebuchte_schluessel(p: Pfade):
     return [x for x in r if isinstance(x, str)] if isinstance(r, list) else None
 
 
-def _rueckfall_vorrang(p: Pfade):
-    """out73 MITTEL 2: Rueckfall ohne Vorrangdatei. Der Markt, der im Versuchsbuch NICHT zuletzt versucht wurde, kommt
-    zuerst. So wechseln die Maerkte auch ohne Datei ab; kein Markt wird dauerhaft benachteiligt."""
-    buch = _gebuchte_schluessel(p) or []
+def vorrang_aus_buch(p: Pfade):
+    """KONTINGENTPUFFER-1215 / out74: EINZIGE Quelle fuer den Vorrang ist das Versuchsbuch. Vorrang hat der Markt, der
+    im Buch NICHT zuletzt versucht wurde. reserve_once steht vor jeder Verbindung (unklarer Ausgang zaehlt als
+    versucht, derselbe Raum nie wieder). Damit gilt ohne eigene Datei und ohne veralteten Zustand:
+      * einer versucht (ein freier Platz oder Abbruch beim Paar vor dem zweiten Markt): der andere ist dran;
+      * keiner versucht (Pause, Halt, zuteilung_geaendert, Fehler): das Buch bleibt gleich, der Vorrang auch;
+      * leeres Buch: kein Vorrang (Reihenfolge der Zuteilung).
+    Rueckgabe (markt, lesbar)."""
+    buch = _gebuchte_schluessel(p)
+    if buch is None:
+        return None, False
     for x in reversed(buch):
         m = x.split(":", 1)[0]
         if m in ("DE", "FR"):
-            return "FR" if m == "DE" else "DE"
-    return None
-
-
-def _vorrang_nachtragen(p: Pfade, erwartete_raeume, vorher, melden) -> None:
-    """out73 MITTEL 1: Vorrang erst NACH dem Lauf aus den tatsaechlich versuchten Maerkten. Versucht heisst: der Raum
-    steht nach dem Lauf im Versuchsbuch (reserve_once vor jeder Verbindung, auch bei unklarem Ausgang; derselbe Raum
-    wird nie wiederholt). Beide versucht: Vorrang loeschen. Einer versucht: der andere wird Vorrang. Keiner
-    versucht (Pause, Halt, zuteilung_geaendert, Fehler): bisheriger Vorrang bleibt unveraendert."""
-    buch = _gebuchte_schluessel(p)
-    if buch is None:
-        melden("vorrang_ungueltig")
-        return
-    gebucht = set(buch)
-    versucht = {r["market"] for r in erwartete_raeume if f"{r['market']}:{r['room_id']}" in gebucht}
-    if versucht == {"DE", "FR"}:
-        ziel = None
-    elif len(versucht) == 1:
-        ziel = "FR" if versucht == {"DE"} else "DE"
-    else:
-        return                                         # nichts versucht: Vorrang bleibt wie er war
-    if ziel != vorher and not vorrang_schreiben(p, ziel):
-        melden("vorrang_ungueltig")                    # kein Halt, keine Sperre: nur Reihenfolge betroffen
+            return ("FR" if m == "DE" else "DE"), True
+    return None, True
 
 
 def _lauf(p, *, ze, A, spool, senden, health_senden, watchlist, api_key, sched, jetzt_ms_fn, pause_fehler=None, erwartete_raeume=None):
@@ -550,35 +495,22 @@ def _lauf(p, *, ze, A, spool, senden, health_senden, watchlist, api_key, sched, 
     gemischt = (erwartete_raeume is not None and len(erwartete_raeume) == 2
                 and {r.get("market") for r in erwartete_raeume} == {"DE", "FR"})
     paar = gemischt and kontingent_frei(p, jetzt_ms_fn(), 2)
-    # KONTINGENTPUFFER-1215 / out73: der zuletzt nicht versuchte Markt kommt zuerst (bei einem Platz allein, beim Paar
-    # zuerst). Gesetzt wird der Vorrang erst nach dem Lauf (_vorrang_nachtragen). Kaputte oder nicht schreibbare
-    # Vorrangdatei: einmaliger Alarm, kein Halt, Rueckfall ueber das Versuchsbuch.
-    melden = alarm_fn(p, einmalig=True)
-    vorrang = vorher = None
+    # KONTINGENTPUFFER-1215 / out74: der im Versuchsbuch nicht zuletzt versuchte Markt kommt zuerst (bei einem Platz
+    # allein, beim Paar zuerst). Ist das Buch nicht lesbar: einmaliger Alarm, kein Halt (lauf() prueft das Buch selbst).
+    vorrang = None
     if gemischt:
-        vorher = vorrang_lesen(p)
-        if vorher is _UNGUELTIG:
-            melden("vorrang_ungueltig")
-            vorher = "ungueltig"                       # erzwingt das Neuschreiben nach dem Lauf
-            vorrang = _rueckfall_vorrang(p)
-        else:
-            vorrang = vorher if vorher is not None else _rueckfall_vorrang(p)
-    try:
-        return A.lauf(**({"vorrang_markt": vorrang} if vorrang else {}), aktiv=True, ze=ze, spool=spool,
-                      kontroll_ordner=p.kontroll, halt_ordner=p.halt,
-                      zuteilung_pfad=p.zuteilung, senden=senden, health_senden=health_senden,
-                      api_key_fn=lambda: api_key, approved=raum_freigabe(p), watchlist=watchlist,
-                      kontingent=lambda *_: kontingent_buchen(p, jetzt_ms_fn()),
-                      pause_fn=pause_fn(sched, pause_fehler),
-                      alarm_fn=alarm_fn(p), versand_freigabe=versand_freigabe(p), jetzt_ms_fn=jetzt_ms_fn,
-                      max_raeume=MAX_RAEUME if paar else 1, frist_s=FRIST_S,
-                      erwartete_raeume=erwartete_raeume, max_alter_ms=ZUTEILUNG_MAX_ALTER_S * 1000)
-    finally:
-        if gemischt:
-            try:
-                _vorrang_nachtragen(p, erwartete_raeume, vorher, melden)
-            except Exception:                          # noqa: BLE001 - nur Reihenfolge, nie den Lauf stoeren
-                melden("vorrang_ungueltig")
+        vorrang, lesbar = vorrang_aus_buch(p)
+        if not lesbar:
+            alarm_fn(p, einmalig=True)("vorrang_ungueltig")
+    return A.lauf(**({"vorrang_markt": vorrang} if vorrang else {}), aktiv=True, ze=ze, spool=spool,
+                  kontroll_ordner=p.kontroll, halt_ordner=p.halt,
+                  zuteilung_pfad=p.zuteilung, senden=senden, health_senden=health_senden,
+                  api_key_fn=lambda: api_key, approved=raum_freigabe(p), watchlist=watchlist,
+                  kontingent=lambda *_: kontingent_buchen(p, jetzt_ms_fn()),
+                  pause_fn=pause_fn(sched, pause_fehler),
+                  alarm_fn=alarm_fn(p), versand_freigabe=versand_freigabe(p), jetzt_ms_fn=jetzt_ms_fn,
+                  max_raeume=MAX_RAEUME if paar else 1, frist_s=FRIST_S,
+                  erwartete_raeume=erwartete_raeume, max_alter_ms=ZUTEILUNG_MAX_ALTER_S * 1000)
 
 
 def erfolg(erg) -> bool:
