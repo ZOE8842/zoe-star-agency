@@ -234,6 +234,8 @@ export default async function AdminPage({
     matches_planned: 0,
     cost_usd: 0,
     avg_review_minutes: 0,
+    // SUPPORTER-0038: Mittelwert nur belegt, wenn alle Prüfungen der Woche gelesen wurden
+    avg_review_complete: false,
   };
   if (isAdmin) {
     const weekStart = startOfWeekIso();
@@ -308,6 +310,8 @@ export default async function AdminPage({
       matches_planned: matchesPlannedRes.count ?? 0,
       cost_usd: Number(totalCost.toFixed(2)),
       avg_review_minutes: avgMin,
+      // Die Abfrage liest höchstens 50 Zeilen ohne Sortierung. Bei 50 oder mehr ist der Wert nur eine Teilmenge.
+      avg_review_complete: !reviewSpeedRes.error && (reviewSpeedRes.data?.length ?? 0) < 50,
     };
   }
 
@@ -698,12 +702,12 @@ export default async function AdminPage({
               <OpsTile href="/portal/admin/services/live-absences" label="Abmeldung" count={ops.live_absence} />
               <OpsTile href="/portal/admin/services/content-helper" label="Content-Helfer" count={ops.content_helper} />
               <OpsTile href="/portal/admin/services/big-match" label="Big Match" count={ops.big_match} />
-              <OpsTile href="/portal/admin/analyse/account" label="Account-Analyse" count={ops.account_analyse} />
+              <OpsTile href="/portal/admin/analyse/account" label="Kontoanalyse" count={ops.account_analyse} />
               <OpsTile href="/portal/admin/analyse/live" label="LIVE-Report" count={ops.live_report} />
               <OpsTile href="/portal/admin/showcase" label="Showcase pending" count={ops.showcase_pending} />
-              <OpsTile href="/portal/admin/notifications-queue?status=queued" label="DM-Queue" count={ops.dm_queue} />
+              <OpsTile href="/portal/admin/notifications-queue?status=queued" label="Nachrichten-Warteschlange" count={ops.dm_queue} />
               <OpsTile href="/portal/admin/notifications-queue?status=failed" label="DM-Fail" count={ops.dm_failed} warn={(ops.dm_failed ?? 0) > 0} />
-              <OpsTile href="/portal/admin/messages?f=waiting" label="Inbox wartet" count={inboxWaiting} />
+              <OpsTile href="/portal/admin/messages?f=waiting" label="Postfach wartet" count={inboxWaiting} />
             </div>
           </AdminSection>
         )}
@@ -750,7 +754,7 @@ export default async function AdminPage({
           return (
             <AdminSection
               title="Synchronisierungs-Status"
-              hint="Letzter Lauf der Hintergrund-Worker · 48h"
+              hint="Letzter Lauf der Hintergrunddienste · 48h"
               badge={failOrWarn > 0 ? failOrWarn : null}
               warn={failOrWarn > 0}
             >
@@ -786,8 +790,8 @@ export default async function AdminPage({
                 value={kpi.cost_usd > 0 ? `$${kpi.cost_usd.toFixed(2)}` : "$0"}
               />
               <KpiTile
-                label="Avg Review"
-                value={kpi.avg_review_minutes > 0
+                label="Ø Prüfdauer (Woche)"
+                value={kpi.avg_review_complete && kpi.avg_review_minutes > 0
                   ? kpi.avg_review_minutes < 60
                     ? `${kpi.avg_review_minutes} min`
                     : `${(kpi.avg_review_minutes / 60).toFixed(1)} h`
@@ -803,18 +807,18 @@ export default async function AdminPage({
           hint="Routing zu Admin-Detail-Seiten"
         >
           <div className="grid grid-cols-2 md:grid-cols-3 gap-3 md:gap-4">
-            <AdminTile href="/portal/admin/users" title={isAdmin ? "Users" : "Roster"} hint={isAdmin ? "Rollen · Status · Sperren" : "Eigene Creator"} />
+            <AdminTile href="/portal/admin/users" title={isAdmin ? "Benutzer" : "Team"} hint={isAdmin ? "Rollen · Status · Sperren" : "Eigene Creator"} />
             {isAdmin && (
               <>
-                <AdminTile href="/portal/admin/invites" title="Invites" hint="Codes generieren" />
+                <AdminTile href="/portal/admin/invites" title="Einladungen" hint="Codes generieren" />
                 <AdminTile href="/portal/admin/showcase" title="Showcase" hint="Creator-Cards · Approve" />
                 <AdminTile href="/portal/admin/pending" title="Creator Aufnahme" hint="Pending freigeben" />
                 <AdminTile href="/portal/admin/services/big-match" title="Big Match" hint="Match-Anfragen · Queue" />
-                <AdminTile href="/portal/admin/notifications-queue" title="TikTok-DM Queue" hint="External-Push · Status · Retry" />
-                <AdminTile href="/portal/admin/analyse/account" title="Account Analyse" hint="Profil-Reviews · Queue" />
-                <AdminTile href="/portal/admin/analyse/live" title="LIVE Performance" hint="KPI-Reports · Queue" />
-                <AdminTile href="/portal/admin/analyse/health" title="Analyse Health" hint="Datenquellen · Errors · Cost" />
-                <AdminTile href="/portal/admin/challenges" title="Academy Challenges" hint="Anlegen · Aktivieren · Gewinner" />
+                <AdminTile href="/portal/admin/notifications-queue" title="TikTok-Nachrichten" hint="External-Push · Status · Retry" />
+                <AdminTile href="/portal/admin/analyse/account" title="Kontoanalyse" hint="Profil-Reviews · Queue" />
+                <AdminTile href="/portal/admin/analyse/live" title="LIVE-Leistung" hint="KPI-Reports · Queue" />
+                <AdminTile href="/portal/admin/analyse/health" title="Datenquellen" hint="Datenquellen · Errors · Cost" />
+                <AdminTile href="/portal/admin/challenges" title="Akademie-Challenges" hint="Anlegen · Aktivieren · Gewinner" />
                 <AdminTile href="/portal/admin/messages" title="Broadcasts" hint="Direct + Broadcast" />
                 <AdminTile href="/portal/admin/inbox/groups" title="Gruppen" hint="Channels · Events · Community" />
                 <AdminTile href="/portal/admin/downloads" title="Downloads" hint="Asset-Library" />

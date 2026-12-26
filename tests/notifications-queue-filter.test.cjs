@@ -58,7 +58,7 @@ function fixture({ deny = false, fault = "", empty = false } = {}) {
 
 test("DM-Kacheln öffnen den gezählten Status",()=>{
   const src = fs.readFileSync(path.join(admin, "page.tsx"), "utf8");
-  assert.match(src,/notifications-queue\?status=queued" label="DM-Queue" count=\{ops\.dm_queue\}/);
+  assert.match(src,/notifications-queue\?status=queued" label="Nachrichten-Warteschlange" count=\{ops\.dm_queue\}/);
   assert.match(src,/notifications-queue\?status=failed" label="DM-Fail" count=\{ops\.dm_failed\}/);
 });
 
