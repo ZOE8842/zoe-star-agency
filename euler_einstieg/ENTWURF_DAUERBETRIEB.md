@@ -1,7 +1,7 @@
 # Entwurf: Euler-Dauerbetrieb für die LIVE-Räume der eigenen Creator
 
 > **Version:** v0.1 (Entwurf, nicht gebaut)
-> **Letztes Update:** 2026-12-26 13:40
+> **Letztes Update:** 2026-12-26 13:16
 > **Von:** ZOE 04 · an 00 (Aura) · Basis 635e02d · Grundlage: KONZEPT_DAUERVERBINDUNG.md, Bauauftrag AN_BAULEITUNG_2612_1310
 
 **Entscheidung Nesip, 26.12. 13:08, wörtlich:** „Ja, Euler-Dauerbetrieb für die LIVE-Räume der eigenen Creator einschalten.“
