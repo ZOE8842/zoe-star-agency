@@ -5,14 +5,19 @@
 import { z } from "zod";
 import type { SupabaseClient } from "@supabase/supabase-js";
 
+// 0102 (26.12.2026): Schlüssel = Backstage-Creator-ID (Ziffern) ODER „@handle“ (klein) für Gruppenmitglieder ohne
+// Backstage-ID (Quelle Gruppenlesung). Ein @-Schlüssel muss genau zum Handle der Zeile passen (wie in der Datenbank).
+export const PUSH_KEY_RE = /^([0-9]{5,25}|@[a-z0-9._]{1,24})$/;
+export const keyMatchesHandle = (key: string, handle: string) => !key.startsWith("@") || key === "@" + handle.toLowerCase();
+
 const Row = z.object({
-  creator_id: z.string().regex(/^[0-9]{5,25}$/),
+  creator_id: z.string().regex(PUSH_KEY_RE),
   handle: z.string().regex(/^[a-zA-Z0-9._]{1,24}$/),
   language: z.enum(["DE", "FR", "TR", "EN"]).default("DE"),
   origin: z.enum(["gruppe", "einzeln"]),
   eligible: z.boolean(),
   blocked_reason: z.string().max(80).nullable().optional(),
-}).strict();
+}).strict().refine((r) => keyMatchesHandle(r.creator_id, r.handle), { message: "key_handle_mismatch" });
 
 export const RosterPush = z.object({
   market: z.literal("DE"),                                   // FR: keine Pushes (nicht Elite)
@@ -41,6 +46,10 @@ export function checkRoster(p: RosterPush): string | null {
   return null;
 }
 
+export function isKeyConflict(error: { code?: string; message?: string }): boolean {
+  return error.code === "23505" || /push_recipients_campaign_handle_uq/.test(error.message ?? "");
+}
+
 export async function pushRoster(sb: SupabaseClient, p: RosterPush): Promise<SyncResult> {
   const bad = checkRoster(p);
   if (bad) return { ok: false, status: 422, reason: bad };
@@ -48,7 +57,8 @@ export async function pushRoster(sb: SupabaseClient, p: RosterPush): Promise<Syn
     p_market: p.market, p_week_start: p.week_start, p_rows: p.rows,
     p_synced_at: p.synced_at, p_complete: p.complete, p_source: p.source,
   });
-  if (error) return { ok: false, status: 503, reason: "store_unavailable" };
+  // 0102: Handle steht in dieser Runde schon unter anderem Schlüssel (eindeutiger Index) -> keine Dublette anlegen
+  if (error) return isKeyConflict(error) ? { ok: false, status: 409, reason: "key_conflict" } : { ok: false, status: 503, reason: "store_unavailable" };
   const d = data as { ok?: boolean; reason?: string; rows?: number; removed?: number; campaign_id?: string };
   if (!d?.ok) return { ok: false, status: 409, reason: d?.reason ?? "rejected" };
   return { ok: true, rows: d.rows ?? 0, removed: d.removed ?? 0, campaignId: String(d.campaign_id) };

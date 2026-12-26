@@ -13,7 +13,8 @@ export interface RosterRow {
   blocked_reason: string | null;
 }
 
-const ID_RE = /^[0-9]{5,25}$/;
+// 0102 (26.12.2026): Backstage-ID oder „@handle“ (Gruppenmitglied ohne Backstage-ID); @-Schlüssel = Handle der Zeile
+const ID_RE = /^([0-9]{5,25}|@[a-z0-9._]{1,24})$/;
 const HANDLE_RE = /^[a-zA-Z0-9._]{1,24}$/;
 
 export function rosterRows(data: Pick<PlanInput, "groups" | "people">): { rows: RosterRow[]; problems: string[] } {
@@ -31,7 +32,9 @@ export function rosterRows(data: Pick<PlanInput, "groups" | "people">): { rows: 
   const handles = new Map<string, string>();
   for (const p of data.people) {
     if (p.market !== "DE") continue;
-    if (!ID_RE.test(p.id) || !HANDLE_RE.test(p.handle)) { problems.push("Profil ohne gültige ID oder Handle"); continue; }
+    if (!ID_RE.test(p.id) || !HANDLE_RE.test(p.handle) || (p.id.startsWith("@") && p.id !== "@" + p.handle.toLowerCase())) {
+      problems.push("Profil ohne gültige ID oder Handle"); continue;
+    }
     const h = p.handle.toLowerCase();
     if (handles.has(h) && handles.get(h) !== p.id) { problems.push("Gleicher Handle mit zwei IDs"); continue; }
     handles.set(h, p.id);
