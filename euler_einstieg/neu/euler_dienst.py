@@ -440,21 +440,23 @@ def risiko_festhalten(p: Pfade, A, sender) -> None:
 
 
 def lauf_einmal(p: Pfade, *, ze, A, S, senden, health_senden, watchlist, api_key: str, sched,
-                jetzt_ms_fn=jetzt_ms, spool_min_frei=None, sender=None, erwartete_raeume=None) -> dict:
+                jetzt_ms_fn=jetzt_ms, spool_min_frei=None, sender=None, erwartete_raeume=None,
+                nur_versand=False) -> dict:
     """Ein Lauf von euler_aufrufer.lauf() mit der Verdrahtung oben. Ergebnis ohne Schluessel."""
     spool = S.Spool(p.spool) if spool_min_frei is None else S.Spool(p.spool, min_frei=spool_min_frei)
     pause_fehler = []
     try:
         return _lauf(p, ze=ze, A=A, spool=spool, senden=senden, health_senden=health_senden, watchlist=watchlist,
                      api_key=api_key, sched=sched, jetzt_ms_fn=jetzt_ms_fn, pause_fehler=pause_fehler,
-                     erwartete_raeume=erwartete_raeume)
+                     erwartete_raeume=erwartete_raeume, nur_versand=nur_versand)
     finally:
         risiko_festhalten(p, A, sender)
         if pause_fehler:
             alarm_fn(p, einmalig=True)("pause_fehler")   # Runde 4: keine stille Pause
 
 
-def _lauf(p, *, ze, A, spool, senden, health_senden, watchlist, api_key, sched, jetzt_ms_fn, pause_fehler=None, erwartete_raeume=None):
+def _lauf(p, *, ze, A, spool, senden, health_senden, watchlist, api_key, sched, jetzt_ms_fn, pause_fehler=None,
+          erwartete_raeume=None, nur_versand=False):
     # Nur die vollstaendig vorgepruefte, gemischte Zuteilung erhaelt einen zweiten Platz.
     # Einzeln buchen bleibt Pflicht. Bei knapper Restmenge nicht den zweiten Raum starten.
     paar = (erwartete_raeume is not None and len(erwartete_raeume) == 2
@@ -467,12 +469,13 @@ def _lauf(p, *, ze, A, spool, senden, health_senden, watchlist, api_key, sched, 
                   pause_fn=pause_fn(sched, pause_fehler),
                   alarm_fn=alarm_fn(p), versand_freigabe=versand_freigabe(p), jetzt_ms_fn=jetzt_ms_fn,
                   max_raeume=MAX_RAEUME if paar else 1, frist_s=FRIST_S,
-                  erwartete_raeume=erwartete_raeume, max_alter_ms=ZUTEILUNG_MAX_ALTER_S * 1000)
+                  erwartete_raeume=erwartete_raeume, max_alter_ms=ZUTEILUNG_MAX_ALTER_S * 1000,
+                  **({"nur_versand": True} if nur_versand is True else {}))
 
 
 def erfolg(erg) -> bool:
     """Erfolg eines Laufs: lauf() meldet 'gelaufen' ohne Halt und ohne Risiko (Health kann trotzdem degraded sein)."""
-    return (isinstance(erg, dict) and erg.get("zustand") == "gelaufen" and erg.get("halt") is False
+    return (isinstance(erg, dict) and erg.get("zustand") in ("gelaufen", "nur_versand") and erg.get("halt") is False
             and erg.get("risiko") is False)
 
 
@@ -709,13 +712,23 @@ def main(argv=None) -> int:
         vorab = A.zuteilung_lesen(p.zuteilung, jetzt_ms(), max_raeume=None)
     except Exception:  # Defekte Datei wie bisher im Aufrufer mit Alarm behandeln, nie Ersatzraeume zulassen.
         vorab = None
-    if vorab == []:
-        # STUFE0-P2b: kein Versand ohne aktuellen Lauf; ein Wiederholungsweg kaeme nur als eigener Schalter
-        print(json.dumps({"euler_dienst": "keine_raeume", "grund": "zuteilung_leer"}))
-        return warte_ende(p, sched)
-    if vorab and zuteilung_verbraucht(p, A, jetzt_ms(), vorab):
-        print("euler_dienst: zuteilung_verbraucht (Raum schon versucht, kein Lauf)")
-        return warte_ende(p)
+    leer = vorab == []
+    verbraucht = bool(vorab) and zuteilung_verbraucht(p, A, jetzt_ms(), vorab)
+    if leer or verbraucht:
+        print(json.dumps({"euler_dienst": "keine_raeume", "grund": "zuteilung_leer"}) if leer
+              else "euler_dienst: zuteilung_verbraucht (Raum schon versucht, kein Lauf)")
+        # VERSANDREST-0450 (Bauleitung 26.12.): offene, vollstaendig abgelegte Buendel gehen ueber den vorhandenen
+        # Versandpfad hinaus, ohne Raumzugriff, Watchlist oder Kontingentbuchung, ohne Health. Nur bei offenem
+        # Bestand ohne Quarantaene; Pause, Sendesperre, ungeklaerter Versand und Reparatur prueft lauf() selbst.
+        pause_fehler = []
+        pausiert = pause_fn(sched, pause_fehler)()        # PAUSE/Scout-Fenster wie bisher: kein Versand, keine Meldung
+        if bestand_befund(p) != "versand_offen_wartet" or pausiert or pause_fehler:
+            return warte_ende(p, sched) if leer else warte_ende(p)
+        sender = Sender(url, bearer)
+        erg = lauf_einmal(p, ze=E, A=A, S=S, senden=sender.senden, health_senden=sender.health_senden,
+                          watchlist=sender.watchlist, api_key=schluessel, sched=sched, sender=sender,
+                          nur_versand=True)
+        return abschluss(p, erg)
     sender = Sender(url, bearer)
     erg = lauf_einmal(p, ze=E, A=A, S=S, senden=sender.senden, health_senden=sender.health_senden,
                       watchlist=sender.watchlist, api_key=schluessel, sched=sched, sender=sender,

@@ -400,6 +400,16 @@ def roominfo_festhalten(kontroll_ordner, typen, markt, pfade) -> bool:
         return False
 
 
+# ANBIETERFEHLER-0445: feste Listen fuer die lokale Statusdiagnose (gleich zoe_euler, hier unabhaengig vom Import)
+STATUS_KLASSEN_LOKAL = ("status_state_unbekannt", "status_code_unbekannt", "fehlertyp", "disconnect_ohne_ende",
+                        "feld_error", "feld_5xx", "text_serverfehler", "steuer_data", "wartung_state", "wartung_data",
+                        "wartung_fehlertext")
+STATUS_GRUPPEN_LOKAL = ("status", "disconnect", "fehlertyp", "heartbeat", "workerInfo", "webcast", "rahmen", "sonstige")
+STATUS_FELDER_LOKAL = ("code", "status", "status_code", "statusCode", "httpStatus", "errorCode", "error",
+                       "errorMessage", "state", "reason", "message", "data", "statusText", "detail", "listeneintrag",
+                       "typ", "sonstiges")
+
+
 def lesezeit_festhalten(kontroll_ordner, markt, messung, *, sperre=None):
     """Nur lokal unter der Laufsperre. Maximal 576 Messfenster, keine Rohdaten oder IDs."""
     if sperre is None:
@@ -442,6 +452,20 @@ def lesezeit_festhalten(kontroll_ordner, markt, messung, *, sperre=None):
             for name in ("info_soll", "info_ist"):
                 if name in werte and (werte[name] is None or type(werte[name]) is bool):
                     daten[name] = werte[name]
+        # ANBIETERFEHLER-0445: Statusdiagnose nur aus festen Listen, ohne Werte
+        klasse = werte.get("status_klasse")
+        if type(klasse) is str and klasse in STATUS_KLASSEN_LOKAL:
+            daten["status_klasse"] = klasse
+            for feld, erlaubt in (("status_gruppe", STATUS_GRUPPEN_LOKAL), ("status_feld", STATUS_FELDER_LOKAL),
+                                  ("status_werttyp", ("text", "zahl", "struktur", "keiner"))):
+                if type(werte.get(feld)) is str and werte[feld] in erlaubt:
+                    daten[feld] = werte[feld]
+            for feld, oben in (("status_ebene", 11), ("status_laenge", 64)):
+                if type(werte.get(feld)) is int and 0 <= werte[feld] <= oben:
+                    daten[feld] = werte[feld]
+            for feld in ("status_nutzdaten", "status_voruebergehend"):
+                if type(werte.get(feld)) is bool:
+                    daten[feld] = werte[feld]
         return daten
 
     try:
@@ -743,8 +767,13 @@ def _sicher(fn, standard):
 def lauf(*, aktiv, ze, spool: S.Spool, kontroll_ordner, halt_ordner, zuteilung_pfad, senden, health_senden,
          api_key_fn, approved, watchlist, kontingent, pause_fn, alarm_fn, versand_freigabe,
          jetzt_ms_fn=lambda: int(time.time() * 1000), max_raeume: int = MAX_RAEUME_STANDARD,
-         frist_s: int = 60, erwartete_raeume=None, max_alter_ms=ZUTEILUNG_MAX_ALTER_MS) -> dict:
-    """Ein Lauf. Alle externen Wirkungen sind eingespeist (ze, senden, health_senden, api_key_fn, alarm_fn)."""
+         frist_s: int = 60, erwartete_raeume=None, max_alter_ms=ZUTEILUNG_MAX_ALTER_MS,
+         nur_versand: bool = False) -> dict:
+    """Ein Lauf. Alle externen Wirkungen sind eingespeist (ze, senden, health_senden, api_key_fn, alarm_fn).
+    nur_versand=True (VERSANDREST-0450): keine Zuteilung, kein Raum, kein euler_einmal, keine Watchlist, keine
+    Kontingentbuchung und kein Health. Nur offene Buendel ueber den vorhandenen Versandpfad (grundfrei: Freigabe,
+    Pause, Sendesperre, Reparatur, Halt; zusaetzlich keine Quarantaene). Start-Pruefungen (Halt, ungeklaerter
+    Versand, Reparatur) gelten unveraendert."""
     global _PROZESS_HALT
     if aktiv is not True:
         return {"zustand": "aus"}
@@ -924,16 +953,19 @@ def lauf(*, aktiv, ze, spool: S.Spool, kontroll_ordner, halt_ordner, zuteilung_p
             return {"zustand": "reparatur_noetig"}
         jetzt = jetzt_ms_fn()
         lauf_id = os.urandom(8).hex()
-        try:
-            soll = zuteilung_lesen(Path(zuteilung_pfad), jetzt, max_raeume=None, max_alter_ms=max_alter_ms)
-        except ZuteilungFehler as e:
-            if str(e) != "zuteilung_alt":
-                alarm_fn(str(e))
-            return {"zustand": "keine_zuteilung", "grund": str(e)}
-        # Der Dienst hat genau diese Zuteilung vorgeprueft. Ausschliesslich den unter
-        # Laufsperre gelesenen Stand verwenden, auch wenn zwischenzeitlich das Raster schrieb.
-        if erwartete_raeume is not None and (not soll or soll != erwartete_raeume):
-            return {"zustand": "keine_zuteilung", "grund": "zuteilung_geaendert"}
+        if nur_versand is True:
+            soll = []                                  # VERSANDREST-0450: kein Raum in diesem Lauf
+        else:
+            try:
+                soll = zuteilung_lesen(Path(zuteilung_pfad), jetzt, max_raeume=None, max_alter_ms=max_alter_ms)
+            except ZuteilungFehler as e:
+                if str(e) != "zuteilung_alt":
+                    alarm_fn(str(e))
+                return {"zustand": "keine_zuteilung", "grund": str(e)}
+            # Der Dienst hat genau diese Zuteilung vorgeprueft. Ausschliesslich den unter
+            # Laufsperre gelesenen Stand verwenden, auch wenn zwischenzeitlich das Raster schrieb.
+            if erwartete_raeume is not None and (not soll or soll != erwartete_raeume):
+                return {"zustand": "keine_zuteilung", "grund": "zuteilung_geaendert"}
         raeume = soll[:max(0, min(int(max_raeume), MAX_RAEUME_HART))]
         markt = {m: {"soll": sum(1 for r in soll if r["market"] == m), "zustand": None, "sperre": None}
                  for m in ("DE", "FR")}
@@ -1007,11 +1039,13 @@ def lauf(*, aktiv, ze, spool: S.Spool, kontroll_ordner, halt_ordner, zuteilung_p
             if z == "lokale_startsperre":
                 lauf_gesperrt = True
                 lauf_sperre = erg.get("sperre") or "euler_halt"
-            einzelraum = (z == "euler_ungeprueft" and erg.get("zustand") == z
-                          and erg.get("ende") in (None, "normal_1000", "normal_4005", "normal_4404")
-                          and erg.get("grund") in ("transport_ohne_code", "kein_raumbeleg", "raum_gewechselt",
-                                                  "raum_beendet", "raum_getrennt", "antwort_unlesbar")
-                          and erg.get("raumbeleg") is False)
+            einzelraum = ((z == "euler_ungeprueft" and erg.get("zustand") == z
+                           and erg.get("ende") in (None, "normal_1000", "normal_4005", "normal_4404")
+                           and erg.get("grund") in ("transport_ohne_code", "kein_raumbeleg", "raum_gewechselt",
+                                                   "raum_beendet", "raum_getrennt", "antwort_unlesbar")
+                           and erg.get("raumbeleg") is False)
+                          # ANBIETERFEHLER-0445: eindeutig intern und voruebergehend -> nur dieser Lauf endet
+                          or (z == "euler_ungeprueft" and _sicher(lambda: ze.anbieter_voruebergehend(erg), False)))
             if z != "verbunden" and not handsperre and not einzelraum:
                 halt = True
                 if not halt_setzen(erg.get("grund") or z):
@@ -1098,7 +1132,9 @@ def lauf(*, aktiv, ze, spool: S.Spool, kontroll_ordner, halt_ordner, zuteilung_p
                                     and not extern_pruefen()
                                     and not os.path.lexists(kontroll_ordner / SENDESPERRE)
                                     and not os.path.lexists(kontroll_ordner / REPARATUR)
-                                    and ze.sperrgrund(str(kontroll_ordner)) is None), False)
+                                    and ze.sperrgrund(str(kontroll_ordner)) is None
+                                    # VERSANDREST-0450: Altbestand nur ohne jede Quarantaene-Unklarheit
+                                    and (nur_versand is not True or spool._quar_bestand()[0] == 0)), False)
 
         def marker_pruefen() -> bool:
             """Ein einmal gesetzter Marker muss noch liegen; sonst Prozess-Halt, kein Netzaufruf mehr."""
@@ -1325,6 +1361,8 @@ def lauf(*, aktiv, ze, spool: S.Spool, kontroll_ordner, halt_ordner, zuteilung_p
             alarm_fn("marker_nicht_entfernt")          # Marker bleibt -> naechster Start "versand_ungeklaert"
         elif versand_vorbehalt[0] and not vorbehalt_entfernen():
             alarm_fn("vorbehalt_nicht_entfernt")       # bleibt liegen -> naechster Start haelt (konservativ)
+        if nur_versand is True:
+            ende = "nur_versand"
         return {"zustand": ende, "raeume": len(raeume), "halt": halt or externer_halt[0] or _PROZESS_HALT is not None,
                 "halt_extern": externer_halt[0], "versand": versand,
                 "risiko": False, "health": health, "health_fehler": health_fehler,

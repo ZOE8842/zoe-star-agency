@@ -95,23 +95,29 @@ class Befund(Basis):
                                          "versand_quarantaene_bestand"])
 
     def test_main_zuteilung_verbraucht_mit_offenem_buendel(self):
-        """Ueber main(): verbrauchte Zuteilung (kein Lauf) mit offenem Buendel -> Meldung, Rueckgabe 3."""
+        """VERSANDREST-0450 (Bauleitung 26.12., ersetzt STUFE0-P2b): verbrauchte Zuteilung mit offenem Buendel ->
+        lauf(nur_versand=True) ueber den vorhandenen Versandpfad, ohne Raum und ohne erwartete Raeume."""
         self.an(self.p.schalter)
         self.kontingent()
         (self.p.spool / "offen").mkdir(parents=True)
         (self.p.spool / "offen" / ("0" * 20 + "_" + "b" * 32 + ".json")).write_text("{}", encoding="ascii")
         self.zuteilung_ein_raum()                    # STUFE0-P2/P2b: sonst endete main() schon frueher
-        fake_a = types.SimpleNamespace(lauf=MagicMock(side_effect=AssertionError("kein Lauf")),
+        fake_a = types.SimpleNamespace(lauf=MagicMock(return_value={"zustand": "nur_versand", "halt": False,
+                                                                    "risiko": False, "versand": leer(bestaetigt=1)}),
                                        zuteilung_lesen=A.zuteilung_lesen)
         with patch.dict(os.environ, self.voll(), clear=True), \
                 patch.object(D, "module_laden", return_value=(E, fake_a, S)), \
                 patch.object(D, "sched_laden", return_value=self.sched), \
                 patch.object(D, "zuteilung_alt", return_value=False), \
                 patch.object(D, "zuteilung_verbraucht", return_value=True), \
+                patch.object(D, "kontingent_buchen", side_effect=AssertionError("keine Buchung")), \
                 contextlib.redirect_stdout(io.StringIO()) as out, contextlib.redirect_stderr(io.StringIO()):
-            self.assertEqual(self.main(["--aktiv"]), 3)
+            self.assertEqual(self.main(["--aktiv"]), 0)
         self.assertIn("zuteilung_verbraucht", out.getvalue())   # P3: der verbraucht-Pfad wird wirklich erreicht
-        self.assertEqual(self.alarme(), ["versand_offen_wartet"])
+        kw = fake_a.lauf.call_args.kwargs
+        self.assertIs(kw["nur_versand"], True)
+        self.assertIsNone(kw["erwartete_raeume"])
+        self.assertEqual(self.alarme(), [])
 
     def _main_ohne_zuteilung(self, buendel: bool):
         """STUFE0-P2 (00, 25.12.): fehlt zuteilung.json, endet main() VOR lauf() (kein Versand offener Buendel)."""
@@ -143,7 +149,10 @@ class Befund(Basis):
             (self.p.spool / "offen").mkdir(parents=True)
             (self.p.spool / "offen" / ("0" * 20 + "_" + "e" * 32 + ".json")).write_text("{}", encoding="ascii")
         vorher = sorted(x.name for x in (self.p.spool / "offen").iterdir()) if buendel else []
-        fake_a = types.SimpleNamespace(lauf=MagicMock(side_effect=AssertionError("kein Lauf, kein Versand")),
+        # VERSANDREST-0450: mit offenem Buendel nur der Restversand (lauf mit nur_versand), ohne Buendel kein Lauf
+        fake_a = types.SimpleNamespace(lauf=MagicMock(return_value={"zustand": "nur_versand", "halt": False,
+                                                                    "risiko": False, "versand": leer(bestaetigt=1)})
+                                       if buendel else MagicMock(side_effect=AssertionError("kein Lauf")),
                                        zuteilung_lesen=A.zuteilung_lesen)
         puffer = io.StringIO()
         with patch.dict(os.environ, self.voll(), clear=True), \
@@ -151,20 +160,24 @@ class Befund(Basis):
                 patch.object(D, "sched_laden", return_value=self.sched), \
                 contextlib.redirect_stdout(puffer), contextlib.redirect_stderr(io.StringIO()):
             rc = self.main(["--aktiv"])
-        fake_a.lauf.assert_not_called()
+        if buendel:
+            self.assertIs(fake_a.lauf.call_args.kwargs["nur_versand"], True)
+        else:
+            fake_a.lauf.assert_not_called()
         zeilen = [json.loads(z) for z in puffer.getvalue().splitlines() if z.startswith("{")]
         self.assertIn({"euler_dienst": "keine_raeume", "grund": "zuteilung_leer"}, zeilen)
         if buendel:
-            self.assertEqual(sorted(x.name for x in (self.p.spool / "offen").iterdir()), vorher)   # unveraendert
+            self.assertEqual(sorted(x.name for x in (self.p.spool / "offen").iterdir()), vorher)   # Spion sendet nicht
         return rc
 
     def test_main_leere_zuteilung_kein_lauf_kein_versand(self):
         self.assertEqual(self._main_leere_zuteilung(buendel=False), 0)
         self.assertEqual(self.alarme(), [])
 
-    def test_main_leere_zuteilung_offenes_buendel_nur_meldung(self):
-        self.assertEqual(self._main_leere_zuteilung(buendel=True), 3)
-        self.assertEqual(self.alarme(), ["versand_offen_wartet"])
+    def test_main_leere_zuteilung_offenes_buendel_restversand(self):
+        """VERSANDREST-0450: leere Zuteilung mit offenem Buendel -> Restversand ueber den vorhandenen Pfad."""
+        self.assertEqual(self._main_leere_zuteilung(buendel=True), 0)
+        self.assertEqual(self.alarme(), [])
 
     def test_main_ohne_zuteilung_kein_lauf_kein_versand(self):
         self.assertEqual(self._main_ohne_zuteilung(buendel=False), 0)
@@ -188,7 +201,10 @@ class Befund(Basis):
             self.zuteilung_leer()
         elif pfad != "fehlt":
             self.zuteilung_ein_raum()
-        fake_a = types.SimpleNamespace(lauf=MagicMock(side_effect=AssertionError("kein Lauf")),
+        rest = pfad in ("leer", "verbraucht")         # VERSANDREST-0450: dort Restversand statt Meldung
+        fake_a = types.SimpleNamespace(lauf=MagicMock(return_value={"zustand": "nur_versand", "halt": False,
+                                                                    "risiko": False, "versand": leer(bestaetigt=1)})
+                                       if rest else MagicMock(side_effect=AssertionError("kein Lauf")),
                                        zuteilung_lesen=A.zuteilung_lesen)
         out = io.StringIO()
         with patch.dict(os.environ, self.voll(), clear=True), \
@@ -203,7 +219,11 @@ class Befund(Basis):
                 contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
             rc = self.main(["--aktiv"])
         self.assertIn(self.PFAD_MARKE[pfad], out.getvalue(), pfad)       # P3: Pfad nachweislich getroffen
-        fake_a.lauf.assert_not_called()
+        if not rest or fake_a.lauf.call_count == 0:
+            fake_a.lauf.assert_not_called()
+        else:
+            self.assertIs(fake_a.lauf.call_args.kwargs["nur_versand"], True)
+        self.letzter_lauf = fake_a.lauf.call_count
         return rc
 
     def test_pause_vor_fruehem_ausstieg(self):
@@ -226,8 +246,12 @@ class Befund(Basis):
                 self.assertEqual(self._main_frueh(pfad), 0)
                 self.assertEqual(self.alarme(), [])
                 self.sched.is_in_scout_window = lambda *_: True              # Pause vorbei: wieder melden
-                self.assertEqual(self._main_frueh(pfad), 3)
-                self.assertEqual(self.alarme(), ["versand_offen_wartet"])
+                if pfad in ("leer", "verbraucht"):                           # VERSANDREST-0450: Restversand
+                    self.assertEqual(self._main_frueh(pfad), 0)
+                    self.assertEqual((self.letzter_lauf, self.alarme()), (1, []))
+                else:
+                    self.assertEqual(self._main_frueh(pfad), 3)
+                    self.assertEqual(self.alarme(), ["versand_offen_wartet"])
 
     def test_pausepruefung_fehler_ist_pause_mit_meldung(self):
         """Fehler beim Pruefen der Pause: fail-closed Pause (keine Bestandsmeldung, 0), aber nicht still."""
