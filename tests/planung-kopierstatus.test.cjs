@@ -8,7 +8,7 @@ const source = fs.readFileSync(path.resolve(__dirname, "../app/portal/admin/plan
 const { outputText } = ts.transpileModule(source, { compilerOptions: {
   jsx: ts.JsxEmit.ReactJSX, module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022,
 }});
-function fixture() {
+function fixture(options = {}) {
   const state = [], mod = {}, clipboard = [];
   let pos, version = 0;
   const react = { useState(initial) {
@@ -35,13 +35,28 @@ function fixture() {
     if (!node?.props) return [];
     return node.type === "button" ? [node.props] : buttons(node.props.children);
   }
-  function button(label) {
+  function render() {
     pos = 0;
-    const tree = mod.PushRunde({ week:"2026-12-23", connected:true, canSync:true });
-    return buttons(tree).find(b => [b.children].flat().join("").trim() === label);
+    return mod.PushRunde({ week:"2026-12-23", connected:true, canSync:true, ...options });
   }
-  return { button, clipboard, actions, refreshes:() => refreshed };
+  function button(label) {
+    return buttons(render()).find(b => [b.children].flat().join("").trim() === label);
+  }
+  return { button, render, clipboard, actions, refreshes:() => refreshed };
 }
+test("Wochenimport erklärt den Grund, gespeicherte Runde bleibt nutzbar", () => {
+  const syncHint = "Die Datei gehört zu einer anderen Planungswoche.";
+  const { button, render } = fixture({canSync:false, syncHint});
+  const imp = button("Wochenliste übernehmen");
+  assert.equal(imp.disabled, true);
+  assert.equal(imp["aria-describedby"], "wochenliste-hinweis");
+  assert.ok(JSON.stringify(render()).includes(syncHint));
+  assert.match(JSON.stringify(render()), /gespeicherte Empfängerliste bleibt verfügbar/);
+  assert.equal(button("Persönliche Links erstellen").disabled, false);
+  assert.equal(button("Liste für Yang").disabled, false);
+  assert.doesNotMatch(JSON.stringify(fixture({canSync:false, connected:false, syncHint}).render()), /bleibt verfügbar/);
+  assert.ok(!JSON.stringify(fixture({canSync:true, syncHint}).render()).includes(syncHint));
+});
 test("Ein neuer persönlicher Link verliert den alten Kopierhinweis", async () => {
   const { button, clipboard } = fixture();
   await button("Persönliche Links erstellen").onClick();

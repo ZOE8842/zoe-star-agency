@@ -126,13 +126,19 @@ export default async function PlanungPage() {
   const storeConnected = db ? true : await pushStoreConnected(supabase, week);
   const syncIssue = snap.kind === "ok" ? snapshotSyncIssue(snap.data.today, snap.rosterAt, week, now.getTime()) : null;
   const canSync = storeConnected && snap.kind === "ok" && !syncIssue;
+  // Eine gespeicherte Runde funktioniert unabhängig von der Importdatei.
+  // Keine Pfade oder internen Konfigurationsnamen an den Browser geben.
+  const syncHint = !storeConnected ? "Der Push-Speicher ist nicht erreichbar."
+    : snap.kind === "not_connected" ? "Für einen erneuten Import ist keine Wochenliste angebunden."
+    : snap.kind === "failed" ? "Die Wochenliste konnte nicht gelesen oder eindeutig zugeordnet werden."
+    : syncIssue;
   // 1.3: gemeinsame Formularvorschau (PushFields, DE/FR/TR, Berliner Frist, LIVE-Startfenster)
   const issue = state === "vollstaendig" ? "ready" : state === "leer" ? "empty" : closed ? "closed" : state === "veraltet" ? "stale" : "not_connected";
   return (
     <div data-zoe-surface="">
       <PlanungClient snapshot={data} options={options} status={status} />
       {/* 05/06: Wochenrunde (0070) mit Links und Yang-Export */}
-      <PushRunde key={week} week={week} connected={storeConnected && state === "vollstaendig"} canSync={canSync} storageReady={storeConnected} listStatus={status.title} />
+      <PushRunde key={week} week={week} connected={storeConnected && state === "vollstaendig"} canSync={canSync} syncHint={syncHint} storageReady={storeConnected} listStatus={status.title} />
       {storeConnected && <GeraeteArchiv key={"archiv-" + week} latest={addDays(week, -14)} />}
       {storeConnected && syncIssue && <p role="status">Wochenliste nicht importierbar. {syncIssue}</p>}
       <details open={locked}>
