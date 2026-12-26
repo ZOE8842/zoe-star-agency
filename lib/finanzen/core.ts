@@ -260,3 +260,16 @@ export function officialGap(official: Official[], creatorSum: number | null): Ce
   if (official.some((o) => o.bonus === null)) return { v: null, why: "offizieller Bonus unvollständig" };
   return { v: Math.round((official.reduce((a, o) => a + (o.bonus as number), 0) - creatorSum) * 100) / 100 };
 }
+
+// Pruefauftrag Handy-Fotos 26.12. (Vorschlag, Besitzer Agent 10): Stand je Quelle mit Alter.
+// Der Autopilot (ZOE-Backstage-Autopilot) laeuft 00:00, 11:00 und 16:00 Berlin; die laengste regulaere
+// Luecke ist 11 Std., ein Lauf dauert bis ca. 45 Min. Deshalb gilt ein Stand ab 14 Std. als veraltet.
+export const FINANZ_VERALTET_H = 14;
+export function standAngabe(iso: string | null | undefined, now: number): { text: string; veraltet: boolean } {
+  const t = iso ? Date.parse(iso) : NaN;
+  if (!Number.isFinite(t)) return { text: "Stand unbekannt", veraltet: true };
+  const h = Math.max(0, Math.floor((now - t) / 3_600_000));
+  const wann = new Date(t).toLocaleString("de-DE", { timeZone: "Europe/Berlin", dateStyle: "short", timeStyle: "short" });
+  const alter = h < 1 ? "vor weniger als 1 Std." : h < 48 ? `vor ${h} Std.` : `vor ${Math.floor(h / 24)} Tagen`;
+  return { text: `Stand ${wann} (${alter})`, veraltet: h >= FINANZ_VERALTET_H };
+}
