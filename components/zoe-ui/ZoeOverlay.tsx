@@ -66,6 +66,7 @@ export function ZoeOverlay({
   onMarket?: (market: ZoeMarket) => void;
 }) {
   const element = useRef<HTMLDivElement>(null);
+  const marketStatus = useRef<HTMLSpanElement>(null);
   const [status, setStatus] = useState<"loading" | "ready" | "error">("loading");
 
   useEffect(() => {
@@ -74,7 +75,17 @@ export function ZoeOverlay({
     // ohne eigenes Bundle lieber Fehlertext als die falsche Oberflaeche
     if (!ui) return setStatus("error");
     // Only the existing ZOE admin route has the Backstage frame policy.
-    const instance = ui.mount(element.current, adapter, { start, market, links, onMarket, roomTest: false /* Update 3 (Nesip 20.12.): kein LIVE-Bild eigener Creator */ });
+    // Beim Länderwechsel bleibt die Route gleich. Next kündigt nur Routenwechsel an.
+    const region = marketStatus.current;
+    if (region) region.textContent = "";
+    const instance = ui.mount(element.current, adapter, {
+      start, market, links,
+      onMarket(next) {
+        if (region) region.textContent = next === "FR" ? "Frankreich ausgewählt" : "Deutschland ausgewählt";
+        onMarket?.(next);
+      },
+      roomTest: false /* Update 3 (Nesip 20.12.): kein LIVE-Bild eigener Creator */
+    });
     // ZOE 1.5: eigenes Menue steht -> natives Ersatzmenue (ZoeSwitch) ausblenden
     document.documentElement.dataset.zoeUi = "ready";
     window.dispatchEvent(new Event("zoe:refresh-market"));
@@ -100,6 +111,7 @@ export function ZoeOverlay({
           Die ZOE-Oberfläche konnte nicht geladen werden.
         </p>
       )}
+      <span className="sr-only" ref={marketStatus} role="status" aria-live="polite" aria-atomic="true" />
       <div ref={element} data-zoe-overlay="" />
     </>
   );
