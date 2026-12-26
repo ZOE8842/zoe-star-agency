@@ -376,14 +376,14 @@ test("R2: Glocke nennt den belegten Grund statt pauschal 'deaktiviert'", () => {
   assert.deepEqual(st, { state: "nicht_scharf", roomWs: "ok", gifts: 1, visits: 1 });
   const html = UI.supporterPanel(null, "DE", false, st);
   assert.match(html, /noch nicht freigegeben \(nicht scharfgeschaltet\)/);
-  assert.match(html, /1 abgeschlossene Geschenke, 1 Besuche markierter Supporter · Raumverbindung: ok/);
+  assert.match(html, /1 abgeschlossenes Geschenk · 1 Besuch · Raum verbunden/);
   assert.doesNotMatch(html, /deaktiviert oder die Verbindung fehlt/);
   assert.match(UI.supporterPanel(null, "DE", false, S.alertState(false, null, null, [], "DE", now)), /LIVE-Daten nicht lesbar/);
   assert.equal(S.alertState(true, now - 1000, "ok", [], "DE", now).state, "aktiv");
   // Codex P2: Zukunft = nicht scharf; gestoerte Raumverbindung -> keine "keine Geschenke"-Aussage
   assert.equal(S.alertState(true, now + 60_000, "ok", [], "DE", now).state, "nicht_scharf");
   const gestört = UI.supporterPanel([], "DE", false, S.alertState(true, now - 1000, "stale", [], "DE", now));
-  assert.match(gestört, /Erfassung gestört.*keine bestätigte Null/);
+  assert.match(gestört, /Erfassung gestört.*zu alt.*können fehlen/);
   assert.doesNotMatch(gestört, /Aktuell keine bestätigten Geschenke/);
 });
 
@@ -500,4 +500,31 @@ test("Raumübersicht trennt Ereignisse und Stückzahlen auch bei Serien, Dublett
   const big = S.markingsFor(S.attributeEvents([gift("max", Number.MAX_SAFE_INTEGER), a, gift("last", 1)], rooms, now), "DE")[0];
   assert.equal(big.inRooms[0].units, null);
   assert.match(html(big), /Stückzahl unbekannt/);
+});
+
+test("Alarme und Raumverbindung bleiben getrennt, Liste ist direkt erreichbar", () => {
+  for (const roomWs of ["ok","unreachable","blocked","stale","not_connected","outside_window"]) {
+    const st = { state:"aktiv", roomWs, gifts:0, visits:0 };
+    for (const alerts of [null, [], [{creatorId: "test", supporter: "Test", handle:"test", count:1, at:now}]]) {
+      const html = UI.supporterPanel(alerts, "FR", false, st);
+      assert.match(html, /Alarme aktiv/);
+      assert.match(html, /#supporter-watchlist/);
+      assert.doesNotMatch(html, /deaktiviert|unreachable|outside_window|not_connected/);
+      if (roomWs!=="ok") assert.doesNotMatch(html, /0 abgeschlossene|0 Besuche|Aktuell keine/);
+    }
+    assert.doesNotMatch(UI.supporterPanel([], "FR", true, st), /Alarme aktiv/);
+  }
+});
+
+test("Auf dem Dashboard bleibt der Hinweiszugang auch bei scharfen Alarmen erhalten", () => {
+  const ui=readFileSync("vendor/zoe-ui/src/ui.js","utf8");
+  const code=ui.slice(ui.indexOf("function scoutShort(){")).split("\n }")[0]+"\n }";
+  const render=new Function("result","api", helpers+"const line=(a,k,title,sub)=>btn(a,title+' '+sub); const stale=false,bgFailed=false; "+code+";return scoutShort()");
+  for (const roomWs of ["ok","unreachable"]) {
+    const html=render({alerts:[],counts:{watch:0},feedOK:true,alertState:{state:"aktiv",roomWs}},{demo:false});
+    assert.match(html,/data-a="alerts"/);
+    assert.match(html,/data-a="showwatch"/);
+    assert.match(html,roomWs==="ok"?/Raum verbunden/:/Erfassung prüfen/);
+    if(roomWs!=="ok") assert.doesNotMatch(html,/0 Profile mit Geschenken/);
+  }
 });

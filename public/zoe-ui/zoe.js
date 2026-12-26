@@ -770,7 +770,14 @@ const restKeys=OV_KEYS.filter(k=>!replaced(k)&&k!=='liveNow'),rest=d?tilesFor(re
   `</div><div class="srcline${x.stale?' old':''}">Backstage ${esc(market)} · Stand ${esc(bhm(x.at))}${x.stale?' · <b>veraltet, letzter verlässlicher Stand</b>':''}</div>`;
  }
  function scoutShort(){
- return `<div class="rows">${line('go-live','Radar','Scouting öffnen',(stale||bgFailed?'LIVE-Stand unklar':result.counts.live==null?'Stand unklar'+(result.liveReason?' · '+esc(result.liveReason):''):result.feedOK===false?'LIVE-Stand unklar':fmt(result.counts.live)+' freie LIVE-Profile'))}${!api.demo&&(!Array.isArray(result.alerts)||stale||bgFailed||result.feedOK!==true||result.supportState==='missing')?line('alerts','Bell','Supporter-Hinweise','Verfügbarkeit prüfen'):line('showwatch','Gift','Markierte Supporter',fmt(result.counts.watch)+' Profile mit Geschenken')}${line('go-mine','Bookmark','Meine Auswahl',fmt(result.counts.mine)+' zugeordnet')}</div>`;
+ const fresh=!stale&&!bgFailed&&result.feedOK===true&&result.sourceOK!==false;
+ const active=fresh&&result.alertState?.state==='aktiv';
+ const available=active&&result.alertState.roomWs==='ok'&&Array.isArray(result.alerts)&&result.supportState!=='missing';
+ const status=!active?'Verfügbarkeit prüfen':available?'Alarme aktiv · Raum verbunden':'Alarme aktiv · Erfassung prüfen';
+ const hints=api.demo?'':line('alerts','Bell','Supporter-Hinweise',status);
+ const hits=api.demo||(fresh&&Array.isArray(result.alerts)&&result.supportState!=='missing')
+   ?line('showwatch','Gift','Markierte Supporter',api.demo||available||result.counts.watch>0?fmt(result.counts.watch)+' Profile mit Geschenken':'Geschenke ansehen'):'';
+ return `<div class="rows">${line('go-live','Radar','Scouting öffnen',(stale||bgFailed?'LIVE-Stand unklar':result.counts.live==null?'Stand unklar'+(result.liveReason?' · '+esc(result.liveReason):''):result.feedOK===false?'LIVE-Stand unklar':fmt(result.counts.live)+' freie LIVE-Profile'))}${hints}${hits}${line('go-mine','Bookmark','Meine Auswahl',fmt(result.counts.mine)+' zugeordnet')}</div>`;
  }
  function today(){
  const s=result.summary,b=s.board,h=result.heute;
@@ -1347,18 +1354,17 @@ function supportSheet(res,current){
 // ── Glocke "Supporter-Hinweise" aus CODE_04 (Codex 1.4, 20.12.2026), unverändert übernommen ──
 // esc, fmt und btn aus ui.js. Kein Netzwerkzugriff beim Öffnen.
 function supporterPanel(alerts, market, stale, st) {
-  if (stale) return '<p>Stand veraltet. Die Hinweise erscheinen wieder, sobald aktuelle Daten vorliegen.</p>';
-  // R2 §3 (Agent 04): belegter Grund statt "deaktiviert oder Verbindung fehlt"
-  const lage = st?.roomWs === 'blocked'
-    ? supInactiveNote(st.roomWs)+watchlistLink
-    : st ? '<small class="supnote">Erfasst im Datenfenster '+esc(market)+': '+fmt(st.gifts)+' abgeschlossene Geschenke, '+fmt(st.visits)+' Besuche markierter Supporter · Raumverbindung: '+esc(st.roomWs||'unbekannt')+'</small>' : '';
-  if (st && st.state === 'nicht_verbunden') return '<p>LIVE-Daten nicht lesbar. Das heißt nicht, dass niemand geschenkt hat.</p>';
-  if (st && st.state === 'nicht_scharf') return '<p>Supporter-Hinweise sind noch nicht freigegeben (nicht scharfgeschaltet). Erfasste Ereignisse stehen im Profil und unter „Supporter“ neben der Suche.</p>'+lage;
-  if (!Array.isArray(alerts)) return '<p>Supporter-Hinweise sind deaktiviert oder die Verbindung fehlt.</p>'+lage;
-  // Codex P2: bei gestoerter Raumverbindung keine "keine Geschenke"-Aussage
-  if (!alerts.length && st?.roomWs === 'blocked') return lage;
-  if (!alerts.length && st && st.roomWs !== 'ok') return '<p>Keine bestätigten Hinweise. Erfassung gestört: Die Raumverbindung meldet „'+esc(st.roomWs||'unbekannt')+'“. Das ist keine bestätigte Null.</p>'+lage;
-  if (!alerts.length) return '<p>Aktuell keine bestätigten Geschenke an geprüfte, freie LIVE-Profile in '+esc(market)+'.</p>'+lage;
+  if (stale) return '<p>Stand veraltet. Die Hinweise erscheinen wieder, sobald aktuelle Daten vorliegen.</p>'+watchlistLink;
+  if (st?.state === 'nicht_verbunden') return '<p>LIVE-Daten nicht lesbar. Das heißt nicht, dass niemand geschenkt hat.</p>'+watchlistLink;
+  const active=st?.state==='aktiv';
+  const status=active?'<p><strong>Alarme aktiv</strong> · '+esc(market)+'</p>':'';
+  const lage = st?.roomWs === 'ok'
+    ? '<small class="supnote">'+fmt(st.gifts)+(st.gifts===1?' abgeschlossenes Geschenk':' abgeschlossene Geschenke')+' · '+fmt(st.visits)+(st.visits===1?' Besuch':' Besuche')+' · Raum verbunden</small>'
+    : st?.roomWs==='blocked'?supInactiveNote(st.roomWs)
+    : '<p>Erfassung gestört. '+(st?.roomWs?esc(supWhy(st.roomWs).t):'Der Raumstatus fehlt.')+' Besuche und Geschenke können fehlen.</p>';
+  if (st?.state==='nicht_scharf') return '<p>Supporter-Hinweise sind noch nicht freigegeben (nicht scharfgeschaltet). Erfasste Ereignisse stehen im Profil und unter „Supporter“ neben der Suche.</p>'+lage+watchlistLink;
+  if (!Array.isArray(alerts)) return status+'<p>Hinweise können gerade nicht geladen werden.</p>'+lage+watchlistLink;
+  if (!alerts.length) return status+(st?.roomWs==='ok'?'<p>Aktuell keine bestätigten Geschenke an geprüfte, freie LIVE-Profile in '+esc(market)+'.</p>':'')+lage+watchlistLink;
   const when = new Intl.DateTimeFormat('de-DE',{timeZone:'Europe/Berlin',day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'});
   const creators = new Set(alerts.map(a=>a.creatorId)).size;
   const rows = alerts.map(a=>{
@@ -1368,8 +1374,8 @@ function supporterPanel(alerts, market, stale, st) {
     return '<div class="history"><div style="overflow-wrap:anywhere"><strong>'+esc(a.supporter)+'</strong>'+path+
       '<small>'+fmt(a.count)+' × '+esc(a.giftName||'Geschenk')+'</small></div><time>'+esc(when.format(a.at))+'</time></div>';
   }).join('');
-  return '<p>'+fmt(creators)+(creators===1?' freies LIVE-Profil':' freie LIVE-Profile')+' · '+esc(market)+' · Berliner Zeit</p>'+
-    btn('showwatch','Treffer ansehen','primary')+'<p>Bestätigte Geschenke an die Hosts</p>'+rows;
+  return status+lage+'<p>'+fmt(creators)+(creators===1?' freies LIVE-Profil':' freie LIVE-Profile')+' · '+esc(market)+' · Berliner Zeit</p>'+
+    btn('showwatch','Treffer ansehen','primary')+'<p>Bestätigte Geschenke an die Hosts</p>'+rows+watchlistLink;
 }
 
 /* Meine Creator 1.4 (Aura, Agent 04, 20.12.2026). Wird von build.cjs nach ui.js in
