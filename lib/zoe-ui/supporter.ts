@@ -25,6 +25,26 @@ function display(ref: string | null): string | null {
   return /^[a-zA-Z0-9_-]{6}$/.test(short) ? "Markiert #" + short : null;
 }
 
+// Die Historie zeigt nur vorhandene, eindeutig zugeordnete Markierungen.
+// Kein zusätzlicher Abruf für ältere Treffer außerhalb des Ereignisfensters.
+export function historySupporter(
+  data: LiveData, market: Market, row: { room_id: unknown; event_id: unknown; creator_id: string },
+  since: number, checked: number,
+): string | undefined {
+  if (typeof row.room_id !== "string" || !row.room_id.trim() ||
+      typeof row.event_id !== "string" || !row.event_id.trim()) return;
+  const rooms = data.rooms.filter(r => r.market === market && r.room === row.room_id);
+  if (rooms.length !== 1 || rooms[0].id !== row.creator_id || rooms[0].row.is_team) return;
+  const events: Marked[] = data.events.filter(e => e.market === market &&
+    e.room_id === row.room_id && e.event_id === row.event_id);
+  if (events.length !== 1) return;
+  const e = events[0], at = Date.parse(e.occurred_at);
+  if (e.kind !== "gift" || e.recipient_role !== "host" || e.final !== true ||
+      e.realtime !== true || e.supporter_marked === false || !Number.isFinite(at) ||
+      !Number.isFinite(rooms[0].start) || at < Math.max(since, rooms[0].start) || at > checked) return;
+  return display(e.supporter_ref) ?? undefined;
+}
+
 function signature(e: Marked) {
   return JSON.stringify([e.supporter_ref, e.recipient_role, e.kind, e.gift_name,
     e.gift_count, e.occurred_at, e.realtime, e.supporter_marked !== false]);

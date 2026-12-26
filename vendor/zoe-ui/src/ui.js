@@ -124,7 +124,7 @@ function mount(el,api,opts={}){
  }
  const bar=t=>`<div class="modalbar"><h2 id="zoe-dialog-title">${t}</h2>${icon('close','X','Schließen','square')}</div>`;
  /* Hotfix 7.1.5 (A8): Kopf-Glocke = Backstage-Benachrichtigungen, rot mit Anzahl ungelesen (letzter
-    bekannter Stand je Markt aus dem Dashboard). Supporter-Hinweise nur noch als eigenes Symbol, wenn es welche gibt. */
+    bekannter Stand je Markt aus dem Dashboard). Das Supporter-Symbol bleibt erreichbar. Nur bestätigte aktuelle Hinweise erhalten einen Punkt. */
  const unreadSeen={};
  const liveUnavailable=()=>stale||bgFailed||result?.feedOK===false||result?.sourceOK===false;
  function bellButton(c){
@@ -136,7 +136,8 @@ function mount(el,api,opts={}){
    const bell=`<button data-a="bell" class="bell u7-bell" title="${title}" aria-label="${u?esc((older?'Letzter bekannter Stand · ':'')+fmt(u)+' ungelesene Benachrichtigungen von Backstage'):title}">${ic('Bell',21)}${u?`<b class="u7-bellnum">${fmt(u)}</b>`:''}</button>`;
    // watch zählt markierte Profile. Nur alerts enthält die bestätigten Hinweise der Glocke.
    const hasHints=api.demo?c.watch:!liveUnavailable()&&Array.isArray(result?.alerts)&&result.alerts.length>0;
-   return (hasHints?icon('alerts','HeartHandshake','Supporter-Hinweise','bell dot',21):'')+bell;
+   const label=!api.demo&&(!result||liveUnavailable())?'Supporter-Hinweise · LIVE-Stand unklar':'Supporter-Hinweise';
+   return (!api.demo||hasHints?icon('alerts','HeartHandshake',label,hasHints?'bell dot':'bell',21):'')+bell;
  }
  function header(){
  // Aufschub: die Marktwahl (aria-pressed) aber sofort richtig setzen, der Aktualisieren-Knopf liest den Markt daraus.
@@ -158,7 +159,7 @@ function mount(el,api,opts={}){
  $('header .appearance').after(refreshHost);
  window.dispatchEvent(new Event('zoe:refresh-slot'));
  brandCtl.update(market);
- const bell=$('header .bell');
+ const bell=$('header .u7-bell');
  if(bell)bell.disabled=!result;
  $('nav').innerHTML=[['today','LayoutDashboard','Dashboard'],['own','UsersRound','Creator'],['live','Radar','Scouting'],['mine','Bookmark','Auswahl'],['more','Menu','Mehr']].map(([v,k,t])=>btn(v==='more'?'more':'go-'+v,ic(k,22)+t,on(view,v)||v==='more'&&['push','master','off','hidden'].includes(view)?'on':'')).join('');
  /* Komplettcheck 97 S6: aktiver Menüpunkt für Vorleseprogramme (Seitenleiste und untere Leiste).
@@ -624,8 +625,9 @@ const restKeys=OV_KEYS.filter(k=>!replaced(k)&&k!=='liveNow'),rest=d?tilesFor(re
  const fresh=!stale&&!bgFailed&&result.feedOK===true&&result.sourceOK!==false;
  const active=fresh&&result.alertState?.state==='aktiv';
  const available=active&&result.alertState.roomWs==='ok'&&Array.isArray(result.alerts)&&result.supportState!=='missing';
- const status=!active?'Verfügbarkeit prüfen':available?'Alarme aktiv · Raum verbunden':'Alarme aktiv · Erfassung prüfen';
- const saved=api.demo?'':'<a class="line" href="/portal/admin/scouting#supporter-watchlist">'+ic('Star',21)+'<div><strong>Meine Supporter-Liste</strong><small>Liste öffnen und verwalten</small></div>'+ic('ChevronRight',18)+'</a>';
+ const status=!fresh?(result.alertHistory?.length&&result.alertState?.state==='aktiv'?'Stand veraltet · Frühere Treffer ansehen':'LIVE-Stand unklar · Hinweise ansehen'):
+   !active?(result.alertState?.state==='nicht_scharf'?'Alarme nicht aktiv':'Alarmstatus unbekannt'):available?'Alarme aktiv · Raum verbunden':'Alarme aktiv · Erfassung prüfen';
+ const saved=api.demo?'':'<a class="line" href="/portal/admin/scouting#supporter-watchlist">'+ic('Star',21)+'<div><strong>Meine Supporter-Liste</strong><small>Öffnet die Scouting-Verwaltung</small></div>'+ic('ChevronRight',18)+'</a>';
  const hints=api.demo?'':saved+line('alerts','Bell','Supporter-Hinweise',status);
  const hits=api.demo||(fresh&&Array.isArray(result.alerts)&&result.supportState!=='missing')
    ?line('showwatch','Gift','Geschenke von Supportern',api.demo||available||result.counts.watch>0?fmt(result.counts.watch)+' Profile mit Geschenken':'Geschenke ansehen'):'';
@@ -851,11 +853,12 @@ const restKeys=OV_KEYS.filter(k=>!replaced(k)&&k!=='liveNow'),rest=d?tilesFor(re
  // Browser serialisieren z. B. &#39; als Apostroph. Gleicher Inhalt behält den Tastaturfokus.
  const supporterMarkup=new WeakMap();
  function paintSupporterHints(){
-   if(!dialog.open||dialog.className!=='u7-supporter'||!result)return;
+   if(!dialog.open||dialog.className!=='u7-supporter'||(!result&&api.demo))return;
    const box=dialog.querySelector('[data-supporter-body]');
    if(!box)return;
-   const html=api.demo?'<p>'+fmt(result.counts.watch)+' freie LIVE-Profile mit markierten Supportern in '+market+'.</p>'+btn('showwatch','Treffer ansehen','primary'):
-    supporterPanel(result.alerts,market,liveUnavailable(),result.alertState,result.alertHistory);
+   const html=!result?'<p>LIVE-Stand unklar. Die Supporter-Liste ist separat erreichbar.</p>'+watchlistLink:
+    api.demo?'<p>'+fmt(result.counts.watch)+' freie LIVE-Profile mit markierten Supportern in '+market+'.</p>'+btn('showwatch','Treffer ansehen','primary'):
+    supporterPanel(result.alerts,market,liveUnavailable(),result.alertState,result.alertHistory,result.feedLastSuccessAt);
    if(supporterMarkup.get(box)===html)return;
    box.innerHTML=html;
    supporterMarkup.set(box,html);
@@ -1081,7 +1084,7 @@ const restKeys=OV_KEYS.filter(k=>!replaced(k)&&k!=='liveNow'),rest=d?tilesFor(re
  /* ZOE-1.1 U2/U5: Navigation und Rückwege */
  show(bar('Menü')+line('go-today','LayoutDashboard','Dashboard','')+line('go-live','Radar','LIVE-Scouting','')+line('go-mine','Bookmark','Meine Auswahl','')+line('go-own','UsersRound','Meine Creator','Lives und Profile')+(pushVisible()?line('go-push','CalendarClock','Push-Planung','Deutschland · Mittwoch bis Sonntag'):'')+line('go-hidden','Eye','Für mich ausgeblendet',fmt(result?.counts?.hidden)+' Profile')+line('go-off','UserRoundMinus','Deaktiviert','Globale Ausschlüsse')+links.map(linkLine).join('')+(api.demo?line('help','Info','Design-Test','Beispieldaten'):''));
  return}
- if(a==='alerts'&&!result)return;
+ if(a==='alerts'&&api.demo&&!result)return;
  if(a==='alerts'){
    show(bar('Supporter-Hinweise')+'<div data-supporter-body></div>','u7-supporter');
    return paintSupporterHints()

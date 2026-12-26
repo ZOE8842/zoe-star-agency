@@ -10,6 +10,12 @@ const read = file => fs.readFileSync(path.resolve(__dirname, "..", file), "utf8"
 const scouting = read("app/portal/admin/scouting/page.tsx");
 const link = read("vendor/zoe-ui/src/supporter.js").match(/href="([^"]+#supporter-watchlist)"/)[1];
 const heading = scouting.match(/<section id="supporter-watchlist"[^]*?<h2[^>]*>([^<]+)<\/h2>/)[1];
+test("Supporter-Verwaltung führt direkt zurück ins ZOE-Dashboard", () => {
+  const section = scouting.split('id="supporter-watchlist"')[1].split("</section>")[0];
+  assert.match(section, /<a href=\{ZOE_START\}[^>]*>[^]*?Zum ZOE-Dashboard[^]*?<\/a>/);
+  assert.match(read("lib/zoe-ui/entry.ts"), /ZOE_START = "\/portal\/admin\/zoe\/heute"/);
+});
+
 const { outputText } = ts.transpileModule(read("app/portal/admin/scouting/WatchlistJump.tsx"), {
   compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
 });

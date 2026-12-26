@@ -204,7 +204,7 @@ export interface ZoeResponse {
   supportDays?: number | null;
   markings?: ZoeMarking[]; // Supporter 1.4: markierte Supporter im Markt (ohne Klarnamen)
   // Gespeicherte Treffer sind ausschließlich Verlauf, niemals ein aktueller Alarm.
-  alertHistory?: { handle: string; at: number }[];
+  alertHistory?: { handle: string; at: number; supporter?: string }[];
   // Glocke (CODE_04, lib/zoe-ui/supporter.ts): null = aus/keine Verbindung, [] = keine
   alerts?: { creatorId: string; handle: string; supporter: string; giftName: string | null; count: number; at: number }[] | null;
   // missing = Ereignisquelle nicht lesbar; inactive = lesbar, aber Raumverbindung (Erfassung) nicht aktiv
@@ -218,6 +218,7 @@ export interface ZoeResponse {
   // ZOE 1.4: Zaehlerfolge des Marktes fuer die Admin-Diagnose (Ursache "52")
   diagnose?: ZoeFunnel;
   feedOK?: boolean;
+  feedLastSuccessAt?: number; // Letzter erfolgreicher Scout-Feed dieses Markts, in ms.
   teamOK?: boolean;
   teamAsOf?: string;
   ownList?: ZoeOwnList; // Meine Creator 1.4

@@ -17,7 +17,7 @@ import { applyFieldMetrics, dropTeamAlt, fieldWindowStart, loadFieldMetrics } fr
 import { prepareCreatorDetails, type OfficialCreator } from "./creator-detail";
 import { readMonthlyMetrics } from "@/lib/planung/snapshot";
 import { alertState, roomAttribution, attributeEvents, markingsFor, supportFor, tileHint, type ZoeSupport } from "@/lib/supporter/events";
-import { supporterAlerts } from "@/lib/zoe-ui/supporter";
+import { historySupporter, supporterAlerts } from "@/lib/zoe-ui/supporter";
 import {
   computeDelta,
   formatAge,
@@ -1090,6 +1090,7 @@ async function zoeQueryDataInner(
         coverageNow: now,
       }
     : null;
+  const feedLastSuccessAt = board?.markets[req.market].lastSuccessAt;
   const feedState = board ? board.markets[req.market].feed : "not_connected";
   // Dasselbe Ergebnis auf Dashboard und Scouting, keine zweite Datenabfrage.
   const counted = countsFor(all, req.market, own.liveCount);
@@ -1175,16 +1176,16 @@ async function zoeQueryDataInner(
     ? verifiedAlerts : null;
   // Nur im veralteten Feed: bestätigte Alarme separat als Verlauf lesen.
   // Keine Rekonstruktion aus ungeprüften Geschenken, keine LIVE-Freigabe.
-  const alertHistory: { handle: string; at: number }[] = [];
+  const alertHistory: { handle: string; at: number; supporter?: string }[] = [];
   if (feedState === "stale" && alertOk && hides.ready && data.armedAt !== null &&
       Number.isSafeInteger(data.armedAt) && data.armedAt <= now) {
     const since = Math.max(data.armedAt, now - 24 * 3600_000);
     try {
-      const stored = await sb.from("live_alerts").select("market,creator_id,handle,checked_at,created_at")
+      const stored = await sb.from("live_alerts").select("market,creator_id,handle,room_id,event_id,checked_at,created_at")
         .eq("market", req.market).gte("created_at", new Date(since).toISOString())
         .lte("created_at", new Date(now).toISOString()).order("created_at", { ascending: false }).limit(20);
       const recent = stored.error ? [] : stored.data ?? [];
-      const candidates: { id: string; handle: string; at: number }[] = [];
+      const candidates: { id: string; handle: string; at: number; supporter?: string }[] = [];
       for (const row of recent) {
         const at = Date.parse(row.created_at), checked = Date.parse(row.checked_at);
         if (row.market !== req.market || typeof row.creator_id !== "string" || !row.creator_id ||
@@ -1193,7 +1194,8 @@ async function zoeQueryDataInner(
             data.decisions.some(d => d.creator_id === row.creator_id && (d.state === "green" || d.state === "red")) ||
             data.rooms.some(r => r.row.creator_id === row.creator_id && r.row.is_team) ||
             typeof row.handle !== "string" || !tiktokLiveUrl(row.handle)) continue;
-        candidates.push({ id: row.creator_id, handle: row.handle.trim().replace(/^@/, ""), at });
+        const supporter = historySupporter(data, req.market, row, since, checked);
+        candidates.push({ id: row.creator_id, handle: row.handle.trim().replace(/^@/, ""), at, ...(supporter ? { supporter } : {}) });
       }
       if (candidates.length) {
         // Der reguläre Teamabgleich deckt 6 h ab. Für den längeren Verlauf zusätzlich
@@ -1203,7 +1205,7 @@ async function zoeQueryDataInner(
           .gte("status_at", new Date(now - 24 * 3600_000).toISOString()).limit(1000);
         if (!team.error && team.data && team.count === team.data.length) {
           const ownIds = new Set(team.data.map(r => r.creator_id));
-          for (const { id, handle, at } of candidates) if (!ownIds.has(id)) alertHistory.push({ handle, at });
+          for (const { id, ...hit } of candidates) if (!ownIds.has(id)) alertHistory.push(hit);
         }
       }
     } catch { /* Optionaler Verlauf: unbekannt bleibt unbekannt. */ }
@@ -1221,6 +1223,8 @@ async function zoeQueryDataInner(
     data: {
       ...(heute ? { heute } : {}),
       feedOK: feedState === "ok" && hides.ready,
+      ...(typeof feedLastSuccessAt === "number" && Number.isSafeInteger(feedLastSuccessAt)
+        && feedLastSuccessAt > 0 && feedLastSuccessAt <= now ? { feedLastSuccessAt } : {}),
       ...(own.teamAt ? { teamAsOf: formatLocal(new Date(own.teamAt).toISOString(), TZ) }
         : !own.stale && own.liveCount !== null && snaps.kind === "ok" && snaps.rows[0] && (req.view === "today" || req.view === "own")
           ? { teamAsOf: formatLocal(snaps.rows[0].scraped_at, TZ) } : {}),

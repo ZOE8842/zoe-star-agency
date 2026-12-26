@@ -47,7 +47,7 @@ function visitDetails(m){
    '<small class="supnote">Der Eintritt belegt weder ein Geschenk noch die Aufenthaltsdauer.</small></details>';
 }
 // Die Auswertung enthält nur Ereignisse. Den Bestand zeigt die getrennte Watchlist.
-const watchlistLink='<a class="supwatch" href="/portal/admin/scouting#supporter-watchlist">Meine Supporter-Liste öffnen</a>';
+const watchlistLink='<a class="supwatch" href="/portal/admin/scouting#supporter-watchlist">Meine Supporter-Liste öffnen</a><small class="supnote">Öffnet die Scouting-Verwaltung</small>';
 function supportSheet(res,current){
  const marks=res.markings||[];
  const opts=Object.entries(supFilters).map(([k,t])=>`<button data-a="sup-${k}" class="supopt ${current===k?'on':''}" aria-pressed="${current===k}">${esc(t)}</button>`).join('');
@@ -60,14 +60,19 @@ function supportSheet(res,current){
 
 // ── Glocke "Supporter-Hinweise" aus CODE_04 (Codex 1.4, 20.12.2026), unverändert übernommen ──
 // esc, fmt und btn aus ui.js. Kein Netzwerkzugriff beim Öffnen.
-function supporterPanel(alerts, market, stale, st, history) {
+function supporterPanel(alerts, market, stale, st, history, feedAt) {
   if (stale) {
     const saved=st?.state==='aktiv'&&Array.isArray(history)?history.filter(a=>a?.handle&&Number.isFinite(a.at)&&a.at<=Date.now()&&a.at>=Date.now()-86400000):[];
-    if(!saved.length)return '<p>Stand veraltet. Die Hinweise erscheinen wieder, sobald aktuelle Daten vorliegen.</p>'+watchlistLink;
     const when=new Intl.DateTimeFormat('de-DE',{timeZone:'Europe/Berlin',day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'});
-    return '<p><strong>Stand veraltet</strong> · LIVE-Status und Verfügbarkeit unklar.</p>'+
+    const known=Number.isSafeInteger(feedAt)&&feedAt>0&&feedAt<=Date.now();
+    const stand='<p><strong>Stand veraltet</strong> · LIVE-Status und Verfügbarkeit unklar.</p>'+
+      '<p>Letzter erfolgreicher Scout-Feed · '+esc(market)+' · '+(known?esc(when.format(feedAt))+' Uhr Berliner Zeit':'Zeit unbekannt')+'</p>';
+    if(!saved.length)return stand+'<p>Aktuelle Hinweise sind zurzeit nicht verfügbar.</p>'+watchlistLink;
+    return stand+
       '<p>Frühere Treffer (24 Std.) · bis zu 20 · '+esc(market)+' · Berliner Zeit</p>'+
-      saved.map(a=>'<div class="history"><strong>@'+esc(a.handle)+'</strong><time>'+esc(when.format(a.at))+'</time></div>').join('')+watchlistLink;
+      '<p>Geschenke markierter Supporter an das jeweilige Host-Profil. Die Uhrzeit gehört zum damaligen Hinweis.</p>'+
+      saved.map(a=>'<div class="history"><div style="overflow-wrap:anywhere"><strong>@'+esc(a.handle)+'</strong>'+
+        '<small>'+(a.supporter?'Geschenk von '+esc(a.supporter):'Absender nicht verfügbar')+'</small></div><time>'+esc(when.format(a.at))+'</time></div>').join('')+watchlistLink;
   }
   if (st?.state === 'nicht_verbunden') return '<p>LIVE-Daten nicht lesbar. Das heißt nicht, dass niemand geschenkt hat.</p>'+watchlistLink;
   const active=st?.state==='aktiv';

@@ -104,25 +104,25 @@ test("Geöffneter Dialog übernimmt eine bestätigte leere Liste ohne zusätzlic
   assert.match(ui.html(), /Raumstatus fehlt/);
 });
 
-test("Supporter-Symbol folgt bestätigten Hinweisen, nicht der Anzahl markierter Profile", async () => {
+test("Punkt am Supporter-Symbol folgt bestätigten Hinweisen, nicht der Anzahl markierter Profile", async () => {
   const ui = await mount({ alerts: [] });
-  assert.doesNotMatch(ui.nodes.header.innerHTML, /data-a="alerts"/);
+  assert.match(ui.nodes.header.innerHTML, /data-a="alerts" class="bell"/);
   await ui.update({ counts: { live: 3, watch: 0 }, alerts: [alert] });
-  assert.match(ui.nodes.header.innerHTML, /data-a="alerts"/);
+  assert.match(ui.nodes.header.innerHTML, /data-a="alerts" class="bell dot"/);
   await ui.update({ alerts: null });
-  assert.doesNotMatch(ui.nodes.header.innerHTML, /data-a="alerts"/);
+  assert.match(ui.nodes.header.innerHTML, /data-a="alerts" class="bell"/);
 });
-test("Kein aktives Supporter-Symbol bei veraltetem Stand oder ausgefallener Quelle", async () => {
+test("Supporter-Zugang ohne Signalpunkt bei veraltetem Stand oder ausgefallener Quelle", async () => {
   const ui = await mount();
-  assert.match(ui.nodes.header.innerHTML, /data-a="alerts"/);
+  assert.match(ui.nodes.header.innerHTML, /data-a="alerts" class="bell dot"/);
   ui.expire();
-  assert.doesNotMatch(ui.nodes.header.innerHTML, /data-a="alerts"/);
+  assert.match(ui.nodes.header.innerHTML, /data-a="alerts" class="bell"/);
   await ui.update({ feedOK: false });
-  assert.doesNotMatch(ui.nodes.header.innerHTML, /data-a="alerts"/);
+  assert.match(ui.nodes.header.innerHTML, /data-a="alerts" class="bell"/);
   await ui.update({});
-  assert.match(ui.nodes.header.innerHTML, /data-a="alerts"/);
+  assert.match(ui.nodes.header.innerHTML, /data-a="alerts" class="bell dot"/);
   await ui.update(null);
-  assert.doesNotMatch(ui.nodes.header.innerHTML, /data-a="alerts"/);
+  assert.match(ui.nodes.header.innerHTML, /data-a="alerts" class="bell"/);
   assert.match(ui.nodes.header.innerHTML, /data-a="bell"/);
 });
 
@@ -249,7 +249,18 @@ test("Veralteter Feed: gespeicherte Treffer nur im Dialog und ohne LIVE-Link",as
  ui.open()
  assert.match(ui.html(),/Stand veraltet.*Frühere Treffer \(24 Std\.\).*@probe_b/s)
  assert.doesNotMatch(ui.html(),/tiktok\.com|Alarme aktiv|Treffer ansehen|keine bestätigten|freie LIVE|scharf/i)
- assert.doesNotMatch(ui.nodes.header.innerHTML,/data-a="alerts"/)
+ assert.match(ui.nodes.header.innerHTML,/data-a="alerts" class="bell"/)
+ assert.match(ui.nodes["#body"].innerHTML,/Stand veraltet · Frühere Treffer ansehen/)
+ assert.match(ui.html(),/Zeit unbekannt/)
+ assert.match(ui.html(),/Absender nicht verfügbar/)
+ await ui.update({alertHistory:[{handle:"probe_b",at:100000,supporter:"A&B <Probe>"}]})
+ assert.match(ui.html(),/Geschenk von A&amp;B &lt;Probe&gt;/)
+ assert.doesNotMatch(ui.html(),/tiktok\.com|<Probe>/)
+ assert.match(ui.html(),/Öffnet die Scouting-Verwaltung/)
+ await ui.update({feedLastSuccessAt:60000})
+ assert.match(ui.html(),/Letzter erfolgreicher Scout-Feed · DE · 01\.01\..*01:01 Uhr Berliner Zeit/)
+ await ui.update({feedLastSuccessAt:999999})
+ assert.match(ui.html(),/Zeit unbekannt/)
  await ui.update({feedOK:false,alerts:null,alertState:{state:"nicht_scharf"}})
  assert.doesNotMatch(ui.html(),/@probe_b|keine bestätigten/)
  await ui.update({feedOK:true,alerts:[alert],alertHistory:undefined})

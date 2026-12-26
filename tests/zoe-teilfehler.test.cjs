@@ -787,7 +787,20 @@ test("Veralteter Feed: nur belegter Alarmverlauf des Markts, kein LIVE-Signal",a
    assert.equal(r.ok,true)
    assert.equal(r.data.feedOK,false)
    assert.equal(r.data.alerts,null)
+   assert.equal(r.data.feedLastSuccessAt,Date.parse(old))
    assert.deepEqual(r.data.alertHistory,show?[{handle:hit.handle,at:Date.parse(at)}]:undefined,r.data.notice)
+ }
+})
+
+test('Verlauf zeigt nur die Markierung des zugehörigen Geschenks, keine IDs',async()=>{
+ const old=new Date(now-60*60_000).toISOString()
+ for (const [room_id,event_id,show] of [['100100','test-a',true],['100100','test-b',false],['200200','test-a',false]]){
+   const extra={live_source_health:[{market:'DE',service:'scout_feed',state:'ok',last_success_at:old,reported_at:old}],
+     live_alerts:[{market:'DE',creator_id:mark,handle:'fixture_1',created_at:at,checked_at:at,room_id,event_id}]}
+   const r=await zoeQueryData(fake('DE',null,'ok',undefined,at,at,extra),{market:'DE',view:'today',search:'',only:false,order:'diamonds',offset:0,limit:30},now,'test_viewer')
+   assert.equal(r.ok,true)
+   assert.deepEqual(r.data.alertHistory,[{handle:'fixture_1',at:Date.parse(at),...(show?{supporter:'Watchlist #999'}:{})}])
+   assert.equal(r.data.alerts,null)
  }
 })
 

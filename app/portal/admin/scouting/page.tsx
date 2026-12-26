@@ -12,6 +12,7 @@
 import type { ReactNode } from "react";
 import Link from "next/link";
 import { requireAdmin } from "@/lib/supabase/auth-helpers";
+import { ZOE_START } from "@/lib/zoe-ui/entry";
 import { PortalNav } from "@/components/PortalNav";
 import { MobileBackWrapper } from "@/components/mobile/MobileBackWrapper";
 import { hasLiveAccess } from "@/lib/live/access-once";
@@ -249,6 +250,9 @@ function Central({ view, status }: { view: CentralView; status: RecruitStatus | 
       {/* Watchlist */}
       <section id="supporter-watchlist" className={`${card} mt-4 scroll-mt-[calc(9rem+env(safe-area-inset-top))]`}>
         <h2 className={h2}>Supporter-Watchlist</h2>
+        <a href={ZOE_START} className="mb-2 inline-flex min-h-11 items-center gap-2 rounded-lg text-sm font-medium text-cream underline underline-offset-4 focus-visible:outline">
+          <span aria-hidden="true">←</span> Zum ZOE-Dashboard
+        </a>
         <p className="text-xs text-cream/55 mb-3">
           Nur stabile ID (sec_uid), kein Handle. Deaktivieren statt löschen. Ein Geschenk eines aktiven Eintrags löst nur eine neue
           Einladbarkeitsprüfung aus, nie eine Nachricht.

@@ -21,10 +21,21 @@ async function run(b,width){
   })
  }
  await mount()
- await page.getByText('Verfügbarkeit prüfen',{exact:true}).waitFor()
+ await page.getByText('LIVE-Stand unklar · Hinweise ansehen',{exact:true}).waitFor()
  assert.equal(await page.evaluate(()=>window.seen),'FR today')
  assert.doesNotMatch(await page.locator('#body').innerText(),/0 freie LIVE-Profile/)
  const click=a=>page.locator('[data-a="'+a+'"]:visible').first().click()
+ // Ausfall im FR-Feed: Zugang bleibt ohne Signalpunkt, kein irreführender LIVE-Link.
+ const entry=page.locator('header [data-a="alerts"]')
+ await entry.waitFor()
+ assert.equal(await entry.isEnabled(),true)
+ assert.ok(await entry.evaluate(el=>!el.classList.contains('dot') && el.getBoundingClientRect().right<=innerWidth))
+ await entry.click()
+ const panel=page.locator('[data-supporter-body]')
+ assert.match(await panel.innerText(),/Stand veraltet/)
+ assert.match(await panel.innerText(),/Öffnet die Scouting-Verwaltung/)
+ assert.equal(await panel.locator('a').getAttribute('href'),'/portal/admin/scouting#supporter-watchlist')
+ await page.locator('dialog [data-a=close]').click()
  await click('more')
  assert.equal(await page.locator('dialog a').count(),5)
  assert.equal(await page.locator('dialog [data-a=go-push]').count(),0)
@@ -39,7 +50,7 @@ async function run(b,width){
  }
  await check()
  await page.goBack()
- await page.getByText('Verfügbarkeit prüfen',{exact:true}).waitFor()
+ await page.getByText('LIVE-Stand unklar · Hinweise ansehen',{exact:true}).waitFor()
  assert.match(await page.title(),/Dashboard · FR/)
  await page.goForward()
  await check()
@@ -60,4 +71,4 @@ async function run(b,width){
  await page.close()
  console.log('OK navigation',width)
 }
-;(async()=>{const b=await chromium.launch({executablePath:process.env.CHROMIUM||undefined});try{await Promise.all([375,390,1440].map(w=>run(b,w)))}finally{await b.close()}})().catch(e=>{console.error(e);process.exitCode=1})
+;(async()=>{const b=await chromium.launch({executablePath:process.env.CHROMIUM||undefined});try{await Promise.all([320,375,390,1440].map(w=>run(b,w)))}finally{await b.close()}})().catch(e=>{console.error(e);process.exitCode=1})
