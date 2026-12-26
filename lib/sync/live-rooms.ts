@@ -176,8 +176,8 @@ async function computeAlerts(sb: SupabaseClient, now: number): Promise<{ armed: 
       const checked = "checked" in s && typeof s.checked === "number" ? s.checked : undefined;
       const sig = signals({ id: s.id, market: s.market, room: s.room, start: s.start, checked }, roomEvents, watch, now, data.armedAt);
       if (sig.alertKey) {
-        // STUDIO-0652/2: neue Frei-Alarme nur nach derselben Kandidatenregel wie "geprueft frei"; needs bleibt
-        if (!istFreiKandidat(s)) continue;
+        // C2: Bestätigtes Host-Geschenk und eine der drei Quellen am selben Raum.
+        if (!istFreiKandidat(s, "zoe")) continue;
         // Trigger exakt wie signals(): nur Echtzeit-Geschenke an den Host ab Aktivierung
         // Alarm schreibt nur die Datenbank-Funktion unter der sec_uid-Sperre;
         // sie prueft alle Bedingungen erneut, Schluessel Markt+sec_uid+Raum.

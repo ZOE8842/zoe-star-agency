@@ -1,6 +1,4 @@
-// ANZEIGE-0632 (Bauleitung 25.12.2026): "geprueft frei" nur fuer Masterlisten-Raeume oder Label "neu".
-// Reine Backstage-Vorschlaege zaehlen in der Anzeige nicht, die Pruefplanung prueft sie weiter.
-// "neu" ausserhalb der Masterliste bleibt sichtbar, aber ohne Bestaetigungsweg (bestaetigung = "nicht_freigeschaltet").
+// C2/C6 · drei Quellen am selben Raum. Freie Anzeige und Bestätigung verlangen jeweils frische Nachweise.
 // Aufruf: node --test tests/anzeige-0632.test.mjs
 import test from 'node:test'
 import assert from 'node:assert/strict'
@@ -32,17 +30,18 @@ const eingabe = (extra = {}) => ({market: 'DE', rooms, checks, master: new Set([
   decided: new Set(), blocked: new Set(), now, roomTTL: S.BOARD_ROOM_TTL_MS, checkTTL: S.CHECK_TTL_MS, ...extra})
 const ids = (l) => l.map((s) => s.id).sort()
 
-test('Anzeige: Backstage-only mit positivem Befund nicht frei (keinKandidat), ohne Befund offen; neu+backstage zaehlt als neu', () => {
-  const r = S.select(eingabe({nurFreiKandidaten: true}))
-  assert.deepEqual(ids(r.scout), ['m1', 'n1', 'nb'])
-  // Codex P3: Backstage-only ohne Pruefung bleibt offen (pending), mit positivem Befund "geprueft, kein Kandidat"
+test('Anzeige: Backstage mit positivem Befund frei, ohne Befund offen; neu+backstage zaehlt als neu', () => {
+  const r = S.select(eingabe({nurFreiKandidaten: true}), 'zoe')
+  assert.deepEqual(ids(r.scout), ['b1', 'm1', 'n1', 'nb'])
   assert.deepEqual(ids(r.pending), ['b2', 'n2'])
-  assert.deepEqual(ids(r.keinKandidat), ['b1'])
+  assert.deepEqual(ids(r.keinKandidat), [])
+  assert.equal(S.istFreiKandidat({labels: ['backstage']}, 'zoe'), true)
   assert.equal(S.istFreiKandidat({labels: ['backstage']}), false)
+  assert.deepEqual(ids(S.select(eingabe({nurFreiKandidaten: true})).scout), ['m1','n1','nb'])
   assert.equal(S.istFreiKandidat({row: {labels: ['neu', 'backstage']}}), true)
   assert.equal(S.istFreiKandidat({id: 'm1', row: {in_master: true, labels: []}}), true)
   // Codex P2-1: Masterkennung der AKTUELLEN Raumzeile, nicht der Creator-Menge
-  assert.equal(S.istFreiKandidat({id: 'm1', row: {in_master: false, labels: ['backstage']}}), false)
+  assert.equal(S.istFreiKandidat({id: 'm1', row: {in_master: false, labels: []}}), false)
 })
 
 test('Pruefplanung unveraendert (Vorher/Nachher fuer gemischte Eingaben)', () => {
@@ -67,8 +66,8 @@ test('Pruefplanung unveraendert (Vorher/Nachher fuer gemischte Eingaben)', () =>
 
 test('Anzeige-Aufrufer nutzen die Frei-Sicht', () => {
   const server = read('lib/zoe-ui/server.ts')
-  assert.match(server, /select\(\{ \.\.\.selectInput\(data, m, now, "board"\), nurFreiKandidaten: true \}\)/)
-  assert.match(server, /select\(\{ \.\.\.selectInput\(data, req\.market, now\), nurFreiKandidaten: true \}\)\.scout/)
+  assert.match(server, /select\(\{ \.\.\.selectInput\(data, m, now, "board"\), nurFreiKandidaten: true \}, "zoe"\)/)
+  assert.match(server, /select\(\{ \.\.\.selectInput\(data, req\.market, now\), nurFreiKandidaten: true \}, "zoe"\)\.scout/)
   const data = read('lib/live/data.ts')
   assert.doesNotMatch(data.replace(/\/\/.*$/gm, ''), /[^.]select\(selectInput\(/)
 })
@@ -86,28 +85,27 @@ test('Raumkennung: neu, backstage und neu+backstage', () => {
 const cand = (id, room, extra) => ({id, market: 'DE', room, handle: 'h_' + id, status: 'live', at: now - 30_000, start: now - 600_000,
   startKnown: true, isTeam: false, diamonds: 10, viewersNow: 1, viewersTotal: 2, likes: 0, measuredAt: null, ...extra})
 function profile() {
-  const shown = S.select(eingabe({nurFreiKandidaten: true}))
+  const shown = S.select(eingabe({nurFreiKandidaten: true}), 'zoe')
   const candRooms = rooms.map((r) => cand(r.id, r.room, {inMaster: r.row.in_master, roomInMaster: r.row.in_master, ...M.raumKennung(r.row)}))
   const list = M.buildCandidates({now, rooms: candRooms, checks, freeIds: {DE: new Set(shown.scout.map((s) => s.id)), FR: new Set()},
     decisions: [], watch: new Map(), own: [], ownStale: {DE: false, FR: false}, roomTTL: S.BOARD_SEEN_TTL_MS, checkTTL: S.BOARD_CHECK_TTL_MS})
   return list
 }
 
-test('Summen und Filter: Backstage-only sichtbar, nie frei; neu frei aber nicht bestaetigbar', () => {
+test('Summen und Filter: alle positiv geprüften Quellen sichtbar und bestätigbar', () => {
   const list = profile()
   const by = Object.fromEntries(list.map((p) => [p.id, p]))
-  // Codex P3: Backstage-only bleibt sichtbar, aber nie frei; mit positivem Befund eigener Pruefstatus (Runde 3)
-  assert.equal(by.b1.eligible, 'unknown')
-  assert.equal(by.b1.pruefung.status, 'positiv')
+  assert.equal(by.b1.eligible, 'free')
+  assert.equal(by.b1.pruefung, undefined)
   assert.equal(by.b1.quelle, 'backstage')
   assert.equal(by.b2.eligible, 'unknown')
-  assert.deepEqual(list.filter(M.istFreiLive).map((p) => p.id).sort(), ['m1', 'n1', 'nb'])
+  assert.deepEqual(list.filter(M.istFreiLive).map((p) => p.id).sort(), ['b1', 'm1', 'n1', 'nb'])
   const c = M.countsFor(list, 'DE')
-  assert.equal(c.live, 3)
-  assert.equal(c.pruefung, 2) // n2, b2 (b1 ist positiv geprueft, kein Frei-Kandidat)
+  assert.equal(c.live, 4)
+  assert.equal(c.pruefung, 2) // n2, b2
   assert.equal(by.nb.quelle, 'neu')
-  assert.equal(by.n1.bestaetigung, 'nicht_freigeschaltet')
-  assert.equal(by.nb.bestaetigung, 'nicht_freigeschaltet')
+  assert.equal(by.n1.bestaetigung, undefined)
+  assert.equal(by.nb.bestaetigung, undefined)
   assert.equal(by.m1.bestaetigung, undefined) // Masterlisten-Raum unveraendert bestaetigbar
   assert.equal(by.m1.eligible, 'free')
 })
@@ -145,7 +143,7 @@ async function mount(item) {
 const item = (extra) => ({id: 'sec1', market: 'DE', handle: 'anna', live: true, eligible: 'free', status: 'active', version: 0, own: false,
   takeRoom: '123456789', session: now, quelle: 'neu', ...extra})
 
-test('UI: "neu" ohne Master zeigt Hinweis, keinen Bestaetigen-Knopf, keine Bestaetigungsaktion', async () => {
+test('UI: explizite Sperre aus älterer Antwort unterbindet die Aktion', async () => {
   const ui = await mount(item({bestaetigung: 'nicht_freigeschaltet'}))
   await ui.click('profile')
   const d = ui.dialog()
@@ -154,6 +152,15 @@ test('UI: "neu" ohne Master zeigt Hinweis, keinen Bestaetigen-Knopf, keine Besta
   assert.doesNotMatch(d, /<span>Bestätigen<\/span>/)
   await ui.click('mine') // auch ein erzwungener Klick loest nichts aus
   assert.equal(ui.calls.length, 0)
+})
+
+test('C6: neu und Backstage erhalten im Profil die Bestätigung', async () => {
+  for (const p of profile().filter(x=>['b1','n1','nb'].includes(x.id))){
+    assert.equal(p.bestaetigung, undefined)
+    const ui=await mount(item({quelle:p.quelle,bestaetigung:p.bestaetigung}))
+    await ui.click('profile')
+    assert.match(ui.dialog(), /data-a="mine"/)
+  }
 })
 
 test('UI: Masterlisten-Profil unveraendert mit Bestaetigen-Knopf', async () => {
@@ -171,11 +178,11 @@ test('Scout 1.1: kein "Zu mir" bei nicht freigeschalteter Bestaetigung', () => {
   assert.match(read('public/zoe-ui/scout-1.1.js'), /Bestätigung noch nicht freigeschaltet/)
 })
 
-test('Codex P2-1: frueherer Masterraum macht aktuellen Backstage-Raum nicht frei; Planung unveraendert', () => {
+test('Codex P2-1: frueherer Masterraum macht Raum ohne Quelle nicht frei; Planung unveraendert', () => {
   const alt = {...raum('c1', '301', [], true), at: now - 3 * 3600_000, start: now - 4 * 3600_000, live: false}
-  const neuRaum = raum('c1', '302', ['backstage'])
+  const neuRaum = raum('c1', '302', [])
   const e = eingabe({rooms: [alt, neuRaum], checks: [pos('c1', '302')], master: new Set(['c1'])})
-  const anzeige = S.select({...e, nurFreiKandidaten: true})
+  const anzeige = S.select({...e, nurFreiKandidaten: true}, 'zoe')
   assert.deepEqual(ids(anzeige.scout), [])
   assert.deepEqual(ids(anzeige.keinKandidat), ['c1'])
   // Vorher (611825e) wie nachher: Planungssicht ohne Option fuehrt den Raum als geprueft frei
@@ -185,7 +192,7 @@ test('Codex P2-1: frueherer Masterraum macht aktuellen Backstage-Raum nicht frei
     checks: [pos('c1', '302')], freeIds: {DE: new Set(anzeige.scout.map((s) => s.id)), FR: new Set()}, decisions: [], watch: new Map(),
     own: [], ownStale: {DE: false, FR: false}, roomTTL: S.BOARD_SEEN_TTL_MS, checkTTL: S.BOARD_CHECK_TTL_MS})
   assert.equal(p.eligible, 'unknown')
-  assert.equal(p.quelle, 'backstage')
+  assert.equal(p.bestaetigung, 'nicht_freigeschaltet')
   assert.equal(M.countsFor([p], 'DE').live, 0)
   // Server: Anzeige-Auswahl ohne Creator-Menge
   assert.doesNotMatch(read('lib/live/selection.ts'), /istFreiKandidat\(s, master\)/)
@@ -322,15 +329,17 @@ test('STUDIO-0652/1: Masterlisten-Sicht ohne Backstage-Vorschlaege, Kennzeichnun
 // STUDIO-0652/2 (Codex zu 9be44e3): gespeicherte Alarme werden nicht mehr nachtraeglich ausgeblendet,
 // siehe tests/anzeige-0632-alarme.test.cjs (alter Backstage-Alarm bleibt gezaehlt, neuer entsteht nicht)
 
-test('STUDIO-0652/3: validateTake verlangt in_master der aktuellen Raumzeile', () => {
+test('C6: validateTake verlangt eine der drei Quellen an der aktuellen Raumzeile', () => {
   const row = (inMaster, labels) => ({creator_id: 'a', in_master: inMaster, labels, market: 'DE'})
   const r0 = {id: 'a', market: 'DE', room: '501', live: true, at: now - 10_000, start: now - 600_000}
   const ctx = (r) => ({market: 'DE', rooms: [r], checks: [{id: 'a', market: 'DE', room: '501', eligible: true, at: now - 5_000}],
     master: new Set(['a']), roster: new Map(), decided: new Set(), blocked: new Set(), now, roomTTL: S.TAKE_ROOM_TTL_MS, checkTTL: S.TAKE_CHECK_TTL_MS})
   const req = {id: 'a', market: 'DE', room: '501', start: r0.start}
-  assert.equal(S.validateTake(ctx({...r0, row: row(true, [])}), req, now - 20_000).creator, 'a')
+  assert.equal(S.validateTake(ctx({...r0, row: row(true, [])}), req, now - 20_000, 'zoe').creator, 'a')
   for (const r of [{...r0, row: row(false, ['neu'])}, {...r0, row: row(false, ['backstage'])}, {...r0, row: row(false, ['neu', 'backstage'])}]) {
-    assert.throws(() => S.validateTake(ctx(r), req, now - 20_000), (e) => e.reason === 'not_candidate', JSON.stringify(r.row))
+    assert.throws(() => S.validateTake(ctx(r), req, now - 20_000), e=>e.reason==='not_candidate')
+    assert.equal(S.validateTake(ctx(r), req, now - 20_000, 'zoe').creator, 'a')
+    assert.throws(() => S.validateTake(ctx(r), req, now - 1_000, 'zoe'), e => e.reason === 'not_fresh')
   }
-  assert.match(read('lib/live/selection.ts'), /STAND-0088\/0089/)
+  assert.throws(() => S.validateTake(ctx({...r0,row:row(false, [])}),req,now-20_000,'zoe'),e=>e.reason==='not_candidate')
 })

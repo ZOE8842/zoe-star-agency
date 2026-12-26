@@ -37,12 +37,15 @@ function fake(){
     live_alerts:[{id:1,market,creator_id:'bs_only',handle:'bs_only',room_id:'300300',created_at:at,checked_at:at,seen_at:null}],
   }
   return {from(name){
-    const rows=data[name]??[]
+    let rows=data[name]??[]
     const ops=[]
     const obj=new Proxy({}, {get:(_,key)=>{
       if(key==='then')return (resolve)=>{const d=keyset(rows,ops);resolve({error:null,data:d,count:Array.isArray(d)?d.length:1})}
       if(['insert','update','delete','upsert','rpc'].includes(key)) throw Error('Schreiben verboten')
-      return (...a)=>{ops.push([key,a]);return obj}
+      return (...a)=>{
+        if(name==='live_rooms'&&key==='eq'&&a[0]==='is_team')rows=rows.filter(r=>r.is_team===a[1])
+        ops.push([key,a]);return obj
+      }
     }})
     return obj
   }}
@@ -57,16 +60,16 @@ test('alter gespeicherter Backstage-Alarm bleibt gezaehlt (strikt und ZOE-Ansich
   assert.equal(r.ok,true,r.message)
   // gespeicherte Raumalarme, nicht die Glocke (Geschenkhinweise)
   assert.equal(r.data.diagnose.alertsOpen,1)
-  // der Raum selbst ist nie "geprueft frei"
-  assert.ok(!(r.data.items??[]).some(p=>p.eligible==='free'))
-  assert.notEqual(r.data.counts.live,1)
+  // Frische positive Prüfung und LIVE-Sichtung aus Backstage.
+  assert.ok(r.data.items.some(p=>p.eligible==='free' && p.quelle==='backstage'))
+  assert.equal(r.data.counts.live,1)
 })
 
-test('neuer Frei-Alarm wird fuer reine Backstage-Vorschlaege nicht angelegt, needs bleibt', ()=>{
+test('Frei-Alarm nutzt die gemeinsame Quellenprüfung und behält needs', ()=>{
   const sync=fs.readFileSync('lib/sync/live-rooms.ts','utf8')
   const block=/if \(sig\.alertKey\) \{([\s\S]*?)live_raise_alert/.exec(sync)
   assert.ok(block)
-  assert.match(block[1],/if \(!istFreiKandidat\(s\)\) continue;/)
+  assert.match(block[1],/if \(!istFreiKandidat\(s, "zoe"\)\) continue;/)
   assert.match(sync,/needs\.add\(`\$\{s\.market\}\|\$\{s\.row\.creator_id\}\|\$\{s\.room\}`\);/)
   // keine nachtraegliche Ausblendung gespeicherter Alarme
   for(const f of ['lib/live/data.ts','lib/recruiting/data.ts','lib/zoe-ui/server.ts'])

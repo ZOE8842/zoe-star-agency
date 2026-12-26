@@ -16,7 +16,7 @@ const check=Function('S','ctx','supabase','room','now','market',`return (async()
 for(const market of ['DE','FR'])test('B1 '+market+' validate before renewing slow check',async()=>{
  const now=Date.now(),min=60000
  for(const [req,live,proof,eligible,expected] of [[6,1,1,true,'validated'],[6,4,1,true,'renew'],[6,1,4,true,'renew'],[6,1,1,false,'renew'],[1,2,2,true,'wait'],[1,0,0,true,'validated'],[null,1,1,true,'renew']]){
-   const room={market,id:'creator',room:'123',live:true,start:now-20*min,at:now-live*min,row:{check_requested_at:req===null?null:new Date(now-req*min).toISOString()}}
+   const room={market,id:'creator',room:'123',live:true,start:now-20*min,at:now-live*min,row:{in_master:true,check_requested_at:req===null?null:new Date(now-req*min).toISOString()}}
    const ctx={market,now,rooms:[room],checks:[{market,id:room.id,room:room.room,at:now-proof*min,eligible}],master:new Set([room.id]),roster:new Map(),decided:new Set(),blocked:new Set()}
    let writes=0
    const res=await check(S,ctx,{rpc:async name=>{assert.equal(name,'live_request_check');writes++;return {}}},room,now,market)

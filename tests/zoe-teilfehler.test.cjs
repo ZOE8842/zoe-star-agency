@@ -758,9 +758,10 @@ test('C2: Geprüfte LIVE-Vorschläge aus Backstage sind sichtbar, offene bleiben
     assert.equal(r.data.items.length,1)
     assert.equal(r.data.items[0].quelle,'backstage')
     assert.equal(r.data.items[0].eligible,'free')
-    assert.equal(r.data.items[0].bestaetigung,'nicht_freigeschaltet')
+    assert.equal(r.data.items[0].bestaetigung,undefined)
     assert.equal(r.data.items[0].checkedAt,Date.parse(at))
-    assert.ok(!r.data.alerts?.length)
+    assert.equal(r.data.alerts?.length,1)
+    assert.equal(r.data.alerts[0].creatorId,mark)
    }
    assert.equal(r.data.counts.pruefung,offen?1:0)
    assert.equal(/Freigabeprüfung fehlt|Weitere Prüfungen offen/.test(r.data.emptyText),offen,r.data.emptyText)

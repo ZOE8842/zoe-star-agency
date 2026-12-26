@@ -45,9 +45,10 @@ test('ui.js: nicht gefunden = warten; gefunden aber anderer Stand = Abbruch; Mar
   // Codex-P2: Ansichtswechsel beendet das Warten
   assert.match(ui, /if\(v!==view\)stopAuto\(\);/)
   assert.match(ui, /if\(waiting\)toast\('Ansicht gewechselt\. Automatische Bestätigung beendet\.'\)/)
-  // Nicht-Master-Kandidat: sofort klarer Grund, keine Pruefanforderung (zoeDecide)
+  // Keine C2-Quelle: sofort klarer Grund, keine Pruefanforderung (zoeDecide)
   const a = read('app/portal/admin/zoe/actions.ts')
-  assert.ok(a.indexOf('if (room.row.in_master !== true)') < a.indexOf('live_request_check'))
+  const gate=a.indexOf('if (!istFreiKandidat(room, "zoe")')
+  assert.ok(gate>=0 && gate<a.indexOf('live_request_check'))
   assert.match(ui, /p\.version!==version\|\|p\.takeRoom!==original\.takeRoom\|\|p\.session!==original\.session/)
   assert.match(ui, /if\(stopped\)stopAuto\(\);/)
   assert.match(ui, /const navigation=go\(view\);\s*if\(stopped\)toast\('Markt gewechselt\. Automatische Bestätigung beendet\.'\)/)

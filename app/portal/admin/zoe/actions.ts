@@ -18,7 +18,7 @@ import { revalidatePath } from "next/cache";
 import { requireAdmin } from "@/lib/supabase/auth-helpers";
 import { isMissingRelation, loadLiveData, selectInput } from "@/lib/live/data";
 import { hasLiveAccess } from "@/lib/live/access-once";
-import { CHECK_TTL_MS, TAKE_CHECK_TTL_MS, TAKE_ROOM_TTL_MS, TakeError, validateTake } from "@/lib/live/selection";
+import { CHECK_TTL_MS, TAKE_CHECK_TTL_MS, TAKE_ROOM_TTL_MS, TakeError, istFreiKandidat, validateTake } from "@/lib/live/selection";
 import { loadHides, zoeQueryData, type QueryOutcome } from "@/lib/zoe-ui/server";
 import {
   DECIDE_MESSAGES,
@@ -200,10 +200,8 @@ export async function zoeDecide(raw: unknown): Promise<DecideOutcome> {
     if (room.room !== expectRoom || room.start !== expectSession) {
       return { ok: false, message: "Status hat sich geändert. Nichts bestätigt, bitte neu entscheiden." };
     }
-    // B1-Ursache (02/Oberchat 07:1x): live_decide (0068) lehnt Raeume ohne in_master als not_candidate ab.
-    // Bis zur Freischaltung per Migration sofort klarer Grund, KEINE Pruefung anfordern (fuehrt nicht zum Ziel).
-    if (room.row.in_master !== true) {
-      return { ok: false, message: "Neue Kandidaten und Backstage-Vorschläge lassen sich noch nicht bestätigen (Freischaltung ausstehend). Es wurde keine Prüfung angefordert." };
+    if (!istFreiKandidat(room, "zoe") || room.row.is_team || data.roster.has(id)) {
+      return { ok: false, message: "Kein passender Scouting-Kandidat für diesen Raum. Es wurde keine Prüfung angefordert." };
     }
     const requestedAt = room.row.check_requested_at ? Date.parse(room.row.check_requested_at) : null;
     // A slow checker may finish just after five minutes. Validate its result
@@ -215,6 +213,7 @@ export async function zoeDecide(raw: unknown): Promise<DecideOutcome> {
           { ...selectInput(data, market, now), roomTTL: TAKE_ROOM_TTL_MS, checkTTL: TAKE_CHECK_TTL_MS },
           { id, market, room: roomId, start: room.start },
           requestedAt,
+          "zoe",
         );
         ready = true;
       } catch (e) {

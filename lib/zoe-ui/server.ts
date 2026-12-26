@@ -502,7 +502,7 @@ function candRooms(data: LiveData): CandRoom[] {
     isTeam: r.row.is_team,
     // ANZEIGE-0632: Kandidat wie bisher ("neu" oder "backstage"); Quelle "backstage" nur ohne Label "neu". Frei nur ueber freeIds
     ...raumKennung(r.row),
-    // ANZEIGE-0632: Bestaetigung (live_decide) verlangt in_master genau an DIESER Raumzeile
+    // C2: Maßgeblich ist die Quelle dieser Raumzeile.
     roomInMaster: r.row.in_master === true,
     frSuche: r.row.market === "FR" && Array.isArray(r.row.labels) && r.row.labels.includes("fr_suche"),
     // 7.1.9: berechneter Raumwert (Geschenke × Katalogpreis); bei room_ws ignoriert
@@ -894,16 +894,10 @@ async function zoeQueryDataInner(
   const freeIds = Object.fromEntries(
     MARKETS.map((m) => {
       const shown = data.connected && !data.problem && sourceState(data.health, "scout_feed", m, now, BOARD_FEED_TTL_MS) === "ok"
-        ? select({ ...selectInput(data, m, now, "board"), nurFreiKandidaten: true }) : null;
+        ? select({ ...selectInput(data, m, now, "board"), nurFreiKandidaten: true }, "zoe") : null;
       if (shown && recruiting && m === req.market && shown.pending.length)
         checkNote = checkWindow(data, m, shown.pending, now);
-      // C2: Nur für die Scouting-Anzeige die bereits positiv geprüften reinen
-      // Backstage-Vorschläge ergänzen. Alarme und Bestätigung bleiben getrennt.
-      const visible = new Set(shown?.scout.map(s => s.id) ?? []);
-      for (const s of shown?.keinKandidat ?? []) {
-        if (raumKennung(s.row).backstage) visible.add(s.id);
-      }
-      return [m, visible];
+      return [m, new Set(shown?.scout.map(s => s.id) ?? [])];
     }),
   ) as Record<ZoeMarket, Set<string>>;
 
@@ -1173,7 +1167,7 @@ async function zoeQueryDataInner(
   // Gleiche sichtbare Grundmenge wie „Treffer ansehen“, unabhängig von Seite und Suche.
   const liveIds = new Set(all.filter(p => p.market === req.market && istFreiLive(p)).map(p => p.id));
   const verifiedAlerts = alertOk && feedState === "ok" && hides.ready
-    ? supporterAlerts(data, select({ ...selectInput(data, req.market, now), nurFreiKandidaten: true }).scout
+    ? supporterAlerts(data, select({ ...selectInput(data, req.market, now), nurFreiKandidaten: true }, "zoe").scout
         .filter(row => liveIds.has(row.id)), req.market, now)
     : null;
   // Bei Erfassungslücken sind nur positive Nachweise belastbar.

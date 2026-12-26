@@ -60,9 +60,7 @@ export interface ZoeProfile {
   seenAt?: number; // Scout 22.12.: letzte Sichtung (status_at des Raums), ms UTC
   neu?: boolean; // (b) neuer Feed-Kandidat (noch nicht in der Masterliste)
   quelle?: "master" | "neu" | "backstage"; // Update 7: Herkunft des Kandidaten
-  /** ANZEIGE-0632: "nicht_freigeschaltet" = geprueft frei moeglich, aber (noch) nicht bestaetigbar, weil der
-   *  aktuelle Raum nicht in der Masterliste steht (live_decide lehnt mit not_candidate ab). Die Oberflaeche
-   *  zeigt dann "Bestätigung noch nicht freigeschaltet" und keinen Bestaetigungsknopf. Fehlt = bisheriges Verhalten. */
+  /** Ohne bekannte Quelle an der aktuellen Raumzeile keine Bestätigung. */
   bestaetigung?: "nicht_freigeschaltet";
   /** ANZEIGE-0632 (Codex-Rest P3): positiver, frischer Befund fuer DIESEN Raum, obwohl der Raum kein
    *  Frei-Kandidat ist (reiner Backstage-Vorschlag). Nie zusammen mit eligible "free"; zaehlt weder unter
@@ -1099,8 +1097,9 @@ export function buildCandidates(input: CandInput): ZoeProfile[] {
         ...(r.frSuche ? { frSuche: true } : {}),
         ...(r.neu && !r.inMaster ? { neu: true } : {}),
         ...(positivKein ? { pruefung: { status: "positiv" as const, at: proof!.at } } : {}),
-        // ANZEIGE-0632: ohne in_master am aktuellen Raum kein Bestaetigungsweg (Anzeige, live_decide prueft selbst)
-        ...((r.roomInMaster ?? r.inMaster) !== true ? { bestaetigung: "nicht_freigeschaltet" as const } : {}),
+        // C2/C6: Der neue Feed und Backstage sind eigenständige Quellen, keine Mastereinträge.
+        ...((r.roomInMaster ?? r.inMaster) !== true && !r.neu && !r.backstage
+          ? { bestaetigung: "nicht_freigeschaltet" as const } : {}),
         ...(eligible === "free" && proof?.eligible === true && proof.room === r.room ? { checkedAt: proof.at } : {}),
         // Einladungsart nur aus DER Prüfung, die frei belegt (gleicher Raum, nach Raumbeginn)
         ...(eligible === "free" && proof?.eligible === true && proof.room === r.room && proof.at >= r.start && proof.invite

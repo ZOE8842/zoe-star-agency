@@ -81,10 +81,7 @@ export interface SelectInput<R extends RoomRecord = RoomRecord> {
   now: number;
   roomTTL?: number;
   checkTTL?: number;
-  // ANZEIGE-0632: true = Anzeige-Sicht. "geprueft frei" (scout) nur fuer Raeume mit in_master an der
-  // AKTUELLEN Raumzeile oder Label "neu" (istFreiKandidat). Alle uebrigen Kandidaten (reine Backstage-
-  // Vorschlaege) bleiben wie bisher in pending/unclear; mit positivem Befund landen sie in keinKandidat.
-  // Fehlt/false = bisherige Auswahl der Pruefplanung und von validateTake, Ergebnis unveraendert.
+  // C2: Geprüfte Räume ohne gültige aktuelle Quelle getrennt halten.
   nurFreiKandidaten?: boolean;
 }
 
@@ -125,7 +122,7 @@ function latest<T extends { at: number }>(records: T[], getKey: (row: T) => stri
   return out;
 }
 
-export function select<R extends RoomRecord>(input: SelectInput<R>): SelectResult<R> {
+export function select<R extends RoomRecord>(input: SelectInput<R>, app: "zoe" | "standard" = "standard"): SelectResult<R> {
   const { market, rooms, checks, master, roster, decided, blocked, now } = input;
   const roomTTL = input.roomTTL ?? REF_ROOM_TTL_MS;
   const checkTTL = input.checkTTL ?? REF_CHECK_TTL_MS;
@@ -163,8 +160,8 @@ export function select<R extends RoomRecord>(input: SelectInput<R>): SelectResul
       continue;
     }
     if (c.eligible) {
-      // ANZEIGE-0632: "geprueft frei" nur Masterlisten-Raum (aktuelle Zeile) oder "neu"
-      if (anzeige && !istFreiKandidat(s)) result.keinKandidat!.push({ ...s, checked: c.at });
+      // C2: aktuelle Raumzeile entscheidet über die Quelle.
+      if (anzeige && !istFreiKandidat(s, app)) result.keinKandidat!.push({ ...s, checked: c.at });
       else result.scout.push({ ...s, checked: c.at });
     }
   }
@@ -275,11 +272,12 @@ export function validateTake<R extends RoomRecord>(
   ctx: SelectInput<R>,
   requested: TakeRequest,
   requestTime: number,
+  app: "zoe" | "standard" = "standard",
 ): { creator: string; room: string; market: Market; checked: number } {
   if (!Number.isSafeInteger(requestTime) || requestTime > ctx.now) {
     throw new TakeError("bad_request_time", "Bad request time");
   }
-  const live = select(ctx).scout.find(
+  const live = select(ctx, app).scout.find(
     (s) =>
       s.id === requested.id &&
       s.room === requested.room &&
@@ -289,16 +287,14 @@ export function validateTake<R extends RoomRecord>(
   if (!live || live.checked < requestTime || live.at < requestTime) {
     throw new TakeError("not_fresh", "Fresh LIVE and eligibility checks required");
   }
-  // STUDIO-0652/3: Kandidatenregel fuer die Uebernahme, alle Schutzpruefungen oben bleiben wirksam
-  if (!takeKandidat(live, ctx.master)) throw new TakeError("not_candidate", "Room is not a confirmable candidate");
+  // C2/C6: Nur die Quelle des aktuell positiv geprüften Raums zählt.
+  if (!(app === "zoe" ? istFreiKandidat(live, app) : takeKandidat(live, ctx.master))) {
+    throw new TakeError("not_candidate", "Room is not a confirmable candidate");
+  }
   return { creator: live.id, room: live.room, market: live.market, checked: live.checked };
 }
 
-/** STUDIO-0652/3 · Kandidatenregel fuer validateTake.
- *  STAND-0088/0089: Bis der gemeinsame Stand 0088/0089 wirksam ist, gilt NUR die Masterliste, und zwar
- *  in_master der AKTUELLEN Raumzeile (wie live_decide). Erst danach hier auf dieselbe Regel wie live_decide
- *  und der Klickweg umstellen (voraussichtlich istFreiKandidat). Bewusst kein Schalter.
- *  Zeilen ohne Raumkennung (nur reine Testdaten ohne row) fallen auf die Creator-Masterliste zurueck. */
+/** Bestehende Regel für Aufrufer außerhalb der neuen Scouting-App. */
 function takeKandidat(r: unknown, master: ReadonlySet<string>): boolean {
   const o = (r ?? {}) as { id?: unknown; in_master?: unknown; row?: { in_master?: unknown } };
   const flag = o.row?.in_master ?? o.in_master;
@@ -372,12 +368,12 @@ export function istNeuLabel(r: unknown): boolean {
   return Array.isArray(l) && l.includes("neu");
 }
 
-/** ANZEIGE-0632: Kandidat fuer die Anzeige "geprueft frei": in_master an DIESER Raumzeile oder Label "neu".
- *  Bewusst nicht die Creator-Menge (master): ein frueherer Masterraum macht einen aktuellen Backstage-Raum
- *  nicht frei. Reine Backstage-Vorschlaege zaehlen hier nicht; die Pruefplanung nutzt istNeu. */
-export function istFreiKandidat(r: unknown): boolean {
+/** C2 und C6: dieselben drei Quellen für Anzeige, Bestätigung und Frei-Alarm.
+ *  Die frühere Masterzugehörigkeit eines anderen Raums genügt nicht. */
+export function istFreiKandidat(r: unknown, app: "zoe" | "standard" = "standard"): boolean {
   const o = (r ?? {}) as { in_master?: unknown; row?: { in_master?: unknown } };
-  return (o.row?.in_master ?? o.in_master) === true || istNeuLabel(r);
+  const room = o.row ?? o;
+  return room.in_master === true || (app === "zoe" ? istNeu(room) : istNeuLabel(room));
 }
 
 /** FR-Suche 22.12.: Sichtung aus fr_live_search (Label "fr_suche"), Such-Takt 15 min. */
