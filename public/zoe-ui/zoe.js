@@ -1374,7 +1374,10 @@ function supporterPanel(alerts, market, stale, st) {
     : '<p>Erfassung gestört. '+(st?.roomWs?esc(supWhy(st.roomWs).t):'Der Raumstatus fehlt.')+' Besuche und Geschenke können fehlen.</p>')+
       (gespeichert?'<p>Gespeichert in den letzten 6 Stunden · '+gespeichert+'</p>':'');
   if (st?.state==='nicht_scharf') return '<p>Supporter-Hinweise sind noch nicht freigegeben (nicht scharfgeschaltet). Erfasste Ereignisse stehen im Profil und unter „Supporter“ neben der Suche.</p>'+lage+watchlistLink;
-  if (active && st.roomWs!=='ok') return status+lage+watchlistLink;
+  // Ein bestätigter LIVE-Treffer braucht ein abgeschlossenes Geschenk im selben Datenstand.
+  const luecke=active&&st.roomWs!=='ok';
+  if (luecke && (!Array.isArray(alerts)||!alerts.length||!Number.isSafeInteger(st.gifts)||st.gifts<1))
+    return status+lage+watchlistLink;
   if (!Array.isArray(alerts)) return status+'<p>Hinweise können gerade nicht geladen werden.</p>'+lage+watchlistLink;
   if (!alerts.length) return status+(st?.roomWs==='ok'?'<p>Aktuell keine bestätigten Geschenke an geprüfte, freie LIVE-Profile in '+esc(market)+'.</p>':'')+lage+watchlistLink;
   const when = new Intl.DateTimeFormat('de-DE',{timeZone:'Europe/Berlin',day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'});
@@ -1386,7 +1389,8 @@ function supporterPanel(alerts, market, stale, st) {
     return '<div class="history"><div style="overflow-wrap:anywhere"><strong>'+esc(a.supporter)+'</strong>'+path+
       '<small>'+fmt(a.count)+' × '+esc(a.giftName||'Geschenk')+'</small></div><time>'+esc(when.format(a.at))+'</time></div>';
   }).join('');
-  return status+lage+'<p>'+fmt(creators)+(creators===1?' freies LIVE-Profil':' freie LIVE-Profile')+' · '+esc(market)+' · Berliner Zeit</p>'+
+  const hinweis=luecke?'<p><strong>Erfassung unvollständig</strong> · Die folgenden Treffer sind bestätigt.</p>':'';
+  return status+lage+hinweis+'<p>'+fmt(creators)+(creators===1?' freies LIVE-Profil':' freie LIVE-Profile')+' · '+esc(market)+' · Berliner Zeit</p>'+
     btn('showwatch','Treffer ansehen','primary')+'<p>Bestätigte Geschenke an die Hosts</p>'+rows+watchlistLink;
 }
 

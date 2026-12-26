@@ -247,9 +247,26 @@ for(const market of ['DE','FR'])for(const kind of ['active','blocked','disarmed'
   const r=await zoeQueryData(sb,{market,view:'today',search:'',only:false,order:'diamonds',offset:0,limit:30,dash:true},now,'test_viewer')
   assert.equal(r.ok,true)
   assert.ok(r.data.heute)
-  assert.equal(r.data.heute.focus.some(t=>t.key==='supporter'),kind==='active')
+  // Auch bei blockierter neuer Erfassung liegt in dieser Vorlage ein frischer,
+  // live empfangener und nachgeprüfter Treffer vor.
+  assert.equal(r.data.heute.focus.some(t=>t.key==='supporter'),kind==='active'||kind==='blocked')
   assert.equal(r.data.markings.length,1)
-  if(kind==='blocked')assert.equal(r.data.alerts,null)
+  if(kind==='blocked'){
+   assert.equal(r.data.alerts.length,1)
+   assert.equal(r.data.alertState.roomWs,'blocked')
+  }
+ })
+}
+for (const market of ['DE','FR']) {
+ test(market+' Bei Erfassungslücke keine Meldung ohne aktuellen Nachweis und keine falsche Null',async()=>{
+  const req={market,view:'today',search:'',only:false,order:'diamonds',offset:0,limit:30,dash:true}
+  for(const extra of [{live_eligibility_checks:[]},{live_room_events:[]},{live_alert_settings:{armed_at:null}},
+                        {live_rooms:[]},{recruit_watchlist:[]},{live_source_health:[]}]){
+    const r=await zoeQueryData(fake(market,null,'blocked',undefined,at,at,extra),req,now,'test_viewer')
+    assert.equal(r.ok,true)
+    assert.equal(r.data.alerts,null,Object.keys(extra)[0])
+    assert.equal(r.data.heute.focus.some(t=>t.key==='supporter'),false)
+  }
  })
 }
 

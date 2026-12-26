@@ -1143,9 +1143,14 @@ async function zoeQueryDataInner(
   const liveOut = showGap ? null : recruiting && feedState !== "ok" ? null : counted.live;
   // Dashboard und Glocke nutzen dieselben qualifizierten Hinweise, nie den
   // Sechs-Stunden-Verlauf als Alarm. Die Historie bleibt auch bei Ausfall lesbar.
-  const currentAlerts = alertOk && board?.markets[req.market].roomWs === "ok"
+  // Ein späterer Ausfall der Erfassung entwertet kein bereits bestätigtes Geschenk.
+  // Die Quelle für den aktuellen LIVE-Status des Profils muss weiterhin frisch sein.
+  const verifiedAlerts = alertOk && feedState === "ok" && hides.ready
     ? supporterAlerts(data, select({ ...selectInput(data, req.market, now), nurFreiKandidaten: true }).scout, req.market, now)
     : null;
+  // Bei Erfassungslücken sind nur positive Nachweise belastbar.
+  const currentAlerts = board?.markets[req.market].roomWs === "ok" || verifiedAlerts?.length
+    ? verifiedAlerts : null;
   const heute = req.view === "today" && req.dash && dv
     ? await loadHeute(sb, req.market, now, viewer, {
         indicators: dv.indicators,

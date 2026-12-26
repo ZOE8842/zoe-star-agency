@@ -59,6 +59,19 @@ for (const why of ["Zeitablauf", "Lesefehler", "Quelle"]) test("Offene Supporter
   assert.match(ui.html(), /@probe_b\/live/);
   assert.doesNotMatch(ui.html(), /@probe_a/);
 });
+test("Bei Erfassungslücken bleiben bestätigte Treffer sichtbar, bis ihr aktueller Nachweis entfällt", async () => {
+  for (const roomWs of ["unreachable","blocked","stale"]) {
+    const alertState={state:"aktiv",roomWs,gifts:1,visits:0};
+    const ui=await mount({alerts:[alert],supportState:"inactive",alertState});
+    ui.open();
+    assert.match(ui.html(),/1 abgeschlossenes Geschenk.*Erfassung unvollständig.*Treffer ansehen.*@probe_a\/live/s);
+    assert.doesNotMatch(ui.html(),/Raum verbunden|0 Besuche|Aktuell keine/);
+    await ui.update({alerts:null,alertState});
+    assert.doesNotMatch(ui.html(),/@probe_a|Treffer ansehen|nicht geladen|Aktuell keine/);
+    await ui.update({alerts:[alert],alertState,feedOK:false});
+    assert.doesNotMatch(ui.html(),/@probe_a|Treffer ansehen/);
+  }
+});
 test("Bei Raumwechsel bleibt der gespeicherte Stand ohne veralteten LIVE-Link sichtbar", async () => {
   const ui = await mount();
   ui.open();

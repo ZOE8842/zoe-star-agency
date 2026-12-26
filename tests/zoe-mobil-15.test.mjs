@@ -31,7 +31,7 @@ test('scout-1.1.js: Menue bleibt bei Ausfall, Kopf vor dem Abruf', () => {
 })
 
 test('Version 15m an beiden Browserdateien (und Scout)', () => {
-  assert.match(read('components/zoe-ui/ZoeOverlay.tsx'), /src="\/zoe-ui\/zoe\.js\?v=91-erfassung"/ /* R2 + 03/21: neues Bundle */)
+  assert.match(read('components/zoe-ui/ZoeOverlay.tsx'), /src="\/zoe-ui\/zoe\.js\?v=93-hinweise"/ /* R2 + 03/21: neues Bundle */)
   assert.match(read('components/planung/ZoePlanung.tsx'), /src="\/zoe-plan\/zoe-plan\.js\?v=163-design"/)
   assert.match(read('components/scout/ZoeOverlay.tsx'), /src="\/zoe-ui\/scout-1\.1\.js\?v=22-sortbreite"/)
 })
