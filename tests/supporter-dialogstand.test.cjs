@@ -59,6 +59,22 @@ for (const why of ["Zeitablauf", "Lesefehler", "Quelle"]) test("Offene Supporter
   assert.match(ui.html(), /@probe_b\/live/);
   assert.doesNotMatch(ui.html(), /@probe_a/);
 });
+test("Bei Raumwechsel bleibt der gespeicherte Stand ohne veralteten LIVE-Link sichtbar", async () => {
+  const ui = await mount();
+  ui.open();
+  const alertState = { state: "aktiv", roomWs: "unreachable", gifts: 2, visits: 0 };
+  await ui.update({ alerts: null, alertState, supportState: "inactive" });
+  assert.match(ui.html(), /Alarme aktiv.*Euler.*letzten 6 Stunden · 2 abgeschlossene Geschenke/s);
+  assert.doesNotMatch(ui.html(), /0 Besuche|nicht geladen|@probe_a|Treffer ansehen/);
+  await ui.update({ alerts: [alert], alertState: {...alertState,roomWs:"blocked",gifts:0,visits:1} });
+  assert.match(ui.html(), /Erfassung gesperrt.*1 Besuch/s);
+  assert.doesNotMatch(ui.html(), /0 abgeschlossene|@probe_a|Treffer ansehen/);
+  await ui.update({ alerts: null, alertState: {...alertState,state:"nicht_verbunden"} });
+  assert.match(ui.html(), /nicht lesbar/);
+  assert.doesNotMatch(ui.html(), /letzten 6 Stunden|Alarme aktiv/);
+  await ui.update({ alerts: [alert], alertState: {...alertState,roomWs:"ok"}, supportState:"ok" });
+  assert.match(ui.html(), /@probe_a\/live/);
+});
 test("Geöffneter Dialog übernimmt eine bestätigte leere Liste ohne zusätzliche Abfrage", async () => {
   const ui = await mount();
   ui.open();

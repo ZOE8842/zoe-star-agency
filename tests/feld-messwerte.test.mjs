@@ -178,8 +178,8 @@ test('Profil: aelterer Wert mit eigener Messzeit gekennzeichnet', async () => {
   assert.match(html, /<small>Zuschauer gesamt<\/small><strong>9<\/strong><small class="stand">aus Raummeldung, Stand 21:04<\/small>/)
 })
 
-test('Cache-Kennung 90-supporter', () => {
-  assert.match(read('components/zoe-ui/ZoeOverlay.tsx'), /src="\/zoe-ui\/zoe\.js\?v=90-supporter"/)
+test('Cache-Kennung 91-erfassung', () => {
+  assert.match(read('components/zoe-ui/ZoeOverlay.tsx'), /src="\/zoe-ui\/zoe\.js\?v=91-erfassung"/)
 })
 
 test('Zeilenlimit unter der PostgREST-Grenze (1000): volle 1000 Zeilen gelten als abgeschnitten (Teilfehler)', () => {

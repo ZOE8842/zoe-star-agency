@@ -11,7 +11,7 @@ const supWhen=iso=>{const t=Date.parse(iso);return Number.isFinite(t)?new Date(t
 /* Hotfix 7.1.11: Grund der inaktiven Erfassung aus dem Zustand der Raumverbindung (room_ws) */
 const supWhy=rw=>rw==='blocked'?{k:'gesperrt',t:'Die Raumverbindung wurde nach einer Sperre gestoppt.'}
  :rw==='stale'?{k:'veraltet',t:'Die letzte Meldung der Raumverbindung ist zu alt.'}
- :rw==='unreachable'||rw==='outside_window'?{k:'Fehler',t:'Die Raumverbindung meldet einen Fehler.'}
+ :rw==='unreachable'||rw==='outside_window'?{k:'unvollständig',t:'Euler bestätigt derzeit keine vollständige Raumerfassung.'}
  :rw==='not_connected'?{k:'noch nicht verbunden',t:'Raumdaten über Euler, noch nicht verbunden.'}
  :{k:'aus',t:'Die Raumverbindung ist aus.'};
 const supInactiveNote=rw=>'<small class="supnote">Erfassung '+esc(supWhy(rw).k)+' · '+esc(supWhy(rw).t)+' Keine bestätigte Null.</small>';
@@ -65,11 +65,18 @@ function supporterPanel(alerts, market, stale, st) {
   if (st?.state === 'nicht_verbunden') return '<p>LIVE-Daten nicht lesbar. Das heißt nicht, dass niemand geschenkt hat.</p>'+watchlistLink;
   const active=st?.state==='aktiv';
   const status=active?'<p><strong>Alarme aktiv</strong> · '+esc(market)+'</p>':'';
+  // Ereignisse aus dem Sechs-Stunden-Fenster sind keine aktuellen LIVE-Empfehlungen.
+  const gespeichert = [
+    Number.isSafeInteger(st?.gifts)&&st.gifts>0?fmt(st.gifts)+(st.gifts===1?' abgeschlossenes Geschenk':' abgeschlossene Geschenke'):'',
+    Number.isSafeInteger(st?.visits)&&st.visits>0?fmt(st.visits)+(st.visits===1?' Besuch':' Besuche'):''
+  ].filter(Boolean).join(' · ');
   const lage = st?.roomWs === 'ok'
     ? '<small class="supnote">'+fmt(st.gifts)+(st.gifts===1?' abgeschlossenes Geschenk':' abgeschlossene Geschenke')+' · '+fmt(st.visits)+(st.visits===1?' Besuch':' Besuche')+' · Raum verbunden</small>'
-    : st?.roomWs==='blocked'?supInactiveNote(st.roomWs)
-    : '<p>Erfassung gestört. '+(st?.roomWs?esc(supWhy(st.roomWs).t):'Der Raumstatus fehlt.')+' Besuche und Geschenke können fehlen.</p>';
+    : (st?.roomWs==='blocked'?supInactiveNote(st.roomWs)
+    : '<p>Erfassung gestört. '+(st?.roomWs?esc(supWhy(st.roomWs).t):'Der Raumstatus fehlt.')+' Besuche und Geschenke können fehlen.</p>')+
+      (gespeichert?'<p>Gespeichert in den letzten 6 Stunden · '+gespeichert+'</p>':'');
   if (st?.state==='nicht_scharf') return '<p>Supporter-Hinweise sind noch nicht freigegeben (nicht scharfgeschaltet). Erfasste Ereignisse stehen im Profil und unter „Supporter“ neben der Suche.</p>'+lage+watchlistLink;
+  if (active && st.roomWs!=='ok') return status+lage+watchlistLink;
   if (!Array.isArray(alerts)) return status+'<p>Hinweise können gerade nicht geladen werden.</p>'+lage+watchlistLink;
   if (!alerts.length) return status+(st?.roomWs==='ok'?'<p>Aktuell keine bestätigten Geschenke an geprüfte, freie LIVE-Profile in '+esc(market)+'.</p>':'')+lage+watchlistLink;
   const when = new Intl.DateTimeFormat('de-DE',{timeZone:'Europe/Berlin',day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'});
