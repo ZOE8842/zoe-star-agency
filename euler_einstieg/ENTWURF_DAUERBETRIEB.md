@@ -1,14 +1,14 @@
 # Entwurf: Euler-Dauerbetrieb für die LIVE-Räume der eigenen Creator
 
 > **Version:** v0.3 (Entwurf; Entscheidungen Aura eingetragen)
-> **Letztes Update:** 2026-12-26 13:30
+> **Letztes Update:** 2026-12-26 13:29
 > **Von:** ZOE 04 · an 00 (Aura) · Basis 635e02d · Grundlage: KONZEPT_DAUERVERBINDUNG.md, Bauauftrag AN_BAULEITUNG_2612_1310
 
 | Version | Datum | Änderung |
 | --- | --- | --- |
 | v0.1 | 26.12. 13:16 | erster Entwurf (0e304a7/420571f) |
 | v0.2 | 26.12. 13:21 ff. | out76: Raumreservierung, Ergebnismatrix, Dauerpfad, Zustände, Fachkennungen und Journal, Sender, Web, neue Grenzen gekennzeichnet, Wiederanlauf |
-| v0.3 | 26.12. 13:30 | Entscheidungen Aura: E1/E2/E3 ja, Taktung statt Abweisung (60/120/1.000/15 s), keine Lücke „ueberlast“, Masterliste-Pause: Nein |
+| v0.3 | 26.12. 13:29 | Entscheidungen Aura: E1/E2/E3 ja, Taktung statt Abweisung (60/120/1.000/15 s), keine Lücke „ueberlast“, Masterliste-Pause: Nein |
 
 **Entscheidung Nesip, 26.12. 13:08, wörtlich:** „Ja, Euler-Dauerbetrieb für die LIVE-Räume der eigenen Creator einschalten.“
 
