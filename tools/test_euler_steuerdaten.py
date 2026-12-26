@@ -5,6 +5,43 @@ import zoe_euler as e
 
 
 class Steuerdaten(unittest.TestCase):
+    def test_authfehler_trotz_raumende(self):
+        for state in ("ended", "connected"):
+            for text in ("authentication error", "AUTHORIZATION_ERROR", "authenticationError", "auth error",
+                         "captcha", "4030004", "verification required", "logout"):
+                signal = dict(type="room.status", data=dict(state=state, message=text))
+                with self.subTest(state=state, text=text), self.assertRaisesRegex(e.EulerUngeprueft, "ablehnungshinweis"):
+                    e._kontrollstatus(dict(messages=[signal]))
+
+    def test_disconnect_verlangt_belegtes_ende(self):
+        for data in (None, {}, dict(status="unexpected_failure"), dict(state="ended", status="unexpected_failure"),
+                     dict(code=200), dict(data=dict(status="unknown")), dict(state="ended", code=4555)):
+            with self.subTest(data=data), self.assertRaisesRegex(e.EulerUngeprueft, "anbieter_fehler"):
+                e._kontrollstatus(dict(messages=[dict(type="tiktok.disconnect", data=data)]))
+        for data in ("closed", dict(status="offline"), dict(data=dict(state="ended")), dict(code=1000)):
+            e._kontrollstatus(dict(messages=[dict(type="tiktok.disconnect", data=data)]))
+
+    def test_nutzfelder_sind_keine_statusmeldung(self):
+        for wert in ({}, True, 3.5, ["viewer"]):
+            for feld in ("code", "status", "error"):
+                e._kontrollstatus(dict(messages=[
+                    dict(type="WebcastChatMessage", data={}, **{feld: wert}),
+                    dict(type="roomInfo", data={feld: wert}),
+                ]))
+        e._kontrollstatus(dict(messages=[dict(data={})]))
+        for signal in (dict(status=403), dict(type="WebcastChatMessage", status=429),
+                       dict(type="heartbeat", status=401)):
+            with self.assertRaisesRegex(e.EulerUngeprueft, "ablehnungshinweis"):
+                e._kontrollstatus(dict(messages=[signal]))
+
+    def test_zehn_steuerdatenebenen(self):
+        nested = dict(status=403)
+        for _ in range(9):
+            nested = dict(data=nested)
+        signal = dict(type="room.status", data=dict(state="ended", **nested))
+        with self.assertRaisesRegex(e.EulerUngeprueft, "ablehnungshinweis"):
+            e._kontrollstatus(dict(messages=[signal]))
+
     def test_ablehnung_hat_vorrang_vor_raumende(self):
         ende = dict(type="room.status", data=dict(state="ended"))
         for nachricht in (

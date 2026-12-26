@@ -749,8 +749,9 @@ def zustand(exc_or_result):
 
 def _ablehnungstext(text):
     muster = (r"(?i)\b(?:401|402|403|429|4401|4403|4429|unauthori[sz]ed|forbidden|denied|blocked|banned|rejected|quota|throttled)\b"
+              r"|\b(?:4030004|captcha|logout)\b|verification[ _-]?required"
               r"|rate[ _-]?limit|too many requests|invalid[ _-]?(?:api[ _-]?)?(?:key|token)|device[ _-]?blocked"
-              r"|auth(?:entication|ori[sz]ation)?[ _-]?(?:failed|required|failure)|access[ _-]?(?:refused|denied)")
+              r"|auth(?:entication|ori[sz]ation)?[ _-]?(?:error|failed|required|failure)|access[ _-]?(?:refused|denied)")
     ohne_url = re.sub(r"""(?i)(?:wss?|https?)://[^\s"',}]+""", "", str(text))
     return bool(re.search(muster, ohne_url) or re.search(r"(?i)suspended|auth[ _-]?error|access[ _-]?restricted", ohne_url))
 
@@ -779,9 +780,12 @@ def _kontrollstatus(frame):
     textfelder = ("state", "reason", "message")
     for msg in [frame, *messages]:
         typ = msg.get("type")
-        if msg is not frame and not isinstance(typ, str):
+        if typ is not None and not isinstance(typ, str):
             raise EulerUngeprueft("invalid_status")
         steuerung = typ in ("room.status", "error", "room.error", "tiktok.disconnect", "decodeError")
+        nutzdaten = isinstance(typ, str) and (typ.startswith("Webcast") or typ == "roomInfo")
+        disconnect = typ == "tiktok.disconnect"
+        ende_belegt = False
         data = msg.get("data")
         if typ in ("error", "room.error", "decodeError"):
             fehler = True
@@ -791,25 +795,37 @@ def _kontrollstatus(frame):
         # Nur die Huelle und Steuerdaten lesen, niemals Chat- oder Raumtexte als Fehler deuten.
         obj = msg
         felder = statusfelder + fehlerfelder + (textfelder if steuerung else ())
-        for tiefe in range(10):
+        # Ebene 0 ist die Huelle, danach hoechstens zehn data-Objekte.
+        for tiefe in range(11):
             for name in felder:
                 value = obj.get(name)
                 if value is None or value is False or value == "":
                     continue
                 if type(value) not in (str, int):
+                    if nutzdaten:
+                        # Strukturierte Nutzfelder sind kein Fehlercode. Explizite Codes
+                        # auf der Huelle behalten dennoch Vorrang vor den Ereignissen.
+                        if isinstance(value, list) and any(type(v) in (str, int) and _ablehnungstext(v) for v in value):
+                            raise EulerUngeprueft("ablehnungshinweis")
+                        continue
                     raise EulerUngeprueft("invalid_status")
                 if _ablehnungstext(value):
                     raise EulerUngeprueft("ablehnungshinweis")
                 if name in ("error", "errorMessage", "errorCode") and value not in (0, "0"):
                     fehler = True
-                if typ == "tiktok.disconnect" and name in textfelder and value not in enden:
-                    fehler = True
+                if disconnect and name in textfelder + statusfelder:
+                    if value in enden:
+                        ende_belegt = True
+                    elif name in statusfelder and str(value) in ("1000", "4005", "4404"):
+                        ende_belegt = True
+                    elif name in textfelder or value not in (0, "0", 200, "200"):
+                        fehler = True
                 if name in statusfelder and re.fullmatch(r"5\d\d", str(value)):
                     fehler = True
                 if (steuerung or name in statusfelder) and re.search(
                         r"(?i)(?:internal|system|server)[ _-]?error", str(value)):
                     fehler = True
-            if not steuerung and (tiefe or (isinstance(typ, str) and typ.startswith("Webcast"))):
+            if not steuerung and (tiefe or nutzdaten):
                 break
             obj = obj.get("data")
             if not isinstance(obj, dict):
@@ -818,12 +834,16 @@ def _kontrollstatus(frame):
                         raise EulerUngeprueft("ablehnungshinweis")
                     if obj not in enden:
                         fehler = True
+                    elif disconnect:
+                        ende_belegt = True
                 break
         else:
             raise EulerUngeprueft("invalid_status")
+        if disconnect and not ende_belegt:
+            fehler = True
     if fehler:
         raise EulerUngeprueft("anbieter_fehler")
-    if "messages" not in frame:
+    if "messages" not in frame and frame.get("type") not in ("heartbeat", "workerInfo"):
         raise EulerUngeprueft("invalid_status")
 
 
@@ -1064,6 +1084,13 @@ def probe(room, handle, api_key, *, control_dir, approved, reserve_once, watchli
                 try:
                     frame = _empfangsframe(raw)
                     _kontrollstatus(frame)
+                    if "messages" not in frame:
+                        if frame["type"] == "heartbeat":
+                            continue
+                        # workerInfo durch dieselbe Schemapruefung wie im Buendel fuehren.
+                        if not isinstance(frame.get("data"), dict):
+                            raise EulerUngeprueft("wrong_schema")
+                        frame = {"messages": [frame]}
                     rows = room.convert(frame, snapshot, now(), realtime=True, enqueue=enqueue)
                 except EulerUngeprueft:
                     raise

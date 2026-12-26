@@ -147,6 +147,22 @@ class TestEinzellaeufer(unittest.TestCase):
         self.assertEqual(self.lauf()["grund"], "raum_beendet")
         self.assertFalse((self.euler / "GESPERRT.txt").exists())
 
+    def test_heartbeat_und_worker_ohne_messages(self, clock, connect):
+        ws = connect.return_value.__enter__.return_value
+        ws.recv.side_effect = [json.dumps(frame) for frame in (
+            dict(type="heartbeat"), dict(type="workerInfo", data=dict(schemaVersion="v3")),
+            dict(messages=[dict(data={})]), dict(messages=[dict(type="room.status", data=dict(state="ended"))]),
+        )]
+        self.assertEqual(self.lauf()["grund"], "raum_beendet")
+        self.assertEqual(ws.recv.call_count, 4)
+        self.assertFalse((self.euler / "GESPERRT.txt").exists())
+
+    def test_einzelner_worker_falsches_schema(self, clock, connect):
+        ws = connect.return_value.__enter__.return_value
+        ws.recv.side_effect = [json.dumps(dict(type="workerInfo", data=dict(schemaVersion="v1")))]
+        self.assertEqual(self.lauf()["grund"], "wrong_schema")
+        self.assertTrue((self.euler / "GESPERRT.txt").exists())
+
     def test_raumtext_ist_keine_ablehnung(self, clock, connect):
         ws = connect.return_value.__enter__.return_value
         ws.recv.side_effect = [json.dumps(dict(messages=[
