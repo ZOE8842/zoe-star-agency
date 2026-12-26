@@ -598,7 +598,7 @@ function teamNow(info: OwnInfo, snapshots: SnapState, team: LiveData["teamBackst
   const history = info.own.filter(p => !seen.has(p.handle)).map(p => ({...p, listed: false, diamonds: null}));
   const time = formatLocal(new Date(at).toISOString(), TZ);
   return { ...info, own: [...live, ...history], liveCount: n, stale: false, teamAt: at,
-    text: "Jetzt LIVE · Team " + market + " · " + time + " · " + n + " Profile. Tageswerte · " + info.summary.asOf + ".",
+    text: "Jetzt LIVE · Team " + market + " · " + time + " · " + n + (n === 1 ? " Profil" : " Profile") + ". Tageswerte · " + info.summary.asOf + ".",
   };
 }
 
@@ -642,7 +642,7 @@ function fillPartialOverview(info: OwnInfo, overview: SnapRow | null, latest: Li
   return { ...info, own: [...listed, ...extra, ...rest], liveCount: n, stale: false, teamAt: at, pageOneAt: stamp,
     text: "Jetzt LIVE · Team " + market + " · Übersicht " + formatLocal(new Date(stamp).toISOString(), TZ) +
       " (Seite 1) ergänzt aus Team-Stand " + formatLocal(new Date(at).toISOString(), TZ) + " · " + n +
-      " Profile. Tageswerte · " + info.summary.asOf + ".",
+      (n === 1 ? " Profil" : " Profile") + ". Tageswerte · " + info.summary.asOf + ".",
   };
 }
 
@@ -1183,14 +1183,28 @@ async function zoeQueryDataInner(
       const stored = await sb.from("live_alerts").select("market,creator_id,handle,checked_at,created_at")
         .eq("market", req.market).gte("created_at", new Date(since).toISOString())
         .lte("created_at", new Date(now).toISOString()).order("created_at", { ascending: false }).limit(20);
-      if (!stored.error) for (const row of stored.data ?? []) {
+      const recent = stored.error ? [] : stored.data ?? [];
+      const candidates: { id: string; handle: string; at: number }[] = [];
+      for (const row of recent) {
         const at = Date.parse(row.created_at), checked = Date.parse(row.checked_at);
-        if (row.market !== req.market || !row.creator_id || hides.ids.has(row.creator_id) ||
+        if (row.market !== req.market || typeof row.creator_id !== "string" || !row.creator_id ||
+            data.roster.has(row.creator_id) || hides.ids.has(row.creator_id) ||
             !Number.isFinite(at) || !Number.isFinite(checked) || checked < since || checked > at || at > now ||
             data.decisions.some(d => d.creator_id === row.creator_id && (d.state === "green" || d.state === "red")) ||
             data.rooms.some(r => r.row.creator_id === row.creator_id && r.row.is_team) ||
             typeof row.handle !== "string" || !tiktokLiveUrl(row.handle)) continue;
-        alertHistory.push({ handle: row.handle.trim().replace(/^@/, ""), at });
+        candidates.push({ id: row.creator_id, handle: row.handle.trim().replace(/^@/, ""), at });
+      }
+      if (candidates.length) {
+        // Der reguläre Teamabgleich deckt 6 h ab. Für den längeren Verlauf zusätzlich
+        // nur die betroffenen IDs in beiden Märkten prüfen, auch bei Backstage als Quelle.
+        const team = await sb.from("live_rooms").select("creator_id", { count: "exact" })
+          .in("creator_id", [...new Set(candidates.map(r => r.id))]).eq("is_team", true).neq("source", "test")
+          .gte("status_at", new Date(now - 24 * 3600_000).toISOString()).limit(1000);
+        if (!team.error && team.data && team.count === team.data.length) {
+          const ownIds = new Set(team.data.map(r => r.creator_id));
+          for (const { id, handle, at } of candidates) if (!ownIds.has(id)) alertHistory.push({ handle, at });
+        }
       }
     } catch { /* Optionaler Verlauf: unbekannt bleibt unbekannt. */ }
   }
