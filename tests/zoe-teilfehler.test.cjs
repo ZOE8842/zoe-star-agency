@@ -46,6 +46,7 @@ function fake(market,fail,mode='error',snapshot,atTime=at,seen=atTime,extra={}){
    const obj=new Proxy({}, {get:(_,key)=>{
      if(key==='then')return (resolve,reject)=>{
        if(name==='live_rooms' && cols==='creator_id' && extra.teamHistory) return resolve(extra.teamHistory(ops))
+       if(name==='live_alerts' && cols.includes('checked_at') && extra.storedHistory) return resolve(extra.storedHistory(ops))
        const fails=name===fail || (fail==='history'&&cols.replace(/^id,/,'')==='market,creator_id,room_id,viewers_now,first_seen_at,measured_at') ||
          (fail==='optional'&&['live_room_events','live_alert_settings','live_alerts','scout_profiles'].includes(name))
        if(fails && mode==='reject')return reject(Error('test interruption'))
@@ -792,6 +793,37 @@ test("Veralteter Feed: nur belegter Alarmverlauf des Markts, kein LIVE-Signal",a
  }
 })
 
+test('Alarmverlauf füllt nach Ausschlüssen auf und trennt Abbruch, Lesefehler und leere Liste', async()=>{
+ const old=new Date(now-60*60_000).toISOString()
+ const hit={market:'DE',creator_id:mark,handle:'fixture_1',created_at:at,checked_at:at}
+ for(const mode of ['more','empty','error','cut','secondError']){
+   const calls=[]
+   const rows=mode==='empty'?[]:[
+     ...Array.from({length:mode==='cut'?210:50},()=>({...hit,creator_id:'own'})),
+     ...Array.from({length:27},(_,i)=>({...hit,handle:'ok_'+i,creator_id:'free_'+i}))]
+   const sb=fake('DE',null,'ok',undefined,at,at,{
+     live_source_health:[{market:'DE',service:'scout_feed',state:'ok',last_success_at:old,reported_at:old}],
+     storedHistory:ops=>{
+       calls.push(ops)
+       const [from,to]=ops.find(([k])=>k==='range')?.[1]??[0,19]
+       if(mode==='error'||(mode==='secondError'&&from))return {error:{code:'timeout'},data:null}
+       return {error:null,data:rows.slice(from,to+1)}
+     },
+     teamHistory:()=>({data:[{creator_id:'own'}],count:1,error:null})
+   })
+   const r=await zoeQueryData(sb,{market:'DE',view:'live',search:'',only:false,order:'diamonds',offset:0,limit:30},now,'test_viewer')
+   assert.equal(r.ok,true)
+   assert.equal(r.data.alerts,null)
+   assert.deepEqual(r.data.alertHistory?.map(h=>h.handle),mode==='more'?Array.from({length:20},(_,i)=>'ok_'+i):undefined,mode)
+   assert.equal(r.data.alertHistoryState,mode==='cut'?'partial':['error','secondError'].includes(mode)?'failed':'ok',mode)
+   assert.equal(calls.length,mode==='cut'?4:['more','secondError'].includes(mode)?2:1,mode)
+   for(const [i,ops] of calls.entries()){
+     assert.deepEqual(ops.filter(([k])=>k==='order').map(x=>x[1]),[['created_at',{ascending:false}],['id',{ascending:false}]])
+     assert.deepEqual(ops.find(([k])=>k==='range')[1],[i*50,i*50+49])
+   }
+ }
+})
+
 test('Verlauf zeigt nur die Markierung des zugehörigen Geschenks, keine IDs',async()=>{
  const old=new Date(now-60*60_000).toISOString()
  for (const [room_id,event_id,show] of [['100100','test-a',true],['100100','test-b',false],['200200','test-a',false]]){
@@ -835,6 +867,7 @@ test('Alarmverlauf prüft Team-IDs beider Märkte über volle 24 Stunden, auch o
   assert.equal(r.ok,true)
   assert.equal(r.data.alerts,null)
   assert.deepEqual(r.data.alertHistory,mode==='ok'?[{handle:hit.handle,at:Date.parse(past(13))}]:undefined,mode)
+  assert.equal(r.data.alertHistoryState,['timeout','partial'].includes(mode)?'failed':'ok',mode)
   if(mode==='roster'){assert.equal(query,undefined);continue}
   assert.ok(query,mode+' '+r.data.notice+' '+r.data.liveReason+' '+JSON.stringify(r.data.alertState))
   assert.deepEqual(query.find(([k])=>k==='gte')[1],['status_at',past(24)])

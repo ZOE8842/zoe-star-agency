@@ -872,7 +872,9 @@ const restKeys=OV_KEYS.filter(k=>!replaced(k)&&k!=='liveNow'),rest=d?tilesFor(re
    if(!box)return;
    const html=!result?'<p>LIVE-Stand unklar. Die Supporter-Liste ist separat erreichbar.</p>'+watchlistLink:
     api.demo?'<p>'+fmt(result.counts.watch)+' freie LIVE-Profile mit markierten Supportern in '+market+'.</p>'+btn('showwatch','Treffer ansehen','primary'):
-    supporterPanel(result.alerts,market,liveUnavailable(),result.alertState,result.alertHistory,result.feedLastSuccessAt,staleCauses());
+    supporterPanel(result.alerts,market,liveUnavailable(),result.alertState,result.alertHistory,result.feedLastSuccessAt,staleCauses(),{
+      historyState:result.alertHistoryState,asOf:result.alertHistoryAt,elapsed:Math.max(0,Date.now()-lastOk)
+    });
    if(supporterMarkup.get(box)===html)return;
    box.innerHTML=html;
    supporterMarkup.set(box,html);

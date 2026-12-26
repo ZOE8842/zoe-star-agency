@@ -268,6 +268,26 @@ test("Veralteter Feed: gespeicherte Treffer nur im Dialog und ohne LIVE-Link",as
  assert.doesNotMatch(ui.html(),/@probe_b/)
 })
 
+test("Alarmverlauf nutzt Serverzeit trotz abweichender Geräteuhr", async () => {
+ const t=Date.parse('2026-12-26T12:00:00Z')
+ const ui=await mount({feedOK:false,alerts:null,alertState:{state:"aktiv"},alertHistoryAt:t,
+   alertHistory:[{handle:"gestern",at:t-86400001},{handle:"jetzt",at:t-1000},{handle:"morgen",at:t+1}]},"today")
+ ui.open()
+ assert.match(ui.html(),/@jetzt/)
+ assert.doesNotMatch(ui.html(),/@gestern|@morgen/)
+})
+test("Alarmverlauf meldet Lesefehler und begrenzte Abdeckung ohne falsche Entwarnung", async () => {
+ const ui=await mount({feedOK:false,alerts:null,alertState:{state:"aktiv"},alertHistoryState:"failed"},"today")
+ ui.open()
+ assert.match(ui.html(),/Frühere Treffer sind derzeit nicht lesbar/)
+ assert.doesNotMatch(ui.html(),/keine bestätigten|tiktok\.com/i)
+ await ui.update({alertHistoryState:"partial",alertHistory:[{handle:"probe_b",at:100000}]})
+ assert.match(ui.html(),/Weitere frühere Treffer können fehlen/)
+ assert.match(ui.html(),/@probe_b/)
+ await ui.update({alertHistoryState:"ok",alertHistory:undefined})
+ assert.doesNotMatch(ui.html(),/nicht lesbar|können fehlen|@probe_b/)
+})
+
 test("Veraltete Daten bedeuten keine Entwarnung, mit und ohne gespeicherten Treffer", async () => {
   for (const history of [[], [{handle:"probe_b", at:100000}]]) {
     const ui = await mount({feedOK:false, alerts:null, alertState:{state:"aktiv"},

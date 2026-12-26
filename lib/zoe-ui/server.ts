@@ -1177,38 +1177,56 @@ async function zoeQueryDataInner(
   // Nur im veralteten Feed: bestätigte Alarme separat als Verlauf lesen.
   // Keine Rekonstruktion aus ungeprüften Geschenken, keine LIVE-Freigabe.
   const alertHistory: { handle: string; at: number; supporter?: string }[] = [];
+  let alertHistoryState: "ok" | "failed" | "partial" | undefined;
   if (feedState === "stale" && alertOk && hides.ready && data.armedAt !== null &&
       Number.isSafeInteger(data.armedAt) && data.armedAt <= now) {
     const since = Math.max(data.armedAt, now - 24 * 3600_000);
     try {
-      const stored = await sb.from("live_alerts").select("market,creator_id,handle,room_id,event_id,checked_at,created_at")
-        .eq("market", req.market).gte("created_at", new Date(since).toISOString())
-        .lte("created_at", new Date(now).toISOString()).order("created_at", { ascending: false }).limit(20);
-      const recent = stored.error ? [] : stored.data ?? [];
-      const candidates: { id: string; handle: string; at: number; supporter?: string }[] = [];
-      for (const row of recent) {
-        const at = Date.parse(row.created_at), checked = Date.parse(row.checked_at);
-        if (row.market !== req.market || typeof row.creator_id !== "string" || !row.creator_id ||
-            data.roster.has(row.creator_id) || hides.ids.has(row.creator_id) ||
-            !Number.isFinite(at) || !Number.isFinite(checked) || checked < since || checked > at || at > now ||
-            data.decisions.some(d => d.creator_id === row.creator_id && (d.state === "green" || d.state === "red")) ||
-            data.rooms.some(r => r.row.creator_id === row.creator_id && r.row.is_team) ||
-            typeof row.handle !== "string" || !tiktokLiveUrl(row.handle)) continue;
-        const supporter = historySupporter(data, req.market, row, since, checked);
-        candidates.push({ id: row.creator_id, handle: row.handle.trim().replace(/^@/, ""), at, ...(supporter ? { supporter } : {}) });
-      }
-      if (candidates.length) {
-        // Der reguläre Teamabgleich deckt 6 h ab. Für den längeren Verlauf zusätzlich
-        // nur die betroffenen IDs in beiden Märkten prüfen, auch bei Backstage als Quelle.
-        const team = await sb.from("live_rooms").select("creator_id", { count: "exact" })
-          .in("creator_id", [...new Set(candidates.map(r => r.id))]).eq("is_team", true).neq("source", "test")
-          .gte("status_at", new Date(now - 24 * 3600_000).toISOString()).limit(1000);
-        if (!team.error && team.data && team.count === team.data.length) {
+      // Bis zu 20 sichtbare Treffer. Bei vielen Ausschlüssen bleibt der Abruf begrenzt.
+      const pageSize = 50, target = 20;
+      alertHistoryState = "partial";
+      for (let pageIndex = 0; pageIndex < 4; pageIndex++) {
+        const start = pageIndex * pageSize;
+        const stored = await sb.from("live_alerts").select("market,creator_id,handle,room_id,event_id,checked_at,created_at")
+          .eq("market", req.market).gte("created_at", new Date(since).toISOString())
+          .lte("created_at", new Date(now).toISOString()).order("created_at", { ascending: false })
+          .order("id", { ascending: false }).range(start, start + pageSize - 1);
+        if (stored.error || !Array.isArray(stored.data)) throw new Error("Alarmverlauf nicht lesbar");
+        const recent = stored.data;
+        const candidates: { id: string; handle: string; at: number; supporter?: string }[] = [];
+        for (const row of recent) {
+          const at = Date.parse(row.created_at), checked = Date.parse(row.checked_at);
+          if (row.market !== req.market || typeof row.creator_id !== "string" || !row.creator_id ||
+              data.roster.has(row.creator_id) || hides.ids.has(row.creator_id) ||
+              !Number.isFinite(at) || !Number.isFinite(checked) || checked < since || checked > at || at > now ||
+              data.decisions.some(d => d.creator_id === row.creator_id && (d.state === "green" || d.state === "red")) ||
+              data.rooms.some(r => r.row.creator_id === row.creator_id && r.row.is_team) ||
+              typeof row.handle !== "string" || !tiktokLiveUrl(row.handle)) continue;
+          const supporter = historySupporter(data, req.market, row, since, checked);
+          candidates.push({ id: row.creator_id, handle: row.handle.trim().replace(/^@/, ""), at, ...(supporter ? { supporter } : {}) });
+        }
+        if (candidates.length) {
+          // Der reguläre Teamabgleich deckt 6 h ab. Für den längeren Verlauf zusätzlich
+          // nur die betroffenen IDs in beiden Märkten prüfen, auch bei Backstage als Quelle.
+          const team = await sb.from("live_rooms").select("creator_id", { count: "exact" })
+            .in("creator_id", [...new Set(candidates.map(r => r.id))]).eq("is_team", true).neq("source", "test")
+            .gte("status_at", new Date(now - 24 * 3600_000).toISOString()).limit(1000);
+          if (team.error || !team.data || team.count !== team.data.length) throw new Error("Teamabgleich unvollständig");
           const ownIds = new Set(team.data.map(r => r.creator_id));
-          for (const { id, ...hit } of candidates) if (!ownIds.has(id)) alertHistory.push(hit);
+          for (const { id, ...hit } of candidates) {
+            if (!ownIds.has(id)) alertHistory.push(hit);
+            if (alertHistory.length === target) break;
+          }
+        }
+        if (alertHistory.length === target || recent.length < pageSize) {
+          alertHistoryState = "ok";
+          break;
         }
       }
-    } catch { /* Optionaler Verlauf: unbekannt bleibt unbekannt. */ }
+    } catch {
+      alertHistory.length = 0;
+      alertHistoryState = "failed";
+    }
   }
   const heute = req.view === "today" && req.dash && dv
     ? await loadHeute(sb, req.market, now, viewer, {
@@ -1257,6 +1275,7 @@ async function zoeQueryDataInner(
       // Glocke: nur bestaetigte, live empfangene Host-Geschenke in geprueft freien Raeumen ab Scharfschaltung
       alerts: currentAlerts,
       ...(alertHistory.length ? { alertHistory } : {}),
+      ...(alertHistoryState ? { alertHistoryState, alertHistoryAt: now } : {}),
       // Abgleich 1.7: inaktive Erfassung klar ausweisen (Raumverbindung nicht "ok")
       supportState: !supportOk ? "missing" : board.markets[req.market].roomWs === "ok" ? "ok" : "inactive",
       // Hotfix 7.1.11: differenzierter Grund (gesperrt / veraltet / Fehler / noch nicht verbunden) statt pauschal "aus"
