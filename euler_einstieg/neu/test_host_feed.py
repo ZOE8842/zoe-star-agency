@@ -23,6 +23,21 @@ ROW = dict(source="euler", market="DE", room_id=ROOM, sec_uid=HOST, username="@T
 
 
 class HostFeed(unittest.TestCase):
+    def test_rotation_without_owner_proof(self):
+        rotation = []
+        def rank(rooms, team, pending, now, limit, runde):
+            rotation.append(runde % 2)
+            return list(rooms.values())[:limit]
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp)
+            (path / "versuche.json").write_text('{"rooms":[],"pruefung_noetig":false}')
+            for when in (AT, AT + timedelta(minutes=5)):
+                room = dict(ROOM_ROW, status_at=when.isoformat())
+                row = dict(ROW, host_id=None, _batch_at=when)
+                self.assertEqual(z.schreiben(path, {1: room}, set(), set(), when, 0,
+                                             rank, [row], when), 1)
+            self.assertEqual(sorted(rotation), [0, 1])
+
     def test_conflicting_future_or_undated_owner(self):
         for at in (None, AT.replace(tzinfo=None), AT + timedelta(seconds=2)):
             newer = dict(ROW, _batch_at=at, host_id="456", sec_uid="C"*24)

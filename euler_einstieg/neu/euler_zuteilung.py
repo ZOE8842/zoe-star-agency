@@ -213,8 +213,7 @@ def schreiben(kontroll, rooms, team_handles, pending, now, runde, waehlen, rows,
             for pool in (belegt, gruppe):
                 if not pool:
                     continue
-                treffer = waehlen(pool, team_handles, pending, now, 1,
-                                  runde=takt if belegt else runde)
+                treffer = waehlen(pool, team_handles, pending, now, 1, runde=takt)
                 if treffer:
                     auswahl.append(treffer[0])
                     gewaehlt.add(str(treffer[0]["room_id"]))
