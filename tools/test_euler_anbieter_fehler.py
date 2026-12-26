@@ -908,7 +908,7 @@ class TextregelB(unittest.TestCase):
 
 
 RISIKO = ("verification is required", "logged out", "CaptchaRequired", "captcha_required", "reCAPTCHA",
-          "error 4030004 seen", "userLoggedOut", "Verification pending", "captcha: false", "log out")
+          "error 4030004 seen", "userLoggedOut", "Verification pending", "log out")
 
 
 def _orte(t):
@@ -976,6 +976,64 @@ class Out63(unittest.TestCase):
             self.assertIsInstance(exc, e.EulerAnbieterFehler, t)
             self.assertEqual(str(exc), "anbieter_fehler", t)
 
+
+class Out64(unittest.TestCase):
+    def test_verifikation_mit_abstand_und_captcha_gemischt(self):
+        # Punkt 1: Abstand egal; Captcha auf dem nur klein geschriebenen Rohtext
+        for t in ("verification is now required", "verification has failed", "please verify, request pending",
+                  "Verification for this account was requested", "cAPTCHARequired", "reCaPtChARequired"):
+            for frame in _orte(t):
+                self.assertEqual(str(fehler(frame)), "ablehnungshinweis", (t, frame))
+            self.assertTrue(e._ablehnung_in_kette(OSError(t)), t)
+
+    def test_strukturierte_risikoflags(self):
+        # Punkt 2: Feldname traegt ein Risiko-Signal, Wert wahr = Stopp; false/0 nicht
+        for name in ("captchaRequired", "verificationRequired", "loggedOut", "captcha", "logout"):
+            for wert in (True, 1, "true", "yes", "TRUE"):
+                for frame in (dict(messages=[dict(type="room.status", data={"state": "connected", name: wert})]),
+                              dict(type="heartbeat", data={"schemaVersion": "v3", "detail": {name: wert}}),
+                              dict(messages=[dict(type="workerInfo", data={name: wert})]),
+                              dict(messages=[msg()], **{name: wert})):
+                    self.assertEqual(str(fehler(frame)), "ablehnungshinweis", (name, wert, frame))
+            for wert in (False, 0, "false", "no", ""):
+                frame = dict(type="heartbeat", data={"schemaVersion": "v3", "detail": {name: wert}})
+                self.assertNotEqual(str(fehler(frame)), "ablehnungshinweis", (name, wert))
+
+class Out64Bauleitung(unittest.TestCase):
+    """BEFUND_905981A_0802: ganze Wendungen, Aufhebung durch Verneinung davor bzw. positives Ergebnis danach;
+    echte Ablehnungen (Codes, Wartezeit) haben Vorrang."""
+
+    def verbunden(self, t):
+        return dict(messages=[dict(type="room.status", data=dict(state="connected", message=t))])
+
+    def test_gegenbeispiele_ohne_halt(self):
+        for t in ("no verification required", "captcha passed", "not forbidden", "logout button enabled",
+                  "logout=false", "no logout detected", "verification passed", "mycaptchaWorker ready",
+                  "captcha: false", "Captcha solved", "verification not required", "kein captcha"):
+            self.assertNotEqual(str(fehler(self.verbunden(t))), "ablehnungshinweis", t)
+            self.assertFalse(e._ablehnung_in_kette(OSError(t)), t)
+
+    def test_positive_gegenproben_mit_halt(self):
+        for t in ("captcha required", "captchaRequired", "verification has failed", "logged out"):
+            self.assertEqual(str(fehler(self.verbunden(t))), "ablehnungshinweis", t)
+        frame = dict(messages=[dict(type="room.status", data=dict(state="connected", status=403, message="ok"))])
+        self.assertEqual(str(fehler(frame)), "ablehnungshinweis")
+        frame = dict(messages=[dict(type="room.status", data=dict(state="connected", message="4030004 ok"))])
+        self.assertEqual(str(fehler(frame)), "ablehnungshinweis")             # Code hat Vorrang
+
+    def test_wartezeit_ist_ablehnung(self):
+        for name in ("retryAfter", "retry_after", "Retry-After"):
+            for wert in (30, "30", 1.5):
+                frame = dict(messages=[dict(type="room.status", data={"state": "connected", "message": "ok",
+                                                                        name: wert})])
+                self.assertEqual(str(fehler(frame)), "ablehnungshinweis", (name, wert))
+            frame = dict(messages=[dict(type="room.status", data={"state": "connected", name: 0})])
+            self.assertNotEqual(str(fehler(frame)), "ablehnungshinweis", name)
+
+    def test_flags_ganze_wendung(self):
+        for name in ("captchaPassed", "mycaptchaWorker", "logoutEnabled"):
+            frame = dict(type="heartbeat", data={"schemaVersion": "v3", "detail": {name: True}})
+            self.assertNotEqual(str(fehler(frame)), "ablehnungshinweis", name)
 
 @patch("websockets.sync.client.connect")
 @patch("zoe_euler.time.time_ns", return_value=T0637.NOW * 1000000)

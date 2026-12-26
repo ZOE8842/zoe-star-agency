@@ -948,10 +948,11 @@ def zustand(exc_or_result):
 # Jeder andere Fehlertext in Steuerdaten ist unklar: Versuch endet, Alarm, kein Dauerhalt, Raum nie wieder.
 ABLEHNUNGS_CODES = frozenset({401, 403, 429, 4401, 4403, 4429, 4030004})
 _ABLEHNUNG_SAETZE = re.compile(
-    r"(?i)\b(?:unauthori[sz]ed|forbidden|access[ _-]?denied|captcha|verification[ _-]?(?:required|needed|failed)"
+    r"(?i)\b(?:unauthori[sz]ed|forbidden|access[ _-]?denied"
     r"|invalid[ _-]?credentials|invalid[ _-]?api[ _-]?key|invalid[ _-]?token|token[ _-]?expired"
     r"|authentication[ _-]?(?:failed|required)|device[ _-]?blocked|rate[ _-]?limit[ _-]?exceeded"
-    r"|too[ _-]?many[ _-]?requests|logout)\b")
+    r"|too[ _-]?many[ _-]?requests)\b")
+# Captcha, Verifikation und Logout stehen nicht mehr hier, sondern in _risikosignal (eigene Wendungen, out64)
 # Sonstiger Fehlertext in Steuer-Textfeldern (state/reason/message): UNKLAR, nie Dauerhalt (TEXTREGEL-B).
 # Auch ein reiner Zahlentext gehoert dazu (ein Code zaehlt nur in einem Status-/Codefeld).
 # out63 Punkt 6: allgemeine Fehlerwoerter (rejected, throttled, restricted, suspended ...) ebenfalls unklar
@@ -967,13 +968,48 @@ def _sonstiger_fehlertext(wert) -> bool:
     return bool(_STEUER_FEHLERTEXT.search(_KEIN_FEHLER.sub("", str(wert))))
 
 
-# out63 Punkt 1: Nesips Betreiberregel "Captcha, 4030004, Verifikation, Logout = sofort Stopp". Diese vier
-# Risiko-Signale gelten in JEDER Schreibweise und ohne Verneinungsausnahme: camelCase wird getrennt, alles klein,
-# jedes Nicht-Buchstaben-/Nicht-Ziffern-Zeichen wird Leerzeichen (CaptchaRequired, captcha_required, reCAPTCHA,
-# "verification is required", "logged out", "userLoggedOut").
-_RISIKO_VERIFIKATION = re.compile(r"verification ?(?:is ?)?(?:required|needed|failed|pending)")
-_RISIKO_LOGOUT = re.compile(r"\blog(?:ged)? ?out\b")
+# out63 Punkt 1 / out64 / Bauleitung BEFUND_905981A_0802: Nesips Betreiberregel "Captcha, 4030004, Verifikation,
+# Logout = sofort Stopp". Gewertet werden ganze, eindeutige Wendungen, keine Teiltreffer ("mycaptchaWorker" nicht,
+# "captcha required"/"captchaRequired" schon). Der Text wird zweifach normalisiert (mit und ohne camelCase-Trennung,
+# klein, jedes Nicht-Buchstaben-/Nicht-Ziffern-Zeichen als Leerzeichen), damit auch cAPTCHARequired erkannt wird.
+# Aufgehoben wird ein Treffer durch eine Verneinung direkt davor (no, not, kein ...) oder ein positives Ergebnis
+# bzw. false direkt danach ("captcha passed", "logout=false"). 4030004 hat als Code immer Vorrang.
 _RISIKO_CODE = re.compile(r"(?<!\d)4030004(?!\d)")   # ohne Ziffernnachbarn: keine Teilfolge einer langen Raumnummer
+_RISIKO_WORT = r"required|needed|failed|pending|expired|requested"
+_RISIKO_CAPTCHA = re.compile(r"(?<![a-z0-9])(?:re ?)?captchas?(?: ?(?:" + _RISIKO_WORT +
+                             r"|challenge|error|invalid|detected|triggered|blocked))?(?![a-z0-9])")
+_RISIKO_VERIF = re.compile(r"(?<![a-z0-9])(?:verification|verify)(?: ?(?:" + _RISIKO_WORT + r"))?(?![a-z0-9])")
+_RISIKO_VERIF_WORT = re.compile(r"(?<![a-z0-9])(?:" + _RISIKO_WORT + r")(?![a-z0-9])")
+_RISIKO_LOGGED_OUT = re.compile(r"(?<![a-z0-9])logged ?out(?![a-z0-9])")
+# "logout" allein nur als Zustand: am Feldende oder mit einem Zustandswort danach ("logout button enabled" nicht)
+_RISIKO_LOGOUT = re.compile(r"(?<![a-z0-9])log ?out(?=\Z| (?:required|forced|detected|triggered|occurred)"
+                            r"(?![a-z0-9]))")
+_VERNEINUNG = frozenset({"no", "not", "kein", "keine", "keinen", "nicht", "never"})
+_POSITIV = frozenset({"passed", "solved", "success", "successful", "ok", "valid", "cleared", "completed",
+                      "false", "0"})
+
+
+def _aufgehoben(s, anfang, ende) -> bool:
+    davor = s[:anfang].split()
+    danach = s[ende:].split()
+    return bool(davor and davor[-1] in _VERNEINUNG) or bool(danach and danach[0] in _POSITIV)
+
+
+def _risiko_in(s) -> bool:
+    for muster in (_RISIKO_CAPTCHA, _RISIKO_LOGGED_OUT, _RISIKO_LOGOUT):
+        for m in muster.finditer(s):
+            if not _aufgehoben(s, m.start(), m.end()):
+                return True
+    # Verifikation: zusammen mit einem Risikowort im selben Feld, Abstand egal (out64 Punkt 1)
+    for m in _RISIKO_VERIF.finditer(s):
+        if _aufgehoben(s, m.start(), m.end()):
+            continue
+        if any(x in m.group() for x in _RISIKO_WORT.split("|")):
+            return True                                # Risikowort direkt angehaengt (verification required)
+        for w in _RISIKO_VERIF_WORT.finditer(s):
+            if not _aufgehoben(s, w.start(), w.end()):
+                return True
+    return False
 
 
 def _risikosignal(text) -> bool:
@@ -981,8 +1017,30 @@ def _risikosignal(text) -> bool:
         return False
     if _RISIKO_CODE.search(text):
         return True
-    n = re.sub(r"[^a-z0-9]+", " ", re.sub(r"(?<=[a-z0-9])(?=[A-Z])", " ", text).casefold())
-    return "captcha" in n or bool(_RISIKO_VERIFIKATION.search(n) or _RISIKO_LOGOUT.search(n))
+    getrennt = re.sub(r"[^a-z0-9]+", " ", re.sub(r"(?<=[a-z0-9])(?=[A-Z])", " ", text).casefold()).strip()
+    roh = re.sub(r"[^a-z0-9]+", " ", text.casefold()).strip()
+    return _risiko_in(getrennt) or _risiko_in(roh)
+
+
+def _wahr(wert) -> bool:
+    """out64 Punkt 2: Flagwert gesetzt (true, 1, "true", "yes", "1"); false/0/leer nicht."""
+    if wert is True:
+        return True
+    if type(wert) is int:
+        return wert == 1
+    return type(wert) is str and wert.strip().casefold() in ("true", "yes", "1")
+
+
+_RETRY_NAMEN = frozenset({"retry-after", "retry_after", "retryafter"})
+
+
+def _wartezeit(wert) -> bool:
+    """Bauleitung: eine Wartezeit (retry-after) ist eine echte Ablehnung, Vorrang vor positivem Text."""
+    if type(wert) is int and not isinstance(wert, bool):
+        return wert > 0
+    if type(wert) is float:
+        return wert > 0
+    return type(wert) is str and bool(wert.strip()) and wert.strip() not in ("0", "false")
 
 
 # out63 Punkt 5: ein Satz der Liste zaehlt nicht, wenn er verneint ist ("no ..."/"not ...") oder direkt danach
@@ -1000,7 +1058,8 @@ def _ablehnungstext(text):
     if _risikosignal(ohne_url):
         return True
     for m in _ABLEHNUNG_SAETZE.finditer(ohne_url):
-        if _VERNEINT_DAVOR.search(ohne_url[:m.start()]) or _FALSCH_DANACH.match(ohne_url, m.end()):
+        if (_VERNEINT_DAVOR.search(ohne_url[:m.start()]) or _FALSCH_DANACH.match(ohne_url, m.end())
+                or _aufgehoben(re.sub(r"[^a-z0-9]+", " ", ohne_url[m.end():].casefold()), 0, 0)):
             continue
         return True
     return False
@@ -1327,6 +1386,11 @@ def _ablehnung_felder(wert, zugang=False, bei_grenze=None) -> bool:
         for schluessel, v in paare:                      # out61: einzeln, Pruefung je Element
             if schluessel in _MESSREIHEN:
                 continue
+            # out64 Punkt 2: strukturiertes Risikoflag (captchaRequired, verificationRequired, loggedOut = wahr)
+            if isinstance(w, dict) and schluessel and _risikosignal(schluessel) and _wahr(v):
+                return True
+            if isinstance(w, dict) and schluessel in _RETRY_NAMEN and _wartezeit(v):
+                return True                              # Bauleitung: Wartezeit = echte Ablehnung
             if not (isinstance(v, (dict, list)) or schluessel in _STATUS_NAMEN):
                 continue                                 # out61: Skalare ohne benannten Schluessel weder zaehlen
                                                          # noch vormerken (gueltige Frames bis 1 MB laufen durch)
