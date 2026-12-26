@@ -77,7 +77,7 @@ test("Bei Raumwechsel bleibt der gespeicherte Stand ohne veralteten LIVE-Link si
   ui.open();
   const alertState = { state: "aktiv", roomWs: "unreachable", gifts: 2, visits: 0 };
   await ui.update({ alerts: null, alertState, supportState: "inactive" });
-  assert.match(ui.html(), /Alarme aktiv.*Euler.*letzten 6 Stunden · 2 abgeschlossene Geschenke/s);
+  assert.match(ui.html(), /Alarme aktiv.*Euler.*Erfasst in den letzten 6 Std\. · 2 abgeschlossene Geschenke/s);
   assert.doesNotMatch(ui.html(), /0 Besuche|nicht geladen|@probe_a|Treffer ansehen/);
   await ui.update({ alerts: [alert], alertState: {...alertState,roomWs:"blocked",gifts:0,visits:1} });
   assert.match(ui.html(), /Erfassung gesperrt.*1 Besuch/s);
@@ -87,7 +87,7 @@ test("Bei Raumwechsel bleibt der gespeicherte Stand ohne veralteten LIVE-Link si
   assert.doesNotMatch(ui.html(), /0 abgeschlossene|@probe_a|Treffer ansehen/);
   await ui.update({ alerts: null, alertState: {...alertState,state:"nicht_verbunden"} });
   assert.match(ui.html(), /nicht lesbar/);
-  assert.doesNotMatch(ui.html(), /letzten 6 Stunden|Alarme aktiv/);
+  assert.doesNotMatch(ui.html(), /letzten 6 Std\.|Alarme aktiv/);
   await ui.update({ alerts: [alert], alertState: {...alertState,roomWs:"ok"}, supportState:"ok" });
   assert.match(ui.html(), /@probe_a\/live/);
 });
@@ -247,7 +247,7 @@ test("Dialog Achtung Creator folgt dem Abruf und dem Quellstatus", async () => {
 test("Veralteter Feed: gespeicherte Treffer nur im Dialog und ohne LIVE-Link",async()=>{
  const ui=await mount({feedOK:false,alerts:null,alertHistory:[{handle:"probe_b",at:100000}],alertState:{state:"aktiv"}},"today")
  ui.open()
- assert.match(ui.html(),/Stand veraltet.*Gespeicherte Treffer.*@probe_b/s)
+ assert.match(ui.html(),/Stand veraltet.*Frühere Treffer \(24 Std\.\).*@probe_b/s)
  assert.doesNotMatch(ui.html(),/tiktok\.com|Alarme aktiv|Treffer ansehen|keine bestätigten|freie LIVE|scharf/i)
  assert.doesNotMatch(ui.nodes.header.innerHTML,/data-a="alerts"/)
  await ui.update({feedOK:false,alerts:null,alertState:{state:"nicht_scharf"}})

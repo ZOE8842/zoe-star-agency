@@ -47,7 +47,7 @@ function visitDetails(m){
    '<small class="supnote">Der Eintritt belegt weder ein Geschenk noch die Aufenthaltsdauer.</small></details>';
 }
 // Die Auswertung enthält nur Ereignisse. Den Bestand zeigt die getrennte Watchlist.
-const watchlistLink='<a class="supwatch" href="/portal/admin/scouting#supporter-watchlist">Gespeicherte Supporter öffnen</a>';
+const watchlistLink='<a class="supwatch" href="/portal/admin/scouting#supporter-watchlist">Meine Supporter-Liste öffnen</a>';
 function supportSheet(res,current){
  const marks=res.markings||[];
  const opts=Object.entries(supFilters).map(([k,t])=>`<button data-a="sup-${k}" class="supopt ${current===k?'on':''}" aria-pressed="${current===k}">${esc(t)}</button>`).join('');
@@ -66,7 +66,7 @@ function supporterPanel(alerts, market, stale, st, history) {
     if(!saved.length)return '<p>Stand veraltet. Die Hinweise erscheinen wieder, sobald aktuelle Daten vorliegen.</p>'+watchlistLink;
     const when=new Intl.DateTimeFormat('de-DE',{timeZone:'Europe/Berlin',day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'});
     return '<p><strong>Stand veraltet</strong> · LIVE-Status und Verfügbarkeit unklar.</p>'+
-      '<p>Gespeicherte Treffer · bis zu 20 aus den letzten 24 Stunden · '+esc(market)+' · Berliner Zeit</p>'+
+      '<p>Frühere Treffer (24 Std.) · bis zu 20 · '+esc(market)+' · Berliner Zeit</p>'+
       saved.map(a=>'<div class="history"><strong>@'+esc(a.handle)+'</strong><time>'+esc(when.format(a.at))+'</time></div>').join('')+watchlistLink;
   }
   if (st?.state === 'nicht_verbunden') return '<p>LIVE-Daten nicht lesbar. Das heißt nicht, dass niemand geschenkt hat.</p>'+watchlistLink;
@@ -81,7 +81,7 @@ function supporterPanel(alerts, market, stale, st, history) {
     ? '<small class="supnote">'+fmt(st.gifts)+(st.gifts===1?' abgeschlossenes Geschenk':' abgeschlossene Geschenke')+' · '+fmt(st.visits)+(st.visits===1?' Besuch':' Besuche')+' · Raum verbunden</small>'
     : (st?.roomWs==='blocked'?supInactiveNote(st.roomWs)
     : '<p>Erfassung gestört. '+(st?.roomWs?esc(supWhy(st.roomWs).t):'Der Raumstatus fehlt.')+' Besuche und Geschenke können fehlen.</p>')+
-      (gespeichert?'<p>Gespeichert in den letzten 6 Stunden · '+gespeichert+'</p>':'');
+      (gespeichert?'<p>Erfasst in den letzten 6 Std. · '+gespeichert+'</p>':'');
   if (st?.state==='nicht_scharf') return '<p>Supporter-Hinweise sind noch nicht freigegeben (nicht scharfgeschaltet). Erfasste Ereignisse stehen im Profil und unter „Supporter“ neben der Suche.</p>'+lage+watchlistLink;
   // Der Verlauf ist kein Freigabekriterium für bereits serverseitig bestätigte Hinweise.
   const luecke=active&&st.roomWs!=='ok';

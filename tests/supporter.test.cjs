@@ -524,7 +524,7 @@ test("Auf dem Dashboard bleibt der Hinweiszugang auch bei scharfen Alarmen erhal
     const html=render({alerts:[],counts:{watch:0},feedOK:true,alertState:{state:"aktiv",roomWs}},{demo:false});
     assert.match(html,/data-a="alerts"/);
     assert.match(html,/data-a="showwatch"/);
-    assert.match(html,/<a class="line" href="\/portal\/admin\/scouting#supporter-watchlist">[^]*?Gespeicherte Supporter[^]*?<\/a>/);
+    assert.match(html,/<a class="line" href="\/portal\/admin\/scouting#supporter-watchlist">[^]*?Meine Supporter-Liste[^]*?<\/a>/);
     assert.match(html,/Geschenke von Supportern/);
     assert.doesNotMatch(html,/Markierte Supporter/);
     assert.match(html,roomWs==="ok"?/Raum verbunden/:/Erfassung prüfen/);

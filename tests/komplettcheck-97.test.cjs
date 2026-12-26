@@ -28,3 +28,10 @@ test("S7: Uhrzeiten in Berliner Zeit, ab Tageswechsel mit Datum, unabhängig von
   assert.equal(hhmm(NaN), "–");
   assert.match(ui, /const bhm=t=>Number\.isFinite\(t\)\?hhmm\(t\):'–';/);
 });
+
+test("S3: \"Gespeichert\" steht nicht mehr für vier Dinge", () => {
+  const sup = fs.readFileSync("vendor/zoe-ui/src/supporter.js", "utf8");
+  for (const [src, s] of [[sup, ">Meine Supporter-Liste öffnen</a>"], [sup, "Frühere Treffer (24 Std.)"], [sup, "Erfasst in den letzten 6 Std."],
+    [ui, "'Erfasste LIVEs'"], [ui, "<strong>Meine Supporter-Liste</strong>"]]) assert.ok(src.includes(s), s);
+  assert.doesNotMatch(sup + ui, /Gespeicherte Supporter|Gespeicherte Treffer|Gespeichert in den letzten|Gespeicherte LIVEs|gespeicherte Liste/);
+});

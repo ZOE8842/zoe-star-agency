@@ -285,7 +285,7 @@ for(const [teamMin,overviewMin,old] of [[3,57,false],[16,5,true]]){
 // FEHLERABSCHLUSS-0559 (Prüfer B P3): Beschriftung nennt gespeicherte Räume, nicht "beobachtet seit"
 test('FEHLERABSCHLUSS-0559: Historienzeile spricht von gespeicherten LIVEs',()=>{
  const ui=fs.readFileSync('vendor/zoe-ui/src/ui.js','utf8')
- assert.match(ui,/'Gespeicherte LIVEs'\+\(bSeit\?' ab '\+bSeit:''\)/)
+ assert.match(ui,/'Erfasste LIVEs'\+\(bSeit\?' ab '\+bSeit:''\)/)
  assert.doesNotMatch(ui,/'Beobachtet'\+\(bSeit/)
 })
 // RANDFALL-A (FEHLERABSCHLUSS-0559): Antwort eines älteren Abrufs nach Ansichtswechsel

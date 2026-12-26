@@ -227,7 +227,7 @@ function mount(el,api,opts={}){
      ['Einladungsart (Prüfung)',p.invitation==='premium'?'Premium':p.invitation==='regular'?'Regulär':'nicht gemeldet'],['Quelle',quelleText(p)==='Master'?'Masterliste':quelleText(p)==='neu'?'neu aus dem Feed':'Backstage-Vorschlag'],
      ['Zuletzt gesichtet',seen],['LIVE',liveSeit(p)]];
    const b=p.beobachtet,bSeit=b&&Number.isFinite(b.seit)?new Date(b.seit).toLocaleDateString('de-DE',{timeZone:'Europe/Berlin',day:'2-digit',month:'2-digit'}):'';
-   /* FEHLERABSCHLUSS-0559 (Prüfer B P3): das Datum ist der früheste gespeicherte Raum (live_rooms), keine lückenlose Beobachtung */rows.push(['Gespeicherte LIVEs'+(bSeit?' ab '+bSeit:''),b?fmt(b.lives)+' LIVEs · Ø '+(b.avgZuschauer==null?'–':fmt(b.avgZuschauer))+' Zuschauer (Stichprobe)':'nicht belegt'],
+   /* FEHLERABSCHLUSS-0559 (Prüfer B P3): das Datum ist der früheste gespeicherte Raum (live_rooms), keine lückenlose Beobachtung */rows.push(['Erfasste LIVEs'+(bSeit?' ab '+bSeit:''),b?fmt(b.lives)+' LIVEs · Ø '+(b.avgZuschauer==null?'–':fmt(b.avgZuschauer))+' Zuschauer (Stichprobe)':'nicht belegt'],
      ['Follower (Masterliste)',p.masterProfile?fmt(p.masterProfile.follower):'nicht belegt'],['Diamanten 30 Tage','nicht belegt']);
    return '<h3>Prüfung</h3><div class="stats">'+rows.map(([k,v])=>`<div><small>${esc(k)}</small><strong>${esc(String(v))}</strong></div>`).join('')+'</div>'+
      '<small>* in der Liste: Einladungsart aus dem Backstage-Abgleich je Creator, nicht aus der Prüfung dieses LIVE.</small>';
@@ -285,7 +285,7 @@ function mount(el,api,opts={}){
  if(support!=='all'&&result.supportState==='missing')return '<div class="empty"><strong>Supporter-Daten nicht verfügbar</strong>'+(!api.demo&&view==='live'?watchlistLink:'')+btn('clear','Filter löschen','primary')+'</div>';
  if(!total&&view==='live'&&!api.demo&&support!=='all'){
    const kind=support==='gift'?'Geschenken':'Besuchen';
-   return '<div class="empty"><strong>Keine Treffer im Filter</strong><p>Hier erscheinen nur freie LIVE-Profile mit erfassten '+kind+' markierter Supporter. Deine gespeicherte Liste kannst du jederzeit öffnen.</p>'+watchlistLink+btn('clear','Filter löschen','primary')+'</div>';
+   return '<div class="empty"><strong>Keine Treffer im Filter</strong><p>Hier erscheinen nur freie LIVE-Profile mit erfassten '+kind+' markierter Supporter. Deine Supporter-Liste kannst du jederzeit öffnen.</p>'+watchlistLink+btn('clear','Filter löschen','primary')+'</div>';
  }
  if(view==='own'&&liveOnly&&!api.demo){
    const filtered=!!search||support!=='all';
@@ -625,7 +625,7 @@ const restKeys=OV_KEYS.filter(k=>!replaced(k)&&k!=='liveNow'),rest=d?tilesFor(re
  const active=fresh&&result.alertState?.state==='aktiv';
  const available=active&&result.alertState.roomWs==='ok'&&Array.isArray(result.alerts)&&result.supportState!=='missing';
  const status=!active?'Verfügbarkeit prüfen':available?'Alarme aktiv · Raum verbunden':'Alarme aktiv · Erfassung prüfen';
- const saved=api.demo?'':'<a class="line" href="/portal/admin/scouting#supporter-watchlist">'+ic('Star',21)+'<div><strong>Gespeicherte Supporter</strong><small>Liste öffnen und verwalten</small></div>'+ic('ChevronRight',18)+'</a>';
+ const saved=api.demo?'':'<a class="line" href="/portal/admin/scouting#supporter-watchlist">'+ic('Star',21)+'<div><strong>Meine Supporter-Liste</strong><small>Liste öffnen und verwalten</small></div>'+ic('ChevronRight',18)+'</a>';
  const hints=api.demo?'':saved+line('alerts','Bell','Supporter-Hinweise',status);
  const hits=api.demo||(fresh&&Array.isArray(result.alerts)&&result.supportState!=='missing')
    ?line('showwatch','Gift','Geschenke von Supportern',api.demo||available||result.counts.watch>0?fmt(result.counts.watch)+' Profile mit Geschenken':'Geschenke ansehen'):'';
