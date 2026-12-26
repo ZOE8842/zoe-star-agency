@@ -1020,7 +1020,45 @@ def _wartungsstatus(obj, typ, statusfelder, fehlerfelder, textfelder, diag=None)
 
 
 def _kontrollstatus(frame):
-    """Vor der Ereignisverarbeitung alle Steuerdaten sichten. Keine Nutzdaten protokollieren."""
+    """Vor der Ereignisverarbeitung alle Steuerdaten sichten. Keine Nutzdaten protokollieren.
+    out56 Punkt 1: ein Formfehler (invalid_status) verdeckt nie eine Ablehnung. Erst wenn die GANZE Struktur kein
+    Ablehnungsmerkmal traegt, gilt der Formfehler."""
+    try:
+        _kontrollstatus_innen(frame)
+    except EulerUngeprueft as fehler:
+        if str(fehler) == "invalid_status" and _ablehnung_rahmen(frame):
+            raise EulerUngeprueft("ablehnungshinweis") from None
+        raise
+
+
+_STEUERTYPEN = ("room.status", "error", "room.error", "tiktok.disconnect", "decodeError")
+
+
+def _ablehnung_rahmen(frame) -> bool:
+    """Ganze Struktur: Rahmen ohne 'messages', jede Meldung (Nutzdaten nur Huelle, nie Raum- oder Chattexte).
+    Steuerdaten und Rahmen auch mit dem Zugangsmuster (out56 Punkt 2). Zu gross: keine Ablehnung (unklar)."""
+    try:
+        if not isinstance(frame, dict):
+            return _ablehnung_tief(frame, zugang=True, bei_grenze=False)
+        if _ablehnung_tief({k: v for k, v in frame.items() if k != "messages"}, zugang=True, bei_grenze=False):
+            return True
+        meldungen = frame.get("messages")
+        for m in (meldungen if isinstance(meldungen, list) else [meldungen]):
+            if not isinstance(m, dict):
+                if _ablehnung_tief(m, zugang=True, bei_grenze=False):
+                    return True
+                continue
+            typ = m.get("type")
+            nutz = isinstance(typ, str) and (typ.startswith("Webcast") or typ == "roomInfo")
+            teil = {k: v for k, v in m.items() if not (nutz and k == "data")}
+            if _ablehnung_tief(teil, zugang=typ in _STEUERTYPEN, bei_grenze=False):
+                return True
+    except Exception:                                  # noqa: BLE001 - Suche darf nie selbst scheitern
+        return False
+    return False
+
+
+def _kontrollstatus_innen(frame):
     if not isinstance(frame, dict):
         raise EulerUngeprueft("invalid_status")
     messages = frame.get("messages", [])
@@ -1041,8 +1079,9 @@ def _kontrollstatus(frame):
         # heartbeat/workerInfo prueft _wartungsstatus ohnehin strukturiert (Messreihen ausgenommen).
         if typ not in ("heartbeat", "workerInfo"):
             nutz = isinstance(typ, str) and (typ.startswith("Webcast") or typ == "roomInfo")
-            if _ablehnung_tief({k: v for k, v in msg.items()
-                                if k != "messages" and not (nutz and k == "data")}):
+            # out56 Punkt 2: Steuerdaten und Rahmen zusaetzlich mit dem Zugangsmuster (auth, credentials, token ...)
+            if _ablehnung_tief({k: v for k, v in msg.items() if k != "messages" and not (nutz and k == "data")},
+                               zugang=typ in _STEUERTYPEN or msg is frame):
                 raise EulerUngeprueft("ablehnungshinweis")
         if typ is not None and not isinstance(typ, str):
             raise EulerUngeprueft("invalid_status")
@@ -1129,20 +1168,25 @@ _MESSREIHEN = frozenset({"metrics", "timestamps", "samples", "values", "viewerco
                          "statistics", "stats", "regions", "versions", "workerids", "tags"})
 
 
-def _ablehnung_tief(wert, grenze=20000):
+def _ablehnung_tief(wert, grenze=20000, *, zugang=False, bei_grenze=None):
     """out51: Ablehnungsmerkmal irgendwo in einer Steuerstruktur (Dict/Liste, beliebig verschachtelt). Messreihen
-    (gleiche Namen wie in _wartungsstatus) zaehlen nicht. Zu grosse Struktur: fail-closed als Ablehnung werten."""
+    (gleiche Namen wie in _wartungsstatus) zaehlen nicht. zugang=True: zusaetzlich das Zugangsmuster (out56 P2).
+    out56 Punkt 5: zu grosse Struktur ist KEINE Ablehnung, sondern ein unklarer Ausgang (invalid_status, nur der
+    Versuch endet); bei_grenze=False liefert stattdessen False (fuer die Suche nach einem Formfehler)."""
     offen, n = [wert], 0
     while offen:
         w = offen.pop()
         n += 1
         if n > grenze:
-            return True
+            if bei_grenze is False:
+                return False
+            raise EulerUngeprueft("invalid_status")
         if isinstance(w, dict):
             offen.extend(v for k, v in w.items() if not (isinstance(k, str) and k.casefold() in _MESSREIHEN))
         elif isinstance(w, list):
             offen.extend(w)
-        elif type(w) in (str, int) and not isinstance(w, bool) and _ablehnungstext(w):
+        elif type(w) in (str, int) and not isinstance(w, bool) and (
+                _ablehnungstext(w) or (zugang and type(w) is str and _IO_ABLEHNUNG.search(w))):
             return True
     return False
 

@@ -127,9 +127,18 @@ def aufheben(kontroll, halt_ordner, *, ausfuehren: bool = False, jetzt=None) -> 
         ziel = kontroll / "archiv_halt" / stempel
         ziel.mkdir(parents=True, exist_ok=False)
         verschoben = []
+        # out56 Punkt 6: nach der Sperruebernahme jede Datei erneut lesen und einordnen; nur was JETZT noch exakt
+        # automatisch ist, wird archiviert. Eine inzwischen gesetzte Handsperre bleibt liegen.
+        archiv, melden = _kandidaten(kontroll, halt_ordner)
+        bericht.update(archivieren=sorted(f"{p.parent.name}/{p.name}" for p in archiv),
+                       bleibt=sorted(f"{p.parent.name}/{p.name}" for p in melden))
         for p in archiv:                                  # 2) archivieren, nie loeschen
             if p.name == "versuche.json.halt":
                 continue                                  # unter der Buchsperre in Schritt 3
+            if p.name in ("GESPERRT.txt", A.HALT_DATEI) and not (
+                    AUTOMATISCH_GESPERRT if p.name == "GESPERRT.txt" else AUTOMATISCH_HALT).match(_inhalt(p)):
+                bericht["bleibt"].append(f"{p.parent.name}/{p.name}")
+                continue                                  # unmittelbar vor dem Verschieben erneut geprueft
             name = f"{p.parent.name}__{p.name}"
             os.replace(p, ziel / name)
             verschoben.append(name)

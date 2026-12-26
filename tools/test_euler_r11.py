@@ -48,7 +48,12 @@ class R11(TA.Aufrufer):
         self.zuteilen([TA.raum()])
         ze = TA.FakeZE()
         erg = self.roh(ze)
-        self.assertEqual((erg["zustand"], self.alarme, ze.aufrufe), ("versand_ungeklaert", ["versand_ungeklaert"], 0))
+        # out56 Punkt 3 (Bauleitung: je Buendel, keine globale Sperre): Meldung, Marker und Vorbehalt archiviert
+        # (nicht geloescht), der Lauf geht weiter; die Quittungen sichern ungeklaerte Teile je Buendel.
+        self.assertEqual((erg["zustand"], self.alarme[0], ze.aufrufe), ("gelaufen", "versand_ungeklaert", 1))
+        archiv = list((self.kontroll / "archiv_versand").rglob("*"))
+        self.assertTrue(any(x.name.endswith(A.VERSANDMARKER) for x in archiv), archiv)
+        self.assertTrue(any(x.name.endswith(A.VORBEHALT_DATEI) for x in archiv), archiv)
 
     # Codex v10 P3-1: Marker-Verlust zusammen mit 429 bzw. unerwarteter Health-Ausnahme wird erkannt
     def test_marker_weg_plus_health_429(self):

@@ -122,6 +122,22 @@ class Aufheben(unittest.TestCase):
         self.assertTrue((self.h / A.HALT_DATEI).exists())
         self.assertIn("zoe_euler/GESPERRT.txt", erg["bleibt"])
 
+    def test_zwischenzeitliche_handsperre_bleibt(self):
+        # out56 Punkt 6: nach der Sperruebernahme erneut gelesen; eine inzwischen ersetzte Datei bleibt liegen
+        self.automatischer_halt()
+        echt = A.Laufsperre.nehmen
+
+        def nehmen(sperre):
+            (self.k / "GESPERRT.txt").write_text("Nesip: von Hand gesperrt", encoding="utf-8")
+            return echt(sperre)
+        A.Laufsperre.nehmen = nehmen
+        try:
+            erg = W.aufheben(self.k, self.h, ausfuehren=True, jetzt=JETZT)
+        finally:
+            A.Laufsperre.nehmen = echt
+        self.assertEqual((self.k / "GESPERRT.txt").read_text(encoding="utf-8"), "Nesip: von Hand gesperrt")
+        self.assertIn("zoe_euler/GESPERRT.txt", erg["bleibt"])
+
     def test_alter_leser_nie(self):
         self.assertEqual(W.aufheben(Path(self.tmp.name) / "zoe_live_raster", self.h)["ergebnis"], "falscher_ordner")
 

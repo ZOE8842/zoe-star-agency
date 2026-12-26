@@ -410,6 +410,34 @@ STATUS_FELDER_LOKAL = ("code", "status", "status_code", "statusCode", "httpStatu
                        "typ", "sonstiges")
 
 
+def _versandrest_archivieren(kontroll_ordner: Path, halt_ordner: Path) -> bool:
+    """out56 Punkt 3: Versandmarker und Lauf-Vorbehalt nach einem Versandabsturz archivieren (nie loeschen).
+    Nur aufrufen, wenn kein anderer Halt liegt. True, wenn danach weder Marker noch Vorbehalt liegen."""
+    import stat as _st
+    try:
+        vorhanden = []
+        for ordner in (kontroll_ordner, halt_ordner):
+            for name in (VERSANDMARKER, VORBEHALT_DATEI):
+                p = ordner / name
+                if not os.path.lexists(p):
+                    continue
+                st = os.lstat(p)
+                # nur eine gewoehnliche Datei; Umleitungen (Junction, Link, Ordner) nie anfassen -> wie bisher anhalten
+                if not _st.S_ISREG(st.st_mode) or getattr(st, "st_file_attributes", 0) & 0x400:
+                    return False
+                vorhanden.append((ordner, name, p))
+        if not vorhanden:
+            return True
+        ziel = kontroll_ordner / "archiv_versand" / time.strftime("%Y%m%d_%H%M%S", time.gmtime())
+        ziel.mkdir(parents=True, exist_ok=True)
+        for ordner, name, p in vorhanden:
+            os.replace(p, ziel / f"{ordner.name}__{name}")
+        return not any(os.path.lexists(o / n) for o in (kontroll_ordner, halt_ordner)
+                       for n in (VERSANDMARKER, VORBEHALT_DATEI))
+    except OSError:
+        return False
+
+
 def lesezeit_festhalten(kontroll_ordner, markt, messung, *, sperre=None):
     """Nur lokal unter der Laufsperre. Maximal 576 Messfenster, keine Rohdaten oder IDs."""
     if sperre is None:
@@ -800,13 +828,26 @@ def lauf(*, aktiv, ze, spool: S.Spool, kontroll_ordner, halt_ordner, zuteilung_p
         sperre.freigeben()
         nur_vorbehalt = not _halt_liegt(kontroll_ordner, halt_ordner, mit_vorbehalt=False)
         if nur_vorbehalt and _sicher(lambda: os.path.lexists(kontroll_ordner / VERSANDMARKER), False):
-            alarm_fn("versand_ungeklaert")                           # Absturz im Versand (kein Halt): Mensch prueft
-            return {"zustand": "versand_ungeklaert"}
-        if nur_vorbehalt:
+            # out56 Punkt 3 (Bauleitung: je Buendel, keine globale Sperre): Der Sender schreibt "unterwegs" in die
+            # Quittung VOR jedem Netzaufruf, die betroffenen Teile sind also je Buendel gesichert und werden nie
+            # wiederholt. Marker und Versandvorbehalt werden archiviert (nie geloescht), gemeldet, der Lauf geht
+            # weiter; die uebrigen Buendel laufen ueber die Einzelpruefung.
+            alarm_fn("versand_ungeklaert")
+            if not sperre.nehmen():                                  # erst wieder unter Laufsperre archivieren
+                return {"zustand": "doppelstart"}
+            if (_halt_liegt(kontroll_ordner, halt_ordner, mit_vorbehalt=False)
+                    or not _versandrest_archivieren(kontroll_ordner, halt_ordner)):
+                sperre.freigeben()
+                return {"zustand": "versand_ungeklaert"}             # Halt dazugekommen/Archiv nicht moeglich
+            nur_vorbehalt = None                                     # erledigt
+        if nur_vorbehalt is None:
+            pass
+        elif nur_vorbehalt:
             alarm_fn("lauf_ungeklaert")                              # Absturz im Raumlesen: nicht still bleiben
-        if not nur_vorbehalt:
-            alarm_fn("halt_dauerhaft")                               # nie still: Mensch muss pruefen
-        return {"zustand": "halt_dauerhaft"}                         # nur ein Mensch hebt ihn auf
+        if nur_vorbehalt is not None:
+            if not nur_vorbehalt:
+                alarm_fn("halt_dauerhaft")                           # nie still: Mensch muss pruefen
+            return {"zustand": "halt_dauerhaft"}                     # nur ein Mensch hebt ihn auf
 
     eigener_halt = [False]
     externer_halt = [False]          # Halt eines Menschen/anderen Wegs im Lauf: nie Health, nie Versand
@@ -943,8 +984,10 @@ def lauf(*, aktiv, ze, spool: S.Spool, kontroll_ordner, halt_ordner, zuteilung_p
             alarm_fn("sendesperre")                                  # nie still: Mensch prueft (AUFHEBEN 4)
             return {"zustand": "sendesperre"}
         if _sicher(lambda: os.path.lexists(marker), True):
+            # out56 Punkt 3: Marker ohne Vorbehalt ebenso je Buendel behandeln (Quittungen sichern die Teile)
             alarm_fn("versand_ungeklaert")
-            return {"zustand": "versand_ungeklaert"}
+            if not _versandrest_archivieren(kontroll_ordner, halt_ordner):
+                return {"zustand": "versand_ungeklaert"}
         if not _zuteilung_ort_ok(zuteilung_pfad, kontroll_ordner):
             alarm_fn("zuteilung_ort")                                # Fehleinstellung: nicht lesen
             return {"zustand": "keine_zuteilung", "grund": "zuteilung_ort"}

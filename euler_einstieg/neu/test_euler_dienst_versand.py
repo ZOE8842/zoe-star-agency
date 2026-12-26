@@ -201,7 +201,8 @@ class Befund(Basis):
             self.zuteilung_leer()
         elif pfad != "fehlt":
             self.zuteilung_ein_raum()
-        rest = pfad in ("leer", "verbraucht")         # VERSANDREST-0450: dort Restversand statt Meldung
+        # VERSANDREST-0450: dort Restversand statt Meldung; out56 Punkt 4: auch bei vollem Raumkontingent
+        rest = pfad in ("leer", "verbraucht", "kontingent")
         fake_a = types.SimpleNamespace(lauf=MagicMock(return_value={"zustand": "nur_versand", "halt": False,
                                                                     "risiko": False, "versand": leer(bestaetigt=1)})
                                        if rest else MagicMock(side_effect=AssertionError("kein Lauf")),
@@ -246,7 +247,7 @@ class Befund(Basis):
                 self.assertEqual(self._main_frueh(pfad), 0)
                 self.assertEqual(self.alarme(), [])
                 self.sched.is_in_scout_window = lambda *_: True              # Pause vorbei: wieder melden
-                if pfad in ("leer", "verbraucht"):                           # VERSANDREST-0450: Restversand
+                if pfad in ("leer", "verbraucht", "kontingent"):             # VERSANDREST-0450/out56 P4
                     self.assertEqual(self._main_frueh(pfad), 0)
                     self.assertEqual((self.letzter_lauf, self.alarme()), (1, []))
                 else:
@@ -406,16 +407,17 @@ class EchterLauf(Basis):
         self.assertEqual(self.abschluss(erg), 3)
         events_nach_500 = dict(imp.events)
         self.assertTrue(events_nach_500)                                # die App hatte schon importiert
-        # naechster regulaerer Lauf (neuer Raum): das offene Buendel wird idempotent wiederholt
+        # naechster regulaerer Lauf (neuer Raum). out51 P2 (Bauleitung 26.12.): das ungeklaerte Buendel wird NICHT
+        # wiederholt, es bleibt mit Quittung liegen und wird gemeldet; das neue Buendel geht durch.
         A._PROZESS_HALT = None
         self.zuteilen("9007199254740993999")
         self.nachrichten(ws, "9007199254740993999")
         erg2 = self.lauf(imp, [])
         v2 = erg2.get("versand") or {}
-        self.assertEqual(v2.get("offen"), 0, v2)
-        self.assertGreaterEqual(v2.get("wiederholt", 0), 1, v2)        # als Wiederholung erkannt
-        self.assertIsNone(D.versand_befund(erg2), v2)
-        self.assertEqual(self.abschluss(erg2), 0)
+        self.assertEqual((v2.get("offen"), v2.get("ungeklaert"), v2.get("wiederholt", 0)), (1, 1, 0), v2)
+        self.assertGreaterEqual(v2.get("bestaetigt", 0), 1, v2)       # der neue Raum kam an
+        self.assertEqual(D.versand_befund(erg2), "versand_ungeklaert", v2)
+        self.assertEqual(self.abschluss(erg2), 3)
         for k, e in events_nach_500.items():                           # keine Doppelbuchung
             self.assertEqual(imp.events[k], e)
         self.assertEqual(sum(1 for (m, _) in imp.events if m == "DE"), len(imp.events))

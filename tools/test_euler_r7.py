@@ -117,8 +117,12 @@ class R7(TA.Aufrufer):
     def test_versand_ungeklaert_alarmiert(self):
         self.kontroll.mkdir(parents=True, exist_ok=True)
         (self.kontroll / A.VERSANDMARKER).write_text("x", encoding="ascii")
-        self.assertEqual(self.lauf(TA.FakeZE())["zustand"], "versand_ungeklaert")
-        self.assertEqual(self.alarme, ["versand_ungeklaert"])
+        # out56 Punkt 3: Meldung und Archiv des Markers, kein globaler Stopp (je Buendel ueber die Quittungen)
+        self.zuteilen([TA.raum()])
+        self.assertEqual(self.lauf(TA.FakeZE())["zustand"], "gelaufen")
+        self.assertEqual(self.alarme[0], "versand_ungeklaert")
+        self.assertFalse((self.kontroll / A.VERSANDMARKER).exists())
+        self.assertTrue(list((self.kontroll / "archiv_versand").rglob("*" + A.VERSANDMARKER)))
 
     # Pruefer v6 P3-2: PAUSE waehrend des Laufs stoppt den Versand
     def test_pause_waehrend_lauf(self):

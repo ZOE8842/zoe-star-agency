@@ -111,19 +111,26 @@ class Beleg(Basis):
         health = []
         erg2 = self.lauf(imp, health)
         rc2, aus2 = self.ausgabe(erg2)
-        self.assertIsNone(D.versand_befund(erg2))                               # Luecke wie vom Buero beschrieben
-        self.assertEqual(rc2, 0)
+        # out51 P2 (Bauleitung 26.12.): der ungeklaerte Teil wird NIE erneut gesendet. Damit entsteht auch kein
+        # scheinbares "wiederholt" mehr, das einen nie gespeicherten Besuch verdeckt; das Buendel bleibt mit Quittung
+        # liegen und wird gemeldet (versand_ungeklaert, Rueckgabe 3). Das neue Buendel des zweiten Raums geht durch.
+        self.assertEqual(D.versand_befund(erg2), "versand_ungeklaert")
+        self.assertEqual(rc2, 3)
+        self.assertEqual((erg2["versand"]["ungeklaert"], erg2["versand"]["wiederholt"]), (1, 0))
         self.assertFalse(any(e["room_id"] == T.ROOM for e in imp.events.values()))   # Besuch fehlt weiterhin
         ev = aus2["abgleich"]["abgleiche"]["events"]
-        self.assertEqual(ev.get("wiederholt"), 1, ev)                           # einzelne Zeile -> wiederholt
-        self.assertEqual(aus2["abgleich"]["unbestaetigt"], {"events": 1})
-        self.assertEqual(aus2["hinweis"], "events_wiederholt_unbestaetigt")
+        self.assertEqual((ev.get("wiederholt", 0), ev.get("vollstaendig")), (0, 1), ev)   # nur der neue Raum
+        self.assertIsNone(aus2["hinweis"])                                      # keine unbestaetigte Wiederholung
+        liegt = [q for q in (self.p.spool / "offen").glob("*.quittung")
+                 if json.loads(q.read_text(encoding="utf-8"))["unterwegs"] is not None]
+        self.assertEqual(len(liegt), 1)                                         # Quittung fuer den Abgleich bleibt
         zeilen = [h for t in health for h in t["health"]]
         self.assertTrue(zeilen, health)                                         # Health wurde wirklich gemeldet
         self.assertTrue(all(h["state"] != "ok" for h in zeilen), zeilen)
         self.assertFalse(S.import_ok(erg2["versand"]))                          # import_ok bleibt richtig falsch
         self.assertFalse(any(m.get("room_id") == T.ROOM for m in erg2["versand"]["bestaetigt_meta"]))
-        self.assertEqual(self.alarme_liste(), ["versand_unklar_server"])        # kein neuer Alarm
+        self.assertEqual(self.alarme_liste()[0], "versand_unklar_server")
+        self.assertIn("versand_ungeklaert", self.alarme_liste())                # nie still
         text = json.dumps(aus2)
         for roh in (T.ROOM, neu, T.SENDER, T.HOST, "wl:"):
             self.assertNotIn(roh, text)
@@ -186,17 +193,21 @@ class Beleg(Basis):
         A._PROZESS_HALT = None
         self.zuteilen("9007199254740993999")
         self.nachrichten(ws, "9007199254740993999")
+        vorher = dict(imp.events)
         erg2 = self.lauf(imp, [])
         rc, aus = self.ausgabe(erg2)
-        self.assertEqual(rc, 0)
+        # out51 P2 (Bauleitung 26.12.): keine Wiederholung des ungeklaerten Teils, also auch kein neuer Beleg daraus.
+        # Gemeldet als versand_ungeklaert (Rueckgabe 3); vollstaendig nur fuer den neuen Raum.
+        self.assertEqual(rc, 3)
         st = aus["abgleich"]["abgleiche"]
-        self.assertGreaterEqual(sum(s.get("wiederholt", 0) for s in st.values()), 1, st)
+        self.assertEqual(sum(s.get("wiederholt", 0) for s in st.values()), 0, st)
         self.assertGreaterEqual(sum(s.get("vollstaendig", 0) for s in st.values()), 1, st)
-        # EULERNULL: hier WAR der Erstimport gespeichert, trotzdem ist events-wiederholt unbestaetigt; der Zaehler kann
-        # gespeichert und verloren nicht unterscheiden (Speicherbeleg je Ereignis fehlt)
+        self.assertEqual(erg2["versand"]["ungeklaert"], 1)
+        # der Erstimport war gespeichert; er bleibt genau einmal (kein Doppelimport desselben Teils)
         self.assertTrue(any(e["room_id"] == T.ROOM for e in imp.events.values()))
-        self.assertGreaterEqual(aus["abgleich"]["unbestaetigt"]["events"], 1)
-        self.assertEqual(aus["hinweis"], "events_wiederholt_unbestaetigt")
+        for k, e in vorher.items():
+            self.assertEqual(imp.events[k], e)
+        self.assertIsNone(aus["hinweis"])
 
 
 if __name__ == "__main__":

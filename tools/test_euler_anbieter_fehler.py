@@ -249,15 +249,18 @@ class Versandpfad(unittest.TestCase):
         self.assertIsNone(erg.get("versand"))
         self.assertEqual(srv.ev, set())
 
-    def test_ungeklaerter_versand_kein_versand(self):
+    def test_ungeklaerter_versand_ohne_globale_sperre(self):
+        # out56 Punkt 3: liegengebliebener Marker + Vorbehalt (Absturz vor jedem Quittungseintrag, also nichts
+        # gesendet) -> Meldung, Archiv, der Lauf geht weiter und versendet regulaer
         self.zuteilen([TA.raum()])
         A.einrichten(self.kontroll, self.halt_ordner, self.spool.ordner)
         (self.halt_ordner / A.VORBEHALT_DATEI).write_text("lauf")
         (self.kontroll / A.VERSANDMARKER).write_text("versand\n")
-        srv, ze = TA.Server(), FakeAnbieter("intern")
+        srv, ze = TA.Server(), TA.FakeZE()
         erg = self.lauf(ze, senden=srv)
-        self.assertEqual(erg["zustand"], "versand_ungeklaert")
-        self.assertEqual((ze.aufrufe, srv.ev), (0, set()))
+        self.assertEqual((erg["zustand"], ze.aufrufe, erg["versand"]["bestaetigt"]), ("gelaufen", 1, 1))
+        self.assertEqual(self.alarme[0], "versand_ungeklaert")
+        self.assertFalse((self.kontroll / A.VERSANDMARKER).exists())
 
 
 class Lesezeit(unittest.TestCase):
@@ -348,11 +351,19 @@ class RestVersand(unittest.TestCase):
                 elif fall == "reparatur":
                     (self.kontroll / A.REPARATUR).write_text("alt 1\n")
                 elif fall == "ungeklaert":
+                    # out56 Punkt 3: Absturz NACH dem Quittungseintrag -> genau dieses Buendel bleibt gesichert
                     (self.halt_ordner / A.VORBEHALT_DATEI).write_text("lauf")
                     (self.kontroll / A.VERSANDMARKER).write_text("versand\n")
+                    pfad = next(iter(self.spool.offen.glob("*.json")))
+                    b = self.spool._lesen(pfad)
+                    self.spool.quittung_schreiben(pfad, {"id": b["id"], "ergebnisse": {}, "versuche": 1,
+                                                         "unterwegs": 0, "gift": 0})
                 srv = TA.Server()
                 erg = self.direkt(TA.FakeZE(), senden=srv, nur_versand=True, pause=pause)
-                self.assertIsNone(erg.get("versand"), erg)
+                if fall == "ungeklaert":
+                    self.assertEqual(erg["versand"]["ungeklaert"], 1, erg)
+                else:
+                    self.assertIsNone(erg.get("versand"), erg)
                 self.assertEqual(srv.ev | srv.mt, set())
                 self.tearDown()
 
@@ -642,6 +653,51 @@ class Out51EchterWeg(unittest.TestCase):
                 out, gesperrt = self.einmal(connect, seite)
                 self.assertNotIn("voruebergehend", out)
                 self.assertTrue(gesperrt)
+
+
+class Out56(unittest.TestCase):
+    """Codex out56: Ablehnung vor Formfehler, Zugangsmuster in Steuerdaten, Grenze ohne Ablehnung, Marker je Buendel."""
+    setUp = TA.Aufrufer.setUp
+    tearDown = TA.Aufrufer.tearDown
+    zuteilen = TA.Aufrufer.zuteilen
+    direkt = RestVersand.direkt
+
+    def test_formfehler_verdeckt_keine_ablehnung(self):
+        for frame in (dict(messages=[dict(status=[]), dict(status=403)]),
+                      dict(status=403, messages=None),
+                      dict(messages=[dict(type="room.status", data=dict(state="x", status=[[]])),
+                                     dict(type="error", data="captcha")])):
+            self.assertEqual(str(fehler(frame)), "ablehnungshinweis", frame)
+        self.assertEqual(str(fehler(dict(messages=[dict(status=[])]))), "invalid_status")   # ohne Merkmal
+
+    def test_zugangsmuster_in_steuerdaten(self):
+        for text in ("auth expired", "invalid credentials", "bad token"):
+            exc = fehler(dict(messages=[dict(type="room.error", data=dict(reason=text))]))
+            self.assertEqual(str(exc), "ablehnungshinweis", text)
+        # Raumtexte (Nutzdaten) loesen das Zugangsmuster nie aus
+        self.assertIsNone(fehler(dict(messages=[msg(kind="Chat", comment="bad token auth")])))
+
+    def test_grenze_ist_unklar_keine_ablehnung(self):
+        gross = dict(messages=[dict(type="room.error", data=dict(detail=list(range(25000))))])
+        self.assertEqual(str(fehler(gross)), "invalid_status")
+        self.assertFalse(e._ablehnung_tief(list(range(25000)), bei_grenze=False))
+
+    def test_marker_je_buendel_ueber_den_echten_einstieg(self):
+        # altes Buendel mit ungeklaertem Teil + liegengebliebener Marker/Vorbehalt; neuer Lauf mit neuem Buendel
+        self.zuteilen([TA.raum()])
+        self.direkt(TA.FakeZE(), senden=TA.Server(), freigabe=False)
+        alt = next(iter(self.spool.offen.glob("*.json")))
+        b = self.spool._lesen(alt)
+        self.spool.quittung_schreiben(alt, {"id": b["id"], "ergebnisse": {}, "versuche": 1, "unterwegs": 0, "gift": 0})
+        (self.halt_ordner / A.VORBEHALT_DATEI).write_text("lauf")
+        (self.kontroll / A.VERSANDMARKER).write_text("versand\n")
+        self.zuteilen([TA.raum()])
+        srv = TA.Server()
+        erg = self.direkt(ZweitesBuendel(), senden=srv)
+        self.assertEqual(erg["zustand"], "gelaufen")
+        self.assertEqual((erg["versand"]["ungeklaert"], erg["versand"]["bestaetigt"]), (1, 1))
+        self.assertTrue(alt.exists())                                # das ungeklaerte bleibt mit Quittung liegen
+        self.assertIn("versand_ungeklaert", self.alarme)
 
 
 if __name__ == "__main__":

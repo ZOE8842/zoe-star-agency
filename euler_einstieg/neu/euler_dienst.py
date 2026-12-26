@@ -518,6 +518,11 @@ def versand_befund(erg) -> str | None:
         return "versand_offen_" + (k if k in _VERSAND_KLASSEN else "unbekannt")
     if n("zf_zurueckgestellt"):
         return "versand_zurueckgestellt"
+    # out51 P2 / out56: je Buendel gesicherte Faelle nie still (Rueckgabe 3 + Alarm), auch wenn anderes ankam
+    if n("ungeklaert"):
+        return "versand_ungeklaert"
+    if n("zurueckgehalten"):
+        return "versand_zurueckgehalten"
     q = v.get("quarantaene_bestand")
     if type(q) is int and (q > 0 or q == -1):         # -1 = Bestand unbekannt (euler_spool)
         return "versand_quarantaene_bestand"
@@ -639,6 +644,30 @@ def abschluss(p: Pfade, erg) -> int:
     return 0 if erfolg(erg) or zustand in ("pause", "keine_zuteilung") else 3
 
 
+def kontingent_grenzen_ok(p) -> bool:
+    return _kontingent_grenzen(p) is not None and _buch(p) is not None
+
+
+def restversand(p, url, bearer, schluessel):
+    """VERSANDREST-0450 ohne Raum und ohne Kontingent: nur bei offenem Bestand und ohne Pause. Rueckgabe Exitcode oder
+    None (kein Restversand moeglich/noetig, Aufrufer entscheidet wie bisher)."""
+    if bestand_befund(p) != "versand_offen_wartet":
+        return None
+    try:
+        E, A, S = module_laden()
+        _berlin()
+    except Exception:                                 # noqa: BLE001 - dann wie bisher ohne Restversand
+        return None
+    sched = sched_laden()
+    pause_fehler = []
+    if sched is None or pause_fn(sched, pause_fehler)() or pause_fehler:
+        return None
+    sender = Sender(url, bearer)
+    erg = lauf_einmal(p, ze=E, A=A, S=S, senden=sender.senden, health_senden=sender.health_senden,
+                      watchlist=sender.watchlist, api_key=schluessel, sched=sched, sender=sender, nur_versand=True)
+    return abschluss(p, erg)
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description="ENTWURF Euler-Dienst (Standard AUS)")
     ap.add_argument("--aktiv", action="store_true", help="nur nach Freigabe durch Nesip")
@@ -684,8 +713,12 @@ def main(argv=None) -> int:
             print("euler_dienst: kein_kontingent (KONTINGENT.json fehlt/ungueltig oder Buch unlesbar)")
         else:
             print("euler_dienst: kein_kontingent (voll)")
-            return warte_ende(p)                      # R2: wartet etwas im Spool, nicht still
-        return 0
+        # out56 Punkt 4: der Restversand braucht kein Raumkontingent; Pause, Sendesperre, Quarantaene pruefen
+        # restversand() bzw. lauf() wie bisher. Ohne offenen Bestand wie bisher (voll: Meldung, sonst 0).
+        rc = restversand(p, url, bearer, schluessel)
+        if rc is not None:
+            return rc
+        return warte_ende(p) if kontingent_grenzen_ok(p) and not kontingent_uhr_fehler(p, jetzt) else 0
     E, A, S = module_laden()
     try:
         _berlin()                                     # Runde 4: ohne tzdata/ZoneInfo keine stille Dauerpause
