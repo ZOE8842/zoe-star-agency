@@ -179,6 +179,9 @@ Abnahme durch das Büro am Stand 9b72bd7 (health_bauen, import_ok, abgleich isol
 - **Rotation (Entscheidung offen):** Ohne Altleser ist `connect` immer False. Die Raster-Rotation `runde` zwischen eigenen Creatorn und Masterliste steigt dann nie, und bei 1 Raum gewinnt dauerhaft dieselbe Gruppe. Das ist funktional und nicht sicherheitsrelevant. Ein eigener Zähler im Euler-Kontrollordner wäre möglich, das entscheidet Nesip/00.
 - **Schalterdateien:** Eine Datei mit UTF-8-BOM, etwa aus Notepad, gilt als AUS. Nur `an` ohne BOM schaltet ein.
 - **Rest-P3 (bewusst offen):** Verbindet der Raster wieder selbst (Altleser entsperrt), schreibt der Haken die leere Zuteilung erst nach Beobachtung und Senden. Bis zu 6 Min. kann eine vorige, noch unverbrauchte Zuteilung gelten. Das setzt einen entsperrten Altleser voraus, was der Euler-only-Entscheidung widerspricht. Vor einer Entsperrung `EULER_DIENST_AN.txt` löschen.
+- **Bekannte Grenzen der Ablehnungssuche (out65, dokumentiert, bewusst nicht geändert):**
+  - Der Vorlauf über benannte Felder (`_ablehnung_felder`) wertet höchstens 200.000 Elemente aus (`VORLAUF_BUDGET`). Die allgemeine Textsuche (`_ablehnung_tief`) wertet höchstens 20.000 Knoten aus. Wird eine Grenze überschritten, gilt das als unklar (`invalid_status`, nur der Versuch endet), nie als Ablehnung. Bei heartbeat/workerInfo läuft die Suche dann ohne Treffer weiter, und `_wartungsstatus` prüft die Felder wie bisher. Ein Ablehnungsmerkmal hinter der Grenze wird nicht gefunden.
+  - `_ablehnung_in_kette` verfolgt höchstens 24 verkettete Ausnahmen (`__cause__`/`__context__`). Eine längere Kette gilt als unklar, nicht als Ablehnung.
 
 ## HOST-1619 (Hostquelle, nur lesend geklärt)
 

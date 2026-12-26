@@ -1000,16 +1000,30 @@ def _risiko_in(s) -> bool:
         for m in muster.finditer(s):
             if not _aufgehoben(s, m.start(), m.end()):
                 return True
-    # Verifikation: zusammen mit einem Risikowort im selben Feld, Abstand egal (out64 Punkt 1)
-    for m in _RISIKO_VERIF.finditer(s):
-        if _aufgehoben(s, m.start(), m.end()):
-            continue
-        if any(x in m.group() for x in _RISIKO_WORT.split("|")):
-            return True                                # Risikowort direkt angehaengt (verification required)
-        for w in _RISIKO_VERIF_WORT.finditer(s):
-            if not _aufgehoben(s, w.start(), w.end()):
-                return True
+    # Verifikation: zusammen mit einem Risikowort im selben TEILSATZ (out65 Punkt 3; s ist bereits ein Teilsatz),
+    # Abstand egal. Eine Verneinung irgendwo im Teilsatz hebt den Treffer auf ("verification not required").
+    if _RISIKO_VERIF.search(s) and _RISIKO_VERIF_WORT.search(s) and not (_VERNEINUNG & set(s.split())):
+        for m in _RISIKO_VERIF.finditer(s):
+            if _aufgehoben(s, m.start(), m.end()):
+                continue
+            if any(x in m.group() for x in _RISIKO_WORT.split("|")):
+                return True                            # Risikowort direkt angehaengt (verification required)
+            for w in _RISIKO_VERIF_WORT.finditer(s):
+                if not _aufgehoben(s, w.start(), w.end()):
+                    return True
     return False
+
+
+_TEILSATZ = re.compile(r"[.;,!?\r\n]+")
+
+
+def _normalformen(text):
+    """Je Teilsatz zwei Formen: mit camelCase-Trennung und ohne (nur klein), Nicht-Alphanumerisches als Leerzeichen."""
+    for teil in _TEILSATZ.split(text):
+        getrennt = re.sub(r"[^a-z0-9]+", " ", re.sub(r"(?<=[a-z0-9])(?=[A-Z])", " ", teil).casefold()).strip()
+        roh = re.sub(r"[^a-z0-9]+", " ", teil.casefold()).strip()
+        yield getrennt
+        yield roh
 
 
 def _risikosignal(text) -> bool:
@@ -1017,9 +1031,21 @@ def _risikosignal(text) -> bool:
         return False
     if _RISIKO_CODE.search(text):
         return True
-    getrennt = re.sub(r"[^a-z0-9]+", " ", re.sub(r"(?<=[a-z0-9])(?=[A-Z])", " ", text).casefold()).strip()
-    roh = re.sub(r"[^a-z0-9]+", " ", text.casefold()).strip()
-    return _risiko_in(getrennt) or _risiko_in(roh)
+    return any(_risiko_in(form) for form in _normalformen(text))
+
+
+def _risikoflag(name) -> bool:
+    """out65 Punkt 2: Feldname eines Flags, doppelt normalisiert wie Texte. Bei Flags genuegt der Name allein
+    (verification, verify, captcha, logout), sofern nicht verneint oder positiv ergaenzt (verificationPassed)."""
+    if type(name) is not str or not name:
+        return False
+    if _risikosignal(name):
+        return True
+    for form in _normalformen(name):
+        for m in _RISIKO_VERIF.finditer(form):
+            if not _aufgehoben(form, m.start(), m.end()):
+                return True
+    return False
 
 
 def _wahr(wert) -> bool:
@@ -1035,12 +1061,31 @@ _RETRY_NAMEN = frozenset({"retry-after", "retry_after", "retryafter"})
 
 
 def _wartezeit(wert) -> bool:
-    """Bauleitung: eine Wartezeit (retry-after) ist eine echte Ablehnung, Vorrang vor positivem Text."""
-    if type(wert) is int and not isinstance(wert, bool):
-        return wert > 0
-    if type(wert) is float:
-        return wert > 0
-    return type(wert) is str and bool(wert.strip()) and wert.strip() not in ("0", "false")
+    """Bauleitung: eine Wartezeit (retry-after) ist eine echte Ablehnung, Vorrang vor positivem Text.
+    out65 Punkt 1: nur eine echte, endliche Zahl > 0 (auch als Zahltext) oder ein HTTP-Datum in der Zukunft.
+    "0.0", "00", "-1", "abc", nan/inf sind keine Wartezeit."""
+    import math
+    if isinstance(wert, bool):
+        return False
+    if type(wert) in (int, float):
+        return math.isfinite(wert) and wert > 0
+    if type(wert) is not str or not wert.strip() or len(wert) > 64:
+        return False
+    text = wert.strip()
+    try:
+        zahl = float(text)
+    except ValueError:
+        zahl = None
+    if zahl is not None:
+        return math.isfinite(zahl) and zahl > 0
+    try:
+        from email.utils import parsedate_to_datetime
+        datum = parsedate_to_datetime(text)
+    except (TypeError, ValueError, IndexError, OverflowError):
+        return False
+    if datum is None or datum.tzinfo is None:
+        return False
+    return datum > datetime.now(timezone.utc)
 
 
 # out63 Punkt 5: ein Satz der Liste zaehlt nicht, wenn er verneint ist ("no ..."/"not ...") oder direkt danach
@@ -1381,13 +1426,14 @@ def _ablehnung_felder(wert, zugang=False, bei_grenze=None) -> bool:
         if marke in gesehen:
             continue
         gesehen.add(marke)
-        paare = (((k.casefold() if isinstance(k, str) else ""), v) for k, v in w.items()) if isinstance(w, dict) \
-            else ((name, x) for x in w)                  # Listenelemente erben den Schluessel der Liste
-        for schluessel, v in paare:                      # out61: einzeln, Pruefung je Element
+        paare = (((k.casefold() if isinstance(k, str) else ""), v, k) for k, v in w.items()) \
+            if isinstance(w, dict) else ((name, x, None) for x in w)   # Listenelemente erben den Schluessel
+        for schluessel, v, original in paare:            # out61: einzeln, Pruefung je Element
             if schluessel in _MESSREIHEN:
                 continue
-            # out64 Punkt 2: strukturiertes Risikoflag (captchaRequired, verificationRequired, loggedOut = wahr)
-            if isinstance(w, dict) and schluessel and _risikosignal(schluessel) and _wahr(v):
+            # out64 Punkt 2 / out65 Punkt 2: strukturiertes Risikoflag am ORIGINALNAMEN (userLoggedOut,
+            # isCaptchaRequired, verification) mit wahrem Wert
+            if isinstance(w, dict) and _risikoflag(original) and _wahr(v):
                 return True
             if isinstance(w, dict) and schluessel in _RETRY_NAMEN and _wartezeit(v):
                 return True                              # Bauleitung: Wartezeit = echte Ablehnung
@@ -1423,6 +1469,8 @@ def _ablehnung_in_kette(exc):
         for obj in (e, getattr(e, "rcvd", None), getattr(e, "sent", None), getattr(e, "response", None)):
             if obj is None:
                 continue
+            if _retry_after_im_kopf(getattr(obj, "headers", None)):
+                return True                            # out65 Punkt 4: Wartezeit im Handshake (z. B. 503 + 30)
             for name in ("code", "status_code", "status"):
                 code = getattr(obj, name, None)
                 if isinstance(code, (int, str)) and not isinstance(code, bool) and _ablehnungscode(
@@ -1433,6 +1481,22 @@ def _ablehnung_in_kette(exc):
         if _ablehnungstext(str(e)):
             return True
         offen.extend((e.__cause__, e.__context__))
+    return False
+
+
+def _retry_after_im_kopf(headers) -> bool:
+    """Retry-After (Gross/Klein egal) in einem Header-Objekt (dict, websockets Headers); nie selbst scheitern."""
+    if headers is None:
+        return False
+    try:
+        paare = list(headers.raw_items()) if hasattr(headers, "raw_items") and not isinstance(headers, dict) \
+            else list(headers.items())
+    except Exception:                                  # noqa: BLE001 - fremdes Objekt: keine Aussage
+        return False
+    for paar in paare[:200]:
+        if (isinstance(paar, tuple) and len(paar) == 2 and isinstance(paar[0], str)
+                and paar[0].strip().casefold() == "retry-after" and _wartezeit(paar[1])):
+            return True
     return False
 
 

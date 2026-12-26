@@ -1236,8 +1236,8 @@ def lauf(*, aktiv, ze, spool: S.Spool, kontroll_ordner, halt_ordner, zuteilung_p
                     alarm_fn("vorbehalt_nicht_entfernt")
                 return {"zustand": "versand_nicht_moeglich", "versand": None, "risiko": False, "halt": True,
                         "health": []}                 # ohne Marker kein einziger Netzaufruf
-            versand = S.sende_offene(spool, senden, vor_netz=vor_netz,
-                                     **({"nur_sicher": True} if nur_versand is True else {}))
+            # out65 NIEDRIG: der fruehere Schalter nur_sicher wurde im Spool nie ausgewertet und ist entfernt
+            versand = S.sende_offene(spool, senden, vor_netz=vor_netz)
             if versand.get("ungeklaert"):
                 alarm_fn("versand_ungeklaert")         # out51 P2: ungeklaerte Buendel liegen, die uebrigen gingen
             if versand.get("zurueckgehalten"):

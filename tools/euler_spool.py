@@ -1284,7 +1284,7 @@ def _klasse(e: BaseException) -> str:
     return "netz"
 
 
-def sende_offene(spool: Spool, senden, *, max_buendel: int = 50, vor_netz=None, nur_sicher: bool = False) -> dict:
+def sende_offene(spool: Spool, senden, *, max_buendel: int = 50, vor_netz=None) -> dict:
     """ENTWURF Sender-Lauf. senden(teil) -> Antwort-dict; wirft Abgelehnt oder SendeFehler(status)
     oder eine beliebige Ausnahme (Netz). Kein Wiederholen in der Schleife."""
     erg = {"bestaetigt": 0, "offen": 0, "fehlgeschlagen": 0, "quarantaene": 0, "watch_unvollstaendig": 0,
@@ -1302,7 +1302,7 @@ def sende_offene(spool: Spool, senden, *, max_buendel: int = 50, vor_netz=None, 
         erg["gesperrt"], erg["fehlgeschlagen"] = True, 1
         return erg
     try:
-        _sende(spool, senden, max_buendel, erg, vor_netz, nur_sicher)
+        _sende(spool, senden, max_buendel, erg, vor_netz)
     finally:
         try:
             spool._ort_unveraendert()                  # nach Netzaufrufen: nie einen getauschten Ordner auflisten
@@ -1331,9 +1331,9 @@ class _Gesperrt(Exception):
     """vor_netz() verweigert: lokaler Stopp vor dem Netzaufruf, keine Gift-Wertung."""
 
 
-def _sende(spool: Spool, senden, max_buendel: int, erg: dict, vor_netz=None, nur_sicher: bool = False) -> None:
+def _sende(spool: Spool, senden, max_buendel: int, erg: dict, vor_netz=None) -> None:
     try:
-        _sende_lauf(spool, senden, max_buendel, erg, vor_netz, nur_sicher)
+        _sende_lauf(spool, senden, max_buendel, erg, vor_netz)
     except _Stopp:
         erg["fehlgeschlagen"] += 1
         erg["fehler"] = erg["fehler"] or "ablage"
@@ -1343,7 +1343,7 @@ def _sende(spool: Spool, senden, max_buendel: int, erg: dict, vor_netz=None, nur
         erg.pop("_bestand", None)
 
 
-def _sende_lauf(spool: Spool, senden, max_buendel: int, erg: dict, vor_netz=None, nur_sicher: bool = False) -> None:
+def _sende_lauf(spool: Spool, senden, max_buendel: int, erg: dict, vor_netz=None) -> None:
     try:
         buendel = spool.festlegen()                 # Journal, Temp-Reste, Zusammenfuehren, Bestand: eine Sperre
         status = spool._status_laden()

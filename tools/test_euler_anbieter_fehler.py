@@ -980,7 +980,7 @@ class Out63(unittest.TestCase):
 class Out64(unittest.TestCase):
     def test_verifikation_mit_abstand_und_captcha_gemischt(self):
         # Punkt 1: Abstand egal; Captcha auf dem nur klein geschriebenen Rohtext
-        for t in ("verification is now required", "verification has failed", "please verify, request pending",
+        for t in ("verification is now required", "verification has failed", "please verify the request pending",
                   "Verification for this account was requested", "cAPTCHARequired", "reCaPtChARequired"):
             for frame in _orte(t):
                 self.assertEqual(str(fehler(frame)), "ablehnungshinweis", (t, frame))
@@ -1058,6 +1058,75 @@ class Out63Schliesscode(unittest.TestCase):
         with self.assertRaises(e.EulerUngeprueft) as c:
             self.lauf(connect, _Grund("4006"))
         self.assertEqual(str(c.exception), "source_stop_unknown")
+
+class Out65(unittest.TestCase):
+    def verbunden(self, **d):
+        return dict(messages=[dict(type="room.status", data=dict(state="connected", **d))])
+
+    def test_wartezeit_nur_echte_zahl_oder_zukunftsdatum(self):
+        # Punkt 1
+        for wert in ("0.0", "00", "-1", "abc", "nan", "inf", -5, 0.0, float("nan"), "", "false",
+                     "Wed, 21 Oct 2015 07:28:00 GMT"):
+            self.assertNotEqual(str(fehler(self.verbunden(retryAfter=wert))), "ablehnungshinweis", wert)
+        for wert in ("30", "1.5", 2, 0.5, "Fri, 01 Jan 2100 00:00:00 GMT"):
+            self.assertEqual(str(fehler(self.verbunden(retryAfter=wert))), "ablehnungshinweis", wert)
+
+    def test_flagnamen_doppelt_normalisiert(self):
+        # Punkt 2: camelCase bleibt erhalten; bei Flags genuegt der Name allein
+        for name in ("userLoggedOut", "isCaptchaRequired", "verification", "captcha", "Verify", "needsVerification"):
+            for frame in (self.verbunden(**{name: True}),
+                          dict(type="heartbeat", data={"schemaVersion": "v3", "detail": {name: "yes"}})):
+                self.assertEqual(str(fehler(frame)), "ablehnungshinweis", (name, frame))
+        for name in ("verificationPassed", "captchaSolved", "noVerification", "userLoggedIn"):
+            self.assertNotEqual(str(fehler(self.verbunden(**{name: True}))), "ablehnungshinweis", name)
+        self.assertNotEqual(str(fehler(self.verbunden(verification=False))), "ablehnungshinweis")
+
+    def test_verifikation_nur_im_selben_teilsatz(self):
+        # Punkt 3
+        for t in ("verification not required; no action needed", "verification done. action needed",
+                  "verify ok, update pending", "verification complete\nretry needed"):
+            self.assertNotEqual(str(fehler(self.verbunden(message=t))), "ablehnungshinweis", t)
+            self.assertFalse(e._ablehnung_in_kette(OSError(t)), t)
+        for t in ("all good; verification is now required", "verification has failed, sorry"):
+            self.assertEqual(str(fehler(self.verbunden(message=t))), "ablehnungshinweis", t)
+
+
+class _Antwort:
+    def __init__(self, status, headers):
+        self.status_code = status
+        self.headers = headers
+
+
+@patch("websockets.sync.client.connect")
+@patch("zoe_euler.time.time_ns", return_value=T0637.NOW * 1000000)
+class Out65Handshake(unittest.TestCase):
+    def lauf(self, connect, exc):
+        connect.side_effect = exc
+        with tempfile.TemporaryDirectory() as tmp:
+            return T0637.run(tmp, reserve=MagicMock(return_value=True))
+
+    def test_retry_after_im_handshake(self, clock, connect):
+        # Punkt 4: 503 mit Retry-After 30 ist ein Stopp, nicht source_stop_unknown
+        for kopf in ({"Retry-After": "30"}, {"retry-after": "5"}):
+            exc = ConnectionError("x")
+            exc.response = _Antwort(503, kopf)
+            with self.assertRaises(e.EulerUngeprueft) as c:
+                self.lauf(connect, exc)
+            self.assertEqual(str(c.exception), "ablehnungshinweis", kopf)
+        for kopf in ({"Retry-After": "0"}, {"Retry-After": "-1"}, {}):
+            exc = ConnectionError("x")
+            exc.response = _Antwort(503, kopf)
+            with self.assertRaises(e.EulerUngeprueft) as c:
+                self.lauf(connect, exc)
+            self.assertNotEqual(str(c.exception), "ablehnungshinweis", kopf)
+
+    def test_kette_kopfzeilen(self, clock, connect):
+        from websockets.datastructures import Headers
+        exc = OSError("x")
+        exc.response = _Antwort(503, Headers([("Retry-After", "30")]))
+        self.assertTrue(e._ablehnung_in_kette(exc))
+        exc.response = _Antwort(503, Headers([("Retry-After", "0")]))
+        self.assertFalse(e._ablehnung_in_kette(exc))
 
 if __name__ == "__main__":
     unittest.main(verbosity=1)
