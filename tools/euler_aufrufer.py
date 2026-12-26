@@ -951,7 +951,10 @@ def lauf(*, aktiv, ze, spool: S.Spool, kontroll_ordner, halt_ordner, zuteilung_p
             if z == "lokale_startsperre":
                 lauf_gesperrt = True
                 lauf_sperre = erg.get("sperre") or "euler_halt"
-            if z != "verbunden" and not handsperre:
+            einzelraum = (z == "euler_ungeprueft" and erg.get("zustand") == z
+                          and erg.get("grund") in ("transport_ohne_code", "kein_raumbeleg")
+                          and erg.get("raumbeleg") is False)
+            if z != "verbunden" and not handsperre and not einzelraum:
                 halt = True
                 if not halt_setzen(erg.get("grund") or z):
                     # Lauf-Vorbehalt bleibt liegen und haelt den naechsten Prozess an
@@ -990,7 +993,9 @@ def lauf(*, aktiv, ze, spool: S.Spool, kontroll_ordner, halt_ordner, zuteilung_p
             if not _reparatur_entfernen(kontroll_ordner, lauf_id, r["room_id"]):
                 alarm_fn("reparatur_nicht_entfernt")   # bleibt konservativ liegen -> naechster Lauf wertet ab
             if z != "verbunden":
-                halt = True
+                # Nur den aktuellen Lauf beenden. Im naechsten Takt einen anderen
+                # Raum erlauben. Die Versuchs- und Kontingentbuchung bleibt bestehen.
+                halt = not einzelraum
                 break
         for info in markt.values():
             if info["soll"] and info["zustand"] is None:

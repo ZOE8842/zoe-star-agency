@@ -133,13 +133,23 @@ class TestEinzellaeufer(unittest.TestCase):
         self.assertEqual(connect.call_count, 1)
         self.assertEqual((self.alt / "GESPERRT.txt").read_text(), "alter Leser gesperrt")
 
-    def test_ohne_beleg_halt_eigene_sperre_nicht_als_ablehnung(self, clock, connect):
+    def test_transport_ohne_code_kein_dauerhalt(self, clock, connect):
+        connect.side_effect = TimeoutError("kein Log")
+        out = self.lauf()
+        self.assertEqual(out["grund"], "transport_ohne_code")
+        self.assertFalse((self.euler / "GESPERRT.txt").exists())
+        self.assertFalse((self.euler / "versuche.json.halt").exists())
+        self.assertEqual(connect.call_count, 1)
+
+    def test_ohne_beleg_kein_dauerhalt_eigene_sperre_bleibt(self, clock, connect):
         ws = MagicMock()
         ws.recv.side_effect = [Geschlossen(4404)]
         connect.return_value.__enter__.return_value = ws
         out = self.lauf()
         self.assertEqual((out["zustand"], out["ende"]), ("euler_ungeprueft", "normal_4404"))
-        self.assertTrue((self.euler / "GESPERRT.txt").exists())
+        self.assertFalse((self.euler / "GESPERRT.txt").exists())
+        self.assertFalse((self.euler / "versuche.json.halt").exists())
+        (self.euler / "GESPERRT.txt").write_text("Manuell")
         # vorhandene Euler-Sperre: lokale Startsperre, kein Euler-Fehler, keine weitere Sperrdatei-Aenderung
         inhalt = (self.euler / "GESPERRT.txt").read_text()
         out = self.lauf()

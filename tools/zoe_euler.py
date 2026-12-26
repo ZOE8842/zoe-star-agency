@@ -747,13 +747,23 @@ def zustand(exc_or_result):
     return getattr(exc_or_result, "zustand", "euler_ungeprueft")
 
 
+class EulerTransportFehler(EulerUngeprueft):
+    """Einzelverbindung ohne HTTP- oder WS-Ablehnung. Kein Wiederholen dieses Raums."""
+
+
+def einzelraum_fehler(erg):
+    return (isinstance(erg, dict) and erg.get("zustand") == "euler_ungeprueft"
+            and erg.get("grund") in ("transport_ohne_code", "kein_raumbeleg")
+            and erg.get("raumbeleg") is False)
+
+
 class VersuchsBuch:
     """Dauerhaftes Versuchsbudget ueber Laeufe hinweg (Abgleich 04 / Oberchat, 23.12.2026).
 
     * Je Markt und Raum hoechstens EIN Euler-Versuch, dauerhaft (lokale JSON-Datei, atomar geschrieben).
     * Lesen-Pruefen-Schreiben unter einer prozessuebergreifenden Sperrdatei (<datei>.lock, exklusiv
       angelegt). Ist sie schon vorhanden (anderer Prozess oder Rest eines Abbruchs): kein Versuch.
-    * Nach JEDEM Ergebnis ausser "verbunden" (mit Raumbeleg) oder eigener lokaler Sperre: Halt fuer alle
+    * Bei Ablehnung, ungeklaertem Systemfehler oder unsicherer Ablage gilt Halt fuer alle
       Raeume, bis ein Mensch zuruecksetzt. Der Halt steht doppelt: in der Datei und als <datei>.halt.
     * Ist der Stand nicht lesbar oder nicht schreibbar: kein Versuch. Kann der Halt nicht gespeichert
       werden, meldet nach_ergebnis() das mit RuntimeError (der Aufrufer wendet die Stoppregel an).
@@ -818,13 +828,10 @@ class VersuchsBuch:
             return False  # Stand nicht lesbar/schreibbar -> kein Versuch
 
     def nach_ergebnis(self, exc_or_result):
-        """Halt bis zur Pruefung durch einen Menschen nach jedem Ergebnis ausser "verbunden" oder eigener
-        lokaler Sperre (Codex-P2: auch ein euler_ungeprueft-Ergebnis ohne Raumbeleg haelt an)."""
+        """Nur eindeutige Einzelraumfehler bleiben auf den laufenden Takt begrenzt."""
         z = zustand(exc_or_result)
-        # Codex-P2: nur "verbunden" und die eigene lokale Sperre halten NICHT an; alles andere (auch
-        # EulerNichtVersucht wie leere Watchlist) haelt bis zur Pruefung durch einen Menschen (sichere Seite)
         lokal = isinstance(exc_or_result, LokaleStartsperre)
-        if z == "verbunden" or lokal:
+        if z == "verbunden" or lokal or einzelraum_fehler(exc_or_result):
             return z
         self._halt = True
         gespeichert = 0
@@ -976,6 +983,9 @@ def probe(room, handle, api_key, *, control_dir, approved, reserve_once, watchli
             # alle uebrigen Codes (auch unbekannte und 4006/4408/4555) gelten wie die Stoppregel als Ablehnung;
             # Zeitueberschreitungen ohne Code landen unten als ungeprueft
             raise EulerAbgelehnt(f"source_stop_{code}") from None
+        from websockets.exceptions import ConnectionClosed
+        if code is None and isinstance(exc, (ConnectionClosed, ConnectionError, TimeoutError)):
+            raise EulerTransportFehler("source_stop_unknown") from None
         raise EulerUngeprueft("source_stop_unknown") from None
     return ergebnis()
 
@@ -1008,7 +1018,7 @@ def euler_einmal(room, handle, api_key, *, control_dir, approved, watchlist, kon
     * Kontingent (Pflicht): kontingent() muss genau True liefern (sonst kein Versuch + Halt); Fehler gilt als
       False. Abgerufen wird erst NACH den lokalen Pruefungen (Euler-Sperre, Freigabe, Halt im Versuchsbuch).
     * Ein Versuch je Raum dauerhaft (VersuchsBuch <control_dir>/versuche.json, muss angelegt sein).
-    * Jedes Ergebnis ausser "verbunden" (mit Raumbeleg) oder eigener lokaler Sperre: sofortiger Halt
+    * Bei Ablehnung, ungeklärtem Systemfehler oder unsicherer Ablage sofortiger Halt
       (eigene Euler-GESPERRT.txt + Halt im Versuchsbuch). Kein zweiter Versuch, kein anderer Leser.
     Rueckgabe: nur Zustand und Summen, nie Schluessel, URL, Rohdaten oder Personen."""
     import os
@@ -1084,11 +1094,17 @@ def euler_einmal(room, handle, api_key, *, control_dir, approved, watchlist, kon
             try:
                 erg = probe(room, handle, api_key, control_dir=str(ordner), approved=approved,
                             reserve_once=buch.reserve_once, watchlist=watchlist, frist_s=frist_s, enqueue=enqueue)
+                if (isinstance(erg, dict) and erg.get("zustand") == "euler_ungeprueft"
+                        and erg.get("raumbeleg") is False and "grund" not in erg
+                        and erg.get("ende") in (None, "normal_1000", "normal_4005", "normal_4404")):
+                    erg = dict(erg, grund="kein_raumbeleg")
+            except EulerTransportFehler:
+                erg = dict(zustand="euler_ungeprueft", grund="transport_ohne_code", raumbeleg=False)
             except BaseException as exc:  # auch Abbruch per Strg+C endet mit Zustand und Halt
                 erg = exc
         z = zustand(erg)
         try:
-            if z != "verbunden" and not isinstance(erg, LokaleStartsperre):
+            if z != "verbunden" and not isinstance(erg, LokaleStartsperre) and not einzelraum_fehler(erg):
                 euler_sperren(ordner, z)
         finally:
             # Pruefer-P2: der Halt im Versuchsbuch wird IMMER gesetzt, auch wenn die Sperrdatei scheitert

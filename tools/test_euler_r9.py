@@ -141,6 +141,19 @@ class R9Pruefer(TA.Aufrufer):
                      pause_fn=lambda: False, versand_freigabe=lambda: True, alarm_fn=self.alarme.append, jetzt_ms_fn=lambda: TA.T.NOW)
         self.assertEqual(erg["health_fehler"], "abgelehnt")
 
+    def test_ohne_code_kein_dauerhalt(self):
+        self.zuteilen([TA.raum()])
+        class Abbruch(TA.FakeZE):
+            def euler_einmal(s, *a, **k):
+                s.aufrufe += 1
+                return dict(zustand="euler_ungeprueft", grund="transport_ohne_code", raumbeleg=False)
+        ze = Abbruch()
+        erg = self.lauf(ze)
+        self.assertEqual(ze.aufrufe, 1)
+        self.assertFalse(erg["halt"])
+        self.assertFalse((self.halt_ordner / A.HALT_DATEI).exists())
+        self.assertFalse((self.kontroll / A.HALT_DATEI).exists())
+
     # P3-5: "verbunden" nur mit Raumbeleg is True
     def test_verbunden_ohne_raumbeleg_ist_halt(self):
         self.zuteilen([TA.raum()])
