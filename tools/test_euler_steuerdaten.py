@@ -7,6 +7,21 @@ from test_zoe_euler import NOW, LIST, context, msg
 
 
 class Steuerdaten(unittest.TestCase):
+    def test_defekte_messuhr_laesst_geschenke_und_stopp_unveraendert(self):
+        for werte in ([OSError()], [1, OSError()], [1, 2, OSError()]):
+            room = context()
+            room.connected = NOW
+            stopp = e.EulerUngeprueft("ablehnungshinweis")
+            with self.subTest(werte=werte), patch.object(e.time, "monotonic_ns", side_effect=werte):
+                with self.assertRaises(e.EulerUngeprueft) as err:
+                    with e._Lesezeit(room):
+                        self.assertEqual(len(room.convert(dict(messages=[msg()]), LIST, NOW, realtime=True)["events"]), 1)
+                        raise stopp
+                self.assertIs(err.exception, stopp)
+                self.assertTrue(room.lesezeit_fehlt)
+                self.assertIsNone(room.lesezeit)
+                self.assertIsNone(room.lesestatistik)
+
     def test_wartung_steuerdaten_auch_als_einzelmeldung(self):
         for typ in ("heartbeat", "workerInfo"):
             for d in (dict(message="authentication error"), dict(schemaVersion="v3", data=dict(status=403)),

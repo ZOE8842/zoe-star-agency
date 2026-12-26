@@ -247,10 +247,15 @@ class _Lesezeit:
         self.room = room
 
     def __enter__(self):
-        self.start = time.monotonic_ns()
-        self.werte = dict(erstbeleg_ms=None, letzter_beleg_ms=None, belege=0, mitglied=0, geschenk=0)
-        self.room.lesezeit = self
         self.room.lesestatistik = None
+        self.room.lesezeit = None
+        self.room.lesezeit_fehlt = True
+        try:
+            self.start = time.monotonic_ns()
+            self.werte = dict(erstbeleg_ms=None, letzter_beleg_ms=None, belege=0, mitglied=0, geschenk=0)
+            self.room.lesezeit = self
+        except Exception:
+            pass  # Auch ohne Uhr normal lesen.
 
     def beleg(self, kind):
         ms = (time.monotonic_ns() - self.start) // 1_000_000
@@ -264,9 +269,16 @@ class _Lesezeit:
             self.werte["geschenk"] += 1
 
     def __exit__(self, *_):
-        self.room.lesezeit = None
-        self.room.lesestatistik = dict(self.werte, start_utc_ms=self.room.connected,
-                                       lesen_ms=(time.monotonic_ns() - self.start) // 1_000_000)
+        try:
+            if self.room.lesezeit is self:
+                self.room.lesestatistik = dict(self.werte, start_utc_ms=self.room.connected,
+                                               lesen_ms=(time.monotonic_ns() - self.start) // 1_000_000)
+                self.room.lesezeit_fehlt = False
+        except Exception:
+            self.room.lesestatistik = None
+        finally:
+            self.room.lesezeit = None
+        return False  # Die ursprüngliche Ausnahme unverändert weiterreichen.
 
 
 class Room:
@@ -298,6 +310,7 @@ class Room:
         self.watch_complete = None
         self.roominfo_typen = None   # ROOMINFO-DIAGNOSE: nur die ERSTE roomInfo-Nachricht dieses Raums
         self.lesezeit = self.lesestatistik = None
+        self.lesezeit_fehlt = False
 
     def convert(self, bundle, snapshot, now, *, realtime=False, enqueue=None, enqueue_frist_s=None, enqueue_bis=None):
         watch, complete = watch_index(snapshot, now)
@@ -373,7 +386,10 @@ class Room:
         # roomInfo oder workerInfo zaehlen nicht (in der Euler-Doku nicht belegt).
         self.stats["raumbeleg"] += 1
         if self.lesezeit is not None and realtime:
-            self.lesezeit.beleg(kind)  # Vor Watchlist- und Serienfilter, keine Personen oder Inhalte.
+            try:
+                self.lesezeit.beleg(kind)  # Vor Watchlist- und Serienfilter, keine Personen oder Inhalte.
+            except Exception:
+                self.lesezeit = None  # Nur die Messung dieses Fensters verwerfen.
         at = source_ms(common.get("createTime"))
         if at is None:
             self.stats["no_source_time"] += 1  # Punkt 8: ohne Zeitbeleg kein Ereignis, keine Ersatzzeit

@@ -400,8 +400,18 @@ def roominfo_festhalten(kontroll_ordner, typen, markt, pfade) -> bool:
         return False
 
 
-def lesezeit_festhalten(kontroll_ordner, markt, messung):
+def lesezeit_festhalten(kontroll_ordner, markt, messung, *, sperre=None):
     """Nur lokal unter der Laufsperre. Maximal 576 Messfenster, keine Rohdaten oder IDs."""
+    if sperre is None:
+        eigene = Laufsperre(Path(kontroll_ordner))
+        if not eigene.nehmen():
+            return False
+        try:
+            return lesezeit_festhalten(kontroll_ordner, markt, messung, sperre=eigene)
+        finally:
+            eigene.freigeben()
+    if sperre.fd is None or sperre.spool_hilfe.ordner != Path(kontroll_ordner):
+        return False
     ziel = Path(kontroll_ordner) / "lesezeit.json"
     if not _kein_reparse(ziel.parent) or not isinstance(messung, dict):
         return False
@@ -1003,8 +1013,10 @@ def lauf(*, aktiv, ze, spool: S.Spool, kontroll_ordner, halt_ordner, zuteilung_p
                 halt = lauf_gesperrt = True            # den Versand dieses Laufs an (konservativ)
                 break
             # ROOMINFO-DIAGNOSE (nach Halt-Entscheidung und Vorbehalt): nur lokal, nur Pfad/Typ, ohne Wirkung
-            if getattr(room, "lesestatistik", None) is not None:
-                if not _sicher(lambda: lesezeit_festhalten(kontroll_ordner, m, room.lesestatistik), False):
+            if getattr(room, "lesezeit_fehlt", False):
+                _sicher(lambda: alarm_fn("lesezeit_fehlt"), None)
+            elif getattr(room, "lesestatistik", None) is not None:
+                if not _sicher(lambda: lesezeit_festhalten(kontroll_ordner, m, room.lesestatistik, sperre=sperre), False):
                     _sicher(lambda: alarm_fn("lesezeit_fehlt"), None)
             if isinstance(erg, dict) and erg.get("roominfo_typen"):
                 _sicher(lambda: roominfo_festhalten(kontroll_ordner, erg["roominfo_typen"], m,

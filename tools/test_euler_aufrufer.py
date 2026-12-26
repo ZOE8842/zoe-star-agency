@@ -169,6 +169,18 @@ class Aufrufer(unittest.TestCase):
         self.assertEqual(json.loads(text)[0]["markt"], "DE")
         self.assertEqual(erg["versand"]["bestaetigt"], 1)
 
+    def test_messfehler_ohne_importstopp(self):
+        class Leser(FakeZE):
+            def euler_einmal(self, room, *args, **kw):
+                room.lesezeit_fehlt = True
+                return super().euler_einmal(room, *args, **kw)
+        self.zuteilen([raum()])
+        erg = self.lauf(Leser())
+        self.assertIn("lesezeit_fehlt", self.alarme)
+        self.assertFalse(erg["halt"])
+        self.assertEqual(erg["versand"]["bestaetigt"], 1)
+        self.assertFalse((self.kontroll / "lesezeit.json").exists())
+
     def test_lesezeit_defekte_datei_laesst_import_weiterlaufen(self):
         class Leser(FakeZE):
             def euler_einmal(self, room, *args, **kw):
@@ -190,6 +202,13 @@ class Aufrufer(unittest.TestCase):
         messung = dict(start_utc_ms=T.NOW, lesen_ms=1050, erstbeleg_ms=None, letzter_beleg_ms=None,
                        belege=0, mitglied=0, geschenk=0)
         ziel.write_text(json.dumps([dict(messung, markt="DE", name=GEHEIM)] * 576))
+        sperre = A.Laufsperre(self.kontroll)
+        self.assertTrue(sperre.nehmen())
+        try:
+            self.assertFalse(A.lesezeit_festhalten(self.kontroll, "FR", messung))
+        finally:
+            sperre.freigeben()
+        self.assertFalse(A.lesezeit_festhalten(self.kontroll, "FR", messung, sperre=sperre))
         self.assertTrue(A.lesezeit_festhalten(self.kontroll, "FR", messung))
         self.assertNotIn(GEHEIM, ziel.read_text())
         daten = json.loads(ziel.read_text())
