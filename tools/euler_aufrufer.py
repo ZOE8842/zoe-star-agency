@@ -1188,7 +1188,10 @@ def lauf(*, aktiv, ze, spool: S.Spool, kontroll_ordner, halt_ordner, zuteilung_p
                     alarm_fn("vorbehalt_nicht_entfernt")
                 return {"zustand": "versand_nicht_moeglich", "versand": None, "risiko": False, "halt": True,
                         "health": []}                 # ohne Marker kein einziger Netzaufruf
-            versand = S.sende_offene(spool, senden, vor_netz=vor_netz)
+            versand = S.sende_offene(spool, senden, vor_netz=vor_netz,
+                                     **({"nur_sicher": True} if nur_versand is True else {}))
+            if nur_versand is True and versand.get("ungeklaert"):
+                alarm_fn("versand_ungeklaert")         # out48: ungeklaerter Teil, Restpfad sendet nichts
             if versand.get("zf_zurueckgestellt"):
                 alarm_fn("zusammenfuehrung_zurueckgestellt")   # Komponente nicht schreibbar: Mensch prueft
                 for g in versand.get("zf_gruende", []):
@@ -1362,7 +1365,7 @@ def lauf(*, aktiv, ze, spool: S.Spool, kontroll_ordner, halt_ordner, zuteilung_p
         elif versand_vorbehalt[0] and not vorbehalt_entfernen():
             alarm_fn("vorbehalt_nicht_entfernt")       # bleibt liegen -> naechster Start haelt (konservativ)
         if nur_versand is True:
-            ende = "nur_versand"
+            ende = "versand_ungeklaert" if isinstance(versand, dict) and versand.get("ungeklaert") else "nur_versand"
         return {"zustand": ende, "raeume": len(raeume), "halt": halt or externer_halt[0] or _PROZESS_HALT is not None,
                 "halt_extern": externer_halt[0], "versand": versand,
                 "risiko": False, "health": health, "health_fehler": health_fehler,

@@ -100,6 +100,9 @@ class Einzellauf(unittest.TestCase):
         basis = dict(zustand="euler_ungeprueft", grund="anbieter_fehler")
         self.assertTrue(e.einzelraum_fehler(dict(basis, raumbeleg=True, voruebergehend=True)))
         self.assertTrue(e.einzelraum_fehler(dict(basis, raumbeleg=False, voruebergehend=True)))
+        self.assertTrue(e.einzelraum_fehler(dict(basis, grund="invalid_status", raumbeleg=False, voruebergehend=True)))
+        for grund in ("kontingent", "queue_failed", "freigabe_ungueltig"):
+            self.assertFalse(e.einzelraum_fehler(dict(basis, grund=grund, raumbeleg=False, voruebergehend=True)))
         for erg in (dict(basis, raumbeleg=True), dict(basis, raumbeleg=True, voruebergehend="ja"),
                     dict(basis, raumbeleg=True, voruebergehend=True, ende="normal_1000"),
                     dict(basis, grund="ablehnungshinweis", raumbeleg=False, voruebergehend=True),
@@ -145,15 +148,41 @@ class Verbindung(unittest.TestCase):
             self.assertEqual((stat["status_klasse"], stat["status_gruppe"], stat["status_voruebergehend"]),
                              ("feld_5xx", "status", True))
 
-    def test_unbekannter_zustand_haelt_wie_bisher(self, clock, connect):
+    def test_unbekannter_zustand_beendet_nur_den_versuch(self, clock, connect):
+        # Regel der Bauleitung 26.12.: unklarer Ausgang ohne Ablehnung -> kein Dauerhalt, Raum bleibt gebucht
         with tempfile.TemporaryDirectory() as tmp:
             out, room = self.einmal(connect, [dict(messages=[msg()]),
                                               dict(messages=[dict(type="room.status",
                                                                   data=dict(state="reconnecting"))])], tmp)
-            self.assertEqual((out["zustand"], out["grund"]), ("euler_ungeprueft", "anbieter_fehler"))
-            self.assertTrue((Path(tmp) / "GESPERRT.txt").exists())
-            self.assertTrue((Path(tmp) / "versuche.json.halt").exists())
+            self.assertEqual((out["zustand"], out["grund"], out["voruebergehend"]),
+                             ("euler_ungeprueft", "anbieter_fehler", True))
+            self.assertFalse((Path(tmp) / "GESPERRT.txt").exists())
+            self.assertFalse((Path(tmp) / "versuche.json.halt").exists())
+            self.assertEqual(len(json.loads((Path(tmp) / "versuche.json").read_text())["rooms"]), 1)
             self.assertEqual(room.lesestatistik["status_klasse"], "status_state_unbekannt")
+            self.assertFalse(room.lesestatistik["status_voruebergehend"])   # Diagnose: nicht eindeutig intern
+
+    def test_unlesbarer_rahmen_beendet_nur_den_versuch(self, clock, connect):
+        with tempfile.TemporaryDirectory() as tmp:
+            ws = MagicMock()
+            ws.recv.side_effect = ["kein json", T0637.Geschlossen(1000)]
+            connect.return_value.__enter__.return_value = ws
+            e.VersuchsBuch(Path(tmp) / "versuche.json").anlegen()
+            out = e.euler_einmal(context(), "test", "dummy", control_dir=tmp, approved=lambda *_: True,
+                                 watchlist=lambda: LIST, kontingent=lambda: True, enqueue=lambda _: True)
+            self.assertEqual((out["grund"], out.get("voruebergehend")), ("invalid_status", True))
+            self.assertFalse((Path(tmp) / "GESPERRT.txt").exists())
+
+    def test_schliesscode_ablehnung_haelt(self, clock, connect):
+        with tempfile.TemporaryDirectory() as tmp:
+            ws = MagicMock()
+            ws.recv.side_effect = [json.dumps(dict(messages=[msg()])), T0637.Geschlossen(4006)]
+            connect.return_value.__enter__.return_value = ws
+            e.VersuchsBuch(Path(tmp) / "versuche.json").anlegen()
+            out = e.euler_einmal(context(), "test", "dummy", control_dir=tmp, approved=lambda *_: True,
+                                 watchlist=lambda: LIST, kontingent=lambda: True, enqueue=lambda _: True)
+            self.assertNotIn("voruebergehend", out)
+            self.assertTrue((Path(tmp) / "GESPERRT.txt").exists())
 
     def test_sperrcode_dauerhalt(self, clock, connect):
         with tempfile.TemporaryDirectory() as tmp:
@@ -353,6 +382,90 @@ class Umdeutung(unittest.TestCase):
         self.assertFalse(exc.voruebergehend)
         exc = fehler(dict(type="workerInfo", data=dict(schemaVersion="v3", stats=dict(note="internal error"))))
         self.assertFalse(exc is not None and exc.voruebergehend)    # freies Feld: nie eindeutig intern
+
+
+class Out48(unittest.TestCase):
+    """Codex out48: Restversand ohne unvollstaendige Pruefung und ohne ungeklaerten Teil; echter euler_einmal-Weg."""
+    setUp = TA.Aufrufer.setUp
+    tearDown = TA.Aufrufer.tearDown
+    zuteilen = TA.Aufrufer.zuteilen
+    direkt = RestVersand.direkt
+
+    def test_unvollstaendige_pruefung_wird_nicht_gesendet(self):
+        self.zuteilen([TA.raum()])
+        self.direkt(TA.FakeZE(watch=False), senden=TA.Server(), freigabe=False)   # watch_complete False
+        self.zuteilen([])
+        self.assertEqual(len(list(self.spool.offen.glob("*.json"))), 1)
+        srv = TA.Server()
+        erg = self.direkt(TA.FakeZE(), senden=srv, nur_versand=True)
+        self.assertEqual(srv.ev | srv.mt, set())                    # kein Netzaufruf fuer dieses Buendel
+        self.assertEqual((erg["versand"]["zurueckgehalten"], erg["versand"]["bestaetigt"]), (1, 0))
+        self.assertEqual(len(list(self.spool.offen.glob("*.json"))), 1)
+
+    def test_ungeklaerter_teil_sperrt_restversand(self):
+        self.zuteilen([TA.raum()])
+        self.direkt(TA.FakeZE(), senden=TA.Server(), freigabe=False)
+        self.zuteilen([])
+        pfad = next(iter(self.spool.offen.glob("*.json")))
+        b = self.spool._lesen(pfad)
+        self.spool.quittung_schreiben(pfad, {"id": b["id"], "ergebnisse": {}, "versuche": 1, "unterwegs": 0, "gift": 0})
+        srv = TA.Server()
+        erg = self.direkt(TA.FakeZE(), senden=srv, nur_versand=True)
+        self.assertEqual(erg["zustand"], "versand_ungeklaert")
+        self.assertEqual(srv.ev | srv.mt, set())
+        self.assertIn("versand_ungeklaert", self.alarme)
+
+    def test_regulaerer_versand_unveraendert(self):
+        # ausserhalb des Restpfads gilt die bisherige Auswertung nach dem Netzaufruf (keine Verhaltensaenderung)
+        self.zuteilen([TA.raum()])
+        srv = TA.Server()
+        erg = self.direkt(TA.FakeZE(watch=False), senden=srv)
+        self.assertNotIn("zurueckgehalten", erg["versand"])
+
+
+@patch("websockets.sync.client.connect")
+@patch("zoe_euler.time.time_ns", return_value=NOW * 1000000)
+class EchterWeg(unittest.TestCase):
+    """out48 Punkt 3: voruebergehend kommt ueber den echten euler_einmal-Weg im Aufrufer an (kein Fake-Merkmal)."""
+    setUp = TA.Aufrufer.setUp
+    tearDown = TA.Aufrufer.tearDown
+    zuteilen = TA.Aufrufer.zuteilen
+    direkt = RestVersand.direkt
+
+    def frames(self, connect, status):
+        ws = MagicMock()
+        ws.recv.side_effect = [json.dumps(dict(messages=[msg()])),
+                               json.dumps(dict(messages=[dict(type="room.status", data=dict(state="connected",
+                                                                                            status=status))]))
+                               ] + [T0637.Geschlossen(1000)]
+        connect.return_value.__enter__.return_value = ws
+
+    def test_rueckgabe_traegt_voruebergehend(self, clock, connect):
+        self.frames(connect, 503)
+        with tempfile.TemporaryDirectory() as tmp:
+            e.VersuchsBuch(Path(tmp) / "versuche.json").anlegen()
+            out = e.euler_einmal(context(), "test", "dummy", control_dir=tmp, approved=lambda *_: True,
+                                 watchlist=lambda: LIST, kontingent=lambda: True, enqueue=lambda _: True)
+        self.assertIs(out.get("voruebergehend"), True)
+        self.assertTrue(e.anbieter_voruebergehend(out))
+
+    def test_aufrufer_mit_echtem_adapter_ohne_dauerhalt(self, clock, connect):
+        for status, halt in ((503, False), ("reconnecting", False), (403, True)):
+            with self.subTest(status=status):
+                self.setUp()
+                ws = MagicMock()
+                daten = (dict(state="connected", status=status) if type(status) is int else dict(state=status))
+                ws.recv.side_effect = [json.dumps(dict(messages=[msg()])),
+                                       json.dumps(dict(messages=[dict(type="room.status", data=daten)]))
+                                       ] + [T0637.Geschlossen(1000)]
+                connect.return_value.__enter__.return_value = ws
+                self.zuteilen([TA.raum()])
+                e.VersuchsBuch(self.kontroll / "versuche.json").anlegen()   # Ersteinrichtung wie im Betrieb
+                erg = self.direkt(e, senden=TA.Server())
+                self.assertEqual(erg["halt"], halt, erg)
+                self.assertEqual((self.halt_ordner / A.HALT_DATEI).exists(), halt)
+                self.assertEqual((self.kontroll / "GESPERRT.txt").exists(), halt)
+                self.tearDown()
 
 
 if __name__ == "__main__":

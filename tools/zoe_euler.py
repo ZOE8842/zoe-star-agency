@@ -859,6 +859,8 @@ STATUS_KLASSEN = ("status_state_unbekannt", "status_code_unbekannt", "fehlertyp"
 STATUS_GRUPPEN = ("status", "disconnect", "fehlertyp", "heartbeat", "workerInfo", "webcast", "rahmen", "sonstige")
 STATUS_FELDER = ("code", "status", "status_code", "statusCode", "httpStatus", "errorCode", "error", "errorMessage",
                  "state", "reason", "message", "data", "statusText", "detail", "listeneintrag", "typ", "sonstiges")
+# NUR DIAGNOSE (status_voruebergehend): eindeutig intern sind Meldungen, mit denen der Anbieter einen Serverfehler nennt.
+# Ueber den Halt entscheidet seit der Regel der Bauleitung 26.12. UNKLAR_OHNE_ABLEHNUNG (weiter unten).
 # Eindeutig intern und voruebergehend sind nur Meldungen, mit denen der Anbieter selbst einen Serverfehler nennt:
 # ein 5xx-Status (Serverseite, laut HTTP-Semantik kein Fehler der Anfrage) bzw. der Text internal/system/server
 # error in einem Status- oder Steuerfeld. Alle anderen Klassen (unbekannter Zustand oder Code, Fehlertyp ohne
@@ -1142,11 +1144,17 @@ def einzelraum_fehler(erg):
             and erg.get("raumbeleg") is False) or anbieter_voruebergehend(erg)
 
 
+# Unklare Ausgaenge eines Raumversuchs ohne jede Ablehnung (Regel der Bauleitung 26.12.): nur der Versuch endet
+# wrong_schema gehoert bewusst NICHT dazu: eine andere Schemaversion ist kein unklarer Einzelfall, sondern eine
+# belegte Unvertraeglichkeit, die jeden weiteren Raum ebenso traefe (Halt wie bisher, test_zoe_euler_0700).
+UNKLAR_OHNE_ABLEHNUNG = frozenset({"anbieter_fehler", "invalid_status", "source_stop_unknown", "verbindung_io"})
+
+
 def anbieter_voruebergehend(erg):
-    """ANBIETERFEHLER-0445: eindeutig interner, voruebergehender Anbieterfehler (VORUEBERGEHEND). Beendet nur den
-    laufenden Takt, kein Dauerhalt. Das Versuchsbuch behaelt den Raum (kein zweiter Versuch desselben Raums)."""
+    """Unklarer Ausgang ohne Ablehnung (UNKLAR_OHNE_ABLEHNUNG, Merkmal voruebergehend aus euler_einmal): beendet nur
+    den laufenden Versuch, kein Dauerhalt. Das Versuchsbuch behaelt den Raum (kein zweiter Versuch desselben Raums)."""
     return (isinstance(erg, dict) and erg.get("zustand") == "euler_ungeprueft" and erg.get("ende") is None
-            and erg.get("grund") == "anbieter_fehler" and erg.get("voruebergehend") is True
+            and erg.get("grund") in UNKLAR_OHNE_ABLEHNUNG and erg.get("voruebergehend") is True
             and erg.get("raumbeleg") in (True, False))
 
 
@@ -1533,13 +1541,14 @@ def euler_einmal(room, handle, api_key, *, control_dir, approved, watchlist, kon
                 if grund not in ("raum_gewechselt", "raum_beendet", "raum_getrennt", "antwort_unlesbar"):
                     grund = "transport_ohne_code"
                 erg = dict(zustand="euler_ungeprueft", grund=grund, raumbeleg=False)
-            except EulerAnbieterFehler as fehler:
-                # ANBIETERFEHLER-0445: nur eindeutig interne, voruebergehende Klassen ohne Dauerhalt; sonst wie bisher
-                if fehler.voruebergehend is True:
+            except EulerUngeprueft as fehler:
+                # Regel der Bauleitung (26.12., ueber 00): unklarer Ausgang OHNE Ablehnung beendet nur diesen Versuch
+                # und wird gemeldet, kein Dauerhalt; der Raum bleibt im Versuchsbuch, der naechste Takt nimmt einen
+                # anderen zulaessigen Raum. Ablehnungen (ablehnungshinweis, EulerAbgelehnt mit Code) halten weiter.
+                if str(fehler) in UNKLAR_OHNE_ABLEHNUNG:
                     stats = getattr(room, "stats", None)
                     beleg = stats.get("raumbeleg", 0) > 0 if isinstance(stats, Counter) else False
-                    erg = dict(zustand="euler_ungeprueft", grund="anbieter_fehler", raumbeleg=beleg,
-                               voruebergehend=True)
+                    erg = dict(zustand="euler_ungeprueft", grund=str(fehler), raumbeleg=beleg, voruebergehend=True)
                 else:
                     erg = fehler
             except BaseException as exc:  # auch Abbruch per Strg+C endet mit Zustand und Halt
@@ -1559,6 +1568,8 @@ def euler_einmal(room, handle, api_key, *, control_dir, approved, watchlist, kon
         if isinstance(erg, dict):
             aus = {k: erg[k] for k in ("zustand", "grund", "raumbeleg", "ereignisse", "observed", "diagnostics", "ende")
                    if k in erg}
+            if erg.get("voruebergehend") is True:      # out48 Punkt 3: sonst setzt der Aufrufer Dauerhalt
+                aus["voruebergehend"] = True
             if erg.get("roominfo_typen"):              # ROOMINFO-DIAGNOSE: nur Pfad/Typ, nur wenn vorhanden
                 aus["roominfo_typen"] = erg["roominfo_typen"]
             return aus
