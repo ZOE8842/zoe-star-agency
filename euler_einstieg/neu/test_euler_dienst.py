@@ -909,6 +909,11 @@ class RasterHaken(Basis):
             self.assertEqual(neu.count(zeile), 1)
             neu = neu.replace(zeile, "")
         neu = neu.replace(haken_block(), "")
+        neu = neu.replace('''            if r.get("source") != "euler":
+                continue
+            at = seen_to_utc(r)''', "            at = seen_to_utc(r)")
+        neu = neu.replace('feed_markt_zustand(dict(fr_stand, today_problem=fr_stand["problem"]), None, now)',
+                          "feed_markt_zustand(stats, fr_stand, now)")
         if "_ez_unsicher = set()" in neu:
             neu = neu.replace(", *, unsicher=None)", ")").replace(", unsicher=_ez_unsicher)", ")")
             neu = neu.replace("    _ez_unsicher = set()\n", "")
@@ -958,6 +963,14 @@ def _seen_to_utc(r: dict) -> datetime | None:
         de, fr = [folder / fmt.format(day) for fmt in (raster.FEED_FILE_FMT, raster.FR_FEED_FILE_FMT)]
         ok = dict(room_id=T.ROOM, source="euler", market="DE", sec_uid=CREATOR,
                   username="test_creator", host_id=T.HOST_ID, seen_at_utc=E.iso(T.NOW))
+        fremd = dict(ok, quelle="fr_suche")
+        del fremd["source"]
+        for datei in (de, fr):
+            datei.write_text(json.dumps(fremd) + "\n")
+        rows, stats = raster.read_feed(folder, 20, now)
+        self.assertEqual((rows, stats["newest"]), ([], None))
+        self.assertEqual(raster.read_fr_feed(folder, now), [])
+        self.assertIsNone(raster.fr_feed_stand(folder, now)["newest"])
         for datei in (de, fr):
             for zeit in (None, E.iso(T.NOW + 900_000), "0001-01-01T00:00:00+05:00"):
                 for rid in (T.ROOM, " "+T.ROOM+" ", "7000000000000000012"):

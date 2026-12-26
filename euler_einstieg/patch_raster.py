@@ -89,6 +89,15 @@ s = rep(s, '''    try:
         gespeichert = False
         print(f"# FEHLER: lokaler Zustand nach dem Senden nicht gespeichert ({type(e).__name__})", file=sys.stderr)
 ''' + HAKEN)
+# Die getrennte FR-Suche schreibt ebenfalls in die Tagesdatei. Sie darf weder
+# Scouting-Raeume beisteuern noch einen ausgefallenen Euler-Feed gesund melden.
+at = "            at = seen_to_utc(r)"
+assert s.count(at) == 3
+s = s.replace(at, '''            if r.get("source") != "euler":
+                continue
+''' + at)
+s = rep(s, "feed_markt_zustand(stats, fr_stand, now)",
+        'feed_markt_zustand(dict(fr_stand, today_problem=fr_stand["problem"]), None, now)')
 (HIER / "kopie").mkdir(exist_ok=True)
 (HIER / "kopie" / "live_raster_sync.py").write_bytes(s.replace("\n", "\r\n").encode("utf-8"))
 print("ok")
