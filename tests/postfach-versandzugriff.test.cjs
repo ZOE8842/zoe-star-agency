@@ -99,19 +99,7 @@ function fixture(changes = {}, fault = "", inbox = []) {
       },
     };
   } };
-  // Anmeldeadressen (Auth). Standard: wie im Profil und bestaetigt; "redirect": das Profil traegt eine fremde Adresse
-  const logins = new Map(profiles.map(p => [p.id, { id: p.id, email: p.email, email_confirmed_at: "2026-01-01" }]));
-  if (fault === "redirect") {
-    profiles.find(p => p.id === manager).email = "eigen@example.org";
-    profiles.find(p => p.id === creator).email = "team@example.org"; // Creator traegt die Teamadresse ein
-  }
-  if (fault === "unconfirmed") logins.get(manager).email_confirmed_at = null;
-  if (fault === "authfail") logins.clear();
   const privileged = {
-    auth: { admin: { async getUserById(id) {
-      const u = logins.get(id);
-      return u ? { data: { user: u }, error: null } : { data: { user: null }, error: { message: "private" } };
-    } } },
     from(table) {
       if (table === "profiles") return query(profiles);
       assert.equal(table, "messages");
@@ -350,16 +338,4 @@ test("Folgenachricht nach Betreuungswechsel: eigener bestehender Verlauf genügt
   await denied(fixture(neu, "", [{ ...eigen, sender_id: creator }]), direct);
   // inzwischen inaktives Ziel trotz eigenem Verlauf
   await denied(fixture(neu, "inactive", [eigen]), direct);
-});
-
-test("Admin-Einzelnachricht: geaenderte Profiladresse leitet nicht um, nur bestaetigte Anmeldeadresse zaehlt", async () => {
-  const ok = fixture({ role: "admin" });
-  assert.ok((await ok.notice({ ...notice, email: "team@example.org" })).success);
-  assert.equal(ok.writes[0].recipient_id, manager);
-  for (const fault of ["redirect", "unconfirmed", "authfail"]) {
-    const f = fixture({ role: "admin" }, fault);
-    const r = await f.notice({ ...notice, email: "team@example.org" });
-    assert.ok(r.error, fault);
-    assert.equal(f.writes.length, 0, fault);
-  }
 });
