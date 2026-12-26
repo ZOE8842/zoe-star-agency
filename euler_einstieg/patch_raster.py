@@ -45,8 +45,17 @@ s = rep(s, "def read_feed(feed_dir: Path, minutes: int, now: datetime)",
         "def read_feed(feed_dir: Path, minutes: int, now: datetime, *, unsicher=None)")
 s = rep(s, "def read_fr_feed(feed_dir: Path, now: datetime)",
         "def read_fr_feed(feed_dir: Path, now: datetime, *, unsicher=None)")
-merk = '''            if unsicher is not None and r.get("room_id") and (at is None or at > now):
-                unsicher.add(str(r["room_id"]))
+s = rep(s, "def seen_to_utc(r: dict) -> datetime | None:", '''def seen_to_utc(r: dict) -> datetime | None:
+    try:
+        return _seen_to_utc(r)
+    except (OverflowError, ValueError, OSError):
+        return None
+
+
+def _seen_to_utc(r: dict) -> datetime | None:''')
+merk = '''            if unsicher is not None and r.get("room_id") and (at is None or at > now
+                    or (at >= cutoff and (not isinstance(r.get("sec_uid"), str) or not r["sec_uid"].strip()))):
+                unsicher.add(str(r["room_id"]).strip())
 '''
 s = rep(s, '''            at = seen_to_utc(r)
             if at is None:
@@ -67,7 +76,7 @@ s = rep(s, "    rows, stats = read_feed(feed_dir, max(1, min(a.minutes, 120)), n
 s = rep(s, "    rows = rows + read_fr_feed(feed_dir, now)",
         '''    rows = rows + read_fr_feed(feed_dir, now, unsicher=_ez_unsicher)
     for _ez_row in rows:
-        if str(_ez_row.get("room_id")) in _ez_unsicher:
+        if str(_ez_row.get("room_id")).strip() in _ez_unsicher:
             _ez_row["host_widerspruch"] = True''')
 s = rep(s, '''    try:
         save_state(state)

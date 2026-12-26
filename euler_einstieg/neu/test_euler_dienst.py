@@ -912,11 +912,20 @@ class RasterHaken(Basis):
         if "_ez_unsicher = set()" in neu:
             neu = neu.replace(", *, unsicher=None)", ")").replace(", unsicher=_ez_unsicher)", ")")
             neu = neu.replace("    _ez_unsicher = set()\n", "")
-            neu = neu.replace('''            if unsicher is not None and r.get("room_id") and (at is None or at > now):
-                unsicher.add(str(r["room_id"]))
+            neu = neu.replace('''    try:
+        return _seen_to_utc(r)
+    except (OverflowError, ValueError, OSError):
+        return None
+
+
+def _seen_to_utc(r: dict) -> datetime | None:
+''', "")
+            neu = neu.replace('''            if unsicher is not None and r.get("room_id") and (at is None or at > now
+                    or (at >= cutoff and (not isinstance(r.get("sec_uid"), str) or not r["sec_uid"].strip()))):
+                unsicher.add(str(r["room_id"]).strip())
 ''', "")
             neu = neu.replace('''    for _ez_row in rows:
-        if str(_ez_row.get("room_id")) in _ez_unsicher:
+        if str(_ez_row.get("room_id")).strip() in _ez_unsicher:
             _ez_row["host_widerspruch"] = True
 ''', "")
             neu = neu.replace('''            if not isinstance(r, dict) or not r.get("room_id"):
@@ -950,8 +959,8 @@ class RasterHaken(Basis):
         ok = dict(room_id=T.ROOM, source="euler", market="DE", sec_uid=CREATOR,
                   username="test_creator", host_id=T.HOST_ID, seen_at_utc=E.iso(T.NOW))
         for datei in (de, fr):
-            for zeit in (None, E.iso(T.NOW + 900_000)):
-                for rid in (T.ROOM, "7000000000000000012"):
+            for zeit in (None, E.iso(T.NOW + 900_000), "0001-01-01T00:00:00+05:00"):
+                for rid in (T.ROOM, " "+T.ROOM+" ", "7000000000000000012"):
                     de.write_text(json.dumps(ok) + "\n")
                     fr.write_text("")
                     with datei.open("a") as out:
@@ -960,7 +969,15 @@ class RasterHaken(Basis):
                     exec(teil, ctx)
                     self.assertEqual(len(ctx["rows"]), 1)
                     result = Z._zeile(kandidat(), ctx["rows"], set(), now)
-                    self.assertEqual("host_beleg" in result, rid != T.ROOM)
+                    self.assertEqual("host_beleg" in result, rid.strip() != T.ROOM)
+        de.write_text(json.dumps(ok) + "\n")
+        for uid in (None, "", 0, False, "  "):
+            bad = dict(ok, room_id=" "+T.ROOM+" ", market="FR", sec_uid=uid, host_id="456")
+            fr.write_text(json.dumps(bad) + "\n")
+            ctx = dict(vars(raster), now=now, feed_dir=folder, a=types.SimpleNamespace(minutes=20))
+            exec(teil, ctx)
+            self.assertTrue(ctx["rows"][0]["host_widerspruch"])
+            self.assertNotIn("host_beleg", Z._zeile(kandidat(), ctx["rows"], set(), now))
 
     def test_namen_im_haken_nicht_lokal_in_main(self):
         import symtable

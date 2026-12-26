@@ -119,7 +119,7 @@ def _zeile(r: dict, rows, team_handles, jetzt: datetime) -> dict | None:
             s = x.get("_batch_at")
             return s if isinstance(s, datetime) and s.tzinfo is not None and s <= jetzt else None
         # Zeilen dieser room_id mit brauchbarer Zeit (Zukunft/ohne Zeitzone zaehlt wie bisher nicht, Mutation M24)
-        alle = [x for x in rows or () if isinstance(x, dict) and str(x.get("room_id") or "") == room]
+        alle = [x for x in rows or () if isinstance(x, dict) and str(x.get("room_id") or "").strip() == room]
         zeilen = [x for x in alle if _zeit(x) is not None]
         seen = [_zeit(x) for x in zeilen if "sec_uid" not in x or x["sec_uid"] == creator]
         status = datetime.fromisoformat(str(r.get("status_at")).replace("Z", "+00:00"))

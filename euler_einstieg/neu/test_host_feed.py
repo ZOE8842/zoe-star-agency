@@ -39,6 +39,8 @@ class HostFeed(unittest.TestCase):
             self.assertEqual(sorted(rotation), [0, 1])
 
     def test_conflicting_future_or_undated_owner(self):
+        conflict = dict(ROW, room_id=" " + ROOM + " ", _batch_at=None, host_widerspruch=True)
+        self.assertNotIn("host_beleg", z._zeile(ROOM_ROW, [ROW, conflict], set(), AT))
         for at in (None, AT.replace(tzinfo=None), AT + timedelta(seconds=2)):
             newer = dict(ROW, _batch_at=at, host_id="456", sec_uid="C"*24)
             for rows in ([ROW, newer], [newer, ROW]):
