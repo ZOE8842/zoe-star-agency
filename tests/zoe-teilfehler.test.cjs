@@ -45,6 +45,7 @@ function fake(market,fail,mode='error',snapshot,atTime=at,seen=atTime,extra={}){
    const ops=[]
    const obj=new Proxy({}, {get:(_,key)=>{
      if(key==='then')return (resolve,reject)=>{
+       if(name==='live_rooms' && cols==='creator_id' && extra.teamHistory) return resolve(extra.teamHistory(ops))
        const fails=name===fail || (fail==='history'&&cols.replace(/^id,/,'')==='market,creator_id,room_id,viewers_now,first_seen_at,measured_at') ||
          (fail==='optional'&&['live_room_events','live_alert_settings','live_alerts','scout_profiles'].includes(name))
        if(fails && mode==='reject')return reject(Error('test interruption'))
@@ -796,5 +797,36 @@ test('Jetzt LIVE verwendet bei einem Profil den Singular',async()=>{
    const r=await zoeQueryData(fake(market,null,'ok',snapshot),{market,view:'own',search:'',only:false,order:'diamonds',offset:0,limit:30},now,'test_viewer')
    assert.equal(r.ok,true)
    assert.ok(r.data.notice.includes(n+' '+(n===1?'Profil':'Profile')+'. Tageswerte'),r.data.notice)
+ }
+})
+
+test('Alarmverlauf prüft Team-IDs beider Märkte über volle 24 Stunden, auch ohne sichtbaren Raum',async()=>{
+ const past=h=>new Date(now-h*3600_000).toISOString()
+ const hit={market:'DE',creator_id:mark,handle:'fixture_1',created_at:past(13),checked_at:past(13)}
+ for(const mode of ['roster','older','timeout','partial','ok']){
+  let query
+  const sb=fake('DE',null,'ok',undefined,at,at,{
+    live_source_health:[{market:'DE',service:'scout_feed',state:'ok',last_success_at:past(1),reported_at:past(1)}],
+    live_alert_settings:{armed_at:past(25)},
+    live_rooms:mode==='roster'?[{market:'FR',is_team:true,source:'backstage',creator_id:mark,status_at:at}]:[],
+    live_alerts:[hit,{...hit,market:'FR'},{...hit,checked_at:null}],
+    teamHistory:ops=>{
+      query=ops
+      if(mode==='timeout')return {data:null,count:null,error:{code:'timeout'}}
+      if(mode==='partial')return {data:[],count:1,error:null}
+      if(mode==='older')return {data:[{creator_id:mark}],count:1,error:null}
+      return {data:[],count:0,error:null}
+    }
+  })
+  const r=await zoeQueryData(sb,{market:'DE',view:'live',search:'',only:false,order:'diamonds',offset:0,limit:30},now,'test_viewer')
+  assert.equal(r.ok,true)
+  assert.equal(r.data.alerts,null)
+  assert.deepEqual(r.data.alertHistory,mode==='ok'?[{handle:hit.handle,at:Date.parse(past(13))}]:undefined,mode)
+  if(mode==='roster'){assert.equal(query,undefined);continue}
+  assert.ok(query,mode+' '+r.data.notice+' '+r.data.liveReason+' '+JSON.stringify(r.data.alertState))
+  assert.deepEqual(query.find(([k])=>k==='gte')[1],['status_at',past(24)])
+  assert.deepEqual(query.find(([k])=>k==='in')[1],['creator_id',[mark]])
+  assert.deepEqual(query.filter(([k])=>k==='eq').map(x=>x[1]),[['is_team',true]])
+  assert.deepEqual(query.find(([k])=>k==='neq')[1],['source','test'])
  }
 })
