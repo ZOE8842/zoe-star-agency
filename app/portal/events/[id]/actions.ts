@@ -19,14 +19,24 @@ function refresh(eventId: string) {
   revalidatePath(`/portal/admin/events/${eventId}`);
 }
 
+type Db = Awaited<ReturnType<typeof getAuthedProfile>>["supabase"];
+
 // A14: Nach einem Konflikt den eigenen Stand frisch lesen. Erfolg nur, wenn die Zeile nachweislich aktiv ist.
-async function eigenerStand(
-  supabase: Awaited<ReturnType<typeof getAuthedProfile>>["supabase"], eventId: string, profileId: string,
-): Promise<string | null | undefined> {
-  const r = await supabase.from("event_signups").select("status")
-    .eq("event_id", eventId).eq("creator_id", profileId).maybeSingle();
-  if (r.error) return undefined;                        // unbekannt: nichts behaupten
-  return r.data ? String(r.data.status) : null;        // null = keine Anmeldung vorhanden
+// Codex out27: Während der Portalpause blendet portal_pause_gate (RESTRICTIVE, 0066) die eigene Anmeldung für
+// SELECT und DELETE aus; beide liefern dann fehlerfrei 0 Zeilen. Getrennte Freigabe-Abfragen davor und danach
+// belegen nicht, dass die Freigabe WÄHREND des Lesens bestand (Wechsel an/aus/an). Deshalb ein einziges Statement:
+// das eigene Profil (steht ebenfalls hinter portal_pause_gate) mit eingebetteter eigener Anmeldung zu diesem Event.
+// Ist das Profil sichtbar, galt die Freigabe in genau diesem Datenbank-Schnappschuss, und eine leere Einbettung
+// belegt echte Abwesenheit. Ist es nicht sichtbar oder die Antwort unklar: Stand unbekannt (undefined).
+async function eigenerStand(supabase: Db, eventId: string, profileId: string): Promise<string | null | undefined> {
+  const r = await supabase.from("profiles").select("id, event_signups(status)")
+    .eq("id", profileId).eq("event_signups.event_id", eventId).maybeSingle();
+  if (r.error || !r.data || r.data.id !== profileId) return undefined;   // ausgeblendet oder Fehler
+  const liste = (r.data as { event_signups?: unknown }).event_signups;
+  if (!Array.isArray(liste) || liste.length > 1) return undefined;        // unklar: nichts behaupten
+  if (liste.length === 0) return null;                                    // nachweislich keine Anmeldung
+  const status = (liste[0] as { status?: unknown } | null)?.status;
+  return typeof status === "string" ? status : undefined;
 }
 
 const aktiv = (s: string | null | undefined) => s === "signed" || s === "confirmed";

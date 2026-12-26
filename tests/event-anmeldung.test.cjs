@@ -10,23 +10,35 @@ const fileName=path.join(root,"app/portal/events/[id]/actions.ts");
 const {outputText}=ts.transpileModule(fs.readFileSync(fileName,"utf8"),{
   fileName,compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022},
 });
-function fixture({event={},profile={},allowed=true,existing=null,count=0,fault="",denied=false,parallel=null,keepOnDelete=false}={}){
+// pause: portal_pause_gate (RESTRICTIVE) blendet Profil und eigene Anmeldung für SELECT und DELETE aus
+// (fehlerfrei 0 Zeilen). snapshot: Ersatz für die Antwort der eingebetteten Abfrage profiles(id, event_signups(status))
+// (Funktion (signup) => {data, error}); ohne Angabe wie die Datenbank: Profil mit eingebetteter Anmeldung.
+function fixture({event={},profile={},allowed=true,existing=null,count=0,fault="",denied=false,parallel=null,keepOnDelete=false,
+  pause=false,snapshot=null}={}){
   const item={id:"e",status:"open",source:"agency",requires_registration:true,max_participants:2,
     target_categories:["Musik"],target_languages:["de"],visibility_mode:"selected",...event};
   const user={id:"u",role:"creator",creator_category:"Musik",language:"de",...profile};
   const calls=[],writes=[];
   let signup=existing;
-  const supabase={from(table){
+  const supabase={async rpc(name){throw Error("keine RPC erwartet: "+name)},from(table){
     calls.push(table);
     const filters={};
-    let op="read",payload;
+    let op="read",payload,auswahl;
     return {
-      select(){return this},eq(k,v){filters[k]=v;return this},in(k,vs){filters[k]=vs;return this},
+      select(s){auswahl=s;return this},eq(k,v){filters[k]=v;return this},in(k,vs){filters[k]=vs;return this},
       delete(){op="delete";return this},insert(p){op="insert";payload=p;return this},
       async single(){return this.maybeSingle()},
       async maybeSingle(){
         if(fault===table)return {error:{message:"internal"}};
         if(table==="events"){assert.equal(filters.id,"e");return {data:item}}
+        if(table==="profiles"){
+          // Codex out27: EIN Statement für Freigabe (Profil sichtbar) und eigene Anmeldung zu genau diesem Event
+          assert.equal(auswahl,"id, event_signups(status)");
+          assert.deepEqual(filters,{id:"u","event_signups.event_id":"e"});
+          if(snapshot)return snapshot(signup);
+          if(pause)return {data:null};
+          return {data:{id:"u",event_signups:signup?[{status:signup}]:[]}};
+        }
         if(table==="event_allowed_profiles"){
           assert.deepEqual(filters,{event_id:"e",profile_id:"u"});
           return {data:allowed?{event_id:"e"}:null};
@@ -42,6 +54,7 @@ function fixture({event={},profile={},allowed=true,existing=null,count=0,fault="
           signup="signed";writes.push(op);return {data:{id:"row"}};
         }
         assert.equal(filters.event_id,"e");assert.equal(filters.creator_id,"u");
+        if(pause)return {data:null};                    // Zeile ausgeblendet: weder gelöscht noch sichtbar
         if(op==="delete"){
           assert.deepEqual(filters.status,["signed","confirmed"]);
           if(fault==="deleteError")return {error:{message:"timeout"}};
@@ -127,6 +140,50 @@ test("A14: Nach Beginn klare Absage statt allgemeiner Meldung (Regeln 0099)",asy
   assert.equal(anderer.ok,false);assert.doesNotMatch(anderer.error,/begonnen/);
   const technisch=await fixture({existing:"signed",fault:"deleteError",event:vorbei}).leave();
   assert.equal(technisch.ok,false);assert.match(technisch.error,/nicht bestätigt/);
+});
+test("Codex out27: Portalpause blendet die Anmeldung aus, daraus folgt keine Stornierungsbestätigung",async()=>{
+  // Pause wird nach der Anmeldeprüfung aktiv: DELETE und SELECT liefern fehlerfrei 0 Zeilen, Anmeldung bleibt
+  for(const status of ["signed","confirmed"]){
+    const f=fixture({existing:status,pause:true});
+    const r=await f.leave();
+    assert.equal(r.ok,false,status);assert.equal(r.bereits,undefined);
+    assert.match(r.error,/nicht bestätigt/);assert.doesNotMatch(r.error,/internal/);
+    assert.equal(f.status,status);assert.deepEqual(f.writes,[]);
+    // Nachlesen in EINEM Statement über das Profil, kein getrenntes SELECT auf event_signups
+    assert.equal(f.calls.filter(c=>c==="profiles").length,1);
+    assert.equal(f.calls.filter(c=>c==="event_signups").length,1);          // nur das DELETE
+  }
+  // Unklare Antworten der Schnappschuss-Abfrage: nie eine Erfolgsmeldung
+  for(const [name,snapshot] of [
+    ["Fehler",()=>({data:null,error:{message:"internal"}})],
+    ["fremdes Profil",()=>({data:{id:"x",event_signups:[]},error:null})],
+    ["Einbettung fehlt",()=>({data:{id:"u"},error:null})],
+    ["Einbettung kein Feld",()=>({data:{id:"u",event_signups:null},error:null})],
+    ["zwei Anmeldungen",()=>({data:{id:"u",event_signups:[{status:"signed"},{status:"signed"}]},error:null})],
+    ["Status kein Text",()=>({data:{id:"u",event_signups:[{status:null}]},error:null})],
+  ]){
+    const f=fixture({existing:"signed",keepOnDelete:true,snapshot});
+    const r=await f.leave();
+    assert.equal(r.ok,false,name);assert.equal(r.bereits,undefined,name);
+  }
+  // Echte Abwesenheit: Profil sichtbar (Freigabe im selben Schnappschuss), Einbettung leer -> "bereits storniert"
+  const echt=fixture({existing:null});
+  assert.deepEqual(await echt.leave(),{ok:true,bereits:true});
+  // Wiederholungsfall der Anmeldung (23505): parallel angelegte, aber ausgeblendete Zeile ist kein Erfolg und
+  // keine Abwesenheit (Prüfer P3-4: aussagekräftig mit parallel "signed" und Pause)
+  const dupe=fixture({fault:"dupe",parallel:"signed",pause:true});
+  const j=await dupe.join();
+  assert.equal(j.ok,false);assert.equal(j.bereits,undefined);
+  // Ohne Pause wird dieselbe parallele Anmeldung als Wiederholung bestätigt
+  assert.deepEqual(await fixture({fault:"dupe",parallel:"signed"}).join(),{ok:true,bereits:true});
+  // Unklare Einbettung im Wiederholungsfall: weder Erfolg noch "nicht verfügbar", sondern Stand unklar
+  for(const [name,snapshot] of [
+    ["zwei Anmeldungen",()=>({data:{id:"u",event_signups:[{status:"signed"},{status:"signed"}]},error:null})],
+    ["Status kein Text",()=>({data:{id:"u",event_signups:[{status:null}]},error:null})],
+  ]){
+    const r=await fixture({fault:"dupe",parallel:"signed",snapshot}).join();
+    assert.equal(r.ok,false,name);assert.match(r.error,/nicht abgeschlossen/,name);
+  }
 });
 test("Anmelden und Stornieren ändern nur die eigene Zeile mit Bestätigung",async()=>{
   const f=fixture();
