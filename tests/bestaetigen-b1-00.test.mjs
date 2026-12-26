@@ -56,7 +56,7 @@ test('ui.js: nicht gefunden = warten; gefunden aber anderer Stand = Abbruch; Mar
   const bundle = read('public/zoe-ui/zoe.js')
   assert.ok(bundle.includes("const waiting='Prüfung angefordert. Noch nicht reserviert. Das kann mehr als 10 Minuten dauern und gelingt mit den aktuellen Prüffristen oft nicht."))
   assert.doesNotMatch(ui, /Bestätigung folgt automatisch/)       // kein Versprechen einer baldigen Bestaetigung
-  assert.match(read('components/zoe-ui/ZoeOverlay.tsx'), /zoe\.js\?v=97-verlauf/)
+  assert.match(read('components/zoe-ui/ZoeOverlay.tsx'), /zoe\.js\?v=98-komplett/)
 })
 
 test('zoeDecide: frisches verspaetetes Ergebnis wird erst geprueft, bevor die Anforderung erneuert wird', () => {

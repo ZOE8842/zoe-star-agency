@@ -240,7 +240,10 @@ function mount(el,api,opts={}){
  const links=Array.isArray(opts.links)?opts.links.filter(l=>l&&typeof l.href==='string'&&/^\/(?!\/)[A-Za-z0-9._\/?=&-]*$/.test(l.href)&&typeof l.label==='string').slice(0,10):[];
  const linkLine=l=>`<a class="line" href="${esc(l.href)}">${ic(l.icon||'ChevronLeft',21)}<div><strong>${esc(l.label)}</strong><small>${esc(l.sub||'')}</small></div>${ic('ChevronRight',18)}</a>`;
  const staleAfter=Number.isFinite(api.staleAfterMs)&&api.staleAfterMs>0?api.staleAfterMs:180000;
- const hhmm=t=>new Date(t).toLocaleTimeString('de-DE',{hour:'2-digit',minute:'2-digit'});
+ /* Komplettcheck 97 S7: alle Uhrzeiten in Berliner Zeit (nicht Gerätezeit). Liegt der Zeitpunkt nicht am heutigen
+    Berliner Tag, steht das Datum davor ("25.12. 22:12"), damit ein Stand von gestern nicht wie heute aussieht. */
+ const berlinTag=t=>new Date(t).toLocaleDateString('de-DE',{timeZone:'Europe/Berlin'});
+ const hhmm=t=>{const d=new Date(t);if(!Number.isFinite(d.getTime()))return '–';const hm=d.toLocaleTimeString('de-DE',{timeZone:'Europe/Berlin',hour:'2-digit',minute:'2-digit'});return berlinTag(d)===berlinTag(Date.now())?hm:d.toLocaleDateString('de-DE',{timeZone:'Europe/Berlin',day:'2-digit',month:'2-digit'})+' '+hm};
  const limit=24;
  const photo=p=>p.photo!=null&&api.demo?`<span class="portrait" style="--x:${p.photo%4*100/3}%;--y:${Math.floor(p.photo/4)*50}%"></span>`:p.avatar&&/^https:\/\//.test(p.avatar)?`<img class="portrait" src="${esc(p.avatar)}" alt="" referrerpolicy="no-referrer">`:`<span class="portrait placeholder">${esc(p.handle.slice(0,2).toUpperCase())}</span>`;
  const avatar=p=>`<span class="avatar">${photo(p)}</span>`;
@@ -323,6 +326,9 @@ function mount(el,api,opts={}){
  const bell=$('header .bell');
  if(bell)bell.disabled=!result;
  $('nav').innerHTML=[['today','LayoutDashboard','Dashboard'],['own','UsersRound','Creator'],['live','Radar','Scouting'],['mine','Bookmark','Auswahl'],['more','Menu','Mehr']].map(([v,k,t])=>btn(v==='more'?'more':'go-'+v,ic(k,22)+t,on(view,v)||v==='more'&&['push','master','off','hidden'].includes(view)?'on':'')).join('');
+ /* Komplettcheck 97 S6: aktiver Menüpunkt für Vorleseprogramme (Seitenleiste und untere Leiste).
+    "Mehr" ist aktiv, wenn die aktuelle Seite dort liegt: aria-current="true" statt "page". */
+ if(root.querySelectorAll)root.querySelectorAll('aside .navitem, nav button').forEach(b=>{if(b.classList&&b.classList.contains('on'))b.setAttribute('aria-current',b.dataset&&b.dataset.a==='more'?'true':'page');else if(b.removeAttribute)b.removeAttribute('aria-current')});
  }
  /* ANZEIGE-0632: Server setzt bestaetigung, wenn der aktuelle Raum nicht in der Masterliste steht */
  function nichtBestaetigbar(p){return p?.bestaetigung==='nicht_freigeschaltet'}
@@ -386,7 +392,7 @@ function mount(el,api,opts={}){
      ['Einladungsart (Prüfung)',p.invitation==='premium'?'Premium':p.invitation==='regular'?'Regulär':'nicht gemeldet'],['Quelle',quelleText(p)==='Master'?'Masterliste':quelleText(p)==='neu'?'neu aus dem Feed':'Backstage-Vorschlag'],
      ['Zuletzt gesichtet',seen],['LIVE',liveSeit(p)]];
    const b=p.beobachtet,bSeit=b&&Number.isFinite(b.seit)?new Date(b.seit).toLocaleDateString('de-DE',{timeZone:'Europe/Berlin',day:'2-digit',month:'2-digit'}):'';
-   /* FEHLERABSCHLUSS-0559 (Prüfer B P3): das Datum ist der früheste gespeicherte Raum (live_rooms), keine lückenlose Beobachtung */rows.push(['Gespeicherte LIVEs'+(bSeit?' ab '+bSeit:''),b?fmt(b.lives)+' LIVEs · Ø '+(b.avgZuschauer==null?'–':fmt(b.avgZuschauer))+' Zuschauer (Stichprobe)':'nicht belegt'],
+   /* FEHLERABSCHLUSS-0559 (Prüfer B P3): das Datum ist der früheste gespeicherte Raum (live_rooms), keine lückenlose Beobachtung */rows.push(['Erfasste LIVEs'+(bSeit?' ab '+bSeit:''),b?fmt(b.lives)+' LIVEs · Ø '+(b.avgZuschauer==null?'–':fmt(b.avgZuschauer))+' Zuschauer (Stichprobe)':'nicht belegt'],
      ['Follower (Masterliste)',p.masterProfile?fmt(p.masterProfile.follower):'nicht belegt'],['Diamanten 30 Tage','nicht belegt']);
    return '<h3>Prüfung</h3><div class="stats">'+rows.map(([k,v])=>`<div><small>${esc(k)}</small><strong>${esc(String(v))}</strong></div>`).join('')+'</div>'+
      '<small>* in der Liste: Einladungsart aus dem Backstage-Abgleich je Creator, nicht aus der Prüfung dieses LIVE.</small>';
@@ -444,7 +450,7 @@ function mount(el,api,opts={}){
  if(support!=='all'&&result.supportState==='missing')return '<div class="empty"><strong>Supporter-Daten nicht verfügbar</strong>'+(!api.demo&&view==='live'?watchlistLink:'')+btn('clear','Filter löschen','primary')+'</div>';
  if(!total&&view==='live'&&!api.demo&&support!=='all'){
    const kind=support==='gift'?'Geschenken':'Besuchen';
-   return '<div class="empty"><strong>Keine Treffer im Filter</strong><p>Hier erscheinen nur freie LIVE-Profile mit erfassten '+kind+' markierter Supporter. Deine gespeicherte Liste kannst du jederzeit öffnen.</p>'+watchlistLink+btn('clear','Filter löschen','primary')+'</div>';
+   return '<div class="empty"><strong>Keine Treffer im Filter</strong><p>Hier erscheinen nur freie LIVE-Profile mit erfassten '+kind+' markierter Supporter. Deine Supporter-Liste kannst du jederzeit öffnen.</p>'+watchlistLink+btn('clear','Filter löschen','primary')+'</div>';
  }
  if(view==='own'&&liveOnly&&!api.demo){
    const filtered=!!search||support!=='all';
@@ -586,7 +592,7 @@ function mount(el,api,opts={}){
     "Gegen Vorwoche", darunter ALLE Tageskennzahlen: Kennzahlen der jüngsten Messung
     (live_day_values.metrics, Vergleich = same_period laut Backstage, Zeitraum nicht belegt) und die
     Overview-Kacheln. Fehlende Werte "–" mit Grund, nie 0. Alle Fremdtexte über esc(). */
- const bhm=t=>Number.isFinite(t)?new Date(t).toLocaleTimeString('de-DE',{timeZone:'Europe/Berlin',hour:'2-digit',minute:'2-digit'}):'–';
+ const bhm=t=>Number.isFinite(t)?hhmm(t):'–';/* S7: Berliner Zeit, ab Tageswechsel mit Datum */
  function uval(v,unit){
  if(v==null||!Number.isFinite(Number(v)))return '–';
  const n=Number(v);
@@ -784,7 +790,7 @@ const restKeys=OV_KEYS.filter(k=>!replaced(k)&&k!=='liveNow'),rest=d?tilesFor(re
  const active=fresh&&result.alertState?.state==='aktiv';
  const available=active&&result.alertState.roomWs==='ok'&&Array.isArray(result.alerts)&&result.supportState!=='missing';
  const status=!active?'Verfügbarkeit prüfen':available?'Alarme aktiv · Raum verbunden':'Alarme aktiv · Erfassung prüfen';
- const saved=api.demo?'':'<a class="line" href="/portal/admin/scouting#supporter-watchlist">'+ic('Star',21)+'<div><strong>Gespeicherte Supporter</strong><small>Liste öffnen und verwalten</small></div>'+ic('ChevronRight',18)+'</a>';
+ const saved=api.demo?'':'<a class="line" href="/portal/admin/scouting#supporter-watchlist">'+ic('Star',21)+'<div><strong>Meine Supporter-Liste</strong><small>Liste öffnen und verwalten</small></div>'+ic('ChevronRight',18)+'</a>';
  const hints=api.demo?'':saved+line('alerts','Bell','Supporter-Hinweise',status);
  const hits=api.demo||(fresh&&Array.isArray(result.alerts)&&result.supportState!=='missing')
    ?line('showwatch','Gift','Geschenke von Supportern',api.demo||available||result.counts.watch>0?fmt(result.counts.watch)+' Profile mit Geschenken':'Geschenke ansehen'):'';
@@ -1351,7 +1357,7 @@ function visitDetails(m){
    '<small class="supnote">Der Eintritt belegt weder ein Geschenk noch die Aufenthaltsdauer.</small></details>';
 }
 // Die Auswertung enthält nur Ereignisse. Den Bestand zeigt die getrennte Watchlist.
-const watchlistLink='<a class="supwatch" href="/portal/admin/scouting#supporter-watchlist">Gespeicherte Supporter öffnen</a>';
+const watchlistLink='<a class="supwatch" href="/portal/admin/scouting#supporter-watchlist">Meine Supporter-Liste öffnen</a>';
 function supportSheet(res,current){
  const marks=res.markings||[];
  const opts=Object.entries(supFilters).map(([k,t])=>`<button data-a="sup-${k}" class="supopt ${current===k?'on':''}" aria-pressed="${current===k}">${esc(t)}</button>`).join('');
@@ -1370,7 +1376,7 @@ function supporterPanel(alerts, market, stale, st, history) {
     if(!saved.length)return '<p>Stand veraltet. Die Hinweise erscheinen wieder, sobald aktuelle Daten vorliegen.</p>'+watchlistLink;
     const when=new Intl.DateTimeFormat('de-DE',{timeZone:'Europe/Berlin',day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'});
     return '<p><strong>Stand veraltet</strong> · LIVE-Status und Verfügbarkeit unklar.</p>'+
-      '<p>Gespeicherte Treffer · bis zu 20 aus den letzten 24 Stunden · '+esc(market)+' · Berliner Zeit</p>'+
+      '<p>Frühere Treffer (24 Std.) · bis zu 20 · '+esc(market)+' · Berliner Zeit</p>'+
       saved.map(a=>'<div class="history"><strong>@'+esc(a.handle)+'</strong><time>'+esc(when.format(a.at))+'</time></div>').join('')+watchlistLink;
   }
   if (st?.state === 'nicht_verbunden') return '<p>LIVE-Daten nicht lesbar. Das heißt nicht, dass niemand geschenkt hat.</p>'+watchlistLink;
@@ -1385,7 +1391,7 @@ function supporterPanel(alerts, market, stale, st, history) {
     ? '<small class="supnote">'+fmt(st.gifts)+(st.gifts===1?' abgeschlossenes Geschenk':' abgeschlossene Geschenke')+' · '+fmt(st.visits)+(st.visits===1?' Besuch':' Besuche')+' · Raum verbunden</small>'
     : (st?.roomWs==='blocked'?supInactiveNote(st.roomWs)
     : '<p>Erfassung gestört. '+(st?.roomWs?esc(supWhy(st.roomWs).t):'Der Raumstatus fehlt.')+' Besuche und Geschenke können fehlen.</p>')+
-      (gespeichert?'<p>Gespeichert in den letzten 6 Stunden · '+gespeichert+'</p>':'');
+      (gespeichert?'<p>Erfasst in den letzten 6 Std. · '+gespeichert+'</p>':'');
   if (st?.state==='nicht_scharf') return '<p>Supporter-Hinweise sind noch nicht freigegeben (nicht scharfgeschaltet). Erfasste Ereignisse stehen im Profil und unter „Supporter“ neben der Suche.</p>'+lage+watchlistLink;
   // Der Verlauf ist kein Freigabekriterium für bereits serverseitig bestätigte Hinweise.
   const luecke=active&&st.roomWs!=='ok';
