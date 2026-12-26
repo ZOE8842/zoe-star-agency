@@ -145,6 +145,21 @@ class Abruf(unittest.TestCase):
         with self.assertRaises(f.FeedFehler):
             f.abrufen("DE", "", verbindung=Oeffner())
 
+    def test_sperrstatus_vor_dem_lesen_auch_wenn_lesen_scheitert(self):
+        from http.client import IncompleteRead
+
+        class KaputtesLesen(Antwort):
+            def read(self, n=-1):
+                raise IncompleteRead(b"")
+
+        for code in (401, 403, 429):
+            with self.subTest(code=code):
+                o = Oeffner(KaputtesLesen(b"", status=code), Antwort(huelle([raum()])))
+                with self.assertRaises(f.Abbruch) as ctx:
+                    f.abrufen("DE", SCHLUESSEL, verbindung=o)
+                self.assertEqual(ctx.exception.status, code)
+                self.assertEqual(o.geschlossen, 1)
+
     def test_weiterleitung_wird_nie_verfolgt(self):
         for code in (301, 302, 307, 308):
             with self.subTest(code=code):
@@ -277,6 +292,30 @@ class Schreiben(unittest.TestCase):
             self.assertEqual(f.schreiben(ordner, "AT", zeilen, spaet), 0)
             self.assertEqual(f.schreiben(ordner, "DE", [], spaet), 0)
 
+    def test_umleitung_und_nicht_kodierbares_werden_nie_geschrieben(self):
+        import os
+        with tempfile.TemporaryDirectory() as tmp:
+            ordner = Path(tmp)
+            # Einzelnes Surrogat im Namen: nur diese Zeile entfällt, die andere wird geschrieben
+            gut = f.zeile(raum(id_str="2", id=2), "DE", JETZT)
+            schlecht = f.zeile(raum(owner={"display_id": "a\ud800b"}), "DE", JETZT)
+            self.assertEqual(f.schreiben(ordner, "DE", [schlecht, gut], JETZT), 1)
+            # Tagesdatei ist kein normaler Ordnereintrag (hier ein Ordner): nichts schreiben
+            (ordner / "unter").mkdir()
+            (ordner / "unter" / "feed_live_seen_2026-12-26.jsonl").mkdir()
+            self.assertEqual(f.schreiben(ordner / "unter", "DE", [gut], JETZT), 0)
+            # Eltern mit Umleitung werden erkannt (Prüfung über lstat je Ebene)
+            from unittest.mock import patch
+            echt = os.lstat
+
+            class Umleitung:
+                st_mode = 0o040000
+                st_file_attributes = 0x400
+
+            with patch.object(f.os, "lstat", lambda p: Umleitung() if Path(p) == ordner else echt(p)):
+                self.assertFalse(f._ohne_umleitung(ordner / "unter"))
+            self.assertTrue(f._ohne_umleitung(ordner / "unter"))
+
     def test_umlaute_utf8_wie_scout_fetch(self):
         with tempfile.TemporaryDirectory() as tmp:
             z_ = f.zeile(raum(owner={"display_id": "Jürgen"}), "DE", JETZT)
@@ -371,13 +410,69 @@ class LaufUndHost(unittest.TestCase):
 
     def test_sperrmeldung_in_der_huelle_stoppt_sofort(self):
         for code in (401, 403, 429):
-            with self.subTest(code=code):
-                with self.assertRaises(f.Abbruch):
-                    f.auspacken({"code": code, "message": "gesperrt"})
-                o = Oeffner(Antwort({"code": code, "message": "gesperrt"}), Antwort(huelle([raum()])))
-                rc, _ = self.lauf(o)
-                self.assertEqual(rc, 3)
-                self.assertEqual(len(o.anfragen), 1)                    # keine Wiederholung, kein FR
+            for antwort in ({"code": code, "message": "gesperrt"}, huelle([raum()], status_code=code)):
+                with self.subTest(code=code, antwort=antwort):
+                    with self.assertRaises(f.Abbruch):
+                        f.auspacken(antwort)
+                    o = Oeffner(Antwort(antwort), Antwort(huelle([raum()])))
+                    rc, _ = self.lauf(o)
+                    self.assertEqual(rc, 3)
+                    self.assertEqual(len(o.anfragen), 1)                # keine Wiederholung, kein FR
+
+    def test_sperrstatus_mit_kaputtem_lesen_beendet_ganzen_lauf(self):
+        from http.client import IncompleteRead
+
+        class KaputtesLesen(Antwort):
+            def read(self, n=-1):
+                raise IncompleteRead(b"")
+
+        o = Oeffner(KaputtesLesen(b"", status=403), Antwort(huelle([raum(id_str="3", id=3)])))
+        rc, _ = self.lauf(o)
+        self.assertEqual(rc, 3)
+        self.assertEqual(len(o.anfragen), 1)
+        self.assertEqual(o.geschlossen, 1)
+
+    def test_rueckruf_kann_die_feed_zeilen_nicht_veraendern(self):
+        def veraendern(m, raeume):
+            for r in raeume:
+                r["id_str"] = "1"
+                r["owner"]["id_str"] = "2"
+                r["owner"]["sec_uid"] = "X" * 30
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        f.lauf(Path(self.tmp.name), SCHLUESSEL, ("DE",), 1, verbindung=Oeffner(Antwort(huelle([raum()]))),
+               schlafen=lambda s: None, uhr=lambda: JETZT, ausgabe=lambda s: None, on_rooms=veraendern)
+        zeile_, = self.datei("DE")
+        self.assertEqual((zeile_["room_id"], zeile_["host_id"], zeile_["sec_uid"]), (ROOM_ID, HOST_ID, SEC))
+
+    def test_schreibfehler_beendet_den_lauf_nicht_hart(self):
+        from unittest.mock import patch
+        ausgaben = []
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        echt = f.schreiben
+        aufrufe = []
+
+        def schreiben(ordner, market, zeilen, jetzt):
+            aufrufe.append(market)
+            if market == "DE":
+                raise OSError("laufwerk weg")
+            return echt(ordner, market, zeilen, jetzt)
+
+        with patch.object(f, "schreiben", schreiben):
+            rc = f.lauf(Path(self.tmp.name), SCHLUESSEL, ("DE", "FR"), 1,
+                        verbindung=Oeffner(Antwort(huelle([raum()])), Antwort(huelle([raum(id_str="3", id=3)]))),
+                        schlafen=lambda s: None, uhr=lambda: JETZT, ausgabe=ausgaben.append)
+        self.assertEqual(rc, 0)
+        self.assertEqual(aufrufe, ["DE", "FR"])                          # FR läuft trotz Fehler bei DE
+        self.assertEqual([r["room_id"] for r in self.datei("FR")], ["3"])
+        self.assertTrue(any("nicht geschrieben (OSError)" in a for a in ausgaben))
+        # Auch im Abbruchzweig bleibt der Rückgabewert 3
+        with patch.object(f, "schreiben", schreiben):
+            rc = f.lauf(Path(self.tmp.name), SCHLUESSEL, ("DE", "FR"), 2,
+                        verbindung=Oeffner(Antwort(huelle([raum()])), 429), schlafen=lambda s: None,
+                        uhr=lambda: JETZT, ausgabe=ausgaben.append)
+        self.assertEqual(rc, 3)
 
     def test_fehler_beendet_nur_den_markt_leer_ist_kein_erfolg(self):
         o = Oeffner(Antwort(b"kaputt"), Antwort(huelle([raum(id_str="3", id=3)])), Antwort(huelle([])))

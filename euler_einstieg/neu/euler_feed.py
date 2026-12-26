@@ -42,6 +42,7 @@ import argparse
 import json
 import os
 import re
+import stat
 import sys
 import time
 import urllib.parse
@@ -100,6 +101,10 @@ def abrufen(region: str, schluessel: str, verbindung=HTTPSConnection, timeout: f
         conn.request("GET", pfad(region), headers={"X-Api-Key": schluessel})
         antwort = conn.getresponse()
         status = antwort.status
+        # Codex R1 P2: Sperrstatus sofort auswerten, VOR dem Lesen des Inhalts. Scheitert das Lesen nach einem 403,
+        # bliebe es sonst ein FeedFehler und der andere Markt würde noch abgerufen. finally schließt trotzdem.
+        if status in ABBRUCH_HTTP:
+            raise Abbruch(status)
         roh = antwort.read(MAX_ANTWORT + 1)
     except (HTTPException, OSError, ValueError) as e:
         raise FeedFehler(type(e).__name__) from None          # kein Text mit Anfrage oder Kopf
@@ -109,8 +114,6 @@ def abrufen(region: str, schluessel: str, verbindung=HTTPSConnection, timeout: f
                 conn.close()
             except Exception:
                 pass
-    if status in ABBRUCH_HTTP:
-        raise Abbruch(status)
     if status != 200:
         raise FeedFehler(f"HTTP {status}")
     if len(roh) > MAX_ANTWORT:
@@ -133,7 +136,11 @@ def auspacken(antwort) -> list:
     innen = innen.get("data") if isinstance(innen, dict) else None
     if not isinstance(innen, dict):
         raise FeedFehler("Hülle: response.data")
-    # OFFEN: Doku-Beispiel 200, TikTok-Originalwert 0. Beide gelten als Erfolg, jeder andere Wert nicht.
+    # Codex R1 P2: Sperrcode auch im inneren status_code beendet den ganzen Lauf
+    innen_code = innen.get("status_code")
+    if innen_code in ABBRUCH_HTTP and not isinstance(innen_code, bool):
+        raise Abbruch(innen_code)
+    # Belegt 0 (echte Abrufe 26.12.), Doku-Beispiel 200. Beide gelten als Erfolg, jeder andere Wert nicht.
     if innen.get("status_code") not in (0, 200) or isinstance(innen.get("status_code"), bool):
         raise FeedFehler("Hülle: status_code")
     liste = innen.get("data")
@@ -241,36 +248,68 @@ def entdoppeln(zeilen: list) -> list:
     return list(erste.values())
 
 
+def _umgeleitet(st) -> bool:
+    return stat.S_ISLNK(st.st_mode) or bool(getattr(st, "st_file_attributes", 0) & 0x400)
+
+
 def _ohne_umleitung(ordner: Path) -> bool:
-    """Ordner existiert, ist ein echter Ordner und kein Symlink/Junction (wie euler_zuteilung._ohne_umleitung)."""
+    """Ordner und ALLE bestehenden Eltern ohne Symlink/Junction, der Ordner selbst existiert und ist ein Ordner
+    (wie euler_zuteilung._ohne_umleitung; Prüfer R1 P3-4)."""
     try:
-        import stat
-        st = os.lstat(ordner)
-        return stat.S_ISDIR(st.st_mode) and not stat.S_ISLNK(st.st_mode) \
-            and not (getattr(st, "st_file_attributes", 0) & 0x400)
+        p = Path(os.path.abspath(ordner))
+        for i, teil in enumerate([p, *p.parents]):
+            st = os.lstat(teil)
+            if _umgeleitet(st) or (i == 0 and not stat.S_ISDIR(st.st_mode)):
+                return False
+        return True
     except OSError:
         return False
 
 
+def _als_zeile(z: dict) -> bytes | None:
+    """Eine JSON-Zeile in UTF-8 oder None (z. B. einzelnes Surrogat-Zeichen im Namen: Zeile auslassen)."""
+    try:
+        return (json.dumps(z, ensure_ascii=False) + "\n").encode("utf-8")     # wie scout_fetch
+    except (UnicodeError, TypeError, ValueError):
+        return None
+
+
 def schreiben(ordner: Path, market: str, zeilen: list, jetzt: datetime) -> int:
     """Zeilen an die Tagesdatei des Markts anhängen; jede Zeile in EINEM os.write. Rückgabe: geschriebene Zeilen.
-    Der Ordner muss existieren (kein Anlegen, kein Schreiben über Umleitungen)."""
+    Der Ordner muss existieren (kein Anlegen, kein Schreiben über Umleitungen, auch nicht über eine umgeleitete
+    Tagesdatei). Nicht kodierbare Zeilen werden ausgelassen. OSError (z. B. Laufwerk weg) geht an den Aufrufer."""
     ordner = Path(ordner)
     if market not in DATEI or not zeilen or not _ohne_umleitung(ordner):
         return 0
     tag = jetzt.astimezone(BERLIN)
     pfad = ordner / DATEI[market].format(tag)
+    try:
+        if _umgeleitet(os.lstat(pfad)) or not stat.S_ISREG(os.lstat(pfad).st_mode):
+            return 0
+    except FileNotFoundError:
+        pass
+    daten = [d for d in (_als_zeile(z) for z in zeilen) if d is not None]
+    if not daten:
+        return 0
     fd = os.open(pfad, os.O_WRONLY | os.O_APPEND | os.O_CREAT | getattr(os, "O_BINARY", 0), 0o644)
     n = 0
     try:
-        for z in zeilen:
-            daten = (json.dumps(z, ensure_ascii=False) + "\n").encode("utf-8")     # wie scout_fetch
-            if os.write(fd, daten) != len(daten):
+        for d in daten:
+            if os.write(fd, d) != len(d):
                 break                                  # Teilzeile: Raster ignoriert sie als letzte Zeile
             n += 1
     finally:
         os.close(fd)
     return n
+
+
+def _sicher_schreiben(ordner, market, zeilen, jetzt, ausgabe) -> int:
+    """schreiben ohne harten Abbruch des Laufs (Prüfer R1 P3-3): Fehler nur mit Typ melden, 0 Zeilen."""
+    try:
+        return schreiben(ordner, market, zeilen, jetzt)
+    except OSError as e:
+        ausgabe(f"[euler-feed] {market}: nicht geschrieben ({type(e).__name__})")
+        return 0
 
 
 def lauf(ordner: Path, schluessel: str, maerkte=("DE", "FR"), stichproben: int = STICHPROBEN,
@@ -295,20 +334,23 @@ def lauf(ordner: Path, schluessel: str, maerkte=("DE", "FR"), stichproben: int =
                 raeume = auspacken(abrufen(REGION[market], schluessel, verbindung=verbindung))
             except Abbruch as e:
                 # Bereits Gesehenes dieses Markts trotzdem festhalten, dann den ganzen Lauf beenden
-                n = schreiben(ordner, market, entdoppeln(gesammelt), jetzt)
+                n = _sicher_schreiben(ordner, market, entdoppeln(gesammelt), jetzt, ausgabe)
                 ausgabe(f"[euler-feed] {market}: HTTP {e.status}, Lauf beendet ({n} Zeilen geschrieben)")
                 return 3
             except FeedFehler as e:
                 ausgabe(f"[euler-feed] {market}: Stichprobe {i + 1} unbrauchbar ({e})")
                 break
+            # Prüfer R1 P3-2: Feed-Zeilen VOR dem Rückruf bilden, damit ein Rückruf, der Räume verändert,
+            # room_id oder host_id nicht beeinflussen kann
+            neu = [z for z in (zeile(r, market, jetzt) for r in raeume) if z]
             if on_rooms is not None:
                 try:
                     on_rooms(market, raeume)
                 except Exception as e:                       # Rückruf darf die Feed-Mitschrift nie verhindern
                     ausgabe(f"[euler-feed] {market}: on_rooms fehlgeschlagen ({type(e).__name__})")
-            gesammelt.extend(z for z in (zeile(r, market, jetzt) for r in raeume) if z)
+            gesammelt.extend(neu)
         zeilen = entdoppeln(gesammelt)
-        n = schreiben(ordner, market, zeilen, jetzt)
+        n = _sicher_schreiben(ordner, market, zeilen, jetzt, ausgabe)
         geliefert = geliefert or n > 0
         ausgabe(f"[euler-feed] {market}: {len(zeilen)} Räume, {n} Zeilen geschrieben")
     return 0 if geliefert else 4
