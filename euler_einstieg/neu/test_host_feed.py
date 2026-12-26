@@ -23,6 +23,25 @@ ROW = dict(source="euler", market="DE", room_id=ROOM, sec_uid=HOST, username="@T
 
 
 class HostFeed(unittest.TestCase):
+    def test_scout_and_backstage_rooms(self):
+        def rank(rooms, team, pending, now, limit, runde):
+            return [r for r in rooms.values() if r.get("in_master")][:limit]
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp)
+            (path / "versuche.json").write_text('{"rooms":[],"pruefung_noetig":false}')
+            def choose(room, row=ROW):
+                return z.schreiben(path, {1:room}, set(), set(), AT, 0, rank, [row], AT)
+            for label in ("neu", "backstage"):
+                r = dict(ROOM_ROW, in_master=False, source="scout_feed", status="live", labels=[label])
+                self.assertEqual(choose(r), 1)
+                self.assertFalse(r["in_master"])
+                self.assertEqual(choose(r, dict(ROW, host_id=None)), 0)
+                self.assertEqual(choose(dict(r, status="ended")), 0)
+                self.assertEqual(choose(dict(r, labels=[])), 0)
+                self.assertEqual(choose(dict(r, source="other")), 0)
+            (path / "versuche.json").write_text(json.dumps(dict(rooms=["DE:"+ROOM], pruefung_noetig=False)))
+            self.assertEqual(choose(r), 0)
+
     def test_fr_master_in_de_feed(self):
         fr = dict(ROOM_ROW, market="FR", in_master=True)
         def proof(room, rows, team=()):

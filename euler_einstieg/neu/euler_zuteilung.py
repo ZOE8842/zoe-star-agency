@@ -216,14 +216,25 @@ def schreiben(kontroll, rooms, team_handles, pending, now, runde, waehlen, rows,
                       and str(r["room_id"]) not in gewaehlt}
             belegt = {k: r for k, r in gruppe.items()
                       if "host_beleg" in zeilen[(market, str(r["room_id"]))]}
-            for pool in (belegt, gruppe):
-                if not pool:
-                    continue
-                treffer = waehlen(pool, team_handles, pending, now, 1, runde=takt)
-                if treffer:
-                    auswahl.append(treffer[0])
-                    gewaehlt.add(str(treffer[0]["room_id"]))
-                    break
+            # B3: Auch neue Feed-Raeume und Backstage-Vorschlaege einbeziehen.
+            # Nur die lokale Auswahl ergaenzen, nie in_master oder Sichtbarkeit setzen.
+            neue = [r for r in belegt.values()
+                    if r.get("in_master") is False and r["handle"] not in (team_handles or ())
+                    and r.get("source") == "scout_feed" and r.get("status") == "live"
+                    and isinstance(r.get("labels"), list)
+                    and ("neu" in r["labels"] or "backstage" in r["labels"])]
+            def rang(r):
+                n = r.get("viewers_now")
+                return ((market, r["room_id"]) not in (pending or ()),
+                        -(n if type(n) is int else 0), str(r["room_id"]))
+            treffer = waehlen(belegt, team_handles, pending, now, 1, runde=takt) if belegt else []
+            if neue and (not treffer or takt % 3 == 2):
+                treffer = [min(neue, key=rang)]
+            if not treffer and gruppe and len(belegt) < len(gruppe):
+                treffer = waehlen(gruppe, team_handles, pending, now, 1, runde=takt)
+            if treffer:
+                auswahl.append(treffer[0])
+                gewaehlt.add(str(treffer[0]["room_id"]))
     finally:
         if hatte:
             waehlen.beide_gruppen = alt

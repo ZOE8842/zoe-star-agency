@@ -4,7 +4,7 @@ ZOE 00 integriert die Änderungen für den Haupt-PC. Das Dashboard zeigt die Ala
 
 - Der bestehende Scout ruft DE und FR alle fünf Minuten über Euler ab. Das Raster liest nur Euler-Sichtungen und läuft mit `--no-connect`.
 - Auf dem Haupt-PC ist genau eine Aufgabe `ZOE-Euler-Dienst` registriert. Sie läuft alle fünf Minuten, jeweils 165 Sekunden nach dem geplanten Rasterstart. Die Aufgabe hat zehn Minuten Zeit, um auch bei langsamen Antworten alle Daten zu übertragen. `IgnoreNew` verhindert parallele Läufe. Die XML-Vorlage bleibt beim Import zunächst deaktiviert.
-- Je Markt kommt pro Lauf bis zu ein geeigneter Raum für höchstens 60 Sekunden infrage. Die Auswahl beschränkt sich auf das Team und die Masterliste. Eine aktive Supporter-Liste bedeutet deshalb keine lückenlose Erfassung.
+- Pro Markt wird höchstens ein geeigneter Raum bis zu 60 Sekunden lang erfasst. Neben Team und Masterliste stehen neue Feed-Räume und Backstage-Vorschläge mit bestätigtem Euler-Host zur Auswahl. Sie kommen bei freien Plätzen sofort und bei voller Belegung in jedem dritten Takt zum Zug. Die Erfassung ist eine Stichprobe.
 - Ein regulär beendeter Raum ohne Beleg oder ein vorübergehender Transportfehler ohne Ablehnungscode beendet den aktuellen Lauf. Der nächste Takt kann andere Räume erfassen. Bereits versuchte Räume und die Kontingentbuchungen bleiben erhalten.
 - Bei einer Störung die letzte Bestätigung von `room_euler` je Markt prüfen. Eine alte Statusmeldung des früheren Lesers sagt nichts über den aktuellen Zustand bei Euler aus. Keine automatische Rückkehr zum Direktleser.
 
