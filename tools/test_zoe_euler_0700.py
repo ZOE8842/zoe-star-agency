@@ -141,6 +141,24 @@ class TestEinzellaeufer(unittest.TestCase):
         self.assertFalse((self.euler / "versuche.json.halt").exists())
         self.assertEqual(connect.call_count, 1)
 
+    def test_transport_mit_status_im_text_bleibt_halt(self, clock, connect):
+        exc = ConnectionError("Beispiel")
+        exc.__cause__ = TimeoutError("HTTP 403 Forbidden")
+        connect.side_effect = exc
+        out = self.lauf()
+        self.assertEqual(out["grund"], "ablehnungshinweis")
+        self.assertTrue((self.euler / "GESPERRT.txt").exists())
+        self.assertTrue((self.euler / "versuche.json.halt").exists())
+        self.assertEqual(connect.call_count, 1)
+
+    def test_ablehnung_reason_und_sent(self, clock, connect):
+        from types import SimpleNamespace
+        exc = ConnectionError("test")
+        exc.sent = SimpleNamespace(code=4403)
+        self.assertTrue(e._ablehnung_in_kette(exc))
+        exc.sent = SimpleNamespace(code=1000, reason="rate limit")
+        self.assertTrue(e._ablehnung_in_kette(exc))
+
     def test_ohne_beleg_kein_dauerhalt_eigene_sperre_bleibt(self, clock, connect):
         ws = MagicMock()
         ws.recv.side_effect = [Geschlossen(4404)]

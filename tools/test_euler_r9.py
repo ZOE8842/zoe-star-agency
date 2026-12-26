@@ -151,6 +151,7 @@ class R9Pruefer(TA.Aufrufer):
         erg = self.lauf(ze)
         self.assertEqual(ze.aufrufe, 1)
         self.assertFalse(erg["halt"])
+        self.assertEqual(erg["zustand"], "transport_ohne_code")
         self.assertFalse((self.halt_ordner / A.HALT_DATEI).exists())
         self.assertFalse((self.kontroll / A.HALT_DATEI).exists())
 

@@ -747,6 +747,33 @@ def zustand(exc_or_result):
     return getattr(exc_or_result, "zustand", "euler_ungeprueft")
 
 
+def _ablehnung_in_kette(exc):
+    """Kein Klartext nach aussen. Auch verpackte Sperrsignale vor normalem Ende erkennen."""
+    offen, gesehen = [exc], set()
+    muster = r"(?i)\b(?:401|402|403|429|unauthori[sz]ed|forbidden|denied|blocked|banned|rejected|quota|throttled)\b|rate[ _-]?limit|too many requests|invalid[ _-]?(?:api[ _-]?)?(?:key|token)|device[ _-]?blocked"
+    while offen:
+        e = offen.pop()
+        if e is None or id(e) in gesehen:
+            continue
+        gesehen.add(id(e))
+        if len(gesehen) > 24:
+            return True
+        for obj in (e, getattr(e, "rcvd", None), getattr(e, "sent", None), getattr(e, "response", None)):
+            if obj is None:
+                continue
+            for name in ("code", "status_code", "status"):
+                code = getattr(obj, name, None)
+                if isinstance(code, (int, str)) and str(code).isdigit():
+                    if 400 <= int(code) <= 499 or (4000 <= int(code) <= 4999 and int(code) not in NORMALES_ENDE):
+                        return True
+            if re.search(muster, str(getattr(obj, "reason", ""))):
+                return True
+        if re.search(muster, str(e)):
+            return True
+        offen.extend((e.__cause__, e.__context__))
+    return False
+
+
 class EulerTransportFehler(EulerUngeprueft):
     """Einzelverbindung ohne HTTP- oder WS-Ablehnung. Kein Wiederholen dieses Raums."""
 
@@ -974,6 +1001,8 @@ def probe(room, handle, api_key, *, control_dir, approved, reserve_once, watchli
         code = getattr(getattr(exc, "rcvd", None), "code", None)
         if code is None:
             code = getattr(getattr(exc, "response", None), "status_code", None)
+        if (code is None or code in NORMALES_ENDE) and _ablehnung_in_kette(exc):
+            raise EulerUngeprueft("ablehnungshinweis") from None
         if type(code) is int and opened and code in NORMALES_ENDE:
             # Abgleich 04 (BEFUND_EULER_WS 6.8): 1000 NORMAL, 4005 STREAM_END, 4404 NOT_LIVE sind keine
             # Ablehnung. Die Verbindung bestand und endete regulaer: Zustand "verbunden" mit Ende-Grund.
@@ -990,7 +1019,7 @@ def probe(room, handle, api_key, *, control_dir, approved, reserve_once, watchli
     return ergebnis()
 
 
-FESTE_GRUENDE = frozenset({"freigabe_ungueltig", "no_queue", "queue_failed", "locked_or_unauthorized", "stopped", "empty_watchlist", "no_attempt", "andere_instanz",
+FESTE_GRUENDE = frozenset({"ablehnungshinweis", "freigabe_ungueltig", "no_queue", "queue_failed", "locked_or_unauthorized", "stopped", "empty_watchlist", "no_attempt", "andere_instanz",
                            "kontrollordner", "source_stop_unknown", "invalid_session", "invalid_frist"})
 
 

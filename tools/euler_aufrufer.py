@@ -996,6 +996,9 @@ def lauf(*, aktiv, ze, spool: S.Spool, kontroll_ordner, halt_ordner, zuteilung_p
                 # Nur den aktuellen Lauf beenden. Im naechsten Takt einen anderen
                 # Raum erlauben. Die Versuchs- und Kontingentbuchung bleibt bestehen.
                 halt = not einzelraum
+                if einzelraum:
+                    ende = erg["grund"]
+                    _sicher(lambda: alarm_fn(ende), None)
                 break
         for info in markt.values():
             if info["soll"] and info["zustand"] is None:
