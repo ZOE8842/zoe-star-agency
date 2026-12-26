@@ -235,6 +235,8 @@ export function PushLink() {
               <form id="slots" className="card" onSubmit={check}>
                 {account}
                 {!state.open && !state.preview && <p className="warn">{T.closed}</p>}
+                {/* Push 26.12.: nur der Eintrag über den Link zählt (bisher nur DE) */}
+                {"linkOnly" in T && <p className="note">{T.linkOnly}</p>}
                 {/* 1.3: gemeinsame Eingabe (components/planung/PushFields). Kontrollierter Wert = eigene Antwort aus 0070;
                     gespeichert wird nur über /api/push-link, keine zweite Speicherung. */}
                 <PushFields language={lang} dates={dates.days} value={{ times, skip }}
