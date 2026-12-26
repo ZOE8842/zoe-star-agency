@@ -926,7 +926,7 @@ export function buildBoard(data: LiveData, now: number): BoardView {
     markets[m] = {
       ...feedStatus(data, m, now, shown),
       scoutEmpty,
-      // ENTWURF Euler: eigene Euler-Zustandsmeldung hat Vorrang, sonst room_ws wie bisher
+      // Feldname im Board beibehalten, Erfassungsstatus ausschließlich von Euler.
       roomWs: captureState(data.health, m, now),
       team: teamState,
       teamScrapedAt: data.teamBackstage.find((t) => t.market === m)?.scrapedAt ?? null,

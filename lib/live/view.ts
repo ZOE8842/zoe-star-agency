@@ -224,75 +224,23 @@ function hasOpenRealError(own: HealthRow[]): boolean {
   );
 }
 
-/**
- * ENTWURF Euler (Codex EULER-WERT-0901 Punkt 4): Zustand der Supporter-Erfassung je Markt.
- * Meldet der Euler-Adapter eigene Zeilen (service "room_euler"), bestimmt DIESE die Anzeige: so ueberlagert
- * eine alte Sperre des alten Lesers (room_ws, auch ALL) keinen neuen Euler-Stand. Eigene Euler-Sperren,
- * Fehler und veraltete Meldungen bleiben sichtbar (sourceState: blocked vor allem anderen, dann Alter).
- * Ohne Euler-Zeile gilt unveraendert room_ws (heutiges Verhalten).
- */
-export const EULER_ABANDON_MS = 60 * 60_000; // Euler meldet so lange nichts mehr -> gilt als abgeschaltet (Rueckweg)
-export const WS_BLOCK_FRESH_MS = 30 * 60_000; // frische Sperre des alten Lesers bleibt immer sichtbar
-// Pruefer A P3 (Folge-Update): Euler-Zeit mehr als so weit in der Zukunft = Uhr des Adapters geht vor -> nie "ok"
 export const EULER_FUTURE_TOLERANCE_MS = 60_000;
 
+/** Im Scouting belegt nur der Euler-Dienst die Erfassung des jeweiligen Markts.
+ * room_ws bleibt als Speicherformat für Messwerte erhalten, ist aber keine Statusquelle.
+ */
 export function captureState(rows: HealthRow[], market: string, now: number): SourceState {
-  const ws = sourceState(rows, "room_ws", market, now);
-  // Pruefer-B P3: eine ALL-Zeile darf nur sperren, nie "ok" fuer alle Maerkte behaupten
-  // Pruefer-B P3 / Codex-P2 (759afdf): eine ALL-Zeile zaehlt NUR als Sperre, nie als ok oder degraded-Erfolg
-  // Folgecommit 5bb924f (Pruefer B P2): gibt es eine eigene Markt-Zeile, zaehlt auch eine ALL-Zeile mit error
-  // (globaler Ausfall) mit und verhindert Markt-ok. ALL degraded (Teilabdeckung anderer Maerkte) bleibt wie bisher
-  // ohne Wirkung; ohne Markt-Zeile zaehlt ALL weiterhin nur als Sperre (sonst wie room_ws).
-  const mkt = rows.filter((r) => r.service === "room_euler" && r.market === market);
-  const allRows = rows.filter((r) => r.service === "room_euler" && r.market === "ALL"
-    && (r.state === "blocked" || (mkt.length > 0 && r.state === "error")));
-  const own = [...mkt, ...allRows];
-  const lastReport = Math.max(...own.map((r) => r.reportedAt ?? r.lastSuccessAt ?? r.lastErrorAt ?? -Infinity));
-  const eulerBlocked = own.some((r) => r.state === "blocked");
-  // Pruefer-2 P2 (Rueckweg): Euler-Zeilen werden nie geloescht; meldet Euler 60 Min. nichts, gilt wieder room_ws
-  // Codex-P2 (d65b94d): eine Euler-Sperre (auch ALL) verschwindet NICHT durch Alter; nur ohne Sperre gilt der
-  // 60-Minuten-Rueckweg. Aufheben: Mensch setzt den Halt zurueck, Euler meldet dann lokale_startsperre/lokal.
-  // Folgecommit 5bb924f (Pruefer A/B P3): eine Sperre ohne Zeitstempel bleibt Sperre (kein Rueckweg).
-  // Aura 26.12. (nur Euler): ohne jede Euler-Meldung ist ein nur veralteter room_ws-Stand kein Datenstand der
-  // neuen Quelle. Statt "Datenstand veraltet" heißt das: Raumdaten über Euler, noch nicht verbunden.
-  // Sperren, Fehler und ein aktiver room_ws-Stand bleiben unverändert sichtbar.
-  if (!own.length) return ws === "stale" ? "not_connected" : ws;
-  // Oberchat 24.12. (Uhr-Fix a): dieser Rueckweg steht VOR der Zukunftspruefung (bewusst aus = room_ws,
-  // auch bei vorgehender Uhr). Bedingungen unveraendert.
-  // Pruefer-B P2 (Rueckweg): meldet Euler zuletzt die eigene lokale Sperre, ist Euler bewusst aus -> room_ws
-  // Pruefer-B P2/P3: nur eine echte lokale Sperre (degraded + fester Grund) ist der Rueckweg, und nur wenn keine
-  // Euler-Zeile (auch ALL) blocked ist. Gleichstand der Zeiten -> keine Rueckweg-Annahme (fail-closed).
-  const t = (r: HealthRow) => r.reportedAt ?? r.lastSuccessAt ?? r.lastErrorAt ?? -Infinity;
-  const newestAt = Math.max(...own.map(t));
-  const newest = own.filter((r) => t(r) === newestAt);
-  if (!own.some((r) => r.state === "blocked")
-      && newest.every((r) => r.state === "degraded" && r.lastErrorKind === "lokale_startsperre")) return ws;
-  // Pruefer A P3 (Folge-Update): geht die Adapter-Uhr vor, waere "ok" bis zur Zukunftszeit sichtbar und
-  // live_ingest (0068) ueberschreibt spaetere echte Fehler erst danach. Fail-closed: nicht erreichbar;
-  // eine Sperre (Euler oder frische/alte room_ws-Sperre) bleibt Sperre.
-  const future = own.some((r) => [r.reportedAt, r.lastSuccessAt, r.lastErrorAt]
-    .some((x) => x != null && x > now + EULER_FUTURE_TOLERANCE_MS));
-  if (future && !eulerBlocked) return ws === "blocked" ? "blocked" : "unreachable";
-  if (!eulerBlocked && (!Number.isFinite(lastReport) || now - lastReport > EULER_ABANDON_MS)) return ws;
-  const euler = sourceState(rows.filter((r) => r.service !== "room_euler" || own.includes(r)), "room_euler", market, now);
-  if (ws === "blocked") {
-    // Pruefer-2 P2: eine FRISCHE Sperre des alten Lesers bleibt sichtbar. Massgeblich ist der Zeitpunkt der Sperre
-    // (last_error_at), nicht reported_at: der Raster meldet die alte Sperre von 04:56 bei jedem Lauf erneut.
-    const blockAt = Math.max(...rows
-      .filter((r) => r.service === "room_ws" && r.state === "blocked" && (r.market === market || r.market === "ALL"))
-      .map((r) => r.lastErrorAt ?? r.reportedAt ?? -Infinity));
-    // Codex-P2 (7b31b43): letzter Euler-Erfolg zaehlt unabhaengig vom aktuellen Zustand
-    // Folgecommit 5bb924f (Pruefer B P3): ein Erfolg in der Zukunft (Uhr des Adapters) zaehlt nicht
-    // Folgecommit 17630bc (Codex P2): nur marktbezogene Erfolge heben eine Sperre auf, nie ein Erfolg aus ALL
-    const eulerOk = Math.max(...mkt.map((r) => (r.lastSuccessAt != null && r.lastSuccessAt <= now ? r.lastSuccessAt : -Infinity)));
-    if (!Number.isFinite(blockAt) || now - blockAt <= WS_BLOCK_FRESH_MS || blockAt >= eulerOk) return "blocked";
-  }
-  // EULER-ABDECKUNG-1000: live_ingest behaelt bei gleicher Zeit den alten Erfolg (last_success_at = last_error_at),
-  // dann sieht healthBase "ok". Teilabdeckung/kein Import ist trotzdem kein Erfolg: jede eigene Zeile, die nicht
-  // "ok" meldet (Markt; ALL zaehlt hier nur als Sperre und ist oben schon blocked), verhindert Markt-ok.
-  // Pruefer-B P3 (b8de801): auch eine aeltere Nicht-ok-Zeile ist "nicht erreichbar", nicht nur "veraltet"
-  if ((euler === "ok" || euler === "stale") && own.some((r) => r.state !== "ok")) return "unreachable";
-  return euler;
+  // Globale Fehler und Sperren betreffen beide Märkte. Ein globaler Erfolg
+  // oder die Teilabdeckung eines anderen Markts sagt dagegen nichts über diesen Markt.
+  const own = rows.filter((r) => r.service === "room_euler" && (
+    r.market === market || (r.market === "ALL" && (r.state === "blocked" || r.state === "error"))
+  ));
+  if (own.some((r) => r.state === "blocked")) return "blocked";
+  // Auch bei Zeitgleichheit mit einem Erfolg kann der Import ausgefallen sein.
+  if (own.some((r) => r.state !== "ok")) return "unreachable";
+  if (own.some((r) => [r.reportedAt, r.lastSuccessAt, r.lastErrorAt]
+    .some((x) => x != null && x > now + EULER_FUTURE_TOLERANCE_MS))) return "unreachable";
+  return sourceState(own, "room_euler", market, now);
 }
 
 function healthBase(own: HealthRow[], now: number, staleMs: number): SourceState {
