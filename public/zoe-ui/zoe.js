@@ -1459,10 +1459,12 @@ function diaTitle(p){
 }
 // Karten-Korrektur P1-2: Messzeit je Wert in Berliner Zeit (HH:MM). Wert aus der Raumzeile
 // statt aus dem Team-Stand wird benannt. Ohne Wert kein Text.
+// Komplettcheck 97 S7 / Codex out67: wie hhmm in ui.js Berliner Zeit, ab Tageswechsel mit Datum
+function berlinHm(t){const d=new Date(t);if(!Number.isFinite(d.getTime()))return 'unbekannt';const tag=x=>new Date(x).toLocaleDateString('de-DE',{timeZone:'Europe/Berlin'});const hm=d.toLocaleTimeString('de-DE',{timeZone:'Europe/Berlin',hour:'2-digit',minute:'2-digit'});return tag(d)===tag(Date.now())?hm:d.toLocaleDateString('de-DE',{timeZone:'Europe/Berlin',day:'2-digit',month:'2-digit'})+' '+hm}
 function standText(p,key){
  const s=p&&p.stand&&p.stand[key];
  if(!s)return '';
- const hm=Number.isFinite(s.at)?new Date(s.at).toLocaleTimeString('de-DE',{timeZone:'Europe/Berlin',hour:'2-digit',minute:'2-digit'}):'unbekannt';
+ const hm=Number.isFinite(s.at)?berlinHm(s.at):'unbekannt';
  if(s.src==='start')return 'aus Startzeit berechnet';
  // P1-1: Feldwert aus einer aelteren Messzeile als der juengsten des Raums
  return (s.src==='room'?'aus Raummeldung, ':'')+(s.older?'älterer Wert, ':'')+(s.src==='room'?'Stand ':'Stand ')+hm;
