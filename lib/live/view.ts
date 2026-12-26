@@ -253,7 +253,10 @@ export function captureState(rows: HealthRow[], market: string, now: number): So
   // Codex-P2 (d65b94d): eine Euler-Sperre (auch ALL) verschwindet NICHT durch Alter; nur ohne Sperre gilt der
   // 60-Minuten-Rueckweg. Aufheben: Mensch setzt den Halt zurueck, Euler meldet dann lokale_startsperre/lokal.
   // Folgecommit 5bb924f (Pruefer A/B P3): eine Sperre ohne Zeitstempel bleibt Sperre (kein Rueckweg).
-  if (!own.length) return ws;
+  // Aura 26.12. (nur Euler): ohne jede Euler-Meldung ist ein nur veralteter room_ws-Stand kein Datenstand der
+  // neuen Quelle. Statt "Datenstand veraltet" heißt das: Raumdaten über Euler, noch nicht verbunden.
+  // Sperren, Fehler und ein aktiver room_ws-Stand bleiben unverändert sichtbar.
+  if (!own.length) return ws === "stale" ? "not_connected" : ws;
   // Oberchat 24.12. (Uhr-Fix a): dieser Rueckweg steht VOR der Zukunftspruefung (bewusst aus = room_ws,
   // auch bei vorgehender Uhr). Bedingungen unveraendert.
   // Pruefer-B P2 (Rueckweg): meldet Euler zuletzt die eigene lokale Sperre, ist Euler bewusst aus -> room_ws

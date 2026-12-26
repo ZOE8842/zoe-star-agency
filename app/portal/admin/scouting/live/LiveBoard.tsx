@@ -239,7 +239,8 @@ function StatusBar({
               Feed: {sourceLabel(s.feed, board.generatedAt)}
             </span>
             <span className="text-cream/60">letzter Abgleich {hhmm(s.lastSuccessAt)} Uhr</span>
-            <span className="text-cream/60">Raumdaten: {sourceLabel(s.roomWs)}</span>
+            {/* Aura 26.12.: Raumdaten nur über Euler; ohne Meldung "über Euler, noch nicht verbunden" */}
+            <span className="text-cream/60">Raumdaten: {s.roomWs === "not_connected" ? "über Euler, noch nicht verbunden" : sourceLabel(s.roomWs)}</span>
             {s.roomsSeen !== null && <span className="text-cream/60">{s.roomsSeen} Räume im letzten Stapel</span>}
             {s.note && <span className="text-cream/50 basis-full">{s.note}</span>}
             <span className={`basis-full ${s.team === "ok" ? "text-cream/60" : "text-amber-300"}`}>

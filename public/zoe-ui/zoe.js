@@ -1305,7 +1305,7 @@ const supWhen=iso=>{const t=Date.parse(iso);return Number.isFinite(t)?new Date(t
 const supWhy=rw=>rw==='blocked'?{k:'gesperrt',t:'Die Raumverbindung wurde nach einer Sperre gestoppt.'}
  :rw==='stale'?{k:'veraltet',t:'Die letzte Meldung der Raumverbindung ist zu alt.'}
  :rw==='unreachable'||rw==='outside_window'?{k:'Fehler',t:'Die Raumverbindung meldet einen Fehler.'}
- :rw==='not_connected'?{k:'noch nicht verbunden',t:'Die Raumverbindung hat noch keinen Raum verbunden.'}
+ :rw==='not_connected'?{k:'noch nicht verbunden',t:'Raumdaten über Euler, noch nicht verbunden.'}
  :{k:'aus',t:'Die Raumverbindung ist aus.'};
 const supInactiveNote=rw=>'<small class="supnote">Erfassung '+esc(supWhy(rw).k)+' · '+esc(supWhy(rw).t)+' Keine bestätigte Null.</small>';
 /* AGENTURBELEG (Oberchat 24.12.): Quelle benennen, keine aktuelle Mitgliedschaft behaupten */

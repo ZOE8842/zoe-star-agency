@@ -32,7 +32,8 @@ test('room_ws: neuer Markterfolg ersetzt eine aeltere ALL-Sperranzeige nur im be
   const rows = [altLeser[0], ok, altLeser[2]]
   assert.equal(V.captureState(rows, 'DE', NOW), 'ok')
   assert.equal(V.captureState(rows, 'FR', NOW), 'blocked')
-  assert.equal(V.captureState(rows, 'DE', NOW + 20 * 60_000), 'stale')
+  // Aura 26.12. (nur Euler): ohne Euler-Meldung heißt ein veralteter room_ws-Stand "noch nicht verbunden"
+  assert.equal(V.captureState(rows, 'DE', NOW + 20 * 60_000), 'not_connected')
   assert.equal(V.captureState([...rows, euler('DE', 'blocked', {err: 1})], 'DE', NOW), 'blocked')
 })
 
@@ -206,4 +207,19 @@ test('Folgecommit 17630bc (Codex P2): Erfolg einer ALL-Zeile hebt keine Markt-Sp
   const ws = [{service: 'room_ws', market: 'DE', state: 'blocked', lastSuccessAt: null, lastErrorAt: min(40), lastErrorKind: 'tiktok_rejected_200', reportedAt: min(1)}]
   const rows = [...ws, euler('DE', 'ok', {ok: 50, rep: 50}), euler('ALL', 'error', {ok: 10, err: 1, kind: 'adapter_aus', rep: 1})]
   assert.equal(V.captureState(rows, 'DE', NOW), 'blocked')
+})
+
+// Aura 26.12. (nur Euler): ohne room_euler und ohne laufenden room_ws gilt der letzte room_ws-Stand nicht als
+// "veraltet", sondern als "über Euler, noch nicht verbunden". Sperre und aktiver room_ws bleiben unverändert.
+test('Ohne Euler-Meldung: alter room_ws-Stand heißt noch nicht verbunden, Sperre bleibt Sperre', () => {
+  const nurAlt = altLeser.filter((r) => r.market !== 'ALL')
+  assert.equal(V.sourceState(nurAlt, 'room_ws', 'DE', NOW), 'stale')
+  assert.equal(V.captureState(nurAlt, 'DE', NOW), 'not_connected')
+  assert.equal(V.captureState(nurAlt, 'FR', NOW), 'not_connected')
+  assert.equal(V.captureState(altLeser, 'DE', NOW), 'blocked')
+  const frisch = [{...nurAlt[0], lastSuccessAt: min(2), reportedAt: min(2)}]
+  assert.equal(V.captureState(frisch, 'DE', NOW), 'ok')
+  assert.equal(V.captureState([], 'DE', NOW), 'not_connected')
+  assert.match(read('app/portal/admin/scouting/live/LiveBoard.tsx'), /s\.roomWs === "not_connected" \? "über Euler, noch nicht verbunden"/)
+  assert.match(read('vendor/zoe-ui/src/supporter.js'), /t:'Raumdaten über Euler, noch nicht verbunden\.'/)
 })
