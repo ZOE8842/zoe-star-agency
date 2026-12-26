@@ -744,7 +744,7 @@ test('AGENTURBELEG Codex P2: Ladeweg zaehlt die Raum-ID in der rohen Liste (Eint
  }
 })
 
-test('Pruefhinweis: positives Backstage-Profil bleibt ohne Frei-Status und ohne offene Pruefung',async()=>{
+test('C2: Geprüfte LIVE-Vorschläge aus Backstage sind sichtbar, offene bleiben in Prüfung',async()=>{
  for(const market of ['DE','FR']){
   const room={market,room_id:'100100',creator_id:mark,handle:'fixture_1',in_master:false,labels:['backstage'],
     is_team:false,status:'live',status_at:at,started_at:at,first_seen_at:at,source:'scout_feed'}
@@ -752,9 +752,38 @@ test('Pruefhinweis: positives Backstage-Profil bleibt ohne Frei-Status und ohne 
    const db=fake(market,null,'ok',null,at,at,{live_rooms:[room],...(offen?{live_eligibility_checks:[]}:{})})
    const r=await zoeQueryData(db,{market,view:'live',search:'',only:false,order:'diamonds',offset:0,limit:30},now,'test_viewer')
    assert.equal(r.ok,true)
-   assert.ok(r.data.counts.live===0||r.data.counts.live===null)
+   if(offen)assert.ok(r.data.counts.live===0||r.data.counts.live===null)
+   else {
+    assert.equal(r.data.counts.live,1)
+    assert.equal(r.data.items.length,1)
+    assert.equal(r.data.items[0].quelle,'backstage')
+    assert.equal(r.data.items[0].eligible,'free')
+    assert.equal(r.data.items[0].bestaetigung,'nicht_freigeschaltet')
+    assert.equal(r.data.items[0].checkedAt,Date.parse(at))
+    assert.ok(!r.data.alerts?.length)
+   }
    assert.equal(r.data.counts.pruefung,offen?1:0)
    assert.equal(/Freigabeprüfung fehlt|Weitere Prüfungen offen/.test(r.data.emptyText),offen,r.data.emptyText)
+  }
+ }
+})
+
+test('C2: Backstage allein reicht ohne gültige Prüfung desselben LIVE-Raums nicht aus',async()=>{
+ for(const market of ['DE','FR']){
+  const room={market,room_id:'100100',creator_id:mark,handle:'fixture_1',in_master:false,labels:['backstage'],
+    is_team:false,status:'live',status_at:at,started_at:at,first_seen_at:at,source:'scout_feed'}
+  const check={market,creator_id:mark,room_id:room.room_id,result:'eligible',checked_at:at,source:'backstage_pruefdienst'}
+  for(const [name,change,proof,mode] of [
+   ['kein Kennzeichen',{labels:[]},{}],['anderer Raum',{},{room_id:'200200'}],
+   ['vor Beginn',{},{checked_at:new Date(now-60_000).toISOString()}],
+   ['falscher Markt',{},{market:market==='DE'?'FR':'DE'}],['gebunden',{},{result:'not_eligible'}],
+   ['Team',{is_team:true},{}],['beendet',{status:'ended'},{}],['ausgeblendet',{},{},'hidden']
+  ]){
+   const db=fake(market,null,mode||'ok',null,at,at,{live_rooms:[{...room,...change}],live_eligibility_checks:[{...check,...proof}]})
+   const r=await zoeQueryData(db,{market,view:'live',search:'',only:false,order:'diamonds',offset:0,limit:30},now,'test_viewer')
+   assert.equal(r.ok,true,name)
+   assert.equal(r.data.items.length,0,name)
+   assert.ok(!r.data.counts.live,name)
   }
  }
 })

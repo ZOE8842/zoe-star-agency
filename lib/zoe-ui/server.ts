@@ -894,11 +894,16 @@ async function zoeQueryDataInner(
   const freeIds = Object.fromEntries(
     MARKETS.map((m) => {
       const shown = data.connected && !data.problem && sourceState(data.health, "scout_feed", m, now, BOARD_FEED_TTL_MS) === "ok"
-        // ANZEIGE-0632: "geprueft frei" nur Masterliste oder "neu"; Summen, Filter und Detail folgen freeIds
         ? select({ ...selectInput(data, m, now, "board"), nurFreiKandidaten: true }) : null;
       if (shown && recruiting && m === req.market && shown.pending.length)
         checkNote = checkWindow(data, m, shown.pending, now);
-      return [m, new Set(shown?.scout.map((s) => s.id) ?? [])];
+      // C2: Nur für die Scouting-Anzeige die bereits positiv geprüften reinen
+      // Backstage-Vorschläge ergänzen. Alarme und Bestätigung bleiben getrennt.
+      const visible = new Set(shown?.scout.map(s => s.id) ?? []);
+      for (const s of shown?.keinKandidat ?? []) {
+        if (raumKennung(s.row).backstage) visible.add(s.id);
+      }
+      return [m, visible];
     }),
   ) as Record<ZoeMarket, Set<string>>;
 
@@ -1094,7 +1099,7 @@ async function zoeQueryDataInner(
   const feedState = board ? board.markets[req.market].feed : "not_connected";
   // Dasselbe Ergebnis auf Dashboard und Scouting, keine zweite Datenabfrage.
   const counted = countsFor(all, req.market, own.liveCount);
-  // Ein positiver Backstage-Befund bleibt ohne Frei-Status, ist aber bereits geprueft.
+  // Nur ausstehende Prüfungen gehören in diesen Zähler.
   const unchecked = counted.pruefung ?? 0;
   // Tagesgrenze nicht mit einem Pruefausfall verwechseln. Keine alten Raeume freischalten.
   const onlyPriorDay = () => {
