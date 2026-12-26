@@ -314,8 +314,10 @@ function mount(el,api,opts={}){
    if(!el)return;
    const area=el.closest('dialog,header,aside,nav,#body,#notice,#take-status');
    if(!area)return;
+   // Der Name der Supporter-Taste im Kopf meldet wechselnde Treffer. Die Aktion bleibt dieselbe.
    const signature=n=>JSON.stringify([n.tagName,n.dataset.a,n.dataset.k,n.closest('[data-id]')?.dataset.id,
-     n.getAttribute('href'),n.getAttribute('aria-label'),n.hasAttribute('data-appearance')]);
+     n.getAttribute('href'),area.tagName==='HEADER'&&n.dataset.a==='alerts'?null:n.getAttribute('aria-label'),
+     n.hasAttribute('data-appearance')]);
    const key=signature(el),where=area.tagName==='DIALOG',wasMarket=market,wasView=view;
    return ()=>{
      if(disposed||el.isConnected||market!==wasMarket||view!==wasView||where!==dialog.open)return;
