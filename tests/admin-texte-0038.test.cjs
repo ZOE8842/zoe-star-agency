@@ -18,7 +18,9 @@ test("SUPPORTER-0038: Ø Prüfdauer über alle Prüfungen der Woche", () => {
   assert.doesNotMatch(src, /avg_review_complete/);
   assert.doesNotMatch(src, /reviewed_at", "is", null\)\s*\.limit\(50\)/);
   assert.match(src, /readReviewSpeeds\(\),/);
-  assert.match(src, /\.order\("id", \{ ascending: true \}\)\s*\.range\(page \* 1000, page \* 1000 \+ 999\)/);
-  assert.match(src, /if \(r\.data\.length < 1000\) return \{ data: rows, error: null \};/);
+  // Keyset statt Offset (Codex out33), Ende erst bei leerer Seite
+  assert.doesNotMatch(src, /\.range\(page \* 1000/);
+  assert.match(src, /if \(last !== null\) q = q\.gt\("id", last\);/);
+  assert.match(src, /if \(r\.data\.length === 0\) return \{ data: rows, error: null \};/);
   assert.match(src, /value=\{kpi\.avg_review_minutes > 0/);
 });

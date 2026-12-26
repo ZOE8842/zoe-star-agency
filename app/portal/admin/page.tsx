@@ -238,21 +238,24 @@ export default async function AdminPage({
   if (isAdmin) {
     const weekStart = startOfWeekIso();
     // SUPPORTER-0038 (Nesip 26.12. "richtig berechnet"): Ø Prüfdauer aus ALLEN Prüfungen der Woche, nicht nur
-    // aus 50 unsortierten Zeilen. Seitenweise nach id (stabile Reihenfolge), höchstens 20 Seiten à 1000 Zeilen.
-    // Lesefehler oder mehr Zeilen als die Obergrenze: Fehler zurückgeben, dann steht "—" statt einer Teilmenge.
+    // aus 50 unsortierten Zeilen. Keyset nach id (Codex out33: kein Offset, sonst Doppelte/Lücken bei laufenden
+    // Änderungen). Ende erst bei einer leeren Seite, damit auch ein kleineres Serverlimit nichts abschneidet.
+    // Lesefehler oder mehr als 25 Seiten: Fehler zurückgeben, dann steht "—" statt einer Teilmenge.
     const readReviewSpeeds = async (): Promise<{ data: { created_at: string | null; reviewed_at: string | null }[] | null; error: unknown }> => {
       const rows: { created_at: string | null; reviewed_at: string | null }[] = [];
-      for (let page = 0; page < 20; page++) {
-        const r = await supabase.from("content_reviews")
+      let last: string | null = null;
+      for (let page = 0; page < 25; page++) {
+        let q = supabase.from("content_reviews")
           .select("id, created_at, reviewed_at")
           .in("status", ["done", "reviewed"])
           .gte("reviewed_at", weekStart)
-          .not("reviewed_at", "is", null)
-          .order("id", { ascending: true })
-          .range(page * 1000, page * 1000 + 999);
+          .not("reviewed_at", "is", null);
+        if (last !== null) q = q.gt("id", last);
+        const r = await q.order("id", { ascending: true }).limit(1000);
         if (r.error || !r.data) return { data: null, error: r.error ?? new Error("keine Daten") };
+        if (r.data.length === 0) return { data: rows, error: null };
         rows.push(...r.data);
-        if (r.data.length < 1000) return { data: rows, error: null };
+        last = String(r.data[r.data.length - 1].id);
       }
       return { data: null, error: new Error("obergrenze") };
     };
