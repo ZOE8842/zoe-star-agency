@@ -33,8 +33,9 @@ begin
     raise exception '0104 abgebrochen: push_send_claim weicht von 0086 ab (nichts geändert)';
   end if;
   -- gleichnamiger Index nur mit genau dieser Definition
+  -- 00 MITTEL (out97): gleichnamige Relation, die kein Index ist, liefert NULL -> deshalb IS DISTINCT FROM
   if to_regclass('public.push_send_log_einmal_zurueck') is not null
-     and pg_get_indexdef(to_regclass('public.push_send_log_einmal_zurueck')) <> 'CREATE UNIQUE INDEX push_send_log_einmal_zurueck ON public.push_send_log USING btree (order_id) WHERE (event = ''zurueckgestellt''::text)' then
+     and pg_get_indexdef(to_regclass('public.push_send_log_einmal_zurueck')) is distinct from 'CREATE UNIQUE INDEX push_send_log_einmal_zurueck ON public.push_send_log USING btree (order_id) WHERE (event = ''zurueckgestellt''::text)' then
     raise exception '0104 abgebrochen: Index push_send_log_einmal_zurueck mit anderer Definition (nichts geändert)';
   end if;
 end $$;
@@ -123,6 +124,9 @@ begin
   if (select md5(btrim(regexp_replace(regexp_replace(p.prosrc, E'--[^\r\n]*', '', 'g'), '[[:space:]]+', ' ', 'g'))) from pg_proc p where p.oid = 'public.push_send_claim()'::regprocedure)
      is distinct from '20664789436df7aab984435f7167f29a' then
     raise exception '0104: Nachkontrolle push_send_claim fehlgeschlagen';
+  end if;
+  if pg_get_indexdef(to_regclass('public.push_send_log_einmal_zurueck')) is distinct from 'CREATE UNIQUE INDEX push_send_log_einmal_zurueck ON public.push_send_log USING btree (order_id) WHERE (event = ''zurueckgestellt''::text)' then
+    raise exception '0104: Nachkontrolle Index push_send_log_einmal_zurueck fehlgeschlagen';
   end if;
 end $$;
 
