@@ -13,8 +13,23 @@ Fehler VOR dem Senden-Tipp -> fehler (Gerät: fehlgeschlagen). Danach -> unklar:
 Stopp (übrige Aufträge bleiben wartend): falscher Absender, Warnhinweis, unklarer Versand, 3 Fehler oder 4 nicht
 eindeutige Chats in Folge. Links/Texte nie im Protokoll, nie gespeichert; Zwischenablage wird überschrieben.
 
+26.12.2026 (Erstlauf KW 53 "Eingabefeld nicht gefunden"): Nach dem Kopieren über Chrome holte "monkey … LAUNCHER"
+die STARTAUFGABE von TikTok nach vorne, nicht die per Deep-Link geöffnete Chat-Ansicht. Seitdem wird der Chat nach
+JEDEM Kopieren über denselben geprüften Weg neu geöffnet (chat_zurueck: Handle + Kopfzeile erneut geprüft, höchstens
+ein Wiedereinstieg), vor dem Einfügen des Texts und vor dem Bild. Scheitert das, wird ein inhaltsfreier
+Fehlerbefund gesichert (Vordergrund-Activity + Elemente ohne Text, kein Screenshot).
+
+Nesip 26.12. 13:30 („er muss doch nicht immer ins Chrome wechseln … er hat doch die Zwischenspeicher-Logik“):
+Der feste Textteil (ohne Link) ist je Woche und Sprache für alle gleich. Er wird nur EINMAL je Sprache über die
+Kopier-Seite in die Zwischenablage gelegt; danach wird in jedem Chat nur eingefügt, ohne TikTok zu verlassen.
+Der Link (ASCII) kommt per "input text" ins Feld. Vor dem Senden wird der GANZE Feldinhalt geprüft. Zeigt das
+Einfügen einen anderen Text (Ablage inzwischen überschrieben), einmal neu kopieren und neu einfügen.
+Die Zwischenablage enthält nie einen Link und wird deshalb nicht mehr je Person überschrieben.
+
 Aufrufe:
   python -I -B push_fold_versand.py --woche 2026-12-23 --plan
+  python -I -B push_fold_versand.py --feld-test <handle>   (nur Gerät: Chat öffnen, Kopieren, Rückweg, Feld prüfen;
+                                                            KEIN claim/issue, nichts eingefügt, nichts gesendet)
   python -I -B push_fold_versand.py --worker [--max N]          (FOLD_ADB = Adresse des DE-Folds)
   Unklare Fälle löst Nesip in der Planung (Admin), nicht das Skript.
 Konfiguration (nicht im Repo): C:\ZOE_RUNTIME\pushold_versand\konfig.json
@@ -37,6 +52,7 @@ from pathlib import Path
 LAUFZEIT = Path(r"C:\ZOE_RUNTIME\push\fold_versand")
 KONFIG = LAUFZEIT / "konfig.json"
 PROTOKOLL = LAUFZEIT / "versand.log"
+FEHLERBILDER = LAUFZEIT / "fehlerbilder"   # nur inhaltsfreie Befunde (Activity, Elemente ohne Text), kein Screenshot
 HANDLE_RE = re.compile(r"^[a-zA-Z0-9._]{1,24}$")
 # Codex-P1 Update 7.2: FESTE Allowlist, bewusst nicht über Konfiguration oder Umgebung überschreibbar.
 # Nur der DE-Fold (Nesips „Z Fold8 Ultra“, gelesen per adb am 20.12.2026) und nur das DE-Absenderkonto.
@@ -309,7 +325,7 @@ def bild_versenden(geraet, row: dict, bild: dict, herzschlag, woche: str) -> str
         return "Bild nicht gesendet: Auftrag nicht mehr gültig"
     _bild_merken(schluessel, "begonnen")                     # vor dem Gerät: ein Absturz führt nie zum Doppelversand
     try:
-        geraet.chat_erneut_pruefen(row["handle"])
+        geraet.chat_erneut_pruefen(row["handle"])            # gleicher Chat direkt nach dem Text, kein App-Wechsel
         geraet.bild_senden(bild)
     except VorDemSenden as e:
         _bild_merken(schluessel, "nicht_gesendet")
@@ -355,11 +371,8 @@ def person_versenden(api, geraet, row: dict, absender: str, herzschlag=None, bil
     nachricht = i["message"]
     geraet.herzschlag = herzschlag                            # Prüfung unmittelbar vor dem Senden-Tipp
     try:
-        try:
-            geraet.chat_erneut_pruefen(row["handle"])         # unmittelbar vor dem Einfügen
-            geraet.text_senden(nachricht)
-        finally:
-            geraet.zwischenablage_ueberschreiben()
+        geraet.chat_erneut_pruefen(row["handle"])             # unmittelbar vor dem Einfügen
+        geraet.text_senden(nachricht)                         # Link nur per input text, nie in der Zwischenablage
     except VorDemSenden as e:
         api.mark(row["creator_id"], "fehlgeschlagen", sicher(e)[:200])
         return "fehlgeschlagen (nicht gesendet): " + sicher(e)
@@ -403,6 +416,7 @@ class FoldGeraet:
         ss.vl.username_setzen = lambda *a, **k: None
         # gerätweite Sperre (kein zweites Sende-Programm). Seit 25.12. nimmt der Worker sie schon VOR dem Abholen.
         self._sperre = sperre if sperre is not None else fold_sperre.holen("Push-Linkversand")
+        self._ablage = None          # Textkörper (ohne Link), der zuletzt bestätigt in der Zwischenablage liegt
         log("Gerät geprüft: DE-Fold")
 
     def absender_pruefen(self, absender: str) -> None:
@@ -429,7 +443,43 @@ class FoldGeraet:
         except RuntimeError as e:
             raise Stopp("Chat nicht eindeutig geöffnet: " + str(e)) from None
         self._profilname = p.get("profilname", "")
+        self._handle = handle
         return (user or "").lstrip("@")
+
+    def _im_chat(self, handle: str) -> bool:
+        try:
+            return bool(self.ss.chat_pruefen(self._profilname or handle, self._profilname))   # Kopfzeile + Eingabefeld
+        except Exception:  # noqa: BLE001
+            return False
+
+    def fehlerbild(self, anlass: str) -> None:
+        """Inhaltsfreier Fehlerbefund: Vordergrund-Ansicht (Activity) + Elementliste OHNE Texte (Klasse, id, Rahmen).
+        Codex P2 (26.12.): KEIN Screenshot, weil Chatverlauf oder Feld persönliche Links zeigen können."""
+        try:
+            FEHLERBILDER.mkdir(parents=True, exist_ok=True)
+            stempel = time.strftime("%Y%m%d_%H%M%S")
+            fokus = [z.strip() for z in self.ui.adb("shell", "dumpsys window").splitlines()
+                     if "mCurrentFocus" in z or "mFocusedApp" in z][:2]
+            zeilen = [f'{e.get("cls")} | {e.get("id", "")} | {e.get("b")}' for e in self.ui.knoten()]
+            (FEHLERBILDER / f"{anlass}_{stempel}.txt").write_text("\n".join(fokus + ["---"] + zeilen), encoding="utf-8")
+            log(f"Fehlerbefund gesichert: {anlass}_{stempel} ({fokus[0][:80] if fokus else 'Fokus unbekannt'})")
+        except Exception:  # noqa: BLE001 - Sichern darf den Ablauf nie verändern
+            log("Hinweis: Fehlerbefund nicht gesichert")
+
+    def chat_zurueck(self, handle: str) -> None:
+        """Nach dem Kopieren (Chrome vorne) zurück in GENAU diesen Chat: einmal über den geprüften Weg neu öffnen
+        (Profil per Link, @Benutzername exakt, Kopfzeile).
+        Scheitert das: Fehlerbild + VorDemSenden (nichts eingefügt, nichts gesendet)."""
+        # Codex P1 (26.12.): KEIN Schnellweg über die Kopfzeile (Anzeigenamen sind nicht eindeutig). Immer über den
+        # geprüften Weg neu öffnen: Profil per Link, @Benutzername exakt gleich, danach Kopfzeile + Eingabefeld.
+        try:
+            user = self.chat_oeffnen(handle)
+        except Stopp as e:
+            self.fehlerbild("chat_zurueck")
+            raise VorDemSenden("Chat nach dem Kopieren nicht wieder geöffnet: " + sicher(e)) from None
+        if user.lower() != handle.lower() or not self._im_chat(handle):
+            self.fehlerbild("chat_zurueck")
+            raise VorDemSenden("Chat nach dem Kopieren nicht eindeutig wieder geöffnet")
 
     def chat_erneut_pruefen(self, handle: str) -> None:
         if not self.ss.chat_pruefen(self._profilname or handle, self._profilname):
@@ -438,6 +488,7 @@ class FoldGeraet:
     def _feld(self):
         f = [e for e in self.ui.knoten() if e["cls"] == "EditText"]
         if not f:
+            self.fehlerbild("feld")
             raise VorDemSenden("Eingabefeld nicht gefunden")
         return f[0]
 
@@ -450,13 +501,24 @@ class FoldGeraet:
         if not sep or not LINK_RE.match(link):
             raise VorDemSenden("Nachricht ohne gültigen Link am Ende")
         try:
-            ui.text_kopieren(koerper + "\n\n", erzwingen=True)
-            ui.tiktok_vorne()
-            f = self._feld()
-            ui.tippe_b(f["b"], 1)
-            if f["text"].strip() not in ("", "Schreib etwas"):          # Reste löschen (Strg+A, Entf)
+            for versuch in range(2):
+                if versuch or getattr(self, "_ablage", None) != koerper:
+                    # einmal je Sprache (oder nach überschriebener Ablage): Kopier-Seite, dann geprüfter Rückweg
+                    self._ablage = None
+                    ui.text_kopieren(koerper + "\n\n", erzwingen=True)
+                    self._ablage = koerper
+                    self.chat_zurueck(getattr(self, "_handle", ""))
+                f = self._feld()
+                ui.tippe_b(f["b"], 1)
+                if f["text"].strip() not in ("", "Schreib etwas"):          # Reste löschen (Strg+A, Entf)
+                    ui.adb("shell", "input keycombination 113 29"); ui.adb("shell", "input keyevent 67"); time.sleep(0.8)
+                ui.adb("shell", "input keycombination 113 50"); time.sleep(1.5)   # Strg+V: Textkörper
+                if self._feld()["text"].strip() == koerper.strip():
+                    break
+                # Ablage enthielt etwas anderes: Feld leeren, beim zweiten Durchgang neu kopieren
                 ui.adb("shell", "input keycombination 113 29"); ui.adb("shell", "input keyevent 67"); time.sleep(0.8)
-            ui.adb("shell", "input keycombination 113 50"); time.sleep(1.5)   # Strg+V: Textkörper
+                if versuch:
+                    raise VorDemSenden("eingefügter Text stimmt nicht")
             ui.adb("shell", "input keyevent 123")                              # Cursor ans Ende
             ui.adb("shell", f"input text '{link}'"); time.sleep(1.5)         # Link nur ASCII, keine Shell-Sonderzeichen
             f = self._feld()
@@ -804,6 +866,34 @@ def _lauf(api, konf, absender, test_praefix, max_auftraege, schlafen, geraet_fab
     return 0
 
 
+def feld_test(konf, handle: str, geraet_fabrik=None, vorbereitung=None) -> int:
+    """Nur zur Fehlersuche am Gerät, ohne Versandauftrag: Absender prüfen, Chat per geprüftem Weg öffnen,
+    "." über die Kopier-Seite kopieren, geprüfter Rückweg, Eingabefeld suchen. KEIN claim, KEIN issue, es wird nichts
+    eingefügt und nichts gesendet. Nimmt die geräteweite Fold-Sperre wie der Worker."""
+    if not HANDLE_RE.match(handle or ""):
+        log("Feldtest: Handle ungültig"); return 2
+    sperre = (vorbereitung or vorbereiten)(konf)
+    try:
+        g = (geraet_fabrik or (lambda sp: FoldGeraet(konf["skripte"], lambda: True, sp)))(sperre)
+        g.zur_uebersicht()
+        w = g.warnung(voll=True)
+        if w:
+            log("Feldtest STOPP: Warnhinweis " + w); return 3
+        g.absender_pruefen(konf["absender"])
+        if (g.chat_oeffnen(handle) or "").lower() != handle.lower():
+            log("Feldtest: Chat-Handle stimmt nicht"); return 3
+        g.ui.text_kopieren(".", erzwingen=True)
+        g.chat_zurueck(handle)
+        g._feld()
+        log(f"Feldtest bestanden: nach dem Kopieren wieder im Chat @{handle}, Eingabefeld erreichbar (nichts gesendet)")
+        g.zur_uebersicht()
+        return 0
+    except (Stopp, VorDemSenden) as e:
+        log("Feldtest fehlgeschlagen: " + sicher(e)); return 3
+    finally:
+        sperre_freigeben(sperre)
+
+
 # ---------------------------------------------------------------- Hauptprogramm
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser()
@@ -812,6 +902,7 @@ def main(argv=None) -> int:
     ap.add_argument("--worker", action="store_true")      # Aufträge aus der App abholen und senden
     ap.add_argument("--max", type=int, default=0)         # höchstens so viele Aufträge in diesem Lauf (0 = alle)
     ap.add_argument("--test-praefix", action="store_true")
+    ap.add_argument("--feld-test", default="")            # nur Fehlersuche am Gerät, ohne Auftrag, sendet nichts
     a = ap.parse_args(argv)
     if a.plan and not re.match(r"^\d{4}-\d{2}-\d{2}$", a.woche):
         log("Woche ungültig"); return 2
@@ -832,6 +923,8 @@ def main(argv=None) -> int:
             log(f"Plan {a.woche}: {len(rows)} Empfänger, sendbar {len(offen)}, "
                 f"Geräteversand {sum(1 for r in rows if r.get('device_status'))}, Antworten {sum(1 for r in rows if r.get('submitted'))}")
             return 0
+        if a.feld_test:
+            return feld_test(konf, a.feld_test.lstrip("@"))
         if a.worker:
             return worker(api, konf, absender, a.test_praefix, a.max)
         log("Nichts zu tun: --plan oder --worker. Gesendet wird nur über Aufträge aus der App; Auflösen unklarer Fälle in der Planung.")

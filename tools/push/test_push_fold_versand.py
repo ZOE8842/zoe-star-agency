@@ -65,6 +65,12 @@ class FakeGeraet:
     def zwischenablage_ueberschreiben(self):
         self.ablage_geleert = True
 
+    def chat_zurueck(self, handle):
+        # 26.12.: geprüfter Rückweg in den Chat nach dem Kopieren
+        if getattr(self, "zurueck_fehler", None):
+            raise self.zurueck_fehler
+        self.zurueck = getattr(self, "zurueck", []) + [handle]
+
 
 ROW = {"creator_id": "7100000000000000001", "handle": "test_a", "eligible": True, "submitted": False, "device_status": None}
 
@@ -74,7 +80,7 @@ class Tests(unittest.TestCase):
         api, g = FakeApi(), FakeGeraet()
         self.assertEqual(pv.person_versenden(api, g, dict(ROW), "zoelandoo", lambda: True), "gesendet_unbestaetigt")
         self.assertEqual(len(g.gesendet), 1)
-        self.assertTrue(g.ablage_geleert)
+        self.assertFalse(g.ablage_geleert)                 # 26.12.: kein Überschreiben je Person mehr
         self.assertEqual(api.calls, ["claim", "issue", "mark:gesendet_unbestaetigt"])
 
     def test_falscher_absender_stoppt_vor_jedem_serveraufruf(self):
@@ -96,7 +102,7 @@ class Tests(unittest.TestCase):
         r = pv.person_versenden(api, g, dict(ROW), "zoelandoo", lambda: True)
         self.assertTrue(r.startswith("fehlgeschlagen"))
         self.assertEqual(api.status, "fehlgeschlagen")
-        self.assertTrue(g.ablage_geleert)
+        self.assertFalse(g.ablage_geleert)                 # 26.12.: kein Überschreiben je Person mehr
 
     def test_abbruch_nach_senden_ist_unklar_und_wird_nicht_wiederholt(self):
         api, g = FakeApi(), FakeGeraet(fehler=RuntimeError("Text wurde nicht abgeschickt"))
@@ -629,6 +635,203 @@ class FoldBildTests(unittest.TestCase):
     def test_falscher_chat_nach_tipp_ist_unklar(self):
         with self.assertRaises(RuntimeError):
             self.geraet(self.UI(), kopf_ok=False).bild_senden(self.b)
+
+
+# ---------------------------------------------------------------- Wiedereinstieg in den Chat (26.12.2026)
+class RueckwegUI:
+    """Simulierte Oberfläche: Nach dem Kopieren steht die TikTok-Startseite vorne (kein Eingabefeld), erst ein neues
+    Öffnen des Chats bringt das Feld zurück. adb-Aufrufe werden mitgeschrieben (Einfügen = keycombination 113 50)."""
+    def __init__(self, wieder_ok=True):
+        self.zustand, self.wieder_ok, self.adb_calls, self.tipps = "chat", wieder_ok, [], []
+        self.feldtext = "Schreib etwas"
+        self.ablage, self.kopiert = None, 0
+
+    def adb(self, *a):
+        self.adb_calls.append(" ".join(a))
+        c = a[-1]
+        if "keycombination 113 29" in c and self.zustand == "chat":
+            self.markiert = True
+        if "keyevent 67" in c and getattr(self, "markiert", False):
+            self.feldtext, self.markiert = "Schreib etwas", False
+        if "keycombination 113 50" in c and self.zustand == "chat":
+            self.feldtext = self.ablage or ""
+        if c.startswith("input text") and self.zustand == "chat":
+            self.feldtext += c.split("'")[1]
+        return ""
+
+    def text_kopieren(self, text, erzwingen=False):
+        self.zustand, self.ablage = "chrome", text
+        self.kopiert += 1
+
+    def tiktok_vorne(self):
+        self.zustand = "start"            # LAUNCHER bringt die Startaufgabe, nicht den Chat
+
+    def knoten(self):
+        if self.zustand == "chat":
+            return [{"cls": "EditText", "text": self.feldtext, "desc": "", "b": [0, 2000, 1000, 2100]},
+                    {"cls": "ImageView", "text": "", "desc": "", "b": [1200, 2000, 1300, 2100]}]
+        return [{"cls": "FrameLayout", "text": "", "desc": "", "b": [0, 0, 1, 1]}]
+
+    def tippe_b(self, b, warten=0):
+        self.tipps.append(b)
+        if b[0] >= 1200:
+            self.feldtext = "Schreib etwas"   # Senden-Pfeil: Feld wieder leer
+
+    def mitte(self, b):
+        return ((b[0] + b[2]) // 2, (b[1] + b[3]) // 2)
+
+    def feld_leeren(self):
+        self.feldtext = "Schreib etwas"
+
+
+class RueckwegTests(unittest.TestCase):
+    def geraet(self, ui):
+        g = pv.FoldGeraet.__new__(pv.FoldGeraet)
+        g.ui, g.herzschlag, g._profilname, g._handle = ui, (lambda: True), "Probe", "test_a"
+        g.ss = type("SS", (), {"chat_pruefen": staticmethod(lambda n, p: ui.zustand == "chat")})
+        g.warnung = lambda voll=False: ""
+        g.bilder = []
+        g.fehlerbild = lambda anlass: g.bilder.append(anlass)
+
+        def oeffnen(handle):
+            if ui.wieder_ok:
+                ui.zustand = "chat"
+            g._handle = handle
+            return handle if ui.wieder_ok else "anderer"
+        g.chat_oeffnen = oeffnen
+        return g
+
+    def test_nach_dem_kopieren_wird_der_chat_neu_geoeffnet_und_dann_eingefuegt(self):
+        ui = RueckwegUI()
+        g = self.geraet(ui)
+        g.text_senden("Hey ...\n\n" + LINK)
+        self.assertTrue(any("keycombination 113 50" in c for c in ui.adb_calls))
+        self.assertEqual(len(ui.tipps), 2)                      # Feld antippen + Senden-Pfeil
+
+    def test_rueckweg_scheitert_nichts_eingefuegt_fehlerbild(self):
+        ui = RueckwegUI(wieder_ok=False)
+        g = self.geraet(ui)
+        with self.assertRaises(pv.VorDemSenden):
+            g.text_senden("Hey ...\n\n" + LINK)
+        self.assertFalse(any("113 50" in c or c.startswith("shell input text") for c in ui.adb_calls))
+        self.assertIn("chat_zurueck", g.bilder)
+        self.assertEqual(ui.tipps, [])
+
+    def test_alter_fehler_ohne_rueckweg_waere_aufgetreten(self):
+        # Gegenprobe: genau der Ablauf vom 26.12. (nur LAUNCHER) findet kein Feld
+        ui = RueckwegUI()
+        ui.text_kopieren("x"); ui.tiktok_vorne()
+        self.assertFalse([e for e in ui.knoten() if e["cls"] == "EditText"])
+
+    def test_person_versenden_rueckweg_fehler_ist_fehlgeschlagen_nicht_unklar(self):
+        api, g = FakeApi(), FakeGeraet(fehler=pv.VorDemSenden("Chat nach dem Kopieren nicht wieder geöffnet"))
+        r = pv.person_versenden(api, g, dict(ROW), "zoelandoo", lambda: True)
+        self.assertTrue(r.startswith("fehlgeschlagen (nicht gesendet)"))
+        self.assertEqual(api.calls[-1], "mark:fehlgeschlagen")
+
+    def test_bild_im_selben_chat_ohne_neuoeffnen(self):
+        alt = pv.BILD_STATUS
+        import tempfile as tf
+        d = tf.TemporaryDirectory()
+        pv.BILD_STATUS = Path(d.name) / "b.json"
+        try:
+            g = BildGeraet()
+            b = pv.bild_konfig({"bild": BILD_KONF})
+            self.assertEqual(pv.bild_versenden(g, dict(ROW), b, lambda: True, "2026-12-30"), "Bild gesendet_unbestaetigt")
+            self.assertFalse(hasattr(g, "zurueck"))           # kein App-Wechsel, kein Neuöffnen
+            g2 = BildGeraet(header_ok=False)
+            r = pv.bild_versenden(g2, dict(ROW, creator_id="7100000000000000009"), b, lambda: True, "2026-12-30")
+            self.assertTrue(r.startswith("Bild nicht gesendet"))
+            self.assertEqual(g2.bilder, [])
+        finally:
+            pv.BILD_STATUS = alt
+            d.cleanup()
+
+
+class FeldTestTests(unittest.TestCase):
+    class G:
+        def __init__(self, zurueck_ok=True):
+            self.schritte, self.zurueck_ok = [], zurueck_ok
+            self.ui = type("UI", (), {"text_kopieren": lambda s2, t, erzwingen=False: self.schritte.append("kopieren:" + t)})()
+        def zur_uebersicht(self): self.schritte.append("uebersicht")
+        def warnung(self, voll=False): return ""
+        def absender_pruefen(self, a): self.schritte.append("absender")
+        def chat_oeffnen(self, h): self.schritte.append("chat"); return h
+        def chat_zurueck(self, h):
+            self.schritte.append("zurueck")
+            if not self.zurueck_ok:
+                raise pv.VorDemSenden("Chat nach dem Kopieren nicht wieder geöffnet")
+        def _feld(self): self.schritte.append("feld"); return {}
+        def text_senden(self, t): raise AssertionError("Feldtest darf nichts senden")
+        def bild_senden(self, b): raise AssertionError("Feldtest darf nichts senden")
+
+    def test_feldtest_ohne_auftrag_ohne_einfuegen(self):
+        g = self.G()
+        frei = []
+        r = pv.feld_test({"skripte": "x", "absender": "zoelandoo"}, "julien.473", geraet_fabrik=lambda sp: g,
+                         vorbereitung=lambda k: type("S", (), {"close": lambda s2: frei.append(1)})())
+        self.assertEqual(r, 0)
+        self.assertEqual(g.schritte, ["uebersicht", "absender", "chat", "kopieren:.", "zurueck", "feld", "uebersicht"])
+        self.assertEqual(frei, [1])                            # Fold-Sperre wieder freigegeben
+
+    def test_feldtest_meldet_fehler(self):
+        g = self.G(zurueck_ok=False)
+        r = pv.feld_test({"skripte": "x", "absender": "zoelandoo"}, "julien.473", geraet_fabrik=lambda sp: g,
+                         vorbereitung=lambda k: object())
+        self.assertEqual(r, 3)
+        self.assertNotIn("feld", g.schritte)
+
+    def test_feldtest_ungueltiger_handle(self):
+        self.assertEqual(pv.feld_test({}, "a b;rm", geraet_fabrik=lambda sp: None, vorbereitung=lambda k: object()), 2)
+
+
+# ---------------------------------------------------------------- Zwischenablage je Sprache einmal (Nesip 26.12. 13:30)
+class AblageTests(RueckwegTests):
+    LINK2 = "https://www.zoe-star.de/push#ZWEITEKENNUNG_abcdefghijklmnop"
+
+    def test_zweite_person_gleiche_sprache_ohne_chrome(self):
+        ui = RueckwegUI()
+        g = self.geraet(ui)
+        g._ablage = None
+        g.text_senden("Hey ...\n\n" + LINK)
+        ui.zustand = "chat"                                     # nächste Person: Chat geöffnet
+        g.text_senden("Hey ...\n\n" + self.LINK2)
+        self.assertEqual(ui.kopiert, 1)                         # nur EIN Kopiervorgang für beide
+        self.assertFalse(any(self.LINK2 in (ui.ablage or "") for _ in [0]))   # Link nie in der Zwischenablage
+
+    def test_andere_sprache_wird_einmal_neu_kopiert(self):
+        ui = RueckwegUI()
+        g = self.geraet(ui)
+        g._ablage = None
+        g.text_senden("Hey ...\n\n" + LINK)
+        ui.zustand = "chat"
+        g.text_senden("Salut ...\n\n" + self.LINK2)
+        self.assertEqual(ui.kopiert, 2)
+
+    def test_ueberschriebene_ablage_wird_einmal_neu_kopiert(self):
+        ui = RueckwegUI()
+        g = self.geraet(ui)
+        g._ablage = "Hey ..."                                   # Worker glaubt, der Körper liegt in der Ablage
+        ui.ablage = "etwas anderes"                             # ... aber ein anderes Programm hat sie überschrieben
+        g.text_senden("Hey ...\n\n" + LINK)
+        self.assertEqual(ui.kopiert, 1)
+        self.assertEqual(len(ui.tipps), 3)                      # Feld, Feld (2. Durchgang), Senden-Pfeil
+
+    def test_ablage_bleibt_falsch_nichts_gesendet(self):
+        ui = RueckwegUI()
+        g = self.geraet(ui)
+        g._ablage = None
+        orig = ui.text_kopieren
+        ui.text_kopieren = lambda t, erzwingen=False: (orig(t), setattr(ui, "ablage", "kaputt"))
+        with self.assertRaises(pv.VorDemSenden):
+            g.text_senden("Hey ...\n\n" + LINK)
+        self.assertFalse(any(t[0] >= 1200 for t in ui.tipps))  # kein Senden-Pfeil
+        self.assertFalse(any(c.startswith("shell input text") for c in ui.adb_calls))   # Link nie eingegeben
+
+    def test_person_versenden_ueberschreibt_ablage_nicht(self):
+        api, g = FakeApi(), FakeGeraet()
+        self.assertEqual(pv.person_versenden(api, g, dict(ROW), "zoelandoo", lambda: True), "gesendet_unbestaetigt")
+        self.assertFalse(g.ablage_geleert)
 
 
 if __name__ == "__main__":
