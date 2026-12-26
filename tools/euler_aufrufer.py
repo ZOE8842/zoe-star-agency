@@ -1012,7 +1012,7 @@ def lauf(*, aktiv, ze, spool: S.Spool, kontroll_ordner, halt_ordner, zuteilung_p
                 lauf_sperre = erg.get("sperre") or "euler_halt"
             einzelraum = (z == "euler_ungeprueft" and erg.get("zustand") == z
                           and erg.get("ende") in (None, "normal_1000", "normal_4005", "normal_4404")
-                          and erg.get("grund") in ("transport_ohne_code", "kein_raumbeleg", "raum_gewechselt",
+                          and erg.get("grund") in ("transport_ohne_code", "http_serverfehler", "kein_raumbeleg", "raum_gewechselt",
                                                   "raum_beendet", "raum_getrennt", "antwort_unlesbar")
                           and erg.get("raumbeleg") is False)
             if z != "verbunden" and not handsperre and not einzelraum:

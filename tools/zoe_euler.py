@@ -1066,6 +1066,44 @@ def _ablehnung_in_kette(exc):
     return False
 
 
+def _leerer_http_serverfehler(exc):
+    """Nur eindeutige leere HTTP-Fehler beim Aufbau, nie Statusframes oder WS-Codes."""
+    from email.utils import format_datetime, parsedate_to_datetime
+    from http import HTTPStatus
+    from websockets.datastructures import Headers
+    from websockets.exceptions import InvalidStatus
+    from websockets.http11 import Response
+
+    if (type(exc) is not InvalidStatus or exc.__cause__ is not None or exc.__context__ is not None
+            or set(vars(exc)) != {"response"} or len(exc.args) != 1 or exc.args[0] is not exc.response):
+        return False
+    r = exc.response
+    if (type(r) is not Response or type(r.status_code) is not int or r.status_code not in (500, 502, 503, 504)
+            or r.reason_phrase not in ("", HTTPStatus(r.status_code).phrase)
+            or type(r.body) not in (bytes, bytearray) or r.body or type(r.headers) is not Headers
+            # Der WebSocket-Parser verweist von der Antwort zurück auf genau diesen Fehler.
+            or (getattr(r, "_exception", None) is not None and r._exception is not exc)
+            or set(vars(r)) - {"status_code", "reason_phrase", "body", "headers", "_exception"}):
+        return False
+    # Keine Freitextdeutung. Auch Wartehinweise, zusätzliche oder doppelte Felder bleiben beim Halt.
+    gesehen = set()
+    for name, wert in r.headers.raw_items():
+        name = name.lower()
+        if name in gesehen:
+            return False
+        gesehen.add(name)
+        if name == "date":
+            try:
+                if format_datetime(parsedate_to_datetime(wert), usegmt=True) != wert:
+                    return False
+            except (TypeError, ValueError, OverflowError):
+                return False
+            continue
+        if (name, wert) not in (("content-length", "0"), ("connection", "close")):
+            return False
+    return True
+
+
 class EulerTransportFehler(EulerUngeprueft):
     """Einzelverbindung ohne HTTP- oder WS-Ablehnung. Kein Wiederholen dieses Raums."""
 
@@ -1073,7 +1111,7 @@ class EulerTransportFehler(EulerUngeprueft):
 def einzelraum_fehler(erg):
     return (isinstance(erg, dict) and erg.get("zustand") == "euler_ungeprueft"
             and erg.get("ende") in (None, "normal_1000", "normal_4005", "normal_4404")
-            and erg.get("grund") in ("transport_ohne_code", "kein_raumbeleg", "raum_gewechselt",
+            and erg.get("grund") in ("transport_ohne_code", "http_serverfehler", "kein_raumbeleg", "raum_gewechselt",
                                     "raum_beendet", "raum_getrennt", "antwort_unlesbar")
             and erg.get("raumbeleg") is False)
 
@@ -1327,6 +1365,8 @@ def probe(room, handle, api_key, *, control_dir, approved, reserve_once, watchli
             # Ablehnung. Die Verbindung bestand und endete regulaer: Zustand "verbunden" mit Ende-Grund.
             # 0641: verbunden nur mit Raumbeleg, sonst ungeprueft (auch bei normalem Ende)
             return ergebnis(ende=f"normal_{code}")
+        if not opened and type(code) is int and 500 <= code < 600 and _leerer_http_serverfehler(exc):
+            raise EulerTransportFehler("http_serverfehler") from None
         if type(code) is int:
             # alle uebrigen Codes (auch unbekannte und 4006/4408/4555) gelten wie die Stoppregel als Ablehnung;
             # Zeitueberschreitungen ohne Code landen unten als ungeprueft
@@ -1451,7 +1491,8 @@ def euler_einmal(room, handle, api_key, *, control_dir, approved, watchlist, kon
                     erg = dict(erg, grund="kein_raumbeleg")
             except EulerTransportFehler as fehler:
                 grund = str(fehler)
-                if grund not in ("raum_gewechselt", "raum_beendet", "raum_getrennt", "antwort_unlesbar"):
+                if grund not in ("raum_gewechselt", "raum_beendet", "raum_getrennt", "antwort_unlesbar",
+                                  "http_serverfehler"):
                     grund = "transport_ohne_code"
                 erg = dict(zustand="euler_ungeprueft", grund=grund, raumbeleg=False)
             except BaseException as exc:  # auch Abbruch per Strg+C endet mit Zustand und Halt
