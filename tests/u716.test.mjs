@@ -273,3 +273,21 @@ test('TEAMCHECK B5/R3: verschiedene Messzeiten je Quelle bleiben getrennt sichtb
   assert.match(board({market:'DE',day:{measuredAt:iso(9),diamondsAt:iso(1),stale:false,metrics:[{key:'diamonds',value:5,state:'exact'}]}},
     {indicators:{state:'ok',items:[{key:'x',label:'Aktiv',value:1,same:1}],at:NaN}}),/Backstage · Stand&nbsp;unbekannt/)
 })
+
+test('Handy-Fotos 26.12.: Hinweis bei gültig > gesamt (Werte unverändert)', () => {
+  const ui=read('vendor/zoe-ui/src/ui.js')
+  const board=new Function('result','Date',`
+    const pick=(m,k)=>m.find(x=>x.key===k), bhm=()=>'HH', dayLabel=()=>'', stone=()=>'', esc=String,
+      mval=m=>String(m.value), mtile=()=>'', uval=String, vsYesterday=()=>'', srcLine=()=>'', mtag=()=>'', ic=()=>'';
+    ${ui.slice(ui.indexOf('const OV_KEYS='),ui.indexOf('function monthBoard('))}
+    return dayBoard;
+  `)({}, {parse:Date.parse,now:()=>now})
+  const day={market:'DE',day:{measuredAt:new Date(now-60000).toISOString(),diamondsAt:new Date(now-60000).toISOString(),stale:false,metrics:[{key:'diamonds',value:5,state:'exact'}]}}
+  const it=(lc,vc,lr,vr)=>({indicators:{state:'ok',at:now-60000,items:[
+    {key:'agency_live_ucnt_f0d0htn',label:'LIVE heute',value:lc,unit:'count'},{key:'agency_valid_live_ucnt_f0d0htn',label:'gültig LIVE heute',value:vc,unit:'count'},
+    {key:'agency_live_rate_f0d0htn',label:'LIVE-Quote heute',value:lr,unit:'percent'},{key:'agency_valid_live_rate_f0d0htn',label:'gültige LIVE-Quote heute',value:vr,unit:'percent'}]}})
+  const widersprich=board(day,it(4,5,4.71,5.88))
+  assert.equal((widersprich.match(/Backstage zählt gültige LIVEs getrennt/g)||[]).length,4)
+  assert.match(widersprich,/<strong>4<\/strong>[^]*<strong>5<\/strong>/,'Werte unverändert')
+  assert.doesNotMatch(board(day,it(43,38,51.19,45.24)),/getrennt/)
+})
