@@ -1052,7 +1052,8 @@ def _ablehnung_rahmen(frame) -> bool:
             typ = m.get("type")
             nutz = isinstance(typ, str) and (typ.startswith("Webcast") or typ == "roomInfo")
             teil = {k: v for k, v in m.items() if not (nutz and k == "data")}
-            if _ablehnung_tief(teil, zugang=typ in _STEUERTYPEN + ("heartbeat", "workerInfo"), bei_grenze=False):
+            if _ablehnung_tief(teil, zugang=typ in _STEUERTYPEN + ("heartbeat", "workerInfo"), bei_grenze=False,
+                               nur_felder=nutz):
                 return True
     except Exception:                                  # noqa: BLE001 - Suche darf nie selbst scheitern
         return False
@@ -1082,7 +1083,7 @@ def _kontrollstatus_innen(frame):
             nutz = isinstance(typ, str) and (typ.startswith("Webcast") or typ == "roomInfo")
             # out56 Punkt 2: Steuerdaten und Rahmen zusaetzlich mit dem Zugangsmuster (auth, credentials, token ...)
             if _ablehnung_tief({k: v for k, v in msg.items() if k != "messages" and not (nutz and k == "data")},
-                               zugang=typ in _STEUERTYPEN or msg is frame):
+                               zugang=typ in _STEUERTYPEN or msg is frame, nur_felder=nutz):
                 raise EulerUngeprueft("ablehnungshinweis")
         if typ is not None and not isinstance(typ, str):
             raise EulerUngeprueft("invalid_status")
@@ -1169,18 +1170,22 @@ _MESSREIHEN = frozenset({"metrics", "timestamps", "samples", "values", "viewerco
                          "statistics", "stats", "regions", "versions", "workerids", "tags"})
 
 
-def _ablehnung_tief(wert, grenze=20000, *, zugang=False, bei_grenze=None):
+def _ablehnung_tief(wert, grenze=20000, *, zugang=False, bei_grenze=None, nur_felder=False):
     """out51: Ablehnungsmerkmal irgendwo in einer Steuerstruktur (Dict/Liste, beliebig verschachtelt). Messreihen
     (gleiche Namen wie in _wartungsstatus) zaehlen nicht. zugang=True: zusaetzlich das Zugangsmuster (out56 P2).
     out56 Punkt 5: zu grosse Struktur ist KEINE Ablehnung, sondern ein unklarer Ausgang (invalid_status, nur der
     Versuch endet); bei_grenze=False liefert stattdessen False (fuer die Suche nach einem Formfehler)."""
     # out58 Punkt 2: zuerst ohne Grenze nur die benannten Status-, Code- und Fehlerfelder im ganzen Baum
-    if _ablehnung_felder(wert, zugang):
+    if _ablehnung_felder(wert, zugang, bei_grenze):
         return True
+    if nur_felder:
+        # out59 Punkt 2: Huelle von Nutzdaten (Webcast, roomInfo) nur ueber benannte Schluessel, nie beliebige
+        # Schluessel wie id oder payload
+        return False
     # out57 Punkt 3: Breitensuche mit Vorrang. In jedem Objekt zuerst alle Skalare pruefen, erst danach in Listen und
     # Unterobjekte absteigen (FIFO). So verdeckt eine lange Liste nie eine Statusangabe derselben oder hoeheren Ebene.
     from collections import deque
-    offen, n = deque([wert]), 0
+    offen, n, gesehen = deque([wert]), 0, set()      # out59: Zyklen/geteilte Teilbaeume nur einmal
 
     def treffer(w):
         return type(w) in (str, int) and not isinstance(w, bool) and (
@@ -1192,6 +1197,10 @@ def _ablehnung_tief(wert, grenze=20000, *, zugang=False, bei_grenze=None):
             if bei_grenze is False:
                 return False
             raise EulerUngeprueft("invalid_status")
+        if isinstance(w, (dict, list)):
+            if id(w) in gesehen:
+                continue
+            gesehen.add(id(w))
         if isinstance(w, dict):
             teile = [v for k, v in w.items() if not (isinstance(k, str) and k.casefold() in _MESSREIHEN)]
         elif isinstance(w, list):
@@ -1213,45 +1222,60 @@ def _ablehnung_tief(wert, grenze=20000, *, zugang=False, bei_grenze=None):
     return False
 
 
-_STATUS_NAMEN = frozenset(n.casefold() for n in (
-    "code", "status", "status_code", "statusCode", "httpStatus", "errorCode", "error", "errorMessage", "state",
-    "reason", "message", "detail", "statusText"))
+# out59 Punkt 2: Zahlen zaehlen nur unter Status-/Codeschluesseln, Texte unter Status-/Code- und Textschluesseln
+_ZAHL_NAMEN = frozenset(n.casefold() for n in ("code", "status", "status_code", "statusCode", "httpStatus", "errorCode"))
+_TEXT_NAMEN = frozenset(n.casefold() for n in ("error", "errorMessage", "state", "reason", "message", "detail",
+                                                "statusText"))
+_STATUS_NAMEN = _ZAHL_NAMEN | _TEXT_NAMEN
+VORLAUF_BUDGET = 200_000
 
 
-def _ablehnung_felder(wert, zugang=False) -> bool:
-    """out58 Punkt 2: Durchlauf OHNE Grenze. Geprueft werden nur Werte unter benannten Status-, Code- und Fehlerfeldern
-    (dort vollstaendig, auch Listen und Unterobjekte). Sonst wird nur in Objekte abgestiegen; Skalare in Listen
-    ausserhalb solcher Felder (z. B. lange Messreihen) werden uebersprungen. Messreihen-Namen wie ueberall nie."""
-    def treffer(w):
-        return type(w) in (str, int) and not isinstance(w, bool) and (
-            _ablehnungstext(w) or (zugang and type(w) is str and _zugangstext(w)))
-
-    def alles(v):                                      # vollstaendig unter einem benannten Feld
-        offen = [v]
-        while offen:
-            w = offen.pop()
-            if isinstance(w, dict):
-                offen.extend(x for k, x in w.items() if not (isinstance(k, str) and k.casefold() in _MESSREIHEN))
-            elif isinstance(w, list):
-                offen.extend(w)
-            elif treffer(w):
-                return True
+def _ablehnung_felder(wert, zugang=False, bei_grenze=None) -> bool:
+    """out58 Punkt 2 / out59: Vorlauf ueber den ganzen Baum, nur benannte Schluessel. Eine Zahl zaehlt nur direkt unter
+    einem Status-/Codeschluessel (auch als Listenelement), ein Text unter Status-/Code- oder Textschluesseln. Unter-
+    objekte setzen den Schluessel neu (z. B. message.payload.id zaehlt nie). Skalare in Listen ohne solchen Schluessel
+    werden uebersprungen. Zyklen und geteilte Teilbaeume nur einmal (id()); Budget VORLAUF_BUDGET Knoten, darueber
+    unklar (invalid_status) bzw. False bei bei_grenze=False, nie eine Ablehnung."""
+    def treffer(w, name):
+        if type(w) is int and not isinstance(w, bool):
+            return name in _ZAHL_NAMEN and _ablehnungstext(w)
+        if type(w) is str:
+            return name in _STATUS_NAMEN and (_ablehnungstext(w) or (zugang and _zugangstext(w)))
         return False
-    offen = [wert]
+    gesehen, n = set(), 0
+    offen = [(wert, "")]
     while offen:
-        w = offen.pop()
+        w, name = offen.pop()
+        n += 1
+        if n > VORLAUF_BUDGET:
+            if bei_grenze is False:
+                return False
+            raise EulerUngeprueft("invalid_status")
+        if isinstance(w, (dict, list)):
+            if id(w) in gesehen:
+                continue
+            gesehen.add(id(w))
         if isinstance(w, dict):
             for k, v in w.items():
-                name = k.casefold() if isinstance(k, str) else ""
-                if name in _MESSREIHEN:
+                schluessel = k.casefold() if isinstance(k, str) else ""
+                if schluessel in _MESSREIHEN:
                     continue
-                if name in _STATUS_NAMEN:
-                    if alles(v):
-                        return True
-                elif isinstance(v, (dict, list)):
-                    offen.append(v)
+                if isinstance(v, (dict, list)):
+                    offen.append((v, schluessel))
+                elif treffer(v, schluessel):
+                    return True
         elif isinstance(w, list):
-            offen.extend(x for x in w if isinstance(x, (dict, list)))
+            for x in w:
+                if isinstance(x, (dict, list)):
+                    offen.append((x, name))                # Listenelemente erben den Schluessel der Liste
+                elif name in _STATUS_NAMEN:
+                    n += 1
+                    if treffer(x, name):
+                        return True
+                    if n > VORLAUF_BUDGET:
+                        if bei_grenze is False:
+                            return False
+                        raise EulerUngeprueft("invalid_status")
     return False
 
 

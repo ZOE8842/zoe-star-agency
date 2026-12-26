@@ -754,5 +754,32 @@ class Out58(unittest.TestCase):
                          "invalid_status")
 
 
+class Out59(unittest.TestCase):
+    """Codex out59: Vorlauf mit Zyklenschutz und Budget; Zahlen nur unter Status-/Codeschluesseln."""
+    def test_zyklus_endet_ohne_ablehnung(self):
+        x = {}
+        x["next"] = x
+        x["status"] = "ok"
+        self.assertFalse(e._ablehnung_felder(x))
+        self.assertFalse(e._ablehnung_tief(x))
+
+    def test_budget_ist_unklar_keine_ablehnung(self):
+        breit = {"status": [0] * (e.VORLAUF_BUDGET + 10)}
+        with self.assertRaisesRegex(e.EulerUngeprueft, "^invalid_status$"):
+            e._ablehnung_felder(breit)
+        self.assertFalse(e._ablehnung_felder(breit, bei_grenze=False))
+
+    def test_nutzdaten_id_unter_message_ist_keine_ablehnung(self):
+        huelle = dict(type="WebcastChatMessage", message=dict(padding=[0] * 10, payload=dict(id=403)), data={})
+        self.assertIsNone(fehler(dict(messages=[huelle])))
+        self.assertFalse(e._ablehnung_felder({"message": {"payload": {"id": 403}}}))
+
+    def test_status_und_texte_bleiben_erkannt(self):
+        self.assertTrue(e._ablehnung_felder({"x": {"status": 403}}))
+        self.assertTrue(e._ablehnung_felder({"status": [200, 429]}))
+        self.assertTrue(e._ablehnung_felder({"detail": {"reason": "captcha"}}))
+        self.assertFalse(e._ablehnung_felder({"reason": 403}))      # Zahl unter Textschluessel zaehlt nicht
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=1)
