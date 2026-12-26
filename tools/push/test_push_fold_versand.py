@@ -836,5 +836,66 @@ class AblageTests(RueckwegTests):
         self.assertFalse(g.ablage_geleert)
 
 
+# ---------------------------------------------------------------- LIVE, später (26.12. 18:35)
+class LiveSpaeterTests(unittest.TestCase):
+    def geraet(self, dumps, ss_verhalten):
+        """dumps: Folge der knoten()-Ergebnisse; ss_verhalten(ui) bildet schulung_senden.chat_oeffnen nach."""
+        g = pv.FoldGeraet.__new__(pv.FoldGeraet)
+        folge = list(dumps)
+        ui = type("UI", (), {})()
+        ui.knoten = lambda: folge.pop(0) if folge else []
+        ui.profil_username = lambda: next((e["text"] for e in ui.knoten() if e["text"].startswith("@")), "")
+        ui.notweg = []
+        g.ui = ui
+        g.ss = type("SS", (), {"chat_oeffnen": staticmethod(lambda p: ss_verhalten(ui, p))})
+        return g, ui
+
+    @staticmethod
+    def schulung_wie_im_original(ui, p):
+        # wie schulung_senden.chat_oeffnen: bis zu 3 Leseversuche, dann Screenshot + LIVE-Notweg
+        for _ in range(3):
+            user = ui.profil_username()
+            if user:
+                return user
+        ui.notweg.append("screenshot+tipp")
+        raise RuntimeError("falscher Chat")
+
+    def test_leeres_profil_sofort_live_spaeter_ohne_notweg(self):
+        g, ui = self.geraet([[], [], [], [], [], []], self.schulung_wie_im_original)
+        with self.assertRaises(pv.Stopp) as e:
+            g.chat_oeffnen("probe.a")
+        self.assertTrue(str(e.exception).startswith("LIVE, später"))
+        self.assertEqual(ui.notweg, [])                          # kein Tipp an fester Stelle, kein Screenshot
+
+    def test_einmal_leer_dann_lesbar_geht_normal_weiter(self):
+        name = [{"cls": "TextView", "text": "@probe.a", "desc": "", "b": [0, 0, 1, 1]}]
+        g, ui = self.geraet([[], name], self.schulung_wie_im_original)
+        self.assertEqual(g.chat_oeffnen("probe.a"), "probe.a")
+
+    def test_befuellt_ohne_name_ist_kein_live(self):
+        andere = [{"cls": "TextView", "text": "Hallo", "desc": "", "b": [0, 0, 1, 1]}]
+        g, ui = self.geraet([andere, andere, andere], self.schulung_wie_im_original)
+        with self.assertRaises(pv.Stopp) as e:
+            g.chat_oeffnen("probe.a")
+        self.assertTrue(str(e.exception).startswith("Chat nicht eindeutig"))   # normaler Fehlerweg, nicht LIVE
+
+    def test_profil_username_wird_wiederhergestellt(self):
+        g, ui = self.geraet([[], [], [], []], self.schulung_wie_im_original)
+        orig = ui.profil_username
+        with self.assertRaises(pv.Stopp):
+            g.chat_oeffnen("probe.a")
+        self.assertIs(ui.profil_username, orig)
+
+    def test_lauf_live_spaeter_ist_uebersprungen_und_kein_stopp(self):
+        class G(WorkerGeraet):
+            def chat_oeffnen(self, handle):
+                raise pv.Stopp("LIVE, später: Profil nicht lesbar (vermutlich LIVE), nichts gesendet")
+        api = FakeAuftragApi([dict(AUFTRAG, id=i) for i in range(1, 6)])
+        pv.worker(api, {"skripte": "x"}, "zoelandoo", vorbereitung=lambda k: object(), kopier_pruefung=lambda: True,
+                  geraet_fabrik=lambda a, sp: G(), schlafen=lambda s: None)
+        self.assertEqual([s for _, s in api.fertig], ["uebersprungen"] * 5)   # alle 5 abgearbeitet, kein Stopp nach 4
+        self.assertEqual(api.calls, [])                          # kein claim, kein issue
+
+
 if __name__ == "__main__":
     unittest.main()

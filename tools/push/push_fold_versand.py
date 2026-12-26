@@ -26,6 +26,11 @@ Der Link (ASCII) kommt per "input text" ins Feld. Vor dem Senden wird der GANZE 
 Einfügen einen anderen Text (Ablage inzwischen überschrieben), einmal neu kopieren und neu einfügen.
 Die Zwischenablage enthält nie einen Link und wird deshalb nicht mehr je Person überschrieben.
 
+26.12. 18:35 (Oberchat): Liefert die Profilseite zweimal hintereinander eine LEERE Elementliste (typisch für
+LIVE-Profile, uiautomator liest dort nichts), wird der Auftrag sofort als „LIVE, später“ übersprungen: kein
+LIVE-Notweg (Tipp an fester Stelle), kein Screenshot, nichts gesendet, kein Link ausgestellt. Zählt nicht zu den
+„4 nicht eindeutigen Chats in Folge“. Nachsenden über eine neue Bestätigung in der App (Regel F).
+
 Aufrufe:
   python -I -B push_fold_versand.py --woche 2026-12-23 --plan
   python -I -B push_fold_versand.py --feld-test <handle>   (nur Gerät: Chat öffnen, Kopieren, Rückweg, Feld prüfen;
@@ -93,6 +98,10 @@ BILD_FEHL_RE = re.compile(r"nicht gesendet|erneut senden|senden fehlgeschlagen|u
 
 class Stopp(Exception):
     """Ganzer Lauf endet sofort (falscher Absender, unklare Identität, Sperre)."""
+
+
+class LiveSpaeter(Exception):
+    """Profilseite nicht lesbar (vermutlich LIVE): sofort überspringen, später neu beauftragen."""
 
 
 class VorDemSenden(Exception):
@@ -438,10 +447,33 @@ class FoldGeraet:
 
     def chat_oeffnen(self, handle: str) -> str:
         p = {"name": handle, "user": handle, "gruppe": "", "sprache": "DE"}
+        ui = self.ui
+        orig = ui.profil_username
+        leer = {"n": 0}
+
+        def wache():
+            # 26.12. 18:35: zweimal leere Elementliste auf der Profilseite = LIVE -> sofort abbrechen, bevor der
+            # Notweg (Tipp an fester Stelle + Screenshot) beginnt. Ein gelesener Name setzt den Zähler zurück.
+            # Codex P2: Name und Leerzustand aus DERSELBEN Elementliste (gleiche Regel wie tiktok_ui.profil_username)
+            k = ui.knoten()
+            name = next((e["text"].strip() for e in k if e.get("text", "").startswith("@") and " " not in e["text"].strip()), "")
+            if name:
+                leer["n"] = 0
+                return name
+            leer["n"] = leer["n"] + 1 if not k else 0
+            if leer["n"] >= 2:
+                raise LiveSpaeter("Profil nicht lesbar (vermutlich LIVE)")
+            return name
+
+        ui.profil_username = wache
         try:
             user = self.ss.chat_oeffnen(p)          # Profil per Link, @Benutzername == Liste, Chat, Kopfzeile
+        except LiveSpaeter as e:
+            raise Stopp("LIVE, später: " + str(e) + ", nichts gesendet") from None
         except RuntimeError as e:
             raise Stopp("Chat nicht eindeutig geöffnet: " + str(e)) from None
+        finally:
+            ui.profil_username = orig
         self._profilname = p.get("profilname", "")
         self._handle = handle
         return (user or "").lstrip("@")
@@ -833,7 +865,7 @@ def _lauf(api, konf, absender, test_praefix, max_auftraege, schlafen, geraet_fab
             status, notiz = ergebnis_status(ergebnis), ergebnis
         except Stopp as e:
             notiz = str(e)
-            if notiz.startswith("Chat nicht eindeutig geöffnet"):
+            if notiz.startswith("Chat nicht eindeutig geöffnet") or notiz.startswith("LIVE, später"):
                 status = "uebersprungen"
             else:
                 status, stopp = "fehler", notiz
