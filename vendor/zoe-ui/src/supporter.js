@@ -60,12 +60,14 @@ function supportSheet(res,current){
 
 // ── Glocke "Supporter-Hinweise" aus CODE_04 (Codex 1.4, 20.12.2026), unverändert übernommen ──
 // esc, fmt und btn aus ui.js. Kein Netzwerkzugriff beim Öffnen.
-function supporterPanel(alerts, market, stale, st, history, feedAt) {
+function supporterPanel(alerts, market, stale, st, history, feedAt, causes) {
   if (stale) {
     const saved=st?.state==='aktiv'&&Array.isArray(history)?history.filter(a=>a?.handle&&Number.isFinite(a.at)&&a.at<=Date.now()&&a.at>=Date.now()-86400000):[];
     const when=new Intl.DateTimeFormat('de-DE',{timeZone:'Europe/Berlin',day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'});
     const known=Number.isSafeInteger(feedAt)&&feedAt>0&&feedAt<=Date.now();
-    const stand='<p><strong>Stand veraltet</strong> · Neue Alarme lassen sich derzeit nicht zuverlässig prüfen. Der LIVE-Status ist unklar.</p>'+
+    // Paket 101 I2: Ursache getrennt nennen (Feed älter als 11 Min., Browser ohne Abruf, Aktualisierung fehlgeschlagen)
+    const why=Array.isArray(causes)&&causes.length?causes.join(' · '):'Ursache unbekannt';
+    const stand='<p><strong>Stand veraltet</strong> · '+esc(why)+'</p><p>Neue Alarme lassen sich derzeit nicht zuverlässig prüfen. Der LIVE-Status ist unklar.</p>'+
       '<p>Letzter erfolgreicher Scout-Feed · '+esc(market)+' · '+(known?esc(when.format(feedAt))+' Uhr Berliner Zeit':'Zeit unbekannt')+'</p>';
     if(!saved.length)return stand+watchlistLink;
     return stand+

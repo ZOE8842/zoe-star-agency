@@ -218,6 +218,8 @@ export interface ZoeResponse {
   // ZOE 1.4: Zaehlerfolge des Marktes fuer die Admin-Diagnose (Ursache "52")
   diagnose?: ZoeFunnel;
   feedOK?: boolean;
+  // Paket 101 I2: Zustand des Scout-Feeds (stale = letzte Meldung älter als 11 Min., BOARD_FEED_TTL_MS)
+  feedState?: "not_connected" | "blocked" | "unreachable" | "stale" | "outside_window" | "ok";
   feedLastSuccessAt?: number; // Letzter erfolgreicher Scout-Feed dieses Markts, in ms.
   teamOK?: boolean;
   teamAsOf?: string;

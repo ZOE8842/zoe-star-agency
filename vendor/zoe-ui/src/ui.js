@@ -127,6 +127,19 @@ function mount(el,api,opts={}){
     bekannter Stand je Markt aus dem Dashboard). Das Supporter-Symbol bleibt erreichbar. Nur bestätigte aktuelle Hinweise erhalten einen Punkt. */
  const unreadSeen={};
  const liveUnavailable=()=>stale||bgFailed||result?.feedOK===false||result?.sourceOK===false;
+ /* Paket 101 I2: "Stand veraltet" hat mehrere Ursachen, jede wird getrennt benannt (nichts ausgeblendet) */
+ const staleCauses=()=>{const c=[];
+  /* Codex p101: Feed-Zustand vom Server zuerst; feedOK false bei Feed ok heißt: persönlicher Filter fehlt */
+  const fs=result?.feedState;
+  if(fs==='stale')c.push('Scout-Feed älter als 11 Min.');
+  else if(fs&&fs!=='ok')c.push('Scout-Feed nicht verfügbar');
+  else if(fs==='ok'&&result.feedOK===false)c.push('Persönlicher Filter nicht verfügbar');
+  else if(result&&result.feedOK===false)c.push('Scout-Feed nicht bestätigt');
+  if(result&&result.feedOK!==false&&result.sourceOK===false)c.push('Quelle nicht bestätigt');
+  /* Codex p101: Schwelle, nicht verstrichene Zeit; lastOk zählt nur erfolgreiche Abrufe */
+  if(stale)c.push('Browser seit über '+Math.round(staleAfter/60000)+' Min. ohne erfolgreichen Abruf');
+  if(bgFailed)c.push('Aktualisierung fehlgeschlagen');
+  return c};
  function bellButton(c){
    const X=result?.heute?.extras,n=X?.state==='ok'?X.data?.notices:null;
    if(n&&Number.isFinite(n.unread))unreadSeen[market]=n.unread;
@@ -136,7 +149,8 @@ function mount(el,api,opts={}){
    const bell=`<button data-a="bell" class="bell u7-bell" title="${title}" aria-label="${u?esc((older?'Letzter bekannter Stand · ':'')+fmt(u)+' ungelesene Benachrichtigungen von Backstage'):title}">${ic('Bell',21)}${u?`<b class="u7-bellnum">${fmt(u)}</b>`:''}</button>`;
    // watch zählt markierte Profile. Nur alerts enthält die bestätigten Hinweise der Glocke.
    const hasHints=api.demo?c.watch:!liveUnavailable()&&Array.isArray(result?.alerts)&&result.alerts.length>0;
-   const label=!api.demo&&(!result||liveUnavailable())?'Supporter-Hinweise · LIVE-Stand unklar':'Supporter-Hinweise';
+   /* Paket 101 L2: neue Hinweise nicht nur als roter Punkt, sondern auch im zugänglichen Namen */
+   const label=!api.demo&&(!result||liveUnavailable())?'Supporter-Hinweise · LIVE-Stand unklar':hasHints?'Supporter-Hinweise · neue Treffer':'Supporter-Hinweise';
    return (!api.demo||hasHints?icon('alerts','HeartHandshake',label,hasHints?'bell dot':'bell',21):'')+bell;
  }
  function header(){
@@ -625,7 +639,7 @@ const restKeys=OV_KEYS.filter(k=>!replaced(k)&&k!=='liveNow'),rest=d?tilesFor(re
  const fresh=!stale&&!bgFailed&&result.feedOK===true&&result.sourceOK!==false;
  const active=fresh&&result.alertState?.state==='aktiv';
  const available=active&&result.alertState.roomWs==='ok'&&Array.isArray(result.alerts)&&result.supportState!=='missing';
- const status=!fresh?(result.alertHistory?.length&&result.alertState?.state==='aktiv'?'Stand veraltet · Frühere Treffer ansehen':'LIVE-Stand unklar · Hinweise ansehen'):
+ const status=!fresh?(result.alertHistory?.length&&result.alertState?.state==='aktiv'?'Stand veraltet · '+esc(staleCauses().join(' · ')||'Ursache unbekannt')+' · Frühere Treffer ansehen':'LIVE-Stand unklar · Hinweise ansehen'):
    !active?(result.alertState?.state==='nicht_scharf'?'Alarme nicht aktiv':'Alarmstatus unbekannt'):available?'Alarme aktiv · Raum verbunden':'Alarme aktiv · Erfassung prüfen';
  const saved=api.demo?'':'<a class="line" href="/portal/admin/scouting#supporter-watchlist">'+ic('Star',21)+'<div><strong>Meine Supporter-Liste</strong><small>Öffnet die Scouting-Verwaltung</small></div>'+ic('ChevronRight',18)+'</a>';
  const hints=api.demo?'':saved+line('alerts','Bell','Supporter-Hinweise',status);
@@ -858,7 +872,7 @@ const restKeys=OV_KEYS.filter(k=>!replaced(k)&&k!=='liveNow'),rest=d?tilesFor(re
    if(!box)return;
    const html=!result?'<p>LIVE-Stand unklar. Die Supporter-Liste ist separat erreichbar.</p>'+watchlistLink:
     api.demo?'<p>'+fmt(result.counts.watch)+' freie LIVE-Profile mit markierten Supportern in '+market+'.</p>'+btn('showwatch','Treffer ansehen','primary'):
-    supporterPanel(result.alerts,market,liveUnavailable(),result.alertState,result.alertHistory,result.feedLastSuccessAt);
+    supporterPanel(result.alerts,market,liveUnavailable(),result.alertState,result.alertHistory,result.feedLastSuccessAt,staleCauses());
    if(supporterMarkup.get(box)===html)return;
    box.innerHTML=html;
    supporterMarkup.set(box,html);
@@ -871,7 +885,7 @@ const restKeys=OV_KEYS.filter(k=>!replaced(k)&&k!=='liveNow'),rest=d?tilesFor(re
  $('#notice').innerHTML=(typeof result.notice==='string'?esc(result.notice):'')+(typeof result.noticeMore==='string'&&result.noticeMore?`<details class="more-notice"><summary>Diagnose anzeigen</summary>${esc(result.noticeMore)}</details>`:'');/* ZOE-Patch P3; B3: lange Diagnose einklappbar */
  if(expanded&&$('#notice details'))$('#notice details').open=true;
  /* ZOE-Patch P6: Alter des Stands sichtbar */
- $('#stale').innerHTML=stale||bgFailed?esc((stale?'Stand veraltet · zuletzt ':'Aktualisierung fehlgeschlagen · Stand ')+hhmm(lastOk)+(stale?' · LIVE-Angaben unklar':'')):'';
+ $('#stale').innerHTML=stale||bgFailed?esc((stale?'Stand veraltet · '+staleCauses().join(' · ')+' · zuletzt ':'Aktualisierung fehlgeschlagen · Stand ')+hhmm(lastOk)+(stale?' · LIVE-Angaben unklar':'')):'';/* Paket 101 I2: Ursache im Kopf */
  shell.classList.toggle('stale',stale);
  const body=$('#body');
  if(view==='today'){const m=$('#u7-more');if(m)moreOpen=m.open;body.innerHTML=today()}/* Update 7: "Weitere" bleibt beim stillen Refresh offen */

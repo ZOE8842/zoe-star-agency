@@ -1223,6 +1223,7 @@ async function zoeQueryDataInner(
     data: {
       ...(heute ? { heute } : {}),
       feedOK: feedState === "ok" && hides.ready,
+      feedState,
       ...(typeof feedLastSuccessAt === "number" && Number.isSafeInteger(feedLastSuccessAt)
         && feedLastSuccessAt > 0 && feedLastSuccessAt <= now ? { feedLastSuccessAt } : {}),
       ...(own.teamAt ? { teamAsOf: formatLocal(new Date(own.teamAt).toISOString(), TZ) }

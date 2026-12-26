@@ -250,7 +250,7 @@ test("Veralteter Feed: gespeicherte Treffer nur im Dialog und ohne LIVE-Link",as
  assert.match(ui.html(),/Stand veraltet.*Frühere Treffer \(24 Std\.\).*@probe_b/s)
  assert.doesNotMatch(ui.html(),/tiktok\.com|Alarme aktiv|Treffer ansehen|keine bestätigten|freie LIVE|scharf/i)
  assert.match(ui.nodes.header.innerHTML,/data-a="alerts" class="bell"/)
- assert.match(ui.nodes["#body"].innerHTML,/Stand veraltet · Frühere Treffer ansehen/)
+ assert.match(ui.nodes["#body"].innerHTML,/Stand veraltet · Scout-Feed nicht bestätigt · Frühere Treffer ansehen/)
  assert.match(ui.html(),/Zeit unbekannt/)
  assert.match(ui.html(),/Absender nicht verfügbar/)
  await ui.update({alertHistory:[{handle:"probe_b",at:100000,supporter:"A&B <Probe>"}]})
@@ -281,4 +281,61 @@ test("Veraltete Daten bedeuten keine Entwarnung, mit und ohne gespeicherten Tref
     assert.doesNotMatch(ui.html(), /nicht zuverlässig prüfen|@probe_b/);
     assert.match(ui.html(), /Aktuell keine bestätigten Geschenke/);
   }
+});
+
+// Paket 101 I2: "Stand veraltet" nennt die Ursache, nichts wird ausgeblendet
+test("Paket 101 I2: Feed älter als 11 Min., Browser ohne Abruf und fehlgeschlagene Aktualisierung getrennt benannt", async () => {
+  const feed = await mount({feedOK:false,feedState:"stale",alerts:null,alertState:{state:"aktiv"}}, "today");
+  feed.open();
+  assert.match(feed.html(), /<strong>Stand veraltet<\/strong> · Scout-Feed älter als 11 Min\./);
+  assert.doesNotMatch(feed.html(), /Browser seit|Aktualisierung fehlgeschlagen/);
+  assert.match(feed.html(), /Neue Alarme lassen sich derzeit nicht zuverlässig prüfen/);
+  assert.match(feed.html(), /scouting#supporter-watchlist/);
+  const browser = await mount();
+  browser.open();
+  browser.expire();
+  assert.match(browser.html(), /Stand veraltet<\/strong> · Browser seit über 3 Min\. ohne erfolgreichen Abruf/);
+  assert.doesNotMatch(browser.html(), /Scout-Feed älter|Aktualisierung fehlgeschlagen|@probe_a/);
+  assert.match(browser.nodes["#stale"].innerHTML, /Stand veraltet · Browser seit über 3 Min\. ohne erfolgreichen Abruf · zuletzt/);
+  const failed = await mount();
+  failed.open();
+  await failed.update(null);
+  assert.match(failed.html(), /Stand veraltet<\/strong> · Aktualisierung fehlgeschlagen/);
+  assert.doesNotMatch(failed.html(), /Scout-Feed älter|Browser seit|@probe_a/);
+  assert.match(failed.nodes["#stale"].innerHTML, /Aktualisierung fehlgeschlagen · Stand/);
+});
+test("Paket 101 I2: mehrere Ursachen gleichzeitig werden alle genannt", async () => {
+  const ui = await mount();
+  ui.open();
+  await ui.update({feedOK:false,feedState:"stale"});
+  ui.expire();
+  assert.match(ui.html(), /Stand veraltet<\/strong> · Scout-Feed älter als 11 Min\. · Browser seit über 3 Min\. ohne erfolgreichen Abruf/);
+});
+test("Paket 101 L2: neue Supporter-Hinweise auch im zugänglichen Namen des Kopf-Knopfs", async () => {
+  const hit = await mount();
+  assert.match(hit.nodes.header.innerHTML, /data-a="alerts" class="bell dot" title="Supporter-Hinweise · neue Treffer" aria-label="Supporter-Hinweise · neue Treffer"/);
+  const none = await mount({alerts:[]});
+  assert.match(none.nodes.header.innerHTML, /data-a="alerts" class="bell" title="Supporter-Hinweise" aria-label="Supporter-Hinweise"/);
+});
+test("Paket 101: Server sendet den Feed-Zustand mit, Fokusrahmen der Zeilen nach innen", () => {
+  const server = fs.readFileSync(path.join(__dirname, "../lib/zoe-ui/server.ts"), "utf8").replace(/\r/g, "");
+  assert.match(server, /feedOK: feedState === "ok" && hides\.ready,\n\s*feedState,\n/);
+  const css = fs.readFileSync(path.join(__dirname, "../vendor/zoe-ui/src/theme.css"), "utf8");
+  assert.match(css, /\[data-zoe-theme\] \.rows>:focus-visible\{outline-offset:-3px;border-radius:15px\}/);
+});
+
+test("Codex p101: Filterausfall bei aktuellem Feed nicht dem Feed zugeschrieben, andere Feed-Zustände benannt, Zeitangabe bleibt wahr", async () => {
+  const filter = await mount({feedOK:false,feedState:"ok",alerts:null});
+  filter.open();
+  assert.match(filter.html(), /Stand veraltet<\/strong> · Persönlicher Filter nicht verfügbar/);
+  assert.doesNotMatch(filter.html(), /Scout-Feed (älter|nicht)/);
+  for (const fs of ["not_connected","blocked","unreachable","outside_window"]) {
+    const ui = await mount({feedOK:false,feedState:fs,alerts:null});
+    ui.open();
+    assert.match(ui.html(), /Stand veraltet<\/strong> · Scout-Feed nicht verfügbar</, fs);
+  }
+  const late = await mount();
+  late.open();
+  for (let i = 0; i < 5; i++) late.expire();          // 15 Min. ohne Erfolg
+  assert.match(late.html(), /Browser seit über 3 Min\. ohne erfolgreichen Abruf/);
 });
