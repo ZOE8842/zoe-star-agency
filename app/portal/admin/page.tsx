@@ -234,8 +234,6 @@ export default async function AdminPage({
     matches_planned: 0,
     cost_usd: 0,
     avg_review_minutes: 0,
-    // SUPPORTER-0038: Mittelwert nur belegt, wenn alle Prüfungen der Woche gelesen wurden
-    avg_review_complete: false,
   };
   if (isAdmin) {
     const weekStart = startOfWeekIso();
@@ -310,8 +308,6 @@ export default async function AdminPage({
       matches_planned: matchesPlannedRes.count ?? 0,
       cost_usd: Number(totalCost.toFixed(2)),
       avg_review_minutes: avgMin,
-      // Die Abfrage liest höchstens 50 Zeilen ohne Sortierung. Bei 50 oder mehr ist der Wert nur eine Teilmenge.
-      avg_review_complete: !reviewSpeedRes.error && (reviewSpeedRes.data?.length ?? 0) < 50,
     };
   }
 
@@ -791,7 +787,9 @@ export default async function AdminPage({
               />
               <KpiTile
                 label="Ø Prüfdauer (Woche)"
-                value={kpi.avg_review_complete && kpi.avg_review_minutes > 0
+                // SUPPORTER-0038: Einschränkung auf belegten Mittelwert zurückgestellt (Aura, 26.12.):
+                // Die Zahl bleibt wie live sichtbar, bis Nesip oder die Bauleitung entscheidet.
+                value={kpi.avg_review_minutes > 0
                   ? kpi.avg_review_minutes < 60
                     ? `${kpi.avg_review_minutes} min`
                     : `${(kpi.avg_review_minutes / 60).toFixed(1)} h`
