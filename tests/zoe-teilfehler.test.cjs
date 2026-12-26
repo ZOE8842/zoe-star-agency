@@ -31,7 +31,8 @@ function fake(market,fail,mode='error',snapshot,atTime=at,seen=atTime,extra={}){
   live_room_events:[event,{...event,kind:'visit',event_id:'test-b'}],
   live_rooms:[room],
   live_eligibility_checks:[{market,creator_id:mark,room_id:'100100',result:mode==='bound'?'not_eligible':'eligible',checked_at:atTime,source:'backstage_pruefdienst'/* 7.1.9: Einladungsart nur aus dem Pruefdienst (EIN Format) */,reason:market==='DE'?'zoe:invite:premium':'zoe:invite:regular'}],
-  live_source_health:['scout_feed','room_ws','backstage_team_live'].map(service=>({market,service,state:service==='room_ws'&&mode==='blocked'?'blocked':'ok',last_success_at:atTime,reported_at:atTime})),
+  // 1cfb57c: Erfassungsstatus nur noch aus room_euler; room_ws bleibt als Speicherformat in der Vorlage
+  live_source_health:['scout_feed','room_ws','room_euler','backstage_team_live'].map(service=>({market,service,state:(service==='room_ws'||service==='room_euler')&&mode==='blocked'?'blocked':'ok',last_success_at:atTime,reported_at:atTime})),
   live_team_backstage:[{market,scraped_at:atTime,live_count:1,live_total:2,live_now:[{handle:'own_fixture',diamonds:123,room_id:'200200'}]}],
   live_alert_settings:{armed_at:atTime},
   // 7.1.11: Markierung nur mit AKTIVEM Watchlist-Eintrag ab activated_at
