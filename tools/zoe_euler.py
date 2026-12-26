@@ -1242,40 +1242,35 @@ def _ablehnung_felder(wert, zugang=False, bei_grenze=None) -> bool:
         if type(w) is str:
             return name in _STATUS_NAMEN and (_ablehnungstext(w) or (zugang and _zugangstext(w)))
         return False
+    if not isinstance(wert, (dict, list)):
+        return False                                   # ein einzelner Skalar hat keinen benannten Schluessel
     gesehen, n = set(), 0
     offen = [(wert, "")]
     while offen:
         w, name = offen.pop()
-        n += 1
-        if n > VORLAUF_BUDGET:
-            if bei_grenze is False:
-                return False
-            raise EulerUngeprueft("invalid_status")
-        if isinstance(w, (dict, list)):
-            if id(w) in gesehen:
-                continue
-            gesehen.add(id(w))
+        # out60 Punkt 2: Besuchsschluessel ist (Objekt, geerbter Schluessel); dieselbe Liste unter status und unter
+        # reason wird je Schluessel einmal ausgewertet
+        marke = (id(w), name)
+        if marke in gesehen:
+            continue
+        gesehen.add(marke)
         if isinstance(w, dict):
-            for k, v in w.items():
-                schluessel = k.casefold() if isinstance(k, str) else ""
-                if schluessel in _MESSREIHEN:
-                    continue
-                if isinstance(v, (dict, list)):
-                    offen.append((v, schluessel))
-                elif treffer(v, schluessel):
-                    return True
-        elif isinstance(w, list):
-            for x in w:
-                if isinstance(x, (dict, list)):
-                    offen.append((x, name))                # Listenelemente erben den Schluessel der Liste
-                elif name in _STATUS_NAMEN:
-                    n += 1
-                    if treffer(x, name):
-                        return True
-                    if n > VORLAUF_BUDGET:
-                        if bei_grenze is False:
-                            return False
-                        raise EulerUngeprueft("invalid_status")
+            teile = [(k.casefold() if isinstance(k, str) else "", v) for k, v in w.items()]
+        else:
+            teile = [(name, x) for x in w]                 # Listenelemente erben den Schluessel der Liste
+        for schluessel, v in teile:
+            # out60 Punkt 1: JEDES Element zaehlt (auch Skalare und Vormerkungen), Abbruch sofort an der Grenze
+            n += 1
+            if n > VORLAUF_BUDGET:
+                if bei_grenze is False:
+                    return False
+                raise EulerUngeprueft("invalid_status")
+            if schluessel in _MESSREIHEN:
+                continue
+            if isinstance(v, (dict, list)):
+                offen.append((v, schluessel))
+            elif treffer(v, schluessel):
+                return True
     return False
 
 

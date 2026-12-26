@@ -781,5 +781,22 @@ class Out59(unittest.TestCase):
         self.assertFalse(e._ablehnung_felder({"reason": 403}))      # Zahl unter Textschluessel zaehlt nicht
 
 
+class Out60(unittest.TestCase):
+    """Codex out60: Budget zaehlt jedes Element sofort; Besuch je (Objekt, geerbter Schluessel)."""
+    def test_geteilte_liste_unter_status_und_reason(self):
+        a = [403]
+        self.assertTrue(e._ablehnung_felder({"reason": a, "status": a}))
+        self.assertTrue(e._ablehnung_felder({"status": a, "reason": a}))
+
+    def test_budget_zaehlt_skalare_und_vormerkungen(self):
+        breit = {f"f{i}": 0 for i in range(e.VORLAUF_BUDGET + 5)}          # nur Skalare in einem Objekt
+        with self.assertRaisesRegex(e.EulerUngeprueft, "^invalid_status$"):
+            e._ablehnung_felder(breit)
+        viele = [{} for _ in range(e.VORLAUF_BUDGET + 5)]                  # nur Vormerkungen
+        with self.assertRaisesRegex(e.EulerUngeprueft, "^invalid_status$"):
+            e._ablehnung_felder(viele)
+        self.assertFalse(e._ablehnung_felder(viele, bei_grenze=False))
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=1)
