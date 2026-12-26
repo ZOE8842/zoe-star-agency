@@ -141,6 +141,18 @@ class TestEinzellaeufer(unittest.TestCase):
         self.assertFalse((self.euler / "versuche.json.halt").exists())
         self.assertEqual(connect.call_count, 1)
 
+    def test_raum_status_ende(self, clock, connect):
+        ws = connect.return_value.__enter__.return_value
+        ws.recv.side_effect = [json.dumps({"messages":[{"type":"room.status","data":{"state":"ended"}}]})]
+        self.assertEqual(self.lauf()["grund"], "raum_beendet")
+        self.assertFalse((self.euler / "GESPERRT.txt").exists())
+
+    def test_raum_status_ablehnung(self, clock, connect):
+        ws = connect.return_value.__enter__.return_value
+        ws.recv.side_effect = [json.dumps({"messages":[{"type":"room.status","data":{"state":"blocked"}}]})]
+        self.assertEqual(self.lauf()["grund"], "ablehnungshinweis")
+        self.assertTrue((self.euler / "GESPERRT.txt").exists())
+
     def test_transport_mit_status_im_text_bleibt_halt(self, clock, connect):
         exc = ConnectionError("Beispiel")
         exc.__cause__ = TimeoutError("HTTP 403 Forbidden")
@@ -152,6 +164,9 @@ class TestEinzellaeufer(unittest.TestCase):
         self.assertEqual(connect.call_count, 1)
 
     def test_ablehnung_reason_und_sent(self, clock, connect):
+        for text in ("authentication failed", "access refused", "received 4403"):
+            self.assertTrue(e._ablehnung_in_kette(ConnectionError(text)))
+        self.assertFalse(e._ablehnung_in_kette(ConnectionError("wss://example.test/?uniqueId=403 timed out")))
         from types import SimpleNamespace
         exc = ConnectionError("test")
         exc.sent = SimpleNamespace(code=4403)

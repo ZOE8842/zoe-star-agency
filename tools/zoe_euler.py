@@ -311,6 +311,11 @@ class Room:
             data = message["json"]
         else:
             data = message["data"]
+        if kind in ("room.status", "tiktok.disconnect", "decodeError"):
+            # Nur die Fehlerangaben auswerten. Kein Text aus dem Frame ins Protokoll.
+            details = {k:v for k,v in data.items() if k not in ("roomId","userId","uniqueId","user","roomInfo")} if isinstance(data, dict) else data
+            if _ablehnung_in_kette(RuntimeError(str(details))):
+                raise EulerUngeprueft("ablehnungshinweis")
         if kind == "workerInfo" and (not isinstance(data, dict) or data.get("schemaVersion") != "v3"):
             raise RuntimeError("wrong_schema")
         if kind == "room.status":
@@ -750,7 +755,11 @@ def zustand(exc_or_result):
 def _ablehnung_in_kette(exc):
     """Kein Klartext nach aussen. Auch verpackte Sperrsignale vor normalem Ende erkennen."""
     offen, gesehen = [exc], set()
-    muster = r"(?i)\b(?:401|402|403|429|unauthori[sz]ed|forbidden|denied|blocked|banned|rejected|quota|throttled)\b|rate[ _-]?limit|too many requests|invalid[ _-]?(?:api[ _-]?)?(?:key|token)|device[ _-]?blocked"
+    muster = (r"(?i)\b(?:401|402|403|429|4401|4403|4429|unauthori[sz]ed|forbidden|denied|blocked|banned|rejected|quota|throttled)\b"
+              r"|rate[ _-]?limit|too many requests|invalid[ _-]?(?:api[ _-]?)?(?:key|token)|device[ _-]?blocked"
+              r"|auth(?:entication|ori[sz]ation)?[ _-]?(?:failed|required|failure)|access[ _-]?(?:refused|denied)")
+    def signal(text):
+        return re.search(muster, re.sub(r"(?i)(?:wss?|https?)://[^\s]+", "", str(text)))
     while offen:
         e = offen.pop()
         if e is None or id(e) in gesehen:
@@ -766,9 +775,9 @@ def _ablehnung_in_kette(exc):
                 if isinstance(code, (int, str)) and str(code).isdigit():
                     if 400 <= int(code) <= 499 or (4000 <= int(code) <= 4999 and int(code) not in NORMALES_ENDE):
                         return True
-            if re.search(muster, str(getattr(obj, "reason", ""))):
+            if signal(getattr(obj, "reason", "")):
                 return True
-        if re.search(muster, str(e)):
+        if signal(e):
             return True
         offen.extend((e.__cause__, e.__context__))
     return False
@@ -780,7 +789,8 @@ class EulerTransportFehler(EulerUngeprueft):
 
 def einzelraum_fehler(erg):
     return (isinstance(erg, dict) and erg.get("zustand") == "euler_ungeprueft"
-            and erg.get("grund") in ("transport_ohne_code", "kein_raumbeleg")
+            and erg.get("grund") in ("transport_ohne_code", "kein_raumbeleg", "raum_gewechselt",
+                                    "raum_beendet", "raum_getrennt", "antwort_unlesbar")
             and erg.get("raumbeleg") is False)
 
 
@@ -978,7 +988,23 @@ def probe(room, handle, api_key, *, control_dir, approved, reserve_once, watchli
                 # nur der direkte Empfangspfad ist Echtzeit; Nachlauf/Replay (convert direkt, EulerLauf) bleibt False
                 # Codex-P2 (07ee60c): KEINE Kuerzung der Ablage am Laufende (sonst falscher Dauer-Halt durch
                 # Verarbeitungszeit); die Ablage hat ueberall dieselbe Frist ENQUEUE_FRIST_S ab ihrem Start.
-                rows = room.convert(json.loads(raw), snapshot, now(), realtime=True, enqueue=enqueue)
+                try:
+                    frame = json.loads(raw)
+                    rows = room.convert(frame, snapshot, now(), realtime=True, enqueue=enqueue)
+                except EulerUngeprueft:
+                    raise
+                except RuntimeError as err:
+                    grund = {"wrong_room": "raum_gewechselt", "room_stopped": "raum_beendet",
+                             "source_stopped": "raum_getrennt"}.get(str(err))
+                    if grund:
+                        raise EulerTransportFehler(grund) from None
+                    if str(err) in ("invalid_status", "wrong_schema"):
+                        raise EulerUngeprueft(str(err)) from None
+                    raise
+                except (KeyError, ValueError, TypeError) as err:
+                    if _ablehnung_in_kette(RuntimeError(str(raw))):
+                        raise EulerUngeprueft("ablehnungshinweis") from None
+                    raise EulerTransportFehler("antwort_unlesbar") from None
                 for event in rows["events"]:
                     if event["event_id"] in unique:
                         continue
@@ -1013,13 +1039,16 @@ def probe(room, handle, api_key, *, control_dir, approved, reserve_once, watchli
             # Zeitueberschreitungen ohne Code landen unten als ungeprueft
             raise EulerAbgelehnt(f"source_stop_{code}") from None
         from websockets.exceptions import ConnectionClosed
-        if code is None and isinstance(exc, (ConnectionClosed, ConnectionError, TimeoutError)):
+        from websockets.exceptions import InvalidMessage
+        if code is None and isinstance(exc, (ConnectionClosed, ConnectionError, TimeoutError, InvalidMessage)):
             raise EulerTransportFehler("source_stop_unknown") from None
+        if type(exc) is OSError:
+            raise EulerUngeprueft("verbindung_io") from None
         raise EulerUngeprueft("source_stop_unknown") from None
     return ergebnis()
 
 
-FESTE_GRUENDE = frozenset({"ablehnungshinweis", "freigabe_ungueltig", "no_queue", "queue_failed", "locked_or_unauthorized", "stopped", "empty_watchlist", "no_attempt", "andere_instanz",
+FESTE_GRUENDE = frozenset({"verbindung_io", "wrong_schema", "invalid_status", "ablehnungshinweis", "freigabe_ungueltig", "no_queue", "queue_failed", "locked_or_unauthorized", "stopped", "empty_watchlist", "no_attempt", "andere_instanz",
                            "kontrollordner", "source_stop_unknown", "invalid_session", "invalid_frist"})
 
 
@@ -1127,8 +1156,11 @@ def euler_einmal(room, handle, api_key, *, control_dir, approved, watchlist, kon
                         and erg.get("raumbeleg") is False and "grund" not in erg
                         and erg.get("ende") in (None, "normal_1000", "normal_4005", "normal_4404")):
                     erg = dict(erg, grund="kein_raumbeleg")
-            except EulerTransportFehler:
-                erg = dict(zustand="euler_ungeprueft", grund="transport_ohne_code", raumbeleg=False)
+            except EulerTransportFehler as fehler:
+                grund = str(fehler)
+                if grund not in ("raum_gewechselt", "raum_beendet", "raum_getrennt", "antwort_unlesbar"):
+                    grund = "transport_ohne_code"
+                erg = dict(zustand="euler_ungeprueft", grund=grund, raumbeleg=False)
             except BaseException as exc:  # auch Abbruch per Strg+C endet mit Zustand und Halt
                 erg = exc
         z = zustand(erg)
