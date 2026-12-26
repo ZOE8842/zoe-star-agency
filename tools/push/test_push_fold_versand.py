@@ -897,5 +897,90 @@ class LiveSpaeterTests(unittest.TestCase):
         self.assertEqual(api.calls, [])                          # kein claim, kein issue
 
 
+# ---------------------------------------------------------------- 0104: einmal zurückstellen (Worker-Teil)
+class RequeueApi(FakeAuftragApi):
+    def __init__(self, auftraege, requeue_ok=True):
+        super().__init__(auftraege)
+        self.requeue_ok, self.zurueck = requeue_ok, []
+
+    def auftrag_zurueckstellen(self, aid, tok, note):
+        self.zurueck.append((aid, note[:12]))
+        if self.requeue_ok and sum(1 for a, _ in self.zurueck if a == aid) == 1:
+            self.auftraege.append(dict(AUFTRAG, id=aid))        # derselbe Auftrag wieder ans Ende
+            return True
+        return False
+
+
+class RequeueTests(unittest.TestCase):
+    def lauf(self, api, g):
+        pv.worker(api, {"skripte": "x"}, "zoelandoo", vorbereitung=lambda k: object(), kopier_pruefung=lambda: True,
+                  geraet_fabrik=lambda a, sp: g, schlafen=lambda s: None)
+
+    def test_live_vor_claim_einmal_zurueck_dann_uebersprungen(self):
+        class G(WorkerGeraet):
+            def chat_oeffnen(self, handle):
+                raise pv.Stopp("LIVE, später: Profil nicht lesbar (vermutlich LIVE), nichts gesendet")
+        api = RequeueApi([dict(AUFTRAG)])
+        self.lauf(api, G())
+        self.assertEqual([a for a, _ in api.zurueck], [7, 7])    # zweiter Versuch von der DB abgelehnt
+        self.assertEqual(api.fertig, [(7, "uebersprungen")])     # erst dann abgeschlossen
+        self.assertEqual(api.calls, [])                          # kein claim, kein issue
+
+    def test_live_beim_rueckweg_requeue_nichts_gesendet_kein_zweites_issue(self):
+        class G(WorkerGeraet):
+            def text_senden(self, text):
+                raise pv.LiveBeimRueckweg("LIVE, später: Profil nicht lesbar (vermutlich LIVE), nichts gesendet")
+        api = RequeueApi([dict(AUFTRAG)], requeue_ok=True)
+        api.auftraege_nach = None
+        g = G()
+        # nach dem Zurückstellen ist das Profil wieder lesbar -> zweiter Durchgang sendet normal
+        zaehler = {"n": 0}
+        orig = G.text_senden
+        def einmal_live(self, text):
+            zaehler["n"] += 1
+            if zaehler["n"] == 1:
+                return orig(self, text)
+            self.gesendet.append(text)
+        G.text_senden = einmal_live
+        self.lauf(api, g)
+        self.assertEqual(api.zurueck, [(7, "LIVE, später")])
+        self.assertEqual(api.fertig, [(7, "gesendet")])
+        self.assertEqual(api.calls.count("issue"), 2)            # je Durchgang genau ein issue, im LIVE-Durchgang kein zweites
+        self.assertIn("mark:fehlgeschlagen", api.calls)          # Gerätestand nach LIVE freigegeben
+        self.assertEqual(len(g.gesendet), 1)
+
+    def test_ohne_migration_wie_bisher_uebersprungen(self):
+        class G(WorkerGeraet):
+            def chat_oeffnen(self, handle):
+                raise pv.Stopp("LIVE, später: Profil nicht lesbar (vermutlich LIVE), nichts gesendet")
+        api = RequeueApi([dict(AUFTRAG)], requeue_ok=False)
+        self.lauf(api, G())
+        self.assertEqual(api.fertig, [(7, "uebersprungen")])
+
+    def test_rueckweg_live_wird_als_liveBeimRueckweg_gemeldet(self):
+        g = pv.FoldGeraet.__new__(pv.FoldGeraet)
+        g.fehlerbild = lambda a: (_ for _ in ()).throw(AssertionError("kein Fehlerbefund bei LIVE"))
+        def oeffnen(handle):
+            raise pv.Stopp("LIVE, später: Profil nicht lesbar (vermutlich LIVE), nichts gesendet")
+        g.chat_oeffnen = oeffnen
+        with self.assertRaises(pv.LiveBeimRueckweg):
+            g.chat_zurueck("probe.a")
+        self.assertTrue(issubclass(pv.LiveBeimRueckweg, pv.VorDemSenden))
+
+
+class LiveRueckwegEchtTests(RueckwegTests):
+    def test_text_senden_reicht_live_beim_rueckweg_unveraendert_weiter(self):
+        ui = RueckwegUI()
+        g = self.geraet(ui)
+        g._ablage = None
+        def live(handle):
+            raise pv.LiveBeimRueckweg("LIVE, später: Profil nicht lesbar (vermutlich LIVE), nichts gesendet")
+        g.chat_zurueck = live
+        ui.feld_leeren = lambda: (_ for _ in ()).throw(RuntimeError("Profilseite unlesbar"))
+        with self.assertRaises(pv.LiveBeimRueckweg):
+            g.text_senden("Hey ...\n\n" + LINK)
+        self.assertFalse(any("113 50" in c or c.startswith("shell input text") for c in ui.adb_calls))
+
+
 if __name__ == "__main__":
     unittest.main()

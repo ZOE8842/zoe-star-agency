@@ -29,7 +29,9 @@ Die Zwischenablage enthält nie einen Link und wird deshalb nicht mehr je Person
 26.12. 18:35 (Oberchat): Liefert die Profilseite zweimal hintereinander eine LEERE Elementliste (typisch für
 LIVE-Profile, uiautomator liest dort nichts), wird der Auftrag sofort als „LIVE, später“ übersprungen: kein
 LIVE-Notweg (Tipp an fester Stelle), kein Screenshot, nichts gesendet, kein Link ausgestellt. Zählt nicht zu den
-„4 nicht eindeutigen Chats in Folge“. Nachsenden über eine neue Bestätigung in der App (Regel F).
+„4 nicht eindeutigen Chats in Folge“. Ist die Migration push_auftrag_live_spaeter eingespielt, stellt der Worker
+DENSELBEN Auftrag einmal zurück (push_send_requeue_live, Status wieder „wartet“, kommt am Ende des Laufs dran).
+Beim zweiten LIVE oder ohne Migration: „uebersprungen“, Nachsenden nur über neue Bestätigung in der App (Regel F).
 
 Aufrufe:
   python -I -B push_fold_versand.py --woche 2026-12-23 --plan
@@ -101,11 +103,18 @@ class Stopp(Exception):
 
 
 class LiveSpaeter(Exception):
-    """Profilseite nicht lesbar (vermutlich LIVE): sofort überspringen, später neu beauftragen."""
+    """Profilseite nicht lesbar (vermutlich LIVE): sofort überspringen, später neu beauftragen.
+    00 NIEDRIG: Zwei leere Elementlisten sind kein Beweis für LIVE (auch ein sehr langsam ladendes Profil sieht so
+    aus). Das ist gewollt vorsichtig: Es wird nichts gesendet und nichts geht verloren, der Auftrag kommt später."""
 
 
 class VorDemSenden(Exception):
     """Nachweislich nichts gesendet (Fehler vor dem Senden-Tipp)."""
+
+
+class LiveBeimRueckweg(VorDemSenden):
+    """00 MITTEL (26.12.): Profil erst beim Rückweg nach dem Kopieren nicht lesbar (vermutlich LIVE). Nichts
+    eingefügt, nichts gesendet; der Auftrag wird (mit 0104) einmal auf „wartet“ zurückgestellt statt „fehlgeschlagen“."""
 
 
 def sicher(text: str) -> str:
@@ -267,6 +276,15 @@ class DbApi:
     def auftrag_abschliessen(self, auftrag_id, token, status, note):
         return self._rpc("push_send_finish", {"p_id": auftrag_id, "p_token": token, "p_status": status, "p_note": sicher(note)[:300]})
 
+    def auftrag_zurueckstellen(self, auftrag_id, token, note) -> bool:
+        """Nur LIVE: denselben Auftrag einmal auf „wartet“ zurück. Fehlt die Funktion (Migration nicht eingespielt)
+        oder lehnt die Datenbank ab: False -> der Auftrag wird wie bisher „uebersprungen“."""
+        try:
+            return self._rpc("push_send_requeue_live", {"p_id": auftrag_id, "p_token": token,
+                                                        "p_note": sicher(note)[:300]}).get("ok") is True
+        except Exception:  # noqa: BLE001
+            return False
+
 
 # ---------------------------------------------------------------- Kernlogik (gerätefrei testbar)
 def auswaehlen(plan: dict, handle: str) -> dict:
@@ -382,6 +400,10 @@ def person_versenden(api, geraet, row: dict, absender: str, herzschlag=None, bil
     try:
         geraet.chat_erneut_pruefen(row["handle"])             # unmittelbar vor dem Einfügen
         geraet.text_senden(nachricht)                         # Link nur per input text, nie in der Zwischenablage
+    except LiveBeimRueckweg as e:
+        # Gerätestand freigeben (Link unbenutzt), damit derselbe Auftrag später neu beansprucht werden kann
+        api.mark(row["creator_id"], "fehlgeschlagen", "LIVE beim Rückweg, nichts gesendet")
+        return "LIVE, später (Rückweg): " + sicher(e)
     except VorDemSenden as e:
         api.mark(row["creator_id"], "fehlgeschlagen", sicher(e)[:200])
         return "fehlgeschlagen (nicht gesendet): " + sicher(e)
@@ -507,6 +529,8 @@ class FoldGeraet:
         try:
             user = self.chat_oeffnen(handle)
         except Stopp as e:
+            if str(e).startswith("LIVE, später"):
+                raise LiveBeimRueckweg(str(e)) from None     # 00 MITTEL: gesondert, kein Fehlerbefund nötig
             self.fehlerbild("chat_zurueck")
             raise VorDemSenden("Chat nach dem Kopieren nicht wieder geöffnet: " + sicher(e)) from None
         if user.lower() != handle.lower() or not self._im_chat(handle):
@@ -559,6 +583,10 @@ class FoldGeraet:
             w = self.warnung()                       # Codex P1: unmittelbar vor dem Senden-Tipp
             if w:
                 raise VorDemSenden("Warnhinweis: " + w)
+        except LiveBeimRueckweg:
+            # Codex P2 (0104): LIVE beim Rückweg tritt VOR jedem Einfügen auf (Feld leer, im zweiten Durchgang schon
+            # geleert). Unverändert weiterreichen, sonst könnte ein Fehler beim Leeren daraus „unklar“ machen.
+            raise
         except Exception as e:  # noqa: BLE001 - Codex P2: JEDER Fehler vor dem Senden-Tipp = nicht gesendet
             try:
                 ui.feld_leeren()                     # Link nicht als Entwurf im Feld stehen lassen
@@ -727,7 +755,7 @@ def ergebnis_status(ergebnis: str) -> str:
         return "gesendet"
     if ergebnis.startswith("UNKLAR"):
         return "unklar"
-    if ergebnis.startswith(("übersprungen", "nicht beansprucht")):
+    if ergebnis.startswith(("übersprungen", "nicht beansprucht", "LIVE, später")):
         return "uebersprungen"
     return "fehler"
 
@@ -872,11 +900,15 @@ def _lauf(api, konf, absender, test_praefix, max_auftraege, schlafen, geraet_fab
         finally:
             api.issue = roh_issue
         folge_chat = folge_chat + 1 if notiz.startswith("Chat nicht eindeutig geöffnet") else 0
-        api.auftrag_abschliessen(aid, tok, status, notiz)
+        zurueck = getattr(api, "auftrag_zurueckstellen", None)
+        if notiz.startswith("LIVE, später") and status == "uebersprungen" and callable(zurueck) and zurueck(aid, tok, notiz):
+            status = "zurueckgestellt"                         # derselbe Auftrag, kommt am Ende des Laufs wieder
+        else:
+            api.auftrag_abschliessen(aid, tok, status, notiz)
         api.auftrag = None
         zahl[status] = zahl.get(status, 0) + 1
         log(f"Auftrag {aid} {o['handle']}: {status} ({sicher(notiz)[:120]})")
-        folge = 0 if status in ("gesendet", "uebersprungen") else folge + 1
+        folge = 0 if status in ("gesendet", "uebersprungen", "zurueckgestellt") else folge + 1
         if status == "unklar":
             stopp = stopp or "unklarer Versand – Sichtprüfung nötig"
         if "Warnhinweis" in notiz:
