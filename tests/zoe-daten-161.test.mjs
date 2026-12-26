@@ -39,6 +39,8 @@ test('Mittwoch bis Sonntag, Frist Montag 00 Uhr in Berlin',()=>{
  assert.equal(pushDates(w,'DE').end,'2026-12-27')
  assert.equal(testWeek(new Date('2026-12-20T23:00:00Z')),w)
  assert.match(personalMessage(w,'DE','LINK'),/endgültig/)
+ // Push 26.12.: Hinweis direkt vor dem Link, nur der Eintrag über den Link zählt (Bild nennt eine andere Frist)
+ assert.match(personalMessage(w,'DE','LINK'),/„Diese Woche kein Push“ wählen\.\n\nWichtig: Einen Push gibt es nur, wenn du deine Zeiten über diesen Link einträgst\. Ohne Eintrag über den Link gibt es in dieser Woche keinen Push, eine Nachricht im Chat reicht nicht\. Hier ist dein persönlicher Link mit allen Tipps zur Vorbereitung\.\n\nLINK$/)
 })
 test('Frist bei Sommerzeitwechsel',()=>{
  assert.equal(pushDeadline('2026-04-01').toISOString(),'2026-03-29T22:00:00.000Z')
