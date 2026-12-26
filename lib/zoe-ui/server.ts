@@ -452,7 +452,8 @@ function feedText(full: BoardView | null, market: ZoeMarket, now: number): { tex
   if (!full) return { text: `Scout-Feed ${market}: noch nicht verbunden.`, asOf: "nicht verbunden" };
   const board = full.markets[market];
   const at = board.lastSuccessAt;
-  const asOf = at ? `Feed ${formatLocal(new Date(at).toISOString(), TZ, false)}` : "Feed: kein Stand";
+  // Die Überschrift nennt bereits Quelle und Stand.
+  const asOf = at ? formatLocal(new Date(at).toISOString(), TZ, false) : "kein Stand";
   const parts = [
     `Scout-Feed ${market}: ${sourceLabel(board.feed, now)}`,
     at ? `letzter Abgleich ${formatLocal(new Date(at).toISOString(), TZ)} (${formatAge(Math.max(0, Math.floor((now - at) / 60_000)))})` : "noch kein erfolgreicher Abgleich",
@@ -1104,6 +1105,10 @@ async function zoeQueryDataInner(
     summary = { ...own.summary, asOf: feed.asOf };
     // B3 (20.12.): kurzer Hinweis sichtbar, lange Diagnose einklappbar (noticeMore)
     const quelle = feedState === "ok" ? "Quelle aktuell" : `Stand unklar: ${sourceLabel(feedState, now)}`;
+    // Wie directLiveURL im neuen Scouting, nur für die tatsächlich ausgelieferte Seite.
+    const hasLiveLink = feedState === "ok" && hides.ready && page.items.some(p =>
+      p.market === req.market && p.live && p.liveUrl && !p.hidden && p.eligible === "free" &&
+      p.status !== "taken" && p.status !== "off");
     noticeMore = feed.text + checkNote + (diag ? " " + funnelText(diag) : "");
     notice =
       `Scout-Feed ${req.market}: ${quelle}.` +
@@ -1111,7 +1116,7 @@ async function zoeQueryDataInner(
         ? " Masterliste hier = Kandidaten, die in diesem Fenster in Räumen gesichtet wurden, nicht die vollständige Liste vom Haupt-PC."
         : "") +
       (hides.ready ? "" : " Persönliches Ausblenden noch nicht eingerichtet (Migration 0071 offen).") +
-      " Profil öffnen und „LIVE öffnen · extern“ wählen.";
+      (hasLiveLink ? " Profil öffnen und „LIVE öffnen · extern“ wählen." : "");
   } else if (req.view === "push") {
     summary = own.summary;
     const [y, m, d] = planWeek(now).split("-");

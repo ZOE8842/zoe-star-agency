@@ -223,10 +223,34 @@ for(const market of ['DE','FR']){
    assert.match(r.data.teamAsOf||'',/22:33/)
    assert.doesNotMatch(r.data.notice,/laut Karte gerundet/)
  })
+ test(market+' Scouting: Öffnungshinweis nur für erreichbare LIVE-Profile der aktuellen Seite',async()=>{
+   const base={market,view:'live',search:'',only:false,order:'diamonds',offset:0,limit:30}
+   const old=new Date(now-60*60_000).toISOString()
+   for(const [label,request,fixture] of [
+     ['leerer Feed',{},fake(market,null,'ok',undefined,at,at,{live_rooms:[]})],
+     ['kein Suchtreffer',{search:'nicht_gefunden'},fake(market)],
+     ['ohne Zeitangabe',{},fake(market,null,'ok',undefined,at,at,{live_source_health:[]})],
+     ['veralteter Feed',{},fake(market,null,'ok',undefined,at,at,{live_source_health:[
+       {market,service:'scout_feed',state:'ok',last_success_at:old,reported_at:old}
+     ]})],
+     ['kein freies Profil',{},fake(market,null,'bound')],
+     ['ausgeblendetes Profil',{view:'hidden'},fake(market,null,'hidden')],
+   ]){
+     const r=await zoeQueryData(fixture,{...base,...request},now,'test_viewer')
+     assert.equal(r.ok,true,label)
+     if(label==='ohne Zeitangabe')assert.equal(r.data.summary.asOf,'kein Stand',label)
+     if(label==='veralteter Feed'||label==='ohne Zeitangabe')assert.equal(r.data.feedOK,false,label)
+     else if(request.view==='hidden')assert.equal(r.data.items.length,1,label)
+     else assert.equal(r.data.items.length,0,label)
+     assert.match(r.data.notice,new RegExp('Scout-Feed '+market+':'),label)
+     assert.doesNotMatch(r.data.notice,/Profil öffnen|LIVE öffnen/,label)
+   }
+ })
  test(market+' externe Links passen zum Profil und der Hinweis zum tatsächlichen Knopf',async()=>{
    const r=await query(market,'live',null,'blocked')
    assert.equal(r.data.items[0].liveUrl,'https://www.tiktok.com/@fixture_1/live')
    assert.match(r.data.notice,/LIVE öffnen · extern/)
+   assert.equal(r.data.summary.asOf,'22:39')
    assert.doesNotMatch(r.data.notice,/Kein Videobild/)
  })
 }
