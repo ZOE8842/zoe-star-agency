@@ -47,7 +47,7 @@ test("Gespeicherte Supporter – Direkteinstieg, ZOE-Link, mobile Kopfzeile und 
   assert.match(read("components/PortalNav.tsx"), /<header className="[^"]*sticky top-0/);
   const browser = await chromium.launch({ executablePath: process.env.CHROMIUM || undefined });
   t.after(() => browser.close());
-  const page = await browser.newPage({ viewport: { width: 320, height: 640 }, serviceWorkers: "block" });
+  const page = await browser.newPage({ viewport: { width: 320, height: 740 }, serviceWorkers: "block" });
   page.setDefaultTimeout(3000);
   const origin = "https://zoe.invalid";
   await page.route("**/*", route => {
@@ -61,11 +61,42 @@ test("Gespeicherte Supporter – Direkteinstieg, ZOE-Link, mobile Kopfzeile und 
         #treffer{height:1300px} section{height:1400px;padding:12px;scroll-margin-top:96px}
         </style><header class="sticky"></header><main><div id="treffer"></div></main>` });
   });
+  await page.goto(origin);
   await page.goto(origin + link);
   assert.equal(await page.evaluate(() => scrollY), 0);
   await mount(page);
   await visibleTitle(page);
+  // Erster Einstieg im selben Tab. Die Kopfzeile verdeckt nachträglich die
+  // Überschrift, obwohl weder Kopfzeile noch main ihre Abmessungen ändern.
   await page.evaluate(() => {
+    document.documentElement.style.overflowAnchor = "none";
+    document.querySelector("header").style.height = "79px";
+    document.querySelector("h2").style.lineHeight = "20px";
+  });
+  await visibleTitle(page);
+  const uncovered = () => {
+    const title = document.querySelector("h2");
+    const box = title.getBoundingClientRect();
+    return [1, box.height / 2, box.height - 1].every(dy =>
+      document.elementFromPoint(box.left + 5, box.top + dy) === title);
+  };
+  const fullHeight = await page.evaluate(() => document.documentElement.scrollHeight);
+  await page.evaluate(() => {
+    document.querySelector("#treffer").style.height = "1259px";
+    document.querySelector("section").style.height = "1441px";
+  });
+  assert.equal(await page.evaluate(() => document.documentElement.scrollHeight), fullHeight);
+  await page.waitForFunction(uncovered);
+  await visibleTitle(page);
+  const restoredTop = await page.evaluate(() => {
+    window.scrollBy(0, 41);
+    return document.querySelector("h2").getBoundingClientRect().top;
+  });
+  assert.ok(Math.abs(restoredTop - 62) < 1, "Scroll-Restore muss den Titel unter den Kopf schieben");
+  await page.waitForFunction(uncovered);
+  await visibleTitle(page);
+  await page.evaluate(() => {
+    document.querySelector("header").style.height = "";
     window.scrollTo(0, 0);
     window.dispatchEvent(new Event("load"));
   });
@@ -107,4 +138,12 @@ test("Gespeicherte Supporter – Direkteinstieg, ZOE-Link, mobile Kopfzeile und 
   await page.waitForURL(origin + link);
   await mount(page);
   await visibleTitle(page);
+  // Auch ohne Bedienung darf der Anker nach dem Einstieg nicht dauerhaft einrasten.
+  await page.waitForTimeout(2600);
+  await page.evaluate(() => {
+    window.scrollTo(0, 0);
+    window.dispatchEvent(new Event("resize"));
+  });
+  await settle(page);
+  assert.equal(await page.evaluate(() => scrollY), 0);
 });
