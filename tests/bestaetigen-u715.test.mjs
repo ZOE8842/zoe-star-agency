@@ -239,3 +239,30 @@ test('Codex-P2 (c418b6b): Rueckgaengig nach Freigabe mit Pruefanforderung wartet
   assert.deepEqual({...ui.calls[2]}, {id: 'sec1', state: 'mine', version: 5, expectRoom: '123456789', expectSession: 1700000000000})
   assert.match(ui.toast(), /Dir zugeordnet/)
 })
+
+const busy = () => Object.assign(new Error('Kein Platz'), {retry:'platz'})
+test('Freier Prüfplatz wird abgewartet, danach normale Prüfung und Bestätigung',async()=>{
+  const ui=await mountScout(n=>{if(n<3)throw busy();if(n===3)throw retryErr();return {revision:4,previous:'active'}})
+  await ui.click('mine')
+  assert.match(ui.status().innerHTML,/Warte auf einen freien Prüfplatz/)
+  assert.match(ui.status().innerHTML,/Noch keine Prüfung angefordert/)
+  assert.equal(ui.pending30(),1)
+  await ui.tick()
+  assert.match(ui.status().innerHTML,/Warte auf einen freien Prüfplatz/)
+  await ui.tick()
+  assert.match(ui.status().innerHTML,/Prüfung angefordert. Noch nicht reserviert/)
+  await ui.tick()
+  assert.equal(ui.calls.length,4)
+  assert.equal(ui.pending30(),0)
+  assert.match(ui.toast(),/Dir zugeordnet/)
+})
+test('Warten auf Prüfplatz ist abbrechbar und bleibt an den ursprünglichen Raum gebunden',async()=>{
+  for (const change of ['Abbruch','Raumwechsel']){
+    const ui=await mountScout(()=>{throw busy()})
+    await ui.click('mine')
+    if(change==='Abbruch')await ui.click('cancel-take')
+    else {ui.setRoom('222');await ui.tick()}
+    assert.equal(ui.calls.length,1)
+    assert.equal(ui.pending30(),0)
+  }
+})

@@ -998,11 +998,11 @@ const restKeys=OV_KEYS.filter(k=>!replaced(k)&&k!=='liveNow'),rest=d?tilesFor(re
  const global=state==='active'&&p.status==='off'&&!p.hidden;
  close();await refresh();toast(reverse?'Änderung rückgängig gemacht':global?'Global wieder aktiv':({off:'Für dich ausgeblendet',mine:'Dir zugeordnet',active:p.hidden?'Wieder eingeblendet':'Wieder aktiv'})[state],!reverse&&!global);
  }catch(e){
- if(state==='mine'&&e?.retry==='pruefung'&&!confirm){if(gen!==autoGen)return;close();await refresh();pending=false;if(gen!==autoGen)return;return startAuto(p.id,p.version,p)}
+ if(state==='mine'&&(e?.retry==='pruefung'||e?.retry==='platz')&&!confirm){if(gen!==autoGen)return;close();await refresh();pending=false;if(gen!==autoGen)return;return startAuto(p.id,p.version,p,e.retry)}
  close();await refresh();toast(typeof e?.zoe==='string'?e.zoe:'Änderung nicht bestätigt. Bitte Status prüfen.')}/* ZOE-Patch P4 (toast escaped selbst) */
  finally{pending=false}
  }
- function startAuto(id,version,original){
+ function startAuto(id,version,original,grund){
  stopAuto();
  if(nichtBestaetigbar(original))return;/* ANZEIGE-0632: keine automatische Wiederholung */
  const t0=Date.now(), target=market, job={id,version,t0,timer:0};
@@ -1015,15 +1015,17 @@ const restKeys=OV_KEYS.filter(k=>!replaced(k)&&k!=='liveNow'),rest=d?tilesFor(re
  };
  /* 00 (Oberchat 23.12.): ehrlich, solange die Fristen nicht angepasst sind (Fenster heute 0 s) */
  const waiting='Prüfung angefordert. Noch nicht reserviert. Das kann mehr als 10 Minuten dauern und gelingt mit den aktuellen Prüffristen oft nicht. App offen lassen und in dieser Ansicht bleiben. Eine andere Entscheidung, ein Ansichts- oder Marktwechsel beendet das Warten.';
- showWait(waiting);
- toast('Wird geprüft … Noch nicht reserviert.');
+ const capacity='Warte auf einen freien Prüfplatz. Noch keine Prüfung angefordert und nichts reserviert. Diese Ansicht offen lassen. Die App versucht es alle 30 Sekunden, bis zu 25 Minuten insgesamt.';
+ let blocked=grund==='platz';
+ showWait(blocked?capacity:waiting);
+ toast(blocked?'Warte auf einen freien Prüfplatz …':'Wird geprüft … Noch nicht reserviert.');
  const expired=()=>Date.now()-t0>=AUTO_MAX_MS_U715;
  const finish=msg=>{stopAuto();toast(msg)};
  const remaining=()=>Math.max(0,AUTO_MAX_MS_U715-(Date.now()-t0));
  const later=()=>{if(current())job.timer=setTimeout(step,Math.min(AUTO_GAP_MS_U715,remaining()))};
  const step=async()=>{
    if(!current())return;
-   if(expired())return finish('Prüfung kam nicht rechtzeitig. Bitte erneut bestätigen.');
+   if(expired())return finish(blocked?'Kein Prüfplatz frei geworden. Nichts reserviert. Bitte erneut bestätigen.':'Prüfung kam nicht rechtzeitig. Bitte erneut bestätigen.');
    if(pending)return later();
    // Only the requested profile, independent of the current list, page and filters.
    // Nur das Lesen begrenzen. Eine spaete Antwort darf niemals eine Entscheidung ausloesen.
@@ -1040,7 +1042,7 @@ const restKeys=OV_KEYS.filter(k=>!replaced(k)&&k!=='liveNow'),rest=d?tilesFor(re
    }catch{failed=true}
    if(!current())return;
    clearTimeout(job.timer);job.cancelRead=null;
-   if(expired())return finish('Prüfung kam nicht rechtzeitig. Bitte erneut bestätigen.');
+   if(expired())return finish(blocked?'Kein Prüfplatz frei geworden. Nichts reserviert. Bitte erneut bestätigen.':'Prüfung kam nicht rechtzeitig. Bitte erneut bestätigen.');
    if(page===elapsed||Date.now()>=end)return finish('Profilabruf dauerte zu lange. Bitte erneut bestätigen.');
    if(failed){
      if(remaining()<=AUTO_GAP_MS_U715)return finish('Abruf fehlgeschlagen. Bitte erneut bestätigen.');
@@ -1066,7 +1068,7 @@ const restKeys=OV_KEYS.filter(k=>!replaced(k)&&k!=='liveNow'),rest=d?tilesFor(re
      const rc=await api.decide({id,state:'mine',version,expectRoom:original.takeRoom,expectSession:original.session});
      stopAuto();undo={id,version:rc.revision,previous:rc.previous,takeRoom:original.takeRoom,session:original.session,handle:original.handle,market:original.market};await refresh();toast('Dir zugeordnet',true);
    }catch(e){
-     if(e?.retry==='pruefung'&&current()){showWait(waiting);later()}
+     if((e?.retry==='pruefung'||e?.retry==='platz')&&current()){blocked=e.retry==='platz';showWait(blocked?capacity:waiting);later()}
      else{stopAuto();await refresh();toast(typeof e?.zoe==='string'?e.zoe:'Änderung nicht bestätigt. Bitte Status prüfen.')}
    }finally{pending=false}
  };

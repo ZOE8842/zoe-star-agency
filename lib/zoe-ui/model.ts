@@ -1318,7 +1318,7 @@ export type DecideOutcome =
   | { ok: true; revision: number; previous: ZoeStatus }
   // Hotfix 7.1.5: retry "pruefung" = Bestaetigen wartet nur auf eine frische Pruefung (angefordert);
   // die Oberflaeche wiederholt den Druck dann selbst, bis die Pruefung frisch ist
-  | { ok: false; message: string; retry?: "pruefung" };
+  | { ok: false; message: string; retry?: "pruefung" | "platz" };
 
 // Antwort von live_decide in das ZOE-Format uebersetzen.
 export function mapDecideResult(

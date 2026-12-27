@@ -41,7 +41,7 @@ test('Kein falsches Wartesignal bei vollem Block, voller Stunde oder fehlendem A
    [{error:{message:'check_block_full'}},/Prüfblock/],[{error:{message:'check_hour_full'}},/Stunde/]]){
    const result=await check(S,{}, {rpc:async()=>response},room,now,market)
    assert.equal(result.ok,false)
-   assert.equal(result.retry,undefined)
+   assert.equal(result.retry,response.error?'platz':undefined)
    assert.match(result.message,expected)
  }
 })
