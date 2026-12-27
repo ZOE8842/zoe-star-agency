@@ -193,7 +193,7 @@ for (const market of ['DE','FR']) {
 
 // Reale Zeitabstände des 05:25-Blocks, ausschließlich erfundene Profile.
 for(const market of ['DE','FR']){
- async function follow({early=20,late=10,fresh=20,age=390000,alter=()=>{},source='ok',hour=early+late,result='ok',full=true}={}){
+ async function follow({early=20,late=10,fresh=20,age=390000,alarm=false,alter=()=>{},source='ok',hour=early+late,result='ok',full=true}={}){
   const at=t-age, iso=n=>new Date(n).toISOString()
   const attempts=seq(hour,i=>({creator_id:'done'+i,room_id:'done-room'+i,
       attempted_at:iso(t-(i<early?558000:i<early+late?298000:1800000))}))
@@ -220,7 +220,8 @@ for(const market of ['DE','FR']){
     writes.push(p.p_creator_id);return {data:result}
   }}
   const before=structuredClone(data)
-  assert.equal(await planSync.autoRequestChecksMarket(db,data,market,t),result==='ok'?writes.length:0)
+  const needs=new Set(alarm?[market+'|aaa10|raaa10']:[])
+  assert.equal(await planSync.autoRequestChecksMarket(db,data,market,t,needs),result==='ok'?writes.length:0)
   assert.deepEqual(data,before)
   return writes
  }
@@ -241,6 +242,18 @@ for(const market of ['DE','FR']){
    assert.equal(gaps(ids),10)
    assert.equal(gaps(await follow({alter:seenAgain,age:57*m,hour:179})),1)
    assert.equal((await follow({alter:seenAgain,result:'block'})).length,1)
+ })
+ test(market+' konkurrierender Alarm behält seine Reihenfolge',async()=>{
+   const normal=await follow({alarm:true})
+   assert.ok(normal.includes('aaa10'))
+   assert.deepEqual(await follow({alarm:true,alter:seenAgain}),normal)
+ })
+ test(market+' leeres Stundenprotokoll und exakte Grenze des Sechs-Stunden-Verlaufs',async()=>{
+   const leer={early:0,late:0,fresh:30,alter:seenAgain}
+   assert.equal(gaps(await follow({...leer,age:6*60*m})),10)
+   assert.equal(gaps(await follow({...leer,age:6*60*m+1})),0)
+   assert.equal(gaps(await follow({...leer,full:false})),0)
+   assert.equal(gaps(await follow({...leer,age:5*m})),0)
  })
  test(market+' neuer Raum desselben Profils bekommt den Platz, nie der alte Raum',async()=>{
    const ids=await follow({age:57*m,alter:d=>{
