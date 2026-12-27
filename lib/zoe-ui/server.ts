@@ -648,12 +648,17 @@ function fillPartialOverview(info: OwnInfo, overview: SnapRow | null, latest: Li
 
 // Quellenangabe der Kachel "Jetzt LIVE", wenn teamNow die Liste ersetzt oder ergaenzt hat.
 // R2 (Codex/Pruefer P2): ergaenzte Liste nicht als "vollstaendige Team-Liste, Stand unbekannt" ausgeben.
-function teamTileSource(t: OwnInfo): { note: string; source: string; teamMeasuredAt?: number } {
+// Paket 112: Meldet der Team-LIVE-Leser zu genau dieser Team-Messung einen Teilstand, heißt die Liste
+// nicht mehr "vollständig". teilstand kommt nur aus teamTeilstand() (feste Zahlenform, kein Fremdtext).
+function teamTileSource(t: OwnInfo, teilstand?: string | null): { note: string; source: string; teamMeasuredAt?: number } {
   const at = (ms?: number) => ms ? formatLocal(new Date(ms).toISOString(), TZ) : "unbekannt";
   const label = t.pageOneAt
-    ? { note: `Übersicht ${at(t.pageOneAt)} (Seite 1) ergänzt aus Team-Liste, Stand ${at(t.teamAt)}`,
+    ? { note: `Übersicht ${at(t.pageOneAt)} (Seite 1) ergänzt aus Team-Liste, Stand ${at(t.teamAt)}` +
+          (teilstand ? ` · ${teilstand}` : ""),
         source: "Backstage Jetzt LIVE (Übersicht Seite 1 + Team)" }
-    : { note: `vollständige Team-Liste, Stand ${at(t.teamAt)}`, source: "Backstage Jetzt LIVE (Team, alle Seiten)" };
+    : teilstand
+      ? { note: `${teilstand} · Team-Liste, Stand ${at(t.teamAt)}`, source: "Backstage Jetzt LIVE (Team, Teilstand)" }
+      : { note: `vollständige Team-Liste, Stand ${at(t.teamAt)}`, source: "Backstage Jetzt LIVE (Team, alle Seiten)" };
   return { ...label, teamMeasuredAt: t.teamAt };
 }
 
@@ -808,6 +813,24 @@ function masterListOf(data: LiveData, market: ZoeMarket): { total: number | null
   return { total: note?.roomsSeen ?? null, at: row?.lastSuccessAt ?? null };
 }
 
+// Paket 112: Teilstand des Team-LIVE-Lesers (Dienst backstage_team_live). Der Leser schreibt dann die
+// Gesundheitsnotiz "Teilstand: k von n, v Zeile unlesbar (codes), …". Übernommen werden nur die drei
+// Zahlen, und nur wenn die Notiz zu genau der Team-Messung gehört, die die Kachel zeigt
+// (last_success_at = Messzeit). Ohne Präfix, bei anderer Form oder anderer Messzeit: kein Hinweis.
+const TEILSTAND_RE = /^Teilstand: (\d{1,4}) von (\d{1,4}), (\d{1,3}) Zeile unlesbar(?: \([a-z0-9_]{1,40}(?:, [a-z0-9_]{1,40}){0,9}\))?(?:,|$)/;
+export function teamTeilstand(data: Pick<LiveData, "health" | "healthNotes">, market: ZoeMarket, teamAt?: number): string | null {
+  if (!teamAt) return null;
+  const note = data.healthNotes.filter((h) => h.service === "backstage_team_live" && h.market === market);
+  const row = data.health.filter((h) => h.service === "backstage_team_live" && h.market === market);
+  // Genau eine Zeile je Markt, sonst ist die Zuordnung nicht belegt.
+  if (note.length !== 1 || row.length !== 1 || row[0].lastSuccessAt !== teamAt) return null;
+  const m = typeof note[0].note === "string" ? TEILSTAND_RE.exec(note[0].note) : null;
+  if (!m) return null;
+  const [k, n, v] = [m[1], m[2], m[3]].map(Number);
+  if (!(v >= 1 && k + v <= n)) return null;
+  return `Teilstand: ${k} von ${n} gelesen, ${v} ${v === 1 ? "Zeile" : "Zeilen"} unlesbar`;
+}
+
 // Zeitmessung (Oberchat 23.12.): je Anfrage EINE Logzeile mit festen Abschnittsnamen und Dauern, ohne Inhalte
 export async function zoeQueryData(
   sb: SupabaseClient,
@@ -871,7 +894,7 @@ async function zoeQueryDataInner(
               : teamed.liveCount !== null
                 ? { ...m, value: teamed.liveCount, raw: null, state: teamed.liveCount === 0 ? "zero" as const : "exact" as const,
                     // Codex R2 P2: eigene Messzeit der Team-Liste, nicht die des Tagesstands
-                    ...teamTileSource(teamed) }
+                    ...teamTileSource(teamed, teamTeilstand(data, req.market, teamed.teamAt)) }
                 // Integration 1.4 (Codex-P2 Runde 3): neuerer, aber unbrauchbarer oder
                 // abgelaufener Team-Stand -> auch die Kachel zeigt "unklar", nicht den alten Wert
                 : { ...m, value: null, raw: null, state: "missing" as const, note: "LIVE unklar (Messung fehlt, ist unvollständig oder abgelaufen)" }),
