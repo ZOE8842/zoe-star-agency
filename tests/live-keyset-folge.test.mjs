@@ -191,7 +191,22 @@ test("Nur derselbe Prüfdienst, Markt, Raum, Creator und Handle belegen die Wart
     const d=await D.loadLiveData(fakeDb(t),NOW,undefined,'zoe-display')
     assert.equal(d.problem,null)
     assert.equal(d.checks.length,7)
-    assert.deepEqual(d.checks.filter(c=>c.dienstGleicherRaum).map(c=>c.at),[NOW-60000])
-    assert.ok(d.checks.every(c=>!Object.hasOwn(c,'handle')))
+    assert.deepEqual(d.dienstZeiten.map(c=>c.at),[NOW-60000])
+    assert.ok([...d.checks,...d.dienstZeiten].every(c=>!Object.hasOwn(c,'handle')))
+  }
+})
+
+test('Gleichzeitige Prüfungen: nur fachliche Unterschiede ändern die Auswahl, kein Planungsmerkmal', async()=>{
+  const {select}=await import('../lib/live/selection.ts')
+  for(const index of [3,21]) for(const result of ['eligible','not_eligible']) for(const conflict of [false,true]){
+    const t=tabellen(0),r=raum(index)
+    t.live_rooms=[r]
+    t.live_eligibility_checks=['manual','backstage_pruefdienst'].map((source,i)=>({
+      id:900+i,market:r.market,creator_id:r.creator_id,room_id:r.room_id,checked_at:iso(NOW-60000),
+      source,handle:r.handle,result:conflict&&i===0?(result==='eligible'?'not_eligible':'eligible'):result}))
+    const d=await D.loadLiveData(fakeDb(t),NOW,undefined,'zoe-display')
+    assert.equal(d.problem,null)
+    const s=select(D.selectInput(d,r.market,NOW))
+    assert.deepEqual([s.scout.length,s.pending.length],conflict?[0,1]:[result==='eligible'?1:0,0])
   }
 })

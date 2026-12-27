@@ -223,6 +223,9 @@ export interface LiveData {
   problem: string | null;
   rooms: LiveRoom[];
   checks: CheckRecord[];
+  // Zeitplanung getrennt halten. Die fachliche Auswahl vergleicht bei
+  // Zeitgleichheit die vollständigen Prüfobjekte, unabhängig von der Quelle.
+  dienstZeiten?: Pick<CheckRecord, "id" | "market" | "room" | "at">[];
   master: Set<string>;
   roster: Map<string, Market>;
   decided: Set<string>;
@@ -439,7 +442,7 @@ export async function loadLiveData(sb: SupabaseClient, now: number, zoe?: { team
   for (const t of (teamRows.data ?? []) as { market: Market; creator_id: string | null }[]) {
     if (t.creator_id && !data.roster.has(t.creator_id)) data.roster.set(t.creator_id, t.market);
   }
-  // Nur der boolesche Abgleich bleibt erhalten, kein zweiter Profilname.
+  // Nur den Zeitpunkt für denselben Raum merken, keinen zweiten Profilnamen.
   const aktuelleHandles = new Map(data.rooms.map(r =>
     [JSON.stringify([r.market, r.row.creator_id, r.room]), r.row.handle] as const));
   for (const c of (checks.data ?? []) as {
@@ -458,10 +461,11 @@ export async function loadLiveData(sb: SupabaseClient, now: number, zoe?: { team
     // Hinweis (Prüfer P2): invite gehört zum Prüfobjekt; zwei gleichzeitige Zeilen mit und ohne Marke
     // gelten in select() als widersprüchlich -> Prüfung offen (fail-closed).
     const invite = c.result === "eligible" && c.source === PRUEFDIENST_QUELLE ? inviteAusReason(c.reason) : null;
+    if (c.source === PRUEFDIENST_QUELLE && c.handle && c.room_id &&
+        aktuelleHandles.get(JSON.stringify([c.market, c.creator_id, c.room_id])) === c.handle) {
+      (data.dienstZeiten ??= []).push({ id: c.creator_id, market: c.market, room: c.room_id, at });
+    }
     data.checks.push({
-      ...(c.source === PRUEFDIENST_QUELLE && c.handle && c.room_id &&
-        aktuelleHandles.get(JSON.stringify([c.market, c.creator_id, c.room_id])) === c.handle
-        ? { dienstGleicherRaum: true as const } : {}),
       id: c.creator_id,
       market: c.market,
       room: c.room_id,
