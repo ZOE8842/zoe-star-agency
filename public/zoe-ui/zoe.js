@@ -210,7 +210,7 @@ function mount(el,api,opts={}){
     alle Regeln prueft weiter der Server (live_decide). Ein zweiter Druck oder Ablehnen bricht ab. */
  const AUTO_GAP_MS_U715=30000,AUTO_MAX_MS_U715=25*60000;let autoTake=null,autoGen=0;
  /* Codex-P2: autoGen macht auch einen noch ausstehenden Start ungueltig (Abbruch waehrend des ersten Aufrufs) */
- function stopAuto(){autoGen++;if(autoTake){clearTimeout(autoTake.timer);autoTake.cancelRead?.();autoTake=null;$('#take-status').hidden=true}}
+ function stopAuto(){autoGen++;if(autoTake){clearTimeout(autoTake.timer);autoTake.cancelRead?.();autoTake.cancelDecision?.();autoTake=null;$('#take-status').hidden=true}}
  let view=Object.hasOwn(modes,opts.start)?NO_MASTER(opts.start):'live',market=opts.market==='FR'?'FR':'DE',order='diamonds',only=false,offset=0,search='',layout='grid',result,token=0,undo,notice,throttle,month=false,pending=false,slotMap={},cleanVideo,lastOk=0,stale=false,bgFailed=false,support='all';/* ZOE-Patch P6, S1 */
  // Nr. 59: Der Anzeigestandard ist keine bestaetigte Wahl fuer die Akademie.
  let chosenMarket=null;
@@ -1180,7 +1180,7 @@ const restKeys=OV_KEYS.filter(k=>!replaced(k)&&k!=='liveNow'),rest=d?tilesFor(re
  };
  /* 00 (Oberchat 23.12.): ehrlich, solange die Fristen nicht angepasst sind (Fenster heute 0 s) */
  const waiting='Prüfung angefordert. Noch nicht reserviert. Das kann mehr als 10 Minuten dauern und gelingt mit den aktuellen Prüffristen oft nicht. App offen lassen und in dieser Ansicht bleiben. Eine andere Entscheidung, ein Ansichts- oder Marktwechsel beendet das Warten.';
- const capacity='Warte auf einen freien Prüfplatz. Noch keine Prüfung angefordert und nichts reserviert. Diese Ansicht offen lassen. Die App versucht es alle 30 Sekunden, bis zu 25 Minuten insgesamt.';
+ const capacity='Warte auf einen freien Prüfplatz. Keine neue Prüfung angefordert und nichts reserviert. Diese Ansicht offen lassen. Die App versucht es alle 30 Sekunden, bis zu 25 Minuten insgesamt.';
  let blocked=grund==='platz';
  showWait(blocked?capacity:waiting);
  toast(blocked?'Warte auf einen freien Prüfplatz …':'Wird geprüft … Noch nicht reserviert.');
@@ -1193,7 +1193,7 @@ const restKeys=OV_KEYS.filter(k=>!replaced(k)&&k!=='liveNow'),rest=d?tilesFor(re
    if(expired())return finish(blocked?'Kein Prüfplatz frei geworden. Nichts reserviert. Bitte erneut bestätigen.':'Prüfung kam nicht rechtzeitig. Bitte erneut bestätigen.');
    if(pending)return later();
    // Only the requested profile, independent of the current list, page and filters.
-   // Nur das Lesen begrenzen. Eine spaete Antwort darf niemals eine Entscheidung ausloesen.
+   // Eine verspätete Leseantwort darf niemals eine Entscheidung auslösen.
    // Die Server-Action kann weiterlaufen, daher bei Zeitablauf nicht automatisch erneut anfragen.
    const waitMs=Math.min(remaining(),QUERY_LIMIT_MS),end=Date.now()+waitMs;
    const elapsed=Symbol('elapsed');
@@ -1218,7 +1218,7 @@ const restKeys=OV_KEYS.filter(k=>!replaced(k)&&k!=='liveNow'),rest=d?tilesFor(re
    /* 00 (Codex-P2 B1): nicht gelistet heisst Pruefung abgelaufen ODER von jemand anderem reserviert. Jeden
       zweiten Durchgang fragt der Server (zoeDecide prueft Version und Frische): reserviert -> Abbruch mit
       Grund, sonst weiter warten. Bestaetigt wird nur, wenn der Server die frische Pruefung belegt. */
-   if(!p){job.misses=(job.misses||0)+1;if(job.misses%2){showWait('Warte auf aktuelle LIVE- und Agenturprüfung. Noch nicht reserviert.');return later()}}
+   if(!p){job.misses=(job.misses||0)+1;if(job.misses%2){showWait(blocked?capacity:'Warte auf aktuelle LIVE- und Agenturprüfung. Noch nicht reserviert.');return later()}}
    else{
    /* ANZEIGE-0632 (Codex P2-2): neu geladenes Profil nicht freigeschaltet -> Wiederholung endet */
    if(nichtBestaetigbar(p))return finish('Bestätigung noch nicht freigeschaltet. Nichts bestätigt.');
@@ -1226,21 +1226,48 @@ const restKeys=OV_KEYS.filter(k=>!replaced(k)&&k!=='liveNow'),rest=d?tilesFor(re
    if(p.version!==version||p.takeRoom!==original.takeRoom||p.session!==original.session||p.handle!==original.handle)
      return finish('Status hat sich geändert. Nichts bestätigt, bitte neu entscheiden.');
    }
+   if(expired())return finish('Wartezeit abgelaufen. Bitte Status prüfen.');
    pending=true;
-   showWait('Bestätigung wird geprüft …',false);
+   showWait('Bestätigung wird geprüft. Abbrechen beendet nur das Warten. Die Anfrage kann noch abgeschlossen werden.');
+   // Die Serveranfrage kann bereits geschrieben haben. Bei unklarem Ausgang
+   // nie erneut senden. Späte Antworten dürfen weder UI noch Undo ändern.
+   const uncertain='Wartezeit abgelaufen. Anfrage bereits gesendet. Bitte Status prüfen.';
+   let cancelled=false;
+   const limit=new Promise(resolve=>{
+     job.cancelDecision=()=>{cancelled=true;pending=false;resolve(elapsed)};
+     job.timer=setTimeout(()=>resolve(elapsed),remaining());
+   });
+   let rc,err,failedDecision=false;
    try{
-     /* 00 (Codex/Pruefer-P2): Server prueft gedrueckten Raum und Sitzung, auch ohne gefundenen Eintrag */
-     const rc=await api.decide({id,state:'mine',version,expectRoom:original.takeRoom,expectSession:original.session});
+     rc=await Promise.race([api.decide({id,state:'mine',version,expectRoom:original.takeRoom,expectSession:original.session}),limit]);
+   }catch(e){err=e;failedDecision=true}
+   if(cancelled||!current())return;
+   clearTimeout(job.timer);job.cancelDecision=null;
+   try{
+     if(rc===elapsed||expired())return finish(uncertain);
+     if(failedDecision){
+       if(err?.retry==='pruefung'||err?.retry==='platz'){
+         blocked=err.retry==='platz';showWait(blocked?capacity:waiting);later()
+       }else{stopAuto();await refresh();toast(typeof err?.zoe==='string'?err.zoe:'Änderung nicht bestätigt. Bitte Status prüfen.')}
+       return;
+     }
+     if(!rc)return finish('Antwort unklar. Bitte Status prüfen.');
      stopAuto();undo={id,version:rc.revision,previous:rc.previous,takeRoom:original.takeRoom,session:original.session,handle:original.handle,market:original.market};await refresh();toast('Dir zugeordnet',true);
-   }catch(e){
-     if((e?.retry==='pruefung'||e?.retry==='platz')&&current()){blocked=e.retry==='platz';showWait(blocked?capacity:waiting);later()}
-     else{stopAuto();await refresh();toast(typeof e?.zoe==='string'?e.zoe:'Änderung nicht bestätigt. Bitte Status prüfen.')}
    }finally{pending=false}
  };
  later();
  }
  function click(e){
  const b=e.target.closest('[data-a]');
+ if(b&&autoTake?.cancelDecision){
+   const action=b.dataset.a;
+   if(action==='cancel-take'){
+     stopAuto();return toast('Warten abgebrochen. Anfrage bereits gesendet. Bitte Status prüfen.')
+   }
+   if((action.startsWith('market-')&&action!=='market-'+market)||(action.startsWith('go-')&&action!=='go-'+view)){
+     stopAuto();toast('Warten beendet. Anfrage bereits gesendet. Bitte Status prüfen.')
+   }else return;
+ }
  /* Hotfix 7.1.5 (Codex-P2): jede Entscheidung beendet ein automatisches Bestaetigen, auch waehrend eines Versuchs */
  if(b&&['off','mine','active','undo','global-active','confirm-off'].includes(b.dataset.a))stopAuto();
  if(!b||pending)return;

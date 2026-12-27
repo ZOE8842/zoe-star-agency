@@ -245,7 +245,7 @@ test('Freier Prüfplatz wird abgewartet, danach normale Prüfung und Bestätigun
   const ui=await mountScout(n=>{if(n<3)throw busy();if(n===3)throw retryErr();return {revision:4,previous:'active'}})
   await ui.click('mine')
   assert.match(ui.status().innerHTML,/Warte auf einen freien Prüfplatz/)
-  assert.match(ui.status().innerHTML,/Noch keine Prüfung angefordert/)
+  assert.match(ui.status().innerHTML,/Keine neue Prüfung angefordert/)
   assert.equal(ui.pending30(),1)
   await ui.tick()
   assert.match(ui.status().innerHTML,/Warte auf einen freien Prüfplatz/)
@@ -265,4 +265,38 @@ test('Warten auf Prüfplatz ist abbrechbar und bleibt an den ursprünglichen Rau
     assert.equal(ui.calls.length,1)
     assert.equal(ui.pending30(),0)
   }
+})
+
+for (const why of ['platz','pruefung']) for(const action of ['cancel-take','market-FR','go-mine','timeout','late']){
+ test(why+' laufende Bestätigung bei '+action+' beenden, späte Antwort ignorieren',async()=>{
+   let t=Date.now(),late
+   class Clock extends Date {static now(){return t}}
+   const ui=await mountScout(n=>{
+     if(n===1) throw why==='platz'?busy():retryErr()
+     return new Promise(resolve=>{late=()=>resolve({revision:4,previous:'active'})})
+   },undefined,Clock)
+   await ui.click('mine')
+   t+=25*60000-750
+   await ui.tick()
+   assert.equal(ui.calls.length,2)
+   assert.match(ui.status().innerHTML,/cancel-take/)
+   if(action==='timeout'||action==='late'){
+     t+=1000
+     if(action==='timeout')assert.equal(await ui.tick(750),true)
+   }else await ui.click(action)
+   if(action!=='late')assert.equal(ui.status().hidden,true)
+   late()
+   for(let i=0;i<5;i++)await settle()
+   assert.equal(ui.status().hidden,true)
+   assert.doesNotMatch(ui.toast(),/Dir zugeordnet/)
+   if(action==='cancel-take'||action==='timeout'||action==='late')assert.match(ui.toast(),/Status prüfen/)
+   assert.equal(ui.pending30(),0)
+   assert.equal(ui.calls.length,2)
+ })
+}
+test('Freier Prüfplatz bleibt auch ohne Listeneintrag der richtige Wartestatus',async()=>{
+  const ui=await mountScout(()=>{throw busy()},()=>({items:[]}))
+  await ui.click('mine')
+  await ui.tick()
+  assert.match(ui.status().innerHTML,/Warte auf einen freien Prüfplatz/)
 })

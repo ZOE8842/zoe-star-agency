@@ -231,7 +231,7 @@ export async function zoeDecide(raw: unknown): Promise<DecideOutcome> {
       const { data: requested, error } = await supabase.rpc("live_request_check", { p_market: market, p_room_id: roomId });
       if (error?.message === "check_block_full" || error?.message === "check_hour_full") {
         const zeitraum = error.message === "check_hour_full" ? "für die letzte Stunde" : "für diesen Prüfblock";
-        return { ok: false, message: `Alle Prüfplätze ${zeitraum} sind belegt. Noch keine Prüfung angefordert.`, retry: "platz" };
+        return { ok: false, message: `Alle Prüfplätze ${zeitraum} sind belegt. Keine neue Prüfung angefordert.`, retry: "platz" };
       }
       if (error || typeof requested !== "string" || !Number.isFinite(Date.parse(requested))) {
         return { ok: false, message: "Prüfung konnte nicht angefordert werden." };
