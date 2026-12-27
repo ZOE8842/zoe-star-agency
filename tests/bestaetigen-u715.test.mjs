@@ -317,9 +317,9 @@ for (const action of ['off','active','mine','undo']) for (const outcome of ['ok'
     await ui.click('mine')
     await ui.tick()
     assert.equal(typeof late,'function')
-    await ui.click(action,action==='off'?'sec1':'sec2')
+    await ui.click(action,'sec2')
     assert.equal(ui.calls.length,4)
-    assert.equal(ui.calls[3].id,action==='off'?'sec1':'sec2')
+    assert.equal(ui.calls[3].id,'sec2')
     assert.equal(ui.calls[3].state,action==='undo'?'active':action)
     assert.equal(ui.status().hidden,true)
     const result=ui.toast()
@@ -366,3 +366,30 @@ test('Laufende Bestätigung: mobile Navigation, Profil, Aktualisieren und Blätt
   assert.equal(ui.status().hidden,true)
   assert.equal(ui.calls.length,2)
 })
+
+for (const action of ['off','active','global-active','undo','cancel-take','go-mine']) {
+  test('Keine konkurrierende Änderung desselben Profils während einer Zuordnung: '+action,async()=>{
+    let late
+    const ui=await mountScout(n=>{
+      if(n===1)return {revision:5,previous:'off'}
+      if(n===2)throw retryErr()
+      if(n===3)return new Promise((_,reject)=>{late=()=>reject(busy())})
+      return {revision:6,previous:'active'}
+    })
+    await ui.click('active')
+    await ui.click('mine')
+    await ui.tick()
+    await ui.click(action)
+    assert.equal(ui.calls.length,3)
+    assert.equal(ui.status().hidden,true)
+    await ui.click('off')
+    assert.equal(ui.calls.length,3)
+    assert.match(ui.toast(),/nicht gespeichert/i)
+    late()
+    for(let i=0;i<5;i++)await settle()
+    assert.equal(ui.pending30(),0)
+    assert.equal(ui.calls.length,3)
+    await ui.click('off')
+    assert.equal(ui.calls[3].state,'off')
+  })
+}
