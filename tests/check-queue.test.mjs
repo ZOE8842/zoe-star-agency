@@ -81,6 +81,9 @@ test('FR im Sync: eigener Schalter, Quelle je Markt, hoechstens ein Block je 10 
   assert.match(s, /process\.env\[`ZOE_AUTO_CHECK_\$\{m\}`\] !== "0"/)
   assert.match(s, /const feedOk = sourceState\(data\.health, "scout_feed", market, now, BOARD_ROOM_TTL_MS\) === "ok";/)
   assert.match(s, /FR_BLOCK_GAP_MS = 9 \* 60_000/ /* 0087 */)
+  // FREIPRUEFUNG FR (27.12.): keine FR-Sondersperre mehr, rollierend wie DE (30 je Blockfenster)
+  assert.doesNotMatch(s, /market === "FR" && recent > 0/)
+  assert.match(s, /const blockLeft = Math\.max\(0, CHECK_BLOCK - recent\);/)
   // Hotfix 7.1.6: now fuer erneuerbare Auftraege (anforderbar)
   // Hotfix 7.1.6 Runde 2: Stundenbudget inkl. verdeckter Versuche
   assert.match(s, /planCheckRequests\(pending, versucheStunde, \{ market, block: blockLeft, now \}\)/)

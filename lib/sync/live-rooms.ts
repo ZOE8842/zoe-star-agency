@@ -258,17 +258,19 @@ async function autoRequestChecksMarket(
   // (Raeume aus der Raumverbindung) haengen nicht am Feed
   const feedOk = sourceState(data.health, "scout_feed", market, now, BOARD_ROOM_TTL_MS) === "ok";
   if (!feedOk && !needs.size) return 0;
-  // Hotfix 7.1.1: hoechstens ein Block (30) je 10 Minuten. FR wie bisher: gar kein neuer Block,
-  // solange in den letzten 10 Min. einer gesetzt wurde. DE: rollierend hoechstens 30 Auftraege je
-  // 10 Min. (Codex-P2: einzelne Alarm-Anforderungen aus computeAlerts sperren so nicht alle
+  // Hotfix 7.1.1: hoechstens ein Block (30) je 10 Minuten, rollierend: hoechstens 30 Auftraege je
+  // Blockfenster (9 Min., 0087) (Codex-P2: einzelne Alarm-Anforderungen aus computeAlerts sperren so nicht alle
   // Auto-Bloecke, sie zaehlen nur mit). Ohne sicheren Lesewert keine neuen Auftraege.
+  // FREIPRUEFUNG FR (27.12.2026, 03+21): FR jetzt wie DE rollierend. Vorher setzte FR nach einem Block
+  // 9 Min. gar keine Auftraege; Raeume aus dem Feed dazwischen bekamen nie einen Auftrag (Beleg 27.12.:
+  // FR-Bloecke nur 18-21, 73-83 neue FR-Raeume je Stunde ohne Pruefung). Grenzen unveraendert:
+  // 30 je Blockfenster, CHECK_HOUR_CAP je Stunde, der Pruefdienst prueft weiter hoechstens einen Block je Lauf.
   const { count: recent, error: recentError } = await sb
     .from("live_rooms")
     .select("room_id", { count: "exact", head: true })
     .eq("market", market)
     .gte("check_requested_at", new Date(now - BLOCK_GAP_MS).toISOString());
   if (recentError || typeof recent !== "number") return 0;
-  if (market === "FR" && recent > 0) return 0;
   const blockLeft = Math.max(0, CHECK_BLOCK - recent);
   if (!blockLeft) return 0;
   const input = selectInput(data, market, now);

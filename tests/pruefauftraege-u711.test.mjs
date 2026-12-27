@@ -71,8 +71,8 @@ test('Hotfix 7.1.3: FR-Auftrag faellt bei vielen DE-Auftraegen nicht heraus (auc
 test('Sync: Block-Abstand 10 Min. gilt fuer DE und FR', () => {
   assert.match(src, /export const BLOCK_GAP_MS = FR_BLOCK_GAP_MS;/)
   assert.match(src, /\.eq\("market", market\)\s*\.gte\("check_requested_at", new Date\(now - BLOCK_GAP_MS\)\.toISOString\(\)\)/)
-  // FR wie bisher ganz gesperrt, DE nur der Rest bis 30 (Alarm-Anforderungen sperren nicht alles)
-  assert.match(src, /if \(market === "FR" && recent > 0\) return 0;/)
+  // FREIPRUEFUNG FR (27.12.): FR wie DE nur der Rest bis 30 je Blockfenster (keine FR-Sondersperre mehr)
+  assert.doesNotMatch(src, /if \(market === "FR" && recent > 0\) return 0;/)
   assert.match(src, /const blockLeft = Math\.max\(0, CHECK_BLOCK - recent\);/)
   assert.match(src, /export const PENDING_WINDOW_MS = 15 \* 60_000;/)
 })
