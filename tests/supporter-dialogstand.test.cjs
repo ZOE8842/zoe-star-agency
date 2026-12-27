@@ -359,3 +359,22 @@ test("Codex p101: Filterausfall bei aktuellem Feed nicht dem Feed zugeschrieben,
   for (let i = 0; i < 5; i++) late.expire();          // 15 Min. ohne Erfolg
   assert.match(late.html(), /Browser seit über 3 Min\. ohne erfolgreichen Abruf/);
 });
+
+test("Alarm-Einstellung und Erfassung getrennt, kein aktueller Schaltzustand aus dem Browsercache",async()=>{
+  for (const feedState of ["unreachable","stale"]) {
+    const alertState={state:"aktiv",roomWs:"stale",gifts:0,visits:0};
+    const ui=await mount({feedOK:false,feedState,alertState,alerts:null});
+    ui.open();
+    assert.match(ui.html(),/Alarme eingeschaltet/);
+    assert.match(ui.html(),/nicht zuverlässig prüfen/);
+    assert.doesNotMatch(ui.html(),/Raum verbunden|Alarme aktiv|Aktuell keine/);
+    await ui.update(null);
+    assert.doesNotMatch(ui.html(),/Alarme eingeschaltet/);
+    await ui.update({alertState:{...alertState,state:"nicht_verbunden"}});
+    assert.doesNotMatch(ui.html(),/Alarme eingeschaltet/);
+    await ui.update({alertState});
+    assert.match(ui.html(),/Alarme eingeschaltet/);
+    ui.expire();
+    assert.doesNotMatch(ui.html(),/Alarme eingeschaltet/);
+  }
+});

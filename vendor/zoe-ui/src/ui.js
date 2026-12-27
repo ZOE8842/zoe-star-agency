@@ -652,11 +652,13 @@ const restKeys=OV_KEYS.filter(k=>!replaced(k)&&k!=='liveNow'),rest=d?tilesFor(re
  if(!h)return '<p class="u7-off">Aufgaben nicht verbunden.</p>';
  // Wie im LIVE-Raster dürfen alte Hinweise nicht als aktuelle Aufgaben stehen bleiben.
  const tasks=h.focus||[];
- const available=stale||bgFailed||result.feedOK===false?tasks.filter(t=>t.key!=='supporter'&&t.key!=='scouting'):tasks;
+ // Bei einem Feed-Ausfall fehlen LIVE-Aufgaben bereits in der Serverantwort.
+ const liveMissing=stale||bgFailed||result.feedOK===false||result.sourceOK===false;
+ const available=liveMissing?tasks.filter(t=>t.key!=='supporter'&&t.key!=='scouting'):tasks;
  const open=[],hidden=[];
  for(const t of available)(focusHidden(h,t)?hidden:open).push(t);
  const restore=hidden.map(t=>`<button type="button" class="u7-done" data-a="fokus-restore" data-i="${tasks.indexOf(t)}" data-k="${esc(t.key)}">${esc(t.title)} wieder einblenden</button>`).join('');
- const hint=available.length<tasks.length?'<p class="u7-off">LIVE-Stand unklar. LIVE-Aufgaben erscheinen nach der Aktualisierung wieder.</p>':'';
+ const hint=liveMissing?'<p class="u7-off">LIVE-Stand unklar. Ob LIVE-Aufgaben anstehen, lässt sich gerade nicht prüfen.</p>':'';
  if(!open.length)return (hint+restore)||'<p class="u7-off">Heute ist nichts fällig.</p>';
  const [first,...more]=open;
  return hint+focusItem(first,true,h)+(more.length?`<details class="u7-more" id="u7-more"${moreOpen?' open':''}><summary>Weitere (${fmt(more.length)})</summary>${more.map(t=>focusItem(t,false,h)).join('')}</details>`:'')+restore;
@@ -925,6 +927,7 @@ const restKeys=OV_KEYS.filter(k=>!replaced(k)&&k!=='liveNow'),rest=d?tilesFor(re
      '<p role="alert">Supporter-Hinweise konnten nicht geladen werden.</p>'+btn('retry','Erneut versuchen','primary'))+watchlistLink:
     api.demo?'<p>'+fmt(result.counts.watch)+' freie LIVE-Profile mit markierten Supportern in '+market+'.</p>'+btn('showwatch','Treffer ansehen','primary'):
     supporterPanel(result.alerts,market,liveUnavailable(),result.alertState,result.alertHistory,result.feedLastSuccessAt,staleCauses(),{
+      settingsFresh:!stale&&!bgFailed&&(result.feedState==='stale'||result.feedState==='unreachable'),
       historyState:result.alertHistoryState,asOf:result.alertHistoryAt,elapsed:Math.max(0,Date.now()-lastOk)
     });
    if(supporterMarkup.get(box)===html)return;

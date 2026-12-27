@@ -70,7 +70,8 @@ function supporterPanel(alerts, market, stale, st, history, feedAt, causes, info
     const known=Number.isSafeInteger(feedAt)&&feedAt>0&&feedAt<=asOf;
     // Paket 101 I2: Ursache getrennt nennen (Feed älter als 11 Min., Browser ohne Abruf, Aktualisierung fehlgeschlagen)
     const why=Array.isArray(causes)&&causes.length?causes.join(' · '):'Ursache unbekannt';
-    const stand='<p><strong>Stand veraltet</strong> · '+esc(why)+'</p><p>Neue Alarme lassen sich derzeit nicht zuverlässig prüfen. Der LIVE-Status ist unklar.</p>'+
+    const setting=info.settingsFresh&&st?.state==='aktiv'?'Alarme eingeschaltet. ':'';
+    const stand='<p><strong>Stand veraltet</strong> · '+esc(why)+'</p><p>'+setting+'Neue Alarme lassen sich derzeit nicht zuverlässig prüfen. Der LIVE-Status ist unklar.</p>'+
       '<p>Letzter erfolgreicher Scout-Feed · '+esc(market)+' · '+(known?esc(when.format(feedAt))+' Uhr Berliner Zeit':'Zeit unbekannt')+'</p>'+
       (info.historyState==='partial'?'<p>Weitere frühere Treffer können fehlen.</p>':'');
     if(info.historyState==='failed')return stand+'<p>Frühere Treffer sind derzeit nicht lesbar.</p>'+watchlistLink;

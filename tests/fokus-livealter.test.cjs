@@ -35,3 +35,14 @@ test("Fokus: kein falscher Leerstand beim Ausblenden der letzten LIVE-Aufgabe", 
 test("Fokus: bestätigter Leerstand bleibt erhalten", () => {
   assert.match(dashboard([])(), /Heute ist nichts fällig/);
 });
+
+test("Fokus: bei fehlendem Feed ist auch eine vom Server leere Liste unbestätigt", () => {
+  for (const flags of [{stale:true},{bgFailed:true},{result:{feedOK:false}},{result:{feedOK:true,sourceOK:false}}]) {
+    const render=dashboard([]);
+    const html=render(flags);
+    assert.doesNotMatch(html,/nichts fällig/);
+    assert.match(html,/LIVE-Stand unklar/);
+    assert.match(render({stale:false,bgFailed:false,result:{feedOK:true}}),/Heute ist nichts fällig/);
+    assert.match(dashboard(["akademie"])(flags),/data-k="akademie"/);
+  }
+});
