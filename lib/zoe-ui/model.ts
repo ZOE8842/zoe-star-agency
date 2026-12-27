@@ -319,8 +319,9 @@ export interface ZoeCoverage {
   masterAt: number | null; // Stand der Masterliste (ms)
   seenToday: number; // davon heute im Feed gesichtet (eindeutige sec_uid; Datenstand max. 6 h)
   checkedFresh: number; // davon frisch und raumbezogen geprueft (Frist checkTTL)
-  checked2h: number; // davon in den geladenen 2 h ueberhaupt geprueft
-  lastCheckAt: number | null; // juengste Pruefung des Marktes (ms)
+  checked2h: number; // mindestens ein eindeutiges Ergebnis in 2 h
+  unresolved2h?: number; // Antworten in 2 h, aber keine einzige Entscheidung
+  lastCheckAt: number | null; // juengstes eindeutiges Ergebnis des Marktes (ms)
 }
 
 // Equal timestamps with conflicting outcomes must never depend on row order.
@@ -359,15 +360,16 @@ export function coverageFor(
   const masterIds = masterIdsToday(input, market);
   for (const [id, r] of latest) if (!masterIds.has(id) || r.at > input.now) latest.delete(id);
   let last: number | null = null;
-  const any = new Set<string>();
-  // Codex P2: je Creator zaehlt nur die juengste Pruefung, und nur ein eindeutiges
-  // Ergebnis (frei/nicht frei); unknown/error ist keine Pruefung im Sinne der Abdeckung
+  const decided = new Set<string>();
+  // Für die Frische muss auch eine neuere unklare Antwort ein altes Ja verdrängen.
+  // Die historische Abdeckung zählt je Profil mindestens ein Ja oder Nein im Fenster.
   const newest = new Map<string, CandCheck>();
   for (const c of input.checks) {
     if (c.market !== market || !Number.isFinite(c.at) || c.at > input.now || input.now - c.at > 7_200_000) continue;
-    if (last === null || c.at > last) last = c.at;
+    const definite = c.eligible === true || c.eligible === false;
+    if (definite && (last === null || c.at > last)) last = c.at;
     if (!latest.has(c.id)) continue;
-    any.add(c.id);
+    if (definite) decided.add(c.id);
     indexCheck(newest, c);
   }
   const fresh = new Set<string>();
@@ -381,20 +383,25 @@ export function coverageFor(
     masterAt: typeof master.at === "number" && Number.isFinite(master.at) ? master.at : null,
     seenToday: latest.size,
     checkedFresh: fresh.size,
-    checked2h: any.size,
+    checked2h: decided.size,
+    ...(newest.size > decided.size ? { unresolved2h: newest.size - decided.size } : {}),
     lastCheckAt: last,
   };
 }
 
 export function coverageText(c: ZoeCoverage, now: number): string {
   const pct = (n: number) => (c.masterTotal ? ` (${((n / c.masterTotal) * 100).toLocaleString("de-DE", { maximumFractionDigits: 2 })} %)` : "");
-  const age = c.lastCheckAt === null ? "noch keine Prüfung" : `letzte Prüfung vor ${Math.max(0, Math.floor((now - c.lastCheckAt) / 60_000))} min`;
+  const age = c.lastCheckAt === null
+    ? "noch keine Prüfung mit eindeutigem Ergebnis in 2 h"
+    : `letzte Prüfung vor ${Math.max(0, Math.floor((now - c.lastCheckAt) / 60_000))} min (eindeutiges Ergebnis)`;
   return (
     `Abdeckung: aktive Masterliste ${c.masterTotal === null ? "unbekannt (Dienst meldet sie noch nicht)" : c.masterTotal.toLocaleString("de-DE")}` +
     // Codex P2: der Datenstand reicht nur 6 h zurueck, das steht so in der Anzeige
     ` · heute gesichtet (letzte 6 h) ${c.seenToday}${pct(c.seenToday)}` +
     ` · frisch geprüft ${c.checkedFresh}${pct(c.checkedFresh)}` +
-    ` · davon in 2 h geprüft ${c.checked2h} · Markt insgesamt: ${age}.`
+    ` · in 2 h eindeutig geprüft ${c.checked2h}` +
+    (c.unresolved2h ? ` · ohne eindeutiges Ergebnis ${c.unresolved2h}` : "") +
+    ` · Markt insgesamt: ${age}.`
   );
 }
 
@@ -433,6 +440,8 @@ export function scoutGap(
   hits: number | null, coverage: ZoeCoverage | undefined, unchecked: number,
 ): string | null {
   if (hits != null && hits > 0) return null;
+  if (coverage?.unresolved2h && coverage.checked2h === 0)
+    return "Für die gesichteten Masterprofile liegt in den letzten 2 Stunden kein eindeutiges Ergebnis vor";
   // Hotfix 7.1.6 (P1-2): bei vorhandenen frischen Ergebnissen genau formulieren, mit letzter Pruefung
   if (unchecked > 0 && coverage && (coverage.checkedFresh > 0 || coverage.checked2h > 0)) {
     const at = coverage.lastCheckAt;

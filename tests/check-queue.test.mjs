@@ -60,10 +60,33 @@ test('Abdeckung: Masterliste, heute gesichtet, frisch geprueft, letzte Pruefung'
   const inp2 = {...inp, checks: [{id: 'sec2', market: 'DE', room: '1002', eligible: null, at: now - 20_000},
     {id: 'sec1', market: 'DE', room: '1001', eligible: true, at: now - 40_000},
     {id: 'sec1', market: 'DE', room: '1001', eligible: null, at: now - 5_000}]}
-  assert.equal(M.coverageFor(inp2, 'DE', {total: 1, at: null}).checkedFresh, 0)
+  for (const checks of [inp2.checks, [...inp2.checks].reverse()]) {
+    const mixed = M.coverageFor({...inp2, checks}, 'DE', {total: 2, at: null})
+    assert.equal(mixed.checkedFresh, 0)
+    assert.equal(mixed.checked2h, 1)
+    assert.equal(mixed.unresolved2h, 1)
+    assert.equal(mixed.lastCheckAt, now - 40_000)
+  }
   assert.match(txt, /letzte Prüfung vor 0 min/)
   assert.match(M.coverageText(M.coverageFor(inp, 'DE', {total: null, at: null}), now), /unbekannt \(Dienst meldet sie noch nicht\)/)
   assert.match(M.coverageText({...cov, lastCheckAt: null}, now), /noch keine Prüfung/)
+})
+
+test('Unklare Antworten eines ganzen Laufs sind keine bestätigte Abdeckung', () => {
+  const now = Date.parse('2026-12-27T09:15:00Z')
+  const rooms = Array.from({length: 29}, (_, i) => ({id: 'sec' + i, room: String(100 + i),
+    market: 'DE', at: now - 5000, start: now - 600000, inMaster: true, isTeam: false}))
+  const checks = rooms.map(({id, room, market}) => ({id, room, market, eligible: null, at: now - 3000}))
+  checks.push({...checks[0]}, {...checks[1], market: 'FR', eligible: true},
+    {...checks[2], eligible: true, at: now - 7200001})
+  const cov = M.coverageFor({rooms, checks, now, checkTTL: 300000}, 'DE', {total: 29, at: now})
+  assert.equal(cov.checked2h, 0)
+  assert.equal(cov.checkedFresh, 0)
+  assert.equal(cov.lastCheckAt, null)
+  assert.equal(cov.unresolved2h, 29)
+  assert.match(M.coverageText(cov, now), /ohne eindeutiges Ergebnis 29/)
+  assert.match(M.scoutGap(0, cov, 29), /kein eindeutiges Ergebnis/i)
+  assert.match(M.scoutGap(0, cov, 0), /kein eindeutiges Ergebnis/i)
 })
 
 // Update 3: FR-Pruefer freigegeben (Nesip 20.12.2026), gleiche Regeln, immer nur ein Markt je Plan
