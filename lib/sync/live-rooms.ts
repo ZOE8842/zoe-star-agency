@@ -288,7 +288,7 @@ async function autoRequestChecksMarket(
   // der frühestmöglichen Abholung verfallen. Bei der nächsten Sichtung neu
   // bewerten. Erstanfragen, Alarme, Wiederholungen und manuelle Wünsche bleiben gleich.
   const dienstAbstand = 30 * 60_000;
-  const zuFrueh = new Set(data.checks.filter(c => c.market === market && c.dienstGleicherRaum &&
+  const zuFrueh = new Set((data.dienstZeiten ?? []).filter(c => c.market === market &&
     c.room && c.at <= now && now - c.at + PENDING_WINDOW_MS < dienstAbstand)
     .map(c => JSON.stringify([c.id, c.room])));
   const pending: CheckCandidate[] = pool

@@ -83,8 +83,8 @@ for (const market of ['DE','FR']) {
     return {market,id,room:'room'+id,live:true,at,start:t-100*m,row:{market,handle:id,creator_id:id,
       in_master:i<7,labels:i<7?[]:['neu'],check_requested_at:requested===null?null:new Date(requested).toISOString()}}
   })
-  const checks=shown.map((id,i)=>({market,id,room:'room'+id,eligible:!(i===0&&denied),at:t-age*m,dienstGleicherRaum:dienst}))
-  const data={rooms,checks,roster:new Map(),decided:new Set(),blocked:new Set(),master:new Set([...shown,...old]),
+  const checks=shown.map((id,i)=>({market,id,room:'room'+id,eligible:!(i===0&&denied),at:t-age*m}))
+  const data={rooms,checks,dienstZeiten:dienst?checks:[],roster:new Map(),decided:new Set(),blocked:new Set(),master:new Set([...shown,...old]),
      health:[{market,service:'scout_feed',lastSuccessAt:t,lastErrorAt:null,reportedAt:t,state:source}]}
   const writes=[]
   const db={async rpc(fn,args){

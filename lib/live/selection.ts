@@ -52,8 +52,6 @@ export interface RoomRecord {
 }
 
 export interface CheckRecord {
-  // Intern für die Zeitplanung. Quelle Prüfdienst, unveränderter Handle in diesem Raum.
-  dienstGleicherRaum?: true;
   invitation?: "regular" | "premium";
   id: string;
   market: Market;
