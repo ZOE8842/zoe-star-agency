@@ -41,7 +41,7 @@ for (const market of ['DE', 'FR']) {
 test('ui.js: nicht gefunden = warten; gefunden aber anderer Stand = Abbruch; Markt- oder Ansichtswechsel stoppt', () => {
   const ui = read('vendor/zoe-ui/src/ui.js')
   // Codex-P2: nicht gelistet -> abwechselnd warten und Server fragen (Fremdreservierung -> Abbruch mit Grund)
-  assert.match(ui, /if\(!p\)\{job\.misses=\(job\.misses\|\|0\)\+1;if\(job\.misses%2\)\{showWait\('Warte auf aktuelle LIVE- und Agenturprüfung\. Noch nicht reserviert\.'\);return later\(\)\}\}/)
+  assert.match(ui, /if\(!p\)\{job\.misses=\(job\.misses\|\|0\)\+1;if\(job\.misses%2\)\{showWait\(blocked\?capacity:'Warte auf aktuelle LIVE- und Agenturprüfung\. Noch nicht reserviert\.'\);return later\(\)\}\}/)
   // Codex-P2: Ansichtswechsel beendet das Warten
   assert.match(ui, /if\(v!==view\)stopAuto\(\);/)
   assert.match(ui, /if\(waiting\)toast\('Ansicht gewechselt\. Automatische Bestätigung beendet\.'\)/)
