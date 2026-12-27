@@ -384,8 +384,10 @@ async function autoRequestChecksMarket(
         if (s.market !== market) continue;
         const r = s.row;
         if (r.check_requested_at) erledigt.add(s.id);
+        // Auch der reguläre FR-Feed trägt fr_suche. Die längere Anzeigefrist
+        // gilt hier nicht: planbar enthält nur Sichtungen unter sechs Minuten.
         if (r.market !== market || r.creator_id !== s.id || r.is_team !== false ||
-            r.source !== "scout_feed" || r.labels?.includes("fr_suche") ||
+            r.source !== "scout_feed" || (market !== "FR" && r.labels?.includes("fr_suche")) ||
             !(r.in_master === true || istNeu(s)) || r.check_requested_at !== null) continue;
         const first = Date.parse(r.first_seen_at);
         if (!Number.isFinite(first) || first > s.at || s.at > now || now - first > 6 * 3600_000) continue;

@@ -264,12 +264,27 @@ for(const market of ['DE','FR']){
      d.rooms.push({...r[9],room:'ended',at:t,live:false})
    }}),[])
  })
+ test(market+' fr_suche: Vorrang nur im richtigen Markt und innerhalb der Auftragsfrist',async()=>{
+   const label=d=>{for(const r of d.rooms) r.row.labels.push('fr_suche')}
+   const wieder=d=>{label(d);seenAgain(d)}
+   const expected=market==='FR'?10:0
+   assert.equal(gaps(await follow({age:6*m-1,alter:label})),expected)
+   assert.equal(gaps(await follow({age:6*m,alter:label})),0)
+   assert.equal(gaps(await follow({age:14*m,alter:label})),0)
+   assert.equal(gaps(await follow({age:14*m,alter:wieder})),expected)
+   assert.equal(gaps(await follow({age:14*m,alter:wieder,full:false})),0)
+   assert.equal(gaps(await follow({age:14*m,alter:wieder,hour:179})),Math.min(1,expected))
+   assert.equal(gaps(await follow({alter:d=>{
+     wieder(d)
+     for(const r of d.rooms.slice(10)) r.row.in_master=true
+   }})),0)
+ })
  test(market+' keine Zusatzpriorität für bereits bearbeitete, falsche oder unklare Profile',async()=>{
    assert.equal(gaps(await follow({alter:(d,a)=>{
      seenAgain(d)
      const r=d.rooms
      r[0].row.first_seen_at='?';r[1].row.first_seen_at=new Date(t).toISOString()
-     r[2].row.is_team=true;r[3].row.source='room_euler';r[4].row.labels.push('fr_suche')
+     r[2].row.is_team=true;r[3].row.source='room_euler';r[4].row.market=market==='FR'?'DE':'FR'
      r[5].row.first_seen_at=new Date(t-3*m).toISOString()
      r[6].row.first_seen_at=new Date(t-7*60*m).toISOString()
      a[0].creator_id=r[7].id
