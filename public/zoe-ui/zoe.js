@@ -93,7 +93,7 @@ function directLiveURL(p,market){
  if(!p||p.live!==true||p.market!==market||p.hidden||p.status==='taken'||p.status==='off')return '';
  if(!p.own && p.eligible!=='free')return '';
  const name=typeof p.handle==='string'?p.handle.trim().replace(/^@/,''):'';
- if(!/^[a-zA-Z0-9._]{2,24}$/.test(name)||(p.own!==true&&name.startsWith('.'))||name.endsWith('.'))return '';
+ if(!/^[a-zA-Z0-9._]{2,24}$/.test(name)||name.endsWith('.'))return '';
  const url='https://www.tiktok.com/@'+name.toLowerCase()+'/live';
  return typeof p.liveUrl==='string'&&p.liveUrl===url?url:'';
 }
@@ -1504,7 +1504,7 @@ function supporterPanel(alerts, market, stale, st, history, feedAt, causes, info
   const creators = new Set(alerts.map(a=>a.creatorId)).size;
   const rows = alerts.map(a=>{
     const recipient = esc('@'+a.handle);
-    const path = /^([a-z0-9_][a-z0-9._]{0,22}[a-z0-9_])$/i.test(a.handle)
+    const path = /^[a-z0-9._]{1,23}[a-z0-9_]$/i.test(a.handle)
       ? '<a href="https://www.tiktok.com/@'+encodeURIComponent(a.handle)+'/live" target="_blank" rel="noopener noreferrer">'+recipient+'</a>' : recipient;
     return '<div class="history"><div style="overflow-wrap:anywhere"><strong>'+esc(a.supporter)+'</strong>'+path+
       '<small>'+fmt(a.count)+' × '+esc(a.giftName||'Geschenk')+'</small></div><time>'+esc(when.format(a.at))+'</time></div>';

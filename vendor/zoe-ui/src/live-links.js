@@ -5,7 +5,7 @@ function directLiveURL(p,market){
  if(!p||p.live!==true||p.market!==market||p.hidden||p.status==='taken'||p.status==='off')return '';
  if(!p.own && p.eligible!=='free')return '';
  const name=typeof p.handle==='string'?p.handle.trim().replace(/^@/,''):'';
- if(!/^[a-zA-Z0-9._]{2,24}$/.test(name)||(p.own!==true&&name.startsWith('.'))||name.endsWith('.'))return '';
+ if(!/^[a-zA-Z0-9._]{2,24}$/.test(name)||name.endsWith('.'))return '';
  const url='https://www.tiktok.com/@'+name.toLowerCase()+'/live';
  return typeof p.liveUrl==='string'&&p.liveUrl===url?url:'';
 }

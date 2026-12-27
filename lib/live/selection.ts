@@ -265,12 +265,11 @@ export interface TakeRequest {
   start: number;
 }
 
-// Nur für fremde Kandidaten in der neuen App. Dieselbe Regel wie liveHandleOk
-// ohne Team-Ausnahme. Nur der Handle aus der aktuellen Raumzeile zählt.
+// Scouting verwendet dieselbe Regel wie liveHandleOk. Nur die aktuelle Raumzeile zählt.
 export function zoeTakeHandleOk(handle: unknown): boolean {
   if (typeof handle !== "string") return false;
   const h = handle.trim().replace(/^@/, "").toLowerCase();
-  return /^[a-z0-9._]{2,24}$/.test(h) && !h.startsWith(".") && !h.endsWith(".");
+  return /^[a-z0-9._]{2,24}$/.test(h) && !h.endsWith(".");
 }
 
 // Innerhalb der Server-Aktion erneut ausfuehren. requestTime ist der

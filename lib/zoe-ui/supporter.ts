@@ -99,7 +99,7 @@ export function supporterAlerts(
       continue;
     }
     const handle = r.row.handle.trim().replace(/^@/, "");
-    if (!/^[a-z0-9_][a-z0-9._]{0,22}[a-z0-9_]$/i.test(handle)) continue;
+    if (!/^[a-z0-9._]{1,23}[a-z0-9_]$/i.test(handle)) continue;
     alerts.push({ creatorId: r.id, handle, supporter, at, count: e.gift_count,
       giftName: e.gift_name?.trim().slice(0, 80) || null });
   }

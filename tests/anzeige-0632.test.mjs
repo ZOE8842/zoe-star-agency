@@ -343,7 +343,11 @@ test('C6: validateTake verlangt eine der drei Quellen an der aktuellen Raumzeile
     master: new Set(['a']), roster: new Map(), decided: new Set(), blocked: new Set(), now, roomTTL: S.TAKE_ROOM_TTL_MS, checkTTL: S.TAKE_CHECK_TTL_MS})
   const req = {id: 'a', market: 'DE', room: '501', start: r0.start}
   assert.equal(S.validateTake(ctx({...r0, row: row(true, [])}), req, now - 20_000, 'zoe').creator, 'a')
-  for (const handle of ['.demo', '@.demo', 'demo.', 'x', 'a'.repeat(25), 'a b', 'a/b', null, undefined]) {
+  for (const handle of ['.demo', '@.demo', '.a', '.'+'a'.repeat(23)]) {
+    const current = {...r0, row:{...row(true,[]),handle}}
+    assert.equal(S.validateTake(ctx(current),req,now-20_000,'zoe').creator,'a')
+  }
+  for (const handle of ['.', '..', '@@.demo', 'demo.', 'x', 'a'.repeat(25), 'a b', 'a/b', null, undefined]) {
     const invalid = {...r0,handle:'valid_but_stale',row:{...row(true,[]),handle}}
     assert.throws(() => S.validateTake(ctx(invalid), req, now - 20_000, 'zoe'), e=>e.reason==='not_candidate')
   }

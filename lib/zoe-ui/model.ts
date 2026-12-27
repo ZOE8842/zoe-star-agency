@@ -557,12 +557,11 @@ export function funnelFor(input: CandInput, list: ZoeProfile[], market: ZoeMarke
 // Gleiche Regel wie live_decisions.creator_id (Migration 0068).
 export const SEC_UID_RE = /^[A-Za-z0-9_.-]{1,128}$/;
 
-// Gleiche Regel wie tiktokLiveUrl (lib/live/view.ts) bzw. scoutLiveUrl aus Paket 1.7:
-// Nur beim eigenen Team ist ein führender Punkt aus Backstage zulässig.
-export function liveHandleOk(h: unknown, ownTeam = false): boolean {
+// In der neuen App ist ein führender Punkt bei Team und Scouting zulässig.
+export function liveHandleOk(h: unknown): boolean {
   if (typeof h !== "string") return false;
   const x = h.trim().replace(/^@/, "").toLowerCase();
-  return /^[a-z0-9._]{2,24}$/.test(x) && (ownTeam || !x.startsWith(".")) && !x.endsWith(".");
+  return /^[a-z0-9._]{2,24}$/.test(x) && !x.endsWith(".");
 }
 
 export function hasStableId(id: unknown): id is string {
@@ -1036,7 +1035,7 @@ export function buildCandidates(input: CandInput): ZoeProfile[] {
     const latest = new Map<string, CandRoom>();
     for (const r of input.rooms) {
       if (r.market !== market) continue;
-      if (r.isTeam && liveHandleOk(r.handle, true)) {
+      if (r.isTeam && liveHandleOk(r.handle)) {
         const handle = normalizeSearch(r.handle);
         const rooms = teamRooms.get(handle) ?? new Map<string, CandRoom>();
         teamRooms.set(handle, rooms);

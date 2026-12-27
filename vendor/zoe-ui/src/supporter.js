@@ -105,7 +105,7 @@ function supporterPanel(alerts, market, stale, st, history, feedAt, causes, info
   const creators = new Set(alerts.map(a=>a.creatorId)).size;
   const rows = alerts.map(a=>{
     const recipient = esc('@'+a.handle);
-    const path = /^([a-z0-9_][a-z0-9._]{0,22}[a-z0-9_])$/i.test(a.handle)
+    const path = /^[a-z0-9._]{1,23}[a-z0-9_]$/i.test(a.handle)
       ? '<a href="https://www.tiktok.com/@'+encodeURIComponent(a.handle)+'/live" target="_blank" rel="noopener noreferrer">'+recipient+'</a>' : recipient;
     return '<div class="history"><div style="overflow-wrap:anywhere"><strong>'+esc(a.supporter)+'</strong>'+path+
       '<small>'+fmt(a.count)+' × '+esc(a.giftName||'Geschenk')+'</small></div><time>'+esc(when.format(a.at))+'</time></div>';

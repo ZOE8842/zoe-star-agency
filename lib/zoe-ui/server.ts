@@ -591,7 +591,7 @@ function teamNow(info: OwnInfo, snapshots: SnapState, team: LiveData["teamBackst
   const live: CandOwn[] = [];
   for (const e of latest.liveNow) {
     const handle = normalizeLiveHandle(e.handle);
-    if (!liveHandleOk(handle, true) || seen.has(handle)) return reject();
+    if (!liveHandleOk(handle) || seen.has(handle)) return reject();
     seen.add(handle);
     live.push({ market, handle, listed: true, diamonds: Number.isFinite(e.diamonds) ? e.diamonds : null, roomId: e.roomId ?? null, teamMeasuredAt: at, teamMetrics: e.teamMetrics });
   }
@@ -617,7 +617,7 @@ function fillPartialOverview(info: OwnInfo, overview: SnapRow | null, latest: Li
   const team = new Map<string, (typeof latest.liveNow)[number]>();
   for (const e of latest.liveNow) {
     const h = normalizeLiveHandle(e.handle);
-    if (!liveHandleOk(h, true) || team.has(h)) return null;
+    if (!liveHandleOk(h) || team.has(h)) return null;
     team.set(h, e);
   }
   const listed = info.own.filter(p => p.listed && p.market === market);
@@ -1075,7 +1075,7 @@ async function zoeQueryDataInner(
   // ID (Namenswechsel folgt automatisch). Einbetten ist blockiert (X-Frame-Options,
   // Test 20.12.), deshalb nur Link in neuem Tab: Scroll und Filter bleiben erhalten.
   if (hintAt >= 0 && cardHistory) extrasMissing[hintAt] = historyHint(hintReason, true, cardSkipped);
-  for (const p of page.items) p.liveUrl = p.live === true ? tiktokLiveUrl(p.handle, p.own === true) : null;
+  for (const p of page.items) p.liveUrl = p.live === true && liveHandleOk(p.handle) ? tiktokLiveUrl(p.handle, true) : null;
   const feed = feedText(board, req.market, now);
   // ZOE 1.4 (ABNAHME_SCOUT_0003): Zaehlerfolge je Markt und Grund fuer ein leeres Scouting
   const diag = recruiting
@@ -1200,7 +1200,7 @@ async function zoeQueryDataInner(
               !Number.isFinite(at) || !Number.isFinite(checked) || checked < since || checked > at || at > now ||
               data.decisions.some(d => d.creator_id === row.creator_id && (d.state === "green" || d.state === "red")) ||
               data.rooms.some(r => r.row.creator_id === row.creator_id && r.row.is_team) ||
-              typeof row.handle !== "string" || !tiktokLiveUrl(row.handle)) continue;
+              typeof row.handle !== "string" || !liveHandleOk(row.handle)) continue;
           const supporter = historySupporter(data, req.market, row, since, checked);
           candidates.push({ id: row.creator_id, handle: row.handle.trim().replace(/^@/, ""), at, ...(supporter ? { supporter } : {}) });
         }

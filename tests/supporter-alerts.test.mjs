@@ -13,6 +13,14 @@ const host={id:'creatorA',room:'123',live:true,market:'DE',start:now-600000,chec
  row:{handle:'creator_a',creator_id:'creatorA',market:'DE',room_id:'123',is_team:false}}
 const gift={kind:'gift',supporter_ref:'m:Team Alpha',event_id:'1',room_id:'123',market:'DE',recipient_role:'host',final:true,realtime:true,occurred_at:iso(-20),gift_count:3,gift_name:'Rose'}
 const alerts=(events,opts={},rows=[host])=>supporterAlerts({events,rooms:rows,armedAt:now-300000,connected:true,problem:null,...opts},rows,'DE',now)
+test('Führender Punkt bleibt im Empfänger und Alarm-Link erhalten',()=>{
+ const forHandle=handle=>alerts([gift],{},[{...host,row:{...host.row,handle}}])
+ const hits=forHandle('@.creator_a')
+ assert.equal(hits.length,1)
+ assert.equal(hits[0].handle,'.creator_a')
+ assert.ok(panel(hits,'DE',false,{state:'active',roomWs:'ok'}).includes('href="https://www.tiktok.com/@.creator_a/live"'))
+ for(const h of ['.','..','.creator_a.','a/b','a b','.'+'a'.repeat(24)])assert.deepEqual(forHandle(h),[])
+})
 test('Mehrere Supporter pro Host, neuestes Geschenk zuerst, Duplikat nur einmal',()=>{
  const a=alerts([gift,{...gift},{...gift,event_id:'2',occurred_at:iso(-12),supporter_ref:'hash:abcdef01234567'}])
  assert.equal(a.length,2)

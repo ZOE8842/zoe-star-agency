@@ -22,7 +22,12 @@ for(const market of ['DE','FR'])test('B1 '+market+' validate before renewing slo
    const res=await check(S,ctx,{rpc:async name=>{assert.equal(name,'live_request_check');writes++;return {}}},room,now,market)
    assert.equal(writes,expected==='renew'?1:0)
    assert.equal(res.retry??res,expected==='validated'?'validated':'pruefung')
-   const invalid={...room,row:{...room.row,handle:'.demo_a'}}
+   const dotted={...room,row:{...room.row,handle:'@.demo_a'}}
+   let requests=0
+   const result=await check(S,{...ctx,rooms:[dotted]},{rpc:async name=>{assert.equal(name,'live_request_check');requests++;return {}}},dotted,now,market)
+   assert.equal(requests,writes)
+   assert.equal(result.retry??result,res.retry??res)
+   const invalid={...room,row:{...room.row,handle:'demo_a.'}}
    const denied=await check(S,{...ctx,rooms:[invalid]},{rpc:()=>assert.fail('kein Prüfauftrag')},invalid,now,market)
    assert.equal(denied.ok,false)
    assert.match(denied.message,/Profilname/)

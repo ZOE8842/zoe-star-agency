@@ -183,7 +183,7 @@ for(const market of ['DE','FR'])for(const view of ['own','today']){
      const p=items.find(p=>p.handle==='.team_e')
      assert.equal(p.liveUrl,'https://www.tiktok.com/@.team_e/live')
      assert.equal(direct(p,market),p.liveUrl)
-     for(const change of [{hidden:true},{live:false},{own:false,eligible:'free'},{liveUrl:'https://example.org/'}])
+     for(const change of [{hidden:true},{live:false},{own:false,eligible:'unknown'},{liveUrl:'https://example.org/'}])
        assert.equal(direct({...p,...change},market),'')
    }
    for(const bad of ['end.','..','team_a','x'.repeat(25),'a/b'])assert.equal((await load(bad)).length,0,bad)
@@ -771,8 +771,9 @@ test('AGENTURBELEG Codex P2: Ladeweg zaehlt die Raum-ID in der rohen Liste (Eint
 })
 
 test('C2: Geprüfte LIVE-Vorschläge aus Backstage sind sichtbar, offene bleiben in Prüfung',async()=>{
- for(const market of ['DE','FR']){
-  const room={market,room_id:'100100',creator_id:mark,handle:'fixture_1',in_master:false,labels:['backstage'],
+ const direct=new Function(fs.readFileSync('vendor/zoe-ui/src/live-links.js','utf8')+';return directLiveURL')()
+ for(const market of ['DE','FR'])for(const handle of ['fixture_1','.fixture_1']){
+  const room={market,room_id:'100100',creator_id:mark,handle,in_master:false,labels:['backstage'],
     is_team:false,status:'live',status_at:at,started_at:at,first_seen_at:at,source:'scout_feed'}
   for(const offen of [false,true]){
    const db=fake(market,null,'ok',null,at,at,{live_rooms:[room],...(offen?{live_eligibility_checks:[]}:{})})
@@ -783,6 +784,11 @@ test('C2: Geprüfte LIVE-Vorschläge aus Backstage sind sichtbar, offene bleiben
     assert.equal(r.data.counts.live,1)
     assert.equal(r.data.items.length,1)
     assert.equal(r.data.items[0].quelle,'backstage')
+    const p=r.data.items[0]
+    assert.equal(p.liveUrl,'https://www.tiktok.com/@'+handle+'/live')
+    assert.equal(direct(p,market),p.liveUrl)
+    assert.equal(direct({...p,handle:'other'},market),'')
+    assert.equal(direct({...p,eligible:'unknown'},market),'')
     assert.equal(r.data.items[0].eligible,'free')
     assert.equal(r.data.items[0].bestaetigung,undefined)
     assert.equal(r.data.items[0].checkedAt,Date.parse(at))
