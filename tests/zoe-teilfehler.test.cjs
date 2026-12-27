@@ -943,3 +943,33 @@ test('Alarmverlauf prüft Team-IDs beider Märkte über volle 24 Stunden, auch o
   assert.deepEqual(query.find(([k])=>k==='neq')[1],['source','test'])
  }
 })
+
+test('Ausfall des Scout-Feeds: bestätigter Alarmverlauf bleibt nach einem harten Fehler lesbar',async()=>{
+ const old=new Date(now-32*60_000).toISOString()
+ for(const market of ['DE','FR'])for(const view of ['today','live']){
+   const hit={market,creator_id:mark,handle:'fixture_1',created_at:at,checked_at:at}
+   const error={market,service:'scout_feed',state:'error',last_error_kind:'no_fresh_feed',
+      last_error_at:at,reported_at:at,last_success_at:old}
+   const req={market,view,search:'',only:false,order:'diamonds',offset:0,limit:30}
+   for(const [mode,fail,changes,show] of [['ok',null,{},true],['hidden',null,{},false],
+       ['ok','live_alerts',{},false],['ok',null,{live_alert_settings:{armed_at:null}},false]]){
+     const extra={live_source_health:[error],live_alerts:[hit,{...hit,market:market==='DE'?'FR':'DE'},
+         {...hit,checked_at:null},{...hit,created_at:old}],...changes}
+     const r=await zoeQueryData(fake(market,fail,mode,undefined,at,at,extra),req,now,'test_viewer')
+     assert.equal(r.ok,true)
+     assert.equal(r.data.feedState,'unreachable')
+     assert.equal(r.data.feedOK,false)
+     assert.equal(r.data.alerts,null)
+     assert.equal(r.data.counts.live,null)
+     assert.deepEqual(r.data.alertHistory,show?[{handle:hit.handle,at:Date.parse(at)}]:undefined)
+     if(show)assert.equal(r.data.alertHistoryState,'ok')
+   }
+   for(const state of ['ok','blocked']){
+     const extra={live_source_health:[{market,service:'scout_feed',state,last_success_at:at,reported_at:at}],live_alerts:[hit]}
+     const r=await zoeQueryData(fake(market,null,'ok',undefined,at,at,extra),req,now,'test_viewer')
+     assert.equal(r.data.feedState,state)
+     assert.equal(r.data.alertHistoryState,undefined)
+     assert.equal(r.data.alertHistory,undefined)
+   }
+ }
+})

@@ -1173,11 +1173,12 @@ async function zoeQueryDataInner(
   // Bei Erfassungslücken sind nur positive Nachweise belastbar.
   const currentAlerts = board?.markets[req.market].roomWs === "ok" || verifiedAlerts?.length
     ? verifiedAlerts : null;
-  // Nur im veralteten Feed: bestätigte Alarme separat als Verlauf lesen.
+  // Beim Wechsel von veraltet zu nicht erreichbar bleiben bereits bestätigte
+  // Alarme als Verlauf lesbar. Neue LIVE-Hinweise brauchen weiterhin frische Daten.
   // Keine Rekonstruktion aus ungeprüften Geschenken, keine LIVE-Freigabe.
   const alertHistory: { handle: string; at: number; supporter?: string }[] = [];
   let alertHistoryState: "ok" | "failed" | "partial" | undefined;
-  if (feedState === "stale" && alertOk && hides.ready && data.armedAt !== null &&
+  if ((feedState === "stale" || feedState === "unreachable") && alertOk && hides.ready && data.armedAt !== null &&
       Number.isSafeInteger(data.armedAt) && data.armedAt <= now) {
     const since = Math.max(data.armedAt, now - 24 * 3600_000);
     try {
