@@ -30,9 +30,9 @@ export function normalizeLiveHandle(raw: string | null | undefined): string {
   return raw.replace(/\s+/g, "").toLowerCase().replace(/^@+/, "");
 }
 
-export function tiktokLiveUrl(handle: string | null | undefined): string | null {
+export function tiktokLiveUrl(handle: string | null | undefined, ownTeam = false): string | null {
   const h = normalizeLiveHandle(handle);
-  if (!HANDLE_RE.test(h) || h.startsWith(".") || h.endsWith(".")) return null;
+  if (!HANDLE_RE.test(h) || (!ownTeam && h.startsWith(".")) || h.endsWith(".")) return null;
   return `https://www.tiktok.com/@${h}/live`;
 }
 

@@ -32,6 +32,7 @@ import {
 } from "@/lib/backstage/overview-parse";
 import {
   berlinDayStart,
+  liveHandleOk,
   ownListState,
   buildCandidates,
   countsFor,
@@ -590,8 +591,7 @@ function teamNow(info: OwnInfo, snapshots: SnapState, team: LiveData["teamBackst
   const live: CandOwn[] = [];
   for (const e of latest.liveNow) {
     const handle = normalizeLiveHandle(e.handle);
-    // Codex-P3 Runde 3: nur gueltige TikTok-Handles (wie tiktokLiveUrl in lib/live/view.ts)
-    if (!handle || !/^[a-z0-9._]{2,24}$/.test(handle) || handle.startsWith(".") || handle.endsWith(".") || seen.has(handle)) return reject();
+    if (!liveHandleOk(handle, true) || seen.has(handle)) return reject();
     seen.add(handle);
     live.push({ market, handle, listed: true, diamonds: Number.isFinite(e.diamonds) ? e.diamonds : null, roomId: e.roomId ?? null, teamMeasuredAt: at, teamMetrics: e.teamMetrics });
   }
@@ -617,7 +617,7 @@ function fillPartialOverview(info: OwnInfo, overview: SnapRow | null, latest: Li
   const team = new Map<string, (typeof latest.liveNow)[number]>();
   for (const e of latest.liveNow) {
     const h = normalizeLiveHandle(e.handle);
-    if (!h || !/^[a-z0-9._]{2,24}$/.test(h) || h.startsWith(".") || h.endsWith(".") || team.has(h)) return null;
+    if (!liveHandleOk(h, true) || team.has(h)) return null;
     team.set(h, e);
   }
   const listed = info.own.filter(p => p.listed && p.market === market);
@@ -1075,7 +1075,7 @@ async function zoeQueryDataInner(
   // ID (Namenswechsel folgt automatisch). Einbetten ist blockiert (X-Frame-Options,
   // Test 20.12.), deshalb nur Link in neuem Tab: Scroll und Filter bleiben erhalten.
   if (hintAt >= 0 && cardHistory) extrasMissing[hintAt] = historyHint(hintReason, true, cardSkipped);
-  for (const p of page.items) p.liveUrl = p.live === true ? tiktokLiveUrl(p.handle) : null;
+  for (const p of page.items) p.liveUrl = p.live === true ? tiktokLiveUrl(p.handle, p.own === true) : null;
   const feed = feedText(board, req.market, now);
   // ZOE 1.4 (ABNAHME_SCOUT_0003): Zaehlerfolge je Markt und Grund fuer ein leeres Scouting
   const diag = recruiting

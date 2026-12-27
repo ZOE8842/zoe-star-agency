@@ -164,6 +164,32 @@ const src = section('lib/live/view.ts', 'export function normalizeLiveHandle', '
   section('lib/sync/live-rooms.ts', 'const TEAM_HANDLE_RE', 'export interface LiveSyncResult')
 const { TeamSchema, cleanTeam } = new Function('z',stripTypeScriptTypes(src)+';return {TeamSchema,cleanTeam}')(z)
 for(const market of ['DE','FR'])for(const view of ['own','today']){
+ test(market+' '+view+' Team-LIVE mit führendem Punkt bleibt vollständig und verlinkt nur das richtige Profil',async()=>{
+   const direct=new Function(fs.readFileSync('vendor/zoe-ui/src/live-links.js','utf8')+';return directLiveURL')()
+   const load=async(last,partial=false)=>{
+     const live_now=['team_a','team_b','team_c','team_d',last].map((handle,i)=>({handle,room_id:String(200+i),diamonds:i}))
+     const snapshot=cleanTeam([TeamSchema.parse({market,scraped_at:at,live_count:5,live_total:9,live_now})]).rows[0]
+     const extra=partial?{backstage_overview_snapshots:[{market,scraped_at:new Date(now-10000).toISOString(),
+       logical_today_start:'2026-12-22T00:00:00Z',live_count:5,live_total:9,live_status:'listed',live_list_complete:false,
+       live_now:[{username:'team_a',diamonds:0}]}]}:{}
+     const r=await zoeQueryData(fake(market,null,'blocked',snapshot,at,at,extra),
+       {market,view,search:'',only:false,order:'diamonds',offset:0,limit:30},now,'test_viewer')
+     assert.equal(r.ok,true,r.message)
+     return r.data.items.filter(p=>p.own && p.live)
+   }
+   for(const partial of [false,true]){
+     const items=await load('@.Team_e',partial)
+     assert.equal(items.length,5)
+     const p=items.find(p=>p.handle==='.team_e')
+     assert.equal(p.liveUrl,'https://www.tiktok.com/@.team_e/live')
+     assert.equal(direct(p,market),p.liveUrl)
+     for(const change of [{hidden:true},{live:false},{own:false,eligible:'free'},{liveUrl:'https://example.org/'}])
+       assert.equal(direct({...p,...change},market),'')
+   }
+   for(const bad of ['end.','..','team_a','x'.repeat(25),'a/b'])assert.equal((await load(bad)).length,0,bad)
+ })
+}
+for(const market of ['DE','FR'])for(const view of ['own','today']){
  const metrics={started_at:'2026-12-22T21:09:00Z',viewers_now:0,viewers_total:540}
  const read=async (extra,scraped_at=at)=>{
   const row={handle:'own_fixture',diamonds:123,room_id:'9876543210987654321',...extra}
