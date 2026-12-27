@@ -190,3 +190,91 @@ for (const market of ['DE','FR']) {
     assert.equal(ids.length,29);assert.ok(!ids.includes('lost1'));assert.ok(!ids.includes('master0'))
  })
 }
+
+// Reale Zeitabstände des 05:25-Blocks, ausschließlich erfundene Profile.
+for(const market of ['DE','FR']){
+ async function follow({early=20,late=10,fresh=20,age=390000,alter=()=>{},source='ok',hour=early+late,result='ok',full=true}={}){
+  const at=t-age, iso=n=>new Date(n).toISOString()
+  const attempts=seq(hour,i=>({creator_id:'done'+i,room_id:'done-room'+i,
+      attempted_at:iso(t-(i<early?558000:i<early+late?298000:1800000))}))
+  const rooms=seq(10+fresh,i=>{
+    const id=(i<10?'gap':'aaa')+i, seen=i<10?at:t-90000
+    return {market,id,room:'r'+id,live:true,at:seen,start:seen,row:{market,handle:id,creator_id:id,
+      room_id:'r'+id,first_seen_at:iso(seen),status_at:iso(seen),is_team:false,status:'live',
+      source:'scout_feed',in_master:false,labels:['neu'],check_requested_at:null}}
+  })
+  const data={rooms,checks:[],roster:new Map(),decided:new Set(),blocked:new Set(),master:new Set(),
+    health:[{market,service:'scout_feed',lastSuccessAt:t,lastErrorAt:null,reportedAt:t,state:source}]}
+  alter(data,attempts)
+  const writes=[]
+  const db={from(table){
+   let cols
+   return {select(c){cols=c;return this},eq(k,v){assert.equal(k,'market');assert.equal(v,market);return this},
+    gte(k,v){return {count:Date.parse(v)===t-60*m?hour:late}},
+    gt(k,v){return cols==='id'?{count:Date.parse(v)===t-60*m?hour:late}:this},lte(){return this},
+    limit(){return {data:cols==='id'?(full?[{id:1}]:[]):attempts}}}
+  },async rpc(name,p){
+    assert.equal(name,'live_check_attempt');assert.equal(p.p_market,market)
+    assert.equal(p.p_kind,'neu');assert.equal(p.p_old,null);assert.equal(p.p_block,30)
+    assert.equal(p.p_hour_cap,full?180:180-hour);assert.equal(p.p_room_id,'r'+p.p_creator_id)
+    writes.push(p.p_creator_id);return {data:result}
+  }}
+  const before=structuredClone(data)
+  assert.equal(await planSync.autoRequestChecksMarket(db,data,market,t),result==='ok'?writes.length:0)
+  assert.deepEqual(data,before)
+  return writes
+ }
+ const gaps=ids=>ids.filter(i=>i.startsWith('gap')).length
+ const seenAgain=d=>{for(const r of d.rooms.slice(0,10)){
+   r.at=t-90000;r.row.status_at=new Date(r.at).toISOString()
+ }}
+ test(market+' 05:25:02 allein reicht um 05:31:32 nicht. Neue Sichtung erhält Vorrang',async()=>{
+   assert.equal(gaps(await follow()),0)
+   assert.equal(gaps(await follow({alter:seenAgain,full:false})),0)
+   assert.equal(gaps(await follow({alter:(d,a)=>{seenAgain(d);a.pop()}})),0)
+   assert.deepEqual(await follow({fresh:0,age:6*m}),[])
+   assert.equal((await follow({fresh:0,age:6*m-1})).length,10)
+   assert.equal(gaps(await follow({age:5*m+30000})),10) // noch gültig, ein Marktblock dazwischen
+   assert.equal(gaps(await follow({age:4*m})),0) // erste Runde für beide Gruppen
+   const ids=await follow({alter:seenAgain})
+   assert.equal(new Set(ids).size,20)
+   assert.equal(gaps(ids),10)
+   assert.equal(gaps(await follow({alter:seenAgain,age:57*m,hour:179})),1)
+   assert.equal((await follow({alter:seenAgain,result:'block'})).length,1)
+ })
+ test(market+' neuer Raum desselben Profils bekommt den Platz, nie der alte Raum',async()=>{
+   const ids=await follow({age:57*m,alter:d=>{
+     for(const r of d.rooms.slice(0,10)){
+       r.room='old'+r.id;r.row.room_id=r.room
+       d.rooms.push({...r,room:'r'+r.id,at:t-90000,row:{...r.row,room_id:'r'+r.id,
+         first_seen_at:new Date(t-90000).toISOString(),status_at:new Date(t-90000).toISOString()}})
+     }
+   }})
+   assert.equal(gaps(ids),10)
+ })
+ test(market+' kein Nachholen bei fehlendem Feed, ohne Budget oder bei überholten Sichtungen',async()=>{
+   for (const opts of [{source:'blocked'},{late:30},{hour:180}])
+     assert.deepEqual(await follow({...opts,alter:seenAgain}),[])
+   assert.deepEqual(await follow({fresh:0,alter:d=>{
+     seenAgain(d)
+     const r=d.rooms
+     d.blocked.add(r[0].id);d.decided.add(r[1].id);d.roster.set(r[2].id,market)
+     r[3].live=false;r[4].row.creator_id=null;r[5].row.labels=[]
+     r[6].live=null;r[7].at=t-6*m;r[8].at=t+1
+     d.rooms.push({...r[9],room:'ended',at:t,live:false})
+   }}),[])
+ })
+ test(market+' keine Zusatzpriorität für bereits bearbeitete, falsche oder unklare Profile',async()=>{
+   assert.equal(gaps(await follow({alter:(d,a)=>{
+     seenAgain(d)
+     const r=d.rooms
+     r[0].row.first_seen_at='?';r[1].row.first_seen_at=new Date(t).toISOString()
+     r[2].row.is_team=true;r[3].row.source='room_euler';r[4].row.labels.push('fr_suche')
+     r[5].row.first_seen_at=new Date(t-3*m).toISOString()
+     r[6].row.first_seen_at=new Date(t-7*60*m).toISOString()
+     a[0].creator_id=r[7].id
+     d.checks.push({id:r[8].id,market,room:'other',eligible:false,at:t-4*m})
+     r[9].row.creator_id='other'
+   }})),0)
+ })
+}

@@ -370,6 +370,36 @@ async function autoRequestChecksMarket(
     const planbar = pending.filter((c) => !(used.has(`${c.room}|${c.id}`) && anforderbar(c, now, UNBEANTWORTET_MIT_PROTOKOLL_MS) === "unbeantwortet") &&
       // Codex-P2 R4: fremde Auftraege der letzten Stunde vorab ausfiltern (belegen keine Planplaetze)
       !(c.requestedAt !== null && fremd.has(`${c.room}|${c.id}|${c.requestedAt}`)));
+    // Nur bereits gültige Erstanfragen umsortieren. Keine alten Räume in den Plan
+    // aufnehmen. Bei konkurrierenden Alarmen bleibt die bisherige Reihenfolge.
+    if (feedOk && proto.vollStunde && pr.length === proto.hour && !planbar.some(c => c.alarm)) {
+      const erledigt = new Set(pr.map(r => r.creator_id));
+      for (const c of data.checks) if (c.market === market) erledigt.add(c.id);
+      // Schon innerhalb der sechs Minuten vorziehen, wenn seit der ersten
+      // Sichtung bereits ein anderer Auftrag im Markt vergeben wurde.
+      const lastAttempt = Math.max(...pr.map(r => Date.parse(r.attempted_at)).filter(at => at < now));
+      const wartet = new Map<string, number>();
+      const aktuell = new Set<string>();
+      for (const s of input.rooms) {
+        if (s.market !== market) continue;
+        const r = s.row;
+        if (r.check_requested_at) erledigt.add(s.id);
+        if (r.market !== market || r.creator_id !== s.id || r.is_team !== false ||
+            r.source !== "scout_feed" || r.labels?.includes("fr_suche") ||
+            !(r.in_master === true || istNeu(s)) || r.check_requested_at !== null) continue;
+        const first = Date.parse(r.first_seen_at);
+        if (!Number.isFinite(first) || first > s.at || s.at > now || now - first > 6 * 3600_000) continue;
+        aktuell.add(JSON.stringify([s.id, s.room]));
+        if (first < lastAttempt || now - first > BOARD_ROOM_TTL_MS) {
+          wartet.set(s.id, Math.min(first, wartet.get(s.id) ?? first));
+        }
+      }
+      for (const c of planbar) {
+        if (c.requestedAt === null && !erledigt.has(c.id) && aktuell.has(JSON.stringify([c.id, c.room]))) {
+          c.waitingSince = wartet.get(c.id);
+        }
+      }
+    }
     let ok = 0;
     for (const c of planCheckRequests(planbar, hour, { market, block, now, unbeantwortetNach: UNBEANTWORTET_MIT_PROTOKOLL_MS })) {
       const kind = anforderbar(c, now, UNBEANTWORTET_MIT_PROTOKOLL_MS);

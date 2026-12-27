@@ -415,6 +415,8 @@ export interface CheckCandidate {
   alarm?: boolean;
   /** Der aktuelle Masterraum steht mit positiver Raumpruefung in der Board-Auswahl. */
   retainFree?: boolean;
+  /** Frühere übergangene Feed-Sichtung, nur zur Reihenfolge frischer Erstanfragen. */
+  waitingSince?: number;
 }
 
 // Hotfix 7.1.6 (Korrektur Oberchat 22.12., C2 "sichtbar solange live"): Ein Raum darf erneut
@@ -480,6 +482,7 @@ export function planCheckRequests(
     // Korrektur Oberchat: neue (nie angeforderte) Raeume vor Erneuerungen; je Art Masterliste vor "neu"
     .sort((a, b) => Number(a.requestedAt !== null) - Number(b.requestedAt !== null) ||
       Number(!!a.neu) - Number(!!b.neu) ||
+      (a.waitingSince ?? Number.MAX_SAFE_INTEGER) - (b.waitingSince ?? Number.MAX_SAFE_INTEGER) ||
       b.at - a.at || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
     .filter((c) => {
       // einmal je Raum und je Creator pro Aufruf
