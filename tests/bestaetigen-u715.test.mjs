@@ -393,3 +393,40 @@ for (const action of ['off','active','global-active','undo','cancel-take','go-mi
     assert.equal(ui.calls[3].state,'off')
   })
 }
+
+for(const cancel of [true,false]){
+  test('Dauerhaft hängende Zuordnung endet spätestens nach 25 Minuten, Abbruch='+cancel,async()=>{
+    let t=Date.now(),late
+    class Clock extends Date {static now(){return t}}
+    const ui=await mountScout(n=>{
+      if(n===1||n===3)throw busy()
+      if(n===2)return new Promise(resolve=>{late=()=>resolve({revision:4,previous:'active'})})
+      if(n===4)return new Promise(()=>{})
+      throw Error('Unerwartete Entscheidung')
+    },undefined,Clock)
+    await ui.click('mine')
+    t+=30000
+    await ui.tick()
+    if(cancel)await ui.click('cancel-take')
+    t+=24*60000+29999
+    if(cancel){
+      await ui.click('off')
+      assert.equal(ui.calls.length,2)
+      assert.match(ui.toast(),/nicht gespeichert/)
+    }
+    t++
+    if(!cancel)assert.equal(await ui.tick(24*60000+30000),true)
+    assert.equal(ui.status().hidden,true)
+    assert.equal(ui.calls.length,2,'kein automatischer Folgeauftrag')
+    await ui.click('mine')
+    assert.equal(ui.calls.length,3,'neue ausdrückliche Entscheidung ohne Seitenreload')
+    t+=30000
+    await ui.tick()
+    assert.equal(ui.calls.length,4)
+    late()
+    for(let i=0;i<5;i++)await settle()
+    await ui.click('off')
+    assert.equal(ui.calls.length,4,'alte Antwort darf neu laufende Zuordnung nicht freigeben')
+    assert.match(ui.toast(),/nicht gespeichert/)
+  })
+}

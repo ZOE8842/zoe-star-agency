@@ -981,14 +981,22 @@ const restKeys=OV_KEYS.filter(k=>!replaced(k)&&k!=='liveNow'),rest=d?tilesFor(re
  if(waiting)toast('Ansicht gewechselt. Automatische Bestätigung beendet.');
  if(watch){if(api.demo)only=true;else support='gift'}window.scrollTo(0,0);return refresh()}
  // Abbruch beendet das Warten, nicht die bereits gesendete Serveraktion.
- // Pro Profil erst nach ihrer Antwort eine weitere Änderung zulassen.
- const laufendeZuordnungen=new Set();
+ // Nur bis zur ursprünglichen Wartefrist vormerken. Danach entscheidet
+ // bei erneutem Nutzerdruck die Datenbank unter dem Creator-Lock (0106).
+ const laufendeZuordnungen=new Map();
+ function zuordnungOffen(id){
+   const now=Date.now();
+   for(const [key,job] of laufendeZuordnungen){
+     if(now-job.t0>=AUTO_MAX_MS_U715)laufendeZuordnungen.delete(key)
+   }
+   return laufendeZuordnungen.has(id)
+ }
  function hinweisZuordnung(){
-   close();toast('Zuordnung für dieses Profil bereits gesendet. Weitere Änderung nicht gespeichert. Bitte Status prüfen und bei Bedarf neu laden.')
+   close();toast('Zuordnung für dieses Profil bereits gesendet. Weitere Änderung nicht gespeichert. Bitte Status prüfen. Die Wartefrist beträgt insgesamt höchstens 25 Minuten.')
  }
  async function decide(p,state,reverse=false,confirm){
  if(pending||!p)return;
- if(laufendeZuordnungen.has(p.id))return hinweisZuordnung();
+ if(zuordnungOffen(p.id))return hinweisZuordnung();
  /* ANZEIGE-0632: kein Bestaetigungsweg (auch keine automatische Wiederholung) ohne Freischaltung */
  if(state==='mine'&&mineGesperrt(p))return toast('Bestätigung noch nicht freigeschaltet.');
  stopAuto();/* Hotfix 7.1.5: jede neue Entscheidung beendet ein laufendes automatisches Bestaetigen */
@@ -1083,8 +1091,10 @@ const restKeys=OV_KEYS.filter(k=>!replaced(k)&&k!=='liveNow'),rest=d?tilesFor(re
    let rc,err,failedDecision=false;
    try{
      const request=api.decide({id,state:'mine',version,expectRoom:original.takeRoom,expectSession:original.session});
-     laufendeZuordnungen.add(id);
-     rc=await Promise.race([Promise.resolve(request).finally(()=>laufendeZuordnungen.delete(id)),limit]);
+     laufendeZuordnungen.set(id,job);
+     rc=await Promise.race([Promise.resolve(request).finally(()=>{
+       if(laufendeZuordnungen.get(id)===job)laufendeZuordnungen.delete(id)
+     }),limit]);
    }catch(e){err=e;failedDecision=true}
    if(cancelled||!current())return;
    clearTimeout(job.timer);job.cancelDecision=null;
@@ -1110,7 +1120,7 @@ const restKeys=OV_KEYS.filter(k=>!replaced(k)&&k!=='liveNow'),rest=d?tilesFor(re
    if(action==='cancel-take'){
      stopAuto();return toast('Warten abgebrochen. Anfrage bereits gesendet. Bitte Status prüfen.')
    }
-   if(action==='mine'&&b.closest('[data-id]')?.dataset.id===autoTake.id){
+   if(action==='mine'&&b.closest('[data-id]')?.dataset.id===autoTake.id&&zuordnungOffen(autoTake.id)){
      close();return toast('Anfrage bereits gesendet. Bitte Antwort abwarten oder Warten abbrechen.')
    }
    if(['off','mine','active','undo','global-active','confirm-off'].includes(action)||
@@ -1255,7 +1265,7 @@ const restKeys=OV_KEYS.filter(k=>!replaced(k)&&k!=='liveNow'),rest=d?tilesFor(re
  listen('change',e=>{if(e.target.tagName==='SELECT'){order=e.target.value;offset=0;refresh()}});
  listen('submit',async e=>{e.preventDefault();
  /* ZOE 1.4: globales Deaktivieren (eigene Admin-Aktion), Fehlertext vom Server anzeigen */
- if(e.target.dataset.global==='deactivate'){stopAuto();if(pending)return;const id=e.target.dataset.id;if(laufendeZuordnungen.has(id))return hinweisZuordnung();const p=result?.items.find(i=>i.id===id),reason=(e.target.querySelector('textarea')?.value||'').trim();if(!p||reason.length<3||reason.length>200){toast('Bitte eine Begründung mit 3 bis 200 Zeichen eingeben.');return}pending=true;try{await api.global({id:p.id,action:'deactivate',version:p.version,confirm:'GLOBAL:deactivate:'+p.id,reason});close();await refresh();toast('Global deaktiviert',false)}catch(err){close();await refresh();toast(typeof err?.zoe==='string'?err.zoe:'Nicht geändert. Bitte Status prüfen.')}finally{pending=false}return}
+ if(e.target.dataset.global==='deactivate'){stopAuto();if(pending)return;const id=e.target.dataset.id;if(zuordnungOffen(id))return hinweisZuordnung();const p=result?.items.find(i=>i.id===id),reason=(e.target.querySelector('textarea')?.value||'').trim();if(!p||reason.length<3||reason.length>200){toast('Bitte eine Begründung mit 3 bis 200 Zeichen eingeben.');return}pending=true;try{await api.global({id:p.id,action:'deactivate',version:p.version,confirm:'GLOBAL:deactivate:'+p.id,reason});close();await refresh();toast('Global deaktiviert',false)}catch(err){close();await refresh();toast(typeof err?.zoe==='string'?err.zoe:'Nicht geändert. Bitte Status prüfen.')}finally{pending=false}return}
  const inputs=[...e.target.querySelectorAll('input')];try{await api.saveSlots(e.target.dataset.id,inputs.flatMap((f,i)=>f.value?[weekdays[i]+' '+f.value]:[]));close();await refresh();toast('Zeiten gespeichert')}catch{close();toast('Nicht gespeichert')}});
  dialog.addEventListener('cancel',e=>{e.preventDefault();close()});
  dialog.addEventListener('click',e=>{if(e.target===dialog&&e.clientX<dialog.getBoundingClientRect().left)close()});
@@ -1272,6 +1282,6 @@ const restKeys=OV_KEYS.filter(k=>!replaced(k)&&k!=='liveNow'),rest=d?tilesFor(re
  /* ZOE-1.5 M1: Menü und Kopf sofort, Daten folgen */
  header();$('#body').innerHTML='<p class="loading" role="status">Daten werden geladen …</p>';
  refresh();
- return {refresh:reload,destroy(){disposed=true;stopAuto();clearTimeout(slotLimit);slotObs?.disconnect();queryCtl?.abort();bindings.abort();removeTiles();++token;close();clearTimeout(notice);clearTimeout(throttle);clearTimeout(leadTimer);++leadToken;clearInterval(staleTimer);unsubscribe?.();window.removeEventListener('storage',onStorage);brandCtl.dispose();root.innerHTML='';window.dispatchEvent(new Event('zoe:refresh-slot'));}};
+ return {refresh:reload,destroy(){disposed=true;stopAuto();laufendeZuordnungen.clear();clearTimeout(slotLimit);slotObs?.disconnect();queryCtl?.abort();bindings.abort();removeTiles();++token;close();clearTimeout(notice);clearTimeout(throttle);clearTimeout(leadTimer);++leadToken;clearInterval(staleTimer);unsubscribe?.();window.removeEventListener('storage',onStorage);brandCtl.dispose();root.innerHTML='';window.dispatchEvent(new Event('zoe:refresh-slot'));}};
 }
 window.ZoeUI={mount};
