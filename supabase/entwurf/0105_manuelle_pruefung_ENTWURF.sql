@@ -36,8 +36,22 @@ begin
   if not found or v_id is null then return null; end if;
   if v_old >= now() - interval '5 minutes' then return v_old; end if;
 
+  -- Bei einer Erneuerung die letzte belegte Anforderung vor dem
+  -- Überschreiben erhalten. Nur die betroffene Zeile, nur im laufenden
+  -- Stundenfenster. Bestehende Einträge bleiben unverändert. 'zyklus'
+  -- bezeichnet hier den übernommenen Vorgänger der manuellen Erneuerung.
+  -- Schlägt die neue Vergabe fehl, rollt der ganze Aufruf zurück.
+  if v_old > now() - interval '1 hour' and not exists (
+      select 1 from public.live_check_attempts a
+       where a.market=p_market and a.creator_id=v_id and a.room_id=p_room_id
+         and a.attempted_at=v_old
+  ) then
+    insert into public.live_check_attempts(market,room_id,creator_id,kind,attempted_at)
+      values (p_market,p_room_id,v_id,'zyklus',v_old);
+  end if;
+
   -- Ältere, noch sichtbare Aufträge ohne Protokoll während des Übergangs
-  -- ebenfalls zählen. Keine historischen Aufträge erfinden oder zurückdatieren.
+  -- ebenfalls zählen. Den oben übernommenen Vorgänger nicht doppelt zählen.
   select count(*), count(*) filter (where r.check_requested_at > now() - interval '9 minutes')
     into v_hour,v_block
     from public.live_rooms r

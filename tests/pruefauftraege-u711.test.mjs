@@ -107,3 +107,13 @@ for (const market of ['DE','FR']) test(market+' offene Aufträge vor Ablauf nich
   assert.ok(dup.some(x=>x.room_id===newer.room_id))
   assert.ok(!dup.some(x=>x.room_id===urgent[0].room_id))
 })
+
+test('D1 an den Grenzen 5 und 14 Minuten vor dem Antwortschnitt',async()=>{
+  for(const market of ['DE','FR']){
+    const rooms=[room(0,1,market),room(1,5,market),room(2,13.999,market),room(3,14,market),
+                 ...Array.from({length:48},(_,i)=>room(i+4,4.999,market))]
+    const out=await M.openChecks(fakeSb({rooms,checks:[]}),NOW)
+    assert.equal(out.length,50)
+    assert.deepEqual(out.filter(r=>Number(r.room_id.slice(1))<4).map(r=>r.room_id),['r1','r2'])
+  }
+})

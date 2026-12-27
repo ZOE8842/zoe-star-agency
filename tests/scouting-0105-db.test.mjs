@@ -54,6 +54,20 @@ test('Manuelle und automatische Prüfungen teilen dieselben Plätze, Rechte und 
   assert.equal(await val("select check_requested_at from live_rooms where market='DE' and room_id='32'"),null)
   await pg.exec("update live_rooms set check_requested_at=now() where market='FR' and room_id::int between 2 and 30")
   await assert.rejects(req('FR',31),/check_block_full/)
+  // 29 alte Aufträge ohne Protokoll und zwei manuelle Erneuerungen.
+  // Nur eine Erneuerung hat noch Platz. Der alte Zeitpunkt muss weiter zählen.
+  for(const [n,mins,reason] of [[29,6,/check_block_full/],[179,25,/check_hour_full/]]){
+    await pg.exec(`delete from live_check_attempts where market='FR';
+      delete from live_rooms where market='FR';
+      insert into live_rooms(market,room_id,creator_id,handle,handle_seen_at,first_seen_at,status,status_at,in_master,is_team,source,check_requested_at)
+      select 'FR',i::text,'c'||i,'test'||i,now(),now(),'live',now(),true,false,'scout_feed',now()-interval '${mins} minutes'
+      from generate_series(1,${n})i`)
+    const previous=await val("select check_requested_at::text from live_rooms where market='FR' and room_id='1'")
+    assert.ok(await req('FR',1))
+    await assert.rejects(req('FR',2),reason)
+    assert.equal(await val("select count(*)::int from live_check_attempts where market='FR' and room_id='1' and attempted_at=$1",[previous]),1)
+    assert.equal(await val("select check_requested_at::text from live_rooms where market='FR' and room_id='2'"),previous)
+  }
   await pg.exec(sql(apply+'rueckweg_ENTWURF'))
   assert.equal(await before(),old)
 })

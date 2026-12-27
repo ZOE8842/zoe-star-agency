@@ -4,7 +4,7 @@ do $guard$
 begin
   if not exists (
     select 1 from pg_proc where oid = 'public.live_request_check(text,text)'::regprocedure
-    and prosecdef and md5(replace(prosrc, chr(13), '')) = 'dc63962b8ed08195bb3c4b52cb17cdb2'
+    and prosecdef and md5(replace(prosrc, chr(13), '')) = 'f01c028e57d4354f287a982cfd097df0'
   ) then raise exception '0105: unerwarteter Stand der manuellen Prüfung'; end if;
 end
 $guard$;
