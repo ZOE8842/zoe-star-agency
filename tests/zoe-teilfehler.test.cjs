@@ -964,8 +964,9 @@ test('Ausfall des Scout-Feeds: bestätigter Alarmverlauf bleibt nach einem harte
      assert.deepEqual(r.data.alertHistory,show?[{handle:hit.handle,at:Date.parse(at)}]:undefined)
      if(show)assert.equal(r.data.alertHistoryState,'ok')
    }
-   for(const state of ['ok','blocked']){
-     const extra={live_source_health:[{market,service:'scout_feed',state,last_success_at:at,reported_at:at}],live_alerts:[hit]}
+   for(const state of ['ok','blocked','not_connected']){
+     const health=state==='not_connected'?[]:[{market,service:'scout_feed',state,last_success_at:at,reported_at:at}]
+     const extra={live_source_health:health,live_alerts:[hit]}
      const r=await zoeQueryData(fake(market,null,'ok',undefined,at,at,extra),req,now,'test_viewer')
      assert.equal(r.data.feedState,state)
      assert.equal(r.data.alertHistoryState,undefined)
