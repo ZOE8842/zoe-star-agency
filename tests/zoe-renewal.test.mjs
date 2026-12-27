@@ -74,7 +74,7 @@ const planSync=await moduleFrom('export function isMissingRelation('+missing+src
  '\nexport function selectInput('+input+'\n'+fragment('export const FR_BLOCK_GAP_MS','async function autoRequestChecks(')+
  '\nexport '+fragment('async function autoRequestChecksMarket(', 'type OpenCheck ='))
 for (const market of ['DE','FR']) {
- async function run({wait=61,source='ok',skip=false,denied=false,loss=false,proto=false,used=false,outside=false,unreadable=false,cap=7}={}){
+ async function run({recent=0,protokoll=recent,wait=61,source='ok',skip=false,denied=false,loss=false,proto=false,used=false,outside=false,unreadable=false,cap=7}={}){
   const shown=seq(5,i=>'master'+i),old=['lost1','lost2']
   const all=[...shown,...old,...seq(50,i=>'discovery'+i)]
   const rooms=all.map((id,i)=>{
@@ -103,7 +103,7 @@ for (const market of ['DE','FR']) {
      select(c){cols=c;return this},eq(k,v){if(k==='kind')kind=v;return this},
      in(){return this},lte(){return this},
      gt(k,iso){if(cols!=='id')return this
-       return {count:Date.parse(iso)===t-60*m?cap:0,error:unreadable?{code:'unavailable'}:proto?null:{code:'42P01'}}},
+       return {count:Date.parse(iso)===t-60*m?cap:protokoll,error:unreadable?{code:'unavailable'}:proto?null:{code:'42P01'}}},
      limit(){
        if(cols==='id')return {data:[{id:1}],error:null}
        if(kind==='unbeantwortet')return {data:used?[{room_id:'roomlost1',creator_id:'lost1'}]:[],error:null}
@@ -122,13 +122,26 @@ for (const market of ['DE','FR']) {
      if(loss&&r.id==='lost1')return {data:[],error:null}
      writes.push(r.id);return {data:[{room_id:r.room}],error:null}},
      eq(k,v){keys[k]=v;return this},is(k,v){keys[k]=v;return this},
-     gte(k,v){cutoff=Date.parse(v);return {count:rooms.filter(r=>Date.parse(r.row[k])>=cutoff).length,error:null}},
+     gte(k,v){cutoff=Date.parse(v);return {count:recent+rooms.filter(r=>Date.parse(r.row[k])>=cutoff).length,error:null}},
      update(v){assert.deepEqual(v,{check_requested_at:new Date(t).toISOString()});update=true;return this}
    }
   }}
   assert.equal(await planSync.autoRequestChecksMarket(db,data,market,t),writes.length)
   return writes
  }
+ test(market+' Aufträge im zweiten Feed-Takt nur für die freien Plätze',async()=>{
+   for (const recent of [1, 18, 19, 20, 29, 30, 31]) {
+     const slots=Math.max(0,30-recent)
+     const ids=await run({recent,proto:true,cap:70})
+     assert.equal(ids.length,slots)
+     assert.equal(new Set(ids).size,slots)
+     assert.equal((await run({recent})).length,slots)
+   }
+   assert.equal((await run({recent:19,proto:true,protokoll:27,cap:80})).length,3)
+   assert.equal((await run({recent:19,proto:true,cap:178})).length,2)
+   assert.deepEqual(await run({recent:19,proto:true,unreadable:true}),[])
+   assert.deepEqual(await run({recent:19,proto:true,cap:180}),[])
+ })
  test(market+' 0085 unter Last nach mehr als 15 Minuten, 4 Erneuerungen plus 1 Wiederholung',async()=>{
    const ids=await run({proto:true,wait:16})
    assert.equal(ids.length,30)
