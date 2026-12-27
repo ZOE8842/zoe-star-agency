@@ -337,9 +337,14 @@ for (const market of ['DE','FR']) {
 }
 
 // Optionale, ausschliesslich synthetische Exportdatei aus test_zoe_session.fixture.
-if(process.env.ZOE_TEST_SYNTHETIC_13==='1')for(const market of ['DE','FR']){
+for(const market of ['DE','FR']){
  test(market+' isolierter Zwei-Seiten-Export 8+5 bis Dashboard, ein einziger Stand',async()=>{
-   const payload=JSON.parse(fs.readFileSync('local-team-test.json','utf8'))
+   // Der externe Export bleibt explizit prüfbar. Die Standardsuite benötigt keine lokalen Dateien.
+   const payload=process.env.ZOE_TEST_SYNTHETIC_13==='1'
+     ? JSON.parse(fs.readFileSync('local-team-test.json','utf8'))
+     : {team:[{market,scraped_at:at,live_count:13,live_total:81,
+       live_now:Array.from({length:13},(_,i)=>({handle:'probe_'+market.toLowerCase()+'_'+i,
+         room_id:String(2000+i),diamonds:i,duration_seconds:1860,viewers_now:0,viewers_total:100+i}))}]}
    const snapshot=cleanTeam(payload.team.map(x=>TeamSchema.parse(x))).rows.find(x=>x.market===market)
    assert.equal(snapshot.live_count,13)
    const earlier={scraped_at:'2026-12-22T21:38:00Z',logical_today_start:'2026-12-22T00:00:00Z',

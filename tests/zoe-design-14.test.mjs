@@ -3,7 +3,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {readFileSync, existsSync} from 'node:fs'
-import {execSync} from 'node:child_process'
+import {spawnSync} from 'node:child_process'
 
 // Zeilenenden vereinheitlichen (Windows-Checkout mit CRLF)
 const read = (p) => readFileSync(new URL('../' + p, import.meta.url), 'utf8').replace(/\r\n/g, '\n')
@@ -59,8 +59,11 @@ test('Land vor der Anmeldung: auch ein blockierter localStorage-Getter darf das 
 })
 
 test('Keine alten Markenbilder mehr in App und Komponenten', () => {
-  const out = execSync('git grep -n -E "zoe_monogram_v3|zoe_lockup|zoe_avatar_|brand/avatar-" -- app components lib || true', {cwd: new URL('..', import.meta.url)}).toString()
-  assert.equal(out.trim(), '')
+  const result = spawnSync('git', ['grep', '-n', '-E', 'zoe_monogram_v3|zoe_lockup|zoe_avatar_|brand/avatar-', '--', 'app', 'components', 'lib'],
+    {cwd: new URL('..', import.meta.url), encoding: 'utf8'})
+  assert.ifError(result.error)
+  assert.equal(result.status, 1, result.stderr || result.stdout || 'git grep hat keinen eindeutigen Leerbefund geliefert')
+  assert.equal(result.stdout.trim(), '')
 })
 
 test('Logo und BrandLogo nutzen brandFor, ohne Filter oder Beschnitt', () => {
