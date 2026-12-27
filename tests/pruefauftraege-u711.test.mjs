@@ -68,7 +68,7 @@ test('Hotfix 7.1.3: FR-Auftrag faellt bei vielen DE-Auftraegen nicht heraus (auc
   assert.match(src, /\.limit\(OPEN_CHECK_FETCH\)/)
 })
 
-test('Sync: Block-Abstand 10 Min. gilt fuer DE und FR', () => {
+test('Sync: rollierendes 9-Min.-Fenster fuer DE und FR', () => {
   assert.match(src, /export const BLOCK_GAP_MS = FR_BLOCK_GAP_MS;/)
   assert.match(src, /\.eq\("market", market\)\s*\.gte\("check_requested_at", new Date\(now - BLOCK_GAP_MS\)\.toISOString\(\)\)/)
   // FREIPRUEFUNG FR (27.12.): FR wie DE nur der Rest bis 30 je Blockfenster (keine FR-Sondersperre mehr)
@@ -91,4 +91,19 @@ test('C10: Stundenbudget 180 (6 Bloecke zu 30)', async () => {
   const sel = readFileSync(new URL('../lib/live/selection.ts', import.meta.url), 'utf8')
   assert.match(sel, /export const CHECK_HOUR_CAP = 180;/)
   assert.match(sel, /export const CHECK_BLOCK = 30;/)
+})
+
+for (const market of ['DE','FR']) test(market+' offene Aufträge vor Ablauf nicht aus den 50 verdrängen', async () => {
+  const block = (start, age) => Array.from({length:30},(_,i)=>room(start+i,age,market))
+  const recent = block(0,1), urgent = block(100,11)
+  const out = await M.openChecks(fakeSb({rooms:[...recent,...urgent],checks:[]}),NOW)
+  assert.equal(out.length,50)
+  assert.equal(out.filter(r=>r.check_requested_at===iso(11)).length,30)
+  const remaining = await M.openChecks(fakeSb({rooms:[...recent,...urgent],checks:[]}),NOW+10*60_000)
+  assert.equal(remaining.length,30)
+  // Der Dienst nutzt pro Handle die neueste Anforderung. Niemals den neueren Raum verdrängen.
+  const newer = {...recent[0], handle:urgent[0].handle.toUpperCase()}
+  const dup = await M.openChecks(fakeSb({rooms:[newer,...recent.slice(1),...urgent],checks:[]}),NOW)
+  assert.ok(dup.some(x=>x.room_id===newer.room_id))
+  assert.ok(!dup.some(x=>x.room_id===urgent[0].room_id))
 })

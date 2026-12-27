@@ -258,7 +258,7 @@ async function autoRequestChecksMarket(
   // (Raeume aus der Raumverbindung) haengen nicht am Feed
   const feedOk = sourceState(data.health, "scout_feed", market, now, BOARD_ROOM_TTL_MS) === "ok";
   if (!feedOk && !needs.size) return 0;
-  // Hotfix 7.1.1: hoechstens ein Block (30) je 10 Minuten, rollierend: hoechstens 30 Auftraege je
+  // Hotfix 7.1.1: Dienst alle 10 Minuten, rollierend hoechstens 30 Auftraege je
   // Blockfenster (9 Min., 0087) (Codex-P2: einzelne Alarm-Anforderungen aus computeAlerts sperren so nicht alle
   // Auto-Bloecke, sie zaehlen nur mit). Ohne sicheren Lesewert keine neuen Auftraege.
   // FREIPRUEFUNG FR (27.12.2026, 03+21): FR jetzt wie DE rollierend. Vorher setzte FR nach einem Block
@@ -486,7 +486,7 @@ export async function openChecks(sb: SupabaseClient, now: number): Promise<OpenC
     else done.push(...(part as typeof done));
   }
   if (!readOk) {
-    return perMarket(rows.filter((r) => now - Date.parse(r.check_requested_at) <= CHECK_TTL_MS));
+    return perMarket(rows.filter((r) => now - Date.parse(r.check_requested_at) <= CHECK_TTL_MS), now);
   }
   const last = new Map<string, number>();
   for (const d of done) {
@@ -501,19 +501,36 @@ export async function openChecks(sb: SupabaseClient, now: number): Promise<OpenC
     const specific = last.get(JSON.stringify([r.market, r.creator_id, r.room_id]));
     const unscoped = last.get(JSON.stringify([r.market, r.creator_id, null]));
     return Math.max(specific ?? -Infinity, unscoped ?? -Infinity) < Date.parse(r.check_requested_at);
-  }));
+  }), now);
 }
 
-/** Hotfix 7.1.3 (Befund 03+21): je Markt hoechstens OPEN_CHECK_PER_MARKET, neueste zuerst,
- *  damit FR-Auftraege bei vielen DE-Auftraegen nicht herausfallen. */
-export function perMarket<T extends { market: string }>(rows: T[]): T[] {
-  const n = new Map<string, number>();
-  return rows.filter((r) => {
-    const c = n.get(r.market) ?? 0;
-    if (c >= OPEN_CHECK_PER_MARKET) return false;
-    n.set(r.market, c + 1);
-    return true;
-  });
+/**
+ * Die Datenbank liefert neueste zuerst. Bei Überhang darf der Antwortschnitt
+ * genau die Aufträge nicht verdrängen, die bis zum Folgelauf ablaufen.
+ * Der Dienst priorisiert 5 bis unter 14 Minuten und nutzt je Handle den
+ * neuesten Raum. Reihenfolge der Antwort und Grenzen bleiben erhalten.
+ */
+export function perMarket(rows: OpenCheck[], now: number): OpenCheck[] {
+  const keep = new Set<OpenCheck>();
+  for (const market of new Set(rows.map(r => r.market))) {
+    const group = rows.filter(r => r.market === market);
+    if (group.length <= OPEN_CHECK_PER_MARKET) {
+      for (const r of group) keep.add(r);
+      continue;
+    }
+    const seen = new Set<string>();
+    const ranked = group.map(r => {
+      const at = Date.parse(r.check_requested_at);
+      const age = (now - at) / 60_000;
+      const key = r.handle.trim().replace(/^@+/, "").toLowerCase();
+      const rank = seen.has(key) ? 3 : age >= 5 && age < 14 ? 0 : age < 5 ? 1 : 2;
+      seen.add(key);
+      return { r, at, rank };
+    });
+    ranked.sort((a, b) => a.rank - b.rank || a.at - b.at);
+    for (const { r } of ranked.slice(0, OPEN_CHECK_PER_MARKET)) keep.add(r);
+  }
+  return rows.filter(r => keep.has(r));
 }
 
 export async function syncLiveRooms(payload: LivePayload): Promise<LiveSyncResult> {

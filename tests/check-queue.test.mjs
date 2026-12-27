@@ -76,7 +76,7 @@ test('FR: eigener Plan je Markt, gleiche Grenzen, nie gemischt', () => {
   assert.equal(S.planCheckRequests(many, 180, {market: 'FR'}).length, 0)
 })
 
-test('FR im Sync: eigener Schalter, Quelle je Markt, hoechstens ein Block je 10 Min.', () => {
+test('FR im Sync: eigener Schalter, Quelle je Markt, rollierend 30 je 9 Min., Dienst alle 10 Min.', () => {
   const s = readFileSync(new URL('../lib/sync/live-rooms.ts', import.meta.url), 'utf8')
   assert.match(s, /process\.env\[`ZOE_AUTO_CHECK_\$\{m\}`\] !== "0"/)
   assert.match(s, /const feedOk = sourceState\(data\.health, "scout_feed", market, now, BOARD_ROOM_TTL_MS\) === "ok";/)
