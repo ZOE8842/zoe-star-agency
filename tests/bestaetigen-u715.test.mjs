@@ -8,7 +8,7 @@ import vm from 'node:vm'
 const read = (p) => readFileSync(new URL('../' + p, import.meta.url), 'utf8')
 const settle = () => new Promise((r) => setImmediate(r))
 
-async function mountScout(decideImpl, lookupTarget, clock = Date) {
+async function mountScout(decideImpl, lookupTarget, clock = Date, extra = []) {
   const nodes = {}, handlers = {}, storage = new Map(), timers = []
   const lookup = (key) => nodes[key] ??= {after() {}, dataset: {}, innerHTML: '', hidden: true, addEventListener() {}, querySelectorAll() { return [] }, querySelector() { return null }, classList: {toggle() {}, remove() {}, add() {}}}
   nodes.dialog = {open: false, innerHTML: '', dataset: {}, addEventListener() {}, showModal() { this.open = true }, close() { this.open = false }, querySelector() { return null }}
@@ -22,13 +22,14 @@ async function mountScout(decideImpl, lookupTarget, clock = Date) {
   let room = '123456789'
   // B1 (Codex-P2 0731): Profil traegt Raum (takeRoom) und Sitzung als Bindung
   const item = () => ({id: 'sec1', market: 'DE', handle: 'anna', live: true, eligible: 'free', status: 'active', version, own: false, takeRoom: room, session: 1700000000000})
-  const query = async input => lookupTarget && input.search ? lookupTarget(input,item()) : ({total: 1, items: [item()], counts: {own: 0, live: 1, mine: 0, watch: 0}, summary: {asOf: 'Test'}})
+  const reads = []
+  const query = async input => (reads.push(input), lookupTarget && input.search ? lookupTarget(input,item()) : ({total: 1 + extra.length, items: [item(), ...extra.map(row => ({...item(), ...row}))], counts: {own: 0, live: 1, mine: 0, watch: 0}, summary: {asOf: 'Test'}}))
   const calls = []
   const decide = async (args) => { calls.push(args); return decideImpl(calls.length, args) }
   window.ZoeUI.mount({shadowRoot: root}, {query, decide}, {start: 'live', market: 'DE'})
   await settle(); await settle()
-  const click = async (a) => {
-    const button = {dataset: {a}, closest: (s) => s === '[data-id]' ? {dataset: {id: 'sec1'}} : null, setAttribute() {}}
+  const click = async (a, id = 'sec1') => {
+    const button = {dataset: {a}, closest: (s) => s === '[data-id]' ? {dataset: {id}} : null, setAttribute() {}}
     handlers.click({target: {closest: () => button}})
     for (let i = 0; i < 6; i++) await settle()
   }
@@ -44,7 +45,7 @@ async function mountScout(decideImpl, lookupTarget, clock = Date) {
   // Stand aendern und neu laden (wie der 30-s-Abgleich der App)
   const setVersion = (v) => { version = v }
   const setRoom = (r) => { room = r }
-  return {click, tick, calls, status: () => lookup('#take-status'), toast: () => lookup('.toast').innerHTML, pending30, setVersion, setRoom}
+  return {click, tick, calls, reads, dialog:nodes.dialog, status: () => lookup('#take-status'), toast: () => lookup('.toast').innerHTML, pending30, setVersion, setRoom}
 }
 
 const retryErr = () => Object.assign(new Error('Frische Prüfung angefordert.'), {zoe: 'Frische Prüfung angefordert.', retry: 'pruefung'})
@@ -299,4 +300,69 @@ test('Freier Prüfplatz bleibt auch ohne Listeneintrag der richtige Wartestatus'
   await ui.click('mine')
   await ui.tick()
   assert.match(ui.status().innerHTML,/Warte auf einen freien Prüfplatz/)
+})
+
+for (const action of ['off','active','mine','undo']) for (const outcome of ['ok','platz','pruefung']) {
+  test('Laufende Bestätigung: '+action+' gilt trotz späterer Antwort '+outcome,async()=>{
+    let late
+    const ui=await mountScout(n=>{
+      if(n===1)return {revision:6,previous:'active'}
+      if(n===2)throw retryErr()
+      if(n===3)return new Promise((resolve,reject)=>{
+        late=()=>outcome==='ok'?resolve({revision:4,previous:'active'}):reject(outcome==='platz'?busy():retryErr())
+      })
+      return {revision:7,previous:'off'}
+    },undefined,Date,[{id:'sec2',handle:'bert'}])
+    await ui.click('off','sec2')
+    await ui.click('mine')
+    await ui.tick()
+    assert.equal(typeof late,'function')
+    await ui.click(action,action==='off'?'sec1':'sec2')
+    assert.equal(ui.calls.length,4)
+    assert.equal(ui.calls[3].id,action==='off'?'sec1':'sec2')
+    assert.equal(ui.calls[3].state,action==='undo'?'active':action)
+    assert.equal(ui.status().hidden,true)
+    const result=ui.toast()
+    late()
+    for(let i=0;i<5;i++)await settle()
+    assert.equal(ui.toast(),result)
+    assert.equal(ui.pending30(),0)
+    await ui.click('undo')
+    assert.equal(ui.calls[4].version,7)
+  })
+}
+test('Laufende Bestätigung: Doppelklick sendet nicht erneut, Rückmeldung und Abbruch bleiben verfügbar',async()=>{
+  const ui=await mountScout(n=>{if(n===1)throw busy();return new Promise(()=>{})})
+  await ui.click('mine')
+  await ui.tick()
+  await ui.click('mine')
+  assert.match(ui.toast(),/bereits gesendet/)
+  assert.equal(ui.status().hidden,false)
+  await ui.click('cancel-take')
+  assert.equal(ui.status().hidden,true)
+  assert.equal(ui.calls.length,2)
+})
+
+test('Laufende Bestätigung: mobile Navigation, Profil, Aktualisieren und Blättern bleiben bedienbar',async()=>{
+  const ui=await mountScout(n=>{if(n===1)throw busy();return new Promise(()=>{})})
+  await ui.click('mine')
+  await ui.tick()
+  for (const action of ['more','menu','profile']){
+    await ui.click(action)
+    assert.equal(ui.dialog.open,true,action)
+    await ui.click('close')
+    assert.equal(ui.dialog.open,false)
+  }
+  const count=ui.reads.length
+  await ui.click('reload')
+  assert.ok(ui.reads.length>count)
+  const beforeNext=ui.reads.length
+  await ui.click('next')
+  // Bei nur einem Treffer springt die Ansicht anschließend zurück auf Seite 1.
+  assert.ok(ui.reads.slice(beforeNext).some(q=>q.offset>0))
+  assert.equal(ui.status().hidden,false)
+  await ui.click('more')
+  await ui.click('go-mine')
+  assert.equal(ui.status().hidden,true)
+  assert.equal(ui.calls.length,2)
 })

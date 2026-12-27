@@ -1227,14 +1227,15 @@ const restKeys=OV_KEYS.filter(k=>!replaced(k)&&k!=='liveNow'),rest=d?tilesFor(re
      return finish('Status hat sich geändert. Nichts bestätigt, bitte neu entscheiden.');
    }
    if(expired())return finish('Wartezeit abgelaufen. Bitte Status prüfen.');
-   pending=true;
+   // Die automatische Anfrage besitzt ihren eigenen Abbruch. Navigation und
+   // neue Entscheidungen bleiben auch bei hängender Serverantwort möglich.
    showWait('Bestätigung wird geprüft. Abbrechen beendet nur das Warten. Die Anfrage kann noch abgeschlossen werden.');
    // Die Serveranfrage kann bereits geschrieben haben. Bei unklarem Ausgang
    // nie erneut senden. Späte Antworten dürfen weder UI noch Undo ändern.
    const uncertain='Wartezeit abgelaufen. Anfrage bereits gesendet. Bitte Status prüfen.';
    let cancelled=false;
    const limit=new Promise(resolve=>{
-     job.cancelDecision=()=>{cancelled=true;pending=false;resolve(elapsed)};
+     job.cancelDecision=()=>{cancelled=true;resolve(elapsed)};
      job.timer=setTimeout(()=>resolve(elapsed),remaining());
    });
    let rc,err,failedDecision=false;
@@ -1243,6 +1244,7 @@ const restKeys=OV_KEYS.filter(k=>!replaced(k)&&k!=='liveNow'),rest=d?tilesFor(re
    }catch(e){err=e;failedDecision=true}
    if(cancelled||!current())return;
    clearTimeout(job.timer);job.cancelDecision=null;
+   pending=true;
    try{
      if(rc===elapsed||expired())return finish(uncertain);
      if(failedDecision){
@@ -1264,9 +1266,13 @@ const restKeys=OV_KEYS.filter(k=>!replaced(k)&&k!=='liveNow'),rest=d?tilesFor(re
    if(action==='cancel-take'){
      stopAuto();return toast('Warten abgebrochen. Anfrage bereits gesendet. Bitte Status prüfen.')
    }
-   if((action.startsWith('market-')&&action!=='market-'+market)||(action.startsWith('go-')&&action!=='go-'+view)){
+   if(action==='mine'&&b.closest('[data-id]')?.dataset.id===autoTake.id){
+     return toast('Anfrage bereits gesendet. Bitte Antwort abwarten oder Warten abbrechen.')
+   }
+   if(['off','mine','active','undo','global-active','confirm-off'].includes(action)||
+      (action.startsWith('market-')&&action!=='market-'+market)||(action.startsWith('go-')&&action!=='go-'+view)){
      stopAuto();toast('Warten beendet. Anfrage bereits gesendet. Bitte Status prüfen.')
-   }else return;
+   }
  }
  /* Hotfix 7.1.5 (Codex-P2): jede Entscheidung beendet ein automatisches Bestaetigen, auch waehrend eines Versuchs */
  if(b&&['off','mine','active','undo','global-active','confirm-off'].includes(b.dataset.a))stopAuto();
