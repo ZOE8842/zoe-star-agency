@@ -179,3 +179,19 @@ test("readKeyset: Seitenobergrenze greift bei winzigen Seiten (kein Endlosabruf)
   assert.equal(r.error?.code, "incomplete_read");
   assert.equal(n, Math.ceil(1001 / 100) + 5);
 });
+
+test("Nur derselbe Prüfdienst, Markt, Raum, Creator und Handle belegen die Wartefrist", async () => {
+  for (const index of [1,7]) {
+    const t=tabellen(8),r=t.live_rooms[index]
+    const variants=[{}, {market:r.market==='DE'?'FR':'DE'}, {room_id:'1'}, {creator_id:'other'},
+      {handle:'anderer'}, {handle:null}, {source:'andere_quelle'}]
+    t.live_eligibility_checks=variants.map((v,i)=>({id:900+i,market:r.market,creator_id:r.creator_id,
+      room_id:r.room_id,result:'eligible',checked_at:iso(NOW-(i+1)*60000),
+      source:'backstage_pruefdienst',handle:r.handle,...v}))
+    const d=await D.loadLiveData(fakeDb(t),NOW,undefined,'zoe-display')
+    assert.equal(d.problem,null)
+    assert.equal(d.checks.length,7)
+    assert.deepEqual(d.checks.filter(c=>c.dienstGleicherRaum).map(c=>c.at),[NOW-60000])
+    assert.ok(d.checks.every(c=>!Object.hasOwn(c,'handle')))
+  }
+})

@@ -389,7 +389,7 @@ export async function loadLiveData(sb: SupabaseClient, now: number, zoe?: { team
       .then((r) => r.data ? { data: sortiere(r.data as Record<string, unknown>[], [{ col: "status_at", desc: true }, { col: "market" }, { col: "room_id" }]), error: null } : r),
     // Pruefungen werden nur angehaengt: Keyset nach id genuegt
     readKeyset((a, n) => nachSchluessel(sb.from("live_eligibility_checks")
-      .select("id,market,creator_id,room_id,result,checked_at,source,reason")
+      .select("id,market,creator_id,room_id,result,checked_at,source,reason,handle")
       .gte("checked_at", iso(now - 2 * 3600_000)), "id", a, n), "id", { max: LIVE_CHECK_MAX })
       .then((r) => hoechstens(r, LIVE_CHECK_MAX))
       .then((r) => r.data ? { data: sortiere(r.data as Record<string, unknown>[], [{ col: "checked_at", desc: true }, { col: "market" }, { col: "creator_id" }, { col: "source" }]), error: null } : r),
@@ -439,6 +439,9 @@ export async function loadLiveData(sb: SupabaseClient, now: number, zoe?: { team
   for (const t of (teamRows.data ?? []) as { market: Market; creator_id: string | null }[]) {
     if (t.creator_id && !data.roster.has(t.creator_id)) data.roster.set(t.creator_id, t.market);
   }
+  // Nur der boolesche Abgleich bleibt erhalten, kein zweiter Profilname.
+  const aktuelleHandles = new Map(data.rooms.map(r =>
+    [JSON.stringify([r.market, r.row.creator_id, r.room]), r.row.handle] as const));
   for (const c of (checks.data ?? []) as {
     market: Market;
     creator_id: string;
@@ -446,6 +449,7 @@ export async function loadLiveData(sb: SupabaseClient, now: number, zoe?: { team
     result: string;
     checked_at: string;
     reason?: string | null;
+    handle?: string | null;
     source?: string;
   }[]) {
     const at = ms(c.checked_at);
@@ -455,6 +459,9 @@ export async function loadLiveData(sb: SupabaseClient, now: number, zoe?: { team
     // gelten in select() als widersprüchlich -> Prüfung offen (fail-closed).
     const invite = c.result === "eligible" && c.source === PRUEFDIENST_QUELLE ? inviteAusReason(c.reason) : null;
     data.checks.push({
+      ...(c.source === PRUEFDIENST_QUELLE && c.handle && c.room_id &&
+        aktuelleHandles.get(JSON.stringify([c.market, c.creator_id, c.room_id])) === c.handle
+        ? { dienstGleicherRaum: true as const } : {}),
       id: c.creator_id,
       market: c.market,
       room: c.room_id,

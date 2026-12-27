@@ -283,6 +283,14 @@ async function autoRequestChecksMarket(
   // aber nach einem Geschenk eine Nachpruefung; sie kommen mit Kennzeichen alarm in denselben Plan
   const alarmKey = (s: { market: string; room: string; row: { creator_id: string | null } }) => `${s.market}|${s.row.creator_id}|${s.room}`;
   const pool = [...res.pending, ...res.scout].filter((s) => needs.has(alarmKey(s)) || (feedOk && res.pending.includes(s)));
+  // DE/FR-Prüfdienst hält 30 Minuten Abstand je Handle. Ein Auftrag lebt
+  // nur 15 Minuten. Keine Plätze für Erneuerungen verwenden, die schon vor
+  // der frühestmöglichen Abholung verfallen. Bei der nächsten Sichtung neu
+  // bewerten. Erstanfragen, Alarme, Wiederholungen und manuelle Wünsche bleiben gleich.
+  const dienstAbstand = 30 * 60_000;
+  const zuFrueh = new Set(data.checks.filter(c => c.market === market && c.dienstGleicherRaum &&
+    c.room && c.at <= now && now - c.at + PENDING_WINDOW_MS < dienstAbstand)
+    .map(c => JSON.stringify([c.id, c.room])));
   const pending: CheckCandidate[] = pool
     // Codex-P2 (Update 3): Masterzugehoerigkeit am Raum im Zielmarkt pruefen. data.master ist
     // marktuebergreifend; eine DE-Masterkennung darf keinen FR-Raum ohne in_master freischalten.
@@ -299,7 +307,8 @@ async function autoRequestChecksMarket(
       // Hotfix 7.1.6: juengstes Ergebnis fuer diesen Creator in diesem Raum (beliebiges Ergebnis)
       checkedAt: letztesErgebnis(data, market, s.id, s.room),
       ...(needs.has(alarmKey(s)) ? { alarm: true } : {}),
-    }));
+    }))
+    .filter(c => c.alarm || !zuFrueh.has(JSON.stringify([c.id, c.room])) || anforderbar(c, now) !== "zyklus");
   const hourAgo = new Date(now - 3600_000).toISOString();
   const { count, error: countError } = await sb
     .from("live_rooms")

@@ -74,7 +74,7 @@ const planSync=await moduleFrom('export function isMissingRelation('+missing+src
  '\nexport function selectInput('+input+'\n'+fragment('export const FR_BLOCK_GAP_MS','async function autoRequestChecks(')+
  '\nexport '+fragment('async function autoRequestChecksMarket(', 'type OpenCheck ='))
 for (const market of ['DE','FR']) {
- async function run({recent=0,protokoll=recent,wait=61,source='ok',skip=false,denied=false,loss=false,proto=false,used=false,outside=false,unreadable=false,cap=7}={}){
+ async function run({age=23,dienst=false,alarm=false,recent=0,protokoll=recent,wait=61,source='ok',skip=false,denied=false,loss=false,proto=false,used=false,outside=false,unreadable=false,cap=7}={}){
   const shown=seq(5,i=>'master'+i),old=['lost1','lost2']
   const all=[...shown,...old,...seq(50,i=>'discovery'+i)]
   const rooms=all.map((id,i)=>{
@@ -83,7 +83,7 @@ for (const market of ['DE','FR']) {
     return {market,id,room:'room'+id,live:true,at,start:t-100*m,row:{market,handle:id,creator_id:id,
       in_master:i<7,labels:i<7?[]:['neu'],check_requested_at:requested===null?null:new Date(requested).toISOString()}}
   })
-  const checks=shown.map((id,i)=>({market,id,room:'room'+id,eligible:!(i===0&&denied),at:t-23*m}))
+  const checks=shown.map((id,i)=>({market,id,room:'room'+id,eligible:!(i===0&&denied),at:t-age*m,dienstGleicherRaum:dienst}))
   const data={rooms,checks,roster:new Map(),decided:new Set(),blocked:new Set(),master:new Set([...shown,...old]),
      health:[{market,service:'scout_feed',lastSuccessAt:t,lastErrorAt:null,reportedAt:t,state:source}]}
   const writes=[]
@@ -126,9 +126,20 @@ for (const market of ['DE','FR']) {
      update(v){assert.deepEqual(v,{check_requested_at:new Date(t).toISOString()});update=true;return this}
    }
   }}
-  assert.equal(await planSync.autoRequestChecksMarket(db,data,market,t),writes.length)
+  assert.equal(await planSync.autoRequestChecksMarket(db,data,market,t,alarm?new Set([market+'|master0|roommaster0']):new Set()),writes.length)
   return writes
  }
+ test(market+' Zyklus nur dann verschieben, wenn der Auftrag vor der nächsten Prüfung verfallen würde',async()=>{
+   for (const proto of [true,false]){
+     const opts={proto,dienst:true,age:10.1}
+     const early=await run(opts)
+     assert.equal(early.length,30)
+     assert.ok(!early.some(id=>id.startsWith('master')))
+     for(const age of [15,16,23])assert.ok((await run({...opts,age})).some(id=>id.startsWith('master')))
+     assert.ok((await run({...opts,dienst:false})).some(id=>id.startsWith('master')))
+     assert.ok((await run({...opts,alarm:true})).includes('master0'))
+   }
+ })
  test(market+' Aufträge im zweiten Feed-Takt nur für die freien Plätze',async()=>{
    for (const recent of [1, 18, 19, 20, 29, 30, 31]) {
      const slots=Math.max(0,30-recent)
