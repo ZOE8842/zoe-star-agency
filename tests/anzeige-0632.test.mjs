@@ -337,12 +337,18 @@ test('STUDIO-0652/1: Masterlisten-Sicht ohne Backstage-Vorschlaege, Kennzeichnun
 // siehe tests/anzeige-0632-alarme.test.cjs (alter Backstage-Alarm bleibt gezaehlt, neuer entsteht nicht)
 
 test('C6: validateTake verlangt eine der drei Quellen an der aktuellen Raumzeile', () => {
-  const row = (inMaster, labels) => ({creator_id: 'a', in_master: inMaster, labels, market: 'DE'})
+  const row = (inMaster, labels) => ({creator_id: 'a', handle:'demo_a', in_master: inMaster, labels, market: 'DE'})
   const r0 = {id: 'a', market: 'DE', room: '501', live: true, at: now - 10_000, start: now - 600_000}
   const ctx = (r) => ({market: 'DE', rooms: [r], checks: [{id: 'a', market: 'DE', room: '501', eligible: true, at: now - 5_000}],
     master: new Set(['a']), roster: new Map(), decided: new Set(), blocked: new Set(), now, roomTTL: S.TAKE_ROOM_TTL_MS, checkTTL: S.TAKE_CHECK_TTL_MS})
   const req = {id: 'a', market: 'DE', room: '501', start: r0.start}
   assert.equal(S.validateTake(ctx({...r0, row: row(true, [])}), req, now - 20_000, 'zoe').creator, 'a')
+  for (const handle of ['.demo', '@.demo', 'demo.', 'x', 'a'.repeat(25), 'a b', 'a/b', null, undefined]) {
+    const invalid = {...r0,handle:'valid_but_stale',row:{...row(true,[]),handle}}
+    assert.throws(() => S.validateTake(ctx(invalid), req, now - 20_000, 'zoe'), e=>e.reason==='not_candidate')
+  }
+  const ok = {...r0,row:{...row(false,['backstage']),handle:'@Demo.name_1'}}
+  assert.equal(S.validateTake(ctx(ok), req, now - 20_000, 'zoe').creator,'a')
   for (const r of [{...r0, row: row(false, ['neu'])}, {...r0, row: row(false, ['backstage'])}, {...r0, row: row(false, ['neu', 'backstage'])}]) {
     assert.throws(() => S.validateTake(ctx(r), req, now - 20_000), e=>e.reason==='not_candidate')
     assert.equal(S.validateTake(ctx(r), req, now - 20_000, 'zoe').creator, 'a')

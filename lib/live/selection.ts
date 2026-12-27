@@ -265,6 +265,14 @@ export interface TakeRequest {
   start: number;
 }
 
+// Nur für fremde Kandidaten in der neuen App. Dieselbe Regel wie liveHandleOk
+// ohne Team-Ausnahme. Nur der Handle aus der aktuellen Raumzeile zählt.
+export function zoeTakeHandleOk(handle: unknown): boolean {
+  if (typeof handle !== "string") return false;
+  const h = handle.trim().replace(/^@/, "").toLowerCase();
+  return /^[a-z0-9._]{2,24}$/.test(h) && !h.startsWith(".") && !h.endsWith(".");
+}
+
 // Innerhalb der Server-Aktion erneut ausfuehren. requestTime ist der
 // serverseitige Zeitpunkt der Pruef-Anforderung, nie ein Wert aus dem Browser.
 // Gespeichert wird danach exklusiv unter der stabilen Creator-ID (live_decide).
@@ -288,7 +296,8 @@ export function validateTake<R extends RoomRecord>(
     throw new TakeError("not_fresh", "Fresh LIVE and eligibility checks required");
   }
   // C2/C6: Nur die Quelle des aktuell positiv geprüften Raums zählt.
-  if (!(app === "zoe" ? istFreiKandidat(live, app) : takeKandidat(live, ctx.master))) {
+  const handle = (live.row as { handle?: unknown } | null | undefined)?.handle;
+  if (!(app === "zoe" ? istFreiKandidat(live, app) && zoeTakeHandleOk(handle) : takeKandidat(live, ctx.master))) {
     throw new TakeError("not_candidate", "Room is not a confirmable candidate");
   }
   return { creator: live.id, room: live.room, market: live.market, checked: live.checked };

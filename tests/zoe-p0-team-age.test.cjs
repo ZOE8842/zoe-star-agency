@@ -10,9 +10,12 @@ function num(s,name){
  return Function('return '+code)()
 }
 const ttl=num(view,'TEAM_LIVE_STALE_MS'), room=num(board,'BOARD_ROOM_TTL_MS')
-const teamNow=Function('BOARD_ROOM_TTL_MS','TEAM_LIVE_STALE_MS','normalizeLiveHandle','formatLocal','TZ',
+const model=readFileSync('lib/zoe-ui/model.ts','utf8')
+const liveHandleOk=Function(strip(model.slice(model.indexOf('export function liveHandleOk('),
+ model.indexOf('export function hasStableId(')).replace('export ',''))+';return liveHandleOk')()
+const teamNow=Function('BOARD_ROOM_TTL_MS','TEAM_LIVE_STALE_MS','normalizeLiveHandle','formatLocal','TZ','liveHandleOk',
  strip(src.slice(src.indexOf('function teamNow('),src.indexOf('const RECRUITING =')))+';return teamNow'
-)(room,ttl,s=>s,()=>'', 'Europe/Berlin')
+)(room,ttl,s=>s,()=>'', 'Europe/Berlin',liveHandleOk)
 const now=Date.parse('2026-12-20T05:30:00+01:00')
 for(const count of [2,0])for(const age of [359998,359999,420000,600000,899999,900000,900001]){
  test('team size '+count+' at '+age+' ms',()=>{

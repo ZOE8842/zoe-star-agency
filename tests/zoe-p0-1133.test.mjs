@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import {readFileSync as read} from 'node:fs'
 import {stripTypeScriptTypes as strip} from 'node:module'
 const load=async path=>import('data:text/javascript;base64,'+Buffer.from(strip(read(path,'utf8'))).toString('base64'))
-const {scoutGap,coverageFor}=await load('lib/zoe-ui/model.ts')
+const {scoutGap,coverageFor,liveHandleOk}=await load('lib/zoe-ui/model.ts')
 const {parseCardNumber}=await load('lib/backstage/overview-parse.ts')
 const {select,BOARD_ROOM_TTL_MS,CHECK_TTL_MS}=await load('lib/live/selection.ts')
 const ui=read('vendor/zoe-ui/src/ui.js','utf8')
@@ -89,9 +89,9 @@ test('page gaps, duplicate keys and changing totals are not confirmed empties',a
  }
 })
 const raw=read('lib/zoe-ui/server.ts','utf8')
-const teamNow=Function('normalizeLiveHandle','formatLocal','TZ','TEAM_LIVE_STALE_MS',
+const teamNow=Function('normalizeLiveHandle','formatLocal','TZ','TEAM_LIVE_STALE_MS','liveHandleOk',
  strip(raw.slice(raw.indexOf('function teamNow('),raw.indexOf('const RECRUITING')))+';return teamNow'
-)(x=>x,x=>x,'Europe/Berlin',900000)
+)(x=>x,x=>x,'Europe/Berlin',900000,liveHandleOk)
 test('new diamond snapshot alone cannot supersede a fresh team list',()=>{
  const base={own:[],summary:{asOf:'11:35'},liveCount:null}
  const snap={scraped_at:new Date(now).toISOString(),logical_today_start:point.logical_today_start_utc,live_count:null,live_now:[],live_status:'unknown'}

@@ -18,7 +18,7 @@ import { revalidatePath } from "next/cache";
 import { requireAdmin } from "@/lib/supabase/auth-helpers";
 import { isMissingRelation, loadLiveData, selectInput } from "@/lib/live/data";
 import { hasLiveAccess } from "@/lib/live/access-once";
-import { CHECK_TTL_MS, TAKE_CHECK_TTL_MS, TAKE_ROOM_TTL_MS, TakeError, istFreiKandidat, validateTake } from "@/lib/live/selection";
+import { CHECK_TTL_MS, TAKE_CHECK_TTL_MS, TAKE_ROOM_TTL_MS, TakeError, istFreiKandidat, validateTake, zoeTakeHandleOk } from "@/lib/live/selection";
 import { loadHides, zoeQueryData, type QueryOutcome } from "@/lib/zoe-ui/server";
 import {
   DECIDE_MESSAGES,
@@ -202,6 +202,9 @@ export async function zoeDecide(raw: unknown): Promise<DecideOutcome> {
     }
     if (!istFreiKandidat(room, "zoe") || room.row.is_team || data.roster.has(id)) {
       return { ok: false, message: DECIDE_MESSAGES.not_candidate + " Es wurde keine Prüfung angefordert." };
+    }
+    if (!zoeTakeHandleOk(room.row.handle)) {
+      return { ok: false, message: "Profilname der aktuellen LIVE-Sitzung ungültig. Nichts bestätigt und keine Prüfung angefordert." };
     }
     const requestedAt = room.row.check_requested_at ? Date.parse(room.row.check_requested_at) : null;
     // A slow checker may finish just after five minutes. Validate its result
