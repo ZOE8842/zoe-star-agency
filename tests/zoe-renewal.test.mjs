@@ -135,7 +135,10 @@ for (const market of ['DE','FR']) {
      const early=await run(opts)
      assert.equal(early.length,30)
      assert.ok(!early.some(id=>id.startsWith('master')))
-     for(const age of [15,16,23])assert.ok((await run({...opts,age})).some(id=>id.startsWith('master')))
+     const vorGrenze=await run({...opts,age:(15*m-1)/m})
+     assert.equal(vorGrenze.length,30)
+     assert.ok(!vorGrenze.some(id=>id.startsWith('master')))
+     for(const age of [15,(15*m+1)/m,16,23])assert.ok((await run({...opts,age})).some(id=>id.startsWith('master')))
      assert.ok((await run({...opts,dienst:false})).some(id=>id.startsWith('master')))
      assert.ok((await run({...opts,alarm:true})).includes('master0'))
    }
@@ -188,5 +191,22 @@ for (const market of ['DE','FR']) {
  test(market+' keine Priorität für negatives Ergebnis und kein Überschreiben bei verlorenem Vergleich',async()=>{
     const ids=await run({denied:true,loss:true})
     assert.equal(ids.length,29);assert.ok(!ids.includes('lost1'));assert.ok(!ids.includes('master0'))
+ })
+}
+
+// Optionaler lesender Abgleich vor dem Einsatz auf dem Prüfrechner.
+// ZOE_PRUEFDIENST_DIR auf das Verzeichnis beider eingeplanter Skripte setzen.
+// Keine Ausführung oder Importe von Fremdcode, keine Ergebnisdateien.
+if(process.env.ZOE_PRUEFDIENST_DIR) for(const land of ['de','fr']){
+ test('Prüfdienst '+land+': Mindestabstand je Handle vor Zyklusplanung abgleichen',()=>{
+   const path=process.env.ZOE_PRUEFDIENST_DIR+'/einladbar_pruefdienst_'+land+'.py'
+   const code=readFileSync(path,'utf8').replace(/\r/g,'')
+   const selection=code.split(/^def auswahl\(/m)[1]?.split(/^def /m)[0]??''
+   // Nur Wahrheitswerte melden. Keine Inhalte der lokalen Skripte ins Protokoll.
+   assert.ok(/^FRISCHE_MIN\s*=\s*30\s*$/m.test(code),'Dienstabstand stimmt nicht mit 109 überein')
+   assert.ok(/^\s+frische_min\s*=\s*max\(FRISCHE_MIN, int\(frische_min\)\)/m.test(selection),'Untergrenze fehlt')
+   assert.ok(/^\s+t = zuletzt\.get\(h\)\s+if t and \(jetzt - t\) < timedelta\(minutes=frische_min\):\s+stat\[.frisch_geprueft.\] \+= 1\s+continue/m.test(selection),'Auswahlregeln geändert, Abstand prüfen')
+   assert.ok(/^\s+zuletzt = letzte_pruefungen\(pfade, jetzt\)\s+aus, stat = auswahl\(pending, jetzt, zuletzt, a\.frische_min, a\.max_alter_min\)/m.test(code),'Aufruf der Auswahl geändert')
+   assert.match(src('lib/sync/live-rooms.ts'),/const dienstAbstand = 30 \* 60_000;/)
  })
 }
