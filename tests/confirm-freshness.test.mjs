@@ -19,17 +19,29 @@ for(const market of ['DE','FR'])test('B1 '+market+' validate before renewing slo
    const room={market,id:'creator',room:'123',live:true,start:now-20*min,at:now-live*min,row:{in_master:true,handle:'demo_a',check_requested_at:req===null?null:new Date(now-req*min).toISOString()}}
    const ctx={market,now,rooms:[room],checks:[{market,id:room.id,room:room.room,at:now-proof*min,eligible}],master:new Set([room.id]),roster:new Map(),decided:new Set(),blocked:new Set()}
    let writes=0
-   const res=await check(S,ctx,{rpc:async name=>{assert.equal(name,'live_request_check');writes++;return {}}},room,now,market)
+   const res=await check(S,ctx,{rpc:async name=>{assert.equal(name,'live_request_check');writes++;return {data:new Date(now).toISOString()}}},room,now,market)
    assert.equal(writes,expected==='renew'?1:0)
    assert.equal(res.retry??res,expected==='validated'?'validated':'pruefung')
    const dotted={...room,row:{...room.row,handle:'@.demo_a'}}
    let requests=0
-   const result=await check(S,{...ctx,rooms:[dotted]},{rpc:async name=>{assert.equal(name,'live_request_check');requests++;return {}}},dotted,now,market)
+   const result=await check(S,{...ctx,rooms:[dotted]},{rpc:async name=>{assert.equal(name,'live_request_check');requests++;return {data:new Date(now).toISOString()}}},dotted,now,market)
    assert.equal(requests,writes)
    assert.equal(result.retry??result,res.retry??res)
    const invalid={...room,row:{...room.row,handle:'demo_a.'}}
    const denied=await check(S,{...ctx,rooms:[invalid]},{rpc:()=>assert.fail('kein Prüfauftrag')},invalid,now,market)
    assert.equal(denied.ok,false)
    assert.match(denied.message,/Profilname/)
+ }
+})
+
+test('Kein falsches Wartesignal bei vollem Block, voller Stunde oder fehlendem Auftrag',async()=>{
+ const now=Date.now(),market='FR'
+ const room={market,id:'creator',room:'123',live:true,start:now-600000,at:now,row:{in_master:true,handle:'demo_a',check_requested_at:null}}
+ for(const [response,expected] of [[{data:null},/nicht angefordert/],[{data:'kein Datum'},/nicht angefordert/],
+   [{error:{message:'check_block_full'}},/Prüfblock/],[{error:{message:'check_hour_full'}},/Stunde/]]){
+   const result=await check(S,{}, {rpc:async()=>response},room,now,market)
+   assert.equal(result.ok,false)
+   assert.equal(result.retry,undefined)
+   assert.match(result.message,expected)
  }
 })

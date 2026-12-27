@@ -228,8 +228,14 @@ export async function zoeDecide(raw: unknown): Promise<DecideOutcome> {
       }
     }
     if (!ready) {
-      const { error } = await supabase.rpc("live_request_check", { p_market: market, p_room_id: roomId });
-      if (error) return { ok: false, message: "Prüfung konnte nicht angefordert werden." };
+      const { data: requested, error } = await supabase.rpc("live_request_check", { p_market: market, p_room_id: roomId });
+      if (error?.message === "check_block_full" || error?.message === "check_hour_full") {
+        const window = error.message === "check_hour_full" ? "für die letzte Stunde" : "für diesen Prüfblock";
+        return { ok: false, message: `Alle Prüfplätze ${window} sind belegt. Keine neue Prüfung angefordert. Bitte später erneut versuchen.` };
+      }
+      if (error || typeof requested !== "string" || !Number.isFinite(Date.parse(requested))) {
+        return { ok: false, message: "Prüfung konnte nicht angefordert werden." };
+      }
       return {
         ok: false,
         message: "Frische Prüfung angefordert. „Zu mir“ klappt, sobald LIVE-Status und Einladbarkeit danach neu gemeldet sind.",
