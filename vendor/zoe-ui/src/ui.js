@@ -126,7 +126,7 @@ function mount(el,api,opts={}){
  const limit=24;
  const photo=p=>p.photo!=null&&api.demo?`<span class="portrait" style="--x:${p.photo%4*100/3}%;--y:${Math.floor(p.photo/4)*50}%"></span>`:p.avatar&&/^https:\/\//.test(p.avatar)?`<img class="portrait" src="${esc(p.avatar)}" alt="" referrerpolicy="no-referrer">`:`<span class="portrait placeholder">${esc(p.handle.slice(0,2).toUpperCase())}</span>`;
  const avatar=p=>`<span class="avatar">${photo(p)}</span>`;
- const label=p=>p.status==='off'?'Deaktiviert':p.status==='mine'?'Mir zugeordnet':p.status==='taken'?'Reserviert':p.eligible!=='free'&&p.pruefung?.status==='positiv'?'Positiv geprüft · kein Frei-Kandidat'/* ANZEIGE-0632 */:({own:'Agentur',bound:'Gebunden',free:'Frei',unknown:'Prüfung offen'})[p.eligible]||'Prüfung offen';
+ const label=p=>p.status==='off'?'Deaktiviert':p.status==='mine'?'Mir zugeordnet':p.status==='taken'?'Reserviert':positivOhneFreigabe(p)?'Positiv geprüft · kein Frei-Kandidat'/* ANZEIGE-0632 */:({own:'Agentur',bound:'Gebunden',free:'Frei',unknown:'Prüfung offen'})[p.eligible]||'Prüfung offen';
  const cls=p=>p.eligible==='free'&&p.status==='active'?'green':'';
  /* ZOE-1.1 U1 (ersetzt ZOE-Patch P2 und den generierten Stern): eine Markenstelle, nur Originalbild je Land */
  const brand=()=>agencyHome(market);
@@ -230,11 +230,24 @@ function mount(el,api,opts={}){
  function nichtBestaetigbar(p){return p?.bestaetigung==='nicht_freigeschaltet'}
  /* Codex P2-3: vor jedem state "mine" (auch Rueckgaengig) zusaetzlich der aktuell geladene Profilzustand */
  function mineGesperrt(p){const cur=result?.items?.find(i=>i.id===p?.id&&i.market===p?.market);return nichtBestaetigbar(p)||nichtBestaetigbar(cur)}
+ function positivOhneFreigabe(p){return p.eligible==='unknown'&&p.pruefung?.status==='positiv'}
+ function profilHinweis(p){
+ if(p.status==='mine')return 'Gib das Profil zuerst frei, bevor du es persönlich ausblendest.';
+ if(p.hidden){
+   const rest=p.status==='off'?' Das Profil bleibt global deaktiviert.':p.status==='taken'?' Es bleibt für jemand anderen reserviert.':'';
+   return '„Wieder einblenden“ hebt deine persönliche Ausblendung auf.'+rest;
+ }
+ if(p.status==='off')return 'Globaler Ausschluss. Nur manuelles Aktivieren hebt ihn auf.';
+ if(p.status==='taken')return 'Von jemand anderem reserviert.';
+ if(nichtBestaetigbar(p))return '„Ablehnen“ gilt nur für dich. Für Profile außerhalb der Masterliste ist die Bestätigung noch nicht freigeschaltet.';
+ return bestaetigungsHinweis(p)||'„Ablehnen“ gilt nur für dich, alle anderen sehen das Profil weiter. „Bestätigen“ reserviert es für dich allein.';
+ }
  function bestaetigungsHinweis(p){
  if(p.hidden||p.status!=='active'||p.own||nichtBestaetigbar(p))return '';
  const now=Date.now();
  if(p.live!==true)return 'Kein aktueller LIVE-Status. Eine Reservierung ist gerade nicht möglich.';
  if(Number.isFinite(p.seenAt)&&(now-p.seenAt>15*60000||p.seenAt>now))return 'LIVE-Sichtung nicht mehr aktuell. Bitte lade die Liste neu.';
+ if(positivOhneFreigabe(p))return 'Die Prüfung war positiv. Das Profil ist derzeit nicht zur Reservierung verfügbar.';
  if(p.eligible!=='free')return p.eligible==='bound'?'Laut letzter Prüfung nicht einladbar.':'Eine gültige positive Prüfung für diesen Raum fehlt.';
  if(Number.isFinite(p.checkedAt)&&(now-p.checkedAt>25*60000||p.checkedAt>now))return 'Die Prüfung ist nicht mehr aktuell. Bitte lade die Liste neu.';
  return '';
@@ -250,7 +263,7 @@ function mount(el,api,opts={}){
  /* ZOE-1.1 U4: von jemand anderem reserviert → keine Aktion, nur Hinweis */
  if(p.status==='taken')return '<div class="blocked">Reserviert</div>';
  /* ZOE-1.1 U4: Rot blendet nur für mich aus (keine globale Deaktivierung) */
- return `<div class="decisions ${wide?'wide':''}" data-id="${id}">${/* R2: bei eigener Reservierung kein Ausblenden, nur Zurück */mine?'':`<button data-a="off" class="no" aria-label="@${esc(p.handle)} für mich ausblenden" title="Ablehnen (nur für mich)">${ic('X',21)}<span>Ablehnen</span></button>`}${wide?'':icon('profile','Info','Profil von @'+p.handle,'info',19)}${/* ANZEIGE-0632: "neu" ausserhalb der Masterliste ist geprueft frei, aber nicht bestaetigbar: Hinweis statt Knopf */!mine&&nichtBestaetigbar(p)?'<div class="blocked nf">Bestätigung noch nicht freigeschaltet</div>':mine||p.eligible==='free'?`<button data-a="${mine?'active':'mine'}" class="yes" title="${mine?'Freigeben':'Mir zuordnen'}" aria-label="@${esc(p.handle)} ${mine?'freigeben':'mir zuordnen'}">${ic(mine?'RotateCcw':'Check',21)}<span>${mine?'Zurück':'Bestätigen'}</span></button>`:wide?'<div class="blocked">Zusage erst nach Prüfung</div>':''/* 22.12.: Status steht auf der Karte */}</div>`;
+ return `<div class="decisions ${wide?'wide':''}" data-id="${id}">${/* R2: bei eigener Reservierung kein Ausblenden, nur Zurück */mine?'':`<button data-a="off" class="no" aria-label="@${esc(p.handle)} für mich ausblenden" title="Ablehnen (nur für mich)">${ic('X',21)}<span>Ablehnen</span></button>`}${wide?'':icon('profile','Info','Profil von @'+p.handle,'info',19)}${/* ANZEIGE-0632: "neu" ausserhalb der Masterliste ist geprueft frei, aber nicht bestaetigbar: Hinweis statt Knopf */!mine&&nichtBestaetigbar(p)?'<div class="blocked nf">Bestätigung noch nicht freigeschaltet</div>':mine||p.eligible==='free'?`<button data-a="${mine?'active':'mine'}" class="yes" title="${mine?'Freigeben':'Mir zuordnen'}" aria-label="@${esc(p.handle)} ${mine?'freigeben':'mir zuordnen'}">${ic(mine?'RotateCcw':'Check',21)}<span>${mine?'Zurück':'Bestätigen'}</span></button>`:wide?(positivOhneFreigabe(p)?'<div class="blocked">Keine Reservierung möglich</div>':'<div class="blocked">Zusage erst nach Prüfung</div>'):''/* 22.12.: Status steht auf der Karte */}</div>`;
  }
  const watch=p=>p.watch?`<span class="watch">${ic('Star',14)} ${esc(p.watch)}</span>`:'';
  // Eigene Profile hängen von der Teamquelle ab, nicht vom Scouting-Feed.
@@ -291,9 +304,10 @@ function mount(el,api,opts={}){
  // Diamanten im Monat gibt es fuer fremde Creator in keiner Quelle und werden nicht angezeigt.
  // Update 7: Pruefung und Herkunft im Detail (nur belegte Werte)
  function pruefPanel(p){
-   const at=Number.isFinite(p.checkedAt)?new Date(p.checkedAt).toLocaleTimeString('de-DE',{timeZone:'Europe/Berlin',hour:'2-digit',minute:'2-digit'})+' Uhr':'–';
+   const positiv=positivOhneFreigabe(p),zeit=positiv?p.pruefung.at:p.checkedAt;
+   const at=Number.isFinite(zeit)?new Date(zeit).toLocaleTimeString('de-DE',{timeZone:'Europe/Berlin',hour:'2-digit',minute:'2-digit'})+' Uhr':'–';
    const seen=Number.isFinite(p.seenAt)?new Date(p.seenAt).toLocaleTimeString('de-DE',{timeZone:'Europe/Berlin',hour:'2-digit',minute:'2-digit'})+' Uhr':'–';
-   const rows=[['Status',p.eligible==='free'?'geprüft frei':p.eligible==='bound'?'nicht frei':'Prüfung offen'],['Geprüft um',at],
+   const rows=[['Status',p.eligible==='free'?'geprüft frei':p.eligible==='bound'?'nicht frei':positiv?pruefStatus(p)[1]:'Prüfung offen'],['Geprüft um',at],
      ['Einladungsart (Prüfung)',p.invitation==='premium'?'Premium':p.invitation==='regular'?'Regulär':'nicht gemeldet'],['Quelle',quelleText(p)==='Master'?'Masterliste':quelleText(p)==='neu'?'neu aus dem Feed':'Backstage-Vorschlag'],
      ['Zuletzt gesichtet',seen],['LIVE',liveSeit(p)]];
    const b=p.beobachtet,bSeit=b&&Number.isFinite(b.seit)?new Date(b.seit).toLocaleDateString('de-DE',{timeZone:'Europe/Berlin',day:'2-digit',month:'2-digit'}):'';
@@ -393,7 +407,7 @@ function mount(el,api,opts={}){
  // Pruefungen; ohne Pruefung keine Zusage. Link direkt auf das Original (extern).
  function pruefStatus(p){
    /* ANZEIGE-0632: positiv geprueft, aber kein Frei-Kandidat (reiner Backstage-Vorschlag) */
-   if(p.eligible!=='free'&&p.pruefung?.status==='positiv')return ['kein','Positiv geprüft · kein Frei-Kandidat'];
+   if(positivOhneFreigabe(p))return ['kein','Positiv geprüft · kein Frei-Kandidat'];
    if(p.eligible==='free')return ['frei','frei · '+(p.invitation==='premium'?'Premium':p.invitation==='regular'?'Regulär':'Typ unbekannt')];
    if(p.eligible==='bound')return ['bound','nicht frei'];
    return ['offen','Prüfung fehlt'];
@@ -457,7 +471,7 @@ function mount(el,api,opts={}){
  ${api.demo?'':supportBlock(p,result?.supportState,result?.supportRoomWs)}
  ${!p.own?pruefPanel(p)+(p.masterProfile?masterProfilePanel(p.masterProfile):''):''}
  ${creatorDetailPanel(p.detail,result?.supportState,result?.supportRoomWs)}
- ${!p.own?`<div class="foot">${decisions(p,true)}${/* ZOE 1.4: globales Deaktivieren nur in der Masterliste, eigene Admin-Aktion mit Begründung */view==='master'&&api.global&&p.status==='active'&&!p.hidden?btn('confirm-off',ic('X',16)+'Global deaktivieren …','restore'):''}<small>${p.status==='off'?'Globaler Ausschluss. Nur manuelles Aktivieren hebt ihn auf.':p.status==='mine'?'Gib das Profil zuerst frei, bevor du es persönlich ausblendest.':p.status==='taken'?'Von jemand anderem reserviert.':nichtBestaetigbar(p)?'„Ablehnen“ gilt nur für dich. Für Profile außerhalb der Masterliste ist die Bestätigung noch nicht freigeschaltet.':bestaetigungsHinweis(p)||'„Ablehnen“ gilt nur für dich, alle anderen sehen das Profil weiter. „Bestätigen“ reserviert es für dich allein.'}</small></div>`:''}</div>`);
+ ${!p.own?`<div class="foot">${decisions(p,true)}${/* ZOE 1.4: globales Deaktivieren nur in der Masterliste, eigene Admin-Aktion mit Begründung */view==='master'&&api.global&&p.status==='active'&&!p.hidden?btn('confirm-off',ic('X',16)+'Global deaktivieren …','restore'):''}<small>${esc(profilHinweis(p))}</small></div>`:''}</div>`);
  if(p.live&&p.own)cleanVideo=api.attachPreview?.($('#preview'),p);   /* 22.12.: fremde LIVEs nur extern */
  }
  const line=(a,k,title,sub)=>btn(a,`${ic(k,21)}<div><strong>${title}</strong><small>${sub}</small></div>${ic('ChevronRight',18)}`,'line');

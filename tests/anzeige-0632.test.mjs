@@ -162,6 +162,38 @@ test('ZOE-Profil erläutert veraltete oder negative Belege direkt bei der Entsch
   }
 })
 
+test('Positiver Befund ohne Frei-Kandidat bleibt im Profil mit Berliner Uhrzeit erkennbar', async () => {
+  for (const extra of [{}, {hidden:true}, {status:'mine'}, {status:'taken'}, {status:'off'},
+    {hidden:true,status:'taken'}, {hidden:true,status:'off'}]) {
+    const ui=await mount(item({quelle:'backstage', eligible:'unknown',
+      pruefung:{status:'positiv',at:Date.UTC(2026,11,28,8,7)}, ...extra}))
+    await ui.click('profile')
+    const d=ui.dialog()
+    assert.match(d, /Positiv geprüft · kein Frei-Kandidat/)
+    assert.match(d, /Geprüft um<\/small><strong>09:07 Uhr/)
+    assert.doesNotMatch(d, /Prüfung offen|Zusage erst nach Prüfung|positive Prüfung für diesen Raum fehlt|data-a="mine"/)
+    if(extra.hidden) {
+      assert.match(d, /Wieder einblenden/)
+      assert.doesNotMatch(d, /„Bestätigen“ reserviert/)
+      if(extra.status==='taken')assert.match(d,/bleibt für jemand anderen reserviert/)
+      if(extra.status==='off')assert.match(d,/bleibt global deaktiviert/)
+    }
+    assert.equal(ui.calls.length,0)
+  }
+})
+
+test('Ein fehlender Befund bleibt offen und die freie Prüfung behält ihre eigene Uhrzeit', async () => {
+  const offen=await mount(item({eligible:'unknown'}))
+  await offen.click('profile')
+  assert.match(offen.dialog(), /Prüfung offen/)
+  assert.doesNotMatch(offen.dialog(), /Positiv geprüft/)
+  const frei=await mount(item({checkedAt:Date.UTC(2026,5,28,8,7)}))
+  await frei.click('profile')
+  assert.match(frei.dialog(), /Geprüft um<\/small><strong>10:07 Uhr/)
+  assert.match(frei.dialog(), /data-a="mine"/)
+  assert.equal(frei.calls.length+offen.calls.length,0)
+})
+
 test('UI: explizite Sperre aus älterer Antwort unterbindet die Aktion', async () => {
   const ui = await mount(item({bestaetigung: 'nicht_freigeschaltet'}))
   await ui.click('profile')
