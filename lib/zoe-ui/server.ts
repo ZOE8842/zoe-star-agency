@@ -48,6 +48,8 @@ import {
   type CandOwn,
   type CandRoom,
   type ZoeMarket,
+  type ZoeTeamStand,
+  ZOE_MARKETS,
   type ZoeMasterProfile,
   type ZoeRequest,
   type ZoeResponse,
@@ -831,6 +833,30 @@ export function teamTeilstand(data: Pick<LiveData, "health" | "healthNotes">, ma
   return `Teilstand: ${k} von ${n} gelesen, ${v} ${v === 1 ? "Zeile" : "Zeilen"} unlesbar`;
 }
 
+// Paket 118: Stand des Team-LIVE-Lesers je Markt für die Kachel "Jetzt LIVE". Nur aus der vorhandenen
+// Gesundheitszeile (backstage_team_live): last_success_at = letzter gültiger Stand, state = Zustand der
+// NEUESTEN Lesung (degraded = verworfen, weil nicht vollständig belegt; error/blocked = fehlgeschlagen).
+// Keine Notiztexte und keine Fehlercodes nach außen; Teilstand nur über die geprüfte Zahlenform (teamTeilstand).
+export function teamStandAll(data: Pick<LiveData, "health" | "healthNotes">, now: number): ZoeTeamStand[] {
+  return ZOE_MARKETS.map((market) => {
+    const rows = data.health.filter((h) => h.service === "backstage_team_live" && h.market === market);
+    // Bei mehreren Zeilen gilt die neueste Meldung (reported_at)
+    const row = rows.sort((a, b) => (b.reportedAt ?? 0) - (a.reportedAt ?? 0))[0];
+    const at = row && typeof row.lastSuccessAt === "number" && Number.isFinite(row.lastSuccessAt) && row.lastSuccessAt <= now
+      ? row.lastSuccessAt : null;
+    const ageMin = at === null ? null : Math.floor((now - at) / 60_000);
+    // Codex p118: Zustand der neuesten Meldung auch ohne bisherigen gültigen Stand erhalten
+    const state: ZoeTeamStand["state"] = !row ? "unbekannt"
+      : row.state === "degraded" ? "unvollstaendig"
+      : row.state === "error" || row.state === "blocked" ? "fehler"
+      : at === null ? "unbekannt"
+      : now - at > TEAM_LIVE_STALE_MS ? "alt"
+      : rows.length === 1 && teamTeilstand(data, market, at) ? "teilstand"
+      : row!.state === "ok" ? "ok" : "alt";
+    return { market, at, ageMin, state };
+  });
+}
+
 // Zeitmessung (Oberchat 23.12.): je Anfrage EINE Logzeile mit festen Abschnittsnamen und Dauern, ohne Inhalte
 export async function zoeQueryData(
   sb: SupabaseClient,
@@ -1273,6 +1299,8 @@ async function zoeQueryDataInner(
       // R2 (03): aktiver Bestand getrennt vom 6-h-Ausschnitt (nur Zahl und Stand, keine Liste)
       ...(recruiting ? { masterActive: masterListOf(data, req.market) } : {}),
       teamOK: !own.stale && own.liveCount !== null,
+      // Paket 118: Team-LIVE-Stand beider Märkte (Zeit, Alter, Zustand), damit erkennbar ist, welcher Markt aktuell ist
+      teamStand: teamStandAll(data, now),
       total: page.total,
       items: page.items,
       // B3 (20.12.): ohne aktuelle Quelle keine 0, sondern "Stand unklar" (null)

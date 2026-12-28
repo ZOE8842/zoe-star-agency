@@ -127,6 +127,8 @@ dialog.u7-leads .search input{flex:1;min-width:0;width:100%}
 @media(min-width:741px){.u7-kpis:has(>.tile:nth-child(4):last-child){grid-template-columns:repeat(4,minmax(0,1fr))}.u7-kpis:has(>.tile:nth-child(5):last-child){grid-template-columns:repeat(5,minmax(0,1fr))}.u7-kpis:has(>.tile:nth-child(6):last-child){grid-template-columns:repeat(3,minmax(0,1fr))}}
 /* TEAMCHECK-2226: Messzeit der LIVE-Karte, Vergleichshinweis, Filterzeile (Farben aus den Variablen, volle Deckkraft) */
 .u7-stand,.u7-cmpnote{margin:4px 0 0;font-size:12px;color:var(--sub)}
+/* Paket 118: Team-LIVE-Stand je Markt, ruhig (keine Warnfarbe), Marktkürzel hervorgehoben */
+.u7-teamstand .u7-stand b{color:var(--ink);font-weight:600}
 .ownfilter{display:flex;flex-wrap:wrap;align-items:center;gap:4px 10px;margin:8px 0;padding:8px 12px;border:1px solid var(--line);border-radius:12px}
 .ownfilter small{color:var(--sub)}.ownfilter [data-a=clear]{min-height:44px;margin-left:auto}
 /* TEAMCHECK B7/R15: Rand des Suchfelds als Bedienelement mindestens 3:1 (vorher 1,28 hell, 1,72 dunkel) */

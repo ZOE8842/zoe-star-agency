@@ -595,6 +595,23 @@ const restKeys=OV_KEYS.filter(k=>!replaced(k)&&k!=='liveNow'),rest=d?tilesFor(re
  <small class="why">Ist und Prognose kommen beide aus Backstage. Die Prognose ist die Hochrechnung von Backstage bis Monatsende, kein erreichter Wert. Vormonat = gleicher Zeitraum im Vormonat.</small>`
  }
  /* ZOE-1.4 D2: unvollständige oder unklare LIVE-Liste ehrlich anzeigen */
+ /* Paket 118: Stand des Team-LIVE-Lesers je Markt (gewählter Markt zuerst): Zeit des letzten gültigen Stands,
+    Alter in Minuten (Serverzeit der Antwort) und bei Einschränkung ein ruhiger Hinweis in Klartext. Keine Codes. */
+ const TEAM_STAND_TEXT={teilstand:'einzelne Zeilen nicht lesbar',unvollstaendig:'seitdem nicht vollständig lesbar',
+  fehler:'seitdem Abruf fehlgeschlagen',alt:'seitdem keine neue Lesung'};
+ function teamStandLines(){
+  const l=(Array.isArray(result?.teamStand)?result.teamStand:[]).filter(x=>x&&(x.market==='DE'||x.market==='FR'));
+  if(!l.length)return '';
+  l.sort((a,b)=>(b.market===market)-(a.market===market));
+  return '<div class="u7-teamstand" role="note" aria-label="Team-LIVE-Stand je Markt">'+l.map(x=>{
+   /* Codex p118: ohne gültigen Stand den bekannten Grund der letzten Lesung trotzdem nennen */
+   if(!Number.isFinite(x.at))return '<p class="u7-stand"><b>'+esc(x.market)+'</b>: noch kein gültiger Stand'+
+    (x.state==='unvollstaendig'?' · letzte Lesung nicht vollständig lesbar':x.state==='fehler'?' · letzter Abruf fehlgeschlagen':'')+'</p>';
+   const age=Number.isSafeInteger(x.ageMin)&&x.ageMin>=0?(x.ageMin<1?' · gerade eben':' · vor '+fmt(x.ageMin)+' Min.'):'';
+   const head=x.state==='ok'?'vollständiger Stand ':x.state==='teilstand'?'Stand ':'letzter gültiger Stand ';
+   const why=TEAM_STAND_TEXT[x.state];
+   return '<p class="u7-stand"><b>'+esc(x.market)+'</b>: '+head+esc(bhm(x.at))+age+(why?' · '+esc(why):'')+'</p>'}).join('')+'</div>';
+ }
  function liveHint(b){const l=b&&pick(b.day.metrics,'liveNow');return l&&l.note&&/geladen|unklar|nicht lesbar/.test(l.note)?`<div class="srcline old">${esc(l.note)}</div>`:''}
  /* Update 7 · Dashboard "Heute" (Vorgabe Nesip 22.12., Reihenfolge verbindlich):
     1 Metriken · 2 Anreize · 3 Jetzt LIVE · 4 Heute im Fokus · 5 Backstage · 6 Scouting-Kurzblick.
@@ -699,7 +716,7 @@ const restKeys=OV_KEYS.filter(k=>!replaced(k)&&k!=='liveNow'),rest=d?tilesFor(re
  const s=result.summary,b=s.board,h=result.heute;
  const left=b||h?(month&&b?monthBoard(b):dayBoard(b,h)):`<div class="hero"><span>${stone()} Diamanten ${month?'im Monat':'heute'}</span><strong>${fmt(month?s.month:s.today)}</strong><span>${month?'Bonus bisher · '+(s.bonus==null?'–':fmt(s.bonus)+' $'):'Letzte Stunde · '+(s.growth==null?'–':'+'+fmt(s.growth))}</span></div>
  <div class="kpis"><div><small>${month?'Prognose':'Gestern'}</small><strong>${month?(s.forecast==null?'–':fmt(s.forecast)+' $'):fmt(s.yesterday)}</strong></div><div><small>Aktiv</small><strong>${fmt(s.active)}</strong></div><div><small>Gültig live</small><strong>${s.rate==null?'–':fmt(s.rate)+' %'}</strong></div><div><small>Jetzt live</small><strong>${fmt(stale||bgFailed||result.teamOK===false?null:result.counts.own)}</strong></div></div>`;
- const live=`<section class="u7-sec" id="u7-live" style="order:3"><div class="section"><h2><button type="button" data-a="go-own">Jetzt LIVE</button></h2>${btn('go-own','Alle ansehen','link')}</div><p class="u7-stand">Team-Liste Stand&nbsp;${esc(result.teamAsOf||'unbekannt')}</p>${liveHint(b)}<div class="rows">${result.items.slice(0,3).map(p=>row(p,true)).join('')||'<p>'+ownStatus()+'</p>'}</div></section>`;
+ const live=`<section class="u7-sec" id="u7-live" style="order:3"><div class="section"><h2><button type="button" data-a="go-own">Jetzt LIVE</button></h2>${btn('go-own','Alle ansehen','link')}</div><p class="u7-stand">Team-Liste Stand&nbsp;${esc(result.teamAsOf||'unbekannt')}</p>${teamStandLines()}${liveHint(b)}<div class="rows">${result.items.slice(0,3).map(p=>row(p,true)).join('')||'<p>'+ownStatus()+'</p>'}</div></section>`;
  const period=(a,label,selected)=>`<button type="button" data-a="${a}" class="${selected?'on':''}" aria-pressed="${selected}">${label}</button>`;
  return head('<div class="switch">'+period('day','Tag',!month)+period('month','Monat',month)+'</div>')+`<div class="sub">${esc(market)} · ${/* TEAMCHECK B5/R1: jede Uhrzeit benennen */(t=>(month?'Monatsabruf':'Backstage-Übersicht')+(/\d\d:\d\d/.test(t)?' Stand '+esc(t):': '+(t?esc(t):'Stand unbekannt')))(String(month&&b?.month?.measuredAt?berlin(b.month.measuredAt):s.asOf??''))}</div>
  <div class="day u7">

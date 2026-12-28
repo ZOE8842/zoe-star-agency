@@ -23,6 +23,11 @@ import type { ZoeMarking, ZoeSupport } from "../supporter/events";
 export type { ZoeMarking, ZoeSupport };
 
 export type ZoeMarket = "DE" | "FR";
+// Paket 118: ok = vollständig und frisch, teilstand = einzelne Zeilen unlesbar, unvollstaendig = letzte Lesung
+// nicht vollständig belegt (verworfen), fehler = letzte Lesung fehlgeschlagen, alt = seit 15 Min. keine neue Lesung,
+// unbekannt = noch kein gültiger Stand gemeldet.
+export interface ZoeTeamStand { market: ZoeMarket; at: number | null; ageMin: number | null;
+  state: "ok" | "teilstand" | "unvollstaendig" | "fehler" | "alt" | "unbekannt" }
 // Supporter-Filter: all = ohne Filter, gift = nur mit zugeordnetem Geschenk
 // markierter Supporter an diesen Creator, visit = nur Anwesenheit markierter Supporter
 export type ZoeSupportFilter = "all" | "gift" | "visit";
@@ -222,6 +227,9 @@ export interface ZoeResponse {
   feedState?: "not_connected" | "blocked" | "unreachable" | "stale" | "outside_window" | "ok";
   feedLastSuccessAt?: number; // Letzter erfolgreicher Scout-Feed dieses Markts, in ms.
   teamOK?: boolean;
+  // Paket 118: Stand des Team-LIVE-Lesers je Markt (aus der Gesundheitszeile backstage_team_live, keine neue Abfrage).
+  // at = letzter gültiger Stand (ms), ageMin = Alter in Minuten (Serverzeit), state = Zustand der letzten Lesung.
+  teamStand?: ZoeTeamStand[];
   teamAsOf?: string;
   ownList?: ZoeOwnList; // Meine Creator 1.4
   // Update 7: Dashboard "Heute" (lib/zoe-ui/heute-load.ts), nur bei dash = true
