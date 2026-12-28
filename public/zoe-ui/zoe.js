@@ -897,8 +897,8 @@ const restKeys=OV_KEYS.filter(k=>!replaced(k)&&k!=='liveNow'),rest=d?tilesFor(re
  const saved=api.demo?'':'<a class="line" href="/portal/admin/scouting#supporter-watchlist">'+ic('Star',21)+'<div><strong>Meine Supporter-Liste</strong><small>Öffnet die Scouting-Verwaltung</small></div>'+ic('ChevronRight',18)+'</a>';
  const hints=api.demo?'':saved+line('alerts','Bell','Supporter-Hinweise',status);
  const hits=api.demo||(fresh&&Array.isArray(result.alerts)&&result.supportState!=='missing')
-   ?line('showwatch','Gift','Geschenke von Supportern',api.demo||available||result.counts.watch>0?fmt(result.counts.watch)+' Profile mit Geschenken':'Geschenke ansehen'):'';
- return `<div class="rows">${line('go-live','Radar','Scouting öffnen',(stale||bgFailed?'LIVE-Stand unklar':result.counts.live==null?'Stand unklar'+(result.liveReason?' · '+esc(result.liveReason):''):result.feedOK===false?'LIVE-Stand unklar':fmt(result.counts.live)+' freie LIVE-Profile'))}${hints}${hits}${line('go-mine','Bookmark','Meine Auswahl',fmt(result.counts.mine)+' zugeordnet')}</div>`;
+   ?line('showwatch','Gift','Geschenke von Supportern',api.demo||available||result.counts.watch>0?fmt(result.counts.watch)+(result.counts.watch===1?' Profil':' Profile')+' mit Geschenken':'Geschenke ansehen'):'';
+ return `<div class="rows">${line('go-live','Radar','Scouting öffnen',(stale||bgFailed?'LIVE-Stand unklar':result.counts.live==null?'Stand unklar'+(result.liveReason?' · '+esc(result.liveReason):''):result.feedOK===false?'LIVE-Stand unklar':fmt(result.counts.live)+(result.counts.live===1?' freies LIVE-Profil':' freie LIVE-Profile')))}${hints}${hits}${line('go-mine','Bookmark','Meine Auswahl',fmt(result.counts.mine)+' zugeordnet')}</div>`;
  }
  function today(){
  const s=result.summary,b=s.board,h=result.heute;
@@ -1130,7 +1130,7 @@ const restKeys=OV_KEYS.filter(k=>!replaced(k)&&k!=='liveNow'),rest=d?tilesFor(re
    if(!box)return;
    const html=!result?(busy?'<p role="status">Supporter-Hinweise werden geladen …</p>':
      '<p role="alert">Supporter-Hinweise konnten nicht geladen werden.</p>'+btn('retry','Erneut versuchen','primary'))+watchlistLink:
-    api.demo?'<p>'+fmt(result.counts.watch)+' freie LIVE-Profile mit markierten Supportern in '+market+'.</p>'+btn('showwatch','Treffer ansehen','primary'):
+    api.demo?'<p>'+fmt(result.counts.watch)+(result.counts.watch===1?' freies LIVE-Profil':' freie LIVE-Profile')+' mit markierten Supportern in '+market+'.</p>'+btn('showwatch','Treffer ansehen','primary'):
     supporterPanel(result.alerts,market,liveUnavailable(),result.alertState,result.alertHistory,result.feedLastSuccessAt,staleCauses(),{
       settingsFresh:!stale&&!bgFailed&&(result.feedState==='stale'||result.feedState==='unreachable'),
       historyState:result.alertHistoryState,asOf:result.alertHistoryAt,elapsed:Math.max(0,Date.now()-lastOk)

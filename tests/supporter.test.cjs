@@ -516,10 +516,14 @@ test("Alarme und Raumverbindung bleiben getrennt, Liste ist direkt erreichbar", 
   }
 });
 
-test("Auf dem Dashboard bleibt der Hinweiszugang auch bei scharfen Alarmen erhalten", () => {
+function scoutShortRenderer() {
   const ui=readFileSync("vendor/zoe-ui/src/ui.js","utf8");
   const code=ui.slice(ui.indexOf("function scoutShort(){")).split("\n }")[0]+"\n }";
-  const render=new Function("result","api", helpers+"const line=(a,k,title,sub)=>btn(a,title+' '+sub); const stale=false,bgFailed=false; "+code+";return scoutShort()");
+  return new Function("result","api", helpers+"const line=(a,k,title,sub)=>btn(a,title+' '+sub); const stale=false,bgFailed=false; "+code+";return scoutShort()");
+}
+
+test("Auf dem Dashboard bleibt der Hinweiszugang auch bei scharfen Alarmen erhalten", () => {
+  const render=scoutShortRenderer();
   for (const roomWs of ["ok","unreachable"]) {
     const html=render({alerts:[],counts:{watch:0},feedOK:true,alertState:{state:"aktiv",roomWs}},{demo:false});
     assert.match(html,/data-a="alerts"/);
@@ -533,4 +537,16 @@ test("Auf dem Dashboard bleibt der Hinweiszugang auch bei scharfen Alarmen erhal
   const missing={alerts:null,counts:{watch:0},feedOK:false,supportState:"missing"};
   assert.match(render(missing,{demo:false}),/#supporter-watchlist/);
   assert.doesNotMatch(render(missing,{demo:true}),/#supporter-watchlist/);
+});
+
+test("Scouting-Kachel zählt freie LIVEs und Profile mit Geschenken unabhängig", () => {
+  const render=scoutShortRenderer();
+  const show=(live,watch,feedOK=true)=>render({alerts:[],counts:{live,watch},feedOK,alertState:{state:"aktiv",roomWs:"ok"}},{demo:false});
+  assert.match(show(1,2),/1 freies LIVE-Profil\b/);
+  assert.match(show(1,2),/2 Profile mit Geschenken/);
+  assert.match(show(2,1),/2 freie LIVE-Profile/);
+  assert.match(show(2,1),/1 Profil mit Geschenken/);
+  assert.match(show(0,0),/0 freie LIVE-Profile/);
+  assert.match(show(null,0),/Stand unklar/);
+  assert.doesNotMatch(show(1,1,false),/1 freies LIVE-Profil/);
 });
