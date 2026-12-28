@@ -291,7 +291,7 @@ function mount(el,api,opts={}){
  const limit=24;
  const photo=p=>p.photo!=null&&api.demo?`<span class="portrait" style="--x:${p.photo%4*100/3}%;--y:${Math.floor(p.photo/4)*50}%"></span>`:p.avatar&&/^https:\/\//.test(p.avatar)?`<img class="portrait" src="${esc(p.avatar)}" alt="" referrerpolicy="no-referrer">`:`<span class="portrait placeholder">${esc(p.handle.slice(0,2).toUpperCase())}</span>`;
  const avatar=p=>`<span class="avatar">${photo(p)}</span>`;
- const label=p=>p.status==='off'?'Deaktiviert':p.status==='mine'?'Mir zugeordnet':p.status==='taken'?'Reserviert':positivOhneFreigabe(p)?'Positiv geprüft · kein Frei-Kandidat'/* ANZEIGE-0632 */:({own:'Agentur',bound:'Gebunden',free:'Frei',unknown:'Prüfung offen'})[p.eligible]||'Prüfung offen';
+ const label=p=>p.status==='off'?'Deaktiviert':p.status==='mine'?'Mir zugeordnet':p.status==='taken'?'Reserviert':p.eligible==='free'&&liveUnclear(p)?'Zuletzt frei':positivOhneFreigabe(p)?'Positiv geprüft · kein Frei-Kandidat'/* ANZEIGE-0632 */:({own:'Agentur',bound:'Gebunden',free:'Frei',unknown:'Prüfung offen'})[p.eligible]||'Prüfung offen';
  const cls=p=>p.eligible==='free'&&p.status==='active'?'green':'';
  /* ZOE-1.1 U1 (ersetzt ZOE-Patch P2 und den generierten Stern): eine Markenstelle, nur Originalbild je Land */
  const brand=()=>agencyHome(market);
@@ -472,8 +472,8 @@ function mount(el,api,opts={}){
    const positiv=positivOhneFreigabe(p),zeit=positiv?p.pruefung.at:p.checkedAt;
    const at=Number.isFinite(zeit)?new Date(zeit).toLocaleTimeString('de-DE',{timeZone:'Europe/Berlin',hour:'2-digit',minute:'2-digit'})+' Uhr':'–';
    const seen=Number.isFinite(p.seenAt)?new Date(p.seenAt).toLocaleTimeString('de-DE',{timeZone:'Europe/Berlin',hour:'2-digit',minute:'2-digit'})+' Uhr':'–';
-   const rows=[['Status',p.eligible==='free'?'geprüft frei':p.eligible==='bound'?'nicht frei':positiv?pruefStatus(p)[1]:'Prüfung offen'],['Geprüft um',at],
-     ['Einladungsart (Prüfung)',p.invitation==='premium'?'Premium':p.invitation==='regular'?'Regulär':'nicht gemeldet'],['Quelle',quelleText(p)==='Master'?'Masterliste':quelleText(p)==='neu'?'neu aus dem Feed':'Backstage-Vorschlag'],
+   const rows=[['Status',p.eligible==='free'?(liveUnclear(p)?'zuletzt geprüft frei':'geprüft frei'):p.eligible==='bound'?'nicht frei':positiv?pruefStatus(p)[1]:'Prüfung offen'],['Geprüft um',at],
+     ['Einladungsart (Prüfung)',p.invitation==='premium'?'Premium':p.invitation==='regular'?'Regulär':'nicht gemeldet'],['Quelle',p.quelle==='master'?'Masterliste':p.quelle==='neu'?'neu aus dem Feed':p.quelle==='backstage'?'Backstage-Vorschlag':'nicht belegt'],
      ['Zuletzt gesichtet',seen],['LIVE',liveSeit(p)]];
    const b=p.beobachtet,bSeit=b&&Number.isFinite(b.seit)?new Date(b.seit).toLocaleDateString('de-DE',{timeZone:'Europe/Berlin',day:'2-digit',month:'2-digit'}):'';
    /* FEHLERABSCHLUSS-0559 (Prüfer B P3): das Datum ist der früheste gespeicherte Raum (live_rooms), keine lückenlose Beobachtung */rows.push(['Erfasste LIVEs'+(bSeit?' ab '+bSeit:''),b?fmt(b.lives)+' LIVEs · Ø '+(b.avgZuschauer==null?'–':fmt(b.avgZuschauer))+' Zuschauer (Stichprobe)':'nicht belegt'],
@@ -585,6 +585,9 @@ function mount(el,api,opts={}){
    const t=p.masterProfile?.creatorType;return t==='Premium'?'Premium*':t==='Regular'?'Regulär*':'Typ ?';
  }
  function liveSeit(p){
+   // Reservierungen und ausgeblendete Profile können auch ohne aktuellen Raum vorliegen.
+   if(p.live===false)return 'beendet';
+   if(p.live!==true||liveUnclear(p))return 'Stand unklar';
    // FR-Suche: nur das Alter der Sichtung zeigen, nicht 'gerade live'
    if(p.frSuche&&Number.isFinite(p.seenAt))return 'gesichtet vor '+Math.max(0,Math.round((Date.now()-p.seenAt)/60000))+' min';
    /* Hotfix 7.1.5 (C4): "live seit HH:MM" mit Startzeit; ohne belegten Start die erste Sichtung,
@@ -628,7 +631,7 @@ function mount(el,api,opts={}){
  }
  function profile(p){
  let stats=[['Diamanten'/* Folgeauftrag P5: "berechnet" (7.1.9, Geschenke × Katalogpreis) steht in der Unterzeile */,p.live?diaVal(p):'–'/* Karten-Korrektur P2-1: gerundet "ca." */,'diamonds'],[p.measuredDuration?'Dauer bei Messung':'Dauer',p.live?time(p.minutes):'–','minutes'],['Zuschauer',p.live&&p.eyes!=null?fmt(p.eyes):'–'/* Folgeauftrag P4: Grund in der Unterzeile */,'eyes'],['Zuschauer gesamt',p.live&&p.views!=null?fmt(p.views):p.live&&Number.isFinite(p.viewsEst)?'ca. '+fmt(Math.round(p.viewsEst))+' (Schätzung laut Backstage)'/* 7.1.9: nie Messwert */:'–','views'],['Ø Zuschauer',p.live&&p.average!=null?fmt(p.average):p.live&&Number.isFinite(p.averageEst)?'ca. Ø '+fmt(Math.round(p.averageEst))+' (Schätzung laut Backstage)':'–'],['Aufrufe',fmt(p.live?p.plays:null)],['Liga',esc(p.league||p.detail?.official?.league||'–')]];
- show(`<div data-id="${esc(p.id)}">${bar('Creator-Profil')}<div class="bigperson">${avatar(p)}<div><h2>@${esc(p.handle)}</h2><small>${p.market==='FR'?'Frankreich':'Deutschland'} · ${label(p)} ${p.live?'· LIVE':''}</small></div></div>
+ show(`<div data-id="${esc(p.id)}">${bar('Creator-Profil')}<div class="bigperson">${avatar(p)}<div><h2>@${esc(p.handle)}</h2><small>${p.market==='FR'?'Frankreich':'Deutschland'} · ${label(p)} ${p.live?(liveUnclear(p)?'· LIVE unklar':'· LIVE'):''}</small></div></div>
  ${p.live?`${p.own?'<div id="preview"></div>':''/* 22.12.: kein Video-Platzhalter fuer fremde LIVEs */}${api.demo?'<small>Beispielprofil · simulierte LIVE-Daten</small>':(liveURL(p)?`<a href="${esc(liveURL(p))}" target="_blank" rel="noopener noreferrer" title="Externe Seite (TikTok)">LIVE öffnen · extern ${ic('ExternalLink',16)}</a>`:'<small>Kein gültiger TikTok-Link (Handle ungeprüft oder Stand unklar).</small>')+(testURL(p)?btn('room-test','LIVE ansehen','restore'):'')}`:''}
  ${/* Hotfix 7.1.5: Felder ohne Wert ausblenden (kompakt). Karten-Korrektur P2-3: Diamanten, Dauer,
    Zuschauer und Zuschauer gesamt bleiben immer stehen, fehlend "–" mit kurzem Grund; je Wert Messzeit (P1-2). */(stats=profileStats(p,stats)).length?`<div class="stats">${stats.map(([txt,val,sub,k])=>`<div><small>${txt}</small><strong${k==='diamonds'&&p.live&&p.diamonds!=null&&p.diamondsRounded?' title="gerundet"':''}>${val}</strong>${sub?`<small class="stand">${esc(sub)}</small>`:''}</div>`).join('')}</div>${unclearHint(p)}`:''}

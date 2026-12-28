@@ -435,3 +435,35 @@ test('TEAMCHECK: Banner nennt Quelle und Stand; Filterzeile ohne zusätzliche St
  assert.match(r,/Quelle vollständig · 3 von 3 LIVE · Stand 12:06/)
  app.destroy()
 })
+
+for(const [fall,stand,erwartet,quelle] of [
+  ['reserviert ohne Raum',{status:'mine',live:null,eligible:'unknown',session:undefined,minutes:null},'Stand unklar','nicht belegt'],
+  ['beendeter Raum',{status:'mine',live:false,eligible:'unknown',minutes:null,quelle:'master'},'beendet','Masterliste'],
+  ['veraltete FR-Sichtung',{live:null,frSuche:true,seenAt:1000,eligible:'unknown',quelle:'neu'},'Stand unklar','neu aus dem Feed'],
+  ['laufender Raum',{quelle:'backstage'},'live seit ','Backstage-Vorschlag']
+])test('Scouting-Profil · '+fall,async()=>{
+  const {app,click,resolve,nodes,profile,edits}=mount('zoe.js')
+  if(stand.frSuche)click('market-FR')
+  await resolve({...profile,...stand,market:stand.frSuche?'FR':'DE'})
+  click('profile',profile.id)
+  const html=nodes.dialog.innerHTML
+  assert.ok(html.includes('<small>LIVE</small><strong>'+erwartet))
+  assert.ok(html.includes('<small>Quelle</small><strong>'+quelle+'</strong>'))
+  assert.equal(edits.length,0)
+  app.destroy()
+})
+test('Scouting-Profil · Quellenausfall und Erholung im offenen Dialog',async()=>{
+  const {app,click,resolve,nodes,profile,edits}=mount('zoe.js')
+  await resolve();click('profile',profile.id)
+  nodes['[data-id]']={dataset:{id:profile.id}}
+  for(const feedOK of [false,true]){
+    app.refresh();await resolve(profile,{feedOK})
+    const html=nodes.dialog.innerHTML
+    assert.equal(html.includes('<small>LIVE</small><strong>Stand unklar'),!feedOK)
+    assert.equal(html.includes(' · LIVE</small>'),feedOK)
+    assert.equal(html.includes('<strong>geprüft frei</strong>'),feedOK)
+    assert.equal(html.includes('tiktok.com/@probe_de/live'),feedOK)
+  }
+  assert.equal(edits.length,0)
+  app.destroy()
+})
