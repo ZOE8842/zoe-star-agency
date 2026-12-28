@@ -18,7 +18,8 @@ import { revalidatePath } from "next/cache";
 import { requireAdmin } from "@/lib/supabase/auth-helpers";
 import { isMissingRelation, loadLiveData, selectInput } from "@/lib/live/data";
 import { hasLiveAccess } from "@/lib/live/access-once";
-import { CHECK_TTL_MS, TAKE_CHECK_TTL_MS, TAKE_ROOM_TTL_MS, TakeError, istFreiKandidat, validateTake, zoeTakeHandleOk } from "@/lib/live/selection";
+import { BOARD_FEED_TTL_MS, BOARD_SEEN_TTL_MS, CHECK_TTL_MS, TakeError, istFreiKandidat, validateZoeBoardTake, zoeTakeHandleOk } from "@/lib/live/selection";
+import { sourceState } from "@/lib/live/view";
 import { loadHides, zoeQueryData, type QueryOutcome } from "@/lib/zoe-ui/server";
 import {
   DECIDE_MESSAGES,
@@ -185,11 +186,13 @@ export async function zoeDecide(raw: unknown): Promise<DecideOutcome> {
     if (expectRoom === undefined || expectSession === undefined) {
       return { ok: false, message: "Nichts bestätigt, keine Prüfung angefordert: Stand veraltet oder LIVE nicht mehr belegt. Bitte neu laden." };
     }
-    // Gruen: wie decideLive (scouting/live/actions.ts) frische LIVE- und
-    // Einladbarkeitspruefung NACH der serverseitigen Anforderung verlangen.
+    // Die neue App verwendet dieselben Belege wie die Liste „geprüft frei“.
     const now = Date.now();
     const data = await loadLiveData(supabase, now);
     if (!data.connected || data.problem) return { ok: false, message: "Noch nicht verbunden." };
+    if (sourceState(data.health, "scout_feed", market, now, BOARD_FEED_TTL_MS) !== "ok") {
+      return { ok: false, message: "Der LIVE-Feed ist nicht aktuell. Nichts reserviert." };
+    }
     const room = data.rooms
       .filter((r) => r.market === market && r.id === id)
       // Pruefer-P3: gleicher Tie-Break wie buildCandidates (bei gleichem at gewinnt die groessere Raum-ID)
@@ -206,28 +209,23 @@ export async function zoeDecide(raw: unknown): Promise<DecideOutcome> {
     if (!zoeTakeHandleOk(room.row.handle)) {
       return { ok: false, message: "Profilname der aktuellen LIVE-Sitzung ungültig. Nichts bestätigt und keine Prüfung angefordert." };
     }
-    const requestedAt = room.row.check_requested_at ? Date.parse(room.row.check_requested_at) : null;
-    // A slow checker may finish just after five minutes. Validate its result
-    // before replacing the request timestamp. Both 3-minute proof limits still apply.
-    let ready = false;
-    if (requestedAt !== null && Number.isFinite(requestedAt)) {
-      try {
-        validateTake(
-          { ...selectInput(data, market, now), roomTTL: TAKE_ROOM_TTL_MS, checkTTL: TAKE_CHECK_TTL_MS },
-          { id, market, room: roomId, start: room.start },
-          requestedAt,
-          "zoe",
-        );
-        ready = true;
-      } catch (e) {
-        if (!(e instanceof TakeError)) throw e;
-        if (e.reason !== "not_fresh") return { ok: false, message: DECIDE_MESSAGES.bad_request };
-        if (now - requestedAt <= CHECK_TTL_MS) {
-          return { ok: false, message: `Noch keine frische LIVE- und Einladbarkeitsprüfung nach der Anforderung um ${hhmm(requestedAt)} Uhr.`, retry: "pruefung" };
-        }
-      }
+    if (room.live !== true || !Number.isSafeInteger(room.at) || room.at > now || now - room.at > BOARD_SEEN_TTL_MS) {
+      return { ok: false, message: "Der Raum ist nicht mehr als LIVE bestätigt. Nichts reserviert." };
     }
-    if (!ready) {
+    const input = selectInput(data, market, now, "board");
+    try {
+      validateZoeBoardTake(input, { id, market, room: roomId, start: room.start });
+    } catch (e) {
+      if (!(e instanceof TakeError)) throw e;
+      if (e.reason !== "not_fresh") return { ok: false, message: DECIDE_MESSAGES.bad_request };
+      const current = input.checks.filter(c => c.market === market && c.id === id).sort((a,b) => b.at - a.at)[0];
+      if (current && current.at >= room.start && current.eligible === false) {
+        return { ok: false, message: "Das Profil ist laut letzter Prüfung nicht einladbar. Nichts reserviert." };
+      }
+      const requestedAt = room.row.check_requested_at ? Date.parse(room.row.check_requested_at) : null;
+      if (requestedAt !== null && Number.isFinite(requestedAt) && now - requestedAt <= CHECK_TTL_MS) {
+        return { ok: false, message: `Prüfung um ${hhmm(requestedAt)} Uhr angefordert. Noch keine gültige Zusage für diesen Raum.`, retry: "pruefung" };
+      }
       const { data: requested, error } = await supabase.rpc("live_request_check", { p_market: market, p_room_id: roomId });
       if (error?.message === "check_block_full" || error?.message === "check_hour_full") {
         const zeitraum = error.message === "check_hour_full" ? "für die letzte Stunde" : "für diesen Prüfblock";
@@ -238,7 +236,7 @@ export async function zoeDecide(raw: unknown): Promise<DecideOutcome> {
       }
       return {
         ok: false,
-        message: "Frische Prüfung angefordert. „Zu mir“ klappt, sobald LIVE-Status und Einladbarkeit danach neu gemeldet sind.",
+        message: "Prüfung angefordert. Noch nicht reserviert. Es fehlt eine gültige positive Prüfung für diesen LIVE-Raum.",
         retry: "pruefung",
       };
     }
@@ -248,7 +246,7 @@ export async function zoeDecide(raw: unknown): Promise<DecideOutcome> {
     p_creator_id: id,
     p_market: rpcMarket,
     p_room_id: roomId,
-    p_action: plan.action,
+    p_action: plan.action === "green" ? "green_zoe" : plan.action,
     p_expected_version: plan.expectedVersion,
   });
   if (error) {

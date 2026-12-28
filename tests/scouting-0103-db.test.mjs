@@ -62,6 +62,65 @@ async function seed(pg, id, room, {checkAgeS = 5, reqAgeS = 30, master = true, t
     [id, room, checkAgeS])
 }
 
+test('0107 · nur ZOE, erneute Anforderung, beide Märkte, dieselbe Sitzung und Rückweg', async t=>{
+  const {pg,decide}=await db()
+  t.after(()=>pg.close())
+  const sql=name=>readFileSync(new URL('../supabase/entwurf/'+name+'_ENTWURF.sql',import.meta.url),'utf8')
+  const up=sql('0107_zoe_bestaetigen'), down=sql('0107_zoe_bestaetigen_rueckweg')
+  const signature=async()=>(await pg.query("select prosrc,proacl::text acl,prosecdef,proowner,proconfig,provolatile from pg_proc where oid='public.live_decide(text,text,text,text,integer)'::regprocedure")).rows[0]
+  await pg.exec(sql('0103_scouting_c2_c6'))
+  await assert.rejects(pg.exec(up),/unerwartete Fassung/)
+  await pg.exec('rollback')
+  await pg.exec(readFileSync(new URL('fixtures/0106_reservieren_ausblenden.sql',import.meta.url),'utf8'))
+  const before=await signature()
+  await pg.exec(up)
+  const after=await signature()
+  assert.notEqual(after.prosrc,before.prosrc)
+  assert.deepEqual({...after,prosrc:before.prosrc},before)
+  await assert.rejects(pg.exec(up),/unerwartete Fassung/)
+  await pg.exec('rollback')
+  let k=9000
+  await pg.exec('begin')
+  async function add(market='DE',label='neu',team=false){
+    const room=String(++k), id='p'+room
+    await seed(pg,id,room,{master:label==='master',team,reqAgeS:1,checkAgeS:319})
+    await pg.query(`update public.live_rooms set market=$1, labels=$2, started_at=now()-interval '45 minutes',
+      first_seen_at=now()-interval '40 minutes', status_at=greatest(now()-interval '896 seconds',
+      date_trunc('day',now() at time zone 'Europe/Berlin') at time zone 'Europe/Berlin') where creator_id=$3`,
+      [market,label==='master'?[]:[label],id])
+    await pg.query('update public.live_eligibility_checks set market=$1 where creator_id=$2',[market,id])
+    return {room,id,run:(uid=A,action='green_zoe')=>decide(uid,id,action,0,room,market)}
+  }
+  for(const market of ['DE','FR'])for(const label of ['master','neu','backstage']){
+    const r=await add(market,label)
+    assert.equal((await r.run(A,'green')).reason,'live_not_fresh')
+    assert.equal((await r.run()).ok,true)
+    assert.equal((await r.run(B)).reason,'already_decided')
+  }
+  assert.equal((await (await add('DE','neu',true)).run()).reason,'not_candidate')
+  assert.equal((await (await add('DE','fremd')).run()).reason,'not_candidate')
+  for(const [table,change,reason] of [
+    ['rooms',"status='ended'",'live_not_fresh'],['rooms',"status_at=now()-interval '901 seconds'",'live_not_fresh'],
+    ['eligibility_checks',"checked_at=now()-interval '1501 seconds'",'check_not_fresh'],
+    ['eligibility_checks',"room_id='42'",'check_not_fresh'],['eligibility_checks',"result='not_eligible'",'check_not_fresh'],
+    ['rooms',"started_at=now()-interval '1 minute',status_at=now()",'check_not_fresh']
+  ]){
+    const r=await add()
+    await pg.query('update public.live_'+table+' set '+change+' where creator_id=$1',[r.id])
+    assert.equal((await r.run()).reason,reason,change)
+  }
+  const r=await add()
+  await pg.query("update public.live_rooms set check_requested_at=null where creator_id=$1",[r.id])
+  await pg.query("update public.live_eligibility_checks set checked_at=now()-interval '25 minutes' where creator_id=$1",[r.id])
+  assert.equal((await r.run()).ok,true)
+  const moved=await add()
+  await pg.query("insert into public.live_rooms(market,room_id,creator_id,handle,handle_seen_at,first_seen_at,status,status_at,source) values ('DE','9533',$1,'neu',now(),now(),'live',now(),'scout_feed')",[moved.id])
+  assert.equal((await moved.run()).reason,'live_not_fresh')
+  await pg.exec('rollback')
+  await pg.exec(down)
+  assert.deepEqual(await signature(),before)
+})
+
 test('0103 · C2/C6, Sperre je Creator, Frische, Alarme, Rechte und Rückweg', async (t) => {
   const d = await db()
   const pg = d.pg

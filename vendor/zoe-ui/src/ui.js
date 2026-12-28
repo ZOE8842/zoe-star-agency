@@ -230,6 +230,15 @@ function mount(el,api,opts={}){
  function nichtBestaetigbar(p){return p?.bestaetigung==='nicht_freigeschaltet'}
  /* Codex P2-3: vor jedem state "mine" (auch Rueckgaengig) zusaetzlich der aktuell geladene Profilzustand */
  function mineGesperrt(p){const cur=result?.items?.find(i=>i.id===p?.id&&i.market===p?.market);return nichtBestaetigbar(p)||nichtBestaetigbar(cur)}
+ function bestaetigungsHinweis(p){
+ if(p.hidden||p.status!=='active'||p.own||nichtBestaetigbar(p))return '';
+ const now=Date.now();
+ if(p.live!==true)return 'Kein aktueller LIVE-Status. Eine Reservierung ist gerade nicht möglich.';
+ if(Number.isFinite(p.seenAt)&&(now-p.seenAt>15*60000||p.seenAt>now))return 'LIVE-Sichtung nicht mehr aktuell. Bitte lade die Liste neu.';
+ if(p.eligible!=='free')return p.eligible==='bound'?'Laut letzter Prüfung nicht einladbar.':'Eine gültige positive Prüfung für diesen Raum fehlt.';
+ if(Number.isFinite(p.checkedAt)&&(now-p.checkedAt>25*60000||p.checkedAt>now))return 'Die Prüfung ist nicht mehr aktuell. Bitte lade die Liste neu.';
+ return '';
+ }
  function decisions(p,wide=false){
  if(p.own||!p.id)return '';
  const off=p.status==='off',mine=p.status==='mine',id=esc(p.id);
@@ -448,7 +457,7 @@ function mount(el,api,opts={}){
  ${api.demo?'':supportBlock(p,result?.supportState,result?.supportRoomWs)}
  ${!p.own?pruefPanel(p)+(p.masterProfile?masterProfilePanel(p.masterProfile):''):''}
  ${creatorDetailPanel(p.detail,result?.supportState,result?.supportRoomWs)}
- ${!p.own?`<div class="foot">${decisions(p,true)}${/* ZOE 1.4: globales Deaktivieren nur in der Masterliste, eigene Admin-Aktion mit Begründung */view==='master'&&api.global&&p.status==='active'&&!p.hidden?btn('confirm-off',ic('X',16)+'Global deaktivieren …','restore'):''}<small>${p.status==='off'?'Globaler Ausschluss. Nur manuelles Aktivieren hebt ihn auf.':p.status==='mine'?'Gib das Profil zuerst frei, bevor du es persönlich ausblendest.':p.status==='taken'?'Von jemand anderem reserviert.':nichtBestaetigbar(p)?'„Ablehnen“ gilt nur für dich. Für Profile außerhalb der Masterliste ist die Bestätigung noch nicht freigeschaltet.':'„Ablehnen“ gilt nur für dich, alle anderen sehen das Profil weiter. „Bestätigen“ reserviert es für dich allein.'}</small></div>`:''}</div>`);
+ ${!p.own?`<div class="foot">${decisions(p,true)}${/* ZOE 1.4: globales Deaktivieren nur in der Masterliste, eigene Admin-Aktion mit Begründung */view==='master'&&api.global&&p.status==='active'&&!p.hidden?btn('confirm-off',ic('X',16)+'Global deaktivieren …','restore'):''}<small>${p.status==='off'?'Globaler Ausschluss. Nur manuelles Aktivieren hebt ihn auf.':p.status==='mine'?'Gib das Profil zuerst frei, bevor du es persönlich ausblendest.':p.status==='taken'?'Von jemand anderem reserviert.':nichtBestaetigbar(p)?'„Ablehnen“ gilt nur für dich. Für Profile außerhalb der Masterliste ist die Bestätigung noch nicht freigeschaltet.':bestaetigungsHinweis(p)||'„Ablehnen“ gilt nur für dich, alle anderen sehen das Profil weiter. „Bestätigen“ reserviert es für dich allein.'}</small></div>`:''}</div>`);
  if(p.live&&p.own)cleanVideo=api.attachPreview?.($('#preview'),p);   /* 22.12.: fremde LIVEs nur extern */
  }
  const line=(a,k,title,sub)=>btn(a,`${ic(k,21)}<div><strong>${title}</strong><small>${sub}</small></div>${ic('ChevronRight',18)}`,'line');
@@ -1049,7 +1058,7 @@ const restKeys=OV_KEYS.filter(k=>!replaced(k)&&k!=='liveNow'),rest=d?tilesFor(re
    el.innerHTML='<div class="sub"><strong>@'+esc(original.handle)+'</strong> · '+esc(text)+(cancel?' '+btn('cancel-take','Abbrechen','filter'):'')+'</div>';
  };
  /* 00 (Oberchat 23.12.): ehrlich, solange die Fristen nicht angepasst sind (Fenster heute 0 s) */
- const waiting='Prüfung angefordert. Noch nicht reserviert. Das kann mehr als 10 Minuten dauern und gelingt mit den aktuellen Prüffristen oft nicht. App offen lassen und in dieser Ansicht bleiben. Eine andere Entscheidung, ein Ansichts- oder Marktwechsel beendet das Warten.';
+ const waiting='Prüfung angefordert. Noch nicht reserviert. Das kann mehr als 10 Minuten dauern. App offen lassen und in dieser Ansicht bleiben. Eine andere Entscheidung, ein Ansichts- oder Marktwechsel beendet das Warten.';
  const capacity='Warte auf einen freien Prüfplatz. Keine neue Prüfung angefordert und nichts reserviert. Diese Ansicht offen lassen. Die App versucht es alle 30 Sekunden, bis zu 25 Minuten insgesamt.';
  let blocked=grund==='platz';
  showWait(blocked?capacity:waiting);

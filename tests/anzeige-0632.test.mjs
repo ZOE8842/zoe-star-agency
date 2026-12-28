@@ -150,6 +150,18 @@ async function mount(item) {
 const item = (extra) => ({id: 'sec1', market: 'DE', handle: 'anna', live: true, eligible: 'free', status: 'active', version: 0, own: false,
   takeRoom: '123456789', session: now, quelle: 'neu', ...extra})
 
+test('ZOE-Profil erläutert veraltete oder negative Belege direkt bei der Entscheidung', async () => {
+  for(const [extra,hint] of [[{seenAt:Date.now()-901000},/LIVE-Sichtung nicht mehr aktuell/],
+    [{checkedAt:Date.now()-1501000},/Die Prüfung ist nicht mehr aktuell/],
+    [{eligible:'bound'},/nicht einladbar/],[{live:false},/Kein aktueller LIVE-Status/],
+    [{status:'taken'},/Von jemand anderem reserviert/]]){
+    const ui=await mount(item(extra))
+    await ui.click('profile')
+    assert.match(ui.dialog(),hint)
+    assert.equal(ui.calls.length,0)
+  }
+})
+
 test('UI: explizite Sperre aus älterer Antwort unterbindet die Aktion', async () => {
   const ui = await mount(item({bestaetigung: 'nicht_freigeschaltet'}))
   await ui.click('profile')

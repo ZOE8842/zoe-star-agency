@@ -1318,8 +1318,8 @@ export const DECIDE_MESSAGES: Record<string, string> = {
   room_unknown: "Kein Raum mit dieser ID im Datenstand.",
   not_candidate: "Das Profil gehört zum eigenen Team oder der aktuelle Raum ist keiner Scouting-Quelle zugeordnet (Masterliste, neuer Feed-Treffer oder Backstage).",
   check_not_requested: "Es liegt keine Prüf-Anforderung vor.",
-  live_not_fresh: "Kein frischer LIVE-Status nach der Prüf-Anforderung.",
-  check_not_fresh: "Keine frische, positive Einladbarkeitsprüfung nach der Prüf-Anforderung.",
+  live_not_fresh: "Der Raum ist nicht mehr als LIVE bestätigt. Nichts reserviert.",
+  check_not_fresh: "Für diesen Raum fehlt eine gültige positive Prüfung. Nichts reserviert.",
   not_owner: "Diese Reservierung gehört jemand anderem. Nur der Besitzer kann sie zurückgeben.",
   taken: "Schon von jemand anderem reserviert. Ansicht wird neu geladen.",
   // ZOE 1.4 / Entwurf 0071 v1.1 (live_admin_global)

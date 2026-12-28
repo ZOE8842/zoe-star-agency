@@ -29,7 +29,8 @@ export const BOARD_ROOM_TTL_MS = 360_000 - 1;
 // und frisch geprueft -> 0 freie in der App trotz 18-23 freier je Lauf. Nur fuer die ANZEIGE:
 //   * Sichtung gilt 15 Min. (Takt 5 Min. x Stichprobe), Pruefung 25 Min. (Takt bis 20 Min. + Puffer)
 //   * Feed-Zustand gilt 11 Min. (ein ausgefallener Lauf macht nicht alles "unklar")
-// Unveraendert streng: Uebernahme/Bestaetigung (TAKE_*), neue Pruefauftraege (BOARD_ROOM_TTL_MS).
+// Die neue ZOE-App bestätigt nach dem Anzeigestand. Standardweg (TAKE_*) und
+// neue Prüfaufträge (BOARD_ROOM_TTL_MS) behalten ihre eigenen Fristen.
 export const BOARD_SEEN_TTL_MS = 15 * 60_000;
 export const BOARD_CHECK_TTL_MS = 25 * 60_000;
 export const BOARD_FEED_TTL_MS = 11 * 60_000;
@@ -272,8 +273,8 @@ export function zoeTakeHandleOk(handle: unknown): boolean {
   return /^[a-z0-9._]{2,24}$/.test(h) && !h.endsWith(".");
 }
 
-// Innerhalb der Server-Aktion erneut ausfuehren. requestTime ist der
-// serverseitige Zeitpunkt der Pruef-Anforderung, nie ein Wert aus dem Browser.
+// Innerhalb der Server-Aktion erneut ausfuehren. Die Untergrenze kommt aus
+// dem Serverstand (Standard: Prüfanforderung, ZOE-Board: Sitzungsbeginn).
 // Gespeichert wird danach exklusiv unter der stabilen Creator-ID (live_decide).
 export function validateTake<R extends RoomRecord>(
   ctx: SelectInput<R>,
@@ -300,6 +301,15 @@ export function validateTake<R extends RoomRecord>(
     throw new TakeError("not_candidate", "Room is not a confirmable candidate");
   }
   return { creator: live.id, room: live.room, market: live.market, checked: live.checked };
+}
+
+// Derselbe Select wie für „geprüft frei“. Eine spätere Turnusanforderung
+// ist kein neues Ergebnis und darf ein vorhandenes nicht entwerten.
+export function validateZoeBoardTake<R extends RoomRecord>(ctx: SelectInput<R>, target: TakeRequest) {
+  return validateTake(
+    { ...ctx, roomTTL: BOARD_SEEN_TTL_MS, checkTTL: BOARD_CHECK_TTL_MS, nurFreiKandidaten: true },
+    target, target.start, "zoe",
+  );
 }
 
 /** Bestehende Regel für Aufrufer außerhalb der neuen Scouting-App. */

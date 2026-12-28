@@ -55,18 +55,20 @@ test('ui.js: nicht gefunden = warten; gefunden aber anderer Stand = Abbruch; Mar
   assert.match(ui, /search:original\.handle,order:'name',only:false,support:'all',offset:0,limit:48/)
   // Quelle und Bundle gleich (nur Zeilenenden)
   const bundle = read('public/zoe-ui/zoe.js')
-  assert.ok(bundle.includes("const waiting='Prüfung angefordert. Noch nicht reserviert. Das kann mehr als 10 Minuten dauern und gelingt mit den aktuellen Prüffristen oft nicht."))
+  assert.ok(bundle.includes("const waiting='Prüfung angefordert. Noch nicht reserviert. Das kann mehr als 10 Minuten dauern."))
   assert.doesNotMatch(ui, /Bestätigung folgt automatisch/)       // kein Versprechen einer baldigen Bestaetigung
-  assert.match(read('components/zoe-ui/ZoeOverlay.tsx'), /zoe\.js\?v=teamstand-118-2812/)
+  assert.match(read('components/zoe-ui/ZoeOverlay.tsx'), /zoe\.js\?v=bestaetigen-2812/)
 })
 
 test('zoeDecide: frisches verspaetetes Ergebnis wird erst geprueft, bevor die Anforderung erneuert wird', () => {
   const a = read('app/portal/admin/zoe/actions.ts')
-  const i = a.indexOf('let ready = false;')
+  const i = a.indexOf('const input = selectInput(data, market, now, "board");')
   assert.ok(i > 0)
   const block = a.slice(i, a.indexOf('const { data: res, error } = await supabase.rpc("live_decide"', i))
-  assert.ok(block.indexOf('validateTake(') < block.indexOf('live_request_check'))
-  assert.match(block, /roomTTL: TAKE_ROOM_TTL_MS, checkTTL: TAKE_CHECK_TTL_MS/)   // 3-Minuten-Grenzen bleiben
+  assert.ok(block.indexOf('validateZoeBoardTake(') < block.indexOf('live_request_check'))
+  assert.match(read('lib/live/selection.ts'), /roomTTL: BOARD_SEEN_TTL_MS, checkTTL: BOARD_CHECK_TTL_MS/)
+  assert.match(a, /plan.action === "green" \? "green_zoe" : plan.action/)
+  assert.doesNotMatch(block.slice(0,block.indexOf('validateZoeBoardTake(')), /check_requested_at/)
 })
 
 test('Codex/Pruefer-P2: automatische Bestaetigung bindet sich an Raum/Sitzung, ausgeblendet wird nie zugeordnet', () => {
