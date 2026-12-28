@@ -853,7 +853,13 @@ export function teamStandAll(data: Pick<LiveData, "health" | "healthNotes">, now
       : now - at > TEAM_LIVE_STALE_MS ? "alt"
       : rows.length === 1 && teamTeilstand(data, market, at) ? "teilstand"
       : row!.state === "ok" ? "ok" : "alt";
-    return { market, at, ageMin, state };
+    // 118b (Codex out157): wie sourceState auch eine Zeile market "ALL" beachten. Ein ALL-Fehler oder eine
+    // ALL-Sperre, die NEUER ist als die Meldung des Markts, gilt als Fehlschlag. Ein ALL-Erfolg belegt keinen
+    // Marktstand und ändert weder Zustand noch Zeit.
+    const rep = row?.reportedAt ?? -Infinity;
+    const allFail = data.health.some((h) => h.service === "backstage_team_live" && h.market === "ALL" &&
+      (h.state === "error" || h.state === "blocked") && typeof h.reportedAt === "number" && h.reportedAt <= now && h.reportedAt > rep);
+    return { market, at, ageMin, state: allFail ? "fehler" : state };
   });
 }
 

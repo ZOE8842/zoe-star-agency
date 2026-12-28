@@ -101,3 +101,17 @@ test('Codex p118: ausgeliefertes Bundle enthält die Anzeige (Kennung und Bundle
   assert.match(b,/u7-teamstand/)
 })
 
+test('118b: Zeile ALL wie in sourceState – neuere ALL-Sperre/-Fehler = fehler, ältere oder ALL ok ändern nichts',()=>{
+  const all=(state,rep)=>({service:'backstage_team_live',market:'ALL',state,lastSuccessAt:null,lastErrorAt:rep,lastErrorKind:null,reportedAt:rep})
+  const de=row('DE','ok',min(2),{reportedAt:min(2)})
+  for(const st of ['blocked','error']){
+    const neu=teamStandAll({health:[de,all(st,min(1))],healthNotes:[]},now)
+    assert.deepEqual(of(neu,'DE'),{market:'DE',at:min(2),ageMin:2,state:'fehler'},st)
+    assert.equal(of(neu,'FR').state,'fehler',st+': ohne eigene Marktzeile gilt der ALL-Fehler')
+    assert.equal(of(teamStandAll({health:[de,all(st,min(3))],healthNotes:[]},now),'DE').state,'ok',st+' älter als DE-Bericht')
+  }
+  const ok=teamStandAll({health:[de,{...all('ok',min(1)),lastSuccessAt:min(1)}],healthNotes:[]},now)
+  assert.deepEqual(of(ok,'DE'),{market:'DE',at:min(2),ageMin:2,state:'ok'})
+  assert.deepEqual(of(ok,'FR'),{market:'FR',at:null,ageMin:null,state:'unbekannt'})
+})
+
