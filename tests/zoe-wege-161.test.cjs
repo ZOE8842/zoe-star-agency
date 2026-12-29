@@ -452,18 +452,52 @@ for(const [fall,stand,erwartet,quelle] of [
   assert.equal(edits.length,0)
   app.destroy()
 })
-test('Scouting-Profil · Quellenausfall und Erholung im offenen Dialog',async()=>{
-  const {app,click,resolve,nodes,profile,edits}=mount('zoe.js')
-  await resolve();click('profile',profile.id)
+test('Scouting-Profil · Marktstörung, Filter und Erholung im offenen Dialog',async()=>{
+  const {app,click,resolve,nodes,profile,edits,loads}=mount('zoe.js')
+  const frisch={...profile,seenAt:Date.now(),checkedAt:Date.now(),quelle:'master'}
+  await resolve(frisch);click('profile',profile.id)
   nodes['[data-id]']={dataset:{id:profile.id}}
-  for(const feedOK of [false,true]){
-    app.refresh();await resolve(profile,{feedOK})
+  app.refresh();loads.at(-1).reject(Error('mock'));await tick()
+  const ausfall=nodes.dialog.innerHTML
+  assert.match(ausfall,/Deutschland · Zuletzt frei · LIVE unklar/)
+  assert.match(ausfall,/Ohne aktuellen Feed ist keine Reservierung möglich/)
+  assert.doesNotMatch(ausfall,/reserviert es für dich allein|tiktok\.com\/@probe_de\/live|kein aktueller Raumbeleg/)
+  for(const flags of [{feedOK:false},{feedOK:false,feedState:'stale'},
+                      {sourceOK:false,feedState:'ok',feedOK:false},{feedState:'unreachable',feedOK:false}]){
+    app.refresh();await resolve(frisch,flags)
     const html=nodes.dialog.innerHTML
-    assert.equal(html.includes('<small>LIVE</small><strong>Stand unklar'),!feedOK)
-    assert.equal(html.includes(' · LIVE</small>'),feedOK)
-    assert.equal(html.includes('<strong>geprüft frei</strong>'),feedOK)
-    assert.equal(html.includes('tiktok.com/@probe_de/live'),feedOK)
+    assert.match(html,/Deutschland · Zuletzt frei · LIVE unklar/)
+    assert.match(html,/<strong>zuletzt geprüft frei<\/strong>/)
+    assert.match(html,/<small>LIVE<\/small><strong>LIVE-Quelle für diesen Markt unklar/)
+    assert.match(html,/data-a="mine"[^>]*>.*?<span>Bestätigen<\/span>/)
+    assert.match(html,/Ohne aktuellen Feed ist keine Reservierung möglich/)
+    assert.doesNotMatch(html,/reserviert es für dich allein|tiktok\.com\/@probe_de\/live|kein aktueller Raumbeleg/)
   }
+  app.refresh();await resolve(frisch,{feedState:'ok',feedOK:false})
+  const filter=nodes.dialog.innerHTML
+  assert.match(filter,/Deutschland · Frei · LIVE<\/small>/)
+  assert.match(filter,/<strong>geprüft frei<\/strong>/)
+  assert.match(filter,/Persönlicher Filter nicht verfügbar/)
+  assert.match(filter,/data-a="mine"/)
+  assert.doesNotMatch(filter,/Zuletzt frei|LIVE-Quelle für diesen Markt unklar|reserviert es für dich allein|tiktok\.com\/@probe_de\/live/)
+  app.refresh();await resolve(frisch,{feedState:'ok',feedOK:true})
+  const erholt=nodes.dialog.innerHTML
+  assert.match(erholt,/Deutschland · Frei · LIVE<\/small>/)
+  assert.match(erholt,/reserviert es für dich allein/)
+  assert.match(erholt,/tiktok\.com\/@probe_de\/live/)
+  assert.doesNotMatch(erholt,/Zuletzt frei|Persönlicher Filter nicht verfügbar/)
+  assert.equal(edits.length,0)
+  app.destroy()
+})
+for(const live of [false,null])test('Scouting-Profil · kein laufender Raum bei aktueller Marktquelle '+live,async()=>{
+  const {app,click,resolve,nodes,profile,edits}=mount('zoe.js')
+  await resolve({...profile,live,minutes:null},{feedState:'ok',feedOK:true})
+  click('profile',profile.id)
+  const html=nodes.dialog.innerHTML
+  assert.match(html,/Deutschland · Zuletzt frei/)
+  assert.match(html,/Kein aktueller LIVE-Status/)
+  assert.match(html,live===false?/<strong>beendet<\/strong>/:/kein aktueller Raumbeleg/)
+  assert.doesNotMatch(html,/LIVE-Quelle für diesen Markt unklar|reserviert es für dich allein/)
   assert.equal(edits.length,0)
   app.destroy()
 })
