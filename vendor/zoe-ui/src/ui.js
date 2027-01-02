@@ -126,7 +126,7 @@ function mount(el,api,opts={}){
  const limit=24;
  const photo=p=>p.photo!=null&&api.demo?`<span class="portrait" style="--x:${p.photo%4*100/3}%;--y:${Math.floor(p.photo/4)*50}%"></span>`:p.avatar&&/^https:\/\//.test(p.avatar)?`<img class="portrait" src="${esc(p.avatar)}" alt="" referrerpolicy="no-referrer">`:`<span class="portrait placeholder">${esc(p.handle.slice(0,2).toUpperCase())}</span>`;
  const avatar=p=>`<span class="avatar">${photo(p)}</span>`;
- const label=p=>p.status==='off'?'Deaktiviert':p.status==='mine'?'Mir zugeordnet':p.status==='taken'?'Reserviert':p.eligible==='free'&&nurZuletztFrei(p)?'Zuletzt frei':positivOhneFreigabe(p)?'Positiv geprüft · kein Frei-Kandidat'/* ANZEIGE-0632 */:({own:'Agentur',bound:'Gebunden',free:'Frei',unknown:'Prüfung offen'})[p.eligible]||'Prüfung offen';
+ const label=p=>p.status==='off'?'Deaktiviert':p.status==='mine'?'Mir zugeordnet':p.status==='taken'?'Reserviert':p.eligible==='free'&&nurZuletztFrei(p)?'Zuletzt frei':positivOhneFreigabe(p)?'Positiv geprüft · kein Frei-Kandidat'/* ANZEIGE-0632 */:({own:'Agentur',bound:'Nicht einladbar',free:'Frei',unknown:'Prüfung offen'})[p.eligible]||'Prüfung offen';
  const cls=p=>p.eligible==='free'&&p.status==='active'?'green':'';
  /* ZOE-1.1 U1 (ersetzt ZOE-Patch P2 und den generierten Stern): eine Markenstelle, nur Originalbild je Land */
  const brand=()=>agencyHome(market);
@@ -318,7 +318,7 @@ function mount(el,api,opts={}){
    const positiv=positivOhneFreigabe(p),zeit=positiv?p.pruefung.at:p.checkedAt;
    const at=Number.isFinite(zeit)?new Date(zeit).toLocaleTimeString('de-DE',{timeZone:'Europe/Berlin',hour:'2-digit',minute:'2-digit'})+' Uhr':'–';
    const seen=Number.isFinite(p.seenAt)?new Date(p.seenAt).toLocaleTimeString('de-DE',{timeZone:'Europe/Berlin',hour:'2-digit',minute:'2-digit'})+' Uhr':'–';
-   const rows=[['Status',p.eligible==='free'?(nurZuletztFrei(p)?'zuletzt geprüft frei':'geprüft frei'):p.eligible==='bound'?'nicht frei':positiv?pruefStatus(p)[1]:'Prüfung offen'],['Geprüft um',at],
+   const rows=[['Status',p.eligible==='free'?(nurZuletztFrei(p)?'zuletzt geprüft frei':'geprüft frei'):p.eligible==='bound'?'nicht einladbar':positiv?pruefStatus(p)[1]:'Prüfung offen'],['Geprüft um',at],
      ['Einladungsart (Prüfung)',p.invitation==='premium'?'Premium':p.invitation==='regular'?'Regulär':'nicht gemeldet'],['Quelle',p.quelle==='master'?'Masterliste':p.quelle==='neu'?'neu aus dem Feed':p.quelle==='backstage'?'Backstage-Vorschlag':'nicht belegt'],
      ['Zuletzt gesichtet',seen],['LIVE',liveSeit(p)]];
    const b=p.beobachtet,bSeit=b&&Number.isFinite(b.seit)?new Date(b.seit).toLocaleDateString('de-DE',{timeZone:'Europe/Berlin',day:'2-digit',month:'2-digit'}):'';
@@ -420,7 +420,7 @@ function mount(el,api,opts={}){
    /* ANZEIGE-0632: positiv geprueft, aber kein Frei-Kandidat (reiner Backstage-Vorschlag) */
    if(positivOhneFreigabe(p))return ['kein','Positiv geprüft · kein Frei-Kandidat'];
    if(p.eligible==='free')return ['frei','frei · '+(p.invitation==='premium'?'Premium':p.invitation==='regular'?'Regulär':'Typ unbekannt')];
-   if(p.eligible==='bound')return ['bound','nicht frei'];
+   if(p.eligible==='bound')return ['bound','nicht einladbar'];
    return ['offen','Prüfung fehlt'];
  }
  // Update 7: eine Zeile je Creator. Tippen oeffnet das Detail, dort LIVE öffnen / Bestätigen / Ablehnen.

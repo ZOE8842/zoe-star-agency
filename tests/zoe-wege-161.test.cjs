@@ -14,6 +14,21 @@ function mount(file,roomTest=false,timers={}){
  const resolve=async(p=profile,flags={})=>{loads.at(-1).resolve({counts:{live:1,own:0,master:1,watch:1},total:p?1:0,items:p?[p]:[],summary:{asOf:'10:00'},feedOK:true,...flags});await tick()}
  return {app,click,nodes,loads,resolve,path,profile,edits}
 }
+test('Ausgeblendete Profile mit negativer Prüfung haben keine belegte Agenturbindung',async()=>{
+ const {app,click,loads,resolve,profile,nodes,edits}=mount('zoe.js')
+ await resolve()
+ click('go-hidden')
+ assert.equal(loads.at(-1).view,'hidden')
+ await resolve({...profile,hidden:true,eligible:'bound'})
+ assert.match(nodes['#results'].innerHTML,/Nicht einladbar/)
+ assert.doesNotMatch(nodes['#results'].innerHTML,/\bgebunden\b/i)
+ click('profile',profile.id)
+ assert.ok(nodes.dialog.open)
+ assert.match(nodes.dialog.innerHTML,/Deutschland · Nicht einladbar/)
+ assert.doesNotMatch(nodes.dialog.innerHTML,/\bgebunden\b/i)
+ assert.equal(edits.length,0)
+ app.destroy()
+})
 for(const file of ['zoe.js','scout-1.1.js']){
  test(file+' Länderwechsel und Fehler ohne fremde Daten',async()=>{
    const {app,click,nodes,loads,resolve,path}=mount(file)
