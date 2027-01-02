@@ -19,7 +19,11 @@ async function mount(flags = {}, start = "live") {
   }
   const root = node(), dialog = nodes.dialog = node();
   const body = node();
-  dialog.querySelector = k => k === "[data-supporter-body]" && dialog.innerHTML?.includes("data-supporter-body") ? body : null;
+  const marks = node(), state = node();
+  dialog.querySelector = k => {
+    if (!dialog.innerHTML?.includes(k.slice(1,-1))) return null;
+    return {"[data-supporter-body]":body,"[data-markings]":marks,"[data-markings-state]":state}[k] || null;
+  };
   const store = {getItem: () => null, setItem(){}};
   const window = { addEventListener(){}, removeEventListener(){}, dispatchEvent(){}, scrollTo(){},
     sessionStorage: store, localStorage: store, location: {} };
@@ -33,7 +37,8 @@ async function mount(flags = {}, start = "live") {
   loads[0].resolve(result);
   await tick();
   return { nodes, dialog, app, loads, result,
-    html: () => dialog.innerHTML.includes("data-supporter-body") ? body.innerHTML : dialog.innerHTML,
+    html: () => dialog.innerHTML.includes("data-supporter-body") ? body.innerHTML :
+      dialog.innerHTML.includes("data-markings") ? dialog.innerHTML+state.textContent+marks.innerHTML : dialog.innerHTML,
     open: (a = "alerts") => root.events.click({ target: { closest: s => s === "[data-a]" ? {dataset:{a},closest:()=>null} : null } }),
     expire(){ now += 181000; timers.find(([,ms]) => ms === 15000)[0](); },
     async update(changes) {
@@ -44,6 +49,31 @@ async function mount(flags = {}, start = "live") {
     },
   };
 }
+test("Offene Markierungen übernehmen Besuche, Ausfall und Erholung ohne zweite Abfrage",async()=>{
+  const entry={supporter:"Probe_A",creatorsWithGift:0,gifts:0,visits:1};
+  const ui=await mount({supportState:"ok",markings:[],supportDays:30});
+  ui.open("watch");
+  assert.match(ui.html(),/Keine Besuche/);
+  assert.equal(ui.loads.length,1);
+  await ui.update({markings:[entry]});
+  assert.match(ui.html(),/Probe_A.*1× eingetreten/s);
+  assert.doesNotMatch(ui.html(),/Keine Besuche/);
+  await ui.update(null);
+  assert.match(ui.html(),/Aktualisierung fehlgeschlagen/);
+  assert.match(ui.html(),/Probe_A/);
+  await ui.update({supportState:"missing"});
+  assert.match(ui.html(),/Daten fehlen/);
+  assert.doesNotMatch(ui.html(),/Probe_A|fehlgeschlagen/);
+  await ui.update({markings:[{...entry,supporter:"Probe_B"}]});
+  ui.expire();
+  assert.match(ui.html(),/Stand veraltet/);
+  assert.match(ui.html(),/Probe_B/);
+  await ui.update({markings:[]});
+  assert.doesNotMatch(ui.html(),/Probe_B|Stand veraltet/);
+  assert.match(ui.html(),/scouting#supporter-watchlist/);
+  assert.equal(ui.dialog.open,true);
+  assert.equal(ui.loads.length,6);
+});
 test('Euler im offenen Dialog trennt beide Märkte, Erholung und veraltete Daten',async()=>{
   const asOf=Date.parse('2027-01-02T03:41:30Z')
   const de={market:'DE',state:'ok',success:asOf,issueAt:asOf-360000,issue:'room',recovered:true}

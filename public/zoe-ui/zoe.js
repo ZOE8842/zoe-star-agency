@@ -314,6 +314,11 @@ function mount(el,api,opts={}){
    if(!el)return;
    const area=el.closest('dialog,header,aside,nav,#body,#notice,#take-status');
    if(!area)return;
+   // Gleichlautende Zusammenfassungen können zu verschiedenen Supportern gehören.
+   const markings=el.closest('[data-markings]');
+   if(markings)return ()=>{
+     if(!el.isConnected&&markings.isConnected&&dialog.open)markings.focus({preventScroll:true});
+   };
    // Der Name der Supporter-Taste im Kopf meldet wechselnde Treffer. Die Aktion bleibt dieselbe.
    const signature=n=>JSON.stringify([n.tagName,n.dataset.a,n.dataset.k,n.closest('[data-id]')?.dataset.id,
      n.getAttribute('href'),area.tagName==='HEADER'&&n.dataset.a==='alerts'?null:n.getAttribute('aria-label'),
@@ -1133,6 +1138,20 @@ const restKeys=OV_KEYS.filter(k=>!replaced(k)&&k!=='liveNow'),rest=d?tilesFor(re
  // Die offenen Hinweise müssen denselben Stand wie die Glocke zeigen. Keine eigene Abfrage.
  // Browser serialisieren z. B. &#39; als Apostroph. Gleicher Inhalt behält den Tastaturfokus.
  const supporterMarkup=new WeakMap();
+ function paintMarkings(){
+   if(!dialog.open||dialog.className!=='u7-markings'||!result)return;
+   const box=dialog.querySelector('[data-markings]'),status=dialog.querySelector('[data-markings-state]');
+   if(!box||!status)return;
+   const warning=stale?'Stand veraltet. Neuere Besuche und Geschenke können fehlen.':
+     bgFailed?'Aktualisierung fehlgeschlagen. Letzter geladener Stand.':'';
+   if(status.textContent!==warning)status.textContent=warning;
+   const html=markingList(result);
+   if(supporterMarkup.get(box)===html)return;
+   const restore=rememberFocus();
+   box.innerHTML=html;
+   supporterMarkup.set(box,html);
+   restore?.();
+ }
  function waitingForHints(){return !result&&!api.demo&&dialog.open&&dialog.className==='u7-supporter'}
  function paintSupporterHints(){
    if(!dialog.open||dialog.className!=='u7-supporter'||(!result&&api.demo))return;
@@ -1155,7 +1174,7 @@ const restKeys=OV_KEYS.filter(k=>!replaced(k)&&k!=='liveNow'),rest=d?tilesFor(re
  function paint(quiet){
  if(disposed||!result)return;
  const restore=quiet?rememberFocus():null;
- removeTiles();header();paintSupporterHints();paintBackstage();
+ removeTiles();header();paintSupporterHints();paintMarkings();paintBackstage();
  const expanded=$('#notice details')?.open;
  $('#notice').innerHTML=(typeof result.notice==='string'?esc(result.notice):'')+(typeof result.noticeMore==='string'&&result.noticeMore?`<details class="more-notice"><summary>Diagnose anzeigen</summary>${esc(result.noticeMore)}</details>`:'');/* ZOE-Patch P3; B3: lange Diagnose einklappbar */
  if(expanded&&$('#notice details'))$('#notice details').open=true;
@@ -1393,7 +1412,10 @@ const restKeys=OV_KEYS.filter(k=>!replaced(k)&&k!=='liveNow'),rest=d?tilesFor(re
    removeTiles();$('#results').innerHTML=listing();bindTiles();return
  }
  if(a==='own-now'||a==='own-all'){liveOnly=a==='own-now';offset=0}
- if(a==='watch'){if(api.demo){only=!only;offset=0}else return show(bar('Supporter · Markierungen und Filter')+supportSheet(result,only?'gift':support))}
+ if(a==='watch'){if(api.demo){only=!only;offset=0}else{
+   show(bar('Supporter · Markierungen und Filter')+supportSheet(result,only?'gift':support,''),'u7-markings');
+   return paintMarkings()
+ }}
  if(a.startsWith('sup-')){support=a.slice(4);only=false;offset=0;close()}
  if((a==='day'||a==='month')&&result){month=a==='month';$('#body').innerHTML=today();$('#body .switch [data-a="'+a+'"]')?.focus?.();return}
  /* Update 7: Dashboard-Aktionen (nur lesen, kein Versand) */
@@ -1555,14 +1577,17 @@ function visitDetails(m){
 }
 // Die Auswertung enthält nur Ereignisse. Den Bestand zeigt die getrennte Watchlist.
 const watchlistLink='<a class="supwatch" href="/portal/admin/scouting#supporter-watchlist" aria-describedby="supwatch-note">Meine Supporter-Liste öffnen</a><small class="supnote" id="supwatch-note">Öffnet die Scouting-Verwaltung</small>';
-function supportSheet(res,current){
- const marks=res.markings||[];
+function supportSheet(res,current,html=markingList(res)){
  const opts=Object.entries(supFilters).map(([k,t])=>`<button data-a="sup-${k}" class="supopt ${current===k?'on':''}" aria-pressed="${current===k}">${esc(t)}</button>`).join('');
+ return `<h3>Filter</h3><div class="supopts">${opts}</div>${watchlistLink}<div role="status" data-markings-state></div><div data-markings tabindex="-1">${html}</div>`;
+}
+function markingList(res){
+ const marks=res.markings||[];
  // Ältere Antworten können für Raumgeschenke nur die Ereigniszahl enthalten.
  const giftSummary=r=>fmt(r.gifts)+(r.gifts===1?' Ereignis':' Ereignisse')+' · '+
    (Number.isSafeInteger(r.units)&&r.units>0?fmt(r.units)+(r.units===1?' Geschenk':' Geschenke'):'Stückzahl unbekannt');
  const list=res.supportState==='missing'?'<p>Daten fehlen · Ereignisquelle nicht lesbar.</p>':marks.length?marks.map(m=>`<div class="supline"><strong>${esc(m.supporter)}</strong>${m.agency?'<small>'+esc(m.agency)+'</small>':''}<small>Geschenke an ${fmt(m.creatorsWithGift)} Creator · ${fmt(m.gifts)} Ereignisse · ${fmt(m.visits)}× eingetreten${m.lastAt?' · zuletzt '+supWhen(m.lastAt):''}</small>${visitDetails(m)}${(m.inRooms||[]).length?`<details class="suprec"><summary>Im Raum geschenkt, Empfänger nicht belegt (${fmt(m.inRooms.length)})</summary>${m.inRooms.map(r=>`<small>im Raum von ${esc(r.handle)} · ${giftSummary(r)} · ${supWhen(r.lastAt)} · ${esc(supKnown(r.known))}</small>`).join('')}</details>`:''}${(m.recipients||[]).length?`<details class="suprec"><summary>Empfänger (${fmt(m.recipients.length)})</summary>${m.recipients.map(r=>`<small>${esc(r.handle)} · ${giftSummary(r)} · ${r.diamonds==null?'Wert unvollständig':fmt(r.diamonds)+' Katalogdiamanten'} · ${supWhen(r.lastAt)} · ${esc(supKnown(r.known))}</small>`).join('')}</details>`:''}</div>`).join(''):'<p>Keine Besuche oder Geschenke markierter Supporter in diesem Zeitraum erfasst.</p>';
- return `<h3>Filter</h3><div class="supopts">${opts}</div>${watchlistLink}<h3>Besuche und Geschenke · ${res.supportDays===30?'30 Tage':'aktueller Ausschnitt'}</h3>${res.supportState==='inactive'?supInactiveNote(res.supportRoomWs):''}<small>Nur verbundene Räume, keine Vollständigkeit für fremde Räume. Gäste ohne ID werden nie dem Host zugerechnet.</small><div class="support">${list}</div>`;
+ return `<h3>Besuche und Geschenke · ${res.supportDays===30?'30 Tage':'aktueller Ausschnitt'}</h3>${res.supportState==='inactive'?supInactiveNote(res.supportRoomWs):''}<small>Nur verbundene Räume, keine Vollständigkeit für fremde Räume. Gäste ohne ID werden nie dem Host zugerechnet.</small><div class="support">${list}</div>`;
 }
 
 // ── Glocke "Supporter-Hinweise" aus CODE_04 (Codex 1.4, 20.12.2026), unverändert übernommen ──

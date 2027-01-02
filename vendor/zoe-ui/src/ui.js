@@ -149,6 +149,11 @@ function mount(el,api,opts={}){
    if(!el)return;
    const area=el.closest('dialog,header,aside,nav,#body,#notice,#take-status');
    if(!area)return;
+   // Gleichlautende Zusammenfassungen können zu verschiedenen Supportern gehören.
+   const markings=el.closest('[data-markings]');
+   if(markings)return ()=>{
+     if(!el.isConnected&&markings.isConnected&&dialog.open)markings.focus({preventScroll:true});
+   };
    // Der Name der Supporter-Taste im Kopf meldet wechselnde Treffer. Die Aktion bleibt dieselbe.
    const signature=n=>JSON.stringify([n.tagName,n.dataset.a,n.dataset.k,n.closest('[data-id]')?.dataset.id,
      n.getAttribute('href'),area.tagName==='HEADER'&&n.dataset.a==='alerts'?null:n.getAttribute('aria-label'),
@@ -968,6 +973,20 @@ const restKeys=OV_KEYS.filter(k=>!replaced(k)&&k!=='liveNow'),rest=d?tilesFor(re
  // Die offenen Hinweise müssen denselben Stand wie die Glocke zeigen. Keine eigene Abfrage.
  // Browser serialisieren z. B. &#39; als Apostroph. Gleicher Inhalt behält den Tastaturfokus.
  const supporterMarkup=new WeakMap();
+ function paintMarkings(){
+   if(!dialog.open||dialog.className!=='u7-markings'||!result)return;
+   const box=dialog.querySelector('[data-markings]'),status=dialog.querySelector('[data-markings-state]');
+   if(!box||!status)return;
+   const warning=stale?'Stand veraltet. Neuere Besuche und Geschenke können fehlen.':
+     bgFailed?'Aktualisierung fehlgeschlagen. Letzter geladener Stand.':'';
+   if(status.textContent!==warning)status.textContent=warning;
+   const html=markingList(result);
+   if(supporterMarkup.get(box)===html)return;
+   const restore=rememberFocus();
+   box.innerHTML=html;
+   supporterMarkup.set(box,html);
+   restore?.();
+ }
  function waitingForHints(){return !result&&!api.demo&&dialog.open&&dialog.className==='u7-supporter'}
  function paintSupporterHints(){
    if(!dialog.open||dialog.className!=='u7-supporter'||(!result&&api.demo))return;
@@ -990,7 +1009,7 @@ const restKeys=OV_KEYS.filter(k=>!replaced(k)&&k!=='liveNow'),rest=d?tilesFor(re
  function paint(quiet){
  if(disposed||!result)return;
  const restore=quiet?rememberFocus():null;
- removeTiles();header();paintSupporterHints();paintBackstage();
+ removeTiles();header();paintSupporterHints();paintMarkings();paintBackstage();
  const expanded=$('#notice details')?.open;
  $('#notice').innerHTML=(typeof result.notice==='string'?esc(result.notice):'')+(typeof result.noticeMore==='string'&&result.noticeMore?`<details class="more-notice"><summary>Diagnose anzeigen</summary>${esc(result.noticeMore)}</details>`:'');/* ZOE-Patch P3; B3: lange Diagnose einklappbar */
  if(expanded&&$('#notice details'))$('#notice details').open=true;
@@ -1228,7 +1247,10 @@ const restKeys=OV_KEYS.filter(k=>!replaced(k)&&k!=='liveNow'),rest=d?tilesFor(re
    removeTiles();$('#results').innerHTML=listing();bindTiles();return
  }
  if(a==='own-now'||a==='own-all'){liveOnly=a==='own-now';offset=0}
- if(a==='watch'){if(api.demo){only=!only;offset=0}else return show(bar('Supporter · Markierungen und Filter')+supportSheet(result,only?'gift':support))}
+ if(a==='watch'){if(api.demo){only=!only;offset=0}else{
+   show(bar('Supporter · Markierungen und Filter')+supportSheet(result,only?'gift':support,''),'u7-markings');
+   return paintMarkings()
+ }}
  if(a.startsWith('sup-')){support=a.slice(4);only=false;offset=0;close()}
  if((a==='day'||a==='month')&&result){month=a==='month';$('#body').innerHTML=today();$('#body .switch [data-a="'+a+'"]')?.focus?.();return}
  /* Update 7: Dashboard-Aktionen (nur lesen, kein Versand) */
