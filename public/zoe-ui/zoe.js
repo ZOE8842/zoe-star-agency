@@ -806,12 +806,15 @@ const restKeys=OV_KEYS.filter(k=>!replaced(k)&&k!=='liveNow'),rest=d?tilesFor(re
   const l=(Array.isArray(result?.teamStand)?result.teamStand:[]).filter(x=>x&&(x.market==='DE'||x.market==='FR'));
   if(!l.length)return '';
   l.sort((a,b)=>(b.market===market)-(a.market===market));
-  return '<div class="u7-teamstand" role="note" aria-label="Team-LIVE-Stand je Markt">'+l.map(x=>{
+  // ageMin gilt beim Abruf. Bei einem Ausfall nur die belegten Uhrzeiten behalten.
+  const warn=stale?'Stand veraltet':bgFailed?'Aktualisierung fehlgeschlagen':'';
+  return '<div class="u7-teamstand" role="note" aria-label="Team-LIVE-Stand je Markt">'+
+    (warn?'<p class="u7-stand"><strong>'+warn+'</strong></p>':'')+l.map(x=>{
    /* Codex p118: ohne gültigen Stand den bekannten Grund der letzten Lesung trotzdem nennen */
    if(!Number.isFinite(x.at))return '<p class="u7-stand"><b>'+esc(x.market)+'</b>: noch kein gültiger Stand'+
     (x.state==='unvollstaendig'?' · letzte Lesung nicht vollständig lesbar':x.state==='fehler'?' · letzter Abruf fehlgeschlagen':'')+'</p>';
-   const age=Number.isSafeInteger(x.ageMin)&&x.ageMin>=0?(x.ageMin<1?' · gerade eben':' · vor '+fmt(x.ageMin)+' Min.'):'';
-   const head=x.state==='ok'?'vollständiger Stand ':x.state==='teilstand'?'Stand ':'letzter gültiger Stand ';
+   const age=!warn&&Number.isSafeInteger(x.ageMin)&&x.ageMin>=0?(x.ageMin<1?' · gerade eben':' · vor '+fmt(x.ageMin)+' Min.'):'';
+   const head=warn?'letzter Stand ':x.state==='ok'?'vollständiger Stand ':x.state==='teilstand'?'Stand ':'letzter gültiger Stand ';
    const why=TEAM_STAND_TEXT[x.state];
    return '<p class="u7-stand"><b>'+esc(x.market)+'</b>: '+head+esc(bhm(x.at))+age+(why?' · '+esc(why):'')+'</p>'}).join('')+'</div>';
  }

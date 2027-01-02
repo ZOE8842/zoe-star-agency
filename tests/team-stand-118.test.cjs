@@ -49,21 +49,48 @@ test('Server sendet teamStand in der Antwort, Modell hat den Typ',()=>{
 // Oberfläche: Kachel "Jetzt LIVE" im Dashboard (Quellen ohne Netz, wie supporter-dialogstand)
 const read=f=>fs.readFileSync(path.join('vendor/zoe-ui/src',f+'.js'),'utf8')
 const source=['icons','brand','live-links','creator-detail','ui','supporter','meine-creator'].map(read).join('\n')
-async function dashboard(flags,market='DE'){
+async function dashboard(flags,market='DE',exercise){
   const nodes={},loads=[]
+  let time=now,tick
   function node(){return {after(){},classList:{toggle(){},remove(){}},dataset:{},events:{},querySelector:k=>nodes[k]??=node(),querySelectorAll:()=>[],contains:()=>true,
     addEventListener(k,f){this.events[k]=f},removeEventListener(){},setAttribute(k,v){this[k]=v},showModal(){this.open=true},close(){this.open=false}}}
   const root=node();nodes.dialog=node()
   const store={getItem:()=>null,setItem(){}}
   const window={addEventListener(){},removeEventListener(){},dispatchEvent(){},scrollTo(){},sessionStorage:store,localStorage:store,location:{}}
-  const ctx={window,AbortController,Event,Promise,setInterval:()=>1,setTimeout:()=>1,clearInterval(){},clearTimeout(){},Date:class extends Date{static now(){return now}}}
+  const ctx={window,AbortController,Event,Promise,setInterval:(f,ms)=>{if(ms===15000)tick=f;return 1},setTimeout:()=>1,clearInterval(){},clearTimeout(){},Date:class extends Date{static now(){return time}}}
   vm.runInNewContext('(()=>{"use strict";const styles="";\n'+source+'\n})();',ctx)
-  window.ZoeUI.mount({shadowRoot:root},{decide(){throw Error('nein')},query:()=>new Promise((res,rej)=>loads.push({res,rej}))},{start:'today',market})
-  loads[0].res({total:0,items:[],summary:{asOf:'01:30'},feedOK:true,counts:{live:0,own:0,watch:0,pruefung:0},alerts:[],...flags})
+  const app=window.ZoeUI.mount({shadowRoot:root},{decide(){throw Error('nein')},query:()=>new Promise((res,rej)=>loads.push({res,rej}))},{start:'today',market})
+  const result={total:0,items:[],summary:{asOf:'01:30'},feedOK:true,counts:{live:0,own:0,watch:0,pruefung:0},alerts:[],...flags}
+  loads[0].res(result)
   await new Promise(r=>setImmediate(r))
+  if(exercise)await exercise({
+    html:()=>live(nodes['#body'].innerHTML),
+    expire(){time+=181000;tick();assert.equal(loads.length,1)},
+    async refresh(ok){
+      app.refresh()
+      if(ok)loads.at(-1).res(result)
+      else loads.at(-1).rej(Error('offline'))
+      await new Promise(r=>setImmediate(r))
+    }
+  })
   return nodes['#body'].innerHTML
 }
 const live=html=>{const m=/<section class="u7-sec" id="u7-live"[\s\S]*?<\/section>/.exec(html);assert.ok(m,'Abschnitt Jetzt LIVE');return m[0]}
+
+for(const reason of ['Frist','Lesefehler'])test('Team-LIVE zeigt nach '+reason+' keine eingefrorene relative Zeit',async()=>{
+  const teamStand=[{market:'DE',at:now,ageMin:0,state:'ok'},{market:'FR',at:min(8),ageMin:8,state:'unvollstaendig'}]
+  await dashboard({teamStand},'FR',async ui=>{
+    assert.match(ui.html(),/vor 8 Min\..*gerade eben/s)
+    if(reason==='Frist')ui.expire()
+    else await ui.refresh(false)
+    assert.doesNotMatch(ui.html(),/gerade eben|vor 8 Min\.|vollständiger Stand/)
+    assert.match(ui.html(),/FR.*01:22.*nicht vollständig lesbar.*DE.*01:30/s)
+    assert.match(ui.html(),/Aktualisierung fehlgeschlagen|Stand veraltet/)
+    await ui.refresh(true)
+    assert.match(ui.html(),/vor 8 Min\..*gerade eben/s)
+    assert.doesNotMatch(ui.html(),/Aktualisierung fehlgeschlagen|Stand veraltet/)
+  })
+})
 
 test('Kachel: je Markt Zeit, Alter und ruhiger Hinweis; gewählter Markt zuerst',async()=>{
   const teamStand=[{market:'DE',at:min(42),ageMin:42,state:'unvollstaendig'},{market:'FR',at:min(1),ageMin:1,state:'ok'}]
