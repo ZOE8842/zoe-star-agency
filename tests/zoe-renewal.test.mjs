@@ -18,6 +18,16 @@ for(const market of ['DE','FR']){
    assert.equal(p.filter(x=>x.retainFree).length,5)
    assert.equal(p.filter(x=>x.neu).length,25)
  })
+ test(market+' Raumwechsel: keine Änderung an Mastervorrang, Raumwahl und Wartefolge',()=>{
+   const delayed={...fresh[0],previousRoomFresh:true}
+   const older={...fresh[0],room:'vorher',at:t-1}
+   const waiting={...fresh[2],waitingSince:t-5*m}
+   assert.deepEqual(plan([delayed,older,fresh[1],waiting],179),[waiting])
+   assert.deepEqual(plan([delayed,older,fresh[1],waiting],178),[waiting,fresh[1]])
+   assert.deepEqual(plan([delayed,older,fresh[1],waiting],177),[waiting,delayed,fresh[1]])
+   const master={...delayed,neu:false}
+   assert.deepEqual(plan([master,fresh[1],waiting],179),[master])
+ })
  test(market+' zuerst fällige Bestätigungen, auch bei vielen neuen Masterräumen',()=>{
    const p=plan([...fresh.map(x=>({...x,neu:false})),...renew])
    assert.deepEqual(p.filter(x=>x.retainFree).map(x=>x.id).sort(),['renew15','renew16','renew17','renew18','renew19'])
@@ -225,6 +235,40 @@ for(const market of ['DE','FR']){
   return writes
  }
  const gaps=ids=>ids.filter(i=>i.startsWith('gap')).length
+ test(market+' Raumwechsel: erst abholbare Aufträge, bei Platz weiter alle neuen Räume',async()=>{
+   const run=(age,adjust=()=>{},opts={})=>follow({age:90000,...opts,alter:(d,a)=>{
+     d.dienstZeiten=[]
+     for(const r of d.rooms.slice(10,15)){
+       const room='previous'+r.id,old={...r,room,at:t-20*m,start:t-25*m,
+         row:{...r.row,room_id:room,first_seen_at:new Date(t-25*m).toISOString()}}
+       const check={market,id:r.id,room,at:t-age,eligible:true}
+       d.rooms.push(old)
+       d.checks.push(check)
+       d.dienstZeiten.push({...check})
+       adjust({r,old,d,a})
+     }
+   }})
+   const first=await run(15*m-1)
+   assert.equal(first.length,20)
+   assert.equal(gaps(first),5)
+   assert.ok(!first.includes('aaa10'))
+   for(const age of [15*m,15*m+1,-1])assert.equal(gaps(await run(age)),0)
+   assert.equal(gaps(await run(m,()=>{},{full:false})),0)
+   for(const adjust of [
+     ({old})=>old.row.handle='other',
+     ({old})=>old.row.creator_id='other',
+     ({old})=>old.row.handle='',
+     ({d})=>d.dienstZeiten.at(-1).market=market==='DE'?'FR':'DE',
+     ({d})=>d.dienstZeiten.pop(),
+     ({a})=>a.pop(),
+   ])assert.equal(gaps(await run(m,adjust)),0)
+   const spare=await run(m,()=>{},{late:0})
+   assert.equal(spare.length,30)
+   assert.ok(spare.includes('aaa10'))
+   assert.deepEqual(spare,await run(15*m,()=>{},{late:0}))
+   const lastSlot=await run(m,()=>{},{hour:179})
+   assert.deepEqual(lastSlot,['aaa15'])
+ })
  const seenAgain=d=>{for(const r of d.rooms.slice(0,10)){
    r.at=t-90000;r.row.status_at=new Date(r.at).toISOString()
  }}

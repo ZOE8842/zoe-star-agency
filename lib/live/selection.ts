@@ -417,6 +417,8 @@ export interface CheckCandidate {
   at: number; // LIVE-Meldung
   requestedAt: number | null; // live_rooms.check_requested_at
   neu?: boolean; // (b) neuer Feed-Kandidat: nach den Masterlisten-Raeumen
+  /** Ein neuer Raum hebt den Abstand des Prüfdienstes für dasselbe Profil nicht auf. */
+  previousRoomFresh?: boolean;
   // Hotfix 7.1.6: juengstes Ergebnis fuer DIESEN Creator in DIESEM Raum (null = keins)
   checkedAt?: number | null;
   // Hotfix 7.1.6: Originalwert von check_requested_at fuer den atomaren Vergleich im Update
@@ -501,6 +503,14 @@ export function planCheckRequests(
       seenId.add(c.id);
       return true;
     });
+  // Erst nach der Entdoppelung umsortieren. Keine andere Raumwahl, kein
+  // Ausschluss und weiter Master vor neuen Profilen. Stabile Reihenfolge
+  // innerhalb jeder Gruppe, insbesondere für bereits wartende Erstanfragen.
+  if (ordered.length > budget && ordered.some(c => c.previousRoomFresh)) {
+    ordered.sort((a, b) => Number(a.requestedAt !== null) - Number(b.requestedAt !== null) ||
+      Number(!!a.neu) - Number(!!b.neu) ||
+      Number(!!a.previousRoomFresh) - Number(!!b.previousRoomFresh));
+  }
   const first = ordered.slice(0, budget);
   if (ordered.length <= budget || budget < 2 || opts.now === undefined) return first;
   const now = opts.now;

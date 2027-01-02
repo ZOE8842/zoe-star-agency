@@ -380,6 +380,15 @@ async function autoRequestChecksMarket(
       const lastAttempt = Math.max(...pr.map(r => Date.parse(r.attempted_at)).filter(at => at < now));
       const wartet = new Map<string, number>();
       const aktuell = new Set<string>();
+      // Die lokale Frischeprüfung gilt pro Handle und Markt, auch bei Raumwechsel.
+      // Nur bei nachgewiesenem Dienstbefund im alten Raum und wenn selbst
+      // am Ende der Auftragsfrist die 30 Minuten noch nicht erreicht sind.
+      const frischImAnderenRaum = new Set<string>();
+      if (zuFrueh.size) for (const r of data.rooms) {
+        if (r.market !== market || r.row.market !== market || !r.row.handle || r.row.creator_id !== r.id ||
+            !zuFrueh.has(JSON.stringify([r.id, r.room]))) continue;
+        frischImAnderenRaum.add(JSON.stringify([r.id, r.row.handle]));
+      }
       for (const s of input.rooms) {
         if (s.market !== market) continue;
         const r = s.row;
@@ -399,6 +408,10 @@ async function autoRequestChecksMarket(
       for (const c of planbar) {
         if (c.requestedAt === null && !erledigt.has(c.id) && aktuell.has(JSON.stringify([c.id, c.room]))) {
           c.waitingSince = wartet.get(c.id);
+        }
+        if (c.requestedAt === null && frischImAnderenRaum.has(JSON.stringify([c.id, c.handle]))) {
+          const roomKey = JSON.stringify([c.id, c.room]);
+          if (aktuell.has(roomKey) && !zuFrueh.has(roomKey)) c.previousRoomFresh = true;
         }
       }
     }
