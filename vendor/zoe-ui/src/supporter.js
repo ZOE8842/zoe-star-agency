@@ -63,6 +63,10 @@ function markingList(res){
 
 // ── Glocke "Supporter-Hinweise" aus CODE_04 (Codex 1.4, 20.12.2026), unverändert übernommen ──
 // esc, fmt und btn aus ui.js. Kein Netzwerkzugriff beim Öffnen.
+function eulerExpired(data,row,elapsed){
+ return row?.state==='ok'&&Number.isSafeInteger(row.success)&&row.success>0&&
+   Number.isSafeInteger(data.asOf)&&row.success<=data.asOf&&data.asOf+elapsed-row.success>12*60000;
+}
 function eulerStand(data,old,elapsed){
  if(!Array.isArray(data?.markets)||!Number.isSafeInteger(data.asOf)||data.asOf<=0||data.asOf>8640000000000000)return '';
  const time=new Intl.DateTimeFormat('de-DE',{timeZone:'Europe/Berlin',hour:'2-digit',minute:'2-digit'});
@@ -74,7 +78,7 @@ function eulerStand(data,old,elapsed){
    const row=match.length===1?match[0]:null;
    const okAt=valid(row?.success),errAt=valid(row?.issueAt);
    const stale=old||!Number.isFinite(elapsed)||elapsed<0||row?.state==='stale'||
-     (row?.state==='ok'&&okAt&&data.asOf+elapsed-row.success>12*60000);
+     eulerExpired(data,row,elapsed);
    const ok=!stale&&!data.global&&row?.state==='ok'&&okAt;
    const issue=errAt&&row.issue==='room'?'Raum ohne Nachweis':
      errAt&&row.issue==='unconfirmed'?'Prüfung nicht bestätigt':'Störung';

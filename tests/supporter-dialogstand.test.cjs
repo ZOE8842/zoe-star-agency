@@ -41,6 +41,7 @@ async function mount(flags = {}, start = "live") {
       dialog.innerHTML.includes("data-markings") ? dialog.innerHTML+state.textContent+marks.innerHTML : dialog.innerHTML,
     open: (a = "alerts") => root.events.click({ target: { closest: s => s === "[data-a]" ? {dataset:{a},closest:()=>null} : null } }),
     expire(){ now += 181000; timers.find(([,ms]) => ms === 15000)[0](); },
+    advance(ms){ now += ms; timers.find(([,n]) => n === 15000)[0](); },
     async update(changes) {
       app.refresh();
       if (changes === null) loads.at(-1).reject(Error("offline"));
@@ -74,6 +75,44 @@ test("Offene Markierungen übernehmen Besuche, Ausfall und Erholung ohne zweite 
   assert.equal(ui.dialog.open,true);
   assert.equal(ui.loads.length,6);
 });
+test('Die 12-Minuten-Grenze gilt bei offenem Dialog, beim Öffnen und auf Heute je Markt',async()=>{
+  const asOf=Date.parse('2027-01-02T03:41:30Z')
+  const de={market:'DE',state:'ok',success:asOf-705000}
+  const fr={...de,market:'FR',success:asOf}
+  const alertState=Object.freeze({state:'aktiv',roomWs:'ok',gifts:1,visits:2})
+  const data={euler:{asOf,markets:[de,fr]},alertState,supportState:'ok',alerts:[]}
+  for(const start of ['live','today']){
+    const ui=await mount(data,start)
+    if(start==='live')ui.open()
+    else assert.match(ui.nodes['#body'].innerHTML,/Alarme aktiv · Raum verbunden/)
+    ui.advance(15000)
+    if(start==='live')assert.match(ui.html(),/Raum verbunden/)
+    ui.advance(15000)
+    if(start==='today'){
+      assert.match(ui.nodes['#body'].innerHTML,/Alarme aktiv · Erfassung prüfen/)
+      ui.open()
+    }
+    assert.match(ui.html(),/DE.*Stand veraltet.*FR.*Erfolgreich.*Alarme aktiv.*2 Besuche/s)
+    assert.doesNotMatch(ui.html(),/Raum verbunden|Aktuell keine/)
+    assert.equal(ui.loads.length,1)
+    await ui.update({euler:{asOf,markets:[{...de,success:asOf},fr]}})
+    assert.match(ui.html(),/DE.*Erfolgreich.*Raum verbunden/s)
+    assert.equal(ui.loads.length,2)
+  }
+})
+test('Veralteter Erfassungsstand lässt bestätigte Treffer sichtbar und den anderen Markt unabhängig',async()=>{
+  const asOf=Date.parse('2027-01-02T03:41:30Z')
+  const de={market:'DE',state:'ok',success:asOf}
+  const fr={...de,market:'FR',success:asOf-710000}
+  const ui=await mount({euler:{asOf,markets:[de,fr]},alertState:{state:'aktiv',roomWs:'ok',gifts:1,visits:0}})
+  ui.open()
+  ui.advance(15000)
+  assert.match(ui.html(),/DE.*Erfolgreich.*FR.*Stand veraltet.*Raum verbunden/s)
+  await ui.update({euler:{asOf,markets:[{...de,success:fr.success},fr]}})
+  ui.advance(15000)
+  assert.match(ui.html(),/Erfassung unvollständig.*@probe_a\/live/s)
+  assert.doesNotMatch(ui.html(),/Raum verbunden/)
+})
 test('Euler nennt beim Halt die Meldezeit und vermeidet eine zweite unbelegte Störung',async()=>{
   const asOf=Date.parse('2027-01-02T04:48:00Z')
   const de={market:'DE',state:'blocked',success:asOf-420000,issueAt:asOf-240000,issue:'halt'}

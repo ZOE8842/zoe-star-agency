@@ -519,8 +519,9 @@ test("Alarme und Raumverbindung bleiben getrennt, Liste ist direkt erreichbar", 
 
 function scoutShortRenderer() {
   const ui=readFileSync("vendor/zoe-ui/src/ui.js","utf8");
-  const code=ui.slice(ui.indexOf("function scoutShort(){")).split("\n }")[0]+"\n }";
-  return new Function("result","api", helpers+"const line=(a,k,title,sub)=>btn(a,title+' '+sub); const stale=false,bgFailed=false; "+code+";return scoutShort()");
+  const code=ui.slice(ui.indexOf("function currentAlertState("),ui.indexOf("function today(){"));
+  const supporter=readFileSync("vendor/zoe-ui/src/supporter.js","utf8");
+  return new Function("result","api", helpers+supporter+"\nconst line=(a,k,title,sub)=>btn(a,title+' '+sub); const stale=false,bgFailed=false,market='DE',lastOk=Date.now(); "+code+";return scoutShort()");
 }
 
 test("Auf dem Dashboard bleibt der Hinweiszugang auch bei scharfen Alarmen erhalten", () => {

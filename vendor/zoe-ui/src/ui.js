@@ -738,10 +738,20 @@ const restKeys=OV_KEYS.filter(k=>!replaced(k)&&k!=='liveNow'),rest=d?tilesFor(re
   (ab&&ab.total!=null?`<button type="button" data-a="abnormal" class="line">${ic('Eye',21)}<div><strong>Achtung Creator <b class="num u7-count">${fmt(ab.total)}</b></strong><small>Auffälligkeiten laut Backstage</small></div>${ic('ChevronRight',18)}</button>`:'')+
   `</div><div class="srcline${x.stale?' old':''}">Backstage ${esc(market)} · Stand ${esc(bhm(x.at))}${x.stale?' · <b>veraltet, letzter verlässlicher Stand</b>':''}</div>`;
  }
+ // Der letzte Raumbeleg kann vor dem nächsten regulären Abruf veralten.
+ // Nur den angezeigten Verbindungsstand anpassen. Treffer und Einstellungen bleiben erhalten.
+ function currentAlertState(elapsed){
+ const st=result?.alertState,data=result?.euler;
+ if(st?.roomWs!=='ok'||!Array.isArray(data?.markets))return st;
+ const own=data.markets.filter(row=>row?.market===market);
+ return own.length===1&&eulerExpired(data,own[0],elapsed)?{...st,roomWs:'stale'}:st;
+ }
+ let todayRoom;
  function scoutShort(){
  const fresh=!stale&&!bgFailed&&result.feedOK===true&&result.sourceOK!==false;
  const active=fresh&&result.alertState?.state==='aktiv';
- const available=active&&result.alertState.roomWs==='ok'&&Array.isArray(result.alerts)&&result.supportState!=='missing';
+ todayRoom=currentAlertState(Math.max(0,Date.now()-lastOk))?.roomWs;
+ const available=active&&todayRoom==='ok'&&Array.isArray(result.alerts)&&result.supportState!=='missing';
  const status=!fresh?(result.alertHistory?.length&&result.alertState?.state==='aktiv'?'Stand veraltet · '+esc(staleCauses().join(' · ')||'Ursache unbekannt')+' · Frühere Treffer ansehen':'LIVE-Stand unklar · Hinweise ansehen'):
    !active?(result.alertState?.state==='nicht_scharf'?'Alarme nicht aktiv':'Alarmstatus unbekannt'):available?'Alarme aktiv · Raum verbunden':'Alarme aktiv · Erfassung prüfen';
  const saved=api.demo?'':'<a class="line" href="/portal/admin/scouting#supporter-watchlist">'+ic('Star',21)+'<div><strong>Meine Supporter-Liste</strong><small>Öffnet die Scouting-Verwaltung</small></div>'+ic('ChevronRight',18)+'</a>';
@@ -992,13 +1002,14 @@ const restKeys=OV_KEYS.filter(k=>!replaced(k)&&k!=='liveNow'),rest=d?tilesFor(re
    if(!dialog.open||dialog.className!=='u7-supporter'||(!result&&api.demo))return;
    const box=dialog.querySelector('[data-supporter-body]');
    if(!box)return;
+   const elapsed=Math.max(0,Date.now()-lastOk);
    const html=!result?(busy?'<p role="status">Supporter-Hinweise werden geladen …</p>':
      '<p role="alert">Supporter-Hinweise konnten nicht geladen werden.</p>'+btn('retry','Erneut versuchen','primary'))+watchlistLink:
     api.demo?'<p>'+fmt(result.counts.watch)+(result.counts.watch===1?' freies LIVE-Profil':' freie LIVE-Profile')+' mit markierten Supportern in '+market+'.</p>'+btn('showwatch','Treffer ansehen','primary'):
-    eulerStand(result.euler,stale||bgFailed,Math.max(0,Date.now()-lastOk))+
-    supporterPanel(result.alerts,market,liveUnavailable(),result.alertState,result.alertHistory,result.feedLastSuccessAt,staleCauses(),{
+    eulerStand(result.euler,stale||bgFailed,elapsed)+
+    supporterPanel(result.alerts,market,liveUnavailable(),currentAlertState(elapsed),result.alertHistory,result.feedLastSuccessAt,staleCauses(),{
       settingsFresh:!stale&&!bgFailed&&(result.feedState==='stale'||result.feedState==='unreachable'),
-      historyState:result.alertHistoryState,asOf:result.alertHistoryAt,elapsed:Math.max(0,Date.now()-lastOk)
+      historyState:result.alertHistoryState,asOf:result.alertHistoryAt,elapsed
     });
    if(supporterMarkup.get(box)===html)return;
    const restore=rememberFocus();
@@ -1032,6 +1043,10 @@ const restKeys=OV_KEYS.filter(k=>!replaced(k)&&k!=='liveNow'),rest=d?tilesFor(re
  if(disposed||!result)return;
  const s=Date.now()-lastOk>staleAfter;
  if(s!==stale||force){stale=s;if(s&&dialog.open&&dialog.querySelector('[data-id]'))close();paint(true)}
+ else if(!s&&!bgFailed&&result.euler&&!api.demo){
+   if(view==='today'&&todayRoom!==currentAlertState(Math.max(0,Date.now()-lastOk))?.roomWs)paint(true);
+   else paintSupporterHints();
+ }
  }
  const staleTimer=setInterval(()=>checkStale(),15000);
  function resetView(){
