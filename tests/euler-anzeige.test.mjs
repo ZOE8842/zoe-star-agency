@@ -37,6 +37,22 @@ test('Marktstand trennt alten Raumfehler, aktuellen Ausfall und letzte erfolgrei
   }
 })
 
+test('Marktstand trennt gemeldeten Halt vom zweiten Markt ohne bestätigte Prüfung',()=>{
+  const halt=euler('DE','blocked',{ok:4,err:1,kind:'euler_abgelehnt'})
+  const offen=euler('FR','degraded',{ok:4,err:1,kind:'euler_ungeprueft'})
+  const view=V.eulerOverview([halt,offen],NOW)
+  assert.deepEqual(view.markets.map(m=>[m.state,m.issueAt,m.issue,m.recovered]),[
+    ['blocked',min(1),'halt',false],['unreachable',min(1),'unconfirmed',false]])
+  assert.doesNotMatch(JSON.stringify(view),/abgelehnt|ungeprueft/)
+  for(const row of [{...halt,reportedAt:min(2)},{...halt,lastErrorAt:min(-1)},
+      {...halt,lastSuccessAt:min(0)},{...halt,lastErrorAt:null}]){
+    const de=V.eulerOverview([row],NOW).markets[0]
+    assert.equal(de.state,'blocked')
+    assert.equal(de.issueAt,null)
+  }
+  const global=V.eulerOverview([halt,offen,euler('ALL','blocked',{err:2})],NOW)
+  assert.ok(global.markets.every(m=>!m.issueAt&&!m.issue))
+})
 test('Marktstand meldet ohne eindeutige Zeiten keine Erholung',()=>{
   for(const row of [euler('DE','ok',{ok:1,err:1}),euler('DE','ok',{ok:1,err:61}),
        euler('DE','ok',{ok:-1,err:3}),euler('DE','ok',{ok:13,err:16})]){

@@ -9,7 +9,7 @@
 const supWhen=iso=>{const t=Date.parse(iso);return Number.isFinite(t)?new Date(t).toLocaleString('de-DE',{timeZone:'Europe/Berlin',day:'2-digit',month:'2-digit',year:'numeric',hour:'2-digit',minute:'2-digit'})+' Uhr':'–'};
 /* Hotfix 7.1.5: Hinweis auf eine Zeile gekuerzt */
 /* Die Erfassung wird ausschließlich vom Status des Euler-Dienstes abgeleitet. */
-const supWhy=rw=>rw==='blocked'?{k:'gesperrt',t:'Die Raumverbindung wurde nach einer Sperre gestoppt.'}
+const supWhy=rw=>rw==='blocked'?{k:'gesperrt',t:'Die Raumerfassung ist angehalten. Der Grund für die Sperre ist hier nicht ersichtlich.'}
  :rw==='stale'?{k:'veraltet',t:'Die letzte Meldung der Raumverbindung ist zu alt.'}
  :rw==='unreachable'||rw==='outside_window'?{k:'unvollständig',t:'Euler bestätigt derzeit keine vollständige Raumerfassung.'}
  :rw==='not_connected'?{k:'noch nicht verbunden',t:'Raumdaten über Euler, noch nicht verbunden.'}
@@ -76,13 +76,15 @@ function eulerStand(data,old,elapsed){
    const stale=old||!Number.isFinite(elapsed)||elapsed<0||row?.state==='stale'||
      (row?.state==='ok'&&okAt&&data.asOf+elapsed-row.success>12*60000);
    const ok=!stale&&!data.global&&row?.state==='ok'&&okAt;
-   const issue=errAt&&row.issue==='room'?'Raum ohne Nachweis':'Störung';
+   const issue=errAt&&row.issue==='room'?'Raum ohne Nachweis':
+     errAt&&row.issue==='unconfirmed'?'Prüfung nicht bestätigt':'Störung';
    const status=old?'Stand veraltet':row?.state==='blocked'?'Gesperrt':data.global?'Beide Märkte betroffen':
      stale?'Stand veraltet':ok?'Erfolgreich':row?.state==='not_connected'?'Kein Bericht':
      row?.state==='unreachable'?'Unvollständig':'Stand unklar';
    const note=ok&&row.recovered&&errAt&&row.success>row.issueAt?
      issue+' um '+stamp(row.issueAt)+' · danach wieder erfolgreich':
-     !stale&&!data.global&&row?.state==='unreachable'&&errAt?issue+' um '+stamp(row.issueAt):'';
+     stale||data.global||!errAt?'':row.state==='blocked'&&row.issue==='halt'?'Halt gemeldet um '+stamp(row.issueAt):
+     row.state==='unreachable'?issue+' um '+stamp(row.issueAt):'';
    return '<div class="sup-market"><strong>'+m+'</strong><div><b class="'+(ok?'sup-success':'sup-warning')+'">'+status+'</b>'+
      '<small>'+(okAt?'Letzter Erfolg '+stamp(row.success):'Kein bestätigter Erfolg')+'</small>'+
      (note?'<small>'+note+'</small>':'')+'</div></div>';

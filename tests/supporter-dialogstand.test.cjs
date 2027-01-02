@@ -74,6 +74,17 @@ test("Offene Markierungen übernehmen Besuche, Ausfall und Erholung ohne zweite 
   assert.equal(ui.dialog.open,true);
   assert.equal(ui.loads.length,6);
 });
+test('Euler nennt beim Halt die Meldezeit und vermeidet eine zweite unbelegte Störung',async()=>{
+  const asOf=Date.parse('2027-01-02T04:48:00Z')
+  const de={market:'DE',state:'blocked',success:asOf-420000,issueAt:asOf-240000,issue:'halt'}
+  const fr={...de,market:'FR',state:'unreachable',issue:'unconfirmed'}
+  const ui=await mount({euler:{asOf,markets:[de,fr]}})
+  ui.open()
+  assert.match(ui.html(),/DE.*Halt gemeldet um 05:44.*FR.*Prüfung nicht bestätigt um 05:44/s)
+  assert.doesNotMatch(ui.html(),/Störung um|nach einer Sperre/)
+  ui.expire()
+  assert.doesNotMatch(ui.html(),/Halt gemeldet um|Prüfung nicht bestätigt um/)
+})
 test('Euler im offenen Dialog trennt beide Märkte, Erholung und veraltete Daten',async()=>{
   const asOf=Date.parse('2027-01-02T03:41:30Z')
   const de={market:'DE',state:'ok',success:asOf,issueAt:asOf-360000,issue:'room',recovered:true}

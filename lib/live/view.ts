@@ -261,12 +261,15 @@ export function eulerOverview(rows: HealthRow[], now: number) {
       report !== null && success > error && report > error && now - error <= 3600_000;
     const kind = row?.lastErrorKind;
     const roomOnly = kind === "kein_raumbeleg" || kind === "raum_gewechselt";
-    const local = !global && state === "unreachable" && row?.state === "degraded" &&
+    const halted = state === "blocked" && row?.state === "blocked";
+    const local = !global && (halted || (state === "unreachable" && row?.state === "degraded")) &&
       error !== null && report !== null && report === error && (success === null || success <= error);
+    // Ein Halt belegt keine Kontosperre. Der zweite Markt kann ungeprüft geblieben sein.
+    const issue = halted ? "halt" : kind === "euler_ungeprueft" ? "unconfirmed" : roomOnly ? "room" : "other";
     return {
       market, state, success,
       issueAt: recovered || local ? error : null,
-      issue: recovered || local ? (roomOnly ? "room" : "other") : null,
+      issue: recovered || local ? issue : null,
       recovered,
     };
   });
