@@ -218,6 +218,7 @@ export interface ZoeResponse {
   supportRoomWs?: "not_connected" | "blocked" | "unreachable" | "stale" | "outside_window" | "ok";
   // R2 §3: Zustand der Glocke mit Grund (lib/supporter/events.ts alertState)
   alertState?: import("../supporter/events").ZoeAlertState;
+  euler?: ReturnType<typeof import("../live/view").eulerOverview>;
   // ZOE 1.4 (ABNAHME_SCOUT_0003): Text fuer ein leeres Scouting, nie eine stille Null
   emptyText?: string;
   // ZOE 1.4: Zaehlerfolge des Marktes fuer die Admin-Diagnose (Ursache "52")

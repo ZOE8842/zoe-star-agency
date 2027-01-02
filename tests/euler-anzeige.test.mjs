@@ -20,6 +20,34 @@ const altLeser = [
 const euler = (market, state, {ok = null, err = null, kind = null, rep = 1} = {}) =>
   ({service: 'room_euler', market, state, lastSuccessAt: ok === null ? null : min(ok), lastErrorAt: err === null ? null : min(err), lastErrorKind: kind, reportedAt: min(rep)})
 
+test('Marktstand trennt alten Raumfehler, aktuellen Ausfall und letzte erfolgreiche Meldung',()=>{
+  const rows=[...altLeser,euler('DE','ok',{ok:1,err:8,kind:'kein_raumbeleg'}),
+    euler('FR','degraded',{ok:10,err:1,kind:'interner Text'})]
+  const view=V.eulerOverview(rows,NOW)
+  assert.equal(view.global,false)
+  assert.deepEqual(view.markets,[
+    {market:'DE',state:'ok',success:min(1),issueAt:min(8),issue:'room',recovered:true},
+    {market:'FR',state:'unreachable',success:min(10),issueAt:min(1),issue:'other',recovered:false},
+  ])
+  assert.doesNotMatch(JSON.stringify(view),/interner Text|tiktok_rejected|kein_raumbeleg/)
+  for(const state of ['blocked','error']){
+    const global=V.eulerOverview([...rows,euler('ALL',state,{err:1})],NOW)
+    assert.ok(global.global)
+    assert.ok(global.markets.every(m=>!m.recovered&&m.issueAt===null&&m.state!=='ok'))
+  }
+})
+
+test('Marktstand meldet ohne eindeutige Zeiten keine Erholung',()=>{
+  for(const row of [euler('DE','ok',{ok:1,err:1}),euler('DE','ok',{ok:1,err:61}),
+       euler('DE','ok',{ok:-1,err:3}),euler('DE','ok',{ok:13,err:16})]){
+    const [de,fr]=V.eulerOverview([row,...altLeser,euler('ALL','ok',{ok:0})],NOW).markets
+    assert.equal(de.recovered,false)
+    assert.equal(de.issueAt,null)
+    assert.equal(fr.success,null)
+    assert.equal(fr.state,'not_connected')
+  }
+})
+
 test('Ohne Euler-Daten gibt es keinen Nachweis einer Verbindung oder Sperre', () => {
   for (const m of ['DE', 'FR']) {
     assert.equal(V.captureState(altLeser, m, NOW), 'not_connected')

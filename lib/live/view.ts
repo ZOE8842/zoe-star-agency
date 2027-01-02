@@ -243,6 +243,36 @@ export function captureState(rows: HealthRow[], market: string, now: number): So
   return sourceState(own, "room_euler", market, now);
 }
 
+/** Nur Zeitpunkte und feste Kategorien an die Anzeige geben. Ein globaler
+ * Erfolg ersetzt keinen Marktnachweis. Alte Fehler belegen keinen aktiven Halt. */
+export function eulerOverview(rows: HealthRow[], now: number) {
+  const valid = (t: number | null | undefined) =>
+    typeof t === "number" && Number.isSafeInteger(t) && t > 0 && t <= now ? t : null;
+  const global = rows.some(r => r.service === "room_euler" && r.market === "ALL" &&
+    (r.state === "blocked" || r.state === "error"));
+  const markets = (["DE", "FR"] as const).map(market => {
+    const own = rows.filter(r => r.service === "room_euler" && r.market === market);
+    const row = own.length === 1 ? own[0] : undefined;
+    const state = captureState(rows, market, now);
+    const success = valid(row?.lastSuccessAt);
+    const error = valid(row?.lastErrorAt);
+    const report = valid(row?.reportedAt);
+    const recovered = state === "ok" && error !== null && success !== null &&
+      report !== null && success > error && report > error && now - error <= 3600_000;
+    const kind = row?.lastErrorKind;
+    const roomOnly = kind === "kein_raumbeleg" || kind === "raum_gewechselt";
+    const local = !global && state === "unreachable" && row?.state === "degraded" &&
+      error !== null && report !== null && report === error && (success === null || success <= error);
+    return {
+      market, state, success,
+      issueAt: recovered || local ? error : null,
+      issue: recovered || local ? (roomOnly ? "room" : "other") : null,
+      recovered,
+    };
+  });
+  return { asOf: now, global, markets };
+}
+
 function healthBase(own: HealthRow[], now: number, staleMs: number): SourceState {
   const success = Math.max(...own.map((r) => r.lastSuccessAt ?? -Infinity));
   const error = Math.max(...own.map(activeErrorAt));

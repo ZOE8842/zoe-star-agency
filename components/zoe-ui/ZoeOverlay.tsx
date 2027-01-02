@@ -98,7 +98,7 @@ export function ZoeOverlay({
   return (
     <>
       <Script
-        src="/zoe-ui/zoe.js?v=scout-profilstand-r2-2912"
+        src="/zoe-ui/zoe.js?v=scout-euler-stand-0201"
         strategy="afterInteractive"
         onLoad={() => {
           ownUI = (window as Window & { ZoeUI?: UI }).ZoeUI;

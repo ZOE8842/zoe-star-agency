@@ -44,6 +44,22 @@ async function mount(flags = {}, start = "live") {
     },
   };
 }
+test('Euler im offenen Dialog trennt beide Märkte, Erholung und veraltete Daten',async()=>{
+  const asOf=Date.parse('2027-01-02T03:41:30Z')
+  const de={market:'DE',state:'ok',success:asOf,issueAt:asOf-360000,issue:'room',recovered:true}
+  const fr={market:'FR',state:'unreachable',success:asOf-600000,issueAt:asOf,issue:'other'}
+  const ui=await mount({euler:{asOf,markets:[fr,de]}})
+  ui.open()
+  assert.match(ui.html(),/DE.*Erfolgreich.*04:41.*Raum ohne Nachweis um 04:35.*danach wieder erfolgreich.*FR.*Unvollständig.*04:31/)
+  await ui.update({euler:{asOf,markets:[de,{...fr,state:'blocked'}]}})
+  assert.match(ui.html(),/FR.*Gesperrt/)
+  ui.expire()
+  assert.match(ui.html(),/DE.*Stand veraltet.*FR.*Stand veraltet/)
+  assert.doesNotMatch(ui.html(),/Erfolgreich|wieder erfolgreich|Gesperrt/)
+  await ui.update({euler:{asOf,markets:[de,de,{...fr,state:'<script>',issue:'<script>'}]}})
+  assert.doesNotMatch(ui.html(),/<script>|Erfolgreich/)
+  assert.match(ui.html(),/Stand unklar/)
+})
 for (const why of ["Zeitablauf", "Lesefehler", "Quelle"]) test("Offene Supporter-Hinweise nach " + why + " ohne alten LIVE-Link", async () => {
   const ui = await mount();
   ui.open();

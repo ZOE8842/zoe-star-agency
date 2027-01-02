@@ -61,7 +61,8 @@ test('Jetzt LIVE: eigene Creator ohne "Agentur · –"', () => {
 })
 
 test('Bundle enthaelt die Aenderungen', () => {
-  for (const s of ['u7-bellnum', 'gesichtet seit ', '„Bestätigen“ reserviert', 'Die Raumverbindung ist aus.', 'noch nicht verbunden']) assert.ok(bundle.includes(s), s)
+  for (const s of ['u7-bellnum', 'gesichtet seit ', '„Bestätigen“ reserviert', 'Der Status der Raumverbindung fehlt.', 'noch nicht verbunden']) assert.ok(bundle.includes(s), s)
+  assert.ok(!bundle.includes('Die Raumverbindung ist aus.'))
 })
 
 test('Codex-P2: Abbruch waehrend des ersten Aufrufs verhindert den Auto-Start', () => {

@@ -8,12 +8,12 @@
    - Supporter nur als Markierung (Label/Hash), nie mit Klarnamen. */
 const supWhen=iso=>{const t=Date.parse(iso);return Number.isFinite(t)?new Date(t).toLocaleString('de-DE',{timeZone:'Europe/Berlin',day:'2-digit',month:'2-digit',year:'numeric',hour:'2-digit',minute:'2-digit'})+' Uhr':'–'};
 /* Hotfix 7.1.5: Hinweis auf eine Zeile gekuerzt */
-/* Hotfix 7.1.11: Grund der inaktiven Erfassung aus dem Zustand der Raumverbindung (room_ws) */
+/* Die Erfassung wird ausschließlich vom Status des Euler-Dienstes abgeleitet. */
 const supWhy=rw=>rw==='blocked'?{k:'gesperrt',t:'Die Raumverbindung wurde nach einer Sperre gestoppt.'}
  :rw==='stale'?{k:'veraltet',t:'Die letzte Meldung der Raumverbindung ist zu alt.'}
  :rw==='unreachable'||rw==='outside_window'?{k:'unvollständig',t:'Euler bestätigt derzeit keine vollständige Raumerfassung.'}
  :rw==='not_connected'?{k:'noch nicht verbunden',t:'Raumdaten über Euler, noch nicht verbunden.'}
- :{k:'aus',t:'Die Raumverbindung ist aus.'};
+ :{k:'unklar',t:'Der Status der Raumverbindung fehlt.'};
 const supInactiveNote=rw=>'<small class="supnote">Erfassung '+esc(supWhy(rw).k)+' · '+esc(supWhy(rw).t)+' Keine bestätigte Null.</small>';
 /* AGENTURBELEG (Oberchat 24.12.): Quelle benennen, keine aktuelle Mitgliedschaft behaupten */
 const supKnown=k=>k==='team'?'im Teambestand':k==='master'?'Masterliste':'in unseren Listen nicht gefunden · nur Hinweis';
@@ -60,6 +60,34 @@ function supportSheet(res,current){
 
 // ── Glocke "Supporter-Hinweise" aus CODE_04 (Codex 1.4, 20.12.2026), unverändert übernommen ──
 // esc, fmt und btn aus ui.js. Kein Netzwerkzugriff beim Öffnen.
+function eulerStand(data,old,elapsed){
+ if(!Array.isArray(data?.markets)||!Number.isSafeInteger(data.asOf)||data.asOf<=0||data.asOf>8640000000000000)return '';
+ const time=new Intl.DateTimeFormat('de-DE',{timeZone:'Europe/Berlin',hour:'2-digit',minute:'2-digit'});
+ const day=new Intl.DateTimeFormat('de-DE',{timeZone:'Europe/Berlin',day:'2-digit',month:'2-digit',year:'numeric'});
+ const valid=t=>Number.isSafeInteger(t)&&t>0&&t<=data.asOf;
+ const stamp=t=>(day.format(t)===day.format(data.asOf)?'':day.format(t)+' ')+time.format(t);
+ const lines=['DE','FR'].map(m=>{
+   const match=data.markets.filter(x=>x?.market===m);
+   const row=match.length===1?match[0]:null;
+   const okAt=valid(row?.success),errAt=valid(row?.issueAt);
+   const stale=old||!Number.isFinite(elapsed)||elapsed<0||row?.state==='stale'||
+     (row?.state==='ok'&&okAt&&data.asOf+elapsed-row.success>12*60000);
+   const ok=!stale&&!data.global&&row?.state==='ok'&&okAt;
+   const issue=errAt&&row.issue==='room'?'Raum ohne Nachweis':'Störung';
+   const status=old?'Stand veraltet':row?.state==='blocked'?'Gesperrt':data.global?'Beide Märkte betroffen':
+     stale?'Stand veraltet':ok?'Erfolgreich':row?.state==='not_connected'?'Kein Bericht':
+     row?.state==='unreachable'?'Unvollständig':'Stand unklar';
+   const note=ok&&row.recovered&&errAt&&row.success>row.issueAt?
+     issue+' um '+stamp(row.issueAt)+' · danach wieder erfolgreich':
+     !stale&&!data.global&&row?.state==='unreachable'&&errAt?issue+' um '+stamp(row.issueAt):'';
+   return '<div class="sup-market"><strong>'+m+'</strong><div><b class="'+(ok?'sup-success':'sup-warning')+'">'+status+'</b>'+
+     '<small>'+(okAt?'Letzter Erfolg '+stamp(row.success):'Kein bestätigter Erfolg')+'</small>'+
+     (note?'<small>'+note+'</small>':'')+'</div></div>';
+ }).join('');
+ return '<section class="sup-euler" aria-label="Euler-Raumverbindung"><div><strong>Euler · Räume</strong>'+
+   '<small>Stand '+day.format(data.asOf)+' '+time.format(data.asOf)+' · Berlin</small></div>'+lines+'</section>';
+}
+
 function supporterPanel(alerts, market, stale, st, history, feedAt, causes, info={}) {
   if (stale) {
     // Serverzeit des Abrufs plus die seit der Antwort verstrichene Zeit.
@@ -84,14 +112,14 @@ function supporterPanel(alerts, market, stale, st, history, feedAt, causes, info
   }
   if (st?.state === 'nicht_verbunden') return '<p>LIVE-Daten nicht lesbar. Das heißt nicht, dass niemand geschenkt hat.</p>'+watchlistLink;
   const active=st?.state==='aktiv';
-  const status=active?'<p><strong>Alarme aktiv</strong> · '+esc(market)+'</p>':'';
+  const status=active?'<p><strong>Alarme aktiv · '+esc(market)+'</strong></p>':'';
   // Ereignisse aus dem Sechs-Stunden-Fenster sind keine aktuellen LIVE-Empfehlungen.
   const gespeichert = [
     Number.isSafeInteger(st?.gifts)&&st.gifts>0?fmt(st.gifts)+(st.gifts===1?' abgeschlossenes Geschenk':' abgeschlossene Geschenke'):'',
     Number.isSafeInteger(st?.visits)&&st.visits>0?fmt(st.visits)+(st.visits===1?' Besuch':' Besuche'):''
   ].filter(Boolean).join(' · ');
   const lage = st?.roomWs === 'ok'
-    ? '<small class="supnote">'+fmt(st.gifts)+(st.gifts===1?' abgeschlossenes Geschenk':' abgeschlossene Geschenke')+' · '+fmt(st.visits)+(st.visits===1?' Besuch':' Besuche')+' · Raum verbunden</small>'
+    ? '<small class="supnote">Erfasst in den letzten 6 Std. · '+fmt(st.gifts)+(st.gifts===1?' abgeschlossenes Geschenk':' abgeschlossene Geschenke')+' · '+fmt(st.visits)+(st.visits===1?' Besuch':' Besuche')+' · Raum verbunden</small>'
     : (st?.roomWs==='blocked'?supInactiveNote(st.roomWs)
     : '<p>Erfassung gestört. '+(st?.roomWs?esc(supWhy(st.roomWs).t):'Der Raumstatus fehlt.')+' Besuche und Geschenke können fehlen.</p>')+
       (gespeichert?'<p>Erfasst in den letzten 6 Std. · '+gespeichert+'</p>':'');

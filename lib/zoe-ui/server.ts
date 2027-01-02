@@ -11,7 +11,7 @@ import { hoechstens, nachSchluessel, readKeyset } from "../live/paged";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { agencyEvidence, buildBoard, isMissingRelation, loadLiveData, selectInput, type BoardView, type LiveData } from "@/lib/live/data";
 import { BOARD_CHECK_TTL_MS, BOARD_FEED_TTL_MS, BOARD_SEEN_TTL_MS, MARKETS, select } from "@/lib/live/selection";
-import { normalizeLiveHandle, sourceLabel, sourceState, tiktokLiveUrl, TEAM_LIVE_STALE_MS } from "@/lib/live/view";
+import { eulerOverview, normalizeLiveHandle, sourceLabel, sourceState, tiktokLiveUrl, TEAM_LIVE_STALE_MS } from "@/lib/live/view";
 import { CARD_HISTORY_TIMEOUT_MS, cardScopeRooms, deadlineClient, historyHint, loadBeobachtet, pageRooms, supporterHistory } from "./history";
 import { applyFieldMetrics, dropTeamAlt, fieldWindowStart, loadFieldMetrics } from "./field-metrics";
 import { prepareCreatorDetails, type OfficialCreator } from "./creator-detail";
@@ -1335,6 +1335,7 @@ async function zoeQueryDataInner(
       ...(alertHistoryState ? { alertHistoryState, alertHistoryAt: now } : {}),
       // Abgleich 1.7: inaktive Erfassung klar ausweisen (Raumverbindung nicht "ok")
       supportState: !supportOk ? "missing" : board.markets[req.market].roomWs === "ok" ? "ok" : "inactive",
+      ...(board ? { euler: eulerOverview(data.health, now) } : {}),
       // Hotfix 7.1.11: differenzierter Grund (gesperrt / veraltet / Fehler / noch nicht verbunden) statt pauschal "aus"
       ...(supportOk && board ? { supportRoomWs: board.markets[req.market].roomWs } : {}),
       alertState: alertState(alertOk, data.armedAt, board ? board.markets[req.market].roomWs : null, data.events, req.market, now),

@@ -304,8 +304,9 @@ test("1.7: Wechsel Supporter -> Empfaenger und Creator -> Supporter", () => {
 
 test("1.7: fehlende oder inaktive Erfassung klar ausgewiesen, keine falsche Null", () => {
   const html = UI.supportBlock({ handle: "x", supporter: null }, "inactive");
-  assert.match(html, /Erfassung aus · Die Raumverbindung ist aus\. Keine bestätigte Null/); // Hotfix 7.1.5: eine Zeile
-  assert.match(UI.supportSheet({ markings: [], supportState: "inactive" }, "all"), /Erfassung aus/);
+  assert.match(html, /Erfassung unklar · Der Status der Raumverbindung fehlt\. Keine bestätigte Null/);
+  assert.doesNotMatch(html, /Erfassung aus|ist aus/);
+  assert.match(UI.supportSheet({ markings: [], supportState: "inactive" }, "all"), /Erfassung unklar/);
   // Hotfix 7.1.11: Grund statt pauschal "aus"
   for (const [rw, k, t] of [["blocked", "gesperrt", /Sperre/], ["stale", "veraltet", /zu alt/], ["unreachable", "unvollständig", /Euler bestätigt/],
     ["outside_window", "unvollständig", /Euler bestätigt/], ["not_connected", "noch nicht verbunden", /Raumdaten über Euler, noch nicht verbunden/ /* Aura 26.12.: nur Euler */]]) {

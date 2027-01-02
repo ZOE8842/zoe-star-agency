@@ -976,6 +976,7 @@ const restKeys=OV_KEYS.filter(k=>!replaced(k)&&k!=='liveNow'),rest=d?tilesFor(re
    const html=!result?(busy?'<p role="status">Supporter-Hinweise werden geladen …</p>':
      '<p role="alert">Supporter-Hinweise konnten nicht geladen werden.</p>'+btn('retry','Erneut versuchen','primary'))+watchlistLink:
     api.demo?'<p>'+fmt(result.counts.watch)+(result.counts.watch===1?' freies LIVE-Profil':' freie LIVE-Profile')+' mit markierten Supportern in '+market+'.</p>'+btn('showwatch','Treffer ansehen','primary'):
+    eulerStand(result.euler,stale||bgFailed,Math.max(0,Date.now()-lastOk))+
     supporterPanel(result.alerts,market,liveUnavailable(),result.alertState,result.alertHistory,result.feedLastSuccessAt,staleCauses(),{
       settingsFresh:!stale&&!bgFailed&&(result.feedState==='stale'||result.feedState==='unreachable'),
       historyState:result.alertHistoryState,asOf:result.alertHistoryAt,elapsed:Math.max(0,Date.now()-lastOk)
